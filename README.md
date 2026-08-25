@@ -21,12 +21,37 @@ else can pick the work up.
 
 ## Installing
 
-Add the line to your [common.js](https://commons.wikimedia.org/wiki/Special:MyPage/common.js)
-and reload with Ctrl Shift R.
+Add the line for the script you want to your
+[common.js](https://commons.wikimedia.org/wiki/Special:MyPage/common.js) and
+reload with Ctrl Shift R.
 
 ```javascript
 importScript( 'User:Wilfredor/commons-batch-uploader.js' );
+importScript( 'User:Wilfredor/commons-listfiles-editor.js' );
+importScript( 'User:Wilfredor/commons-nominator.js' );
+importScript( 'User:Wilfredor/fpc-archiver.js' );
+importScript( 'User:Wilfredor/fpc-voter.js' );
 ```
+
+`exif-surgery` is not installed on its own. The batch uploader loads it when a
+JPEG needs its EXIF rewritten before publication.
+
+Nothing here needs a gadget definition, an account right or an administrator.
+A user script is read from your own `common.js`, so installing one is an edit to
+a page only you can edit, and uninstalling one is removing that line.
+
+## How the repository is laid out
+
+```
+src/     the scripts, one file each, no build step and no bundler
+test/    one suite per script, plus the fixtures and the oracle they read
+tools/   the Python that puts the scripts and their documentation on Commons
+```
+
+A script is a single file on purpose. MediaWiki loads a user script by fetching
+one page, so anything that would need assembling before it can run would also
+need a build artefact committed next to its source, and the copy on the wiki
+would stop being readable by the person who has to maintain it next.
 
 ## Tests
 
@@ -36,17 +61,53 @@ No dependencies and no build step. Node 18 or newer.
 npm test
 ```
 
-Every suite is plain `node:assert`. Some of them read the source of the script
-they cover and assert on its shape, which is how the invariants that only show
-up at runtime are held in place. Each one carries the story of the bug it was
-written for, so a test that starts failing tells you what it was protecting.
+389 assertion groups across six suites. Every one is plain `node:assert`.
+
+Some of them read the source of the script they cover and assert on its shape.
+That is deliberate: an invariant that only shows up at runtime, in a browser,
+against a live API, has no other place to be held. When
+`mw.widgets.CalendarWidget` turned out to be the one widget in the batch
+uploader that answers to `setDate` rather than `setValue`, the test that now
+holds it is a regular expression over the source, because nothing else would
+have caught it short of clicking through the form.
+
+Each suite carries the story of the bug it was written for, so a test that
+starts failing tells you what it was protecting rather than only that something
+broke.
+
+One test is skipped rather than failed: the `exif-surgery` round trip needs a
+JPEG fixture and a `jpegmeta` oracle that are not in the repository, and it says
+so when it skips.
+
+`.gitlab-ci.yml` runs the same command on Node 20 for every push and every merge
+request. There is nothing else in the pipeline, because there is nothing else to
+run.
 
 ## Deploying
 
-The scripts are deployed to Commons from `tools/`. A `.js` page on Commons **is
-parsed for wikitext**, so template braces, category links, file links, gallery
-tags and signature tildes are escaped on the way up. An unclosed `<nowiki>` does
+The scripts are deployed to Commons from `tools/`.
+
+```sh
+python3 tools/upload_fpc_scripts.py "<edit summary>" batch listfiles
+python3 tools/deploy_script_docs.py --dry
+```
+
+Credentials come from a `.creds` file that is not in this repository. Targets
+are `voter`, `nominator`, `archiver`, `batch` and `listfiles`.
+
+A `.js` page on Commons **is parsed for wikitext**. Template braces, category
+links, file links, gallery tags and signature tildes therefore have to be
+escaped on the way up, or a script that builds category wikitext in a string
+literal ends up filing itself into that category. An unclosed `<nowiki>` does
 not prevent it. Read `tools/upload_fpc_scripts.py` before changing that path.
+
+## Reporting a bug
+
+[Open an issue](https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues).
+What helps most is the browser console: these scripts run against a live wiki,
+and a stack trace with the line number usually names the mistake outright.
+
+Talk pages work too. Every script has one next to its documentation on Commons.
 
 ## Licence
 
