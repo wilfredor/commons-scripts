@@ -2343,6 +2343,12 @@
 		add( counts.error, 'needs attention', 'need attention' );
 		add( counts.undescribed, 'still needs a description', 'still need a description' );
 		add( counts.unbound, 'needs to be picked again', 'need to be picked again' );
+		// Held, not failed and not queued. Without this line a batch where 98
+		// files publish and 2 are held by their names reads as "100 files · 98
+		// published" and the last two are invisible: no error, no progress, no
+		// reason given, which is how a queue looks broken while working.
+		add( counts.heldNames, 'held until its name changes',
+			'held until their names change' );
 		if ( parts.length === 1 && counts.total ) {
 			parts.push( 'ready to upload' );
 		}
@@ -3215,6 +3221,12 @@
 		if ( !prestashWanted() || job.cancelled || job.nameProblem ) {
 			return false;
 		}
+		// Sending ahead of time is a courtesy to the user, not a commitment:
+		// bytes spent on a name that cannot be published are bytes spent twice,
+		// once now and again after the rename.
+		if ( job.nameClash || ( job.nameTaken && !job.ignorewarnings ) ) {
+			return false;
+		}
 		if ( job.state !== STATES.NEW || fullyStashed( job ) ) {
 			return false;                    // done, in flight, or already there
 		}
@@ -3315,6 +3327,24 @@
 	function eligible( job ) {
 		if ( job.cancelled || job.nameProblem ) {
 			return false;                    // Commons would refuse it anyway
+		}
+		// Both of these were worked out already and then not acted on: the row
+		// said the name was taken, and the queue published it regardless and
+		// let the server refuse it after the bytes had crossed. That is the
+		// exact failure this tool exists to avoid, and it is worst when nobody
+		// is watching: prepare a hundred files, forget to increment the
+		// counter, walk away, come back to one upload and ninety-nine refusals.
+		if ( job.nameClash ) {
+			// Not overridable, unlike a taken name. Both files are in THIS
+			// batch, so sending them means one silently overwrites the other,
+			// and there is no version of that the user meant. Renaming is the
+			// only fix, which is why no button offers to go ahead.
+			return false;
+		}
+		if ( job.nameTaken && !job.ignorewarnings ) {
+			// Overridable: a new version of a file already on Commons is a
+			// real thing to want, and "Publish anyway" is how it is said.
+			return false;
 		}
 		if ( !licenseWikitext( job.meta ) && !( job.meta.raw || '' ).trim() ) {
 			return false;                    // a file with no licence is deleted
@@ -4627,6 +4657,45 @@
 	/* --------------------------------------------------------- validation */
 
 	/**
+	 * Mark every file whose destination name another file in the batch wants too.
+	 *
+	 * Two files heading for the same title is a collision the API only reports
+	 * once the first one has landed, and the second then overwrites it. This used
+	 * to be worked out inside validateBatch(), which runs only when "Check batch"
+	 * is pressed, and that is a button nobody has to press: a batch numbered from
+	 * a pattern whose counter was not incremented went up in full, each file over
+	 * the last, and the queue said nothing.
+	 *
+	 * It is answered over the whole list rather than over the file that changed,
+	 * because a clash is a property of a pair: renaming one file clears the flag
+	 * on the other, and only a full pass can see that.
+	 *
+	 * @param {Object[]} list
+	 */
+	function markNameClashes( list ) {
+		var seen = {};
+		( list || [] ).forEach( function ( job ) {
+			if ( job.state === STATES.DONE ) {
+				return;                          // its name is spent, not contested
+			}
+			var key = ( job.meta.filename || '' ).toLowerCase(),
+				was = job.nameClash;
+			job.nameClash = !!( key && seen[ key ] );
+			if ( job.nameClash && !seen[ key ].nameClash ) {
+				seen[ key ].nameClash = true;
+				if ( rows[ seen[ key ].id ] ) {
+					rows[ seen[ key ].id ].refreshStatus();
+				}
+			}
+			if ( was !== job.nameClash && rows[ job.id ] ) {
+				rows[ job.id ].refreshStatus();
+			}
+			seen[ key ] = seen[ key ] || job;
+		} );
+	}
+
+
+	/**
 	 * Look over the whole batch at once and report what is not ready.
 	 *
 	 * Pattypan shows the generated description of every file plus a list of
@@ -4644,21 +4713,7 @@
 			notLoaded: [], duplicate: [], clashing: [], unacceptable: [],
 			noLicense: [], missingTemplate: [], deletedName: []
 		};
-		// Two files heading for the same title is a collision the API only
-		// reports once the first one has landed, and the second then overwrites
-		// it. Cheap to catch here, before anything is sent.
-		var seen = {};
-		( list || [] ).forEach( function ( job ) {
-			if ( job.state === STATES.DONE ) {
-				return;
-			}
-			var key = ( job.meta.filename || '' ).toLowerCase();
-			job.nameClash = !!( key && seen[ key ] );
-			if ( job.nameClash ) {
-				seen[ key ].nameClash = true;
-			}
-			seen[ key ] = seen[ key ] || job;
-		} );
+		markNameClashes( list );
 		( list || [] ).forEach( function ( job ) {
 			if ( job.state === STATES.DONE ) {
 				return;
@@ -4819,6 +4874,10 @@
 	 * @return {jQuery.Promise}
 	 */
 	function checkTitles( list ) {
+		// Over every job, not over `list`: this is called with the one file
+		// that was renamed, and renaming it changes whether some OTHER file is
+		// still contested. Cheap, local, and no request at all.
+		markNameClashes( jobs );
 		$.when( loadSiteLimits(), loadTitleBlacklist() ).then( function ( limits ) {
 			list.forEach( function ( job ) {
 				// Said before anything is judged: the pre-stash waits for it,
@@ -4913,6 +4972,10 @@
 							rows[ job.id ].refreshStatus();
 						}
 					} );
+					// The answer decides whether the queue may touch these
+					// files at all, so a name that came back free has to set
+					// them going rather than wait for the next thing to happen.
+					pump();
 				} );
 			} );
 		}, $.Deferred().resolve().promise() );
@@ -4929,6 +4992,7 @@
 	var settings = null,
 		SETTINGS_DEFAULTS = {
 			theme: 'auto',                   // auto | light | dark
+			lang: '',                        // description language; '' follows the interface
 			showLog: false,
 			showNearby: true,
 			showExif: true,
@@ -4987,6 +5051,16 @@
 			} );
 		if ( [ 'auto', 'light', 'dark' ].indexOf( stored.theme ) !== -1 ) {
 			out.theme = stored.theme;
+		}
+		// The interface language is the better guess than English, but it is
+		// still a guess: plenty of people read Commons in English and describe
+		// their files in the language of the place they photographed. This was
+		// reported as a setting that could be written and had no effect,
+		// because nothing here read the key. Shape only: whether Commons has a
+		// template for the code is answered later, from the wiki.
+		if ( typeof stored.lang === 'string' && stored.lang.trim() &&
+			!languageProblem( stored.lang, null ) ) {
+			out.lang = stored.lang.trim().toLowerCase();
 		}
 		if ( CHUNK_CHOICES[ stored.chunkSize ] ) {
 			out.chunkSize = stored.chunkSize;
@@ -5950,8 +6024,16 @@
 		if ( job.nameProblem ) {
 			notes.push( job.nameProblem );
 		}
-		if ( job.nameTaken ) {
-			notes.push( 'Name already taken on Commons' );
+		if ( job.nameTaken && job.state !== STATES.DONE ) {
+			// "Name already taken on Commons" described the wiki and said
+			// nothing about what the queue was going to do about it, which
+			// until now was: publish it anyway and let the server object.
+			notes.push( job.ignorewarnings ?
+				'Name already taken on Commons. It will be published as a new ' +
+					'version over the file that is there.' :
+				'Name already taken on Commons, so this one is held back. ' +
+					'Rename it, or press "Publish anyway" to upload a new ' +
+					'version over the file that is there.' );
 		}
 		if ( job.templateMissing ) {
 			notes.push( 'Commons has no {{' + templateFor( job ) + '}}, so the ' +
@@ -5983,7 +6065,9 @@
 				!job.nameProblem && !job.nameTaken && !job.nameClash );
 		}
 		if ( job.nameClash ) {
-			notes.push( 'Another file in this batch wants the same name' );
+			notes.push( 'Another file in this batch wants the same name, so ' +
+				'both are held back. One would be published over the other, ' +
+				'and neither name can be the right one for both files.' );
 		}
 		if ( job.error ) {
 			notes.push( job.error );
@@ -6037,8 +6121,14 @@
 			}
 		} );
 		this.retry.toggle( job.state === STATES.ERROR );
-		this.force.toggle( job.state === STATES.ERROR && !!job.warnings &&
-			overridable( job.warnings ) );
+		// The second half is new: a file held back BEFORE it was sent never
+		// reaches ERROR and never collects a warning, so the button that says
+		// yes to it was not on screen and the row was a dead end.
+		this.force.toggle(
+			( job.state === STATES.ERROR && !!job.warnings &&
+				overridable( job.warnings ) ) ||
+			( !!job.nameTaken && !job.nameClash && !job.ignorewarnings &&
+				job.state !== STATES.DONE ) );
 		// A published file may be taken off the list too. Nothing is deleted on
 		// Commons by it: the row is a queue entry, and once the file is up
 		// there the entry has done its work. Hiding the button left the list
@@ -7930,7 +8020,7 @@
 		Object.keys( STATES ).forEach( function ( k ) {
 			count[ STATES[ k ] ] = 0;
 		} );
-		var unbound = 0, undescribed = 0;
+		var unbound = 0, undescribed = 0, heldNames = 0;
 		jobs.forEach( function ( j ) {
 			count[ j.state ] = ( count[ j.state ] || 0 ) + 1;
 			if ( !blobs[ j.id ] && j.state !== STATES.DONE && !fullyStashed( j ) ) {
@@ -7938,6 +8028,10 @@
 			}
 			if ( j.state === STATES.NEW && !hasDescription( j.meta ) ) {
 				undescribed++;
+			}
+			if ( j.state !== STATES.DONE && !j.cancelled &&
+				( j.nameClash || ( j.nameTaken && !j.ignorewarnings ) ) ) {
+				heldNames++;
 			}
 		} );
 		var totals = {
@@ -7947,7 +8041,8 @@
 			stashed: count.stashed,
 			error: count.error,
 			undescribed: undescribed,
-			unbound: unbound
+			unbound: unbound,
+			heldNames: heldNames
 		};
 		dialog.summary.setLabel( summaryText( totals ) );
 		// A button that can be pressed but cannot work is worse than a disabled
@@ -9577,6 +9672,7 @@
 			keepBytesBox = new OO.ui.CheckboxInputWidget(),
 			prestashBox = new OO.ui.CheckboxInputWidget(),
 			tidyBox = new OO.ui.CheckboxInputWidget(),
+			langInput = makeLanguageInput( '' ),
 			chunkInput = new OO.ui.DropdownInputWidget( { options: [
 				{ data: 'big', label: 'Fewest requests — up to 32 MB at a time' },
 				{ data: 'balanced', label: 'Balanced — up to 10 MB at a time' },
@@ -9612,6 +9708,11 @@
 			tidyBox.setSelected( settings.tidyPublished !== false );
 			chunkInput.setValue( CHUNK_CHOICES[ settings.chunkSize ] ?
 				settings.chunkSize : DEFAULT_CHUNK );
+			// Empty means "follow the interface", and the placeholder shows
+			// which language that currently is rather than making the reader
+			// work it out from their preferences.
+			langInput.setValue( settings.lang || '' );
+			langInput.$input.attr( 'placeholder', uiLanguage() );
 			renderLicenses();
 			// The batch widgets were built from the module defaults BEFORE the
 			// stored settings arrived, so the panel showed one thing while
@@ -9637,6 +9738,17 @@
 			settings.prestash = prestashBox.isSelected();
 			settings.tidyPublished = tidyBox.isSelected();
 			settings.chunkSize = chunkInput.getValue();
+			// An empty box hands the choice back to the interface language; a
+			// half-typed code is not a choice at all and must not be stored.
+			var wantedLang = String( langInput.getValue() || '' ).trim().toLowerCase();
+			if ( !wantedLang ) {
+				settings.lang = '';
+				defaults.lang = uiLanguage();
+				settleDefaultLanguage();
+			} else if ( !languageProblem( wantedLang, null ) ) {
+				settings.lang = wantedLang;
+				defaults.lang = wantedLang;
+			}
 			refreshLicenseOptions();
 			applySettings();
 			// One edit per keystroke was being posted to Commons. Wait for the
@@ -9653,7 +9765,7 @@
 		}
 
 		[ themeInput, showLog, showNearby, showExif, showDuplicates, keepBytesBox,
-			prestashBox, tidyBox, chunkInput,
+			prestashBox, tidyBox, chunkInput, langInput
 			]
 			.forEach( function ( widget ) {
 				widget.on( 'change', readSettingsForm );
@@ -9730,6 +9842,16 @@
 			label: 'What you want to see',
 			items: [
 				new OO.ui.FieldLayout( themeInput, { label: 'Theme', align: 'top' } ),
+				new OO.ui.FieldLayout( langInput, {
+					label: 'Language a description starts in', align: 'top',
+					classes: [ 'cbu-opt' ],
+					help: 'Left empty this follows your interface language, ' +
+						'which is the better guess than English but is still a ' +
+						'guess: plenty of people read Commons in one language ' +
+						'and describe their photographs in another. Every row ' +
+						'can still be changed one at a time, and a file can ' +
+						'carry descriptions in several languages at once.'
+				} ),
 				new OO.ui.FieldLayout( showNearby, {
 					label: 'Nearby subjects with no image', align: 'inline',
 					classes: [ 'cbu-opt' ] } ),
@@ -9972,6 +10094,12 @@
 		loadSettings().then( function ( loaded ) {
 			if ( loaded.batch ) {
 				$.extend( defaults, loaded.batch );
+			}
+			// After the migrated batch defaults, so an explicit choice wins
+			// over both that and the interface language guessed in init().
+			if ( loaded.lang ) {
+				defaults.lang = loaded.lang;
+				settleDefaultLanguage();
 			}
 			if ( dialog.fillSettingsForm ) {
 				dialog.fillSettingsForm();

@@ -281,6 +281,111 @@ t( 'the destination name is never copyable', function () {
 	assert.ok( keys.indexOf( 'license' ) !== -1 );
 } );
 
+/* ------------------------------------------------- names, before sending */
+
+t( 'a name that is taken or contested stops the file leaving the browser', function () {
+	// Reported on the talk page: "it seems like the tool does not check if the
+	// name is already taken before it publishes all". It did check, and then
+	// published anyway. Both flags were worked out and shown in the row, and
+	// neither eligible() nor stashEligible() read them, so the server refused
+	// the upload after the bytes had crossed. Worst unattended: prepare a
+	// hundred files, forget to increment the counter, come back to one upload.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var eligible = source.slice( source.indexOf( 'function eligible( job )' ),
+		source.indexOf( 'function ready( job )' ) );
+	assert.ok( /if \( job\.nameClash \)\s*\{\s*[^}]*return false/.test( eligible ),
+		'a clash inside the batch has to stop the publish' );
+	assert.ok( /job\.nameTaken && !job\.ignorewarnings/.test( eligible ),
+		'a name already on Commons has to stop it too, unless overridden' );
+
+	var stash = source.slice( source.indexOf( 'function stashEligible( job )' ),
+		source.indexOf( 'function prestashJob' ) );
+	assert.ok( /job\.nameClash \|\| \( job\.nameTaken && !job\.ignorewarnings \)/
+		.test( stash ),
+		'and has to stop the transfer, or the bytes are spent twice' );
+} );
+
+t( 'a clash is only overridable when it is not with our own batch', function () {
+	// "Publish anyway" over a taken name is a new version of a file on Commons,
+	// which is a real thing to want. Over a clash it would mean one file in the
+	// batch overwriting another in the same batch, which nobody means, so no
+	// button offers it and the flag is not consulted.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var eligible = source.slice( source.indexOf( 'function eligible( job )' ),
+		source.indexOf( 'function ready( job )' ) );
+	assert.ok( !/nameClash && !job\.ignorewarnings/.test( eligible ),
+		'ignorewarnings must not let a batch overwrite itself' );
+
+	var force = source.slice( source.indexOf( 'this.force.toggle(' ),
+		source.indexOf( 'this.remove.toggle(' ) );
+	assert.ok( /job\.nameTaken && !job\.nameClash && !job\.ignorewarnings/.test( force ),
+		'a file held before it was ever sent still needs the way out on screen' );
+} );
+
+t( 'a clash is worked out whenever a name changes, not when a button is pressed', function () {
+	// It lived inside validateBatch(), which runs only from "Check batch", so a
+	// batch numbered from a pattern with the counter left alone had no clash
+	// flags at all: every file published over the last one.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.ok( /function markNameClashes\( list \)/.test( source ),
+		'the pass has to exist on its own' );
+	var check = source.slice( source.indexOf( 'function checkTitles( list )' ),
+		source.indexOf( 'function settingsPage' ) );
+	assert.ok( /markNameClashes\( jobs \)/.test( check ),
+		'over every job: renaming one file clears the flag on another' );
+	assert.ok( /\bpump\(\);/.test( check ),
+		'a name that came back free has to set the file going' );
+	var validate = source.slice( source.indexOf( 'function validateBatch( list, bound )' ),
+		source.indexOf( 'function describeReport' ) );
+	assert.ok( /markNameClashes\( list \)/.test( validate ),
+		'and Check batch has to use the same pass, not a second copy of it' );
+} );
+
+t( 'a held file is counted, so a queue that stops says why', function () {
+	// 98 published and 2 held used to read as "100 files · 98 published": no
+	// error, no progress, no reason. That is what a working queue looks like
+	// when it is broken.
+	assert.strictEqual(
+		lib.summaryText( { total: 100, done: 98, heldNames: 2 } ),
+		'100 files · 98 published · 2 held until their names change' );
+	assert.strictEqual(
+		lib.summaryText( { total: 2, heldNames: 1 } ),
+		'2 files · 1 held until its name changes' );
+	assert.strictEqual( lib.summaryText( { total: 3 } ), '3 files · ready to upload',
+		'and says nothing when nothing is held' );
+} );
+
+/* ------------------------------------------------------- default language */
+
+t( 'the description language can be set, not only guessed', function () {
+	// Reported on the talk page: "I found some language setting in a JSON file,
+	// but it does not seem to change the description language". Nothing read
+	// the key. The interface language is a better guess than English and is
+	// still a guess: people read Commons in one language and describe their
+	// photographs in another.
+	assert.strictEqual( lib.parseSettings( '{"lang":"de"}' ).lang, 'de' );
+	assert.strictEqual( lib.parseSettings( '{"lang":"PT-BR"}' ).lang, 'pt-br',
+		'a code is a code whatever case it was typed in' );
+	assert.strictEqual( lib.parseSettings( '{}' ).lang, '',
+		'empty means follow the interface, which is not a stored choice' );
+	assert.strictEqual( lib.parseSettings( '{"lang":"Deutsch"}' ).lang, '',
+		'a language NAME is not a code and must not reach a template' );
+	assert.strictEqual( lib.parseSettings( '{"lang":"  "}' ).lang, '' );
+	assert.strictEqual( lib.parseSettings( '{"lang":7}' ).lang, '' );
+
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var mount = source.slice( source.indexOf( 'function mountWorkspace' ),
+		source.indexOf( 'function workspaceUrl' ) );
+	assert.ok( /loaded\.lang[\s\S]{0,80}defaults\.lang = loaded\.lang/.test( mount ),
+		'reading it is not enough, it has to reach the rows' );
+	assert.ok( mount.indexOf( 'loaded.batch' ) < mount.indexOf( 'loaded.lang' ),
+		'an explicit choice has to win over the migrated batch defaults' );
+} );
+
 /* ---------------------------------------------------------------- dates */
 
 t( 'the calendar reads the day out of a date written in words', function () {
