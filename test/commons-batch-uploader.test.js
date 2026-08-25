@@ -293,6 +293,29 @@ t( 'the calendar reads the day out of a date written in words', function () {
 	assert.strictEqual( lib.isoDate( null ), '' );
 } );
 
+t( 'the calendar is driven by the API CalendarWidget actually has', function () {
+	// Copying metadata down the queue died on
+	// "this.fCalendar.setValue is not a function", which stopped the forEach
+	// over the target rows: the first row got half a copy and the rest got
+	// nothing. mw.widgets.CalendarWidget is the odd one out among the widgets
+	// here — a `date` config with setDate/getDate, no setValue/getValue — and
+	// null, not '', is what clears it.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.ok( !/fCalendar\.(set|get)Value\b/.test( source ),
+		'CalendarWidget has no setValue/getValue' );
+	assert.ok( /new mw\.widgets\.CalendarWidget\( \{ date: isoDate\( m\.date \) \|\| null \}/
+		.test( source ),
+		'it is configured with `date`, and an empty string is not a date' );
+	assert.ok( /fCalendar\.setDate\( isoDate\( m\.date \) \|\| null \)/.test( source ),
+		'a copy that lands a non-ISO date has to clear the picker, not keep the old day' );
+	var handlerAt = source.indexOf( "this.fCalendar.on( 'change'" );
+	var handler = source.slice( handlerAt,
+		source.indexOf( 'var spec = templateSpec(', handlerAt ) );
+	assert.ok( /row\.syncingCalendar/.test( handler ),
+		'setDate() emits change too, so the sync must not be read as a pick' );
+} );
+
 /* ---------------------------------------------------------------- EXIF */
 
 t( 'reads the EXIF timestamp format', function () {

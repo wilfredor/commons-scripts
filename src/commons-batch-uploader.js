@@ -727,6 +727,44 @@
 	}
 
 	/**
+	 * The language a description starts in before anyone chooses one.
+	 *
+	 * English was hard coded, which is the right guess only for people whose
+	 * interface is English. Everyone else had to correct the box on every
+	 * batch. The interface language is the better guess, and it is applied
+	 * before the stored settings are merged over it, so an explicit choice in
+	 * Settings still wins.
+	 *
+	 * @return {string} A MediaWiki language code
+	 */
+	function uiLanguage() {
+		return String( mw.config.get( 'wgUserLanguage' ) || 'en' )
+			.trim().toLowerCase() || 'en';
+	}
+
+	/**
+	 * Correct the default language once Commons has answered about it.
+	 *
+	 * wgUserLanguage can be a variant nobody wrote a language template for,
+	 * "de-formal" being the one German users meet, and a description wrapped
+	 * in a template that does not exist is a red link on every file of the
+	 * batch. When the variant has no template the base subtag takes over. A
+	 * language chosen in Settings is loaded later and is left alone.
+	 */
+	function settleDefaultLanguage() {
+		var code = defaults.lang;
+		if ( !code || code.indexOf( '-' ) === -1 ) {
+			return;
+		}
+		checkTemplatesExist( [ code ] ).then( function ( known ) {
+			var key = templateKey( code );
+			if ( key && known[ key ] === false && defaults.lang === code ) {
+				defaults.lang = code.split( '-' )[ 0 ];
+			}
+		} );
+	}
+
+	/**
 	 * A box that only a real language code gets out of.
 	 *
 	 * Marking a wrong code in red was not enough: it could still be typed, of
@@ -6211,7 +6249,11 @@
 		// A calendar ICON, not a second text box. mw.widgets.DateInputWidget
 		// draws its own input, so putting it beside ours produced exactly what
 		// it looked like: two fields for one date.
-		this.fCalendar = new mw.widgets.CalendarWidget( { value: isoDate( m.date ) } );
+		// CalendarWidget is the one OOUI widget here that does not answer to
+		// setValue/getValue: its API is a `date` config with setDate/getDate,
+		// and only null clears the selection — an empty string is an invalid
+		// date, which it ignores.
+		this.fCalendar = new mw.widgets.CalendarWidget( { date: isoDate( m.date ) || null } );
 		this.fDatePick = new OO.ui.PopupButtonWidget( {
 			icon: 'calendar',
 			framed: false,
@@ -6224,7 +6266,12 @@
 			}
 		} );
 		this.fCalendar.on( 'change', function () {
-			var day = row.fCalendar.getValue();
+			// setDate() emits 'change' as well, so without this a bulk copy
+			// would run the picking logic and shut a popup nobody opened.
+			if ( row.syncingCalendar ) {
+				return;
+			}
+			var day = row.fCalendar.getDate();
 			if ( !day ) {
 				return;
 			}
@@ -7229,7 +7276,12 @@
 		// The description editor is rebuilt rather than set: it is a list.
 		this.fDate.setValue( m.date || '' );
 		if ( this.fCalendar ) {
-			this.fCalendar.setValue( isoDate( m.date ) );
+			this.syncingCalendar = true;
+			try {
+				this.fCalendar.setDate( isoDate( m.date ) || null );
+			} finally {
+				this.syncingCalendar = false;
+			}
 		}
 		this.fSource.setValue( m.source || '' );
 		this.fAuthor.setValue( m.author || '' );
@@ -10334,6 +10386,7 @@
 		started = true;
 		var user = mw.config.get( 'wgUserName' );
 		defaults.author = '[[User:' + user + '|' + user + ']]';
+		defaults.lang = uiLanguage();
 		api = new mw.Api( {
 			// If the session silently rotates to another user (or to anon),
 			// fail loudly instead of publishing under the wrong name.
@@ -10342,6 +10395,7 @@
 		mw.util.addCSS( CSS );
 
 		if ( onWorkspacePage() ) {
+			settleDefaultLanguage();
 			$( '#firstHeading' ).text( 'Batch upload' );
 			if ( storageError ) {
 				$( '#mw-content-text' ).empty().append( $( '<p>' ).text(
