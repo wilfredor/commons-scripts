@@ -2,8 +2,10 @@
 each .js page so both the source and its documentation are findable.
 
 Run:
-    python3 deploy_script_docs.py --dry     # print what would change
-    python3 deploy_script_docs.py           # write to Commons
+    python3 deploy_script_docs.py --dry              # print what would change
+    python3 deploy_script_docs.py                    # create what is missing
+    python3 deploy_script_docs.py --update --dry     # diff the live pages
+    python3 deploy_script_docs.py --update           # rewrite them from here
 
 Why the tag line looks like `// [[Category:...|Key]] <nowiki>`:
 a .js page IS parsed for categories and templates, so wikitext living inside
@@ -13,6 +15,7 @@ links", purely because they BUILD that wikitext in string literals. The
 unclosed <nowiki> after the category link neutralises everything below it,
 which is the convention other Commons scripts use (see User:Aeroid/CatComplete.js).
 """
+import difflib
 import os
 import sys
 
@@ -55,6 +58,15 @@ def doc(name, infobox, body, sortkey=None):
     return infobox + '\n' + body + '\n' + (INSTALL % name) + (FOOT % (sortkey or name))
 
 
+# A screenshot slot for {{Infobox user script}}. The template feeds it to
+# Module:InfoboxImage, so a bare "File:x.jpg" is enough.
+SHOT = (
+    ' | screenshot = File:%s\n'
+    ' | screenshotsize = 300px\n'
+    ' | screenshot-caption = %s\n'
+)
+
+
 def infobox(name, desc, author, status, updated, extra=''):
     return (
         '{{Infobox user script\n'
@@ -76,7 +88,9 @@ PAGES['User:Wilfredor/commons-nominator'] = doc(
     'commons-nominator',
     infobox('commons-nominator',
             'Nominate a file for FP, QI or VI from its own file page',
-            '[[User:Wilfredor|Wilfredor]]', 'Maintained', '2026-06-13'),
+            '[[User:Wilfredor|Wilfredor]]', 'Maintained', '2026-06-13',
+            SHOT % ('Commons nominator user script, Quality Image dialog.jpg',
+                    'The Quality Image dialog, opened from the file page')),
     """== Overview ==
 
 '''commons-nominator''' adds three nomination buttons to every file page, one per \
@@ -107,7 +121,9 @@ PAGES['User:Wilfredor/commons-batch-uploader'] = doc(
     'commons-batch-uploader',
     infobox('commons-batch-uploader',
             'Describe a batch of files first, upload them in a background queue',
-            '[[User:Wilfredor|Wilfredor]]', 'Experimental', '2026-08-12'),
+            '[[User:Wilfredor|Wilfredor]]', 'Experimental', '2026-08-25',
+            SHOT % ('Batch upload user script on Wikimedia Commons, metadata form.jpg',
+                    'The form of one queued file')),
     """== Overview ==
 
 '''commons-batch-uploader''' is an alternative to [[Special:UploadWizard]] for large \
@@ -118,10 +134,12 @@ bar before any metadata can be typed.
 This script inverts that order:
 
 # Pick the files. Nothing is transported yet.
-# Write the metadata immediately — per file, or with "Apply to all" for the \
-description, the categories and the licence.
-# Press '''Start queue'''. A background queue uploads each file and publishes it as \
+# Write the metadata immediately — per file, or by copying the fields of one file \
+down to every file below it.
+# Press '''Publish'''. A background queue uploads each file and publishes it as \
 soon as ''its own'' metadata is ready, three files at a time.
+
+[[File:Batch upload user script on Wikimedia Commons, copying metadata down the queue.jpg|thumb|center|600px|Copying the metadata of one file down the queue, one checkbox per field]]
 
 Because publication follows the upload immediately, the six-hour lifetime of the \
 [[mw:Manual:$wgUploadStashMaxAge|upload stash]] is never a factor — unlike the \
@@ -134,9 +152,10 @@ The queue lives in the browser's IndexedDB: metadata, per-file state and the \
 <code>filekey</code> of anything already stashed. If the tab is closed, the browser \
 crashes or the connection drops, reopening the tool restores every description you \
 typed. File contents are deliberately ''not'' stored — a batch is easily several \
-gigabytes and the storage quota is not — so after a restart the same files must be \
-selected again; they are matched back to their metadata by name, size and \
-modification date.
+gigabytes and the storage quota is not. Files added with '''Add a folder''' are \
+found again by themselves, because the browser remembers the permission for that \
+folder; files dropped one at a time have to be picked again, and are matched back \
+to their metadata by name, size and modification date.
 
 == Notes and limitations ==
 
@@ -146,7 +165,7 @@ service worker, so there is no way to keep uploading in the background.
 name is shown before publication, with a "Publish anyway" button.
 * Destination names are checked against Commons in batches of fifty before anything \
 is transported.
-* The queue starts paused: nothing leaves the browser until '''Start queue''' is \
+* The queue starts paused: nothing leaves the browser until '''Publish''' is \
 pressed, and "Preview wikitext" shows exactly what will be published.
 * Chunked transport, offset continuation and assembly polling come from MediaWiki \
 core's own <code>mw.Api</code> upload module, not from a reimplementation.
@@ -227,7 +246,9 @@ PAGES['User:Wilfredor/commons-listfiles-editor'] = doc(
     'commons-listfiles-editor',
     infobox('commons-listfiles-editor',
             'Rename, describe and categorise files from Special:ListFiles',
-            '[[User:Wilfredor|Wilfredor]]', 'Maintained', '2026-08-24'),
+            '[[User:Wilfredor|Wilfredor]]', 'Maintained', '2026-08-25',
+            SHOT % ('ListFiles editor user script on Wikimedia Commons.jpg',
+                    'A row of [[Special:ListFiles]] opened for editing')),
     """== Overview ==
 
 '''commons-listfiles-editor''' turns [[Special:ListFiles]] into a place where files can be edited, instead of a list you leave in order to edit them.
@@ -276,6 +297,10 @@ SUMMARY = 'Documentation and categorisation of my user scripts'
 
 def main():
     dry = '--dry' in sys.argv
+    # Without this the tool only creates what is missing, so a hand edit on the
+    # wiki is never overwritten by accident. With it the pages below become the
+    # source of truth again, which is what you want after editing this file.
+    update = '--update' in sys.argv
     with open(CREDS) as f:
         user, pwd = [line.strip() for line in f.readlines()[:2]]
     c = Commons(user, pwd)
@@ -303,9 +328,19 @@ def main():
 
     # 2. new documentation pages
     for title, text in PAGES.items():
-        if content(title) is not None:
-            print('SKIP (already exists):', title)
-            continue
+        cur = content(title)
+        if cur is not None:
+            if not update:
+                print('SKIP (already exists):', title)
+                continue
+            if cur.strip() == text.strip():
+                print('SKIP (unchanged):', title)
+                continue
+            if dry:
+                print('--- DIFF', title)
+                sys.stdout.writelines(difflib.unified_diff(
+                    cur.splitlines(True), text.splitlines(True),
+                    'live', 'generated'))
         write(title, text, SUMMARY)
 
     # 3. existing documentation pages: append the category only

@@ -102,6 +102,32 @@ class Commons:
             bot=1,
         )
 
+    def upload(self, path, filename, text, comment, ignore_warnings=False):
+        """Upload a local file in one request.
+
+        Warnings are NOT ignored by default, so an existing name or an exact
+        duplicate comes back as a warning instead of quietly overwriting
+        somebody's file.
+        """
+        data = dict(
+            action="upload",
+            filename=filename,
+            text=text,
+            comment=comment,
+            token=self.csrf,
+            format="json",
+        )
+        if ignore_warnings:
+            data["ignorewarnings"] = 1
+        with open(path, "rb") as fh:
+            r = self.s.post(
+                API, data=data,
+                files={"file": (filename, fh, "application/octet-stream")},
+                timeout=300,
+            )
+        r.raise_for_status()
+        return r.json()
+
     def edit(self, title, text, summary, minor=False, bot=True):
         res = self._post(
             action="edit",
