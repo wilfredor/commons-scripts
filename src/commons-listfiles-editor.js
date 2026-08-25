@@ -423,6 +423,19 @@
 		} );
 		this.fCats.setValue( readCategories( page.text ) );
 
+		// What the page said when it was opened. "Edited" means the user
+		// changed one of these, NOT that the writer would produce different
+		// bytes: a description stored as {{pt-br|text}} comes back out as
+		// {{pt-br|1=text}}, which is safer and is still not a change anybody
+		// asked for. Comparing values instead of bytes is what stops an
+		// untouched row from claiming it has unsaved work.
+		this.original = {
+			name: bare,
+			lang: first.lang || 'en',
+			text: first.text,
+			categories: readCategories( page.text ).join( '\u001f' )
+		};
+
 		// The toolbar's count is this question asked of every open row, so it
 		// has to be asked again whenever any of them changes.
 		[ this.fName, this.fLang, this.fDesc, this.fCats ].forEach( function ( widget ) {
@@ -500,13 +513,20 @@
 		}
 		var bare = this.title.replace( /^File:/, '' ),
 			wanted = this.fName.getValue().trim(),
-			descriptions = [ {
-				lang: this.fLang.getValue().trim().toLowerCase(),
-				text: this.fDesc.getValue()
-			} ].concat( this.otherLanguages ),
+			lang = this.fLang.getValue().trim().toLowerCase(),
+			body = this.fDesc.getValue(),
+			cats = this.fCats.getValue(),
+			untouched = this.original &&
+				wanted === this.original.name &&
+				lang === this.original.lang &&
+				body === this.original.text &&
+				cats.join( '\u001f' ) === this.original.categories;
+		if ( untouched ) {
+			return null;
+		}
+		var descriptions = [ { lang: lang, text: body } ].concat( this.otherLanguages ),
 			text = writeCategories(
-				writeDescriptions( this.page.text, descriptions ),
-				this.fCats.getValue()
+				writeDescriptions( this.page.text, descriptions ), cats
 			);
 		if ( text === this.page.text && wanted === bare ) {
 			return null;

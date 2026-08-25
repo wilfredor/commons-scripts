@@ -7,6 +7,7 @@
  * patching functions are held to the byte.
  */
 var assert = require( 'assert' );
+var fs = require( 'fs' );
 var path = require( 'path' );
 var lib = require( path.join( __dirname, '..', 'src', 'commons-listfiles-editor.js' ) );
 
@@ -152,6 +153,26 @@ t( 'a heading template is not the page template', function () {
 } );
 
 /* --------------------------------------------------------- behaviour */
+
+t( 'a description stored without 1= does not make the row look edited', function () {
+	// A real page on Commons had {{pt-br|text}}. The writer emits
+	// {{pt-br|1=text}}, which is safer, and the round trip therefore differed
+	// by three characters, so an untouched row claimed unsaved work and the
+	// browser asked to confirm leaving the page.
+	var page = PAGE.replace( '{{en|1=A stone bridge}}', '{{en|A stone bridge}}' );
+	assert.deepStrictEqual( lib.readDescriptions( page ),
+		[ { lang: 'en', text: 'A stone bridge' } ],
+		'the positional form is the same description' );
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-listfiles-editor.js' ), 'utf8' );
+	var pending = source.slice( source.indexOf( 'RowEditor.prototype.pending' ),
+		source.indexOf( 'RowEditor.prototype.finish' ) );
+	assert.ok( /untouched/.test( pending ) && /this\.original/.test( pending ),
+		'edited has to mean the user changed a value, not that the writer ' +
+		'produces different bytes' );
+	assert.ok( /body === this\.original\.text/.test( pending ) &&
+		/cats\.join\( '\\u001f' \) === this\.original\.categories/.test( pending ) );
+} );
 
 t( 'a saved row closes itself, a failed one stays open', function () {
 	var fs = require( 'fs' );
