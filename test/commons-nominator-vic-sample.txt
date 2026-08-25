@@ -1,0 +1,110 @@
+{{TOCleft}} ''You can submit new nominations starting on [[COM:VIC]].''{{-}} 
+== Pending valued image candidates ==
+{| class="messagebox standard-talk" style="background-color:var(--background-color-warning-subtle,#fdf4d8); color:var(--color-base,#202122);"
+|-<!-- VICBOT_ON -->
+| style="text-align:center" | '''Refresh page for new nominations: {{purge}}'''
+|} 
+{{VIC-graph-closed}}
+
+<!-- OLDEST NOMINATIONS AT TOP -->
+<!-- ADD NEW NOMINATIONS AS LAST ENTRY IN THE TEMPLATE UNDER THE SECTION 
+<!-- CALLED "=== New valued image nominations===" -->
+
+=== New valued image nominations ===
+
+<!--
+}} 
+
+  bn: নতুন মনোনয়ন তালিকার শীর্ষে যোগ করবেন না।
+  cs: Nepřidávejte nové nominace na začátek seznamu.
+  de: Bitte keine Nominierungen am Anfang der Liste.
+  en: DO NOT ADD NEW NOMINATIONS AT THE TOP OF THE LIST.
+  es: NO AÑADAS NOMINACIONES AL INICIO DE LA LISTA.
+  fa: نامزدهای جدید را در صدر لیست قرار ندهید.
+  fr: NE PAS AJOUTER LES NOUVELLES CANDIDATURES EN HAUT DE LA LISTE.
+  gu: નવાં નામાંકનને યાદીની ટોચમાં ન ઉમેરો.
+  hi: नए नामांकन को लिस्ट की शुरुआत में न रखें। 
+  it: NON AGGIUNGERE LE NUOVE CANDIDATURE IN CIMA ALLA LISTA
+  pl: Nie dodawaj nowych nominacji na górze listy.
+  ru: НЕ ДОБАВЛЯЙТЕ НОВЫЕ НОМИНАЦИИ В НАЧАЛО СПИСКА
+  sr: Нове номинације додај на крају листе
+  uk: НЕ ДОДАВАЙТЕ НОВІ НОМІНАЦІЇ СПОЧАТКУ СПИСКУ.
+  zh: 请勿在列表的顶端添加提名图片。
+ 
+
+-------------------------------------------------------------------  -->
+
+
+{{VICs
+|Airbus A330-300 of Aeroflot at Irkoutsk- Airport.jpg
+|SanAgustin-IglesiaFatimaMDP.jpg
+|Brihadeswara Temple in ivory.jpg
+|(MHNT) Lewisia cotyledon (Siskiyou lewisia ) - Flower and buds.jpg
+|(Bemberg Foundation) - 'Armor 'with lions' by Giovanni Paolo Negroli (Milan 1540-1545).jpg
+|Château de Montmorency de Montigny-en-Ostrevent.jpg
+|European badger (Meles meles taxus) Drenthe.jpg
+|European badger (Meles meles taxus) head Drenthe.jpg
+|European badger (Meles meles taxus) climbing Drenthe.jpg
+|Sculpture of Ciokaraine M'Barungu.jpg
+|Abraham Lincoln 1846 47 interpreted Gemini.png
+|Vexillum michaui 01.jpg
+|(MHNT) Pieris japonica (leaves).jpg
+|(Bemberg Foundation) - Charles Camoin - The Port of Cassis (Sunrise). Oil on canvas (1905).jpg
+|Lampe à inscription souveraine anonyme - Louvre OA 7569.jpg
+|L’Adoration des Mages par Luca Signorelli.jpg
+|Freiburg Münster linkes Seitenschiff Bäckerfenster 01.jpg
+|Common tern (Sterna hirundo) with common roach (Rutilus rutilus) Haff Reimech.jpg
+|Common terns (Sterna hirundo) fighting Haff Reimech.jpg
+|Fork-tailed sunbird (Aethopyga christinae latouchii) male Double Haven 2.jpg
+|Friens, terpdorp in de gemeente Leeuwarden. 23-03-2026. (actm.) 10.jpg
+|Barcania chalingi tigaensis 01.jpg
+|(MHNT) Urtica urens - leaves.jpg
+|(Venice) La Madone de 'Riva ca' di Dio'.jpg
+|Црква „Марија Магдалена“ - Стар Дојран.jpg
+|Црква „Св. Илија“ - Велушина.jpg
+|Црква „Св. Богородица“ - Долно Егри 2.jpg
+|Stèle funéraire d'Amīn al-Dīn (Louvre – MAO 99).jpg
+|Gaudí (1878)-restaured.jpg
+|Charles Desavary - Vue animée de la falaise et du bourg d'Ault dans la Somme.- (1884).jpg
+|Volachlamys tranquebaria 01.jpg
+|Spot-breasted Fantail in Saswad August 2025 by Tisha Mukherjee 02.jpg
+|(MHNT) Pilea peperomioides Foliage.jpg
+|(Bemberg Foundation) - 'Mars' by John of Bologna (Giambologna) Bronze.jpg
+|Collégiale Saint-Pierre de Douai (92705).jpg
+|Statuette anthropomorphe - Civilisation Sao - Site de Tago, Tchad (700-1000).jpg
+|Leucistic Indian peahen (Pavo cristatus) and chick Lake Ohrid.jpg
+|Scarlet-backed flowerpecker (Dicaeum cruentatum) male Double Haven.jpg
+|Nursery web spider (Pisaura mirabilis) 2.jpg
+|Bateau à vapeur Italie (CGN) sur le Léman.jpg
+|Brooklyn Bridge and the Lower Manhattan skyline from Pebble Beach, New York.jpg
+|Julien Gagliardini, Le Bourg d'Ault, circa 1882, (collections du Musée de Picardie à Amiens).jpg
+|Volachlamys tranquebaria 02.jpg
+|Tommaso Rangone.jpg
+|(Venice) Town and Fort of Maina in the Morea (Peloponnese) - Forteress of Famangosta Cyprus - 1686.jpg
+|Bas-relief Maya Classique - Palenque, Mexique.jpg
+|Cape dwarf gecko (Lygodactylus capensis) Kruger.jpg
+|Flap-necked chameleon (Chamaeleo dilepis) Kruger 2.jpg
+|Rainbow skink (Trachylepis margaritifera) female Kruger.jpg
+|Statuette de sanglier - Colline de Titelberg (IIe s. ap. J.-C.) - Louvre Br 1088.1.jpg
+|Léon Cogniet - Falaise et mer au bourg d'Ault (1874).jpg
+
+
+<!--ADD NEW NOMINATIONS ABOVE THIS LINE--->
+<!---- Remember to include the pipe character | at the beginning of the new entry line: 
+|Example.jpg ---->
+}}
+
+
+'''I have added the following to the VI Nomination ProcedureːPlease ensure you have the [[Special:Preferences#mw-prefsection-gadgets:~:text=FastCCI|FastCCI gadget]] enabled. You should use this to identify existing VIs with similar scopes. Note that if an image shows up as FP or QI it may also be a Valued Image.''' [[User:Charlesjsharp|Charlesjsharp]] ([[User talk:Charlesjsharp|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 11:10, 12 January 2026 (UTC)
+
+
+</noinclude>
+
+== Closed valued image candidates ==
+* [[:Category:Promoted valued image candidates|Promoted valued image candidates]]
+* [[:Category:Declined valued image candidates|Declined valued image candidates]]
+
+
+<noinclude>
+{{Commons:Valued image candidates/Most valued review candidate list}}
+</noinclude>

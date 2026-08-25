@@ -1,0 +1,14 @@
+# Every test suite is plain Node assertions with no build step and no
+# dependencies, which is deliberate: a tool that needs a toolchain to be
+# understood is a tool that stops being maintained.
+stages:
+  - test
+
+test:
+  stage: test
+  image: node:20-alpine
+  script:
+    - for f in test/*.test.js; do echo "== $f"; node "$f" || exit 1; done
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH

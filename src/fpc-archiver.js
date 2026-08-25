@@ -1,0 +1,4745 @@
+// [[Category:User scripts by Wilfredor|fpc-archiver]] <nowiki>
+/*
+ * FPC Archiver — Wilfredor
+ *
+ * Closes Commons FPC nominations using the canonical FPCBot rules.
+ * Adds a "Close…" button on every nomination heading, and an
+ * "Auto-close expired" bar at the top of the page.
+ *
+ * Rules implemented (per User:FPCBot source):
+ *   - Voting period: 9 days.
+ *   - Featured iff:  support >= 7 AND support >= 2 * oppose.
+ *   - Rules of the 5th day (single-image noms only):
+ *       * Hopeless:        support <= 1                  -> not featured.
+ *       * Clear winner:    support >= 10 AND oppose == 0 -> featured.
+ *   - Cancellation:   {{Withdraw}} / {{FPX}} / {{FPD}}    -> withdrawn / FPXed / FPDed.
+ *     (Bot waits 1 day since last edit before archiving.)
+ *
+ * Output template (used by the bot's review step):
+ *   {{FPC-results-reviewed|support=X|oppose=Y|neutral=Z|featured=yes|no|gallery=...|sig=~~~~}}
+ *
+ * Heading is updated to:
+ *   === [[:File:X.jpg]], featured ===          (promoted)
+ *   === [[:File:X.jpg]], not featured ===      (rejected, withdrawn, FPXed, FPDed)
+ *
+ * Note: FPCBot does the rest of the archival work — moving the file to galleries,
+ * tagging the file page with {{Assessments|featured=1}}, adding the per-user
+ * "Featured pictures by User:X" category, etc. — on its next run.
+ *
+ * Install: add to your Special:MyPage/common.js as
+ *     mw.loader.load('/w/index.php?title=User:Wilfredor/fpc-archiver.js&action=raw&ctype=text/javascript');
+ */
+( function () {
+    'use strict';
+
+    // Under Node (the test runner) there is no mw, so nothing may touch it at
+    // module level and the early page-guards move into the bootstrap at the
+    // foot of the file. This mirrors fpc-voter.js, which is testable for the
+    // same reason. Without it the whole file is unreachable from a test.
+    var IS_BROWSER = typeof mw !== 'undefined' && !!mw.config && !!mw.loader;
+    var page = IS_BROWSER ? ( mw.config.get( 'wgPageName' ) || '' ) : '';
+    var isFpcPage = /^Commons:Featured_picture_candidates(\/|$)/.test( page );
+
+    var VOTING_DAYS = 9;
+    var FIFTH_DAY = 5;
+    // Each user keeps their own whitelist under their own userspace, so the
+    // script can be installed by anyone without trying to write to a page they
+    // don't own.
+    var WHITELIST_PAGE = 'User:' +
+        ( ( IS_BROWSER && mw.config.get( 'wgUserName' ) ) || 'Anonymous' ) + '/fpc-eligible-users.json';
+    var WHITELIST_TTL_DAYS = 90; // re-verify eligible users after this many days
+    var noms = [];
+    var whitelist = {}; // { username: { eligible, editcount, ageDays, checkedAt } }
+    var whitelistLoaded = false;
+    var whitelistDirty = false;
+    // Cache kept by the image-info helper.
+    var imageInfoCache = {};
+    var fpcTipEl = null;
+
+    // Stamped by upload_fpc_scripts.py when it deploys, and said out loud once:
+    // "the closer is not there" and "the closer is there and did nothing" look
+    // identical from outside, and one console line tells them apart.
+    var SCRIPT_VERSION = 'dev';
+    var uiStarted = false;
+
+    function startUi() {
+        if ( uiStarted ) return;
+        mw.loader.using( [ 'mediawiki.api', 'mediawiki.notification', 'mediawiki.util' ] )
+            .done( function () {
+                if ( uiStarted ) return;
+                uiStarted = true;
+                console.info( '[fpc-archiver] build ' + SCRIPT_VERSION + ' — ready' );
+                init();
+            } );
+    }
+
+    if ( IS_BROWSER && mw.config.get( 'wgNamespaceNumber' ) !== -1 && isFpcPage ) {
+        // Nomination (FP/QIC/VIC) lives in commons-nominator.js; this script is
+        // the FPC closer only.
+        startUi();
+        // A tab that is not being rendered never runs requestAnimationFrame,
+        // and MediaWiki flushes its stylesheets from inside one, so a module
+        // can sit in 'executing' for ever and mw.loader.using() never resolves.
+        // Measured on 2026-08-24: in a background tab mediawiki.notification
+        // stayed 'executing' and the closer never appeared. Opening half a
+        // dozen FPC pages in background tabs is exactly how a closer works, so
+        // the load is tried again the moment the tab is looked at.
+        document.addEventListener( 'visibilitychange', function () {
+            if ( !document.hidden ) {
+                startUi();
+            }
+        } );
+    }
+
+    function init() {
+        var api = new mw.Api();
+        injectStyles();
+        loadWhitelist( api );
+        loadPersonalStats( api );
+        // Dedupe by nomPage: the main FPC page transcludes candidate_list
+        // AND daily logs, so the same nom can appear with two .mw-heading
+        // anchors. Keep only the first occurrence so rule-11 and the rest
+        // of the per-nom logic don't double-count.
+        var seenNomPages = {};
+        document.querySelectorAll( '.mw-heading' ).forEach( function ( head ) {
+            var nomPage = headingNomPage( head );
+            if ( !nomPage ) return;
+            if ( seenNomPages[ nomPage ] ) return;
+            seenNomPages[ nomPage ] = true;
+            // fileTitle is what comes after "Commons:Featured picture candidates/".
+            // Handles "File:Foo.jpg", "File:Foo.jpg/2" (renomination), "Set/Bar", "removal/File:Baz.jpg".
+            var rest = nomPage.replace( /^Commons:Featured picture candidates\//, '' );
+            // Strip a trailing "/2", "/3", etc. for display purposes
+            var fileTitle = rest.replace( /\/\d+$/, '' );
+            var entry = {
+                head: head,
+                fileTitle: fileTitle,
+                nomPage: nomPage,
+                isRenomination: /\/\d+$/.test( rest ),
+                isSet: /^Set\//.test( rest ),
+                isDelist: /^removal\//.test( rest ),
+                status: 'unloaded'
+            };
+            noms.push( entry );
+            attachWidget( entry, api );
+            compactNomMetadata( entry );
+        } );
+        attachBulkBar( api );
+        collapsePageIntro();
+        prefetchAll( api );
+        installUnloadGuard();
+        resumePendingCloses( api );
+        setupImageNotes( api );
+    }
+
+    // In-place image notes on the FPC main page. The wpImageAnnotator gadget
+    // wraps every nom\'s image in a wpImageAnnotatorEnable div pointing at the
+    // nom subpage. The gadget itself only shows / adds notes when the current
+    // page IS the subpage. This bridges the gap: for every transcluded wrapper
+    // on the FPC main page we read the subpage wikitext, render {{ImageNote}}
+    // rectangles over the image, and let the user click-drag to add new ones
+    // (which then write back to the subpage).
+    function setupImageNotes( api ) {
+        var wrappers = Array.prototype.slice.call(
+            document.querySelectorAll( '.wpImageAnnotatorEnable' )
+        );
+        if ( !wrappers.length ) return;
+        // Build a queue: each wrapper paired with its subpage title + image.
+        var queue = [];
+        wrappers.forEach( function ( w ) {
+            var full = w.querySelector( '.wpImageAnnotatorFullName' );
+            var subpage = full && ( full.textContent || '' ).trim();
+            var img = w.querySelector( '.wpImageAnnotatorFile img, img' );
+            if ( !subpage || !img ) return;
+            queue.push( { wrapper: w, subpage: subpage, img: img } );
+        } );
+        if ( !queue.length ) return;
+        // Batch-fetch the subpages in groups of 30.
+        for ( var s = 0; s < queue.length; s += 30 ) {
+            ( function ( slice ) {
+                api.get( {
+                    action: 'query',
+                    titles: slice.map( function ( q ) { return q.subpage; } ).join( '|' ),
+                    prop: 'revisions',
+                    rvprop: 'content', rvslots: 'main',
+                    format: 'json', formatversion: 2
+                } ).done( function ( res ) {
+                    var pages = ( res && res.query && res.query.pages ) || [];
+                    var byTitle = {};
+                    pages.forEach( function ( p ) {
+                        try {
+                            byTitle[ p.title ] = p.revisions[ 0 ].slots.main.content;
+                        } catch ( e ) {}
+                    } );
+                    slice.forEach( function ( q ) {
+                        var wt = byTitle[ q.subpage ] || '';
+                        if ( !wt ) return;
+                        var notes = parseImageNotes( wt );
+                        attachNoteLayer( q.wrapper, q.img, q.subpage, notes, api );
+                    } );
+                } );
+            } )( queue.slice( s, s + 30 ) );
+        }
+    }
+
+    function parseImageNotes( wt ) {
+        // {{ImageNote|id=N|x=X|y=Y|w=W|h=H|dimx=DX|dimy=DY|style=N}}
+        //   <free-form text spanning multiple lines>
+        // {{ImageNoteEnd|id=N}}
+        var notes = [];
+        var re = /\{\{\s*ImageNote\s*\|([^}]+)\}\}([\s\S]*?)\{\{\s*ImageNoteEnd\s*\|\s*id\s*=\s*(\d+)\s*\}\}/g;
+        var m;
+        while ( ( m = re.exec( wt ) ) ) {
+            var params = {};
+            m[ 1 ].split( '|' ).forEach( function ( p ) {
+                var eq = p.indexOf( '=' );
+                if ( eq < 0 ) return;
+                params[ p.slice( 0, eq ).trim() ] = p.slice( eq + 1 ).trim();
+            } );
+            notes.push( {
+                id: parseInt( params.id || m[ 3 ], 10 ),
+                x: parseInt( params.x, 10 ) || 0,
+                y: parseInt( params.y, 10 ) || 0,
+                w: parseInt( params.w, 10 ) || 0,
+                h: parseInt( params.h, 10 ) || 0,
+                dimx: parseInt( params.dimx, 10 ) || 0,
+                dimy: parseInt( params.dimy, 10 ) || 0,
+                style: params.style || '1',
+                text: m[ 2 ].trim()
+            } );
+        }
+        return notes;
+    }
+
+    function attachNoteLayer( wrapper, img, subpage, notes, api ) {
+        // Suppress the native browser tooltip from img title= / parent
+        // anchor title= attributes — those appear in addition to the loupe
+        // and our note tooltip, creating triple-overlay visual noise. Keep
+        // the alt= attribute intact for accessibility / screen readers.
+        if ( img.hasAttribute( 'title' ) ) {
+            img.dataset.fpcOrigTitle = img.getAttribute( 'title' );
+            img.removeAttribute( 'title' );
+        }
+        var parentLink = img.closest( 'a' );
+        if ( parentLink && parentLink.hasAttribute( 'title' ) ) {
+            parentLink.dataset.fpcOrigTitle = parentLink.getAttribute( 'title' );
+            parentLink.removeAttribute( 'title' );
+        }
+        function build() {
+            if ( !img.complete || !img.naturalWidth ) {
+                img.addEventListener( 'load', build, { once: true } );
+                return;
+            }
+            // The image\'s parent container becomes positioning context.
+            var ctn = img.parentNode;
+            if ( !ctn ) return;
+            if ( getComputedStyle( ctn ).position === 'static' ) {
+                ctn.style.position = 'relative';
+            }
+            var layer = ctn.querySelector( ':scope > .fpc-archiver-notes-layer' );
+            if ( layer ) layer.remove();
+            layer = document.createElement( 'div' );
+            layer.className = 'fpc-archiver-notes-layer';
+            // Default: pointer-events:none so the loupe (zoom tool) still
+            // receives clicks on the image. The toggle button below flips
+            // the layer into add-mode when the user wants to draw a note.
+            layer.dataset.mode = 'view';
+            layer.style.pointerEvents = 'none';
+            ctn.appendChild( layer );
+            // Toggle button placed BELOW the image (not over it). Switches
+            // between view mode (loupe still works) and add mode (click-drag
+            // captured for drawing a new note rectangle).
+            var toggle = document.createElement( 'button' );
+            toggle.type = 'button';
+            toggle.className = 'fpc-archiver-notes-toggle';
+            toggle.textContent = '📝 Add note';
+            toggle.title = 'Toggle add-note mode (loupe disabled while drawing)';
+            toggle.addEventListener( 'click', function ( e ) {
+                e.preventDefault();
+                e.stopPropagation();
+                if ( layer.dataset.mode === 'view' ) {
+                    layer.dataset.mode = 'add';
+                    layer.style.pointerEvents = 'auto';
+                    toggle.textContent = '✕ Stop adding';
+                    toggle.classList.add( 'fpc-archiver-notes-toggle-active' );
+                } else {
+                    layer.dataset.mode = 'view';
+                    layer.style.pointerEvents = 'none';
+                    toggle.textContent = '📝 Add note';
+                    toggle.classList.remove( 'fpc-archiver-notes-toggle-active' );
+                }
+            } );
+            // Anchor the button just after the image\'s file/figure container.
+            var anchor = img.closest( '.wpImageAnnotatorFile, .thumb, figure, .floatright, .floatleft' ) || ctn;
+            if ( anchor && anchor.parentNode ) {
+                anchor.parentNode.insertBefore( toggle, anchor.nextSibling );
+            } else {
+                ctn.appendChild( toggle );
+            }
+
+            function sync() {
+                var rect = img.getBoundingClientRect();
+                var ctnRect = ctn.getBoundingClientRect();
+                layer.style.top = ( rect.top - ctnRect.top ) + 'px';
+                layer.style.left = ( rect.left - ctnRect.left ) + 'px';
+                layer.style.width = rect.width + 'px';
+                layer.style.height = rect.height + 'px';
+                var sx = rect.width / img.naturalWidth;
+                var sy = rect.height / img.naturalHeight;
+                layer.querySelectorAll( '.fpc-archiver-note' ).forEach( function ( el ) {
+                    var n = el._note;
+                    if ( !n ) return;
+                    var rx = n.dimx ? rect.width  / n.dimx : sx;
+                    var ry = n.dimy ? rect.height / n.dimy : sy;
+                    el.style.left = ( n.x * rx ) + 'px';
+                    el.style.top  = ( n.y * ry ) + 'px';
+                    el.style.width  = ( n.w * rx ) + 'px';
+                    el.style.height = ( n.h * ry ) + 'px';
+                } );
+            }
+            // Render existing notes
+            notes.forEach( function ( n ) {
+                var el = document.createElement( 'div' );
+                el.className = 'fpc-archiver-note';
+                el._note = n;
+                el.dataset.noteId = n.id;
+                var tip = document.createElement( 'div' );
+                tip.className = 'fpc-archiver-note-tip';
+                tip.textContent = n.text;
+                el.appendChild( tip );
+                layer.appendChild( el );
+            } );
+            sync();
+            window.addEventListener( 'resize', sync );
+            // Re-sync periodically in case the image lazy-loads or the layout
+            // changes (vote panel expanding, etc.).
+            var resizeObs = new ResizeObserver( sync );
+            try { resizeObs.observe( img ); } catch ( e ) {}
+
+            // Click-drag to add a new note. The layer captures mousedown only
+            // on empty space; existing notes get pointer-events:auto so they
+            // bubble before reaching the layer.
+            setupNoteAddHandler( layer, img, subpage, notes, api, sync );
+        }
+        build();
+    }
+
+    function setupNoteAddHandler( layer, img, subpage, notes, api, sync ) {
+        var draft = null, startX = 0, startY = 0, drawing = false;
+        layer.addEventListener( 'mousedown', function ( e ) {
+            if ( e.target !== layer ) return; // click on existing note
+            var r = layer.getBoundingClientRect();
+            startX = e.clientX - r.left;
+            startY = e.clientY - r.top;
+            drawing = true;
+            draft = document.createElement( 'div' );
+            draft.className = 'fpc-archiver-note-draft';
+            draft.style.left = startX + 'px';
+            draft.style.top  = startY + 'px';
+            draft.style.width = '0px';
+            draft.style.height = '0px';
+            layer.appendChild( draft );
+            e.preventDefault();
+        } );
+        document.addEventListener( 'mousemove', function ( e ) {
+            if ( !drawing ) return;
+            var r = layer.getBoundingClientRect();
+            var x = e.clientX - r.left;
+            var y = e.clientY - r.top;
+            draft.style.left = Math.min( startX, x ) + 'px';
+            draft.style.top  = Math.min( startY, y ) + 'px';
+            draft.style.width  = Math.abs( x - startX ) + 'px';
+            draft.style.height = Math.abs( y - startY ) + 'px';
+        } );
+        document.addEventListener( 'mouseup', function () {
+            if ( !drawing ) return;
+            drawing = false;
+            // Swallow the click event that the browser fires right after
+            // mouseup. Without this, the click bubbles to the underlying
+            // [[File:X.jpg|…]] anchor and the file description page opens
+            // in a new tab as soon as the user releases the drag.
+            var swallow = function ( e ) { e.preventDefault(); e.stopPropagation(); };
+            document.addEventListener( 'click', swallow, true );
+            setTimeout( function () { document.removeEventListener( 'click', swallow, true ); }, 400 );
+            var w = parseInt( draft.style.width, 10 )  || 0;
+            var h = parseInt( draft.style.height, 10 ) || 0;
+            if ( w < 8 || h < 8 ) { draft.remove(); return; }
+            // Convert rendered-pixel coords back to image\'s natural coords.
+            var rect = img.getBoundingClientRect();
+            var sx = img.naturalWidth  / rect.width;
+            var sy = img.naturalHeight / rect.height;
+            var nx = Math.round( parseInt( draft.style.left, 10 ) * sx );
+            var ny = Math.round( parseInt( draft.style.top,  10 ) * sy );
+            var nw = Math.round( w * sx );
+            var nh = Math.round( h * sy );
+            // Polished modal in place of the native prompt — multi-line input,
+            // Cancel/Add buttons, Esc + Ctrl+Enter shortcuts.
+            promptNoteText( function ( text ) {
+                if ( !text ) { draft.remove(); return; }
+                draft.style.opacity = '0.5';
+                saveImageNoteInner( text );
+            } );
+            function saveImageNoteInner( text ) {
+            saveImageNote( subpage, notes, nx, ny, nw, nh, img.naturalWidth, img.naturalHeight, text, api )
+                .then( function ( newId ) {
+                    notes.push( { id: newId, x: nx, y: ny, w: nw, h: nh, dimx: img.naturalWidth, dimy: img.naturalHeight, style: '2', text: text } );
+                    draft.remove();
+                    var el = document.createElement( 'div' );
+                    el.className = 'fpc-archiver-note';
+                    el._note = notes[ notes.length - 1 ];
+                    el.dataset.noteId = newId;
+                    var tip = document.createElement( 'div' );
+                    tip.className = 'fpc-archiver-note-tip';
+                    tip.textContent = text;
+                    el.appendChild( tip );
+                    layer.appendChild( el );
+                    sync();
+                    mw.notify( 'Image note added (#' + newId + ')', { type: 'success' } );
+                } )
+                .catch( function ( err ) {
+                    draft.remove();
+                    mw.notify( 'Failed to save note: ' + ( ( err && err.message ) || err ), { type: 'error' } );
+                } );
+            }
+        } );
+    }
+
+    function promptNoteText( cb ) {
+        var existing = document.querySelector( '.fpc-archiver-note-modal-overlay' );
+        if ( existing ) existing.remove();
+        var ov = document.createElement( 'div' );
+        ov.className = 'fpc-archiver-note-modal-overlay';
+        var modal = document.createElement( 'div' );
+        modal.className = 'fpc-archiver-note-modal';
+        modal.innerHTML =
+            '<div class="fpc-archiver-note-modal-head">Add image note</div>' +
+            '<textarea class="fpc-archiver-note-modal-ta" placeholder="Describe what this region shows..."></textarea>' +
+            '<div class="fpc-archiver-note-modal-hint">Ctrl/⌘+Enter to submit · Esc to cancel</div>' +
+            '<div class="fpc-archiver-note-modal-actions">' +
+            '  <button type="button" class="fpc-archiver-note-modal-cancel">Cancel</button>' +
+            '  <button type="button" class="fpc-archiver-note-modal-submit">Add note</button>' +
+            '</div>';
+        ov.appendChild( modal );
+        document.body.appendChild( ov );
+        var ta = modal.querySelector( '.fpc-archiver-note-modal-ta' );
+        var ok = modal.querySelector( '.fpc-archiver-note-modal-submit' );
+        var no = modal.querySelector( '.fpc-archiver-note-modal-cancel' );
+        setTimeout( function () { ta.focus(); }, 50 );
+        function done( v ) { ov.remove(); cb( v ); }
+        ok.addEventListener( 'click', function () { done( ta.value.trim() || null ); } );
+        no.addEventListener( 'click', function () { done( null ); } );
+        ta.addEventListener( 'keydown', function ( e ) {
+            if ( e.key === 'Enter' && ( e.ctrlKey || e.metaKey ) ) { e.preventDefault(); ok.click(); }
+            else if ( e.key === 'Escape' ) { e.preventDefault(); no.click(); }
+        } );
+    }
+
+    function saveImageNote( subpage, existing, x, y, w, h, dimx, dimy, text, api ) {
+        return api.get( {
+            action: 'query', titles: subpage,
+            prop: 'revisions', rvprop: 'content', rvslots: 'main',
+            format: 'json', formatversion: 2
+        } ).then( function ( res ) {
+            var page = res.query.pages[ 0 ];
+            if ( page.missing ) throw new Error( 'Subpage missing.' );
+            var wt = page.revisions[ 0 ].slots.main.content;
+            // Re-parse to determine the next free id (could differ from
+            // `existing` if another editor added notes in the meantime).
+            var fresh = parseImageNotes( wt );
+            var maxId = fresh.reduce( function ( a, n ) { return Math.max( a, n.id || 0 ); }, 0 );
+            var newId = maxId + 1;
+            var noteBlock = '{{ImageNote|id=' + newId +
+                '|x=' + x + '|y=' + y + '|w=' + w + '|h=' + h +
+                '|dimx=' + dimx + '|dimy=' + dimy + '|style=2}}\n' +
+                text + '\n{{ImageNoteEnd|id=' + newId + '}}\n';
+            // Insert after the canonical dummy marker line so notes stack in
+            // the standard hidden-div bucket the gadget already manages.
+            var markerRe = /(\{\{\s*ImageNoteEnd\s*\|\s*id\s*=\s*-1\s*\}\}\n?)/;
+            var newWt;
+            if ( markerRe.test( wt ) ) {
+                // Replacer FUNCTION, not a string: noteBlock carries the text
+                // the user typed, and a replacement string expands $&, $`, $'
+                // and $N — a note containing one would splice page content in.
+                newWt = wt.replace( markerRe, function ( m, marker ) { return marker + noteBlock; } );
+            } else {
+                // No marker: append at end of the wpImageAnnotator hidden
+                // container if we can find it; otherwise tack onto wikitext.
+                newWt = wt + '\n' + noteBlock;
+            }
+            return api.postWithToken( 'csrf', {
+                action: 'edit',
+                title: subpage,
+                text: newWt,
+                summary: 'Add image note #' + newId + ' via fpc-archiver',
+                nocreate: 1,
+                assert: 'user',
+                formatversion: 2
+            } ).then( function ( er ) {
+                if ( !er || !er.edit || er.edit.result !== 'Success' ) {
+                    throw new Error( 'Edit failed.' );
+                }
+                return newId;
+            } );
+        } );
+    }
+
+
+    function headingNomPage( head ) {
+        // Real nomination subpages only — skip documentation transclusions like
+        // ".../What to do after voting is finished", ".../guidelines", etc.
+        var editLink = head.querySelector( '.mw-editsection a[href*="title="]' );
+        if ( editLink ) {
+            try {
+                var url = new URL( editLink.href, location.href );
+                var title = url.searchParams.get( 'title' );
+                if ( title ) {
+                    title = title.replace( /_/g, ' ' );
+                    if ( /^Commons:Featured picture candidates\/(File:|Set\/|removal\/)/.test( title ) ) return title;
+                }
+            } catch ( e ) {}
+        }
+        var fileLink = head.querySelector( 'a[href*="/wiki/File:"]' );
+        if ( fileLink ) {
+            var hrefPart = fileLink.getAttribute( 'href' ).replace( /^\/wiki\//, '' );
+            var raw;
+            try { raw = decodeURIComponent( hrefPart ); }
+            catch ( e ) { raw = hrefPart; }
+            if ( /^File:/.test( raw ) ) return 'Commons:Featured picture candidates/' + raw;
+        }
+        return null;
+    }
+
+    // ─── Personal FPC stats (your nomination + voting record) ────────────────
+    function loadPersonalStats( api ) {
+        var userName = mw.config.get( 'wgUserName' );
+        if ( !userName ) return; // anonymous viewer
+        var pill = document.createElement( 'span' );
+        pill.className = 'fpc-archiver-stats-pill';
+        pill.textContent = '📊 your stats…';
+        pill.title = 'Loading your FPC history';
+        // Insert into the bulk bar once it exists.
+        var attach = function () {
+            var bar = document.querySelector( '.fpc-archiver-bulk' );
+            if ( !bar ) return setTimeout( attach, 200 );
+            bar.appendChild( pill );
+        };
+        attach();
+        var until = new Date();
+        var since = new Date( until.getTime() - 365 * 86400000 );
+        // Phase 1: nominations they CREATED.
+        api.get( {
+            action: 'query', list: 'usercontribs',
+            ucuser: userName, ucnamespace: 4,
+            ucshow: 'new',
+            ucstart: until.toISOString(), ucend: since.toISOString(),
+            uclimit: 500,
+            ucprop: 'title|timestamp|sizediff',
+            format: 'json', formatversion: 2
+        } ).then( function ( res ) {
+            var contribs = ( res && res.query && res.query.usercontribs ) || [];
+            var nomTitles = [];
+            var seen = {};
+            contribs.forEach( function ( c ) {
+                var t = c.title || '';
+                if ( !/^Commons:Featured picture candidates\/(File:|Set\/|removal\/)/.test( t ) ) return;
+                if ( seen[ t ] ) return;
+                seen[ t ] = true;
+                nomTitles.push( t );
+            } );
+            // Phase 2: fetch current state of each nomination subpage in batches.
+            return fetchNomStates( nomTitles, api ).then( function ( states ) {
+                // Phase 3: count vote contributions (edits to FPC subpages
+                // that are NOT creations and NOT user's own noms).
+                return api.get( {
+                    action: 'query', list: 'usercontribs',
+                    ucuser: userName, ucnamespace: 4,
+                    ucstart: until.toISOString(), ucend: since.toISOString(),
+                    uclimit: 500, ucprop: 'title|comment',
+                    format: 'json', formatversion: 2
+                } ).then( function ( res2 ) {
+                    var voteTitles = {};
+                    ( res2 && res2.query && res2.query.usercontribs || [] ).forEach( function ( c ) {
+                        var t = c.title || '';
+                        if ( !/^Commons:Featured picture candidates\/(File:|Set\/|removal\/)/.test( t ) ) return;
+                        if ( seen[ t ] ) return; // skip own noms
+                        voteTitles[ t ] = true;
+                    } );
+                    renderStatsPill( pill, states, Object.keys( voteTitles ).length, since );
+                } );
+            } );
+        } ).catch( function () { pill.textContent = '📊 stats failed'; } );
+    }
+
+    function fetchNomStates( titles, api ) {
+        var out = { featured: 0, notFeatured: 0, withdrawn: 0, pending: 0, total: titles.length };
+        if ( !titles.length ) return Promise.resolve( out );
+        var batches = [];
+        for ( var i = 0; i < titles.length; i += 30 ) batches.push( titles.slice( i, i + 30 ) );
+        return Promise.all( batches.map( function ( batch ) {
+            return api.get( {
+                action: 'query', titles: batch.join( '|' ),
+                prop: 'revisions', rvprop: 'content', rvslots: 'main',
+                format: 'json', formatversion: 2
+            } );
+        } ) ).then( function ( results ) {
+            results.forEach( function ( r ) {
+                ( r && r.query && r.query.pages || [] ).forEach( function ( p ) {
+                    if ( p.missing ) { out.pending++; return; }
+                    var wt = ( p.revisions && p.revisions[ 0 ] && p.revisions[ 0 ].slots.main.content ) || '';
+                    if ( /\{\{\s*Withdraw\s*[}|]/i.test( wt ) || /\{\{\s*FPX\s*[}|]/i.test( wt ) || /\{\{\s*FPD\s*[}|]/i.test( wt ) ) {
+                        out.withdrawn++;
+                        return;
+                    }
+                    // First heading line decides: ", featured" / ", not featured" suffix
+                    var heading = wt.match( /^={2,4}\s*[^\n=]+={2,4}/m );
+                    var head = heading ? heading[ 0 ] : '';
+                    if ( /,\s*featured\s*=/i.test( head ) ) out.featured++;
+                    else if ( /,\s*not\s+featured\s*=/i.test( head ) ) out.notFeatured++;
+                    else if ( /\{\{\s*FPC-results-reviewed\b[^}]*featured\s*=\s*yes/i.test( wt ) ) out.featured++;
+                    else if ( /\{\{\s*FPC-results-reviewed\b[^}]*featured\s*=\s*no/i.test( wt ) ) out.notFeatured++;
+                    else out.pending++;
+                } );
+            } );
+            return out;
+        } );
+    }
+
+    function renderStatsPill( pill, states, voteCount, since ) {
+        var closed = states.featured + states.notFeatured + states.withdrawn;
+        var pct = closed > 0 ? Math.round( states.featured / closed * 100 ) : null;
+        var label = '📊 ' + states.featured + '/' + closed + ' featured';
+        if ( pct !== null ) label += ' (' + pct + '%)';
+        label += ' · ' + voteCount + ' votes';
+        pill.textContent = label;
+        pill.title =
+            'Your FPC activity since ' + since.toISOString().slice( 0, 10 ) + ':\n' +
+            '• Nominations: ' + states.total + ' total\n' +
+            '  – featured: ' + states.featured + '\n' +
+            '  – not featured: ' + states.notFeatured + '\n' +
+            '  – withdrawn/FPXed/FPDed: ' + states.withdrawn + '\n' +
+            '  – still pending: ' + states.pending + '\n' +
+            '• Votes on others’ noms: ' + voteCount + '\n' +
+            ( pct !== null ? '• Success rate among closed: ' + pct + '%\n' : '' );
+    }
+
+    function loadWhitelist( api ) {
+        api.get( {
+            action: 'query',
+            titles: WHITELIST_PAGE,
+            prop: 'revisions',
+            rvprop: 'content',
+            rvslots: 'main',
+            format: 'json',
+            formatversion: 2
+        } ).done( function ( res ) {
+            var p = ( res && res.query && res.query.pages && res.query.pages[ 0 ] ) || {};
+            if ( !p.revisions || !p.revisions.length ) {
+                whitelist = {};
+                whitelistLoaded = true;
+                return;
+            }
+            try {
+                whitelist = JSON.parse( p.revisions[ 0 ].slots.main.content ) || {};
+            } catch ( e ) {
+                whitelist = {};
+            }
+            whitelistLoaded = true;
+        } ).fail( function () {
+            whitelist = {};
+            whitelistLoaded = true;
+        } );
+    }
+
+    function saveWhitelist( api ) {
+        if ( !whitelistDirty ) return Promise.resolve();
+        // Clear the dirty flag BEFORE the API call so concurrent writes to
+        // `whitelist` during the network round-trip flip it back to true and
+        // trigger a follow-up save. Setting it after the response means any
+        // entry added in that window is lost (regression observed pre-fix).
+        whitelistDirty = false;
+        var text = JSON.stringify( whitelist, null, 2 );
+        return api.postWithToken( 'csrf', {
+            action: 'edit',
+            title: WHITELIST_PAGE,
+            text: text,
+            summary: 'Update FPC eligibility whitelist (via fpc-archiver.js)',
+            contentmodel: 'json',
+            assert: 'user',
+            formatversion: 2
+        } ).fail( function () { whitelistDirty = true; } );
+    }
+
+    function isIp( name ) {
+        // IPv4 or IPv6
+        return /^\d{1,3}(\.\d{1,3}){3}$/.test( name ) ||
+            /^[0-9a-f:]+:[0-9a-f:]+$/i.test( name );
+    }
+
+    function isCacheFresh( record ) {
+        if ( !record || !record.checkedAt ) return false;
+        var checked = new Date( record.checkedAt ).getTime();
+        if ( isNaN( checked ) ) return false;
+        var ageDays = ( Date.now() - checked ) / 86400000;
+        return ageDays < WHITELIST_TTL_DAYS;
+    }
+
+    function verifyEligibility( usernames, api ) {
+        // Returns a Promise<{ username: { eligible, reason } }>. Only queries
+        // users that aren't already in the whitelist with a fresh "eligible: true".
+        var out = {};
+        var toQuery = [];
+        usernames.forEach( function ( name ) {
+            var key = canonUser( name );
+            if ( isIp( name ) ) {
+                out[ key ] = { eligible: false, reason: 'IP voter (anonymous)' };
+                return;
+            }
+            var cached = whitelist[ key ];
+            if ( cached && cached.eligible && isCacheFresh( cached ) ) {
+                out[ key ] = { eligible: true };
+                return;
+            }
+            toQuery.push( key );
+        } );
+        if ( !toQuery.length ) return Promise.resolve( out );
+        // Batch: list=users supports up to 50 users at a time
+        var batches = [];
+        for ( var i = 0; i < toQuery.length; i += 50 ) {
+            batches.push( toQuery.slice( i, i + 50 ) );
+        }
+        return Promise.all( batches.map( function ( batch ) {
+            return api.get( {
+                action: 'query',
+                list: 'users',
+                ususers: batch.join( '|' ),
+                usprop: 'editcount|registration',
+                format: 'json',
+                formatversion: 2
+            } );
+        } ) ).then( function ( results ) {
+            results.forEach( function ( res ) {
+                ( res.query && res.query.users || [] ).forEach( function ( u ) {
+                    var key = canonUser( u.name );
+                    if ( u.missing || u.invalid ) {
+                        out[ key ] = { eligible: false, reason: 'user not found' };
+                        return;
+                    }
+                    var edits = u.editcount || 0;
+                    var ageDays = u.registration ? ( Date.now() - new Date( u.registration ).getTime() ) / 86400000 : null;
+                    // Accounts created before ~2005 have no `registration` field. If editcount
+                    // alone proves the account is old enough (≥100 edits accumulated requires
+                    // years of activity), we treat unknown-age as old.
+                    var ageOk = ( ageDays !== null && ageDays >= 10 ) || ( ageDays === null && edits >= 100 );
+                    var eligible = edits >= 100 && ageOk;
+                    var reason = eligible ? '' : ( 'needs ≥10d/≥100 edits, has ' +
+                        ( ageDays !== null ? Math.floor( ageDays ) + 'd' : 'no registration date (very old account)' ) +
+                        ' / ' + edits + ' edits' );
+                    out[ key ] = { eligible: eligible, reason: reason, editcount: edits, ageDays: ageDays !== null ? Math.floor( ageDays ) : null };
+                    if ( eligible ) {
+                        whitelist[ key ] = {
+                            eligible: true,
+                            editcount: edits,
+                            ageDays: ageDays !== null ? Math.floor( ageDays ) : 'pre-2005',
+                            checkedAt: new Date().toISOString().slice( 0, 10 )
+                        };
+                        whitelistDirty = true;
+                    }
+                } );
+            } );
+            return out;
+        } );
+    }
+
+    // ─── Under-reviewed queue (read-only triage) ────────────────────────────
+    // Measured over 1575 closed nominations: 52 failed without a single oppose,
+    // and 25 of those sat at 4-6 supports — 10% of ALL failures, with 13 just
+    // one vote short. 68% of them received no further vote after day 5. They
+    // were not rejected; nobody looked in time. This surfaces that state while
+    // there is still room to act.
+    //
+    // Deliberately NEUTRAL and read-only: it lists every open nomination in
+    // that state regardless of who nominated it, never singles out the running
+    // user's own, and writes nothing anywhere. Filtering this to your own
+    // nominations, or notifying voters from it, would be canvassing.
+    var UNDER_REVIEWED_MIN_SUPPORT = 7; // FPC promotion threshold
+
+    function underReviewedNoms() {
+        return noms.filter( function ( n ) {
+            if ( n.status !== 'loaded' || !n.tally ) return false;
+            if ( n.cancelled || n.unreviewed ) return false;      // already decided
+            if ( typeof n.ageDays !== 'number' ) return false;
+            if ( n.ageDays >= VOTING_DAYS ) return false;          // voting is over
+            return n.tally.oppose === 0 && n.tally.support < UNDER_REVIEWED_MIN_SUPPORT;
+        } ).sort( function ( a, b ) {
+            return b.ageDays - a.ageDays;                          // least time left first
+        } );
+    }
+
+    function renderUnderReviewed() {
+        var host = document.querySelector( '.fpc-archiver-underreviewed' );
+        if ( !host ) return;
+        var list = underReviewedNoms();
+        if ( !list.length ) { host.innerHTML = ''; return; }
+        var linkFor = function ( p ) {
+            if ( mw.util && mw.util.getUrl ) return mw.util.getUrl( p );
+            return '/wiki/' + encodeURIComponent( p ).replace( /%3A/g, ':' ).replace( /%2F/g, '/' );
+        };
+        var rows = list.map( function ( n ) {
+            var left = VOTING_DAYS - n.ageDays;
+            var missing = UNDER_REVIEWED_MIN_SUPPORT - n.tally.support;
+            var cls = 'fpc-archiver-ur-row' + ( left < 3 ? ' fpc-archiver-ur-urgent' : '' );
+            return '<li class="' + cls + '"><a href="' + escapeAttr( linkFor( n.nomPage ) ) + '">' +
+                escapeAttr( String( n.fileTitle || '' ).replace( /^File:/, '' ) ) + '</a>' +
+                '<span class="fpc-archiver-ur-meta">' + n.tally.support + '/' + UNDER_REVIEWED_MIN_SUPPORT +
+                ' · needs ' + missing + ' more · ' + left.toFixed( 1 ) + ' day' +
+                ( left < 1.05 && left >= 0.95 ? '' : 's' ) + ' left</span></li>';
+        } ).join( '' );
+        host.innerHTML = '<details class="fpc-archiver-ur"><summary>👁 ' + list.length +
+            ' nomination' + ( list.length === 1 ? '' : 's' ) + ' under-reviewed ' +
+            '(no opposition, below ' + UNDER_REVIEWED_MIN_SUPPORT + ' supports)</summary>' +
+            '<ul class="fpc-archiver-ur-list">' + rows + '</ul>' +
+            '<div class="fpc-archiver-ur-note">Not a defect list — these simply have not been looked at enough yet. ' +
+            'Shown for every nominator equally; this panel makes no edits.</div></details>';
+    }
+
+    function attachBulkBar( api ) {
+        if ( !noms.length ) return;
+        var bar = document.createElement( 'div' );
+        bar.className = 'fpc-archiver-bulk';
+        bar.innerHTML =
+            '<b>FPC archiver:</b> ' +
+            '<span class="fpc-archiver-bulk-summary">scanning…</span> ' +
+            '<button type="button" class="fpc-archiver-auto-btn">Auto-close ready</button> ' +
+            '<label><input type="checkbox" class="fpc-archiver-auto-dry" checked> Dry-run (preview only)</label>' +
+            '<div class="fpc-archiver-underreviewed"></div>';
+        var firstHead = noms[ 0 ].head;
+        firstHead.parentNode.insertBefore( bar, firstHead );
+        bar.querySelector( '.fpc-archiver-auto-btn' ).addEventListener( 'click', function () {
+            var dry = bar.querySelector( '.fpc-archiver-auto-dry' ).checked;
+            autoCloseReady( api, { dryRun: dry } );
+        } );
+    }
+
+
+    // Boundary-aware, space-flexible key match. A plain substring test is wrong
+    // for camera models: e.g. the key "X100S" is a substring of "GFX100S" and
+    // would mislabel a Fujifilm GFX100S II (102 MP) as an X100S (16.3 MP).
+    // We instead require the key to sit on word boundaries (not glued to an
+    // adjacent letter/digit) and treat spaces in the key as optional, so
+    // "GFX 100S II" still matches the EXIF model "GFX100S II" (no space).
+    var _cameraKeyRe = {};
+
+    // Classify the camera body type by Make + Model + EXIF context.
+    function attachWidget( entry, api ) {
+        var btn = document.createElement( 'button' );
+        btn.type = 'button';
+        btn.className = 'fpc-archiver-btn';
+        btn.textContent = 'Close…';
+        btn.title = 'Close FPC nomination: ' + entry.nomPage;
+        btn.addEventListener( 'click', function ( e ) {
+            e.preventDefault();
+            openCloser( entry, api );
+        } );
+        var wrap = document.createElement( 'span' );
+        wrap.className = 'fpc-archiver-wrap';
+        // Hide initially; toggled visible only when the nom is ready to close.
+        wrap.style.display = 'none';
+        wrap.appendChild( btn );
+
+        // Archive button — shown for noms that have already been closed (via
+        // {{FPC-results-reviewed}}) but still sit in the candidate list because
+        // FPCBot hasn't run yet. Click triggers our own post-close sequence.
+        // Every step is idempotent so it is safe to fire even if the bot has
+        // already done some of the work.
+        var arcBtn = document.createElement( 'button' );
+        arcBtn.type = 'button';
+        arcBtn.className = 'fpc-archiver-btn fpc-archiver-btn-archive';
+        arcBtn.textContent = '🗂 Archive';
+        arcBtn.title = "Run FPCBot's post-close steps now (idempotent)";
+        arcBtn.addEventListener( 'click', function ( e ) {
+            e.preventDefault();
+            openArchiver( entry, api );
+        } );
+        var arcWrap = document.createElement( 'span' );
+        arcWrap.className = 'fpc-archiver-wrap fpc-archiver-wrap-archive';
+        arcWrap.style.display = 'none';
+        arcWrap.appendChild( arcBtn );
+
+        // Confirm button — shown when the bot has written {{FPC-results-
+        // unreviewed}} (its "Unconfirmed results: …" auto-close) but a human
+        // reviewer hasn\'t signed off yet. Click converts the unreviewed
+        // template into a signed {{FPC-results-reviewed}}, updates the
+        // heading, and runs the full 9-step parking procedure — all in one
+        // session — so the bot\'s tentative verdict becomes the final close.
+        var confBtn = document.createElement( 'button' );
+        confBtn.type = 'button';
+        confBtn.className = 'fpc-archiver-btn fpc-archiver-btn-confirm';
+        confBtn.textContent = '✓ Confirm & archive';
+        confBtn.title = "Confirm FPCBot's auto-close (convert {{FPC-results-unreviewed}} to {{FPC-results-reviewed}} signed by you, then run the parking procedure)";
+        confBtn.addEventListener( 'click', function ( e ) {
+            e.preventDefault();
+            openConfirmer( entry, api );
+        } );
+        var confWrap = document.createElement( 'span' );
+        confWrap.className = 'fpc-archiver-wrap fpc-archiver-wrap-confirm';
+        confWrap.style.display = 'none';
+        confWrap.appendChild( confBtn );
+
+        widgetsRow( entry.head ).appendChild( wrap );
+        widgetsRow( entry.head ).appendChild( arcWrap );
+        widgetsRow( entry.head ).appendChild( confWrap );
+        entry.closeWrap = wrap;
+        entry.archiveWrap = arcWrap;
+        entry.confirmWrap = confWrap;
+    }
+
+    // Hide all action buttons (Close…, 🗂 Archive, ✓ Confirm & archive) for an
+    // entry while its action panel is being shown. Stops the user from
+    // re-triggering a flow that's already in progress (or queueing a second
+    // panel underneath the active one). When the panel is dismissed or the
+    // action finishes, the calling site re-runs renderBadge( entry ) which
+    // restores the correct per-state visibility.
+    function hideActionButtons( entry ) {
+        if ( entry.closeWrap )   entry.closeWrap.style.display   = 'none';
+        if ( entry.archiveWrap ) entry.archiveWrap.style.display = 'none';
+        if ( entry.confirmWrap ) entry.confirmWrap.style.display = 'none';
+    }
+
+    // Mark an action (close / archive / confirm) as in progress so any other
+    // code path that runs renderBadge while the post-close sequence is still
+    // mid-flight (e.g. checkQuotaLimits clearing an overLimit flag on the
+    // just-closed entry, or sub-steps inside postCloseActions) keeps the
+    // heading buttons hidden instead of surfacing a fresh Archive button on
+    // top of the panel that is already running the same work.
+    function setActionInProgress( entry, on ) {
+        entry.actionInProgress = !!on;
+        if ( on ) hideActionButtons( entry );
+    }
+
+    function prefetchAll( api ) {
+        // Phase 1: load every nom's wikitext + run tally.
+        var loadPromises = noms.map( function ( entry ) {
+            return loadNom( entry, api ).then( function () {
+                renderBadge( entry );
+                updateBulkSummary();
+                return entry;
+            } );
+        } );
+        // Phase 2: once all are loaded, verify voter eligibility across all noms
+        // (batched in one or few API calls), then re-render badges with invalid counts.
+        Promise.all( loadPromises ).then( function () {
+            return waitForWhitelist();
+        } ).then( function () {
+            checkQuotaLimits();
+            verifyAllVoters( api );
+            runDiscussionAnalysis();
+            detectAlreadyArchivedNoms( api );
+        } );
+    }
+
+    // For every closed nom on the page, check whether its transclusion is
+    // still in candidate list. If NOT, the post-close sequence already ran
+    // (in this session or a previous one), so mark entry.archived and
+    // re-render so the Archive button doesn't surface for noms whose work
+    // is already done. One API call shared across all entries on the page.
+    function detectAlreadyArchivedNoms( api ) {
+        var closedNoms = noms.filter( function ( e ) {
+            return e.alreadyClosed && e.wikitext &&
+                /\{\{\s*FPC-results-reviewed\b/i.test( e.wikitext );
+        } );
+        if ( !closedNoms.length ) return;
+        readWikitext( FPC.CANDIDATE_LIST_PAGE, api ).then( function ( page ) {
+            if ( !page.exists ) return;
+            closedNoms.forEach( function ( entry ) {
+                var pattern = new RegExp( wikipattern( entry.nomPage ) );
+                if ( !pattern.test( page.text ) ) {
+                    entry.archived = true;
+                    renderBadge( entry );
+                }
+            } );
+        } ).catch( function () { /* network error — leave button visible */ } );
+    }
+
+    // ─── Discussion-pattern analysis ─────────────────────────────────────────
+    // Detect signals derived from real long-discussed FPCs:
+    //  - first-time nominator (encouraging context)
+    //  - unresolved conditional supports ("I'll support when …")
+    //  - unresolved license/copyright/FoP questions
+    //  - political/off-topic oppose votes (rule: vote on the image, not politics)
+    function runDiscussionAnalysis() {
+        noms.forEach( function ( entry ) {
+            if ( entry.status !== 'loaded' || entry.alreadyClosed || entry.cancelled ) return;
+            var wt = entry.wikitext;
+            entry.discussion = {
+                firstNom: isFirstNomination( wt ),
+                conditional: findConditionalSupports( wt ),
+                licenseQ: findUnresolvedLicenseQuestion( wt ),
+                politicalOpposes: findPoliticalOpposes( wt )
+            };
+            renderDiscussionPills( entry );
+        } );
+    }
+
+    function isFirstNomination( wt ) {
+        return /\b(first|primera|first-?time|première)\s+(?:FPC\s+)?nomination\b/i.test( wt ) ||
+            /\bmy\s+first\s+nomination\b/i.test( wt ) ||
+            /перва[яй]\s+номинаци/i.test( wt );
+    }
+
+    function findConditionalSupports( wt ) {
+        var out = [];
+        wt.split( /\n/ ).forEach( function ( line ) {
+            // Accept the strength-word prefix the main vote gate does
+            // ("*weak {{support}}" etc.) so "I'll weak support when…" patterns
+            // are picked up.
+            if ( !/^[*#]+\s*(?:(?:very\s+)?(?:weak|strong)\s+)?\{\{\s*(s|sup|support|(?:weak|strong)\s*support)\b/i.test( line.trim() ) ) return;
+            // Look for "(I'll|will|would) support (when|if|after|once)"
+            if ( /(?:i['’]?ll|will|would|going\s+to|wish\s+to|happy\s+to)\s+(?:then\s+)?support\s+(when|if|after|once)\b/i.test( line ) ||
+                 /support\s+(?:will|would)\s+follow\s+(?:when|if|after|once)\b/i.test( line ) ) {
+                out.push( line );
+            }
+        } );
+        return out;
+    }
+
+    function findUnresolvedLicenseQuestion( wt ) {
+        return /\{\{\s*(\?|question)\s*\}\}[^\n]*\b(licens|copyright|FoP|freedom of panorama|permission|authorship|derivative|origin|public\s+domain)\b/i.test( wt );
+    }
+
+    function findPoliticalOpposes( wt ) {
+        var politicalKW = /\b(war|propaganda|regime|terror|aggress|russia(n)?\s+aggress|ukraine|israel|palest|hitler|trump|putin|nazi|fascis|communism|genocide|invasion|invader|murder)/i;
+        var imageKW = /\b(sharp|soft|blur|focus|composi|light|expos|noise|grain|colou?r|saturat|contrast|highlight|shadow|wb|white\s*balance|horizon|tilt|frame|crop|fring|chromat|vignett|subject|perspectiv|DoF|depth\s+of\s+field|JPEG|artifact|resolution|megapix|detail|clarity|fov|tonal)/i;
+        var lines = wt.split( /\n/ );
+        var found = [];
+        lines.forEach( function ( line ) {
+            var trimmed = line.trim();
+            if ( !/^[*#]+\s*(?:(?:very\s+)?(?:weak|strong)\s+)?\{\{\s*(o|opp|oppose|(?:very\s+)?(?:weak|strong)\s*o(?:ppose)?)\b/i.test( trimmed ) ) return;
+            if ( politicalKW.test( line ) && !imageKW.test( line ) ) {
+                found.push( line );
+            }
+        } );
+        return found;
+    }
+
+    function renderDiscussionPills( entry ) {
+        var row = widgetsRow( entry.head );
+        // Clean previous discussion pills
+        row.querySelectorAll( '.fpc-archiver-disc' ).forEach( function ( el ) { el.remove(); } );
+        var d = entry.discussion;
+        if ( !d ) return;
+        if ( d.firstNom ) addPill( row, '✨ first-time nominator', 'first nomination by this user — be encouraging in feedback', 'first' );
+        if ( d.conditional.length ) addPill( row, '⏳ ' + d.conditional.length + ' conditional support' + ( d.conditional.length > 1 ? 's' : '' ),
+            'Some voters wrote "I will support when …". The nominator should act on these:\n' + d.conditional.map( function ( l ) { return '• ' + l.slice( 0, 180 ); } ).join( '\n' ), 'cond' );
+        if ( d.licenseQ ) addPill( row, '⚖ unresolved license question',
+            'A {{question}} about license, copyright, or Freedom of Panorama is present. Verify it was answered before closing.', 'lic' );
+        if ( d.politicalOpposes.length ) addPill( row, '🚫 ' + d.politicalOpposes.length + ' off-topic oppose' + ( d.politicalOpposes.length > 1 ? 's' : '' ),
+            'Vote(s) cite political/subject reasons without addressing image quality (per FPC rules, evaluate the image, not politics):\n' +
+            d.politicalOpposes.map( function ( l ) { return '• ' + l.slice( 0, 200 ); } ).join( '\n' ), 'pol' );
+    }
+
+    function addPill( row, text, title, kind ) {
+        var p = document.createElement( 'span' );
+        p.className = 'fpc-archiver-disc fpc-archiver-disc-' + kind;
+        p.textContent = text;
+        p.title = title;
+        row.appendChild( p );
+    }
+
+
+
+
+
+
+
+
+
+    // Help-icon — small ⓘ rendered with a native title tooltip explaining the
+    // adjacent metric. Plain text only (native tooltip can't render HTML) so
+    // the help strings are written as simple sentences.
+    // Per-check explanation of the underlying methodology — what data source,
+    // formula, threshold, and limitation each readiness check uses. Returns
+    // empty string for unrecognised names (the ⓘ icon then renders nothing,
+    // i.e. no tooltip — graceful degradation for checks we haven't documented
+    // yet). Lookups are exact first, then loose prefix on the static table.
+    function ensureTipEl() {
+        if ( fpcTipEl ) return fpcTipEl;
+        fpcTipEl = document.createElement( 'div' );
+        fpcTipEl.className = 'fpc-archiver-tip';
+        fpcTipEl.style.display = 'none';
+        document.body.appendChild( fpcTipEl );
+        return fpcTipEl;
+    }
+    function showTip( target ) {
+        var text = target.getAttribute( 'data-fpc-tip' );
+        if ( !text ) return;
+        var tip = ensureTipEl();
+        tip.textContent = text;
+        tip.style.display = 'block';
+        // Position next to the icon, but flip to the left edge if the
+        // tooltip would overflow the viewport on the right.
+        var r = target.getBoundingClientRect();
+        var top = r.bottom + window.scrollY + 6;
+        var left = r.left + window.scrollX;
+        // Allow auto-sizing first, then clamp
+        tip.style.left = '0px';
+        tip.style.top = '0px';
+        var tw = tip.offsetWidth;
+        if ( left + tw > window.scrollX + document.documentElement.clientWidth - 12 ) {
+            left = window.scrollX + document.documentElement.clientWidth - tw - 12;
+        }
+        tip.style.left = left + 'px';
+        tip.style.top = top + 'px';
+    }
+    function hideTip() {
+        if ( fpcTipEl ) fpcTipEl.style.display = 'none';
+    }
+    // Delegated listeners — work for any .fpc-help icon added now or later
+    // (EXIF aside, check panel, etc.) without per-icon binding. Guarded twice
+    // over: the test runner has no document, and the file used to return early
+    // on non-FPC pages, so binding these anywhere else would be a new
+    // behaviour — three document-level listeners on every Commons page, on a
+    // selector fpc-voter.js also listens for.
+    if ( IS_BROWSER && isFpcPage ) {
+        document.addEventListener( 'mouseover', function ( e ) {
+            var t = e.target && e.target.closest && e.target.closest( '.fpc-help[data-fpc-tip]' );
+            if ( t ) showTip( t );
+        }, true );
+        document.addEventListener( 'mouseout', function ( e ) {
+            var t = e.target && e.target.closest && e.target.closest( '.fpc-help[data-fpc-tip]' );
+            if ( t ) hideTip();
+        }, true );
+        document.addEventListener( 'scroll', hideTip, true );
+    }
+
+    function escapeAttr( s ) {
+        return String( s || '' ).replace( /"/g, '&quot;' ).replace( /</g, '&lt;' ).replace( />/g, '&gt;' );
+    }
+
+    function checkQuotaLimits() {
+        // Rule 11: "Only two active nominations by the same user [...] are allowed".
+        // ACTIVE = not closed (no reviewed) AND not awaiting review (no unreviewed)
+        //        AND not cancelled (no Withdraw/FPX/FPD).
+        // A nom with {{FPC-results-unreviewed}} is finished from the voting
+        // perspective and shouldn't count against the user's quota.
+        // The nominator is detected as the LAST [[User:X]] before the first UTC
+        // timestamp (entry.uploader), which is the signer of the nomination —
+        // distinct from the author/creator of the photo.
+        // Clear any previous overLimit state so re-runs (after a close) start
+        // from a clean slate and previously-flagged noms get the pill removed
+        // when the nominator drops back under the limit.
+        var changed = [];
+        noms.forEach( function ( entry ) {
+            if ( entry.overLimit ) {
+                entry.overLimit = false;
+                entry.overLimitInfo = null;
+                changed.push( entry );
+            }
+        } );
+        // Dedupe by nomPage first: when the main FPC page transcludes both
+        // the candidate list AND the daily logs, the same nom can appear
+        // twice in the DOM. Without this we'd double-count it against the
+        // nominator's quota.
+        var seenNomPage = {};
+        var byNominator = {};
+        noms.forEach( function ( entry ) {
+            if ( entry.status !== 'loaded' ) return;
+            if ( entry.alreadyClosed || entry.unreviewed || entry.cancelled ) return;
+            // "Active" per the rule means "under review and NOT yet closed", so a
+            // nomination whose 9-day voting period is already up (its verdict has
+            // resolved past "leave open" — speedy promote/decline or time-out)
+            // is effectively finished and must NOT count against the quota.
+            if ( entry.verdict && entry.verdict.result !== 'leave open' ) return;
+            if ( !entry.nomPage || seenNomPage[ entry.nomPage ] ) return;
+            seenNomPage[ entry.nomPage ] = true;
+            var nom = norm( entry.uploader );
+            if ( !nom ) return;
+            // Delist nominations have their OWN quota of two. The rules page is
+            // explicit: "Only two active delisting nominations per user, which
+            // is in addition to the limit of two active regular nominations."
+            // Pooling them meant a user with two regular nominations plus one
+            // delisting got the ⚠ over-limit pill, and the panel offered a
+            // one-click {{FPD}} on a perfectly legal nomination.
+            var bucket = nom + ( /\/removal\//i.test( entry.nomPage || '' ) ? '|delist' : '|regular' );
+            ( byNominator[ bucket ] = byNominator[ bucket ] || [] ).push( entry );
+        } );
+        Object.keys( byNominator ).forEach( function ( nom ) {
+            var list = byNominator[ nom ];
+            if ( list.length <= 2 ) return;
+            list.sort( function ( a, b ) {
+                return ( a.startDate ? a.startDate.getTime() : 0 ) - ( b.startDate ? b.startDate.getTime() : 0 );
+            } );
+            list.slice( 2 ).forEach( function ( entry, i ) {
+                entry.overLimit = true;
+                entry.overLimitInfo = {
+                    nominator: entry.uploader,
+                    totalActive: list.length,
+                    siblings: list.map( function ( n ) { return n.fileTitle; } ),
+                    // The two genuinely-active nominations that fill the quota (the
+                    // oldest two) — shown as links when the pill is clicked.
+                    activeSiblings: list.slice( 0, 2 ).map( function ( n ) {
+                        return { fileTitle: n.fileTitle, nomPage: n.nomPage };
+                    } )
+                };
+                // Rule 11 doesn't authorise immediate closing — the remedy is
+                // {{FPD}} + 24h, normally after the nominator gets a chance to
+                // withdraw one of their other noms. We expose this as a pill
+                // only; the Close button stays hidden until the regular voting
+                // period expires (or some other actionable rule fires).
+                changed.push( entry );
+            } );
+        } );
+        // Re-render every entry whose overLimit state changed (added or
+        // cleared) so the ⚠ pill appears or disappears in place.
+        var seen = {};
+        changed.forEach( function ( entry ) {
+            if ( !entry.nomPage || seen[ entry.nomPage ] ) return;
+            seen[ entry.nomPage ] = true;
+            renderBadge( entry );
+        } );
+    }
+
+    // Click on the "⚠ over 2-nom limit" pill: show the nominator's two genuinely-
+    // active nominations (as links) plus the over-limit close action.
+    function toggleOverLimitPanel( entry, pillEl ) {
+        var host = pillEl.parentNode;
+        var existing = host.querySelector( '.fpc-archiver-ol-panel' );
+        if ( existing ) { existing.remove(); return; }
+        var info = entry.overLimitInfo || {};
+        var actives = info.activeSiblings || [];
+        var linkFor = function ( nomPage ) {
+            if ( mw.util && mw.util.getUrl ) return mw.util.getUrl( nomPage );
+            return '/wiki/' + encodeURIComponent( nomPage ).replace( /%3A/g, ':' ).replace( /%2F/g, '/' );
+        };
+        var html = '<div class="fpc-archiver-ol-h">⚠ ' + escapeAttr( info.nominator || entry.uploader || 'This user' ) +
+            ' has ' + ( info.totalActive || '3+' ) + ' active nominations — the limit is two.</div>';
+        if ( actives.length ) {
+            html += '<div class="fpc-archiver-ol-sub">The two active nominations counting toward the limit (not withdrawn, not awaiting review, not expired):</div>' +
+                '<ul class="fpc-archiver-ol-list">' + actives.map( function ( s ) {
+                    return '<li><a href="' + escapeAttr( linkFor( s.nomPage ) ) + '" target="_blank" rel="noopener">' + escapeAttr( s.fileTitle ) + '</a></li>';
+                } ).join( '' ) + '</ul>';
+        }
+        html += '<div class="fpc-archiver-ol-note">This nomination is the excess. The remedy is {{FPD}} with a 24h grace period, so the nominator can withdraw one of the two above first. FPCBot removes it after 24h unless resolved.</div>' +
+            '<div class="fpc-archiver-ol-actions">' +
+                '<button type="button" class="fpc-archiver-ol-fpd">Close as over-limit ({{FPD}})</button>' +
+                '<button type="button" class="fpc-archiver-ol-x">Dismiss</button>' +
+            '</div>';
+        var panel = document.createElement( 'div' );
+        panel.className = 'fpc-archiver-ol-panel';
+        panel.innerHTML = html;
+        host.insertBefore( panel, pillEl.nextSibling );
+        panel.querySelector( '.fpc-archiver-ol-x' ).addEventListener( 'click', function () { panel.remove(); } );
+        panel.querySelector( '.fpc-archiver-ol-fpd' ).addEventListener( 'click', function () { closeOverLimitFPD( entry, this, panel ); } );
+    }
+
+    // Insert {{FPD|…over the limit…}} on the excess nomination. One conflict-safe
+    // edit, signed by the clicking user; never automatic.
+    function closeOverLimitFPD( entry, btn, panel ) {
+        if ( !entry || !entry.nomPage ) return;
+        var info = entry.overLimitInfo || {};
+        var nominator = info.nominator || entry.uploader || 'the nominator';
+        if ( !window.confirm(
+            'Flag this nomination as over the two-nomination limit?\n\n' +
+            nominator + ' has ' + ( info.totalActive || '3+' ) + ' active nominations (limit 2).\n\n' +
+            'This adds {{FPD}} to:\n' + entry.nomPage + '\n\n' +
+            'FPCBot removes it in 24 h unless the nominator withdraws one of their other open nominations first. One edit, signed by you.'
+        ) ) return;
+        if ( btn ) { btn.disabled = true; btn.textContent = 'Submitting…'; }
+        var restore = function () { if ( btn ) { btn.disabled = false; btn.textContent = 'Close as over-limit ({{FPD}})'; } };
+        var api = new mw.Api();
+        api.get( {
+            action: 'query', prop: 'revisions', rvprop: 'content|timestamp', rvslots: 'main',
+            titles: entry.nomPage, format: 'json', formatversion: 2, curtimestamp: 1
+        } ).then( function ( r ) {
+            var p = r && r.query && r.query.pages && r.query.pages[ 0 ];
+            var rev = p && p.revisions && p.revisions[ 0 ];
+            var wt = rev && rev.slots && rev.slots.main && rev.slots.main.content;
+            if ( !wt ) { mw.notify( 'Could not read the nomination text.', { type: 'error' } ); restore(); return; }
+            if ( /\{\{\s*FP[DX]\s*[|}]/i.test( wt ) ) { mw.notify( 'This nomination already has {{FPD}}/{{FPX}}.', { type: 'info' } ); if ( panel ) panel.remove(); return; }
+            var fpd = '\n* {{FPD|Over the limit of two active nominations ([[COM:FPC]] rule 11). Please withdraw one of your other open nominations first. --~~~~}}';
+            var newText = wt.replace( /\s*$/, '' ) + fpd + '\n';
+            api.postWithToken( 'csrf', {
+                action: 'edit', title: entry.nomPage, text: newText,
+                summary: 'Over the limit of two active nominations ([[COM:FPC]] rule 11): {{FPD}}, 24h grace, via [[User:Wilfredor/fpc-archiver.js|fpc-archiver.js]]',
+                basetimestamp: rev.timestamp, starttimestamp: r.curtimestamp, nocreate: 1, assert: 'user'
+            } ).done( function ( res ) {
+                if ( res && res.edit && res.edit.result === 'Success' ) {
+                    entry.wikitext = newText;
+                    entry.cancelled = 'FPDed';
+                    mw.notify( '{{FPD}} added — FPCBot will remove it in 24 h unless resolved.', { type: 'success' } );
+                    if ( panel ) panel.remove();
+                    renderBadge( entry );
+                    checkQuotaLimits();
+                } else {
+                    mw.notify( 'Edit failed: ' + ( res && res.edit && res.edit.info || 'unknown' ), { type: 'error' } );
+                    restore();
+                }
+            } ).fail( function ( code, e ) {
+                mw.notify( 'Edit failed: ' + ( code || ( e && e.error && e.error.info ) || 'network' ), { type: 'error' } );
+                restore();
+            } );
+        }, function () { mw.notify( 'Could not read the nomination text.', { type: 'error' } ); restore(); } );
+    }
+
+    function waitForWhitelist() {
+        return new Promise( function ( resolve ) {
+            if ( whitelistLoaded ) return resolve();
+            var iv = setInterval( function () {
+                if ( whitelistLoaded ) { clearInterval( iv ); resolve(); }
+            }, 100 );
+            setTimeout( function () { clearInterval( iv ); resolve(); }, 5000 );
+        } );
+    }
+
+    function verifyAllVoters( api ) {
+        // Collect unique voters across all open noms (skip already-closed).
+        var voters = [];
+        var seen = {};
+        noms.forEach( function ( entry ) {
+            if ( entry.status !== 'loaded' || entry.alreadyClosed ) return;
+            var ext = extractVoteRecords( entry.wikitext, entry.startDate );
+            entry.voteRecords = ext.records;
+            ext.records.forEach( function ( r ) {
+                if ( r.kind === 'comment' ) return;
+                if ( !r.signer || seen[ r.signer ] ) return;
+                seen[ r.signer ] = true;
+                voters.push( r.signer );
+            } );
+        } );
+        if ( !voters.length ) return;
+        var voterCheckPromise = verifyEligibility( voters, api );
+        voterCheckPromise.catch( function ( e ) {
+            console.warn( '[fpc-archiver] voter eligibility check failed:', e );
+        } );
+        voterCheckPromise.then( function ( eligMap ) {
+            // For each nom, compute filtered tally + invalid list.
+            noms.forEach( function ( entry ) {
+                if ( !entry.voteRecords ) return;
+                var nominator = entry.uploader;
+                var invalids = [];
+                var filtered = { support: 0, oppose: 0, neutral: 0 };
+                entry.voteRecords.forEach( function ( r ) {
+                    if ( r.kind === 'comment' ) return;
+                    var reason = null;
+                    if ( r.late ) reason = 'vote after day 9';
+                    else if ( !r.signer ) reason = 'unsigned';
+                    else {
+                        var isNom = nominator && norm( r.signer ) === norm( nominator );
+                        var e = eligMap[ r.signer ];
+                        if ( !isNom && ( !e || !e.eligible ) ) {
+                            reason = ( e && e.reason ) || 'unknown user';
+                        }
+                    }
+                    if ( reason ) {
+                        invalids.push( { signer: r.signer || '(anon)', reason: reason, kind: r.kind } );
+                    } else {
+                        filtered[ r.kind ]++;
+                    }
+                } );
+                entry.invalidVotes = invalids;
+                entry.filteredTally = filtered;
+                renderBadge( entry );
+            } );
+            updateBulkSummary();
+        } );
+    }
+
+    function loadNom( entry, api ) {
+        if ( entry.wikitext ) return Promise.resolve( entry );
+        entry.status = 'loading';
+        // Fetch the CURRENT (latest) revision so we count all the votes that
+        // have accumulated. The nomination start time is recovered separately
+        // from the earliest UTC signature inside that wikitext, which always
+        // includes the nominator's original signature.
+        return api.get( {
+            action: 'query',
+            titles: entry.nomPage,
+            prop: 'revisions',
+            rvprop: 'content|timestamp',
+            rvslots: 'main',
+            format: 'json',
+            formatversion: 2
+        } ).then( function ( res ) {
+            var p = ( res && res.query && res.query.pages && res.query.pages[ 0 ] ) || {};
+            if ( !p.revisions || !p.revisions.length ) {
+                entry.status = 'missing';
+                return entry;
+            }
+            entry.wikitext = p.revisions[ 0 ].slots.main.content;
+            entry.lastRevTime = p.revisions[ 0 ].timestamp;
+            analyse( entry );
+            entry.status = 'loaded';
+            return entry;
+        } ).catch( function () {
+            entry.status = 'error';
+            return entry;
+        } );
+    }
+
+    function analyse( entry ) {
+        var wt = entry.wikitext;
+        entry.startDate = nominationStartDate( wt );
+        entry.tally = tallyVotes( wt, entry.startDate );
+        entry.uploader = detectUploader( wt );
+        entry.ageDays = entry.startDate ? ( Date.now() - entry.startDate.getTime() ) / 86400000 : null;
+        entry.lastEditDate = entry.lastRevTime ? new Date( entry.lastRevTime ) : entry.startDate;
+        entry.cancelled = detectCancellation( wt, entry.tally.support );
+        entry.imageCount = estimateImageCount( wt );
+        entry.gallery = detectGallery( wt );
+        // Distinguish bot-added "unreviewed" (awaiting human confirm) from finalized "reviewed".
+        entry.unreviewed = findResultTemplate( wt, 'FPC-results-unreviewed' );
+        entry.reviewed = findResultTemplate( wt, 'FPC-results-reviewed' );
+        entry.alreadyClosed = !!entry.reviewed; // only 'reviewed' counts as final close
+        entry.verdict = computeVerdict( entry );
+    }
+
+
+    // Returns a single best-guess gallery path (string after
+    // "Commons:Featured pictures/") given the file's categories. Optionally
+    // takes a list of EXIF / wikitext signals already known to the caller.
+    function detectGallery( wt ) {
+        // Match the nomination's gallery line. Real-world formats seen:
+        //   *'''Gallery:''' [[Commons:Featured pictures/People/Work#Dancers_performing]]
+        //   *'''Gallery:''' [[:Commons:Featured pictures/Historical/People#1890-1899]]   (colon prefix)
+        //   *'''Gallery:''' [[Commons:Featured_pictures/Plants#Order_:_Poales]]          (underscore form)
+        //   * Gallery: [[Commons:Featured pictures/Places/Cityscapes|Cityscapes]]
+        //   * Suggested gallery: [[...]]
+        // The template's "gallery" parameter is the path AFTER "Commons:Featured pictures/".
+        // Normalise underscores to spaces in the captured gallery path so the
+        // canonical wikitext form is used everywhere ("Plants/Rosales#Family :
+        // Rosaceae" rather than "Plants/Rosales#Family_:_Rosaceae"). Both are
+        // valid links but the space form is what readers see in the rendered
+        // gallery link.
+        function clean( s ) { return s.trim().replace( /_/g, ' ' ).replace( /\s+/g, ' ' ); }
+        // 1. Label "Gallery" followed by [[Commons:Featured pictures/...]] link
+        var m = wt.match( /\bgallery\b[^\[\n]{0,80}\[\[\s*:?\s*Commons\s*:\s*Featured[ _]pictures\s*\/([^\]|]+)/i );
+        if ( m ) return clean( m[ 1 ] );
+        // 2. COM:FP shortcut
+        m = wt.match( /\bgallery\b[^\[\n]{0,80}\[\[\s*:?\s*COM:FP\s*\/([^\]|]+)/i );
+        if ( m ) return clean( m[ 1 ] );
+        // 3. Fallback: any Commons:Featured pictures/ link in the body, outside
+        // bot-generated result templates and HTML comments
+        var stripped = wt
+            .replace( /\{\{\s*FPC-results-(?:un)?reviewed\b[\s\S]*?\}\}/gi, '' )
+            .replace( /<!--[\s\S]*?-->/g, '' );
+        m = stripped.match( /\[\[\s*:?\s*Commons\s*:\s*Featured[ _]pictures\s*\/([^\]|]+)/i );
+        if ( m ) return clean( m[ 1 ] );
+        return null;
+    }
+
+    function findResultTemplate( wt, name ) {
+        // Brace-balanced match for {{<name>|...}} returning { start, end, params:{key:value} }.
+        var pattern = new RegExp( '\\{\\{\\s*' + name + '\\b', 'i' );
+        var m = pattern.exec( wt );
+        if ( !m ) return null;
+        var i = m.index;
+        var depth = 0;
+        var j = i;
+        while ( j < wt.length ) {
+            if ( wt.substr( j, 2 ) === '{{' ) { depth++; j += 2; continue; }
+            if ( wt.substr( j, 2 ) === '}}' ) {
+                depth--;
+                j += 2;
+                if ( depth === 0 ) break;
+                continue;
+            }
+            j++;
+        }
+        if ( depth !== 0 ) return null;
+        var raw = wt.substring( i, j );
+        var inside = raw.replace( /^\{\{\s*[^|}]+\|?/, '' ).replace( /\}\}$/, '' );
+        var params = {};
+        var parts = splitTopPipes( inside );
+        parts.forEach( function ( part ) {
+            var eq = part.indexOf( '=' );
+            if ( eq < 0 ) return;
+            var k = part.slice( 0, eq ).trim().toLowerCase();
+            var v = part.slice( eq + 1 ).trim();
+            params[ k ] = v;
+        } );
+        return { start: i, end: j, raw: raw, params: params };
+    }
+
+    function splitTopPipes( s ) {
+        var parts = [];
+        var buf = '';
+        var brace = 0;
+        var bracket = 0;
+        for ( var k = 0; k < s.length; k++ ) {
+            var two = s.substr( k, 2 );
+            if ( two === '{{' ) { brace++; buf += two; k++; continue; }
+            if ( two === '}}' ) { if ( brace > 0 ) brace--; buf += two; k++; continue; }
+            if ( two === '[[' ) { bracket++; buf += two; k++; continue; }
+            if ( two === ']]' ) { if ( bracket > 0 ) bracket--; buf += two; k++; continue; }
+            if ( s[ k ] === '|' && brace === 0 && bracket === 0 ) {
+                parts.push( buf );
+                buf = '';
+                continue;
+            }
+            buf += s[ k ];
+        }
+        parts.push( buf );
+        return parts;
+    }
+
+    // True when offset `idx` sits inside a <s>/<del>/<strike> span. Lets the
+    // caller ask "is THIS template struck?" rather than "does the line contain
+    // a strike tag anywhere?", which is not the same question.
+    function isStruckAt( s, idx ) {
+        var re = /<\s*(\/?)\s*(?:s|del|strike)\s*>/gi;
+        var depth = 0, m;
+        while ( ( m = re.exec( s ) ) !== null ) {
+            if ( m.index >= idx ) break;
+            depth += m[ 1 ] ? -1 : 1;
+        }
+        return depth > 0;
+    }
+
+    function extractVoteRecords( wikitext, startDate ) {
+        // Returns list of vote records: { lineIndex, raw, name, kind, signer, sigTime, informal }
+        // for every line starting with a bullet (*/#) OR a colon-indent (:)
+        // that carries a vote/comment template. FPCBot's strict definition
+        // limits formal votes to top-level bullets; we accept colon-indented
+        // ones too because closers sometimes recognize a sub-thread {{s}} as
+        // the user's final position and want it counted. The `informal` flag
+        // lets the close-panel UI surface this so the closer can review.
+        var deadline = startDate ? startDate.getTime() + VOTING_DAYS * 86400000 : null;
+        var lines = wikitext.split( /\n/ );
+        var records = [];
+        lines.forEach( function ( line, idx ) {
+            var s = line.trim();
+            // Gate: bullet/colon prefix, optionally followed by a vote-strength
+            // word (weak / strong / very weak / very strong / sup) that some
+            // voters write OUTSIDE the template, e.g. "*weak {{support}}".
+            // Without this leniency Rhododendrites-style "weak {{support}}"
+            // votes were dropped at the line-level filter and never reached
+            // the classifier.
+            if ( !/^[*#:]+\s*(?:<\s*(?:s|del|strike)\s*>\s*)?(?:(?:very\s+)?(?:weak|strong)\s+|sup\s+)?(?:<\s*(?:s|del|strike)\s*>\s*)?\{\{/i.test( s ) ) return;
+            // The FIRST NON-STRUCK template on the line decides. Testing the
+            // whole line for a strike tag was wrong twice over: it dropped the
+            // live half of a changed vote ("<s>{{Oppose}} CA</s> {{Support}}
+            // fixed"), and it dropped any vote followed by a struck phrase plus
+            // a later template ("{{Support}} <s>license unclear</s> resolved by
+            // {{u|Alice}}"). Stopping at the first LIVE template still prevents
+            // a {{Support}} quoted further down a {{Comment}} line from
+            // counting, which is why we don't simply scan for any vote template.
+            var voteRe = /\{\{\s*([A-Za-z][A-Za-z _-]*?)\s*[}|]/g;
+            var m, name = null, kind = null;
+            while ( ( m = voteRe.exec( s ) ) !== null ) {
+                if ( isStruckAt( s, m.index ) ) continue;
+                name = m[ 1 ].toLowerCase().replace( /\s+/g, ' ' ).trim();
+                kind = classifyTemplate( name );
+                break;
+            }
+            if ( !kind ) return;
+            var signer = extractSignerFromLine( s );
+            var sigTime = lineSignatureTime( s );
+            var informal = !/^[*#]+\s*\{\{/.test( s );
+            records.push( {
+                lineIndex: idx,
+                raw: line,
+                name: name,
+                kind: kind,
+                signer: signer,
+                sigTime: sigTime,
+                informal: informal,
+                late: deadline !== null && sigTime !== null && sigTime > deadline
+            } );
+        } );
+        return { records: records, deadline: deadline };
+    }
+
+    function classifyTemplate( name ) {
+        // Aliases (case-folded, single-space normalised in caller):
+        //   support / s / sup / vote support / strong support / weak support / ws / weak s / strong s
+        //   oppose  / o / opp / vote oppose  / strong oppose  / weak oppose  / wo / weak o / strong o
+        //   neutral / n
+        if ( /^(s|sup|support|vote support|strong support|ws|weak support|weak s|strong s)$/.test( name ) ) return 'support';
+        if ( /^(o|opp|oppose|vote oppose|strong oppose|wo|weak oppose|weak o|strong o)$/.test( name ) ) return 'oppose';
+        if ( /^(n|neutral|weak neutral|weak n)$/.test( name ) ) return 'neutral';
+        if ( /^(c|cmt|comment|info|i|question|q|request|r)$/.test( name ) ) return 'comment';
+        return '';
+    }
+
+    function extractSignerFromLine( line ) {
+        var lastUser = null;
+        var re = /\[\[\s*:?\s*(?:User(?:[ _]talk)?|Special[ _]?:?[ _]?Contributions)\s*[:/]\s*([^\]|]+?)\s*(?:\|[^\]]*)?\]\]/gi;
+        var m;
+        while ( ( m = re.exec( line ) ) !== null ) {
+            var target = m[ 1 ].trim();
+            var pgm = target.match( /^\{\{\s*(?:PAGENAME|ucfirst|lc|uc)\s*:\s*([^}]+?)\s*\}\}$/i );
+            if ( pgm ) target = pgm[ 1 ].trim();
+            target = target.replace( /[#/].*$/, '' ).trim();
+            if ( target ) lastUser = canonUser( target );
+        }
+        return lastUser;
+    }
+
+    // MediaWiki canonicalises the first character of a username to uppercase
+    // (and underscores ↔ spaces are equivalent). Apply this so links to
+    // [[User:Foo]] and [[User talk:foo]] resolve to the same user.
+    function canonUser( s ) {
+        s = ( s || '' ).replace( /_/g, ' ' ).trim();
+        if ( !s ) return '';
+        return s.charAt( 0 ).toUpperCase() + s.slice( 1 );
+    }
+
+    function tallyVotes( wikitext, startDate ) {
+        // Backwards-compatible tally (used for badges + initial verdict
+        // before eligibility verification). Does NOT skip invalid voters here.
+        var ext = extractVoteRecords( wikitext, startDate );
+        var t = { support: 0, oppose: 0, neutral: 0, weakSupport: 0, weakOppose: 0,
+            comment: 0, skippedLate: 0, skippedRepeat: 0, repeatVoters: [] };
+        // One vote per person. Without this a reviewer who opposes, sees a new
+        // version uploaded and then supports was counted BOTH times — their
+        // superseded oppose kept dragging the ratio down. The LAST vote is the
+        // one that stands, which is how a human reads the thread, so records are
+        // walked in reverse and earlier ones by the same signer are dropped.
+        // Unsigned votes cannot be attributed and are left alone.
+        var seenSigner = {};
+        var records = ext.records.slice().reverse().filter( function ( r ) {
+            if ( r.kind === 'comment' || !r.signer ) return true;
+            var k = canonUser( r.signer );
+            if ( seenSigner[ k ] ) {
+                t.skippedRepeat++;
+                if ( t.repeatVoters.indexOf( r.signer ) < 0 ) t.repeatVoters.push( r.signer );
+                return false;
+            }
+            seenSigner[ k ] = true;
+            return true;
+        } ).reverse();
+        records.forEach( function ( r ) {
+            if ( r.kind === 'comment' ) { t.comment++; return; }
+            if ( r.late ) { t.skippedLate++; return; }
+            if ( r.kind === 'support' ) {
+                t.support++;
+                if ( /^(ws|weak support)$/.test( r.name ) ) t.weakSupport++;
+            } else if ( r.kind === 'oppose' ) {
+                t.oppose++;
+                if ( /^(wo|weak oppose)$/.test( r.name ) ) t.weakOppose++;
+            } else if ( r.kind === 'neutral' ) {
+                t.neutral++;
+            }
+        } );
+        return t;
+    }
+
+    // The LAST timestamp on the line, because that is where the signature is.
+    // Taking the first one let any quoted date hijack the value: a nominator
+    // writing "*{{Info}} discussed at [[COM:VP]] 09:00, 1 January 2026 (UTC);
+    // my own work. --~~~~" anchored the voting period six months early, so the
+    // period read as long expired and every real vote was struck as late. The
+    // same mismatch made a voter's quoted date launder their own late vote,
+    // since extractSignerFromLine already takes the LAST user link.
+    function lineSignatureTime( line ) {
+        var re = /(\d{1,2}):(\d{2}),\s+(\d{1,2})\s+(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{4})\s*\(UTC\)/g;
+        var months = { January: 0, February: 1, March: 2, April: 3, May: 4, June: 5, July: 6, August: 7, September: 8, October: 9, November: 10, December: 11 };
+        var m, last = null;
+        while ( ( m = re.exec( line ) ) !== null ) last = m;
+        if ( !last ) return null;
+        return Date.UTC( +last[ 5 ], months[ last[ 4 ] ], +last[ 3 ], +last[ 1 ], +last[ 2 ] );
+    }
+
+    function detectCancellation( wt, supportCount ) {
+        // {{Withdraw}}, {{FPX|...}}, {{FPD|...}} anywhere counts. Match all the
+        // withdraw spellings/shortcuts — {{Withdraw}}, {{Withdrawn}}, {{Wd}},
+        // {{Wdn}} (the trailing "n" of {{withdrawn}} was previously missed, so the
+        // nom looked like it was still in voting and no Close button appeared).
+        if ( /\{\{\s*(?:Withdrawn?|Wdn?)\s*[}|]/i.test( wt ) ) return 'withdrawn';
+        if ( /\{\{\s*FPX\s*[}|]/i.test( wt ) ) {
+            // Per rules: FPX is only valid if no support votes other than the nominator.
+            // Nominator's implicit/explicit support counts as 1. So total supports must be <= 1.
+            if ( typeof supportCount === 'number' && supportCount > 1 ) return null;
+            return 'FPXed';
+        }
+        if ( /\{\{\s*FPD\s*[}|]/i.test( wt ) ) return 'FPDed';
+        return null;
+    }
+
+    function estimateImageCount( wt ) {
+        // Crude: count [[File:.*]] occurrences that look like full-size images
+        // (no |thumb|, no |XX px under 100). Used only for the 5th-day rule.
+        var images = wt.match( /\[\[\s*File:[^\]]+\]\]/gi ) || [];
+        var count = 0;
+        images.forEach( function ( link ) {
+            var inner = link.slice( 2, -2 );
+            if ( /\|\s*thumb\s*[|\]]/i.test( inner ) ) return;
+            var pxMatch = inner.match( /\|\s*(\d+)\s*px\b/i );
+            if ( pxMatch && parseInt( pxMatch[ 1 ], 10 ) < 100 ) return;
+            count++;
+        } );
+        return count;
+    }
+
+    // Returns the deduped list of full File: titles for the candidate images in
+    // the nomination body — the lead image AND any alternatives — so the closer
+    // can pick the winner from a dropdown. The alternative ("Variante" /
+    // "Alternative" / "edit") is almost always posted as a THUMB, e.g.
+    // [[File:...edit.jpg|thumb|x300px|edit]]; the old code EXCLUDED thumbs, so it
+    // hid the winning edit entirely and the ORIGINAL got promoted by mistake
+    // (the bug this fixes). We now include thumbs, but only STRUCTURAL links: a
+    // [[File:]] on a line WITHOUT a signature (so an image a voter embeds inside
+    // a signed comment isn't mistaken for an alternative), with a real media
+    // extension, and not an icon-sized (< 100px) decoration.
+    function detectAlternativeFiles( wt ) {
+        var TS = /\d{1,2}:\d{2}, \d{1,2} \w+ \d{4} \(UTC\)/;
+        var MEDIA_RE = /\.(?:jpe?g|png|tiff?|gif|svg|webp|xcf)$/i;
+        var seen = {};
+        var files = [];
+        ( wt || '' ).split( /\n/ ).forEach( function ( line ) {
+            if ( TS.test( line ) ) return;   // signed vote/comment line — its images aren't alternatives
+            var links = line.match( /\[\[\s*(?:File|Image):[^\]]+\]\]/gi ) || [];
+            links.forEach( function ( link ) {
+                var inner = link.slice( 2, -2 );
+                var pxMatch = inner.match( /\|\s*(\d+)\s*px\b/i );
+                if ( pxMatch && parseInt( pxMatch[ 1 ], 10 ) < 100 ) return;
+                var name = inner.split( '|' )[ 0 ].trim().replace( /_/g, ' ' );
+                name = name.replace( /^Image:/i, 'File:' );
+                if ( !/^File:/i.test( name ) ) name = 'File:' + name;
+                if ( !MEDIA_RE.test( name ) ) return;
+                if ( seen[ name ] ) return;
+                seen[ name ] = true;
+                files.push( name );
+            } );
+        } );
+        return files;
+    }
+
+    function computeVerdict( entry ) {
+        // Returns { result, reason }.
+        var t = entry.tally;
+        var age = entry.ageDays;
+        var done = age !== null && age >= VOTING_DAYS;
+        var single = entry.imageCount <= 1;
+        // If bot already wrote an unreviewed result, trust its featured= flag
+        // (the bot has its own counter that may include votes my regex misses).
+        if ( entry.unreviewed ) {
+            var fp = ( entry.unreviewed.params.featured || '' ).toLowerCase();
+            var res = fp === 'yes' ? 'featured' : 'not featured';
+            return { result: res, reason: 'bot tally awaiting review (featured=' + fp + ')' };
+        }
+        if ( entry.cancelled ) {
+            return { result: entry.cancelled, reason: entry.cancelled + ' (cancelled by template)' };
+        }
+        var pass = t.support >= 7 && t.support >= 2 * t.oppose;
+        if ( done ) {
+            return pass
+                ? { result: 'featured', reason: 'passed: S=' + t.support + ' >=7 and S>=2*O=' + t.oppose }
+                : { result: 'not featured', reason: 'failed: S=' + t.support + ', O=' + t.oppose };
+        }
+        if ( single && age !== null && age >= FIFTH_DAY ) {
+            if ( t.support <= 1 ) {
+                return { result: 'not featured', reason: '5th-day hopeless rule (S<=1)' };
+            }
+            if ( t.support >= 10 && t.oppose === 0 ) {
+                return { result: 'featured', reason: '5th-day clear-winner rule (S>=10, O=0)' };
+            }
+        }
+        return { result: 'leave open', reason: 'voting ongoing, no early-close rule applies' };
+    }
+
+    // Distance from the promotion rule (support >= 7 AND support >= 2 x oppose),
+    // phrased from whichever side the nomination currently sits on. Returns ''
+    // when there is nothing useful to say.
+    function voteMargin( t ) {
+        if ( !t ) return '';
+        var S = t.support || 0, O = t.oppose || 0;
+        var passing = S >= 7 && S >= 2 * O;
+        if ( !passing ) {
+            var need = Math.max( 7 - S, 2 * O - S );
+            if ( need <= 0 ) return '';
+            return 'needs ' + need + ' more support' + ( need === 1 ? '' : 's' );
+        }
+        // Passing: how many further opposes would break S >= 2 x O?
+        var flip = Math.floor( S / 2 ) - O + 1;
+        if ( flip <= 0 ) return '';
+        return flip === 1 ? '1 oppose from failing' : flip + ' opposes from failing';
+    }
+
+    function renderBadge( entry ) {
+        if ( entry.status !== 'loaded' ) return;
+        var hostRow = ( entry.head.nextElementSibling && entry.head.nextElementSibling.classList.contains( 'fpc-widgets-row' ) ) ? entry.head.nextElementSibling : null;
+        if ( hostRow ) {
+            hostRow.querySelectorAll( '.fpc-archiver-badge, .fpc-archiver-invalid, .fpc-archiver-overlimit' ).forEach( function ( el ) { el.remove(); } );
+        }
+
+        var badge = document.createElement( 'span' );
+        badge.className = 'fpc-archiver-badge';
+        var bits = [];
+        if ( entry.ageDays !== null ) bits.push( entry.ageDays.toFixed( 1 ) + 'd old' );
+        var t = entry.filteredTally || entry.tally;
+        var voteSummary = [];
+        if ( t.support ) voteSummary.push( t.support + ' support' );
+        if ( t.oppose ) voteSummary.push( t.oppose + ' oppose' );
+        if ( t.neutral ) voteSummary.push( t.neutral + ' neutral' );
+        bits.push( voteSummary.length ? voteSummary.join( ', ' ) : 'no votes' );
+        // How close is this to flipping? Measured over 1,575 closed
+        // nominations: 4% of promotions passed with zero margin — one absent
+        // supporter and they would have failed — and 25 failures sat at 4-6
+        // supports with nobody objecting. That margin is the one thing about a
+        // nomination that reliably tells a closer or a reviewer something the
+        // raw tally does not, so it belongs on the badge.
+        var margin = voteMargin( t );
+        if ( margin && !entry.alreadyClosed && !entry.cancelled ) bits.push( margin );
+        if ( entry.alreadyClosed ) {
+            badge.classList.add( 'fpc-archiver-badge-closed' );
+            bits.push( 'closed' );
+        } else if ( entry.unreviewed ) {
+            badge.classList.add( 'fpc-archiver-badge-expired' );
+            bits.push( 'awaiting review → ' + entry.verdict.result );
+        } else if ( entry.cancelled ) {
+            badge.classList.add( 'fpc-archiver-badge-expired' );
+            bits.push( entry.cancelled );
+        } else if ( entry.verdict.result !== 'leave open' ) {
+            badge.classList.add( 'fpc-archiver-badge-expired' );
+            bits.push( 'ready to close → ' + entry.verdict.result );
+        } else if ( entry.ageDays !== null ) {
+            badge.classList.add( 'fpc-archiver-badge-open' );
+            bits.push( Math.max( 0, ( VOTING_DAYS - entry.ageDays ) ).toFixed( 1 ) + 'd remaining' );
+        }
+        badge.textContent = bits.join( ' · ' );
+        badge.title = entry.verdict.reason;
+        var row = widgetsRow( entry.head );
+        row.appendChild( badge );
+
+        if ( entry.invalidVotes && entry.invalidVotes.length ) {
+            var inv = document.createElement( 'span' );
+            inv.className = 'fpc-archiver-invalid';
+            inv.textContent = entry.invalidVotes.length + ' invalid';
+            inv.title = entry.invalidVotes.map( function ( v ) {
+                return v.kind + ' by ' + v.signer + ': ' + v.reason;
+            } ).join( '\n' );
+            inv.addEventListener( 'click', function () {
+                showInvalidPanel( entry );
+            } );
+            row.appendChild( inv );
+        }
+        if ( entry.overLimit && entry.overLimitInfo ) {
+            var ol = document.createElement( 'span' );
+            ol.className = 'fpc-archiver-overlimit';
+            ol.textContent = '⚠ over 2-nom limit';
+            ol.title = 'Click: see this user\'s two active nominations and the over-limit close option ({{FPD}}).';
+            ol.tabIndex = 0;
+            ol.setAttribute( 'role', 'button' );
+            ol.addEventListener( 'click', function ( e ) { e.preventDefault(); e.stopPropagation(); toggleOverLimitPanel( entry, ol ); } );
+            ol.addEventListener( 'keydown', function ( e ) { if ( e.key === 'Enter' || e.key === ' ' ) { e.preventDefault(); toggleOverLimitPanel( entry, ol ); } } );
+            row.appendChild( ol );
+        }
+
+        // While a Close/Archive/Confirm flow is mid-execution, every wrap
+        // stays hidden regardless of what the per-state checks below would
+        // otherwise compute. Stops a parallel quota-recompute or an inner
+        // re-render from surfacing a second-trigger button on top of the
+        // panel that is already running the same work.
+        var inFlight = !!entry.actionInProgress;
+
+        if ( entry.closeWrap ) {
+            // Hide the Close button for any nom that ALREADY has a result
+            // template — both {{FPC-results-reviewed}} (final close) and
+            // {{FPC-results-unreviewed}} (bot auto-close pending human
+            // verification). Re-opening a closed nom for re-close is risky
+            // and not what the closer usually wants.
+            var actionable = !entry.alreadyClosed && !entry.unreviewed && entry.verdict.result !== 'leave open';
+            if ( inFlight ) actionable = false;
+            entry.closeWrap.style.display = actionable ? '' : 'none';
+        }
+        if ( entry.archiveWrap ) {
+            // Show only for noms that have a result template (manually closed,
+            // awaiting FPCBot) AND haven't been archived in this session yet.
+            // Once archived, every step is idempotent so re-running is safe,
+            // but visually surfacing the button again would just confuse.
+            var hasResultTpl = entry.wikitext &&
+                /\{\{\s*FPC-results-reviewed\b/i.test( entry.wikitext );
+            var canArchive = hasResultTpl && !entry.archived;
+            if ( inFlight ) canArchive = false;
+            entry.archiveWrap.style.display = canArchive ? '' : 'none';
+        }
+        if ( entry.confirmWrap ) {
+            // Show for noms where FPCBot wrote its auto-close ({{FPC-results-
+            // unreviewed}}) but a human reviewer hasn\'t turned that into the
+            // final reviewed template yet.
+            var canConfirm = !!entry.unreviewed && !entry.archived && !entry.alreadyClosed;
+            if ( inFlight ) canConfirm = false;
+            entry.confirmWrap.style.display = canConfirm ? '' : 'none';
+        }
+    }
+
+    function showInvalidPanel( entry ) {
+        var existing = document.querySelector( '.fpc-archiver-invalid-panel' );
+        if ( existing ) existing.remove();
+        var panel = document.createElement( 'div' );
+        panel.className = 'fpc-archiver-invalid-panel';
+        var rows = entry.invalidVotes.map( function ( v ) {
+            return '<li><b>' + v.kind + '</b> by <code>' + v.signer + '</code>: ' + v.reason + '</li>';
+        } ).join( '' );
+        panel.innerHTML =
+            '<div class="fpc-archiver-head">Invalid votes</div>' +
+            '<ul>' + rows + '</ul>' +
+            '<div class="fpc-archiver-info"><i>These votes will be struck (with attribution preserved) when the nomination is closed via this script.</i></div>' +
+            '<button type="button" class="fpc-archiver-cancel">Close</button>';
+        entry.head.parentNode.insertBefore( panel, entry.head.nextSibling );
+        panel.querySelector( '.fpc-archiver-cancel' ).addEventListener( 'click', function () { panel.remove(); } );
+    }
+
+    function updateBulkSummary() {
+        var el = document.querySelector( '.fpc-archiver-bulk-summary' );
+        if ( !el ) return;
+        var loaded = noms.filter( function ( n ) { return n.status === 'loaded'; } );
+        var ready = loaded.filter( readyForAutoClose );
+        var promoted = ready.filter( function ( n ) { return n.verdict.result === 'featured'; } );
+        var rejected = ready.filter( function ( n ) { return n.verdict.result === 'not featured'; } );
+        var withdrawn = ready.filter( function ( n ) {
+            return n.verdict.result === 'withdrawn' || n.verdict.result === 'FPXed' || n.verdict.result === 'FPDed';
+        } );
+        el.textContent =
+            loaded.length + '/' + noms.length + ' loaded · ' +
+            ready.length + ' ready (' +
+            promoted.length + ' featured, ' +
+            rejected.length + ' not featured, ' +
+            withdrawn.length + ' cancelled)';
+        renderUnderReviewed();
+    }
+
+    function readyForAutoClose( n ) {
+        if ( n.status !== 'loaded' ) return false;
+        if ( n.alreadyClosed ) return false;
+        if ( n.verdict.result === 'leave open' ) return false;
+        // Cancelled noms require >1 day since last edit (give nominator chance to recant).
+        if ( /^(withdrawn|FPXed|FPDed)$/.test( n.verdict.result ) ) {
+            var sinceLast = n.lastEditDate ? ( Date.now() - n.lastEditDate.getTime() ) / 86400000 : 0;
+            if ( sinceLast < 1 ) return false;
+        }
+        return true;
+    }
+
+    function autoCloseReady( api, opts ) {
+        var queue = noms.filter( readyForAutoClose );
+        if ( !queue.length ) {
+            mw.notify( 'No nominations ready to close.', { type: 'info' } );
+            return;
+        }
+        if ( opts.dryRun ) {
+            var lines = queue.map( function ( n ) {
+                return '• ' + n.fileTitle + ' → ' + n.verdict.result +
+                    ' (' + n.tally.support + 's/' + n.tally.oppose + 'o/' + n.tally.neutral + 'n) · ' +
+                    n.verdict.reason;
+            } ).join( '\n' );
+            window.alert( 'Dry-run: would close ' + queue.length + ' nominations:\n\n' + lines );
+            return;
+        }
+        var idx = 0;
+        next();
+        function next() {
+            if ( idx >= queue.length ) {
+                mw.notify( 'Auto-close complete (' + queue.length + ').', { type: 'success' } );
+                return;
+            }
+            var entry = queue[ idx++ ];
+            doClose( {
+                api: api,
+                entry: entry,
+                note: 'Auto-closed: ' + entry.verdict.reason,
+                onDone: function () { setTimeout( next, 800 ); }
+            } );
+        }
+    }
+
+    function openCloser( entry, api ) {
+        var existing = document.querySelector( '.fpc-archiver-panel' );
+        if ( existing ) existing.remove();
+        var panel = document.createElement( 'div' );
+        panel.className = 'fpc-archiver-panel';
+        panel.innerHTML = '<div class="fpc-archiver-status">Loading…</div>';
+        entry.head.parentNode.insertBefore( panel, entry.head.nextSibling );
+        setActionInProgress( entry, true );
+        loadNom( entry, api ).then( function () {
+            if ( entry.status !== 'loaded' ) {
+                panel.innerHTML = '<div class="fpc-archiver-error">Could not load nomination.</div>';
+                return;
+            }
+            renderCloser( panel, entry, api );
+        } );
+    }
+
+    // Run the post-close sequence on an already-closed nom. Used for noms
+    // that another user (or this user) already wrote the result template on,
+    // but FPCBot hasn't processed yet. Idempotent: any step already done by
+    // the bot is skipped on read.
+    function openArchiver( entry, api ) {
+        var existing = document.querySelector( '.fpc-archiver-panel' );
+        if ( existing ) existing.remove();
+        var panel = document.createElement( 'div' );
+        panel.className = 'fpc-archiver-panel';
+        panel.innerHTML = '<div class="fpc-archiver-status">Loading…</div>';
+        entry.head.parentNode.insertBefore( panel, entry.head.nextSibling );
+        setActionInProgress( entry, true );
+        var loadPromise = ( entry.status === 'loaded' && entry.wikitext )
+            ? Promise.resolve()
+            : Promise.resolve( loadNom( entry, api ) );
+        loadPromise.then( function () {
+            if ( entry.status !== 'loaded' ) {
+                panel.innerHTML = '<div class="fpc-archiver-error">Could not load nomination.</div>';
+                return;
+            }
+            renderArchiver( panel, entry, api );
+        } );
+    }
+
+    // Show a confirm-the-bot panel: lets the reviewer turn FPCBot's
+    // {{FPC-results-unreviewed}} ("Unconfirmed results: …") into a signed
+    // {{FPC-results-reviewed}} in one click, then runs the full parking
+    // procedure. Modelled after openArchiver but with an extra "rewrite the
+    // template" step before the post-close sequence.
+    function openConfirmer( entry, api ) {
+        var existing = document.querySelector( '.fpc-archiver-panel' );
+        if ( existing ) existing.remove();
+        var panel = document.createElement( 'div' );
+        panel.className = 'fpc-archiver-panel';
+        panel.innerHTML = '<div class="fpc-archiver-status">Loading…</div>';
+        entry.head.parentNode.insertBefore( panel, entry.head.nextSibling );
+        setActionInProgress( entry, true );
+        var loadPromise = ( entry.status === 'loaded' && entry.wikitext )
+            ? Promise.resolve()
+            : Promise.resolve( loadNom( entry, api ) );
+        loadPromise.then( function () {
+            if ( entry.status !== 'loaded' ) {
+                panel.innerHTML = '<div class="fpc-archiver-error">Could not load nomination.</div>';
+                return;
+            }
+            renderConfirmer( panel, entry, api );
+        } );
+    }
+
+    function renderConfirmer( panel, entry, api ) {
+        var wt = entry.wikitext || '';
+        if ( !entry.unreviewed ) {
+            panel.innerHTML = '<div class="fpc-archiver-error">No {{FPC-results-unreviewed}} template in this nom.</div>';
+            return;
+        }
+        var u = entry.unreviewed.params || {};
+        var fp = ( u.featured || '' ).toLowerCase();
+        var status = ( fp === 'yes' ) ? 'featured' : 'not featured';
+        var galleryLink = u.gallery || extractGalleryFromResultTemplate( wt );
+        var counts = {
+            support: parseInt( u.support, 10 ) || 0,
+            oppose:  parseInt( u.oppose,  10 ) || 0,
+            neutral: parseInt( u.neutral, 10 ) || 0
+        };
+
+        panel.innerHTML = '';
+        var head = document.createElement( 'div' );
+        head.className = 'fpc-archiver-head';
+        head.textContent = "Confirm FPCBot's auto-close: " + entry.nomPage;
+        panel.appendChild( head );
+
+        var info = document.createElement( 'div' );
+        info.className = 'fpc-archiver-info';
+        info.innerHTML =
+            "<b>FPCBot's verdict:</b> <code>" + status + '</code>' +
+            '<br><b>Bot tally:</b> ' + counts.support + 'S · ' + counts.oppose + 'O · ' + counts.neutral + 'N' +
+            '<br><b>Gallery:</b> ' + ( galleryLink ? '<code>' + galleryLink + '</code>' : '<i>(none)</i>' ) +
+            '<br><small>Click <b>Confirm &amp; archive</b> to rewrite the bot\'s {{FPC-results-unreviewed}} as a signed {{FPC-results-reviewed}}, update the heading, and run the full 9-step parking procedure.</small>';
+        panel.appendChild( info );
+
+        var bar = document.createElement( 'div' );
+        bar.className = 'fpc-archiver-bar';
+        var submit = document.createElement( 'button' );
+        submit.type = 'button';
+        submit.className = 'fpc-archiver-submit fpc-archiver-submit-confirm';
+        submit.textContent = '✓ Confirm & archive';
+        var cancel = document.createElement( 'button' );
+        cancel.type = 'button';
+        cancel.className = 'fpc-archiver-cancel';
+        cancel.textContent = 'Cancel';
+        bar.appendChild( submit );
+        bar.appendChild( cancel );
+        panel.appendChild( bar );
+
+        cancel.addEventListener( 'click', function () { panel.remove(); setActionInProgress( entry, false ); renderBadge( entry ); } );
+        submit.addEventListener( 'click', function () {
+            submit.disabled = true; submit.textContent = 'Saving…';
+            cancel.disabled = true;
+            // Build the converted template. ~~~~ expands server-side on save.
+            var lines = [
+                '{{FPC-results-reviewed',
+                '|support=' + counts.support,
+                '|oppose=' + counts.oppose,
+                '|neutral=' + counts.neutral,
+                '|featured=' + ( status === 'featured' ? 'yes' : 'no' )
+            ];
+            if ( galleryLink ) lines.push( '|gallery=' + galleryLink );
+            if ( u.alternative ) lines.push( '|alternative=' + u.alternative );
+            lines.push( '|sig=--' + '~' + '~~' + '~' );
+            lines.push( '}}' );
+            var newTemplate = lines.join( '' );
+            var newText = wt.slice( 0, entry.unreviewed.start ) + newTemplate + wt.slice( entry.unreviewed.end );
+            newText = updateHeadingLine( newText, status );
+
+            api.postWithToken( 'csrf', {
+                action: 'edit', title: entry.nomPage, text: newText,
+                summary: "Confirming FPCBot's auto-close as " + status +
+                    ' (' + counts.support + 's/' + counts.oppose + 'o/' + counts.neutral + 'n)' +
+                    ' via [[User:Wilfredor/fpc-archiver.js|fpc-archiver]]',
+                nocreate: 1, assert: 'user'
+            } ).done( function ( res ) {
+                if ( !res || !res.edit || res.edit.result !== 'Success' ) {
+                    panel.querySelector( '.fpc-archiver-info' ).insertAdjacentHTML(
+                        'afterend',
+                        '<div class="fpc-archiver-error">Edit failed: ' + escapeAttr( JSON.stringify( res ) ) + '</div>' );
+                    submit.disabled = false; submit.textContent = '↻ Retry';
+                    cancel.disabled = false;
+                    return;
+                }
+                entry.wikitext = newText;
+                entry.alreadyClosed = true;
+                entry.reviewed = findResultTemplate( newText, 'FPC-results-reviewed' );
+                entry.unreviewed = null;
+                renderBadge( entry );
+                // See doSaveClose: renderBadge here would surface the Archive
+                // button during the post-close sequence that's about to run
+                // in-place. Keep the heading buttons hidden until the
+                // sequence's own renderBadge fires with archived=true.
+                hideActionButtons( entry );
+                info.style.display = 'none';
+                recordPendingClose( entry, status, galleryLink );
+                showPostClosePanel( panel, status );
+                postCloseActions( entry, status, galleryLink, counts, api, function ( line ) {
+                    appendPostCloseLine( panel, line );
+                } ).then( function ( summary ) {
+                    clearPending( entry.nomPage );
+                    appendPostCloseLine( panel, summary );
+                    entry.archived = true;
+                    setActionInProgress( entry, false );
+                    renderBadge( entry );
+                    hidePreActionInfo( panel );
+                    removeBar( bar );
+                    mw.notify( 'Confirm + archive complete: ' + entry.nomPage, { type: 'success' } );
+                }, function ( err ) {
+                    appendPostCloseLine( panel, '✗ ' + ( ( err && err.message ) || err ) );
+                    // The result template is already written and entry.unreviewed
+                    // is now null, so the normal submit handler would throw on
+                    // entry.unreviewed.start — and if it did not, it would
+                    // re-post the PRE-edit wikitext and undo the close. Only the
+                    // parking sequence is left to retry, and it is idempotent.
+                    var again = submit.cloneNode( false );
+                    again.disabled = false;
+                    again.textContent = '↻ Retry archiving';
+                    again.addEventListener( 'click', function () {
+                        again.disabled = true; again.textContent = 'Archiving…';
+                        postCloseActions( entry, status, galleryLink, counts, api, function ( line ) {
+                            appendPostCloseLine( panel, line );
+                        } ).then( function ( summary ) {
+                            clearPending( entry.nomPage );
+                            appendPostCloseLine( panel, summary );
+                            entry.archived = true;
+                            setActionInProgress( entry, false );
+                            renderBadge( entry );
+                            hidePreActionInfo( panel );
+                            removeBar( bar );
+                            mw.notify( 'Confirm + archive complete: ' + entry.nomPage, { type: 'success' } );
+                        }, function ( e2 ) {
+                            appendPostCloseLine( panel, '✗ ' + ( ( e2 && e2.message ) || e2 ) );
+                            again.disabled = false; again.textContent = '↻ Retry archiving';
+                        } );
+                    } );
+                    if ( submit.parentNode ) submit.parentNode.replaceChild( again, submit );
+                    cancel.disabled = false;
+                    mw.notify( 'The close was saved, but archiving had errors: ' +
+                        ( ( err && err.message ) || err ), { type: 'error', autoHide: false } );
+                } );
+            } ).fail( function ( e ) {
+                var msg = ( e && e.error && e.error.info ) || JSON.stringify( e );
+                panel.querySelector( '.fpc-archiver-info' ).insertAdjacentHTML(
+                    'afterend',
+                    '<div class="fpc-archiver-error">Save failed: ' + escapeAttr( msg ) + '</div>' );
+                submit.disabled = false; submit.textContent = '↻ Retry';
+                cancel.disabled = false;
+            } );
+        } );
+    }
+
+    // Detect status keyword from a closed nom's wikitext. Returns one of
+    // 'featured', 'not featured', 'FPXed', 'FPDed', 'withdrawn' — or null if
+    // no result template is present.
+    function detectClosedStatus( wt ) {
+        if ( !/\{\{\s*FPC-results-reviewed\b/i.test( wt ) ) return null;
+        var tpl = findResultTemplate( wt, 'FPC-results-reviewed' );
+        if ( !tpl ) return null;
+        if ( ( tpl.params.featured || '' ).toLowerCase() === 'yes' ) return 'featured';
+        if ( /\{\{\s*FPX\b/i.test( wt ) ) return 'FPXed';
+        if ( /\{\{\s*FPD\b/i.test( wt ) ) return 'FPDed';
+        if ( /\{\{\s*Withdrawn?\b|\{\{\s*Wdn?\b/i.test( wt ) ) return 'withdrawn';
+        return 'not featured';
+    }
+
+    function renderArchiver( panel, entry, api ) {
+        var wt = entry.wikitext || '';
+        var status = detectClosedStatus( wt );
+        if ( !status ) {
+            panel.innerHTML = '<div class="fpc-archiver-error">No {{FPC-results-reviewed}} template in this nom. Close it first, then archive.</div>';
+            return;
+        }
+        var galleryLink = extractGalleryFromResultTemplate( wt );
+        var counts = extractCountsFromResultTemplate( wt );
+        // For multi-alt closes the result template's `alternative=` parameter
+        // identifies the winner. Promotion steps must target THAT file, not
+        // the subpage's name. Override entry.fileTitle here so postCloseActions
+        // (which is shared with the close path) reads the correct title.
+        var resultTpl = findResultTemplate( wt, 'FPC-results-reviewed' );
+        var pickedAlt = resultTpl && resultTpl.params && resultTpl.params.alternative;
+        if ( !entry.isSet && pickedAlt && /^File:/i.test( pickedAlt ) ) {
+            entry.fileTitle = pickedAlt.trim().replace( /_/g, ' ' );
+        }
+        panel.innerHTML = '';
+
+        var head = document.createElement( 'div' );
+        head.className = 'fpc-archiver-head';
+        head.textContent = 'Archive: ' + entry.nomPage;
+        panel.appendChild( head );
+
+        var info = document.createElement( 'div' );
+        info.className = 'fpc-archiver-info';
+        info.innerHTML =
+            '<b>Result:</b> <code>' + status + '</code>' +
+            '<br><b>Gallery:</b> ' + ( galleryLink ? '<code>' + galleryLink + '</code>' : '<i>(none)</i>' ) +
+            '<br><b>Votes from result template:</b> ' +
+                counts.support + 'S · ' + counts.oppose + 'O · ' + counts.neutral + 'N' +
+            '<br><small>Will run the same 9-step post-close sequence as a fresh close. ' +
+                'Steps already done by FPCBot (or a previous archive attempt) skip automatically.</small>';
+        panel.appendChild( info );
+
+        var bar = document.createElement( 'div' );
+        bar.className = 'fpc-archiver-bar';
+        var submit = document.createElement( 'button' );
+        submit.type = 'button';
+        submit.className = 'fpc-archiver-submit fpc-archiver-submit-archive';
+        submit.textContent = '🗂 Archive now';
+        var cancel = document.createElement( 'button' );
+        cancel.type = 'button';
+        cancel.className = 'fpc-archiver-cancel';
+        cancel.textContent = 'Cancel';
+        bar.appendChild( submit );
+        bar.appendChild( cancel );
+        panel.appendChild( bar );
+
+        cancel.addEventListener( 'click', function () { panel.remove(); setActionInProgress( entry, false ); renderBadge( entry ); } );
+        submit.addEventListener( 'click', function () {
+            submit.disabled = true; submit.textContent = 'Archiving…';
+            cancel.disabled = true;
+            // Hide pre-archive info while the sequence is running — the
+            // post-close panel below replaces it.
+            info.style.display = 'none';
+            recordPendingClose( entry, status, galleryLink );
+            showPostClosePanel( panel, status );
+            postCloseActions( entry, status, galleryLink, counts, api, function ( line ) {
+                appendPostCloseLine( panel, line );
+            } ).then( function ( summary ) {
+                clearPending( entry.nomPage );
+                appendPostCloseLine( panel, summary );
+                entry.archived = true;
+                setActionInProgress( entry, false );
+                renderBadge( entry );
+                hidePreActionInfo( panel );
+                removeBar( bar );
+                mw.notify( 'Archive complete: ' + entry.nomPage, { type: 'success' } );
+            }, function ( err ) {
+                appendPostCloseLine( panel, '✗ ' + ( ( err && err.message ) || err ) );
+                // Re-enable the buttons so the user can retry or dismiss.
+                submit.disabled = false; submit.textContent = '↻ Retry';
+                cancel.disabled = false;
+                mw.notify( 'Archive had errors: ' + ( ( err && err.message ) || err ),
+                    { type: 'error', autoHide: false } );
+            } );
+        } );
+    }
+
+    // After a successful close/archive, remove the action bar entirely. The
+    // post-close progress log above already conveys completion; an extra
+    // "Dismiss" button is just noise.
+    function removeBar( bar ) {
+        if ( bar && bar.parentNode ) bar.parentNode.removeChild( bar );
+    }
+
+    // Hide the pre-action info block (close panel: tally/age/verdict; archive
+    // panel: result/gallery/votes preview) so the post-close progress isn't
+    // shown alongside redundant pre-action metadata.
+    function hidePreActionInfo( panel ) {
+        if ( !panel ) return;
+        var nodes = panel.querySelectorAll( '.fpc-archiver-info, .fpc-archiver-head, .fpc-archiver-form' );
+        nodes.forEach( function ( n ) { n.style.display = 'none'; } );
+    }
+
+    function renderCloser( panel, entry, api ) {
+        var t = entry.tally;
+        var v = entry.verdict;
+        var dateStr = new Date().toISOString().slice( 0, 10 );
+        var suggested = v.result === 'leave open' ? 'featured' : v.result;
+        panel.innerHTML = '';
+        var head = document.createElement( 'div' );
+        head.className = 'fpc-archiver-head';
+        head.textContent = 'Close: ' + entry.nomPage;
+        panel.appendChild( head );
+
+        var info = document.createElement( 'div' );
+        info.className = 'fpc-archiver-info';
+        var votesLine = '<b>My tally:</b> ' + t.support + 'S · ' + t.oppose + 'O · ' + t.neutral + 'N';
+        var discrepancy = null;
+        if ( entry.unreviewed ) {
+            var u = entry.unreviewed.params;
+            // Missing params in the bot template → treat as 0 (otherwise
+            // NaN propagates through the delta math and the panel always
+            // flags a spurious discrepancy).
+            var us = parseInt( u.support, 10 ) || 0;
+            var uo = parseInt( u.oppose, 10 )  || 0;
+            var un = parseInt( u.neutral, 10 ) || 0;
+            // Compare tallies. The script's count is authoritative for the
+            // numbers it would write — including sub-thread / informal votes
+            // FPCBot misses. A divergence almost always means the bot OR the
+            // script picked up a vote the other didn't; the closer must
+            // resolve before writing the result template.
+            var deltaS = t.support - us, deltaO = t.oppose - uo, deltaN = t.neutral - un;
+            if ( deltaS !== 0 || deltaO !== 0 || deltaN !== 0 ) {
+                discrepancy = { deltaS: deltaS, deltaO: deltaO, deltaN: deltaN, u: u };
+            }
+            var botLine = '<b>Bot tally (unreviewed):</b> ' +
+                us + 'S · ' + uo + 'O · ' + un + 'N · featured=' + u.featured;
+            if ( discrepancy ) {
+                botLine = '<span class="fpc-archiver-discrepancy">⚠ ' + botLine +
+                    ' &nbsp;&nbsp;<b>Δ vs my tally:</b> ' +
+                    ( deltaS >= 0 ? '+' : '' ) + deltaS + 'S · ' +
+                    ( deltaO >= 0 ? '+' : '' ) + deltaO + 'O · ' +
+                    ( deltaN >= 0 ? '+' : '' ) + deltaN + 'N' +
+                    ' — REVIEW the discussion before applying</span>';
+            } else {
+                botLine += ' <i>(matches my tally)</i>';
+            }
+            votesLine += '<br>' + botLine;
+        }
+        info.innerHTML =
+            votesLine +
+            '<br><b>Age:</b> ' + ( entry.ageDays !== null ? entry.ageDays.toFixed( 1 ) + ' days' : '(unknown)' ) +
+            '<br><b>Suggested:</b> <code>' + v.result + '</code> — ' + v.reason +
+            ( entry.cancelled ? '<br><b>Cancelled:</b> ' + entry.cancelled : '' ) +
+            '<br><b>Uploader detected:</b> ' + ( entry.uploader || '(unknown)' );
+        panel.appendChild( info );
+
+        var form = document.createElement( 'div' );
+        form.className = 'fpc-archiver-form';
+        var galleryRow = '';
+        if ( !entry.gallery && !( entry.unreviewed && entry.unreviewed.params.gallery ) ) {
+            galleryRow = '<label><b>Gallery</b> <small>(no `gallery=` detected in nom; required if featured)</small>:<br>' +
+                '<input type="text" class="fpc-archiver-gallery-input" placeholder="Places/Architecture/Bridges#Germany" size="60"></label>';
+        }
+        // Alternative picker: only for non-set noms with multiple images in
+        // the body. The result template's `alternative=` parameter (and the
+        // promotion steps) must point at the winner the closer chose; FPCBot
+        // would refuse to promote without it.
+        var altRow = '';
+        var altFiles = [];
+        if ( !entry.isSet ) {
+            altFiles = detectAlternativeFiles( entry.wikitext || '' );
+            // estimateImageCount only counts [[File:]] links; detectAlternativeFiles
+            // also counts [[Image:]]. Drive the picker off the broader detection
+            // so noms mixing File: and Image: prefixes still get a dropdown.
+            if ( altFiles.length > 1 ) {
+                // Preselect the winner: an existing/bot `alternative=` if it names
+                // a detected file (normalise underscores↔spaces first — bot values
+                // use underscores, e.g. File:Foo_edit.jpg, which never === the
+                // space form and silently fell back to the ORIGINAL), else the
+                // LAST image, which in the usual "original + edit/Variante" layout
+                // is the edit (the common winner). The closer still confirms via
+                // the live preview below.
+                var altNorm = function ( x ) { return String( x || '' ).replace( /_/g, ' ' ).trim(); };
+                var preselected = altNorm( entry.unreviewed && entry.unreviewed.params.alternative );
+                if ( !preselected || altFiles.indexOf( preselected ) < 0 ) preselected = altFiles[ altFiles.length - 1 ];
+                altRow = '<label><b>Selected alternative</b> <small>(' + altFiles.length +
+                    ' images detected; pick the winner — used as `alternative=` and as the file to promote)</small>:<br>' +
+                    '<select class="fpc-archiver-alt">' +
+                    altFiles.map( function ( f ) {
+                        var sel = ( f === preselected ) ? ' selected' : '';
+                        return '<option value="' + escapeAttr( f ) + '"' + sel + '>' + escapeAttr( f ) + '</option>';
+                    } ).join( '' ) +
+                    '</select></label>';
+            }
+        }
+        form.innerHTML =
+            '<label><b>Result:</b> <select class="fpc-archiver-result">' +
+                '<option value="featured"' + ( suggested === 'featured' ? ' selected' : '' ) + '>featured (promoted)</option>' +
+                '<option value="not featured"' + ( suggested === 'not featured' ? ' selected' : '' ) + '>not featured</option>' +
+                '<option value="withdrawn"' + ( suggested === 'withdrawn' ? ' selected' : '' ) + '>withdrawn</option>' +
+                '<option value="FPXed"' + ( suggested === 'FPXed' ? ' selected' : '' ) + '>FPXed</option>' +
+                '<option value="FPDed"' + ( suggested === 'FPDed' ? ' selected' : '' ) + '>FPDed</option>' +
+            '</select></label>' +
+            altRow +
+            galleryRow;
+        panel.appendChild( form );
+
+        // Live preview of the result template that will be written. Matches
+        // the Archive panel's info card so the closer sees the exact same
+        // shape (Result / Gallery / Votes / Alternative / Template wikitext)
+        // before clicking Apply. Re-renders whenever any form input changes.
+        var preview = document.createElement( 'div' );
+        preview.className = 'fpc-archiver-info fpc-archiver-preview';
+        panel.appendChild( preview );
+
+        function snapshotOpts() {
+            var resultSel = panel.querySelector( '.fpc-archiver-result' );
+            var galInput = panel.querySelector( '.fpc-archiver-gallery-input' );
+            var altSel = panel.querySelector( '.fpc-archiver-alt' );
+            return {
+                entry: entry,
+                manualResult: resultSel ? resultSel.value : suggested,
+                galleryOverride: galInput ? galInput.value.trim() : '',
+                selectedAlternative: altSel ? altSel.value : '',
+                filteredTally: entry.filteredTally,
+                useUnreviewedTally: ( entry.unreviewed && Object.keys( entry.invalidVotes || {} ).length === 0 )
+                    ? {
+                        support: parseInt( entry.unreviewed.params.support, 10 ) || 0,
+                        oppose: parseInt( entry.unreviewed.params.oppose, 10 ) || 0,
+                        neutral: parseInt( entry.unreviewed.params.neutral, 10 ) || 0
+                    }
+                    : null
+            };
+        }
+
+        function renderPreview() {
+            var snap = snapshotOpts();
+            var tpl = buildResultTemplate( snap );
+            var tallyForPreview = snap.useUnreviewedTally || snap.filteredTally || entry.tally;
+            var altText = snap.selectedAlternative
+                ? '<code>' + escapeAttr( snap.selectedAlternative ) + '</code>'
+                : '<i>(none)</i>';
+            var gallery = ( entry.unreviewed && entry.unreviewed.params.gallery ) ||
+                entry.gallery || snap.galleryOverride || '';
+            preview.innerHTML =
+                '<b>Will write:</b>' +
+                '<br><b>Result:</b> <code>' + snap.manualResult + '</code>' +
+                '<br><b>Gallery:</b> ' + ( gallery ? '<code>' + escapeAttr( gallery ) + '</code>' : '<i>(none)</i>' ) +
+                '<br><b>Votes:</b> ' + tallyForPreview.support + 'S · ' + tallyForPreview.oppose + 'O · ' + tallyForPreview.neutral + 'N' +
+                ( ( !entry.isSet && altFiles.length > 1 ) ? '<br><b>Selected alternative:</b> ' + altText : '' ) +
+                '<br><b>Template:</b> <code style="word-break:break-all; font-size:0.85em;">' + escapeAttr( tpl ) + '</code>';
+        }
+        renderPreview();
+        panel.querySelectorAll( '.fpc-archiver-result, .fpc-archiver-alt, .fpc-archiver-gallery-input' )
+            .forEach( function ( el ) {
+                el.addEventListener( 'change', renderPreview );
+                el.addEventListener( 'input', renderPreview );
+            } );
+
+        var bar = document.createElement( 'div' );
+        bar.className = 'fpc-archiver-bar';
+        var submit = document.createElement( 'button' );
+        submit.type = 'button';
+        submit.className = 'fpc-archiver-submit';
+        submit.textContent = 'Apply close';
+        var cancel = document.createElement( 'button' );
+        cancel.type = 'button';
+        cancel.className = 'fpc-archiver-cancel';
+        cancel.textContent = 'Cancel';
+        bar.appendChild( submit );
+        bar.appendChild( cancel );
+        panel.appendChild( bar );
+
+        cancel.addEventListener( 'click', function () { panel.remove(); setActionInProgress( entry, false ); renderBadge( entry ); } );
+        submit.addEventListener( 'click', function () {
+            var result = panel.querySelector( '.fpc-archiver-result' ).value;
+            var galleryInput = panel.querySelector( '.fpc-archiver-gallery-input' );
+            var altSelect = panel.querySelector( '.fpc-archiver-alt' );
+            doClose( {
+                api: api,
+                entry: entry,
+                panel: panel,
+                manualResult: result,
+                galleryOverride: galleryInput ? galleryInput.value.trim() : '',
+                selectedAlternative: altSelect ? altSelect.value : '',
+                date: dateStr
+            } );
+        } );
+    }
+
+    function buildResultTemplate( opts ) {
+        var entry = opts.entry;
+        var t = opts.useUnreviewedTally || opts.filteredTally || entry.tally;
+        var result = opts.manualResult || entry.verdict.result;
+        var featured = result === 'featured' ? 'yes' : 'no';
+        var params = [
+            'support=' + t.support,
+            'oppose=' + t.oppose,
+            'neutral=' + t.neutral,
+            'featured=' + featured
+        ];
+        if ( featured === 'yes' ) {
+            var gallery = ( entry.unreviewed && entry.unreviewed.params.gallery ) ||
+                entry.gallery ||
+                opts.galleryOverride;
+            params.push( 'gallery=' + ( gallery || '' ) );
+        }
+        var alternative = opts.selectedAlternative ||
+            ( entry.unreviewed && entry.unreviewed.params.alternative ) || '';
+        if ( alternative ) {
+            params.push( 'alternative=' + alternative );
+        }
+        params.push( 'sig=~~~~' );
+        return '{{FPC-results-reviewed|' + params.join( '|' ) + '}}';
+    }
+
+    function updateHeadingLine( wt, result ) {
+        // Append ", featured" or ", not featured" to the first === ... === heading.
+        // Treat any non-'featured' (withdrawn/FPXed/FPDed/not featured) as 'not featured'.
+        var keyword = result === 'featured' ? 'featured' : 'not featured';
+        var headRe = /^(\s*===\s*)(.*?)(\s*===\s*)$/m;
+        var m = wt.match( headRe );
+        if ( !m ) return wt;
+        var title = m[ 2 ].trim();
+        // Strip any existing ", featured"/", not featured" suffix
+        title = title.replace( /,\s*(?:not\s+)?featured\s*$/i, '' ).trim();
+        var newTitle = title + ', ' + keyword;
+        // Function replacement: titles with literal $1/$& must not be reparsed
+        // as backreferences when the replacement string is interpolated.
+        return wt.replace( headRe, function ( _all, pre, _mid, post ) {
+            return pre + newTitle + post;
+        } );
+    }
+
+    function doClose( opts ) {
+        // Refuse delist ("removal/") nominations BEFORE anything is written.
+        // The backstop inside postCloseActions fires far too late: by then
+        // doClose has already saved the result template and suffixed the
+        // heading, leaving a nomination to REMOVE a picture recorded as
+        // "featured" — the exact inverse of its outcome. Nothing is disabled
+        // yet at this point, so an early return leaves the panel usable.
+        if ( opts.entry && /^Commons:Featured picture candidates\/removal\//i.test( opts.entry.nomPage || '' ) ) {
+            mw.notify( 'Delist (removal/) nominations are not supported by this script — ' +
+                'leave them to FPCBot or close them by hand.', { type: 'error', autoHide: false } );
+            return;
+        }
+        var submit = opts.panel ? opts.panel.querySelector( '.fpc-archiver-submit' ) : null;
+        var cancel = opts.panel ? opts.panel.querySelector( '.fpc-archiver-cancel' ) : null;
+        if ( submit ) { submit.disabled = true; submit.textContent = 'Verifying voters…'; }
+        if ( cancel ) cancel.disabled = true;
+        var entry = opts.entry;
+        var result = opts.manualResult || entry.verdict.result;
+
+        // 1. Extract every vote record.
+        var ext = extractVoteRecords( entry.wikitext, entry.startDate );
+        var voteRecords = ext.records.filter( function ( r ) { return r.kind !== 'comment'; } );
+        // 2. Collect unique voters and verify eligibility (skip if signer unknown).
+        var voters = [];
+        var seen = {};
+        voteRecords.forEach( function ( r ) {
+            if ( r.signer && !seen[ r.signer ] ) { seen[ r.signer ] = true; voters.push( r.signer ); }
+        } );
+
+        verifyEligibility( voters, opts.api ).then( function ( eligibility ) {
+            // 3. Build strike rewrites and recount.
+            var nominator = entry.uploader; // detectUploader returns the first [[User:X|]] in the nom — that's the nominator
+            var counted = { support: 0, oppose: 0, neutral: 0 };
+            var struckLines = {}; // lineIndex -> { reason }
+            voteRecords.forEach( function ( r ) {
+                var reason = null;
+                if ( r.late ) reason = 'vote added after voting period (day ≥10)';
+                else if ( !r.signer ) reason = 'unsigned vote';
+                else {
+                    var isNominator = nominator && norm( r.signer ) === norm( nominator );
+                    var elig = eligibility[ r.signer ] || { eligible: false, reason: 'unknown user' };
+                    // Rule: own nominations are always allowed to vote
+                    if ( !elig.eligible && !isNominator ) reason = 'voter ineligible: ' + ( elig.reason || 'not in whitelist' );
+                }
+                if ( reason ) {
+                    struckLines[ r.lineIndex ] = { reason: reason };
+                } else {
+                    counted[ r.kind ]++;
+                }
+            } );
+
+            // 4. Mutate wikitext: strike invalid lines + add small comment.
+            var lines = entry.wikitext.split( /\n/ );
+            Object.keys( struckLines ).forEach( function ( k ) {
+                var idx = parseInt( k, 10 );
+                lines[ idx ] = strikeLine( lines[ idx ], struckLines[ k ].reason );
+            } );
+            var strikedText = lines.join( '\n' );
+
+            // 4b. If this nom is being closed for the 2-nom-limit (FPDed reason),
+            // add a {{FPD}} tag to the body so the rendered nom shows the reason
+            // and so the bot/other tools recognise the cancellation pattern.
+            if ( ( opts.manualResult === 'FPDed' || result === 'FPDed' ) &&
+                 entry.overLimit && !/\{\{\s*FPD\s*[}|]/i.test( strikedText ) ) {
+                var fpdLine = '*{{FPD|over the 2-active-nomination limit per ' +
+                    '[[Commons:Featured picture candidates/rules#General rules|rule 11]] --~~~~}}';
+                // Insert just before the result template or at the end.
+                strikedText = strikedText.replace( /\s*$/, '\n' + fpdLine + '\n' );
+            }
+
+            // 5. Recompute verdict using only counted votes (overrides initial entry.verdict).
+            var T = counted;
+            var pass = T.support >= 7 && T.support >= 2 * T.oppose;
+            // For 5th-day rule on still-active noms only, but at this point we are closing.
+            // Use manualResult if user picked, otherwise auto-decide based on filtered tally.
+            if ( !opts.manualResult ) {
+                if ( entry.cancelled ) result = entry.cancelled;
+                else result = pass ? 'featured' : 'not featured';
+            }
+            opts.useUnreviewedTally = null;
+            // Always use the FILTERED counts in the result template.
+            opts.filteredTally = {
+                support: T.support, oppose: T.oppose, neutral: T.neutral
+            };
+            // Only adopt the bot's unreviewed tally when (a) there are no
+            // struck votes AND (b) the bot's counts match what the script
+            // independently counted. If they diverge, the script picked up
+            // something FPCBot missed (typically a sub-thread {{o}}) — write
+            // the SCRIPT's counts so the closer doesn't inherit the bot's
+            // miscount. The close-panel UI already surfaced the Δ to the
+            // closer at this point.
+            if ( entry.unreviewed && Object.keys( struckLines ).length === 0 ) {
+                var bs = parseInt( entry.unreviewed.params.support, 10 );
+                var bo = parseInt( entry.unreviewed.params.oppose, 10 );
+                var bn = parseInt( entry.unreviewed.params.neutral, 10 );
+                if ( bs === T.support && bo === T.oppose && bn === T.neutral ) {
+                    opts.useUnreviewedTally = { support: bs, oppose: bo, neutral: bn };
+                }
+            }
+            opts.manualResult = result;
+            var tpl = buildResultTemplate( opts );
+
+            // 6. Assemble new text.
+            var newText;
+            if ( entry.unreviewed ) {
+                newText = strikedText.slice( 0, entry.unreviewed.start ) +
+                    tpl + strikedText.slice( entry.unreviewed.end );
+            } else {
+                // Concatenate — `tpl` embeds the gallery link, which is free
+                // text from the close panel, and a replacement string would
+                // expand any $& / $` / $' / $N inside it.
+                newText = strikedText.replace( /\s*$/, '' ) + '\n\n' + tpl + '\n';
+            }
+            newText = updateHeadingLine( newText, result );
+
+            if ( submit ) submit.textContent = 'Saving…';
+            doSaveClose( opts, newText, struckLines, counted, result );
+        } ).catch( function ( e ) {
+            mw.notify( 'Failed to verify voters: ' + ( ( e && e.message ) || e ), { type: 'error' } );
+            if ( submit ) { submit.disabled = false; submit.textContent = 'Apply close'; }
+            if ( cancel ) cancel.disabled = false;
+            // Bulk-close ('Auto-close expired') chains noms via opts.onDone.
+            // Without forwarding the failure, a single voter-verify rejection
+            // stalls the entire batch silently.
+            if ( opts.onDone ) opts.onDone( e );
+        } );
+    }
+
+    function strikeLine( line, reason ) {
+        // Real-world Commons convention (e.g. 2013 Bač fortress nom):
+        //   *<s>{{Support}}</s> -- [[User:X|X]] HH:MM (UTC) <small>Ineligible…, sorry --[[User:Closer|Closer]] HH:MM (UTC)</small>
+        // Only the *vote template* is wrapped in <s>; the voter's signature is
+        // preserved for attribution. The closer's reason+signature is added in
+        // a trailing <small>.
+        var bullet = line.match( /^([*#]+\s*)/ );
+        var prefix = bullet ? bullet[ 0 ] : '';
+        var rest = line.slice( prefix.length );
+        var head = rest.match( /^(\s*)\{\{\s*[A-Za-z][A-Za-z _-]*?\s*[}|]/ );
+        if ( !head ) return line; // nothing to strike
+        // Brace-balanced scan: find the }} that closes the FIRST template so
+        // votes with parameters or nested refs (e.g., {{Support|per {{u|X}}}})
+        // get wrapped in full rather than left unstruck.
+        var leadingWS = head[ 1 ].length;
+        var openIdx = leadingWS;
+        var depth = 0;
+        var i = openIdx;
+        while ( i < rest.length - 1 ) {
+            if ( rest.charAt( i ) === '{' && rest.charAt( i + 1 ) === '{' ) { depth++; i += 2; continue; }
+            if ( rest.charAt( i ) === '}' && rest.charAt( i + 1 ) === '}' ) { depth--; i += 2; if ( !depth ) break; continue; }
+            i++;
+        }
+        if ( depth !== 0 ) return line; // unbalanced — bail out
+        var voteTemplate = rest.slice( openIdx, i );
+        var after = rest.slice( i );
+        return prefix + rest.slice( 0, openIdx ) + '<s>' + voteTemplate.trim() + '</s>' + after +
+            ' <small>Ineligible to vote: ' + reason + ' --~~~~</small>';
+    }
+
+    function doSaveClose( opts, newText, struckLines, counted, result ) {
+        var entry = opts.entry;
+        var submit = opts.panel ? opts.panel.querySelector( '.fpc-archiver-submit' ) : null;
+        var cancel = opts.panel ? opts.panel.querySelector( '.fpc-archiver-cancel' ) : null;
+        var struckCount = Object.keys( struckLines ).length;
+
+        // Re-read before writing, and refuse if the page moved underneath us.
+        //
+        // `newText` was built from a snapshot: prefetchAll() fills
+        // entry.wikitext for every nomination at page load and loadNom() opens
+        // with `if ( entry.wikitext ) return`, so it is never refreshed. This is
+        // a full-page write with no basetimestamp, so a vote cast between page
+        // load and this click was both missing from the tally AND silently
+        // erased by the save — with the result template then recording the
+        // wrong count. Every other writer in this file pins its edit; this one
+        // did not.
+        readWikitext( entry.nomPage, opts.api ).then( function ( fresh ) {
+            if ( !fresh.exists ) { fail( new Error( 'Nomination page vanished.' ) ); return; }
+            if ( fresh.text !== entry.wikitext ) {
+                fail( new Error( 'The nomination changed since this page was loaded — ' +
+                    'most likely a new vote. Nothing was written. Reload and close again so ' +
+                    'the tally includes it.' ) );
+                return;
+            }
+            return asPromise( opts.api.postWithToken( 'csrf', {
+                action: 'edit',
+                title: entry.nomPage,
+                text: newText,
+                summary: 'Close ' + entry.nomPage + ': ' + result +
+                    ' (' + counted.support + 's/' + counted.oppose + 'o/' + counted.neutral + 'n' +
+                    ( struckCount ? ', ' + struckCount + ' invalid struck' : '' ) + ')' +
+                    ' via [[User:Wilfredor/fpc-archiver.js|fpc-archiver.js]]',
+                nocreate: 1,
+                assert: 'user',
+                basetimestamp: fresh.timestamp
+            } ) ).then( onSaved, fail );
+        }, fail );
+
+        function onSaved( res ) {
+            if ( !res || !res.edit || res.edit.result !== 'Success' ) {
+                fail( res );
+                return;
+            }
+            entry.wikitext = newText;
+            entry.alreadyClosed = true;
+            renderBadge( entry );
+            // renderBadge here surfaces the Archive button (hasResultTpl=true,
+            // archived=false) — but the post-close sequence below is about to
+            // run that work in-place. Keep the heading buttons hidden until the
+            // sequence completes (where another renderBadge with archived=true
+            // hides them via the regular path).
+            hideActionButtons( entry );
+            updateBulkSummary();
+            // Re-run rule-11 quota check because this nominator just freed a
+            // slot. Other noms by the same user that were flagged "over limit"
+            // should drop the pill now.
+            checkQuotaLimits();
+            saveWhitelist( opts.api ).catch( function () {} );
+            // Don\'t refreshNomSection on close — that re-parses the page and
+            // wipes every sibling between this nom\'s heading and the next,
+            // including the post-close progress panel. The Archive flow
+            // doesn\'t call this either; matching its behaviour keeps the
+            // checklist visible until the user dismisses or reloads.
+
+            // Post-close: replicate FPCBot's parking procedure in this session.
+            // Bot still runs every ~30 min; every step is idempotent so both
+            // agents converge to no-op once one finishes.
+            var galleryLink = extractGalleryFromResultTemplate( newText );
+            var counts = extractCountsFromResultTemplate( newText );
+            // For alt noms, the user picked a winner — override entry.fileTitle
+            // so the promotion steps (featured list, Assessments, chrono) act
+            // on the chosen file rather than the one the subpage was named after.
+            if ( opts.selectedAlternative && !entry.isSet ) {
+                entry.fileTitle = opts.selectedAlternative;
+            }
+            recordPendingClose( entry, result, galleryLink );
+            // Hide the closer form / preview / action bar BEFORE the
+            // post-close sequence runs so the progress checklist is the
+            // only thing visible in the panel — matches the Archive flow\'s
+            // visual treatment instead of leaving the form rendered above
+            // the progress lines.
+            hidePreActionInfo( opts.panel );
+            var closeBarHide = opts.panel && opts.panel.querySelector( '.fpc-archiver-bar' );
+            if ( closeBarHide ) closeBarHide.style.display = 'none';
+            var closePreviewHide = opts.panel && opts.panel.querySelector( '.fpc-archiver-preview' );
+            if ( closePreviewHide ) closePreviewHide.style.display = 'none';
+            showPostClosePanel( opts.panel, result );
+            postCloseActions( entry, result, galleryLink, counts, opts.api, function ( line ) {
+                appendPostCloseLine( opts.panel, line );
+            } ).then( function ( summary ) {
+                clearPending( entry.nomPage );
+                appendPostCloseLine( opts.panel, summary );
+                entry.archived = true;
+                setActionInProgress( entry, false );
+                renderBadge( entry );
+                hidePreActionInfo( opts.panel );
+                var closeBar = opts.panel && opts.panel.querySelector( '.fpc-archiver-bar' );
+                removeBar( closeBar );
+                finishKeepPanel( 'Closed: ' + result +
+                    ( struckCount ? ' (' + struckCount + ' invalid vote(s) struck)' : '' ) +
+                    '. ' + summary );
+            }, function ( err ) {
+                appendPostCloseLine( opts.panel, '✗ ' + ( ( err && err.message ) || err ) );
+                // Restore the bar so the closer can dismiss or retry.
+                if ( submit ) { submit.disabled = false; submit.textContent = 'Apply close'; }
+                if ( cancel ) cancel.disabled = false;
+                finishKeepPanel( 'Closed: ' + result + ' — post-close had errors; FPCBot will finish remaining steps.' );
+            } );
+        }
+
+        // Use `finishKeepPanel` after the post-close runs: it surfaces a toast
+        // and fires onDone but leaves the panel intact so the progress log
+        // stays visible (matches the Archive button's UX).
+        function finishKeepPanel( msg ) {
+            mw.notify( msg, { type: 'success', autoHide: true } );
+            if ( opts.onDone ) opts.onDone( null, msg );
+        }
+
+        function done( msg ) {
+            mw.notify( msg, { type: 'success', autoHide: true } );
+            if ( opts.panel ) opts.panel.innerHTML = '<div class="fpc-archiver-status">' + msg + '</div>';
+            if ( opts.onDone ) opts.onDone( null, msg );
+        }
+
+        function fail( e ) {
+            var msg = ( e && e.error && e.error.info ) || JSON.stringify( e );
+            mw.notify( 'Archive failed: ' + msg, { type: 'error', autoHide: false } );
+            if ( submit ) { submit.disabled = false; submit.textContent = 'Apply close'; }
+            if ( cancel ) cancel.disabled = false;
+            if ( opts.onDone ) opts.onDone( e );
+        }
+    }
+
+    function norm( s ) {
+        return ( s || '' ).replace( /[_\s]+/g, ' ' ).trim().toLowerCase();
+    }
+
+    // Shared per-heading container that sits BELOW the nom title so widgets
+    // (vote buttons, close button, badges, pills) don't clutter the heading row.
+    function widgetsRow( head ) {
+        var row = head.nextElementSibling;
+        if ( row && row.classList && row.classList.contains( 'fpc-widgets-row' ) ) return row;
+        row = document.createElement( 'div' );
+        row.className = 'fpc-widgets-row';
+        head.parentNode.insertBefore( row, head.nextSibling );
+        return row;
+    }
+
+    // Re-parse the nom subpage and replace the rendered section in the FPC
+    // main page DOM. Lets votes / close results show up without a full reload.
+    function refreshNomSection( nomPage, api ) {
+        return api.get( {
+            action: 'parse',
+            page: nomPage,
+            prop: 'text',
+            disabletoc: 1,
+            format: 'json',
+            formatversion: 2
+        } ).then( function ( res ) {
+            if ( !res || !res.parse ) return;
+            var html = typeof res.parse.text === 'string' ? res.parse.text : ( res.parse.text && res.parse.text[ '*' ] );
+            if ( !html ) return;
+            var targetHead = findHeadingForNom( nomPage );
+            if ( !targetHead ) return;
+            var tmp = document.createElement( 'div' );
+            tmp.innerHTML = html;
+            var parserOutput = tmp.querySelector( '.mw-parser-output' ) || tmp;
+            // Drop the first heading in the parsed output (it's the nom's own
+            // === File: …  ===) so we don't duplicate it.
+            var firstHeading = parserOutput.querySelector( '.mw-heading' );
+            if ( firstHeading ) firstHeading.remove();
+            // Remove existing siblings between this heading and the NEXT nom's
+            // heading — walking past sub-section headings (e.g.,
+            // ====Alternative====) whose edit link still points at this nom.
+            // Otherwise the alt section is left in place and the freshly
+            // parsed output duplicates it.
+            var current = targetHead.nextElementSibling;
+            while ( current ) {
+                if ( current.classList && current.classList.contains( 'mw-heading' ) ) {
+                    var otherNom = headingNomPage( current );
+                    if ( otherNom && otherNom !== nomPage ) break;
+                    if ( !otherNom ) break;
+                }
+                var next = current.nextElementSibling;
+                current.parentNode.removeChild( current );
+                current = next;
+            }
+            // Insert new nodes after targetHead, preserving order.
+            var nodes = Array.prototype.slice.call( parserOutput.childNodes );
+            var anchor = targetHead;
+            nodes.forEach( function ( node ) {
+                anchor.parentNode.insertBefore( node, anchor.nextSibling );
+                anchor = node;
+            } );
+            // Re-fire a custom event so the voter can update its prior-vote check.
+            document.dispatchEvent( new CustomEvent( 'fpc-nom-refreshed', { detail: { nomPage: nomPage } } ) );
+        } );
+    }
+
+    function findHeadingForNom( nomPage ) {
+        var headings = document.querySelectorAll( '.mw-heading' );
+        for ( var i = 0; i < headings.length; i++ ) {
+            var head = headings[ i ];
+            var editLink = head.querySelector( '.mw-editsection a[href*="title="]' );
+            if ( !editLink ) continue;
+            try {
+                var url = new URL( editLink.href, location.href );
+                var title = ( url.searchParams.get( 'title' ) || '' ).replace( /_/g, ' ' );
+                if ( title === nomPage ) return head;
+            } catch ( e ) {}
+        }
+        return null;
+    }
+
+    function detectUploader( wt ) {
+        // The nominator is the user whose signature is closest to (immediately
+        // before) the FIRST UTC timestamp in the wikitext — that signature is
+        // the one the nominator added when creating the nomination.
+        // Common patterns:
+        //   *{{Info}} … Created by [[User:Creator]] – nominated by --[[User:Nominator]] (talk) 12:00, 1 Jan 2026 (UTC)
+        //   *{{Info}} … My photo. --[[User:Nominator]] 12:00, 1 Jan 2026 (UTC)
+        var tsRe = /\d{1,2}:\d{2},\s+\d{1,2}\s+(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{4}\s*\(UTC\)/;
+        var tsMatch = wt.match( tsRe );
+        if ( !tsMatch ) {
+            // Fallback to first User: anywhere.
+            var fallback = wt.match( /\[\[User:([^\]|]+)/ );
+            return fallback ? fallback[ 1 ].trim() : '';
+        }
+        var tsPos = tsMatch.index;
+        var preStart = Math.max( 0, tsPos - 300 );
+        var pre = wt.slice( preStart, tsPos );
+        var lastUser = null;
+        var re = /\[\[\s*:?\s*(?:User(?:[ _]talk)?|Special[ _]?:?[ _]?Contributions)\s*[:/]\s*([^\]|]+?)\s*(?:\|[^\]]*)?\]\]/gi;
+        var m;
+        while ( ( m = re.exec( pre ) ) !== null ) {
+            var target = m[ 1 ].trim();
+            var pgm = target.match( /^\{\{\s*(?:PAGENAME|ucfirst|lc|uc)\s*:\s*([^}]+?)\s*\}\}$/i );
+            if ( pgm ) target = pgm[ 1 ].trim();
+            target = target.replace( /[#/].*$/, '' ).trim();
+            if ( target ) lastUser = canonUser( target );
+        }
+        return lastUser || '';
+    }
+
+    function nominationStartDate( wt ) {
+        // Canonical start time is the signature on the {{Info}} "nominated by"
+        // line — written by the nominator when the subpage was created. The
+        // naive "earliest sig in the body" approach is unsafe: voters or the
+        // nominator sometimes paste a pre-nomination comment (e.g. a question
+        // raised on the file's talk page days before the nomination) into the
+        // body. That sig predates the nomination and, if used as anchor, makes
+        // the script believe the 9-day voting period has already ended,
+        // surfacing the Close button before voting actually finishes.
+        var lines = wt.split( /\n/ );
+        for ( var i = 0; i < lines.length; i++ ) {
+            var l = lines[ i ];
+            // Any {{Info}} line with a signature, NOT only the ones spelled
+            // "nominated by": a quarter of live nominations are self-noms
+            // written as "*{{Info}} My own work. --~~~~" with no such phrase,
+            // and requiring it dropped them onto the unsafe earliest-signature
+            // fallback below — the very failure this anchor exists to prevent.
+            if ( /\{\{\s*Info\b/i.test( l ) ) {
+                var t = lineSignatureTime( l );
+                if ( t !== null ) return new Date( t );
+            }
+        }
+        // Fallback: earliest sig anywhere. Kept for non-standard nominations
+        // (delist/removal subpages and any nom that omits the {{Info}} line).
+        var re = /(\d{1,2}):(\d{2}),\s+(\d{1,2})\s+(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{4})\s*\(UTC\)/g;
+        var months = { January: 0, February: 1, March: 2, April: 3, May: 4, June: 5, July: 6, August: 7, September: 8, October: 9, November: 10, December: 11 };
+        var oldest = null;
+        var m;
+        while ( ( m = re.exec( wt ) ) !== null ) {
+            var d = Date.UTC( +m[ 5 ], months[ m[ 4 ] ], +m[ 3 ], +m[ 1 ], +m[ 2 ] );
+            if ( oldest === null || d < oldest ) oldest = d;
+        }
+        return oldest !== null ? new Date( oldest ) : null;
+    }
+
+    // ─── Post-close actions (FPCBot parking procedure replica) ───────────────
+    //
+    // Each helper takes `api` last and never references a module-scope api,
+    // because the real one is local to init(). All writes read-first and skip
+    // when the target is already in the desired state — required for safe
+    // coexistence with FPCBot.
+
+    var FPC = {
+        FP_PREFIX:               'Commons:Featured pictures/',
+        CHRONO_PREFIX:           'Commons:Featured pictures/chronological/',
+        GALLERY_LIST_PAGE_NAME:  'Commons:Featured pictures, list',
+        CANDIDATE_LIST_PAGE:     'Commons:Featured picture candidates/candidate list',
+        FPC_PREFIX:              'Commons:Featured picture candidates/',
+        FPC_LOG_PREFIX:          'Commons:Featured picture candidates/Log/',
+        MAX_LOG_ENTRIES:         100,
+        USER_TALK_NS:            'User talk:',
+        UNSORTED_HEADING:        'Unsorted',
+        SUCCESS_KEYWORD:         'featured',
+        FAIL_KEYWORD:            'not featured',
+        ASSESSMENTS_RE:          /\{\{\s*[Aa]ssessments\s*(\|[\s\S]*?)\}\}/,
+        CREATOR_RE:              /\{\{[Ii]nfo\}\}[\s\S]+?[Cc]reated +(?:(?:and|&) +(?:[a-z]+ +)?uploaded +)?by +\[\[[Uu]ser:([^|\]\n]+)[|\]]/,
+        VALID_BASIC_GALLERIES: {
+            animals: 1, astronomy: 1, 'food and drink': 1, fungi: 1,
+            historical: 1, 'natural phenomena': 1, 'non-photographic media': 1,
+            objects: 1, 'other lifeforms': 1, people: 1, 'photo techniques': 1,
+            places: 1, plants: 1, 'space exploration': 1, sports: 1
+        },
+        OBJECT_SECTS_IN_ARCH_RE: /(?:fences|floors|ground|ornaments|railings|stained[ _-]glass)/i,
+        MONTHS: [
+            'January', 'February', 'March', 'April', 'May', 'June',
+            'July', 'August', 'September', 'October', 'November', 'December'
+        ],
+        // Sort-key constants (NFKD + diacritic strip + punctuation handling)
+        SORT_TRANSLATIONS: { 'Æ': 'AE', 'æ': 'ae', 'Œ': 'OE', 'œ': 'oe',
+            'Đ': 'D', 'đ': 'd', 'Ł': 'L', 'ł': 'l', 'Ø': 'O', 'ø': 'o', 'ß': 'ss' }
+    };
+
+    function wikipattern( text ) {
+        // MediaWiki treats '_' and ' ' as interchangeable in titles, so the
+        // idempotency check must match either form. Replace both characters
+        // with the class "[ _]". (fpcbot's Python version relied on older
+        // re.escape behavior to escape spaces; we do it explicitly.)
+        var escaped = ( text || '' ).replace( /[.*+?^${}()|[\]\\]/g, '\\$&' );
+        return escaped.replace( /[ _]/g, '[ _]' );
+    }
+
+    function bareFilename( filename ) {
+        var m = ( filename || '' ).match( /^(?:File|Image):(.+?)\.\w{2,4}$/i );
+        return m ? m[ 1 ].trim() : filename;
+    }
+
+    // Strip the leading "removal/", "Set/", "File:"/"Image:" prefixes from a
+    // relative nom-subpage name. Mirrors fpcbot's MIDDLE_NOMINATION_NAME
+    // pattern, used to derive the "clean" name FPCBot writes into
+    // {{Assessments|com-nom=…}}, {{FPpromotionSet2|<setName>|…}}, and the
+    // chronological-archive set title.
+    function stripNomPrefixes( relPath ) {
+        return ( relPath || '' ).replace(
+            /^ *(?:removal *\/ *)?(?:[Ss]et *\/|(?:[Ff]ile|[Ii]mage) *:) */,
+            ''
+        );
+    }
+
+    function parseGalleryLink( raw ) {
+        if ( !raw ) return null;
+        var link = raw.replace( /[ _ ]+/g, ' ' ).trim();
+        if ( link.indexOf( '%' ) >= 0 ) {
+            try { link = decodeURIComponent( link ); } catch ( e ) { /* keep encoded */ }
+        }
+        var parts = link.split( '#' );
+        var pageName = ( parts[ 0 ] || '' ).trim();
+        var section = parts[ 1 ] ? parts[ 1 ].trim() : '';
+        if ( !pageName ) return null;
+        var basicGallery = pageName.split( '/' )[ 0 ].trim();
+        return { pageName: pageName, section: section, basicGallery: basicGallery };
+    }
+
+    function nameToSortKey( name ) {
+        if ( !name ) return '';
+        var s;
+        try {
+            s = name.trim().normalize( 'NFKD' );
+        } catch ( e ) {
+            return name;
+        }
+        // Strip combining marks (diacritics)
+        s = s.replace( /\p{M}+/gu, '' );
+        // Apply auxiliary translations (Æ→AE, ß→ss, etc.)
+        s = s.split( '' ).map( function ( ch ) {
+            return Object.prototype.hasOwnProperty.call( FPC.SORT_TRANSLATIONS, ch )
+                ? FPC.SORT_TRANSLATIONS[ ch ] : ch;
+        } ).join( '' );
+        // Remove punctuation that should disappear (quotes, soft-hyphen, zero-width)
+        s = s.replace( /['"`\u00B4\u201E\u201C\u201D\u201A\u2018\u2019\u00AB\u00BB\u2039\u203A\u00AD\u200B\u200C\u200D]+/g, '' );
+        // Replace separator-style punctuation with space
+        s = s.replace( /[,:;?!\-()/+*^~\u00BF\u00A1\u2013\u2014\u2026\u00B7\u2022\u2020\u00A0\u037E\u0387]+/g, ' ' );
+        // Strip leading whitespace + dots
+        s = s.replace( /^[\s.]+/, '' );
+        // Collapse whitespace runs
+        s = s.replace( /\s+/g, ' ' );
+        // Remove space before a stand-alone '.'
+        s = s.replace( / (?=\.[^.])/g, '' );
+        return s.trim();
+    }
+
+    function isSameUser( a, b ) {
+        if ( !a || !b ) return false;
+        return a.charAt( 0 ).toUpperCase() === b.charAt( 0 ).toUpperCase() &&
+            a.slice( 1 ) === b.slice( 1 );
+    }
+
+    function fpcDelay( ms ) {
+        return new Promise( function ( resolve ) { setTimeout( resolve, ms ); } );
+    }
+
+    // Wrap mw.Api deferred objects as native Promises so chaining stays clean.
+    function asPromise( deferred ) {
+        return new Promise( function ( resolve, reject ) {
+            deferred.then( resolve, function ( code, data ) {
+                var err = new Error(
+                    ( data && data.error && data.error.info ) ||
+                    ( typeof code === 'string' ? code : 'API error' )
+                );
+                err.code = ( data && data.error && data.error.code ) || code;
+                err.info = ( data && data.error && data.error.info ) || '';
+                reject( err );
+            } );
+        } );
+    }
+
+    function readWikitext( title, api ) {
+        return asPromise( api.get( {
+            action: 'query',
+            titles: title,
+            prop: 'revisions',
+            rvprop: 'content|timestamp',
+            rvslots: 'main',
+            redirects: 1,
+            format: 'json',
+            formatversion: 2
+        } ) ).then( function ( res ) {
+            var p = ( res.query && res.query.pages && res.query.pages[ 0 ] ) || {};
+            if ( p.missing ) return { exists: false, text: '', timestamp: null, resolvedTitle: title };
+            var rev = ( p.revisions && p.revisions[ 0 ] ) || {};
+            return {
+                exists: true,
+                text: ( rev.slots && rev.slots.main && rev.slots.main.content ) || '',
+                timestamp: rev.timestamp || null,
+                resolvedTitle: p.title || title
+            };
+        } );
+    }
+
+    function saveWikitext( title, text, summary, api, opts ) {
+        opts = opts || {};
+        var params = {
+            action: 'edit',
+            title: title,
+            text: text,
+            summary: summary + ' (via [[User:Wilfredor/fpc-archiver.js|fpc-archiver]])',
+            format: 'json',
+            formatversion: 2,
+            assert: 'user',
+            bot: 0
+        };
+        if ( opts.basetimestamp ) params.basetimestamp = opts.basetimestamp;
+        if ( opts.createonly ) params.createonly = 1;
+        if ( opts.nocreate )   params.nocreate   = 1;
+        return asPromise( api.postWithToken( 'csrf', params ) ).then( function ( res ) {
+            if ( !res || !res.edit || res.edit.result !== 'Success' ) {
+                var info = ( res && res.error && res.error.info ) || 'edit failed';
+                var e = new Error( info );
+                e.code = res && res.error && res.error.code;
+                throw e;
+            }
+            return res.edit;
+        } );
+    }
+
+    // Retry transient errors with exponential backoff (1s, 3s, 9s, 27s).
+    // assertuserfailed is NOT transient — the user got logged out.
+    function saveWithRetry( title, text, summary, api, opts ) {
+        opts = opts || {};
+        var attempts = 0;
+        var maxAttempts = 4;
+        function tryOnce() {
+            attempts++;
+            return saveWikitext( title, text, summary, api, opts ).catch( function ( err ) {
+                var code = err && err.code;
+                var info = ( err && ( err.info || err.message ) ) || String( err );
+                if ( code === 'assertuserfailed' ) {
+                    mw.notify( 'Your Commons session expired. Please refresh and log in again — half-finished actions will resume on next load.',
+                        { type: 'error', autoHide: false } );
+                    throw err;
+                }
+                var transient = code === 'editconflict' || code === 'ratelimited' ||
+                    code === 'maxlag' || code === 'readonly' || code === 'badtoken' ||
+                    /503|504|network|timeout/i.test( info );
+                if ( !transient || attempts >= maxAttempts ) throw err;
+                if ( code === 'editconflict' && opts.refetch ) {
+                    return opts.refetch().then( function ( fresh ) {
+                        text = opts.merge ? opts.merge( fresh ) : fresh;
+                        var delay = 1000 * Math.pow( 3, attempts - 1 );
+                        return fpcDelay( delay ).then( tryOnce );
+                    } );
+                }
+                var d = 1000 * Math.pow( 3, attempts - 1 );
+                return fpcDelay( d ).then( tryOnce );
+            } );
+        }
+        return tryOnce();
+    }
+
+    // ─── Brace-balanced template-position finder (port of find_template_pos) ─
+    function findTemplatePos( text, namesPattern, startPos ) {
+        var re = new RegExp( '(\\{\\{\\s*(?:' + namesPattern + ')\\s*)[|{}]' );
+        var sub = text.slice( startPos || 0 );
+        var m = re.exec( sub );
+        if ( !m ) return null;
+        var baseStart = ( startPos || 0 ) + m.index;
+        var lvl = 0;
+        var cp = baseStart + m[ 1 ].length;
+        while ( cp < text.length ) {
+            var ns = text.indexOf( '{{', cp );
+            var ne = text.indexOf( '}}', cp );
+            if ( ne === -1 ) return null;
+            if ( ns === -1 ) {
+                if ( !lvl ) return { start: baseStart, stop: ne + 2 };
+                lvl--; cp = ne + 2;
+            } else if ( !lvl && ne < ns ) {
+                return { start: baseStart, stop: ne + 2 };
+            } else if ( ne < ns ) {
+                lvl--; cp = ne + 2;
+            } else {
+                lvl++; cp = ns + 2;
+            }
+        }
+        return null;
+    }
+
+    // ─── Extracting state from the result template we just wrote ─────────────
+    function extractGalleryFromResultTemplate( wt ) {
+        var t = findResultTemplate( wt, 'FPC-results-reviewed' );
+        return t && t.params.gallery ? t.params.gallery.trim() : '';
+    }
+
+    function extractCountsFromResultTemplate( wt ) {
+        // Use the brace-balanced parser so params in any order/whitespace work.
+        var t = findResultTemplate( wt, 'FPC-results-reviewed' );
+        if ( !t ) return { support: 0, oppose: 0, neutral: 0 };
+        return {
+            support: parseInt( t.params.support, 10 ) || 0,
+            oppose:  parseInt( t.params.oppose, 10 )  || 0,
+            neutral: parseInt( t.params.neutral, 10 ) || 0
+        };
+    }
+
+    function extractSetFiles( wt ) {
+        // Port of set_files(): first <gallery>...</gallery> block, lines starting
+        // with "File:" or "Image:" — or, as a fallback, any line that looks like
+        // a filename with a media extension.
+        var m = ( wt || '' ).match( /<gallery[^>]*>([\s\S]+?)<\/gallery>/i );
+        if ( !m ) return [];
+        var inside = m[ 1 ];
+        var files = [];
+        var re = /^[ \t]*(?:[Ff]ile|[Ii]mage)[ \t]*:([^\n|]+)/gm;
+        var x;
+        while ( ( x = re.exec( inside ) ) !== null ) {
+            files.push( 'File:' + x[ 1 ].replace( /_/g, ' ' ).trim() );
+        }
+        if ( !files.length ) {
+            var fallback = /^[ \t]*([^|\n:<>\[\]]+\.(?:jpe?g|tiff?|png|svg|webp|xcf))/gim;
+            while ( ( x = fallback.exec( inside ) ) !== null ) {
+                files.push( 'File:' + x[ 1 ].replace( /_/g, ' ' ).trim() );
+            }
+        }
+        return files;
+    }
+
+    // ─── Talk-page guard: respect {{nobots}} / {{bots|deny=…}} ──────────────
+    function talkPageAllowsBot( text, runningUser ) {
+        if ( /\{\{\s*nobots\s*\}\}/i.test( text ) ) return false;
+        var m = text.match( /\{\{\s*[Bb]ots\b([^}]*)\}\}/ );
+        if ( !m ) return true;
+        var args = m[ 1 ];
+        var deny = args.match( /\|\s*deny\s*=\s*([^|}\n]+)/i );
+        if ( deny ) {
+            var list = deny[ 1 ].split( ',' ).map( function ( s ) { return s.trim(); } );
+            if ( list.indexOf( 'all' ) >= 0 ) return false;
+            if ( runningUser && list.some( function ( u ) { return isSameUser( u, runningUser ); } ) ) return false;
+        }
+        var allow = args.match( /\|\s*allow\s*=\s*([^|}\n]+)/i );
+        if ( allow ) {
+            var allowed = allow[ 1 ].split( ',' ).map( function ( s ) { return s.trim(); } );
+            if ( allowed.indexOf( 'all' ) >= 0 ) return true;
+            if ( runningUser && allowed.some( function ( u ) { return isSameUser( u, runningUser ); } ) ) return true;
+            return false;
+        }
+        return true;
+    }
+
+    // ─── Subject mapping for archive categories ─────────────────────────────
+    function detectSubjectPhrase( galleryLink ) {
+        if ( !galleryLink ) return { phrase: 'without subject', key: '!Without' };
+        var link = galleryLink.toLowerCase();
+        var section = link.indexOf( '#' ) >= 0 ? link.split( '#' )[ 1 ] : '';
+        var pagePath = link.split( '#' )[ 0 ];
+        var parts = pagePath.split( /\s*\/\s*/ ).map( function ( p ) { return p.trim(); } );
+        var basic = parts[ 0 ];
+        if ( !Object.prototype.hasOwnProperty.call( FPC.VALID_BASIC_GALLERIES, basic ) ) {
+            return { phrase: 'without subject', key: '!Without' };
+        }
+        var next = parts[ 1 ] || '';
+        var subject;
+        switch ( basic ) {
+            case 'historical':
+                subject = 'historical images'; break;
+            case 'places':
+                if ( next === 'architecture' )      subject = link.indexOf( 'cityscapes' ) >= 0 ? 'cityscapes and settlements' : 'architecture';
+                else if ( next === 'interiors' )    subject = 'architecture';
+                else if ( next === 'natural' )      subject = 'natural scenes';
+                else if ( next === 'settlements' )  subject = 'cityscapes and settlements';
+                else                                subject = 'places';
+                break;
+            case 'objects':
+                if ( next === 'architectural elements' ) {
+                    subject = FPC.OBJECT_SECTS_IN_ARCH_RE.test( section ) ? 'objects' : 'architecture';
+                } else if ( next === 'vehicles' ) {
+                    subject = 'vehicles';
+                } else {
+                    subject = 'objects';
+                }
+                break;
+            default:
+                subject = basic;
+        }
+        return {
+            phrase: 'of ' + subject,
+            key: subject.charAt( 0 ).toUpperCase() + subject.slice( 1 )
+        };
+    }
+
+    function statusCatNames( year, status ) {
+        var s = status;
+        if ( s === 'featured' || s === 'delisted' ) s = 'successful';
+        else if ( s === 'not featured' || s === 'not delisted' ) s = 'unsuccessful';
+        // else: keep withdrawn/FPXed/FPDed as-is
+        // Status / supercat both use "candidates for featured picture status"
+        // (canonical on Commons, matches FPCBot). Earlier versions of this
+        // script used "featured picture candidates" which created phantom
+        // categories that nothing else linked to.
+        return {
+            statusCat: 'Category:' + year + ' ' + s + ' candidates for featured picture status',
+            superCat:  'Category:' + ( s.charAt( 0 ).toUpperCase() + s.slice( 1 ) ) +
+                ' candidates for featured picture status'
+        };
+    }
+
+    // ─── Pre-flight validations ─────────────────────────────────────────────
+    function preflightAuth( api ) {
+        return asPromise( api.get( {
+            action: 'query', meta: 'userinfo', format: 'json', formatversion: 2
+        } ) ).then( function ( res ) {
+            var u = res.query && res.query.userinfo;
+            if ( !u || u.anon !== undefined ) {
+                throw new Error( 'Not logged in. Cannot perform post-close actions.' );
+            }
+            return u.name;
+        } );
+    }
+
+
+    // ─── STEP G: archive categories on nom subpage ─────────────────────────
+    function addArchiveCategories( entry, status, galleryLink, api ) {
+        var subpageName = entry.nomPage;
+        var now = new Date();
+        var year = now.getUTCFullYear();
+        var monthName = FPC.MONTHS[ now.getUTCMonth() ];
+        var monthCat = 'Category:' + monthName + ' ' + year + ' featured picture candidates';
+        return readWikitext( subpageName, api ).then( function ( page ) {
+            if ( !page.exists ) throw new Error( 'Nom subpage vanished' );
+            var oldText = page.text;
+            if ( oldText.indexOf( monthCat ) >= 0 ) {
+                return { skipped: true };
+            }
+            var statusCats = statusCatNames( year, status );
+            var subject = detectSubjectPhrase( galleryLink );
+            var subjectCat = 'Category:' + year + ' featured picture candidates ' + subject.phrase;
+            var cats = [ monthCat, statusCats.statusCat, subjectCat ];
+            if ( entry.isSet ) {
+                cats.push( 'Category:' + year + ' featured picture set nominations' );
+            }
+            // Sort key from the bare nom base name. Strip:
+            //   1. FPC subpage prefix,
+            //   2. trailing /N renomination index,
+            //   3. File:/Image: namespace,
+            //   4. file extension — without (3) the sort key would start with
+            //      "." and sort under punctuation instead of the actual letter.
+            var bareNom = subpageName
+                .replace( /^Commons:Featured picture candidates\//, '' )
+                .replace( /\/\d+\s*$/, '' )
+                .replace( /^File:/i, '' )
+                .replace( /\.[A-Za-z0-9]{2,5}$/, '' );
+            var key = nameToSortKey( bareNom );
+            var newText = oldText.replace( /\s+$/, '' ) + '\n\n<noinclude>\n' +
+                '{{DEFAULTSORT:' + key + '}}\n' +
+                cats.map( function ( c ) { return '[[' + c + ']]\n'; } ).join( '' ) +
+                '</noinclude>';
+            var summary = 'Added candidate archive categories ' +
+                cats.map( function ( c ) { return '[[' + c + ']]'; } ).join( ', ' );
+            return saveWithRetry( page.resolvedTitle || subpageName, newText, summary, api, {
+                basetimestamp: page.timestamp
+            } ).then( function () { return { skipped: false }; } );
+        } );
+    }
+
+    // ─── STEP H: append to monthly log (with auto-rotation at 100) ──────────
+    function addToLog( subpageName, status, api ) {
+        var now = new Date();
+        var year = now.getUTCFullYear();
+        var monthName = FPC.MONTHS[ now.getUTCMonth() ];
+        var monthNum = ( now.getUTCMonth() + 1 ).toString().padStart( 2, '0' );
+        // Match fpcbot: find the LAST existing log part for this month, then
+        // try writing there. Only if that part is full do we start a new one.
+        // Starting at part 1 unconditionally would write to a stale earlier
+        // part if a higher-numbered part already exists.
+        function findLastExistingPart( i ) {
+            var name = FPC.FPC_LOG_PREFIX + monthName + ' ' + year + '-' + ( i + 1 );
+            return readWikitext( name, api ).then( function ( page ) {
+                if ( page.exists ) return findLastExistingPart( i + 1 );
+                return i; // last existing part is `i`; first non-existing is i+1
+            } );
+        }
+        // Anchored on the whole transclusion, the way removeFromCandidateList
+        // does it. Unanchored, wikipattern('…/File:B.jpg') also matches inside
+        // '{{…/File:B.jpg/2}}', so a renomination made the script believe the
+        // original was already logged and silently skip it.
+        var entryRe = new RegExp( '\\{\\{\\s*' + wikipattern( subpageName ) + '\\s*\\}\\}' );
+
+        return findLastExistingPart( 0 ).then( function ( startPart ) {
+            // Look for the entry across EVERY existing part, not just the one
+            // about to be written. Checking only the target part meant that
+            // once a month rolled over to part 2, a nomination already sitting
+            // in part 1 was logged a second time.
+            var scan = Promise.resolve( false );
+            for ( var i = 1; i <= startPart; i++ ) {
+                ( function ( n ) {
+                    scan = scan.then( function ( found ) {
+                        if ( found ) return true;
+                        return readWikitext( FPC.FPC_LOG_PREFIX + monthName + ' ' + year + '-' + n, api )
+                            .then( function ( p ) { return p.exists && entryRe.test( p.text ); },
+                                function () { return false; } );
+                    } );
+                } )( i );
+            }
+            return scan.then( function ( already ) {
+                if ( already ) return { skipped: true, reason: 'already in this month\'s log' };
+                return writeToLog( startPart );
+            } );
+
+            function writeToLog( startPart ) {
+            // startPart === 0 → no log for the month yet, start fresh at 1.
+            // startPart >= 1 → use that part; if full, roll to next.
+            var partNo = Math.max( 1, startPart );
+            function tryPart() {
+                var logPageName = FPC.FPC_LOG_PREFIX + monthName + ' ' + year + '-' + partNo;
+                return readWikitext( logPageName, api ).then( function ( page ) {
+                    if ( page.exists ) {
+                        if ( entryRe.test( page.text ) ) {
+                            return { skipped: true };
+                        }
+                        var count = ( page.text.match( /\{\{\s*Commons:Featured picture candidates\/[^}]+?\s*\}\}/g ) || [] ).length;
+                        if ( count >= FPC.MAX_LOG_ENTRIES ) {
+                            partNo++;
+                            return tryPart();
+                        }
+                        var newText = page.text.replace( /\s+$/, '' ) + '\n{{' + subpageName + '}}';
+                        var summary = 'Added [[' + subpageName + ']] (' + status + ')';
+                        return saveWithRetry( page.resolvedTitle || logPageName, newText, summary, api, {
+                            basetimestamp: page.timestamp
+                        } ).then( function () { return { skipped: false }; } );
+                    } else {
+                        var freshText = '{{FPC log page header|month=' + monthNum +
+                            '|year=' + year + '|part=' + partNo + '}}\n\n' +
+                            '{{' + subpageName + '}}';
+                        var freshSummary = 'Started new log page, added [[' + subpageName + ']] (' + status + ')';
+                        return saveWithRetry( logPageName, freshText, freshSummary, api, {
+                            createonly: 1
+                        } ).then( function () { return { skipped: false }; } );
+                    }
+                } );
+            }
+            return tryPart();
+            }
+        } );
+    }
+
+    // ─── STEP I: remove transclusion from candidate list ───────────────────
+    function removeFromCandidateList( subpageName, status, api ) {
+        return readWikitext( FPC.CANDIDATE_LIST_PAGE, api ).then( function ( page ) {
+            if ( !page.exists ) throw new Error( 'Candidate list page missing' );
+            var pattern = new RegExp( ' *\\{\\{\\s*' + wikipattern( subpageName ) + '\\s*\\}\\} *\\n?' );
+            var newText = page.text.replace( pattern, '' );
+            if ( newText === page.text ) return { skipped: true };
+            var summary = 'Removed [[' + subpageName + ']] (' + status + ')';
+            return saveWithRetry( page.resolvedTitle || FPC.CANDIDATE_LIST_PAGE, newText, summary, api, {
+                basetimestamp: page.timestamp
+            } ).then( function () { return { skipped: false }; } );
+        } );
+    }
+
+    // ─── STEP A: prepend to Commons:Featured pictures, list ────────────────
+    function addToFeaturedList( fileTitle, basicGallery, api ) {
+        return readWikitext( FPC.GALLERY_LIST_PAGE_NAME, api ).then( function ( page ) {
+            if ( !page.exists ) throw new Error( FPC.GALLERY_LIST_PAGE_NAME + ' is missing' );
+            if ( new RegExp( wikipattern( fileTitle ) ).test( page.text ) ) {
+                return { skipped: true };
+            }
+            var escSection = basicGallery.replace( /[.*+?^${}()|[\]\\]/g, '\\$&' );
+            var re = new RegExp(
+                '\\n==\\s*\\{\\{\\{\\s*\\d+\\s*\\|\\s*(' + escSection + ')\\s*\\}\\}\\}\\s*==\\s*' +
+                '<gallery[^\\n>]*>([\\s\\S]+?)</gallery>',
+                'i'
+            );
+            var m = re.exec( page.text );
+            if ( !m ) {
+                throw new Error( 'Cannot find section ' + basicGallery + ' on ' + FPC.GALLERY_LIST_PAGE_NAME );
+            }
+            var realSection = m[ 1 ];
+            // Body sits between the opening "<gallery...>" tag and "</gallery>".
+            // Locate by tag boundary (robust against body strings that happen
+            // to look like the heading).
+            var openTagPos = m[ 0 ].indexOf( '<gallery' );
+            var openEndPos = m[ 0 ].indexOf( '>', openTagPos ) + 1;
+            var closePos = m[ 0 ].lastIndexOf( '</gallery>' );
+            var bodyStart = m.index + openEndPos;
+            var bodyEnd = m.index + closePos;
+            var oldBody = page.text.slice( bodyStart, bodyEnd );
+            var entries = oldBody.trim().split( /\n/ );
+            var keep = entries.slice( 0, 3 ).map( function ( s ) { return s.trim(); } ).filter( Boolean ).join( '\n' );
+            var newBody = '\n' + fileTitle + '|' + bareFilename( fileTitle ) +
+                ( keep ? '\n' + keep : '' ) + '\n';
+            var newText = page.text.slice( 0, bodyStart ) + newBody + page.text.slice( bodyEnd );
+            var summary = 'Added [[' + fileTitle + ']] to section \'' + realSection + '\'';
+            return saveWithRetry( page.resolvedTitle || FPC.GALLERY_LIST_PAGE_NAME, newText, summary, api, {
+                basetimestamp: page.timestamp
+            } ).then( function () { return { skipped: false }; } );
+        } );
+    }
+
+    // ─── STEP B: add to gallery page ───────────────────────────────────────
+    function findGalleryInsertionPlace( gallery, oldText ) {
+        if ( !gallery.section ) {
+            return { warning: 'No section anchor; using Unsorted.' };
+        }
+        // Same idea as fpcbot: spaces before colons are optional in the anchor.
+        // Also tolerate U+00A0 (non-breaking space) — FP gallery section
+        // headings like "Subfamily : Asteroideae" use nbsp from a template,
+        // not a regular space, but users / our tree-browser send a regular
+        // space. Treating any whitespace-ish run as equivalent makes the
+        // match work either way.
+        var esc = gallery.section.replace( /[.*+?^${}()|[\]\\]/g, '\\$&' );
+        // Build the matcher in ONE pass. The old two-pass replace corrupted
+        // its own output: the space inside a just-inserted nbsp character
+        // class was re-matched by the second pass and mangled the class, so
+        // EVERY anchor containing a colon failed to match and the file was
+        // parked under 'Unsorted' (e.g. the taxonomic 'Family : Muridae' /
+        // 'Subfamily : Asteroideae' gallery headings). Around a colon the
+        // surrounding whitespace is optional; any other whitespace run
+        // tolerates a regular space or U+00A0 (nbsp, used by some templates).
+        esc = esc.replace( /[ \u00a0]*:[ \u00a0]*|[ \u00a0]+/g, function ( seg ) {
+            return seg.indexOf( ':' ) >= 0 ? '[ \\u00a0]*:[ \\u00a0]*' : '[ \\u00a0]+';
+        } );
+        var headRe = new RegExp( '\\n=+[ \\u00a0]*(' + esc + ')[ \\u00a0]*=+(?:[ \\u00a0]*\\n)+', 'i' );
+        var m = headRe.exec( oldText );
+        if ( !m ) return { warning: 'Section anchor not found.' };
+        var realSection = m[ 1 ];
+        // After the heading we allow at most one non-heading line OR a comment
+        // block before the associated <gallery>. Split into two capture groups
+        // so we know both the "after tag" pos AND where trailing whitespace
+        // ends — replicates fpcbot's slice(match.end(1), match.end(0)).
+        var afterPos = m.index + m[ 0 ].length;
+        var sub = oldText.slice( afterPos );
+        var assocRe = /^((?:[^<= \n][^\n]+\n\s*| *<!--[\s\S]+?-->\s*)?<gallery\b[^>]*>)(\s*)/;
+        var am = assocRe.exec( sub );
+        if ( !am ) return { warning: 'Heading not followed by <gallery>.' };
+        if ( realSection === FPC.UNSORTED_HEADING ) {
+            return { warning: 'Anchor is Unsorted section itself.' };
+        }
+        return {
+            realSection: realSection,
+            start: afterPos + am[ 1 ].length,
+            end:   afterPos + am[ 0 ].length
+        };
+    }
+
+    function findUnsortedInsertionPlace( oldText ) {
+        var start = oldText.lastIndexOf( '<gallery' );
+        if ( start < 0 ) return null;
+        var re = />(?: *\n)*/;
+        var m = re.exec( oldText.slice( start ) );
+        if ( !m ) return null;
+        // Replace the slice [bracket+1, end-of-trailing-newlines) — matches
+        // fpcbot's slice(match.start(0) + 1, match.end(0)).
+        return {
+            start: start + m.index + 1,
+            end:   start + m.index + m[ 0 ].length
+        };
+    }
+
+    function addToGalleryPage( fileTitles, gallery, api ) {
+        var fullPageName = FPC.FP_PREFIX + gallery.pageName;
+        return readWikitext( fullPageName, api ).then( function ( page ) {
+            if ( !page.exists ) throw new Error( 'Gallery page ' + fullPageName + ' missing' );
+            var newFiles = fileTitles.filter( function ( f ) {
+                return !( new RegExp( wikipattern( f ) ).test( page.text ) );
+            } );
+            if ( !newFiles.length ) return { skipped: true };
+            var entries = newFiles.map( function ( f ) {
+                return f + '|' + bareFilename( f ) + '\n';
+            } ).join( '' );
+            var place = findGalleryInsertionPlace( gallery, page.text );
+            var startPos, endPos, sectionLabel, landedIn;
+            if ( place.start != null ) {
+                startPos = place.start;
+                endPos = place.end;
+                sectionLabel = 'section \'' + place.realSection + '\'';
+                landedIn = place.realSection;
+            } else {
+                var unsorted = findUnsortedInsertionPlace( page.text );
+                if ( !unsorted ) {
+                    throw new Error( 'No Unsorted section on ' + fullPageName );
+                }
+                startPos = unsorted.start;
+                endPos = unsorted.end;
+                sectionLabel = 'the \'Unsorted\' section';
+                landedIn = FPC.UNSORTED_HEADING;
+            }
+            // Put each entry on its own line: write a newline after the
+            // <gallery...> opening tag, then the entries (each already ends in
+            // `\n`). This matches FPCBot's one-entry-per-line format, which
+            // external gallery-scanning tools rely on. The replaced slice
+            // [startPos,endPos) already consumed the whitespace that followed
+            // the opening tag, so writing exactly one leading `\n` keeps it at
+            // a single newline and does NOT accumulate blank lines over
+            // repeated promotions.
+            var newText = page.text.slice( 0, startPos ) + '\n' + entries +
+                page.text.slice( endPos );
+            var first = newFiles[ 0 ];
+            var summary = 'Added [[' + first + ']]' +
+                ( newFiles.length > 1 ? ' and ' + ( newFiles.length - 1 ) + ' more set file(s)' : '' ) +
+                ' to ' + sectionLabel;
+            return saveWithRetry( page.resolvedTitle || fullPageName, newText, summary, api, {
+                basetimestamp: page.timestamp
+            } ).then( function () {
+                // Where it ACTUALLY landed, which is not always where the
+                // nomination said it would: an anchor that matches no heading,
+                // or no anchor at all, sends the file to 'Unsorted'.
+                return { skipped: false, section: landedIn };
+            } );
+        } );
+    }
+
+    // ─── STEP B2: make the result box point where the picture really is ────
+    /**
+     * The gallery link on the nomination is what the nominator follows to see
+     * their picture in the FP gallery, and a bare page name drops them at the
+     * top of a page that can hold seventy sections and hundreds of images —
+     * reported by a nominator on 2026-08-24, whose picture was findable only by
+     * searching the page. The section is known once the image has been placed,
+     * so the link is rewritten to carry it. Nothing else in the template is
+     * touched, and a link that already names the right section is left alone.
+     *
+     * @param {string} nomPage
+     * @param {Object} gallery Parsed gallery link ({pageName, section})
+     * @param {string} landedIn The heading the file was actually written under
+     * @param {Object} api
+     * @return {Promise}
+     */
+    /**
+     * Put a new value in the `gallery=` parameter of the results template.
+     *
+     * @param {string} text Nomination wikitext
+     * @param {string} wanted New value, "Path#Section"
+     * @return {string|null} the new text, or null when there is nothing to do
+     */
+    function replaceGalleryParam( text, wanted ) {
+        var re = /(\{\{\s*FPC-results-reviewed\b[^}]*?\|\s*gallery\s*=\s*)([^|}]*)/i,
+            m = re.exec( String( text || '' ) );
+        if ( !m || m[ 2 ].trim() === wanted ) {
+            return null;                     // no parameter, or already right
+        }
+        return text.slice( 0, m.index + m[ 1 ].length ) + wanted +
+            text.slice( m.index + m[ 0 ].length );
+    }
+
+    function fixGalleryAnchor( nomPage, gallery, landedIn, api ) {
+        if ( !landedIn || landedIn === gallery.section ) {
+            return Promise.resolve( { skipped: true, reason: 'already points at ' +
+                ( gallery.section || 'nothing to fix' ) } );
+        }
+        var wanted = gallery.pageName + '#' + landedIn;
+        return readWikitext( nomPage, api ).then( function ( page ) {
+            if ( !page.exists ) {
+                return { skipped: true, reason: 'nomination page is gone' };
+            }
+            var rewritten = replaceGalleryParam( page.text, wanted );
+            if ( !rewritten ) {
+                return { skipped: true, reason: 'nothing to correct' };
+            }
+            var newText = rewritten;
+            return saveWithRetry( page.resolvedTitle || nomPage, newText,
+                'Pointing the gallery link at the section the image was added to (' +
+                landedIn + ') (via [[User:Wilfredor/fpc-archiver.js|fpc-archiver]])',
+                api, { basetimestamp: page.timestamp }
+            ).then( function () { return { skipped: false }; } );
+        } );
+    }
+
+    // ─── STEP C: {{Assessments}} on File: page ─────────────────────────────
+    function updateAssessmentsTemplate( oldText, featuredVal, comNom ) {
+        var m = FPC.ASSESSMENTS_RE.exec( oldText );
+        if ( !m ) return { found: false, upToDate: false, newText: oldText };
+        var paramStart = m.index + m[ 0 ].indexOf( m[ 1 ] );
+        var paramEnd = paramStart + m[ 1 ].length;
+        var params = m[ 1 ];
+        var fstr = String( featuredVal );
+        var fre = /\|\s*featured\s*=\s*(\w+)/;
+        var fm = fre.exec( params );
+        var afterIdx;
+        if ( fm ) {
+            if ( fm[ 1 ] !== fstr ) {
+                var fValStart = fm.index + fm[ 0 ].indexOf( fm[ 1 ] );
+                params = params.slice( 0, fValStart ) + fstr + params.slice( fValStart + fm[ 1 ].length );
+                afterIdx = fValStart + fstr.length;
+            } else {
+                afterIdx = fm.index + fm[ 0 ].length;
+            }
+        } else {
+            params += '|featured=' + fstr;
+            afterIdx = params.length;
+        }
+        var cre = /\|\s*(com-nom|subpage)\s*=\s*(.+?)\s*(?:$|[{}|\n])/;
+        var cm = cre.exec( params );
+        if ( cm ) {
+            var nameStart = cm.index + cm[ 0 ].indexOf( cm[ 1 ] );
+            if ( cm[ 1 ] === 'subpage' ) {
+                params = params.slice( 0, nameStart ) + 'com-nom' + params.slice( nameStart + 'subpage'.length );
+            }
+            // Recompute value position after potential rename (length is equal so positions unchanged).
+            var valRe = /\|\s*com-nom\s*=\s*(.+?)\s*(?:$|[{}|\n])/;
+            var cm2 = valRe.exec( params );
+            if ( cm2 && cm2[ 1 ] !== comNom ) {
+                var valStart = cm2.index + cm2[ 0 ].indexOf( cm2[ 1 ] );
+                params = params.slice( 0, valStart ) + comNom + params.slice( valStart + cm2[ 1 ].length );
+            }
+        } else {
+            params = params.slice( 0, afterIdx ) + '|com-nom=' + comNom + params.slice( afterIdx );
+        }
+        if ( params === m[ 1 ] ) {
+            return { found: true, upToDate: true, newText: oldText };
+        }
+        var newText = oldText.slice( 0, paramStart ) + params + oldText.slice( paramEnd );
+        return { found: true, upToDate: false, newText: newText };
+    }
+
+    function addAssessments( fileTitle, subpageRel, api ) {
+        return readWikitext( fileTitle, api ).then( function ( page ) {
+            if ( !page.exists ) return { skipped: true, reason: 'file page missing' };
+            var oldText = page.text;
+            var result = updateAssessmentsTemplate( oldText, 1, subpageRel );
+            var newText;
+            if ( result.found ) {
+                if ( result.upToDate ) return { skipped: true };
+                newText = result.newText;
+            } else {
+                var tmpl = '{{Assessments|featured=1|com-nom=' + subpageRel + '}}';
+                var end = 0;
+                var lh = /\n== *\{\{ *int:license-header *\}\} *==/.exec( oldText );
+                if ( lh ) {
+                    end = lh.index;
+                } else {
+                    var loc = findTemplatePos( oldText, '(?:[Oo]bject[ _])?[Ll]ocation(?:[ _]dec)?', 0 );
+                    if ( loc ) {
+                        end = loc.stop;
+                    } else {
+                        var info = findTemplatePos( oldText, '[Ii]nformation|[Aa]rtwork|[Pp]hotograph|[Aa]rt[ _][Pp]hoto', 0 );
+                        if ( info ) end = info.stop;
+                    }
+                }
+                if ( end ) {
+                    newText = oldText.slice( 0, end ).replace( /\s+$/, '' ) + '\n' + tmpl + '\n\n' +
+                        oldText.slice( end ).replace( /^\s+/, '' );
+                } else {
+                    newText = tmpl + '\n\n' + oldText.replace( /^\s+/, '' );
+                }
+            }
+            return saveWithRetry( page.resolvedTitle || fileTitle, newText, 'FP promotion', api, {
+                basetimestamp: page.timestamp
+            } ).then( function () { return { skipped: false }; } );
+        } );
+    }
+
+    // ─── STEP C2: FP assessment in structured data (P6731) ─────────────────
+    // The structured-data twin of {{Assessments|featured=1}}: the claim
+    // "Commons quality assessment" (P6731) = "Wikimedia Commons featured
+    // picture" (Q63348049), qualified with the promotion date (P580).
+    // FPCBot implements this (fpc.py add_assessment_to_media_info) but has
+    // had the call disabled since 2026-04-01, and no other bot fills the gap,
+    // so barely 6% of new FPs carry the claim even though it is step 6 of
+    // "What to do after voting is finished".
+    var FP_ASSESSMENT_ITEM = 63348049;
+
+    function hasFpAssessmentClaim( claims ) {
+        var list = ( claims && claims.P6731 ) || [];
+        return list.some( function ( c ) {
+            var v = c.mainsnak && c.mainsnak.datavalue && c.mainsnak.datavalue.value;
+            return !!v && ( v.id === 'Q' + FP_ASSESSMENT_ITEM ||
+                v[ 'numeric-id' ] === FP_ASSESSMENT_ITEM );
+        } );
+    }
+
+    // Wikibase time values need the leading "+" and a nulled-out time part;
+    // precision 11 = day, the finest Wikidata actually stores (T57755).
+    function fpAssessmentStatement( day ) {
+        return {
+            mainsnak: {
+                snaktype: 'value',
+                property: 'P6731',
+                datatype: 'wikibase-item',
+                datavalue: {
+                    value: {
+                        'entity-type': 'item',
+                        'numeric-id': FP_ASSESSMENT_ITEM,
+                        id: 'Q' + FP_ASSESSMENT_ITEM
+                    },
+                    type: 'wikibase-entityid'
+                }
+            },
+            type: 'statement',
+            rank: 'normal',
+            qualifiers: {
+                P580: [ {
+                    snaktype: 'value',
+                    property: 'P580',
+                    datatype: 'time',
+                    datavalue: {
+                        value: {
+                            time: '+' + day + 'T00:00:00Z',
+                            precision: 11,
+                            before: 0,
+                            after: 0,
+                            timezone: 0,
+                            calendarmodel: 'http://www.wikidata.org/entity/Q1985727'
+                        },
+                        type: 'time'
+                    }
+                } ]
+            },
+            'qualifiers-order': [ 'P580' ]
+        };
+    }
+
+    function addMediaInfoAssessment( fileTitle, day, api ) {
+        // redirects:1 to match readWikitext — a file renamed between
+        // nomination and close leaves a redirect behind, and the MediaInfo
+        // entity that matters is the TARGET's, not the redirect's (STEP C
+        // writes {{Assessments}} to the target for the same reason).
+        return asPromise( api.get( {
+            action: 'query', titles: fileTitle, prop: 'info', redirects: 1,
+            format: 'json', formatversion: 2
+        } ) ).then( function ( res ) {
+            var p = res.query && res.query.pages && res.query.pages[ 0 ];
+            if ( !p || p.missing || !p.pageid ) return { skipped: true, reason: 'file page missing' };
+            var mid = 'M' + p.pageid;
+            // A file with no structured data at all has no MediaInfo entity
+            // yet, and wbgetclaims then answers "no-such-entity". That single
+            // code is an empty claim set, not a failure — wbeditentity creates
+            // the entity on save. Every OTHER error must propagate: treating a
+            // transient 503/maxlag as "no claims" would add a SECOND P6731
+            // claim to a file that already has one, and nothing downstream
+            // would notice.
+            return asPromise( api.get( {
+                action: 'wbgetclaims', entity: mid, property: 'P6731',
+                format: 'json', formatversion: 2
+            } ) ).then( function ( r ) { return r.claims || {}; }, function ( err ) {
+                if ( err && err.code === 'no-such-entity' ) return {};
+                throw err;
+            } )
+                .then( function ( claims ) {
+                    // Only the FP value blocks: a file may legitimately carry
+                    // P6731 for its Quality Image status (Q63348069) and must
+                    // still get the featured-picture claim alongside it.
+                    if ( hasFpAssessmentClaim( claims ) ) {
+                        return { skipped: true, reason: 'claim already present' };
+                    }
+                    return asPromise( api.postWithToken( 'csrf', {
+                        action: 'wbeditentity',
+                        id: mid,
+                        baserevid: p.lastrevid,
+                        data: JSON.stringify( { claims: [ fpAssessmentStatement( day ) ] } ),
+                        summary: 'FP promotion: Commons quality assessment = featured picture' +
+                            ' (via [[User:Wilfredor/fpc-archiver.js|fpc-archiver]])',
+                        format: 'json',
+                        formatversion: 2,
+                        assert: 'user',
+                        bot: 0
+                    } ) ).then( function ( r ) {
+                        if ( !r || !r.success ) throw new Error( 'structured-data edit failed' );
+                        return { skipped: false };
+                    } );
+                } );
+        } );
+    }
+
+    // ─── STEP D: chronological archive ─────────────────────────────────────
+    function fetchUploader( fileTitle, api ) {
+        return asPromise( api.get( {
+            action: 'query', titles: fileTitle, prop: 'imageinfo',
+            iiprop: 'user', iilimit: 'max', format: 'json', formatversion: 2
+        } ) ).then( function ( res ) {
+            var p = ( res.query && res.query.pages && res.query.pages[ 0 ] ) || {};
+            var ii = p.imageinfo || [];
+            if ( !ii.length ) return null;
+            return ii[ ii.length - 1 ].user || null;
+        } );
+    }
+
+    function fetchNominator( nomPage, api ) {
+        return asPromise( api.get( {
+            action: 'query', titles: nomPage, prop: 'revisions',
+            rvprop: 'user', rvlimit: 1, rvdir: 'newer',
+            format: 'json', formatversion: 2
+        } ) ).then( function ( res ) {
+            var p = ( res.query && res.query.pages && res.query.pages[ 0 ] ) || {};
+            var revs = p.revisions || [];
+            return revs.length ? revs[ 0 ].user : null;
+        } );
+    }
+
+    function detectCreator( wt ) {
+        var m = ( wt || '' ).match( FPC.CREATOR_RE );
+        return m ? m[ 1 ].replace( /_/g, ' ' ).trim() : '';
+    }
+
+    function userLink( name ) {
+        // When the name is missing, write the bare string "Unknown" (matches
+        // fpcbot, which returns it from nominator()/uploader() without a
+        // wikilink so we don't pollute the wiki with redlinks to the
+        // non-existent User:Unknown page).
+        return name ? '[[User:' + name + '|' + name + ']]' : 'Unknown';
+    }
+
+    function addToCurrentMonth( fileTitles, entry, gallery, counts, api ) {
+        var firstFile = fileTitles[ 0 ];
+        var now = new Date();
+        var year = now.getUTCFullYear();
+        var monthName = FPC.MONTHS[ now.getUTCMonth() ];
+        var monthNum = ( now.getUTCMonth() + 1 ).toString().padStart( 2, '0' );
+        var monthPage = FPC.CHRONO_PREFIX + monthName + ' ' + year;
+        return readWikitext( monthPage, api ).then( function ( page ) {
+            var oldText = page.exists ? page.text : '';
+            var jobLabel;
+            var count;
+            if ( oldText ) {
+                if ( new RegExp( wikipattern( firstFile ) ).test( oldText ) ) {
+                    return { skipped: true };
+                }
+                var galRe = /<gallery\b[^>]*>(\n[\s\S]*?)<\/gallery>/;
+                var gm = galRe.exec( oldText );
+                if ( !gm ) {
+                    throw new Error( 'No <gallery> on ' + monthPage );
+                }
+                count = ( gm[ 1 ].match( /\n/g ) || [ '' ] ).length;
+                jobLabel = 'Added';
+            } else {
+                oldText = '== ' + monthName + ' ' + year + ' ==\n' +
+                    '<noinclude>[[Category:Featured picture candidate chronological archives| ' +
+                    year + ' ' + monthNum + ']]</noinclude>\n' +
+                    '<gallery>\n</gallery>';
+                count = 1;
+                jobLabel = 'Started new chronological archive page, added';
+            }
+            // Resolve creator/uploader/nominator
+            return Promise.all( [
+                fetchNominator( entry.nomPage, api ),
+                fetchUploader( firstFile, api )
+            ] ).then( function ( arr ) {
+                var nominator = arr[ 0 ];
+                var uploader = arr[ 1 ];
+                var creator = detectCreator( entry.wikitext );
+                var title, summary;
+                if ( entry.isSet ) {
+                    // Display name: strip "Set/" prefix and trailing "/N" so
+                    // it reads "Set: Foo bar" not "Set: Set/Foo bar".
+                    var setBase = stripNomPrefixes(
+                        entry.nomPage.replace( /^Commons:Featured picture candidates\//, '' )
+                    ).replace( /\/\d+\s*$/, '' );
+                    title = 'Set: ' + setBase + ' (' + fileTitles.length + ' files)';
+                    summary = jobLabel + ' set [[' + entry.nomPage + '|' + setBase + ']]';
+                } else {
+                    title = bareFilename( firstFile );
+                    summary = jobLabel + ' [[' + firstFile + ']]';
+                }
+                var creatorHint = creator ? 'created by ' + userLink( creator ) + ', ' : '';
+                var newEntry = firstFile + '|[[' + entry.nomPage + '|' + count + ']] \'\'\'' +
+                    title + '\'\'\'<br> ' + creatorHint +
+                    'uploaded by ' + userLink( uploader ) + ', ' +
+                    'nominated by ' + userLink( nominator ) + ',<br> ' +
+                    '{{s|' + counts.support + '}}, {{o|' + counts.oppose + '}}, {{n|' + counts.neutral + '}}\n';
+                // A string first argument still expands $ patterns in the
+                // replacement, and newEntry carries the file title plus three
+                // usernames — any of which may legitimately contain "$".
+                var newText = oldText.replace( '</gallery>', function () { return newEntry + '</gallery>'; } );
+                var saveOpts = page.exists
+                    ? { basetimestamp: page.timestamp }
+                    : { createonly: 1 };
+                return saveWithRetry( page.resolvedTitle || monthPage, newText, summary, api, saveOpts )
+                    .then( function () { return { skipped: false }; } );
+            } );
+        } );
+    }
+
+    // ─── STEP E: notify nominator ──────────────────────────────────────────
+    /**
+     * One sentence naming the gallery section the picture now sits in, or
+     * nothing at all when it is not known.
+     *
+     * @param {string} target "Path/To/Gallery#Section"
+     * @return {string}
+     */
+    function galleryNote( target ) {
+        var value = String( target || '' ).trim(),
+            parts = value.split( '#' );
+        // A page-top link is the thing this exists to replace, so no section
+        // means no sentence: better silent than pointing at nothing.
+        if ( !parts[ 0 ] || !( parts[ 1 ] || '' ).trim() ) {
+            return '';
+        }
+        return ' It is now listed at [[' + FPC.FP_PREFIX + value + '|' + value + ']].';
+    }
+
+    /**
+     * Tell the nominator, and tell them WHERE.
+     *
+     * {{FPpromotion}} links to the nomination, which is the page they already
+     * know; what they actually want to see is their picture standing in the FP
+     * gallery. Leaving that out is what sent one nominator hunting through a
+     * seventy-section gallery page and then to the closer's talk page to ask
+     * (2026-08-24), so the sentence carries the section the image was really
+     * added to — not the one the nomination guessed at.
+     *
+     * @param {string[]} fileTitles
+     * @param {Object} entry
+     * @param {string} runningUser
+     * @param {Object} api
+     * @param {string} [galleryTarget] "Path/To/Gallery#Section"
+     * @return {Promise}
+     */
+    function notifyNominator( fileTitles, entry, runningUser, api, galleryTarget ) {
+        return fetchNominator( entry.nomPage, api ).then( function ( nominator ) {
+            if ( !nominator ) return { skipped: true, reason: 'no nominator' };
+            var talkTitle = FPC.USER_TALK_NS + nominator;
+            return readWikitext( talkTitle, api ).then( function ( talk ) {
+                if ( !talk.exists ) return { skipped: true, reason: 'undefined talk page' };
+                if ( !talkPageAllowsBot( talk.text, runningUser ) ) {
+                    return { skipped: true, reason: 'talk page disallows bot edits' };
+                }
+                var resolved = talk.resolvedTitle;
+                // The {{FPpromotion}} / {{FPpromotionSet2}} templates prepend
+                // "Commons:Featured picture candidates/" to the `subpage=`
+                // value when rendering the link. Pass the RELATIVE form
+                // ("File:Foo.jpg" or "File:Foo.jpg/2"), not the full nom path,
+                // otherwise the rendered link is doubled and 404s.
+                var fullNomPage = entry.nomPage;
+                var subpageRel = fullNomPage.replace( /^Commons:Featured picture candidates\//, '' );
+                var template, body, summary;
+                if ( entry.isSet ) {
+                    // FPpromotionSet2's first param is the clean set title
+                    // (no "Set/" prefix, no "/N" suffix) — fpcbot calls it
+                    // subpage_name(keep_prefix=False, keep_number=False).
+                    var setBase = stripNomPrefixes( subpageRel ).replace( /\/\d+\s*$/, '' );
+                    template = '{{FPpromotionSet2|' + setBase + '|subpage=' + subpageRel + '}}';
+                    if ( new RegExp( wikipattern( template ) ).test( talk.text ) ) {
+                        return { skipped: true };
+                    }
+                    var entries = fileTitles.map( function ( f ) {
+                        return '  ' + f + '|' + bareFilename( f );
+                    } ).join( '\n' );
+                    body = talk.text.replace( /\s+$/, '' ) + '\n\n== Set Promoted to FP ==\n' +
+                        '<gallery mode="packed-hover" heights="120px">\n' +
+                        entries + '\n</gallery>\n' +
+                        template + galleryNote( galleryTarget ) + ' /~~~~';
+                    summary = 'FP promotion of set [[' + fullNomPage + '|' + setBase + ']]';
+                } else {
+                    var fn = fileTitles[ 0 ];
+                    template = '{{FPpromotion|' + fn + '|subpage=' + subpageRel + '}}';
+                    if ( new RegExp( wikipattern( template ) ).test( talk.text ) ) {
+                        return { skipped: true };
+                    }
+                    body = talk.text.replace( /\s+$/, '' ) + '\n\n== FP Promotion ==\n' +
+                        template + galleryNote( galleryTarget ) + ' /~~~~';
+                    summary = 'FP promotion of [[' + fn + ']]';
+                }
+                return saveWithRetry( resolved, body, summary, api, {
+                    basetimestamp: talk.timestamp
+                } ).then( function () { return { skipped: false }; } );
+            } );
+        } );
+    }
+
+    // ─── STEP F: notify uploader and creator ───────────────────────────────
+    function notifyUploaderOrCreator( filename, role, username, subpageName, ignored, redirects, runningUser, api ) {
+        var tmplName = role === 'uploader' ? 'FPpromotedUploader' : 'FPpromotedCreator';
+        var initialTitle = FPC.USER_TALK_NS + username;
+        if ( ignored[ initialTitle ] ) return Promise.resolve( { skipped: true } );
+        var talkTitle = redirects[ initialTitle ] || initialTitle;
+        return readWikitext( talkTitle, api ).then( function ( talk ) {
+            if ( !talk.exists ) {
+                ignored[ initialTitle ] = true;
+                return { skipped: true, reason: 'undefined talk page' };
+            }
+            if ( talk.resolvedTitle && talk.resolvedTitle !== talkTitle ) {
+                redirects[ initialTitle ] = talk.resolvedTitle;
+                talkTitle = talk.resolvedTitle;
+            }
+            if ( !talkPageAllowsBot( talk.text, runningUser ) ) {
+                ignored[ initialTitle ] = true;
+                return { skipped: true, reason: 'bots-deny' };
+            }
+            var template = '{{' + tmplName + '|' + filename + '|subpage=' + subpageName + '}}';
+            if ( new RegExp( wikipattern( template ) ).test( talk.text ) ) {
+                return { skipped: true };
+            }
+            var newText = talk.text.replace( /\s+$/, '' ) +
+                '\n\n== FP Promotion ==\n' +
+                template + ' /~~~~';
+            return saveWithRetry( talkTitle, newText, 'FP promotion of [[' + filename + ']]', api, {
+                basetimestamp: talk.timestamp
+            } ).then( function () { return { skipped: false }; } );
+        }, function ( err ) {
+            ignored[ initialTitle ] = true;
+            throw err;
+        } );
+    }
+
+    function notifyUploaderAndCreator( fileTitles, entry, runningUser, api ) {
+        // Same template prefix-doubling concern as notifyNominator: pass the
+        // relative subpage to the {{FPpromotedUploader}} / {{FPpromotedCreator}}
+        // templates, which prepend "Commons:Featured picture candidates/".
+        var subpageName = entry.nomPage.replace( /^Commons:Featured picture candidates\//, '' );
+        var ignored = {};
+        var redirects = {};
+        return fetchNominator( entry.nomPage, api ).then( function ( nominator ) {
+            var creator = detectCreator( entry.wikitext );
+            var chain = Promise.resolve();
+            var any = false;
+            fileTitles.forEach( function ( filename ) {
+                chain = chain.then( function () {
+                    return fetchUploader( filename, api ).then( function ( uploader ) {
+                        var sub = Promise.resolve();
+                        if ( uploader && !isSameUser( uploader, nominator || '' ) ) {
+                            any = true;
+                            sub = sub.then( function () {
+                                return notifyUploaderOrCreator( filename, 'uploader', uploader,
+                                    subpageName, ignored, redirects, runningUser, api )
+                                    .then( null, function () { /* one failure shouldn't kill the chain */ } );
+                            } ).then( function () { return fpcDelay( 200 ); } );
+                        }
+                        if ( creator && !isSameUser( creator, nominator || '' ) &&
+                             ( !uploader || !isSameUser( creator, uploader ) ) ) {
+                            any = true;
+                            sub = sub.then( function () {
+                                return notifyUploaderOrCreator( filename, 'creator', creator,
+                                    subpageName, ignored, redirects, runningUser, api )
+                                    .then( null, function () {} );
+                            } ).then( function () { return fpcDelay( 200 ); } );
+                        }
+                        return sub;
+                    } );
+                } );
+            } );
+            return chain.then( function () { return { skipped: !any }; } );
+        } );
+    }
+
+    // ─── Master dispatcher ─────────────────────────────────────────────────
+    // A refusal a retry cannot fix (bad gallery=, unpicked alternative, a
+    // nomination type this script does not implement). Marked so the caller
+    // drops the journal entry instead of replaying it on every page load for
+    // the next 24 h, the way a transient step failure should be replayed.
+    function permanentError( msg ) {
+        var e = new Error( msg );
+        e.permanent = true;
+        return e;
+    }
+
+    function postCloseActions( entry, result, galleryLinkRaw, counts, api, onProgress ) {
+        var subpageName = entry.nomPage;
+        var subpageRel = subpageName.replace( /^Commons:Featured picture candidates\//, '' );
+        var status = result;
+        // entry.wikitext may have set-files data; if entry stub lacks wikitext, fetch it.
+        function ensureWikitext() {
+            if ( entry.wikitext ) return Promise.resolve( entry.wikitext );
+            return readWikitext( subpageName, api ).then( function ( p ) {
+                entry.wikitext = p.text || '';
+                return entry.wikitext;
+            } );
+        }
+        return ensureWikitext().then( function ( wt ) {
+            // Counts may be stale on resume — re-parse from nom subpage.
+            if ( !counts ) counts = extractCountsFromResultTemplate( wt );
+            var fileTitles;
+            if ( entry.isSet ) {
+                fileTitles = extractSetFiles( wt );
+                if ( !fileTitles.length && entry.fileTitle ) fileTitles = [ entry.fileTitle ];
+            } else {
+                // For renominations the subpage tail is 'File:Foo.jpg/2'; strip
+                // the trailing /N before rebuilding a File: title so resume mode
+                // doesn't fabricate an invalid file name.
+                fileTitles = [ entry.fileTitle || (
+                    'File:' + subpageRel.replace( /^File:/i, '' ).replace( /\/\d+\s*$/, '' )
+                ) ];
+            }
+            // Clean name for {{Assessments|com-nom=…}}: same as FPCBot's
+            // subpage_name(keep_prefix=False, keep_number=True) — strips
+            // Set/, File:, Image:, removal/ but keeps the /N renom index.
+            var comNom = stripNomPrefixes( subpageRel );
+            var gallery = parseGalleryLink( galleryLinkRaw );
+            // Filled in by the gallery step, read by the one after it.
+            var landedInSection = null;
+
+            var failures = [];
+
+            function logStep( stepName, statusStr, detail ) {
+                var line = '[fpc-archiver][postclose] ' + subpageName + ' :: ' + stepName + ' :: ' + statusStr;
+                if ( detail ) line += ' :: ' + detail;
+                console.log( line );
+            }
+
+            function step( label, key, fn ) {
+                return function () {
+                    onProgress( '⋯ ' + label );
+                    logStep( key, 'START' );
+                    return Promise.resolve().then( fn ).then( function ( r ) {
+                        var prefix = ( r && r.skipped ) ? '↷ ' : '✓ ';
+                        if ( r && r.skipped && r.reason ) prefix += '(' + r.reason + ') ';
+                        onProgress( prefix + label );
+                        logStep( key, r && r.skipped ? 'SKIP' : 'OK', r && r.reason );
+                        return fpcDelay( 200 );
+                    }, function ( err ) {
+                        onProgress( '✗ ' + label + ' — ' + ( err && err.message || err ) );
+                        logStep( key, 'FAIL', ( err && err.message ) || String( err ) );
+                        // Record, but don't propagate: one failed step must not
+                        // block the rest. The tally is what keeps STEP I from
+                        // de-transcluding a nomination whose promotion edits
+                        // failed — that would strand it where neither this
+                        // script nor FPCBot would ever pick it up again — and
+                        // what makes the whole run reject at the end so the
+                        // resume journal survives for a retry.
+                        failures.push( { key: key, label: label, message: ( err && err.message ) || String( err ) } );
+                        return fpcDelay( 200 );
+                    } );
+                };
+            }
+
+            return preflightAuth( api ).then( function ( runningUser ) {
+                // Critical safety: if featured but no usable gallery, REFUSE to
+                // park the nomination. Skipping promotion-only steps but still
+                // running G/H/I would remove the transclusion from the candidate
+                // list while no FP-list/Assessments/etc. edits happened — and
+                // FPCBot wouldn't pick it back up either (it keys off the same
+                // signal). Better to leave everything in place for manual fix.
+                // Delist ("removal/") nominations are NOT implemented. Their
+                // success keyword is "delisted", not "featured", and the work
+                // is the inverse of promotion (drop from the FP list and every
+                // gallery, set featured=2). computeVerdict has no delist branch
+                // so a passing removal comes through as "featured" — and
+                // entry.fileTitle is then the un-stripped "removal/File:X.jpg",
+                // which is not a real title. Running the promotion sequence on
+                // that writes a broken entry onto the FP landing page and tags
+                // the picture being removed as featured. Refuse instead.
+                if ( /^removal\//i.test( subpageRel ) ) {
+                    onProgress( '✗ HALT: this is a delist (removal/) nomination — not supported. ' +
+                        'Leave it to FPCBot or handle it by hand.' );
+                    logStep( 'preflight', 'HALT', 'delist nomination unsupported' );
+                    mw.notify( 'Post-close refused: delist nominations are not supported by this script.',
+                        { type: 'error', autoHide: false } );
+                    clearPending( subpageName );
+                    throw permanentError( 'Delist (removal/) nominations are not supported.' );
+                }
+                if ( status === FPC.SUCCESS_KEYWORD && !gallery ) {
+                    onProgress( '✗ HALT: featured but gallery= is empty or invalid. ' +
+                        'Fix the {{FPC-results-reviewed|gallery=…}} parameter, then re-run close.' );
+                    logStep( 'preflight', 'HALT', 'featured without gallery' );
+                    mw.notify( 'Post-close halted: nom is featured but gallery= is empty. Fix and re-close.',
+                        { type: 'error', autoHide: false } );
+                    clearPending( subpageName );
+                    throw permanentError( 'Halted — gallery= is empty or invalid; nothing was written.' );
+                }
+                // Featured + multiple alternatives + no alternative= in
+                // result template AND no entry.fileTitle override means we
+                // don't know which file to promote. FPCBot refuses the same.
+                if ( status === FPC.SUCCESS_KEYWORD && !entry.isSet ) {
+                    var imgCount = entry.imageCount || estimateImageCount( wt );
+                    var altResultTpl = findResultTemplate( wt, 'FPC-results-reviewed' );
+                    var altInTpl = altResultTpl && altResultTpl.params && altResultTpl.params.alternative;
+                    if ( imgCount > 1 && !altInTpl ) {
+                        onProgress( '✗ HALT: this nom has ' + imgCount + ' alternatives but no `alternative=` ' +
+                            'in the result template. Set it (e.g., alternative=File:Winner.jpg) and re-run.' );
+                        logStep( 'preflight', 'HALT', 'multi-alt without alternative= param' );
+                        mw.notify( 'Post-close halted: multi-image nom with no alternative= selected.',
+                            { type: 'error', autoHide: false } );
+                        clearPending( subpageName );
+                        throw permanentError( 'Halted — multi-image nomination with no alternative= selected; ' +
+                            'nothing was written.' );
+                    }
+                }
+                var chain = Promise.resolve();
+                if ( status === FPC.SUCCESS_KEYWORD ) {
+                    chain = chain
+                        .then( step( 'Add to ' + FPC.GALLERY_LIST_PAGE_NAME, 'featuredList', function () {
+                            // A set is represented by its FIRST file only, like
+                            // FPCBot (fpc.py add_to_featured_list: `filename =
+                            // files[0]`). Inserting every file would be wrong
+                            // twice over: each insert keeps just the 3 previous
+                            // entries, so a 4-file set fills all four slots of
+                            // the section and wipes every other recent FP off
+                            // the landing page.
+                            return addToFeaturedList( fileTitles[ 0 ], gallery.basicGallery, api );
+                        } ) )
+                        .then( step( 'Add to gallery ' + gallery.pageName, 'galleryPage', function () {
+                            return addToGalleryPage( fileTitles, gallery, api )
+                                .then( function ( r ) {
+                                    landedInSection = r && r.section;
+                                    return r;
+                                } );
+                        } ) )
+                        .then( step( 'Point the gallery link at that section', 'galleryAnchor', function () {
+                            return fixGalleryAnchor( subpageName, gallery,
+                                landedInSection, api );
+                        } ) )
+                        .then( step( 'Add {{Assessments}} to ' + fileTitles.length + ' file(s)', 'assessments', function () {
+                            var p = Promise.resolve( { skipped: true } );
+                            fileTitles.forEach( function ( f ) {
+                                p = p.then( function () {
+                                    return addAssessments( f, comNom, api ).then( function ( r ) {
+                                        return fpcDelay( 200 ).then( function () { return r; } );
+                                    } );
+                                } );
+                            } );
+                            return p;
+                        } ) )
+                        .then( step( 'Add P6731 assessment to structured data', 'mediaInfo', function () {
+                            // P580 records the promotion date. The bot reads it
+                            // off the nom subpage's last revision, i.e. the close
+                            // edit this run just made — so at day precision that
+                            // is today, except on a journal resume across midnight.
+                            var day = new Date().toISOString().slice( 0, 10 );
+                            var p = Promise.resolve( { skipped: true } );
+                            fileTitles.forEach( function ( f ) {
+                                p = p.then( function () {
+                                    return addMediaInfoAssessment( f, day, api ).then( function ( r ) {
+                                        return fpcDelay( 200 ).then( function () { return r; } );
+                                    } );
+                                } );
+                            } );
+                            return p;
+                        } ) )
+                        .then( step( 'Add to chronological archive', 'chrono', function () {
+                            return addToCurrentMonth( fileTitles, entry, gallery, counts, api );
+                        } ) )
+                        .then( step( 'Notify nominator', 'notifyNominator', function () {
+                            return notifyNominator( fileTitles, entry, runningUser, api,
+                                gallery.pageName + '#' +
+                                ( landedInSection || gallery.section || '' ) );
+                        } ) )
+                        .then( step( 'Notify uploader and creator', 'notifyUploaderCreator', function () {
+                            return notifyUploaderAndCreator( fileTitles, entry, runningUser, api );
+                        } ) );
+                }
+                chain = chain
+                    .then( step( 'Add archive categories', 'archiveCats', function () {
+                        return addArchiveCategories( entry, status, galleryLinkRaw, api );
+                    } ) )
+                    .then( step( 'Add to monthly log', 'log', function () {
+                        return addToLog( subpageName, status, api );
+                    } ) )
+                    .then( step( 'Remove from candidate list', 'removeCandidate', function () {
+                        // De-transclusion is the point of no return: FPCBot keys
+                        // off this same transclusion, so removing it after an
+                        // earlier step failed strands the nomination where
+                        // neither the bot nor a later run will finish it. Leave
+                        // it listed and let the retry deal with it.
+                        if ( failures.length ) {
+                            return { skipped: true, reason: failures.length +
+                                ' earlier step(s) failed — leaving it listed so it can be retried' };
+                        }
+                        return removeFromCandidateList( subpageName, status, api );
+                    } ) );
+                return chain.then( function () {
+                    if ( failures.length ) {
+                        throw new Error( failures.length + ' step(s) failed (' +
+                            failures.map( function ( f ) { return f.key; } ).join( ', ' ) +
+                            '). The nomination was left in the candidate list and the ' +
+                            'retry journal was kept — reload to resume, or fix and re-run.' );
+                    }
+                    return 'Post-close actions complete.';
+                } );
+            } );
+        } );
+    }
+
+    // ─── Persistent pending-close journal (resume on interrupted sessions) ──
+    var PENDING_KEY = 'fpcArchiver.pendingClose';
+
+    function readPending() {
+        try { return JSON.parse( localStorage.getItem( PENDING_KEY ) || '[]' ); }
+        catch ( e ) { return []; }
+    }
+
+    function writePending( list ) {
+        try { localStorage.setItem( PENDING_KEY, JSON.stringify( list ) ); }
+        catch ( e ) { /* quota / private mode — non-fatal */ }
+    }
+
+    function recordPendingClose( entry, result, galleryLink ) {
+        var pending = readPending();
+        pending = pending.filter( function ( p ) { return p.nomPage !== entry.nomPage; } );
+        pending.push( {
+            nomPage: entry.nomPage,
+            fileTitle: entry.fileTitle,
+            isSet: !!entry.isSet,
+            result: result,
+            galleryLink: galleryLink,
+            startedAt: Date.now()
+        } );
+        writePending( pending );
+    }
+
+    function clearPending( nomPage ) {
+        var pending = readPending().filter( function ( p ) { return p.nomPage !== nomPage; } );
+        writePending( pending );
+    }
+
+    function resumePendingCloses( api ) {
+        var pending = readPending();
+        if ( !pending.length ) return;
+        // Drop entries older than 24h — by then FPCBot finished anyway.
+        var now = Date.now();
+        var fresh = pending.filter( function ( p ) { return now - p.startedAt < 86400000; } );
+        if ( fresh.length !== pending.length ) writePending( fresh );
+        if ( !fresh.length ) return;
+        mw.notify( 'fpc-archiver: resuming ' + fresh.length + ' interrupted close sequence(s)',
+            { type: 'info', autoHide: true } );
+        fresh.forEach( function ( p ) {
+            var stub = {
+                nomPage: p.nomPage,
+                fileTitle: p.fileTitle,
+                isSet: !!p.isSet,
+                wikitext: null
+            };
+            postCloseActions( stub, p.result, p.galleryLink, null, api, function ( line ) {
+                console.log( '[fpc-archiver][resume] ' + p.nomPage + ': ' + line );
+            } ).then( function () {
+                clearPending( p.nomPage );
+                mw.notify( 'Resume of ' + p.nomPage + ' complete', { type: 'success' } );
+            }, function ( err ) {
+                console.error( '[fpc-archiver][resume] failed:', err );
+            } );
+        } );
+    }
+
+    // Per-nom: hide the verbose meta paragraph that appears under every
+    // nom heading — "Voting period ends on …", the "Voters must check …"
+    // links row, and the "Visit the nomination page to add or modify image
+    // notes" line. All of this is either decorative or replaced by the
+    // script's own badges (the X.Xd-remaining indicator already shows the
+    // voting deadline). Also wrap a compact pill with hours-remaining for
+    // the nom that uses the script's tally + age data.
+    function compactNomMetadata( entry ) {
+        var node = entry.head.nextElementSibling;
+        var hops = 0;
+        while ( node && hops++ < 20 ) {
+            if ( node.classList && node.classList.contains( 'mw-heading' ) ) break;
+            var txt = node.textContent || '';
+            // The single <p> usually carries Voting period + Voters must check
+            // + Visit-the-nomination-page line. Hide it wholesale.
+            if ( /Voting period ends on/i.test( txt ) ||
+                 /Voters\s+\S{1,12}\s+check\s*:/i.test( txt ) ||
+                 /^\s*Visit\s+the\b/i.test( txt ) ) {
+                node.style.display = 'none';
+            }
+            node = node.nextElementSibling;
+        }
+    }
+
+    // Wrap the page's introductory content (everything BEFORE the first
+    // nomination heading) in a collapsed <details>. Cleans up the FPC main
+    // page so the noms are the first thing you see. Open/closed state is
+    // persisted in localStorage so the user's choice survives page loads.
+    function collapsePageIntro() {
+        var parser = document.querySelector( '.mw-parser-output' );
+        if ( !parser ) return;
+        // Find the first NOM heading (not just any .mw-heading — section
+        // headers like "== Daily log ==" don't carry a nomPage and we want
+        // those collapsed too if they come before the first nom).
+        var firstNomHead = null;
+        var headings = parser.querySelectorAll( '.mw-heading' );
+        for ( var i = 0; i < headings.length; i++ ) {
+            if ( headingNomPage( headings[ i ] ) ) {
+                firstNomHead = headings[ i ];
+                break;
+            }
+        }
+        if ( !firstNomHead ) return;
+        // Walk only at parser-output's direct children to avoid pulling out
+        // mw-heading wrappers that the nom is nested under.
+        var collect = [];
+        var node = parser.firstChild;
+        while ( node && node !== firstNomHead && !( node.contains && node.contains( firstNomHead ) ) ) {
+            // Never swallow our own bulk bar. attachBulkBar() runs first and
+            // inserts it immediately before the first nom heading, so it sits
+            // inside this range — collapsing it hid the summary, the
+            // auto-close button and the under-reviewed queue behind a closed
+            // <details> on every fresh load.
+            if ( !( node.classList && node.classList.contains( 'fpc-archiver-bulk' ) ) ) {
+                collect.push( node );
+            }
+            node = node.nextSibling;
+        }
+        if ( collect.length < 2 ) return; // nothing meaningful above the noms
+        var details = document.createElement( 'details' );
+        details.className = 'fpc-archiver-intro';
+        var savedOpen = false;
+        try { savedOpen = localStorage.getItem( 'fpcArchiver.introOpen' ) === '1'; }
+        catch ( e ) {}
+        details.open = savedOpen;
+        details.addEventListener( 'toggle', function () {
+            try { localStorage.setItem( 'fpcArchiver.introOpen', details.open ? '1' : '0' ); }
+            catch ( e ) {}
+        } );
+        var summary = document.createElement( 'summary' );
+        summary.className = 'fpc-archiver-intro-summary';
+        summary.textContent = 'Show FPC page introduction (rules, guidance, links)';
+        details.appendChild( summary );
+        collect.forEach( function ( n ) { details.appendChild( n ); } );
+        parser.insertBefore( details, firstNomHead );
+    }
+
+    function installUnloadGuard() {
+        window.addEventListener( 'beforeunload', function ( e ) {
+            var pending = readPending();
+            var active = pending.filter( function ( p ) { return Date.now() - p.startedAt < 60000; } );
+            if ( !active.length ) return;
+            e.preventDefault();
+            // String is ignored by modern browsers but property must be set.
+            e.returnValue = 'fpc-archiver is still saving close actions.';
+            return e.returnValue;
+        } );
+    }
+
+    // ─── Post-close UI: progress panel ─────────────────────────────────────
+    function showPostClosePanel( panel, result ) {
+        if ( !panel ) return;
+        // Replace any prior "Saving…" status with a fresh post-close panel.
+        var existing = panel.querySelector( '.fpc-archiver-postclose' );
+        if ( existing ) existing.parentNode.removeChild( existing );
+        var div = document.createElement( 'div' );
+        div.className = 'fpc-archiver-postclose';
+        var h = document.createElement( 'h4' );
+        h.textContent = 'Closed as ' + result + '. Post-close actions:';
+        var ul = document.createElement( 'ul' );
+        ul.className = 'fpc-archiver-postclose-log';
+        div.appendChild( h );
+        div.appendChild( ul );
+        panel.appendChild( div );
+    }
+
+    function appendPostCloseLine( panel, line ) {
+        if ( !panel ) return;
+        var ul = panel.querySelector( '.fpc-archiver-postclose-log' );
+        if ( !ul ) return;
+        var label = line.replace( /^[⋯✓↷✗] +/, '' ).replace( / — .*$/, '' );
+        var children = Array.prototype.slice.call( ul.children );
+        var existing = null;
+        for ( var i = 0; i < children.length; i++ ) {
+            var t = children[ i ].textContent;
+            var tlabel = t.replace( /^[⋯✓↷✗] +/, '' ).replace( / — .*$/, '' );
+            if ( tlabel === label ) { existing = children[ i ]; break; }
+        }
+        if ( existing ) { existing.textContent = line; return; }
+        var li = document.createElement( 'li' );
+        li.textContent = line;
+        ul.appendChild( li );
+    }
+
+    function injectStyles() {
+        var css = [
+            '.fpc-archiver-wrap { display:inline-block; margin-left:8px; vertical-align:middle; }',
+            '.fpc-archiver-btn { background:#7c3aed; color:#fff; border:0; border-radius:3px; padding:2px 10px; font-size:0.85em; cursor:pointer; font-weight:600; }',
+            '.fpc-archiver-btn:hover { background:#6d28d9; }',
+            // Archive button shown for already-closed noms (run FPCBot tasks).
+            // Amber to distinguish from the violet Close button.
+            '.fpc-archiver-btn-archive { background:#d97706; }',
+            '.fpc-archiver-btn-archive:hover { background:#b45309; }',
+            '.fpc-archiver-submit-archive { background:#d97706; }',
+            '.fpc-archiver-submit-archive:hover { background:#b45309; }',
+            // Confirm-the-bot button — emerald to distinguish from purple
+            // Close and amber Archive.
+            '.fpc-archiver-btn-confirm { background:#059669; }',
+            '.fpc-archiver-btn-confirm:hover { background:#047857; }',
+            '.fpc-archiver-submit-confirm { background:#059669; }',
+            '.fpc-archiver-submit-confirm:hover { background:#047857; }',
+            '.fpc-archiver-panel { margin:8px 0 16px; padding:10px; border:1px solid #d0d7de; background:#faf5ff; border-radius:6px; max-width:760px; }',
+            '.fpc-archiver-head { font-weight:600; margin-bottom:4px; }',
+            '.fpc-archiver-info { font-size:0.9em; margin-bottom:6px; color:#374151; }',
+            '.fpc-archiver-preview { background:#f3f4f6; border-left:3px solid #7c3aed; padding:6px 10px; margin:6px 0; border-radius:3px; }',
+            '.fpc-archiver-intro { margin:8px 0 16px; border:1px solid #d8b4fe; border-radius:6px; background:#faf5ff; }',
+            '.fpc-archiver-intro-summary { padding:8px 12px; cursor:pointer; font-weight:600; color:#6d28d9; user-select:none; }',
+            '.fpc-archiver-intro-summary:hover { background:#f3e8ff; border-radius:6px 6px 0 0; }',
+            '.fpc-archiver-intro[open] .fpc-archiver-intro-summary { border-bottom:1px solid #d8b4fe; }',
+            '.fpc-archiver-intro[open] > :not(summary) { padding:0 12px; }',
+            '.fpc-archiver-form label { display:block; margin:4px 0; font-size:0.9em; }',
+            '.fpc-archiver-form input[type=text] { width:60%; padding:2px 4px; }',
+            '.fpc-archiver-form select { padding:2px 4px; }',
+            '.fpc-archiver-bar { margin-top:8px; display:flex; gap:6px; }',
+            '.fpc-archiver-submit { background:#7c3aed; color:#fff; border:0; border-radius:3px; padding:4px 12px; cursor:pointer; font-weight:600; }',
+            '.fpc-archiver-cancel { background:#6b7280; color:#fff; border:0; border-radius:3px; padding:4px 12px; cursor:pointer; font-weight:600; }',
+            '.fpc-archiver-status { font-weight:600; color:#065f46; }',
+            '.fpc-archiver-error { font-weight:600; color:#991b1b; }',
+            '.fpc-archiver-bulk { margin:8px 0; padding:8px 10px; border:1px solid #d8b4fe; background:#faf5ff; border-radius:6px; font-size:0.92em; display:flex; gap:10px; align-items:center; flex-wrap:wrap; }',
+            '.fpc-archiver-bulk label { display:inline-flex; align-items:center; gap:4px; }',
+            '.fpc-archiver-bulk-summary { color:#4b5563; }',
+            '.fpc-archiver-auto-btn { background:#7c3aed; color:#fff; border:0; border-radius:3px; padding:3px 12px; cursor:pointer; font-weight:600; }',
+            '.fpc-archiver-underreviewed { flex-basis:100%; }',
+            '.fpc-archiver-ur > summary { cursor:pointer; color:#7c3aed; font-weight:600; }',
+            '.fpc-archiver-ur-list { margin:6px 0 0 0; padding:0; list-style:none; columns:2; column-gap:22px; }',
+            '.fpc-archiver-ur-row { break-inside:avoid; padding:1px 0; }',
+            '.fpc-archiver-ur-meta { color:#6b7280; margin-left:6px; font-size:0.9em; }',
+            '.fpc-archiver-ur-urgent .fpc-archiver-ur-meta { color:#b45309; font-weight:600; }',
+            '.fpc-archiver-ur-note { margin-top:6px; color:#6b7280; font-size:0.88em; font-style:italic; }',
+            '@media (max-width:900px) { .fpc-archiver-ur-list { columns:1; } }',
+            '.fpc-archiver-badge { margin-left:8px; padding:1px 6px; border-radius:3px; font-size:0.75em; vertical-align:middle; }',
+            '.fpc-archiver-badge-open { background:#dbeafe; color:#1e40af; }',
+            '.fpc-archiver-badge-expired { background:#fee2e2; color:#991b1b; font-weight:600; }',
+            '.fpc-archiver-badge-closed { background:#d1fae5; color:#065f46; }',
+            '.fpc-archiver-invalid { margin-left:6px; padding:1px 8px; border-radius:3px; font-size:0.75em; vertical-align:middle; background:#fef3c7; color:#92400e; font-weight:600; cursor:pointer; }',
+            '.fpc-archiver-invalid:hover { background:#fde68a; }',
+            '.fpc-archiver-invalid-panel { margin:8px 0 16px; padding:10px; border:1px solid #fcd34d; background:#fffbeb; border-radius:6px; max-width:760px; }',
+            '.fpc-archiver-invalid-panel ul { margin:6px 0 6px 1.2em; }',
+            '.fpc-archiver-invalid-panel code { background:#fef3c7; padding:1px 4px; border-radius:2px; }',
+            '.fpc-archiver-overlimit { padding:1px 8px; border-radius:3px; font-size:0.72em; vertical-align:middle; font-weight:600; background:#fef3c7; color:#92400e; cursor:pointer; }',
+            '.fpc-archiver-overlimit:hover { background:#fde68a; }',
+            '.fpc-archiver-ol-panel { display:block; margin:6px 0 10px; padding:10px 12px; max-width:560px; border:1px solid #f59e0b; background:#fffbeb; border-radius:6px; font-size:0.85em; color:#1f2937; line-height:1.5; }',
+            '.fpc-archiver-ol-h { font-weight:700; color:#92400e; margin-bottom:5px; }',
+            '.fpc-archiver-ol-sub { font-size:0.92em; color:#4b5563; margin-bottom:3px; }',
+            '.fpc-archiver-ol-list { margin:0 0 8px; padding-left:18px; }',
+            '.fpc-archiver-ol-list li { margin-bottom:2px; }',
+            '.fpc-archiver-ol-list a { color:#1d4ed8; }',
+            '.fpc-archiver-ol-note { font-size:0.85em; color:#6b7280; margin-bottom:9px; }',
+            '.fpc-archiver-ol-actions { display:flex; gap:8px; }',
+            '.fpc-archiver-ol-fpd { background:#b45309; color:#fff; border:0; border-radius:4px; padding:5px 12px; font-weight:600; cursor:pointer; }',
+            '.fpc-archiver-ol-fpd:hover { background:#92400e; }',
+            '.fpc-archiver-ol-fpd:disabled { opacity:0.6; cursor:default; }',
+            '.fpc-archiver-ol-x { background:none; border:1px solid #d1d5db; border-radius:4px; padding:5px 10px; cursor:pointer; color:#374151; }',
+            '.fpc-archiver-image-tip { position:absolute; z-index:9999; background:#1f2937; color:#f9fafb; padding:6px 10px; border-radius:4px; font-size:0.8em; box-shadow:0 4px 12px rgba(0,0,0,0.2); max-width:280px; }',
+            '.fpc-archiver-checktool { margin-left:auto; }',
+            '.fpc-archiver-check-input { padding:2px 6px; }',
+            '.fpc-archiver-check-btn { background:#0369a1; color:#fff; border:0; border-radius:3px; padding:3px 10px; cursor:pointer; font-weight:600; }',
+            '.fpc-archiver-check-panel { margin:8px 0 16px; padding:10px; border:1px solid #93c5fd; background:#eff6ff; border-radius:6px; max-width:none; }',
+            '.fpc-archiver-check-list { margin:6px 0; list-style:none; padding:0; columns:2; column-gap:18px; }',
+            '@media (max-width: 1100px) { .fpc-archiver-check-list { columns:1; } }',
+            '.fpc-archiver-check-list li { padding:3px 0; border-top:1px solid #e5e7eb; break-inside:avoid; -webkit-column-break-inside:avoid; page-break-inside:avoid; }',
+            '.fpc-archiver-check-list li:first-child { border-top:0; }',
+            '.fpc-archiver-check-fail b { color:#b91c1c; }',
+            '.fpc-archiver-check-pass { color:#4b5563; }',
+            '.fpc-archiver-check-pass b { color:#065f46; }',
+            // Severity gradient: sev-1 (mild yellow) → sev-5 (alarming red)
+            '@keyframes fpc-pulse { 0%,100% { box-shadow:0 0 6px rgba(220,38,38,0.5); } 50% { box-shadow:0 0 10px rgba(220,38,38,0.9); } }',
+            '.fpc-archiver-disc { padding:1px 8px; border-radius:3px; font-size:0.72em; vertical-align:middle; font-weight:600; cursor:help; }',
+            '.fpc-archiver-disc-first { background:#cffafe; color:#155e75; }',
+            '.fpc-archiver-disc-cond { background:#fef9c3; color:#854d0e; }',
+            '.fpc-archiver-disc-lic { background:#fed7aa; color:#9a3412; }',
+            '.fpc-archiver-disc-pol { background:#fecaca; color:#991b1b; }',
+            '.fpc-archiver-loupe-btn { position:absolute; z-index:9998; background:#ffffffcc; backdrop-filter:blur(2px); border:1px solid #d0d7de; border-radius:4px; padding:2px 6px; font-size:16px; cursor:pointer; box-shadow:0 2px 6px rgba(0,0,0,0.15); }',
+            '.fpc-archiver-loupe-btn:hover { background:#ffffff; }',
+            '.fpc-archiver-loupe-panel { position:absolute; z-index:99999; border:3px solid #fff; border-radius:50%; box-shadow:0 4px 20px rgba(0,0,0,0.4); background-repeat:no-repeat; background-color:#000; overflow:hidden; }',
+            '.fpc-archiver-loupe-status { position:absolute; top:18px; left:50%; transform:translateX(-50%); background:rgba(0,0,0,0.65); color:#fff; font-size:0.8em; padding:3px 10px; border-radius:10px; pointer-events:none; white-space:nowrap; font-weight:600; }',
+            '.fpc-archiver-loupe-ring { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; opacity:0; transition:opacity 0.15s; }',
+            '.fpc-archiver-loupe-loading .fpc-archiver-loupe-ring { opacity:1; }',
+            '@keyframes fpc-loupe-spin { 0% { transform: rotate(-90deg); } 100% { transform: rotate(270deg); } }',
+            // EXIF aside — anchored beside image via JS-set top/left, same coord
+            // system as the old hover tooltip (rect + window.scroll), so it stays
+            // in the same spot the hover used. Sectioned for readability.
+            // EXIF aside: position:absolute in document.body, anchored to the
+            // right edge of the image. Original approach — doesn't disturb the
+            // document layout at all.
+            // Below-image variant for panoramic photos: in-flow block at a
+            // fixed comfortable reading width (matches the side-aside\'s
+            // 680px), never stretches to the panorama\'s 1200+ px width.
+            // In-place image notes on the FPC main page.
+            '.fpc-archiver-notes-layer { position:absolute; pointer-events:auto; cursor:crosshair; z-index:5; }',
+            '.fpc-archiver-note { position:absolute; box-sizing:border-box; border:2px solid #3b82f6; background:rgba(59,130,246,0.10); pointer-events:auto; cursor:help; transition:background 0.12s; }',
+            '.fpc-archiver-note:hover { background:rgba(59,130,246,0.28); border-color:#1d4ed8; z-index:2; }',
+            '.fpc-archiver-note-tip { position:absolute; top:100%; left:0; margin-top:4px; padding:6px 10px; background:#1f2937; color:#f9fafb; font-size:12px; line-height:1.4; white-space:pre-wrap; border-radius:4px; box-shadow:0 4px 12px rgba(0,0,0,0.28); max-width:340px; opacity:0; pointer-events:none; transition:opacity 0.12s; z-index:10; }',
+            // Show the tooltip only while the loupe is hidden (otherwise both
+            // overlays compete on hover and the page gets noisy). The loupe
+            // sets display:block as an inline style when active, none when
+            // hidden — match the active form to suppress the tooltip.
+            '.fpc-archiver-note:hover .fpc-archiver-note-tip { opacity:1; }',
+            'body:has(.fpc-archiver-loupe-panel[style*="display: block"]) .fpc-archiver-note-tip { opacity:0 !important; }',
+            '.fpc-archiver-note-draft { position:absolute; box-sizing:border-box; border:2px dashed #f59e0b; background:rgba(245,158,11,0.18); pointer-events:none; }',
+            // Toggle button placed BELOW the image (not over it).
+            '.fpc-archiver-notes-toggle { display:inline-block; margin:6px 0 0; background:#1f2937; color:#f9fafb; border:none; padding:4px 12px; border-radius:4px; font-size:11.5px; font-weight:600; cursor:pointer; box-shadow:0 1px 3px rgba(0,0,0,0.15); transition:background 0.12s; vertical-align:middle; }',
+            '.fpc-archiver-notes-toggle:hover { background:#111827; }',
+            '.fpc-archiver-notes-toggle-active { background:#dc2626; }',
+            '.fpc-archiver-notes-toggle-active:hover { background:#b91c1c; }',
+            // Polished add-note modal in place of the native prompt.
+            '.fpc-archiver-note-modal-overlay { position:fixed; inset:0; background:rgba(15,23,42,0.55); backdrop-filter:blur(2px); -webkit-backdrop-filter:blur(2px); z-index:10005; display:flex; align-items:center; justify-content:center; padding:20px; }',
+            '.fpc-archiver-note-modal { background:#fff; color:#0f172a; border-radius:8px; width:460px; max-width:100%; padding:18px 22px; box-shadow:0 20px 60px rgba(0,0,0,0.35); font-size:14px; }',
+            '.fpc-archiver-note-modal-head { font-weight:bold; font-size:16px; margin-bottom:10px; color:#0f172a; }',
+            '.fpc-archiver-note-modal-ta { width:100%; box-sizing:border-box; height:110px; padding:8px 10px; font-family:inherit; font-size:13px; border:1px solid #cbd5e1; border-radius:5px; resize:vertical; line-height:1.45; }',
+            '.fpc-archiver-note-modal-ta:focus { outline:none; border-color:#1d4ed8; box-shadow:0 0 0 2px rgba(29,78,216,0.15); }',
+            '.fpc-archiver-note-modal-hint { color:#94a3b8; font-size:11.5px; margin:4px 0 12px; }',
+            '.fpc-archiver-note-modal-actions { display:flex; justify-content:flex-end; gap:8px; }',
+            '.fpc-archiver-note-modal-actions button { padding:7px 16px; border:1px solid #cbd5e1; background:#fff; border-radius:5px; cursor:pointer; font-size:13px; font-weight:500; color:#334155; }',
+            '.fpc-archiver-note-modal-actions button:hover { background:#f1f5f9; }',
+            '.fpc-archiver-note-modal-submit { background:linear-gradient(180deg,#2563eb,#1d4ed8) !important; color:#fff !important; border-color:#1e3a8a !important; }',
+            '.fpc-archiver-note-modal-submit:hover { background:linear-gradient(180deg,#1d4ed8,#1e3a8a) !important; }',
+            // Sensor-size visualizer — proportional sensor icon in the sensor
+            // info row. Larger box = larger sensor. Colour gradient from red
+            // (small/phone) to purple (large/medium format).
+            // Outer dark frame = chip package/PCB. Inner span (set inline by JS)
+            // = colored active sensor area with sub-pixel pattern.
+            // Floats right inside the camera section so it doesn't eat horizontal
+            // space on the camera-name line.
+            // Subtle help icon ⓘ at end of EXIF rows; native title tooltip on hover.
+            '.fpc-exif-cam-link { color:inherit; text-decoration:none; border-bottom:1px dotted rgba(251,191,36,0.45); }',
+            '.fpc-exif-cam-link:hover { color:#fbbf24; border-bottom-color:#fbbf24; }',
+            '.fpc-exif-cam-type { margin-left:6px; padding:1px 6px; border-radius:3px; background:#374151; color:#fbbf24; font-size:0.85em; vertical-align:middle; }',
+            '.fpc-exif-climate { margin-top:2px; }',
+            // Inline EXIF block used for SET nominations — placed below each
+            // gallery thumb in the document flow (no absolute positioning, so
+            // multiple thumbs in a row don\'t overlap).
+            '.fpc-archiver-stats-pill { background:#fef3c7; color:#78350f; padding:2px 10px; border-radius:4px; font-size:0.85em; font-weight:600; margin-left:auto; cursor:help; }',
+            '.fpc-archiver-discrepancy { display:inline-block; background:#fee2e2; color:#991b1b; padding:3px 8px; border-radius:4px; border-left:3px solid #b91c1c; margin-top:2px; }',
+            // Educational-value tier inside EXIF aside. Five levels, warmer
+            // gradient as adoption climbs. Stars use a dim "empty" track so
+            // even Bajo shows the full 5-star scale for context.
+            // Post-close progress panel — shown under the close panel after the
+            // result template is written. Each step gets one line that updates
+            // in-place (⋯ → ✓ / ↷ / ✗) as the sequence runs.
+            '.fpc-archiver-postclose { margin-top:12px; padding:10px; background:#f9fafb; border:1px solid #e5e7eb; border-radius:4px; }',
+            '.fpc-archiver-postclose h4 { margin:0 0 6px; font-size:1em; color:#374151; }',
+            '.fpc-archiver-postclose-log { margin:0; padding-left:18px; font-family:ui-monospace,Menlo,Consolas,monospace; font-size:0.82em; color:#1f2937; }',
+            '.fpc-archiver-postclose-log li { padding:1px 0; list-style:none; }'
+        ].join( '\n' );
+        var s = document.createElement( 'style' );
+        s.textContent = css;
+        document.head.appendChild( s );
+    }
+
+    // Pure functions exposed for fpc-archiver.test.js. Everything here is
+    // input→output with no DOM and no API, which is exactly the part worth
+    // regression-testing: the vote parser, the voting-period anchor, the
+    // verdict, the quota split and the wikitext splicing.
+    if ( typeof module !== 'undefined' && module.exports ) {
+        module.exports = {
+            constants: { VOTING_DAYS: VOTING_DAYS, FIFTH_DAY: FIFTH_DAY },
+            votes: {
+                isStruckAt: isStruckAt,
+                classifyTemplate: classifyTemplate,
+                extractSignerFromLine: extractSignerFromLine,
+                lineSignatureTime: lineSignatureTime,
+                extractVoteRecords: extractVoteRecords,
+                tallyVotes: tallyVotes,
+                detectCancellation: detectCancellation,
+                estimateImageCount: estimateImageCount,
+                detectAlternativeFiles: detectAlternativeFiles,
+                computeVerdict: computeVerdict
+            },
+            dates: { nominationStartDate: nominationStartDate },
+            naming: {
+                stripNomPrefixes: stripNomPrefixes,
+                nameToSortKey: nameToSortKey,
+                bareFilename: bareFilename,
+                wikipattern: wikipattern,
+                parseGalleryLink: parseGalleryLink,
+                canonUser: canonUser
+            },
+            archive: {
+                detectSubjectPhrase: detectSubjectPhrase,
+                statusCatNames: statusCatNames,
+                findGalleryInsertionPlace: findGalleryInsertionPlace,
+                galleryNote: galleryNote,
+                replaceGalleryParam: replaceGalleryParam,
+                findUnsortedInsertionPlace: findUnsortedInsertionPlace,
+                updateAssessmentsTemplate: updateAssessmentsTemplate
+            },
+            margin: { voteMargin: voteMargin },
+            queue: { underReviewedNoms: underReviewedNoms, _setNoms: function ( n ) { noms = n; } }
+        };
+    }
+
+}() );

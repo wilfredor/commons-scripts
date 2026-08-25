@@ -1,0 +1,435 @@
+/*
+ * Unit tests for fpc-archiver.js pure logic.
+ * Run: node fpc-archiver.test.js
+ *
+ * Scope: the input→output parts — vote parsing, the voting-period anchor, the
+ * verdict, naming/sort keys, the archive-category mapping, gallery splicing and
+ * the under-reviewed queue. No DOM, no API.
+ *
+ * Most of these lock in fixes made on 2026-07-19 after a bug hunt; each such
+ * case names the defect it guards against, so a regression says what broke.
+ */
+'use strict';
+var assert = require( 'assert' );
+var path = require( 'path' );
+var lib = require( path.join( __dirname, '..', 'src', 'fpc-archiver.js' ) );
+var V = lib.votes, D = lib.dates, N = lib.naming, A = lib.archive, Q = lib.queue, M = lib.margin;
+
+var pass = 0, fail = 0;
+function test( name, fn ) {
+    try { fn(); pass++; console.log( '  ✓ ' + name ); }
+    catch ( e ) { fail++; console.log( '  ✗ ' + name + '\n      ' + ( e && e.message ) ); }
+}
+function group( n ) { console.log( '\n' + n ); }
+
+var SIG = ' --[[User:Bob|Bob]] 09:00, 2 January 2026 (UTC)';
+var START = new Date( '2026-01-01T00:00:00Z' );
+function kindOf( line ) {
+    var ext = V.extractVoteRecords( line, START );
+    var recs = ext.records || ext;
+    return ( recs && recs.length ) ? recs[ 0 ].kind : null;
+}
+
+/* ---------------- strike handling ---------------- */
+group( 'Vote parsing — strikes' );
+
+test( 'isStruckAt: offset inside <s>…</s> is struck, outside is not', function () {
+    var s = 'a <s>b</s> c';
+    assert.strictEqual( V.isStruckAt( s, s.indexOf( 'b' ) ), true );
+    assert.strictEqual( V.isStruckAt( s, s.indexOf( 'c' ) ), false );
+    assert.strictEqual( V.isStruckAt( s, s.indexOf( 'a' ) ), false );
+} );
+
+test( 'isStruckAt: nested <s><s> stays struck until both close', function () {
+    var s = '<s>x<s>y</s>z</s>w';
+    assert.strictEqual( V.isStruckAt( s, s.indexOf( 'y' ) ), true );
+    assert.strictEqual( V.isStruckAt( s, s.indexOf( 'z' ) ), true );
+    assert.strictEqual( V.isStruckAt( s, s.indexOf( 'w' ) ), false );
+} );
+
+test( 'plain support counts', function () {
+    assert.strictEqual( kindOf( '* {{Support}} nice' + SIG ), 'support' );
+} );
+
+test( 'REGRESSION: changed vote keeps the live half (<s>oppose</s> then support)', function () {
+    // The old line-level guard dropped the whole line, losing a live support.
+    assert.strictEqual( kindOf( '* <s>{{Oppose}} CA in corners</s> {{Support}} fixed' + SIG ), 'support' );
+} );
+
+test( 'REGRESSION: struck phrase before a later template does not kill the vote', function () {
+    // "{{Support}} <s>…</s> resolved by {{u|Alice}}" used to be discarded.
+    assert.strictEqual( kindOf( '* {{Support}} <s>licence unclear</s> resolved by {{u|Alice}}' + SIG ), 'support' );
+} );
+
+test( 'fully struck vote is not counted', function () {
+    assert.strictEqual( kindOf( '* <s>{{Support}} old view</s>' + SIG ), null );
+} );
+
+test( '<del> is treated like <s>', function () {
+    assert.strictEqual( kindOf( '* <del>{{Oppose}} bad</del> {{Support}} good' + SIG ), 'support' );
+} );
+
+test( 'a Support quoted inside a Comment line stays a comment', function () {
+    // The "first LIVE template wins" rule must not reach past {{Comment}}.
+    assert.strictEqual( kindOf( '* {{Comment}} I think {{Support}} is warranted' + SIG ), 'comment' );
+} );
+
+test( 'strength word outside the template still counts', function () {
+    assert.strictEqual( kindOf( '*weak {{support}} acceptable' + SIG ), 'support' );
+} );
+
+test( 'nested template inside the vote counts', function () {
+    assert.strictEqual( kindOf( '* {{Support|per {{u|Alice}}}}' + SIG ), 'support' );
+} );
+
+test( 'colon-indented reply counts', function () {
+    assert.strictEqual( kindOf( ':{{Support}} agreed' + SIG ), 'support' );
+} );
+
+test( 'oppose and neutral classify', function () {
+    assert.strictEqual( kindOf( '* {{Oppose}} noisy' + SIG ), 'oppose' );
+    assert.strictEqual( kindOf( '* {{Neutral}} unsure' + SIG ), 'neutral' );
+} );
+
+/* ---------------- signatures and dates ---------------- */
+group( 'Signatures and the voting period' );
+
+test( 'REGRESSION: lineSignatureTime takes the LAST timestamp, not the first', function () {
+    // A quoted date used to hijack both the period anchor and a vote's time.
+    var line = '* {{Oppose}} per [[User:Zoe|Zoe]] at 10:00, 2 January 2026 (UTC) — still bad.' +
+        ' --[[User:Bob|Bob]] 09:00, 20 January 2026 (UTC)';
+    assert.strictEqual( new Date( V.lineSignatureTime( line ) ).toISOString(), '2026-01-20T09:00:00.000Z' );
+} );
+
+test( 'lineSignatureTime returns null with no timestamp', function () {
+    assert.strictEqual( V.lineSignatureTime( '* {{Support}} unsigned' ), null );
+} );
+
+test( 'REGRESSION: any {{Info}} line anchors the period, not only "nominated by"', function () {
+    // A quarter of live nominations are self-noms without that phrase; they
+    // used to fall through to the unsafe earliest-signature fallback.
+    var wt = '*{{Info}} My own work. --[[User:W|W]] 08:00, 10 January 2026 (UTC)\n' +
+        '*{{Comment}} pasted older note --[[User:B|B]] 12:00, 2 December 2025 (UTC)';
+    assert.strictEqual( D.nominationStartDate( wt ).toISOString(), '2026-01-10T08:00:00.000Z' );
+} );
+
+test( 'REGRESSION: a date quoted on the {{Info}} line does not anchor the period', function () {
+    var wt = '*{{Info}} discussed at [[COM:VP]] 09:00, 1 January 2026 (UTC); my own work.' +
+        ' --[[User:N|N]] 12:00, 15 July 2026 (UTC)';
+    assert.strictEqual( D.nominationStartDate( wt ).toISOString(), '2026-07-15T12:00:00.000Z' );
+} );
+
+test( 'classic "nominated by" form still anchors correctly', function () {
+    var wt = '*{{Info}} Created by X – nominated by --[[User:A|A]] 08:00, 10 January 2026 (UTC)';
+    assert.strictEqual( D.nominationStartDate( wt ).toISOString(), '2026-01-10T08:00:00.000Z' );
+} );
+
+test( 'with no {{Info}} line, falls back to the earliest signature', function () {
+    var wt = '* {{Support}} --[[User:C|C]] 09:00, 11 January 2026 (UTC)\n' +
+        '* {{Support}} --[[User:D|D]] 07:00, 9 January 2026 (UTC)';
+    assert.strictEqual( D.nominationStartDate( wt ).toISOString(), '2026-01-09T07:00:00.000Z' );
+} );
+
+/* ---------------- cancellation ---------------- */
+group( 'Cancellation templates' );
+
+test( 'all withdraw spellings are recognised', function () {
+    [ '{{Withdraw}}', '{{Withdrawn}}', '{{Wd}}', '{{Wdn}}' ].forEach( function ( t ) {
+        assert.strictEqual( V.detectCancellation( '* ' + t + ' giving up' + SIG, 3 ), 'withdrawn', t );
+    } );
+} );
+
+test( 'FPX and FPD are recognised', function () {
+    assert.strictEqual( V.detectCancellation( '* {{FPX|out of scope}}' + SIG, 0 ), 'FPXed' );
+    assert.strictEqual( V.detectCancellation( '* {{FPD|over the limit}}' + SIG, 0 ), 'FPDed' );
+} );
+
+test( 'a clean nomination is not cancelled', function () {
+    assert.strictEqual( V.detectCancellation( '* {{Support}} good' + SIG, 5 ), null );
+} );
+
+/* ---------------- verdict ---------------- */
+group( 'Verdict thresholds' );
+
+function verdict( S, O, age ) {
+    return V.computeVerdict( {
+        tally: { support: S, oppose: O, neutral: 0 },
+        ageDays: age, imageCount: 1, cancelled: null, unreviewed: null
+    } ).result;
+}
+
+test( 'the FPC rule: >=7 support AND support >= 2x oppose', function () {
+    assert.strictEqual( verdict( 7, 3, 9.5 ), 'featured' );      // 7 >= 7, 7 >= 6
+    assert.strictEqual( verdict( 7, 4, 9.5 ), 'not featured' );  // 7 < 8
+    assert.strictEqual( verdict( 6, 0, 9.5 ), 'not featured' );  // under the floor
+    assert.strictEqual( verdict( 20, 10, 9.5 ), 'featured' );    // exactly 2x
+} );
+
+test( 'before any early-close rule applies, the nomination stays open', function () {
+    assert.strictEqual( verdict( 12, 0, 3 ), 'leave open' );
+    assert.strictEqual( verdict( 5, 0, 5 ), 'leave open' );
+} );
+
+test( 'fifth-day rules: speedy promote at S>=10 with no opposes, speedy decline at S<=1', function () {
+    assert.strictEqual( verdict( 10, 0, 5 ), 'featured' );
+    assert.strictEqual( verdict( 12, 0, 5 ), 'featured' );
+    assert.strictEqual( verdict( 1, 0, 5 ), 'not featured' );
+    assert.strictEqual( verdict( 10, 1, 5 ), 'leave open' );   // an oppose blocks the speedy path
+} );
+
+/* ---------------- naming and sort keys ---------------- */
+group( 'Naming and sort keys' );
+
+test( 'REGRESSION: stripNomPrefixes handles Set/, removal/, File: and Image:', function () {
+    // addArchiveCategories built its DEFAULTSORT with an inline chain that only
+    // stripped ^File:, so sets sorted under "S" and removals under "r".
+    assert.strictEqual( N.stripNomPrefixes( 'File:Cathedral.jpg' ), 'Cathedral.jpg' );
+    assert.strictEqual( N.stripNomPrefixes( 'Image:Old style.jpg' ), 'Old style.jpg' );
+    assert.strictEqual( N.stripNomPrefixes( 'Set/Bird flight' ), 'Bird flight' );
+    assert.strictEqual( N.stripNomPrefixes( 'removal/File:Delisted.jpg' ), 'Delisted.jpg' );
+} );
+
+test( 'nameToSortKey strips diacritics', function () {
+    assert.strictEqual( N.nameToSortKey( 'Ángel' ).charAt( 0 ), 'A' );
+} );
+
+test( 'bareFilename keeps dots inside the name', function () {
+    assert.strictEqual( N.bareFilename( 'File:A.b.c.jpg' ), 'A.b.c' );
+} );
+
+test( 'wikipattern escapes regex metacharacters', function () {
+    var re = new RegExp( N.wikipattern( 'File:A (1).jpg' ) );
+    assert.ok( re.test( 'File:A (1).jpg' ) );
+    assert.ok( !re.test( 'File:AX1Xjpg' ) );
+} );
+
+test( 'parseGalleryLink splits page and section', function () {
+    var g = N.parseGalleryLink( 'Places/Architecture#Cityscapes' );
+    assert.strictEqual( g.section, 'Cityscapes' );
+    assert.ok( /Places\/Architecture/.test( g.pageName ) );
+} );
+
+/* ---------------- archive categories ---------------- */
+group( 'Archive categories' );
+
+test( 'subject mapping for the main gallery branches', function () {
+    assert.strictEqual( A.detectSubjectPhrase( 'Animals/Birds' ).phrase, 'of animals' );
+    assert.strictEqual( A.detectSubjectPhrase( 'Places/Natural' ).phrase, 'of natural scenes' );
+    assert.strictEqual( A.detectSubjectPhrase( 'Places/Architecture/Cityscapes' ).phrase,
+        'of cityscapes and settlements' );
+    assert.strictEqual( A.detectSubjectPhrase( '' ).phrase, 'without subject' );
+} );
+
+test( 'status categories use the canonical wording', function () {
+    var c = A.statusCatNames( 2026, 'featured' );
+    assert.ok( /2026 successful candidates for featured picture status/.test( c.statusCat ) );
+} );
+
+test( 'updateAssessmentsTemplate is idempotent when already correct', function () {
+    var wt = '{{Assessments|featured=1|com-nom=File:X.jpg}}';
+    assert.strictEqual( A.updateAssessmentsTemplate( wt, 1, 'File:X.jpg' ).upToDate, true );
+} );
+
+test( 'updateAssessmentsTemplate adds featured= to an existing template', function () {
+    var r = A.updateAssessmentsTemplate( '{{Assessments|quality=1}}', 1, 'File:X.jpg' );
+    assert.strictEqual( r.found, true );
+    assert.ok( /featured=1/.test( r.newText ) );
+    assert.ok( /quality=1/.test( r.newText ) );
+} );
+
+test( 'gallery insertion finds taxonomic headings whatever the spacing', function () {
+    // The colon matcher regressed once and dumped every colon-bearing anchor
+    // into Unsorted — i.e. all the Animals/Plants galleries.
+    [ '=== Family : Muridae (Murids)===',
+      '=== Family : Muridae (Murids) ===',
+      '===Family : Muridae (Murids)===' ].forEach( function ( heading ) {
+        var page = 'intro line\n' + heading + '\n<gallery mode="packed-hover">\n' +
+            'File:A.jpg|a\n</gallery>\n';
+        var place = A.findGalleryInsertionPlace( { section: 'Family : Muridae (Murids)' }, page );
+        assert.ok( place && place.start > 0, 'should locate: ' + heading );
+    } );
+} );
+
+test( 'gallery insertion handles a plain spaced heading', function () {
+    var page = 'intro line\n== Birds ==\n<gallery>\nFile:A.jpg|a\n</gallery>\n';
+    var place = A.findGalleryInsertionPlace( { section: 'Birds' }, page );
+    assert.ok( place && place.start > 0 );
+    assert.strictEqual( place.realSection, 'Birds' );
+} );
+
+test( 'gallery insertion reports a missing section instead of guessing', function () {
+    var page = 'intro line\n== Birds ==\n<gallery>\nFile:A.jpg|a\n</gallery>\n';
+    assert.ok( A.findGalleryInsertionPlace( { section: 'Reptiles' }, page ).warning );
+} );
+
+test( 'the nominator is told which section their picture landed in', function () {
+    // The complaint that prompted this: a link to the gallery PAGE drops the
+    // reader at the top of seventy sections and hundreds of images.
+    assert.strictEqual(
+        A.galleryNote( 'Places/Architecture/Exteriors#Netherlands' ),
+        ' It is now listed at [[Commons:Featured pictures/Places/Architecture/' +
+        'Exteriors#Netherlands|Places/Architecture/Exteriors#Netherlands]].' );
+} );
+
+test( 'no section, no sentence: a page-top link is what it replaces', function () {
+    assert.strictEqual( A.galleryNote( 'Places/Architecture/Exteriors' ), '' );
+    assert.strictEqual( A.galleryNote( 'Places/Architecture/Exteriors#' ), '' );
+    assert.strictEqual( A.galleryNote( '#Netherlands' ), '' );
+    assert.strictEqual( A.galleryNote( '' ), '' );
+    assert.strictEqual( A.galleryNote( null ), '' );
+} );
+
+test( 'the result box is repointed at the section the image really went to', function () {
+    var wt = 'votes\n{{FPC-results-reviewed|support=16|oppose=0|neutral=0|featured=yes' +
+        '|gallery=Places/Architecture/Exteriors|sig=--~~~~}}\n';
+    var out = A.replaceGalleryParam( wt, 'Places/Architecture/Exteriors#Netherlands' );
+    assert.ok( out.indexOf( '|gallery=Places/Architecture/Exteriors#Netherlands|sig=' ) !== -1 );
+    assert.ok( out.indexOf( 'support=16' ) !== -1, 'nothing else may be touched' );
+    assert.strictEqual(
+        A.replaceGalleryParam( out, 'Places/Architecture/Exteriors#Netherlands' ), null,
+        'a link that is already right is left alone' );
+    assert.strictEqual( A.replaceGalleryParam( 'no template here', 'X#Y' ), null );
+} );
+
+test( 'gallery insertion falls back to Unsorted when the section is absent', function () {
+    var page = '== Unsorted ==\n<gallery>\nFile:A.jpg|a\n</gallery>\n';
+    assert.ok( A.findUnsortedInsertionPlace( page ) );
+} );
+
+/* ---------------- under-reviewed queue ---------------- */
+group( 'Under-reviewed queue' );
+
+function nom( title, S, O, age, extra ) {
+    var e = { status: 'loaded', fileTitle: title, nomPage: 'X/' + title,
+        tally: { support: S, oppose: O, neutral: 0 }, ageDays: age };
+    for ( var k in ( extra || {} ) ) e[ k ] = extra[ k ];
+    return e;
+}
+
+test( 'selects only open, unopposed, below-threshold nominations', function () {
+    Q._setNoms( [
+        nom( 'one-short', 6, 0, 8.2 ),
+        nom( 'at-threshold', 7, 0, 4 ),
+        nom( 'opposed', 5, 1, 4 ),
+        nom( 'expired', 3, 0, 9.5 ),
+        nom( 'withdrawn', 2, 0, 4, { cancelled: 'withdrawn' } ),
+        nom( 'bot-closed', 3, 0, 4, { unreviewed: { params: {} } } ),
+        nom( 'still-loading', 2, 0, 4, { status: 'loading' } ),
+        nom( 'no-age', 2, 0, null ),
+        nom( 'two-short', 5, 0, 7.0 )
+    ] );
+    assert.deepStrictEqual(
+        Q.underReviewedNoms().map( function ( n ) { return n.fileTitle; } ),
+        [ 'one-short', 'two-short' ]
+    );
+} );
+
+test( 'orders by least time remaining first', function () {
+    Q._setNoms( [ nom( 'later', 4, 0, 2 ), nom( 'urgent', 4, 0, 8.5 ), nom( 'middle', 4, 0, 5 ) ] );
+    assert.deepStrictEqual(
+        Q.underReviewedNoms().map( function ( n ) { return n.fileTitle; } ),
+        [ 'urgent', 'middle', 'later' ]
+    );
+} );
+
+test( 'empty when every nomination is healthy', function () {
+    Q._setNoms( [ nom( 'fine', 9, 0, 3 ), nom( 'contested', 4, 2, 3 ) ] );
+    assert.deepStrictEqual( Q.underReviewedNoms(), [] );
+} );
+
+
+
+/* ---------------- one vote per person ---------------- */
+group( 'Per-voter deduplication' );
+
+function tally( lines ) { return V.tallyVotes( lines.join( '\n' ), START ); }
+
+test( 'REGRESSION: a reviewer who changes their mind counts once, not twice', function () {
+    // Oppose, a new version is uploaded, then support. Both used to count, and
+    // the superseded oppose kept dragging the 2x ratio down.
+    var t = tally( [
+        '* {{Oppose}} noisy. --[[User:Bob|Bob]] 09:00, 2 January 2026 (UTC)',
+        ':{{Comment}} new version up. --[[User:Ann|Ann]] 10:00, 2 January 2026 (UTC)',
+        '::{{Support}} better now. --[[User:Bob|Bob]] 11:00, 2 January 2026 (UTC)'
+    ] );
+    assert.strictEqual( t.support, 1 );
+    assert.strictEqual( t.oppose, 0 );
+    assert.strictEqual( t.skippedRepeat, 1 );
+    assert.deepStrictEqual( t.repeatVoters, [ 'Bob' ] );
+} );
+
+test( 'the LAST vote is the one that stands', function () {
+    var t = tally( [
+        '* {{Support}} fine. --[[User:Bob|Bob]] 09:00, 2 January 2026 (UTC)',
+        '* {{Oppose}} spotted dust. --[[User:Bob|Bob]] 12:00, 2 January 2026 (UTC)'
+    ] );
+    assert.strictEqual( t.support, 0 );
+    assert.strictEqual( t.oppose, 1 );
+} );
+
+test( 'distinct reviewers all count', function () {
+    var t = tally( [
+        '* {{Support}} a --[[User:Ann|Ann]] 09:00, 2 January 2026 (UTC)',
+        '* {{Support}} b --[[User:Bea|Bea]] 09:00, 2 January 2026 (UTC)',
+        '* {{Oppose}} c --[[User:Caz|Caz]] 09:00, 2 January 2026 (UTC)'
+    ] );
+    assert.strictEqual( t.support, 2 );
+    assert.strictEqual( t.oppose, 1 );
+    assert.strictEqual( t.skippedRepeat, 0 );
+} );
+
+test( 'first-letter case is the same user', function () {
+    var t = tally( [
+        '* {{Support}} a --[[User:bob|bob]] 09:00, 2 January 2026 (UTC)',
+        '* {{Support}} b --[[User:Bob|Bob]] 10:00, 2 January 2026 (UTC)'
+    ] );
+    assert.strictEqual( t.support, 1 );
+} );
+
+/* ---------------- loading ---------------- */
+group( 'Loading' );
+
+test( 'a background tab does not swallow the closer', function () {
+    // Measured 2026-08-24: in a tab that is not being rendered,
+    // mediawiki.notification sat in 'executing' for ever, mw.loader.using()
+    // never resolved and the closer simply was not there. Opening FPC pages in
+    // background tabs is how a closer works.
+    var fs = require( 'fs' );
+    var path = require( 'path' );
+    var source = fs.readFileSync( path.join( __dirname, '..', 'src', 'fpc-archiver.js' ), 'utf8' );
+    assert.ok( /visibilitychange/.test( source ),
+        'the load has to be tried again when the tab is looked at' );
+    assert.ok( /if \( uiStarted \) return;[\s\S]{0,200}uiStarted = true/.test( source ),
+        'and twice must still mean once' );
+    assert.ok( /\[fpc-archiver\] build/.test( source ),
+        '"not there" and "there and did nothing" look the same without a line saying which' );
+} );
+
+/* ---------------- vote margin ---------------- */
+group( 'Vote margin' );
+
+test( 'reports how many supports are still needed', function () {
+    assert.strictEqual( M.voteMargin( { support: 4, oppose: 0 } ), 'needs 3 more supports' );
+    assert.strictEqual( M.voteMargin( { support: 6, oppose: 0 } ), 'needs 1 more support' );
+    // The 2x rule can bite even above the floor of 7.
+    assert.strictEqual( M.voteMargin( { support: 8, oppose: 5 } ), 'needs 2 more supports' );
+} );
+
+test( 'reports how many opposes would flip a passing nomination', function () {
+    assert.strictEqual( M.voteMargin( { support: 7, oppose: 3 } ), '1 oppose from failing' );
+    assert.strictEqual( M.voteMargin( { support: 14, oppose: 3 } ), '5 opposes from failing' );
+} );
+
+test( 'a landslide still reports its (large) margin', function () {
+    assert.ok( /opposes from failing$/.test( M.voteMargin( { support: 20, oppose: 0 } ) ) );
+} );
+
+test( 'no tally, no claim', function () {
+    assert.strictEqual( M.voteMargin( null ), '' );
+} );
+
+/* ---------------- summary ---------------- */
+console.log( '\n' + ( fail === 0
+    ? '✅ ALL PASS — ' + pass + ' passed, 0 failed'
+    : '❌ ' + fail + ' FAILED (' + pass + ' passed)' ) );
+process.exit( fail === 0 ? 0 : 1 );

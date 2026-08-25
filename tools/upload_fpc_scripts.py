@@ -1,0 +1,202 @@
+"""Upload fpc-voter.js / fpc-archiver.js to Commons.
+
+CRITICAL: MediaWiki applies pre-save transform to JavaScript pages, which
+substitutes any literal "~~~~" in the source with the uploader's signature
+at upload time. That bricks the signing logic for every other user who
+runs the script: they'd post Wilfredor's stale sig instead of their own.
+
+To prevent this we replace every literal "~~~~" in the JS source with the
+24-character Unicode escape "\\u007e\\u007e\\u007e\\u007e" before sending.
+The JS engine evaluates the escape to the actual four tildes at runtime,
+which MediaWiki's PST then resolves to the *voting* user's signature
+server-side — the correct behaviour.
+"""
+import datetime
+import os
+import re
+import os
+import sys
+
+from commons import Commons
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SRC_DIR = os.path.join(os.path.dirname(HERE), 'src')
+# The credentials are NOT in this repository and must never be. They stay in
+# the working directory they have always been in.
+CREDS = os.path.join(os.path.expanduser('~'), 'commons-helper', '.creds')
+
+
+
+def escape_tildes(source: str) -> str:
+    """Replace literal ~~~~ (and ~~~/~~~~~ siblings) with Unicode escapes.
+
+    JS sees backslash-u escapes and decodes them to the real tilde character
+    at runtime — but MediaWiki's pre-save transform, applied when *this*
+    file is uploaded, doesn't see literal tildes in the source and leaves
+    them alone. Order matters: handle 5-tilde first so the 4-tilde replace
+    doesn't eat part of it.
+    """
+    TILDE_5 = "\\u007e" * 5
+    TILDE_4 = "\\u007e" * 4
+    TILDE_3 = "\\u007e" * 3
+    source = source.replace("~~~~~", TILDE_5)
+    source = source.replace("~~~~", TILDE_4)
+    source = source.replace("~~~", TILDE_3)
+    return source
+
+
+def escape_template_braces(source: str) -> str:
+    """Replace literal ``{{`` with Unicode-escape form ``\\u007b{``.
+
+    MediaWiki's link/transclusion extractor scans even JavaScript pages for
+    ``{{Foo}}`` template invocations and records them in the links table —
+    meaning regex patterns / string literals that mention real templates
+    (e.g. ``{{Delete}}``, ``{{Information}}``) make the script appear as a
+    transcluder of those templates and get the page injected into tracking
+    categories (e.g. "Incomplete deletion requests"). Escaping the FIRST
+    brace prevents the parser from recognising the pair as a template
+    invocation while keeping the JS string semantically unchanged
+    (``\\u007b`` evaluates to ``{`` at runtime). Only the opening pair
+    needs to be broken; ``}}`` alone is harmless.
+    """
+    return source.replace("{{", "\\u007b{")
+
+
+def escape_category_links(source: str) -> str:
+    """Replace literal ``[[Category:`` with ``[\\u005bCategory:``.
+
+    Same reasoning as escape_template_braces, for the other construct the link
+    extractor recognises: a script that BUILDS category wikitext (the batch
+    uploader writes ``[[Category:X]]`` into file descriptions) would otherwise
+    file its own source page into those categories. ``\\u005b`` evaluates to
+    ``[`` at runtime, so the emitted wikitext is unchanged.
+
+    The tag line that categorises the script page itself is exempt: it is a
+    ``// [[Category:...]] <nowiki>`` comment that MUST stay real wikitext.
+    """
+    out = []
+    for line in source.split("\n"):
+        if not line.lstrip().startswith("// [[Category:"):
+            line = line.replace("[[Category:", "[\\u005bCategory:")
+        out.append(line)
+    return "\n".join(out)
+
+
+def escape_file_links(source: str) -> str:
+    """Replace literal ``[[File:`` / ``[[Image:`` with the ``[\\u005b`` form.
+
+    Same family of leak as the template and category ones: a script that builds
+    ``[[File:X.jpg|thumb]]`` wikitext put its own source page into
+    "Category:User pages with broken file links", because the extractor treats
+    those strings as real file links whose target (``X.jpg``, ``…`` in a
+    comment) does not exist.
+
+    NOTE: an unclosed ``<nowiki>`` does NOT prevent any of this. It was tried on
+    2026-08-12 and, after a forced link update, the phantom transclusions and
+    the maintenance category were still there — for the ``javascript`` content
+    model the links are extracted without honouring nowiki. Escaping is the only
+    thing that works.
+
+    Every spelling the parser accepts has to be covered, not just ``[[File:``:
+    ``[[:File:X.jpg]]`` (colon-prefixed, a link rather than an embed) still
+    counts as a red file link and still triggers the maintenance category. The
+    namespace name is case-insensitive and ``Image:``/``Media:`` are aliases.
+    """
+    # A lambda replacement is used on purpose: re.sub processes backslash
+    # escapes in a string replacement, and getting that wrong silently emits a
+    # DOUBLE backslash, which JavaScript then reads as a literal backslash
+    # rather than the escaped character. That exact mistake shipped a broken
+    # <gallery> escape on 2026-08-12 and stopped the FPC archiver from finding
+    # gallery blocks at all.
+    return re.sub(
+        r"\[\[(?=\s*:?\s*(?:file|image|media)\s*:)",
+        lambda m: "[\\u005b",
+        source,
+        flags=re.IGNORECASE,
+    )
+
+
+def escape_gallery_tags(source: str) -> str:
+    """Replace ``<gallery`` / ``</gallery`` with the ``\\u003c`` form.
+
+    This was the real reason fpc-archiver.js and commons-nominator.js sat in
+    "Category:User pages with broken file links" with 145 and 355 phantom file
+    links: INSIDE a <gallery> block every LINE is a filename, so a script that
+    builds gallery wikitext turns its own following lines — comments and code —
+    into red file links such as ``File:// Recompute value position after…``.
+    Escaping ``[[File:`` alone does nothing about it.
+    """
+    return re.sub(r"<(/?gallery)", lambda m: "\\u003c" + m.group(1),
+                  source, flags=re.IGNORECASE)
+
+
+def make_safe(source: str) -> str:
+    """All the escapes, in the order they must be applied."""
+    source = escape_tildes(source)
+    source = escape_template_braces(source)
+    source = escape_category_links(source)
+    source = escape_file_links(source)
+    return escape_gallery_tags(source)
+
+
+def stamp_version(source: str) -> str:
+    """Write the deploy time into SCRIPT_VERSION, if the script has one.
+
+    A log line that says which build produced it is the difference between
+    "it is broken" and "it is broken on the build from Monday". The working
+    copy keeps saying 'dev', which is what it is.
+    """
+    when = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
+    return re.sub(r"SCRIPT_VERSION = '[^']*'", "SCRIPT_VERSION = '%s'" % when, source)
+
+
+def upload(c: Commons, local_path: str, wiki_title: str, summary: str) -> dict:
+    with open(os.path.join(SRC_DIR, local_path)) as f:
+        source = f.read()
+    return c.edit(wiki_title, make_safe(stamp_version(source)), summary, bot=False)
+
+
+USAGE = """Deploy the Commons user scripts.
+
+    python3 tools/upload_fpc_scripts.py "<edit summary>" <target> [<target> ...]
+
+Targets: voter, nominator, archiver, batch, listfiles
+
+The first argument becomes the EDIT SUMMARY on Commons, so a flag typed there
+ends up in the page history. Passing something that looks like a flag stops the
+run instead: `--help` was once deployed as the summary of a real edit."""
+
+
+def main():
+    if len(sys.argv) < 2 or sys.argv[1].startswith("-"):
+        print(USAGE)
+        return
+    summary = sys.argv[1]
+    targets = sys.argv[2:]
+    if not targets:
+        print(USAGE)
+        print("\nRefusing to deploy every script by default: name the targets.")
+        return
+    with open(CREDS) as f:
+        user, pwd = [l.strip() for l in f.readlines()[:2]]
+    c = Commons(user, pwd)
+    print("logged in as:", c.login())
+    if "voter" in targets:
+        print(upload(c, "fpc-voter.js", "User:Wilfredor/fpc-voter.js", summary))
+    # Deploy ORDER matters: the nominator must go live BEFORE the archiver,
+    # because the archiver no longer carries the FP nominate button — pushing
+    # the archiver first would briefly leave users with no way to nominate.
+    if "nominator" in targets:
+        print(upload(c, "commons-nominator.js", "User:Wilfredor/commons-nominator.js", summary))
+    if "archiver" in targets:
+        print(upload(c, "fpc-archiver.js", "User:Wilfredor/fpc-archiver.js", summary))
+    if "batch" in targets:
+        print(upload(c, "commons-batch-uploader.js",
+                     "User:Wilfredor/commons-batch-uploader.js", summary))
+    if "listfiles" in targets:
+        print(upload(c, "commons-listfiles-editor.js",
+                     "User:Wilfredor/commons-listfiles-editor.js", summary))
+
+
+if __name__ == "__main__":
+    main()

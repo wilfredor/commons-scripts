@@ -1,0 +1,11 @@
+{
+  "name": "commons-user-scripts",
+  "version": "1.0.0",
+  "description": "User scripts for uploading and curating files on Wikimedia Commons",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "test": "for f in test/*.test.js; do echo \"== $f\"; node \"$f\" || exit 1; done"
+  },
+  "engines": { "node": ">=18" }
+}

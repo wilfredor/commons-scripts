@@ -1,0 +1,2468 @@
+/*
+ * Unit tests for the pure helpers of commons-batch-uploader.js.
+ * Run: node commons-batch-uploader.test.js
+ */
+'use strict';
+var assert = require( 'assert' );
+var fs = require( 'fs' );
+var path = require( 'path' );
+var lib = require( path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ) );
+
+var pass = 0;
+function t( name, fn ) {
+	fn();
+	pass++;
+	console.log( '  ok  ' + name );
+}
+
+/* ------------------------------------------------------------ sanitizeTitle */
+
+t( 'strips characters MediaWiki rejects in titles', function () {
+	assert.strictEqual(
+		lib.sanitizeTitle( 'Caracas [2026] #1 | test:shot.JPG' ),
+		'Caracas 2026 1 test shot.jpg'
+	);
+} );
+
+t( 'keeps the extension and lowercases it', function () {
+	assert.strictEqual( lib.sanitizeTitle( 'Foo.JPEG' ), 'Foo.jpeg' );
+} );
+
+t( 'turns underscores into spaces, the way MediaWiki would', function () {
+	assert.strictEqual( lib.sanitizeTitle( 'my_river_bank.jpg' ), 'my river bank.jpg' );
+} );
+
+t( 'caps the base name so the title stays under the 255-byte limit', function () {
+	var long = new Array( 400 ).join( 'a' ) + '.jpg';
+	assert.ok( lib.sanitizeTitle( long ).length <= 204 );
+} );
+
+t( 'leaves an extensionless name alone', function () {
+	assert.strictEqual( lib.sanitizeTitle( 'README' ), 'README' );
+} );
+
+/* ---------------------------------------------------------- parseCategories */
+
+t( 'accepts bare names, piped lists and full wikitext links', function () {
+	assert.deepStrictEqual(
+		lib.parseCategories( 'Birds of Venezuela|[[Category:Caracas]]\nCategory:Rivers ' ),
+		[ 'Birds of Venezuela', 'Caracas', 'Rivers' ]
+	);
+} );
+
+t( 'drops empty fragments', function () {
+	assert.deepStrictEqual( lib.parseCategories( '||  |\n' ), [] );
+} );
+
+/* ------------------------------------------------------------ buildWikitext */
+
+t( 'emits an Information block, a license and the categories', function () {
+	var text = lib.buildWikitext( { meta: {
+		filename: 'Test.jpg',
+		description: 'A river at dawn',
+		lang: 'es',
+		date: '2026-08-12',
+		source: '{{own}}',
+		author: '[[User:Wilfredor|Wilfredor]]',
+		license: 'self|cc-by-sa-4.0',
+		categories: [ 'Rivers', 'Venezuela' ]
+	} } );
+	assert.ok( text.indexOf( '{{Information' ) !== -1 );
+	assert.ok( text.indexOf( '|description={{es|1=A river at dawn}}' ) !== -1 );
+	assert.ok( text.indexOf( '{{self|cc-by-sa-4.0}}' ) !== -1 );
+	assert.ok( text.indexOf( '[[Category:Rivers]]' ) !== -1 );
+	assert.ok( text.indexOf( '[[Category:Venezuela]]' ) !== -1 );
+	assert.ok( text.indexOf( '=={{int:license-header}}==' ) !== -1 );
+} );
+
+t( 'adds {{Location}} only when coordinates were given', function () {
+	var meta = { description: 'x', categories: [] };
+	assert.ok( lib.buildWikitext( { meta: meta } ).indexOf( '{{Location' ) === -1 );
+	meta.location = '10.5 -66.9';
+	// This assertion used to demand "{{Location|10.5 -66.9}}", the single
+	// parameter form, which is only valid in DMS symbols and rendered a
+	// template error for decimal degrees. The test was encoding the bug.
+	assert.ok( lib.buildWikitext( { meta: meta } ).indexOf( '{{Location|10.5|-66.9}}' ) !== -1 );
+} );
+
+/* ------------------------------------------------------------- warningText */
+
+t( 'renders the API warnings a batch actually hits', function () {
+	assert.strictEqual(
+		lib.warningText( { duplicate: [ 'File:Old.jpg' ] } ),
+		'duplicate of File:Old.jpg'
+	);
+	assert.strictEqual(
+		lib.warningText( { exists: 'File:Taken.jpg' } ),
+		'a file named File:Taken.jpg already exists'
+	);
+	assert.ok( lib.warningText( { 'was-deleted': 'x' } ).indexOf( 'deleted' ) !== -1 );
+} );
+
+/* --------------------------------------------------------------- retryable */
+
+t( 'retries transient failures only', function () {
+	[ 'ratelimited', 'http', 'internal_api_error', 'maxlag', 'readonly', 503, 0 ]
+		.forEach( function ( code ) {
+			assert.ok( lib.retryable( code ), code + ' should be retried' );
+		} );
+	[ 'stashfailed', 'stashnosuchfilekey', 'badtoken' ].forEach( function ( code ) {
+		assert.ok( lib.retryable( code ),
+			code + ' is recoverable: the bytes are still on this disk' );
+	} );
+	[ 'fileexists-no-change', 'verification-error', 'permissiondenied', 'illegal-filename' ]
+		.forEach( function ( code ) {
+			assert.ok( !lib.retryable( code ), code + ' should NOT be retried' );
+		} );
+} );
+
+/* --------------------------------------------------------------- copyFields */
+
+t( 'copies only the requested fields', function () {
+	var source = { description: 'Río Orinoco', date: '2026-01-02', author: 'A',
+		license: 'self|cc-by-4.0', categories: [ 'Rivers' ] };
+	var target = { description: '', date: '2026-08-01', author: 'B',
+		license: 'self|cc-by-sa-4.0', categories: [] };
+	lib.copyFields( target, source, [ 'description', 'categories' ] );
+	assert.strictEqual( target.description, 'Río Orinoco' );
+	assert.deepStrictEqual( target.categories, [ 'Rivers' ] );
+	assert.strictEqual( target.date, '2026-08-01', 'date must be untouched' );
+	assert.strictEqual( target.author, 'B', 'author must be untouched' );
+} );
+
+t( 'clones arrays so the files do not share one category list', function () {
+	var source = { categories: [ 'Rivers' ] };
+	var a = { categories: [] }, b = { categories: [] };
+	lib.copyFields( a, source, [ 'categories' ] );
+	lib.copyFields( b, source, [ 'categories' ] );
+	a.categories.push( 'Venezuela' );
+	assert.deepStrictEqual( b.categories, [ 'Rivers' ],
+		'editing one file must not edit the others' );
+	assert.deepStrictEqual( source.categories, [ 'Rivers' ],
+		'the source must not be edited either' );
+} );
+
+t( 'an empty field list changes nothing', function () {
+	var target = { description: 'keep me' };
+	lib.copyFields( target, { description: 'nope' }, [] );
+	assert.strictEqual( target.description, 'keep me' );
+} );
+
+/* ------------------------------------------------------------- copy down */
+
+t( 'copying down reaches every file below, and none above', function () {
+	var a = { id: 1, state: 'new' }, b = { id: 2, state: 'new' },
+		c = { id: 3, state: 'stashed' },
+		list = [ a, b, c ];
+	assert.deepStrictEqual( lib.copyDownTargets( list, b ), [ c ] );
+	assert.deepStrictEqual( lib.copyDownTargets( list, a ), [ b, c ] );
+	assert.deepStrictEqual( lib.copyDownTargets( list, c ), [],
+		'the last file has nothing below it' );
+} );
+
+t( 'copying down never writes onto a file already sent', function () {
+	var a = { id: 1, state: 'new' },
+		done = { id: 2, state: lib.STATES.DONE },
+		flying = { id: 3, state: lib.STATES.PUBLISHING },
+		d = { id: 4, state: lib.STATES.ERROR };
+	var targets = lib.copyDownTargets( [ a, done, flying, d ], a );
+	assert.deepStrictEqual( targets, [ d ],
+		'a published page cannot be re-described from the queue' );
+} );
+
+t( 'a file the queue does not hold copies to nothing', function () {
+	assert.deepStrictEqual( lib.copyDownTargets( [ { id: 1 } ], { id: 9 } ), [] );
+} );
+
+t( 'the numbering checkbox is actually wired to the renaming', function () {
+	// It shipped once as a checkbox that did nothing: the run() rewrite that
+	// read it failed to apply and nothing caught it.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var run = source.slice( source.indexOf( 'CopyPanel.prototype.run = function' ),
+		source.indexOf( 'function selectedJobs' ) );
+	assert.ok( /numbering = this\.nameSeries\.isSelected\(\)/.test( run ) &&
+		/numberNames\(/.test( run ),
+		'the box has to reach numberNames, or it is decoration' );
+	assert.ok( /snapshot\.job\.meta\.filename = snapshot\.filename/.test( run ),
+		'undo has to put the old names back too' );
+	assert.ok( /numbering && !source\.external/.test( run ),
+		'a file already on Commons is not in the queue and cannot be renamed' );
+} );
+
+t( 'copying within the queue and copying from Commons are two actions', function () {
+	// One panel, two doors: a field for a Commons file sitting inside the
+	// queue-to-queue copy is noise there, and the rule "the first ticked file
+	// is the source" is meaningless when the source is not in the queue.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var within = source.slice( source.indexOf( "dlg.copyButton.on( 'click'" ),
+		source.indexOf( 'dlg.copyCommonsButton = ' ) );
+	assert.ok( /selectedJobs\(\)\.length < 2/.test( within ),
+		'a source in the queue means a second file to copy onto' );
+	var fromCommons = source.slice(
+		source.indexOf( "dlg.copyCommonsButton.on( 'click'" ),
+		source.indexOf( 'dlg.expandButton = ' ) );
+	assert.ok( /toggle\( true, null, true \)/.test( fromCommons ),
+		'it opens the panel already asking for the file' );
+	assert.ok( /!selectedJobs\(\)\.length/.test( fromCommons ),
+		'and one ticked file is enough, because the source is elsewhere' );
+	assert.ok( /this\.fromCommonsField\.toggle\( this\.asking \)/.test( source ),
+		'the field shows only in the mode that uses it' );
+	assert.ok( /data: 'copyCommons'/.test( source ), 'and it has its own entry' );
+} );
+
+t( 'a file already on Commons can be the thing copied from', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var load = source.slice( source.indexOf( 'CopyPanel.prototype.loadExternal' ),
+		source.indexOf( 'CopyPanel.prototype.plan' ) );
+	assert.ok( /fieldsFromWikitext\(/.test( load ),
+		'the page is read with the same parser the code tab uses' );
+	assert.ok( /delete parsed\.meta\.filename/.test( load ),
+		'the name belongs to the file it was read from and must not travel' );
+	var plan = source.slice( source.indexOf( 'CopyPanel.prototype.plan' ),
+		source.indexOf( 'CopyPanel.prototype.describe' ) );
+	assert.ok( /targets: down \|\| picked/.test( plan ),
+		'with an outside source no row has to be given up to be the source' );
+} );
+
+t( 'copying down asks which fields, in the same panel as copying to selected', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var fn = source.slice( source.indexOf( 'function copyDownFrom(' ),
+		source.indexOf( 'function copyDownFrom(' ) + 900 );
+	assert.ok( /copyPanel\.toggle\( true, source \)/.test( fn ),
+		'the row button opens the field picker instead of copying everything' );
+	assert.ok( !/applyCopiedMeta/.test( fn ),
+		'nothing is written before the fields have been chosen' );
+	assert.ok( /CopyPanel\.prototype\.plan =[\s\S]{0,400}copyDownTargets\( jobs, this\.down \)/
+		.test( source ), 'the panel decides its targets from the row it was opened on' );
+} );
+
+t( 'an empty file refuses to copy itself over the batch', function () {
+	assert.ok( !lib.hasCopyableMeta( {} ) );
+	assert.ok( !lib.hasCopyableMeta( { filename: 'Only a name.jpg', categories: [] } ),
+		'the name is not copyable, so it is not something to copy' );
+	assert.ok( !lib.hasCopyableMeta( { description: '   ', descriptions: {} } ),
+		'whitespace is not a description' );
+	assert.ok( lib.hasCopyableMeta( { categories: [ 'Rivers' ] } ) );
+	assert.ok( lib.hasCopyableMeta( { descriptions: { es: 'Río Orinoco' } } ),
+		'a description in one language is enough' );
+} );
+
+t( 'the fields that describe the individual photograph start unticked', function () {
+	var off = lib.COPYABLE.filter( function ( f ) {
+		return f.off;
+	} ).map( function ( f ) {
+		return f.key;
+	} );
+	assert.deepStrictEqual( off.sort(), [ 'date', 'location', 'raw' ],
+		'a shoot shares its author and categories, not its clock and its GPS' );
+	off.forEach( function ( key ) {
+		var field = lib.COPYABLE.filter( function ( f ) {
+			return f.key === key;
+		} )[ 0 ];
+		assert.ok( field.help, key + ' has to say why it is off' );
+	} );
+	// The flag is about the checkbox only: nothing about copying changes.
+	var target = {};
+	lib.copyFields( target, { date: '2019-07-04' }, [ 'date' ] );
+	assert.strictEqual( target.date, '2019-07-04' );
+} );
+
+t( 'the destination name is never copyable', function () {
+	var keys = lib.COPYABLE.map( function ( f ) {
+		return f.key;
+	} );
+	assert.ok( keys.indexOf( 'filename' ) === -1,
+		'two files cannot share a destination name' );
+	assert.ok( keys.indexOf( 'categories' ) !== -1 );
+	assert.ok( keys.indexOf( 'license' ) !== -1 );
+} );
+
+/* ---------------------------------------------------------------- dates */
+
+t( 'the calendar reads the day out of a date written in words', function () {
+	assert.strictEqual( lib.isoDate( '2026-07-10' ), '2026-07-10' );
+	assert.strictEqual( lib.isoDate( '2026-07-10 (released)' ), '2026-07-10',
+		'the calendar can still show the day of a date that says more' );
+	assert.strictEqual( lib.isoDate( '1890s' ), '' );
+	assert.strictEqual( lib.isoDate( '{{other date|circa|1935}}' ), '' );
+	assert.strictEqual( lib.isoDate( '' ), '' );
+	assert.strictEqual( lib.isoDate( null ), '' );
+} );
+
+/* ---------------------------------------------------------------- EXIF */
+
+t( 'reads the EXIF timestamp format', function () {
+	assert.strictEqual( lib.exifDateToIso( '2026:03:15 10:22:31' ), '2026-03-15' );
+	assert.strictEqual( lib.exifDateToIso( '  1998:12:01 00:00:00 ' ), '1998-12-01' );
+} );
+
+t( 'refuses timestamps that are not real dates', function () {
+	[ '', null, undefined, '0000:00:00 00:00:00', '2026:13:01 00:00:00',
+		'2026:02:32 00:00:00', 'yesterday' ].forEach( function ( bad ) {
+		assert.strictEqual( lib.exifDateToIso( bad ), null, JSON.stringify( bad ) );
+	} );
+} );
+
+t( 'prefers the moment the shutter fired over the digitised time', function () {
+	var meta = { exif: {
+		DateTimeOriginal: { value: '2019:07:04 08:00:00' },
+		DateTimeDigitized: { value: '2024:01:01 08:00:00' }
+	} };
+	assert.strictEqual( lib.metaFromJpeg( meta ).date, '2019-07-04' );
+} );
+
+t( 'falls back to the digitised time when there is no original', function () {
+	var meta = { exif: { DateTimeDigitized: { value: '2024:01:01 08:00:00' } } };
+	assert.strictEqual( lib.metaFromJpeg( meta ).date, '2024-01-01' );
+} );
+
+t( 'turns the GPS pair into a Location argument', function () {
+	var meta = { gps: { latitude: { value: 46.8123456 }, longitude: { value: -71.2075 } } };
+	assert.strictEqual( lib.metaFromJpeg( meta ).location, '46.812346 -71.207500' );
+} );
+
+t( 'ignores half a coordinate and survives a file with no metadata', function () {
+	var half = lib.metaFromJpeg( { gps: { latitude: { value: 10 } } } );
+	assert.strictEqual( half.location, undefined, 'half a pair is not a location' );
+	assert.strictEqual( half.date, undefined );
+	assert.deepStrictEqual( lib.metaFromJpeg( null ), {}, 'nothing at all' );
+	assert.strictEqual( lib.metaFromJpeg( {} ).date, undefined );
+} );
+
+t( 'reports what the file carries today, so the editor can show it', function () {
+	var now = lib.metaFromJpeg( {
+		exif: { DateTimeOriginal: { value: '2024:04:21 18:27:54' },
+			BodySerialNumber: { value: '3005421' } },
+		tiff: { Software: { value: 'Adobe Photoshop 25.6 (Macintosh)' },
+			Make: { value: 'NIKON CORPORATION' }, Model: { value: 'NIKON Z 7_2' } },
+		gps: { latitude: { value: 46.8117 }, longitude: { value: -71.2047 } }
+	} ).current;
+	assert.strictEqual( now.timestamp, '2024:04:21 18:27:54',
+		'the raw EXIF spelling, which is what goes back into the file' );
+	assert.strictEqual( now.software, 'Adobe Photoshop 25.6 (Macintosh)' );
+	assert.strictEqual( now.serial, '3005421' );
+	assert.strictEqual( now.camera, 'NIKON CORPORATION NIKON Z 7_2' );
+	assert.strictEqual( now.coords, '46.811700 -71.204700' );
+} );
+
+t( 'a file with nothing to remove reports empty values, not undefined', function () {
+	var now = lib.metaFromJpeg( {} ).current;
+	assert.strictEqual( now.software, '' );
+	assert.strictEqual( now.coords, undefined, 'no coordinates means no entry' );
+} );
+
+/* ---------------------------------------------------------- batch report */
+
+function job( over ) {
+	var j = Object.assign( { id: 'x', state: 'new' }, over );
+	// meta must be merged AFTER the spread, or a partial meta in the override
+	// silently replaces the defaults instead of extending them.
+	j.meta = Object.assign( { description: 'd', categories: [ 'C' ] }, over.meta || {} );
+	return j;
+}
+
+t( 'lists every kind of problem in the batch', function () {
+	var list = [
+		job( { id: 'a', meta: { description: '' } } ),
+		job( { id: 'b', nameTaken: true } ),
+		job( { id: 'c', meta: { categories: [] } } ),
+		job( { id: 'd', duplicateOf: 'File:Old.jpg' } ),
+		job( { id: 'e' } )
+	];
+	var report = lib.validateBatch( list, { a: 1, b: 1, c: 1, d: 1 } );
+	assert.deepStrictEqual( report.noDescription.map( function ( j ) {
+		return j.id;
+	} ), [ 'a' ] );
+	assert.deepStrictEqual( report.nameTaken.map( function ( j ) {
+		return j.id;
+	} ), [ 'b' ] );
+	assert.deepStrictEqual( report.noCategories.map( function ( j ) {
+		return j.id;
+	} ), [ 'c' ] );
+	assert.deepStrictEqual( report.duplicate.map( function ( j ) {
+		return j.id;
+	} ), [ 'd' ] );
+	assert.deepStrictEqual( report.notLoaded.map( function ( j ) {
+		return j.id;
+	} ), [ 'e' ], 'the file with no bytes bound' );
+} );
+
+t( 'catches two files heading for the same title', function () {
+	// The API only reports this once the first file has landed, and the second
+	// then uploads a new version OVER it.
+	var a = job( { id: 'a', meta: { filename: 'Rio Orinoco.jpg' } } );
+	var b = job( { id: 'b', meta: { filename: 'rio orinoco.jpg' } } );
+	var c = job( { id: 'c', meta: { filename: 'Something else.jpg' } } );
+	var report = lib.validateBatch( [ a, b, c ], { a: 1, b: 1, c: 1 } );
+	assert.deepStrictEqual( report.clashing.map( function ( j ) {
+		return j.id;
+	} ).sort(), [ 'a', 'b' ], 'titles differ only in case, which MediaWiki folds' );
+	assert.ok( /clash/.test( lib.describeReport( report ) ) );
+} );
+
+t( 'a name already published is not a clash', function () {
+	var done = job( { id: 'a', state: 'done', meta: { filename: 'X.jpg' } } );
+	var next = job( { id: 'b', meta: { filename: 'X.jpg' } } );
+	var report = lib.validateBatch( [ done, next ], { a: 1, b: 1 } );
+	assert.strictEqual( report.clashing.length, 0 );
+} );
+
+t( 'published files are past being a problem', function () {
+	var report = lib.validateBatch(
+		[ job( { id: 'a', state: 'done', meta: { description: '', categories: [] } } ) ], {} );
+	assert.strictEqual( report.noDescription.length, 0 );
+	assert.strictEqual( report.notLoaded.length, 0 );
+} );
+
+t( 'says so plainly when nothing is wrong', function () {
+	var report = lib.validateBatch( [ job( { id: 'a' } ) ], { a: 1 } );
+	assert.strictEqual( lib.describeReport( report ), 'Everything is ready to upload.' );
+} );
+
+t( 'counts in singular and plural', function () {
+	var one = lib.validateBatch( [ job( { id: 'a', meta: { description: '' } } ) ], { a: 1 } );
+	assert.ok( /1 file has no description/.test( lib.describeReport( one ) ) );
+	var two = lib.validateBatch( [
+		job( { id: 'a', meta: { description: '' } } ),
+		job( { id: 'b', meta: { description: '' } } )
+	], { a: 1, b: 1 } );
+	assert.ok( /2 files have no description/.test( lib.describeReport( two ) ) );
+} );
+
+/* ------------------------------------------------------------------ wording */
+
+t( 'counts one thing in the singular', function () {
+	assert.strictEqual( lib.plural( 1, 'file' ), '1 file' );
+	assert.strictEqual( lib.plural( 0, 'file' ), '0 files' );
+	assert.strictEqual( lib.plural( 2, 'file' ), '2 files' );
+	assert.strictEqual( lib.plural( 1, 'entry', 'entries' ), '1 entry' );
+	assert.strictEqual( lib.plural( 3, 'entry', 'entries' ), '3 entries' );
+} );
+
+t( 'the summary mentions only what is actually the case', function () {
+	var quiet = lib.summaryText( { total: 1, done: 0, inFlight: 0, stashed: 0,
+		error: 0, undescribed: 0, unbound: 0 } );
+	assert.strictEqual( quiet, '1 file · ready to upload',
+		'zeroes must not be printed, they bury the number that matters' );
+} );
+
+t( 'the summary reports the problems it has', function () {
+	var busy = lib.summaryText( { total: 12, done: 3, inFlight: 2, stashed: 1,
+		error: 1, undescribed: 4, unbound: 0 } );
+	// Singular and plural now agree per clause, not only on the total.
+	assert.strictEqual( busy, '12 files · 3 published · 2 uploading · ' +
+		'1 waiting to be published · 1 needs attention · 4 still need a description' );
+	assert.ok( busy.indexOf( 'waiting to be selected' ) === -1 );
+} );
+
+t( 'an empty queue says what to do instead of counting nothing', function () {
+	assert.strictEqual( lib.summaryText( { total: 0, done: 0, inFlight: 0,
+		stashed: 0, error: 0, undescribed: 0, unbound: 0 } ),
+	'No files yet — use Select files or Select folder to start' );
+} );
+
+t( 'every clause agrees in number', function () {
+	var one = lib.summaryText( { total: 1, done: 0, inFlight: 0, stashed: 0,
+		error: 1, undescribed: 1, unbound: 1 } );
+	assert.ok( one.indexOf( '1 needs attention' ) !== -1, one );
+	assert.ok( one.indexOf( '1 still needs a description' ) !== -1, one );
+	assert.ok( one.indexOf( '1 needs to be picked again' ) !== -1, one );
+	var two = lib.summaryText( { total: 2, done: 0, inFlight: 0, stashed: 0,
+		error: 2, undescribed: 2, unbound: 2 } );
+	assert.ok( two.indexOf( '2 need attention' ) !== -1, two );
+	assert.ok( two.indexOf( '2 still need a description' ) !== -1, two );
+} );
+
+/* ------------------------------------------------- resume without truncating */
+
+t( 'a file too big to assemble in one request goes through the job queue', function () {
+	// What [[User:Rillke/bigChunkedUpload.js]] does for a long video: async=1
+	// on every chunk, then checkstatus while the server assembles and
+	// publishes. Used only where it is needed — a synchronous answer is
+	// simpler, and a job queue brings T61917 with it.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var stash = source.slice( source.indexOf( 'function resumableChunkedStash' ),
+		source.indexOf( 'function stashFile' ) );
+	assert.ok( /file\.size > ASYNC_BYTES/.test( stash ),
+		'the small ones must stay synchronous' );
+	assert.ok( /up\.result === 'Poll'[\s\S]{0,200}pollUpload\(/.test( stash ),
+		'a queued chunk is not a finished chunk' );
+	assert.ok( /up\.offset === 'number' && up\.offset > start/.test( stash ),
+		'the server says where the next byte goes; counting it ourselves is ' +
+		'how a lost answer becomes an offset mismatch' );
+	var poll = source.slice( source.indexOf( 'function pollUpload' ),
+		source.indexOf( 'function chunkBytes' ) );
+	assert.ok( /Date\.now\(\) > until[\s\S]{0,160}'stashfailed'/.test( poll ),
+		'polling has to end: a status that never updates is a known bug, and ' +
+		'the answer to it is to send the file again' );
+	var pubAt = source.indexOf( 'function publish( job )' );
+	var pub = source.slice( pubAt, pubAt + 2000 );
+	assert.ok( /params\.async = 1/.test( pub ) && /chain\.abort = request\.abort/.test( pub ),
+		'publishing a huge file is queued too, and must still be abortable' );
+} );
+
+t( 'one request carries as much as Commons will take', function () {
+	// Measured against Commons on 2026-08-24 with a 24.3 MiB photograph:
+	// 5 MiB pieces 30.8s, 20 MiB pieces 28.1s, one request 24.5s. Commons
+	// itself allows 100 MiB per request (maxPhpUploadSize); UploadWizard's
+	// 5 MiB is a conservative default, not a limit.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.ok( lib.CHUNK_CHOICES.big > lib.CHUNK_CHOICES.balanced &&
+		lib.CHUNK_CHOICES.balanced > lib.CHUNK_CHOICES.small );
+	assert.strictEqual( lib.CHUNK_CHOICES.small, 5 * 1024 * 1024,
+		'the smallest stays what every other tool sends' );
+	assert.ok( lib.CHUNK_CHOICES.big <= 100 * 1024 * 1024,
+		'and the largest stays under what Commons accepts in one request' );
+	var fn = source.slice( source.indexOf( 'function chunkBytes' ),
+		source.indexOf( 'function partialStash' ) );
+	assert.ok( /MAX_REQUEST_BYTES/.test( fn ),
+		'a hand-edited settings page must not ask for a request Commons refuses' );
+	assert.ok( !/[^_]CHUNK_SIZE/.test( source ),
+		'nothing may go on using a fixed size behind the setting' );
+} );
+
+t( 'a checkpoint with no key to resume into is not a checkpoint', function () {
+	// `filekeyneeded: Must supply a "filekey" when "offset" is non-zero` is
+	// answered every time, so a job saved in that state retried for ever.
+	// mediawiki.api treats a warning on a MIDDLE chunk as success, and that
+	// answer need not carry a filekey, which is how it was written.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var fn = source.slice( source.indexOf( 'function resumableChunkedStash' ),
+		source.indexOf( 'function stashFile' ) );
+	assert.ok( /start > 0 && !filekey/.test( fn ),
+		'a stored offset with no filekey must start the file again' );
+	assert.ok( /!filekey && end < file\.size/.test( fn ) &&
+		/deferred\.reject\( 'stashfailed', result \)/.test( fn ),
+		'and must never be written in the first place' );
+	assert.ok( /code === 'filekeyneeded'/.test( source ),
+		'the code itself has to drop the checkpoint and be retryable' );
+} );
+
+t( 'a filekey from a chunk half way through is not a finished stash', function () {
+	// File:Museu Paranaense, Curitiba, Parana.jpg was published as exactly
+	// 5242880 bytes, its first chunk, because a failed chunk answer carrying a
+	// filekey was taken as a completed upload.
+	var size = 15 * 1024 * 1024;
+	assert.strictEqual(
+		lib.partialStash( { result: 'Continue', filekey: 'k', offset: 5242880 }, size ),
+		true );
+	assert.strictEqual( lib.partialStash( { filekey: 'k', offset: 5242880 }, size ), true,
+		'the byte count alone is enough to know' );
+	assert.strictEqual( lib.partialStash( { filekey: 'k', offset: size }, size ), false,
+		'every byte accounted for is a finished stash' );
+	assert.strictEqual( lib.partialStash( { result: 'Warning', filekey: 'k',
+		warnings: { duplicate: [ 'X.jpg' ] } }, size ), false,
+		'a warning at the end still means the whole file arrived' );
+	assert.strictEqual( lib.partialStash( null, size ), false );
+} );
+
+t( 'the log shows a transfer while it is happening, and in colour', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var bar = source.slice( source.indexOf( 'function progressBar' ),
+		source.indexOf( 'function renderLog' ) );
+	assert.ok( /Math\.round\( fraction \* 100 \)/.test( bar ) && /eta/.test( bar ),
+		'a percentage and how long is left' );
+	assert.ok( /humanBytes\( done \) \+ '\/' \+ humanBytes\( total \)/.test( bar ) );
+	// The live line is kept OUT of the record: it is rewritten many times a
+	// second and only the summary is worth keeping.
+	assert.ok( /logLive\[ job\.id \] =/.test( source ) &&
+		/delete logLive\[ job\.id \]/.test( source ) );
+	assert.ok( !/logLines\.push\( \{ plain: '   ↑/.test( source ) );
+	// Colour by meaning, and text that is HTML has to be escaped.
+	var kind = source.slice( source.indexOf( 'function logKind' ),
+		source.indexOf( 'function progressBar' ) );
+	[ 'bad', 'ok', 'warn', 'info' ].forEach( function ( k ) {
+		assert.ok( new RegExp( "return '" + k + "'" ).test( kind ),
+			'the log needs a ' + k + ' colour' );
+	} );
+	assert.ok( /escapeHtml\( text \)/.test( source ) &&
+		/escapeHtml\( key \)/.test( source ),
+		'a file name can contain a bracket, and this is written as HTML now' );
+	// And what gets copied is the plain half.
+	var copy = source.slice( source.indexOf( "dlg.logCopy.on( 'click'" ),
+		source.indexOf( "dlg.logCopy.on( 'click'" ) + 700 );
+	assert.ok( /entry\.plain/.test( copy ),
+		'a bug report wants text, not spans' );
+} );
+
+t( 'the log answers what a slow or failed run actually raises', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var fn = source.slice( source.indexOf( 'function logEvent' ),
+		source.indexOf( 'function logHeader' ) );
+	assert.ok( /toISOString\(\)\.slice\( 11, 23 \)/.test( fn ),
+		'milliseconds: two runs are compared by their gaps' );
+	assert.ok( /key \+ '=' \+ value/.test( fn ),
+		'key=value, because the reason to open this is to grep it' );
+	// The facts that decide a run, written before the first one.
+	var head = source.slice( source.indexOf( 'function logHeader' ),
+		source.indexOf( 'function clearError' ) );
+	[ 'script', 'chunk', 'concurrency', 'prestash', 'quota' ].forEach( function ( k ) {
+		assert.ok( new RegExp( k + ':' ).test( head ), 'the header must say ' + k );
+	} );
+	// And the events themselves.
+	[ 'stash start', 'stash done', 'stash failed', 'chunk', 'publish start',
+		'published', 'api refused', 'name refused', 'title has a past'
+	].forEach( function ( event ) {
+		assert.ok( source.indexOf( "'" + event + "'" ) !== -1,
+			'the log has to record: ' + event );
+	} );
+	assert.ok( /rate: /.test( source ) && /MiB\/s/.test( source ),
+		'and how fast it went, which is the question a slow batch raises' );
+} );
+
+t( 'a truncated stash is thrown away and sent again, not published', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.ok( /code === 'stashtruncated'/.test( source ) &&
+		/stashGone[\s\S]{0,700}stashtruncated/.test( source ),
+		'our own refusal has to drop the filekey and count as retryable' );
+	var verify = source.slice( source.indexOf( 'function verifyStash' ),
+		source.indexOf( 'function processJob' ) );
+	assert.ok( /siiprop: 'size'/.test( verify ),
+		'the server is asked how many bytes it actually holds' );
+	assert.ok( /info\.size !== expected/.test( verify ) );
+} );
+
+t( 'a filekey alone does not mean the whole file arrived', function () {
+	// resumableChunkedStash writes the filekey after the FIRST chunk and only
+	// clears the offset when the last one lands. Treating a half-sent file as
+	// stashed published a TRUNCATED file to Commons.
+	assert.strictEqual( lib.fullyStashed( { filekey: 'abc', offset: 5242880 } ), false,
+		'a transfer stopped half way must not be published' );
+	assert.strictEqual( lib.fullyStashed( { filekey: 'abc', offset: 0 } ), true );
+	assert.strictEqual( lib.fullyStashed( { filekey: 'abc' } ), true,
+		'a small file never sets an offset' );
+	assert.strictEqual( lib.fullyStashed( { filekey: null, offset: 0 } ), false );
+} );
+
+/* -------------------------------------------------------- Location template */
+
+t( 'writes the coordinates as two parameters', function () {
+	var text = lib.buildWikitext( { meta: { description: 'x', categories: [],
+		location: '8.1 -63.5' } } );
+	assert.ok( text.indexOf( '{{Location|8.1|-63.5}}' ) !== -1,
+		'decimal degrees need two parameters; one is only valid in DMS symbols' );
+} );
+
+t( 'drops a location it cannot parse instead of publishing a broken template', function () {
+	[ 'somewhere', '8.1', '', '8.1 -63.5 12' ].forEach( function ( bad ) {
+		var text = lib.buildWikitext( { meta: { description: 'x', categories: [],
+			location: bad } } );
+		assert.strictEqual( text.indexOf( 'Location' ), -1, JSON.stringify( bad ) );
+	} );
+} );
+
+t( 'accepts a comma between the coordinates', function () {
+	var text = lib.buildWikitext( { meta: { description: 'x', categories: [],
+		location: '46.8117, -71.2047' } } );
+	assert.ok( text.indexOf( '{{Location|46.8117|-71.2047}}' ) !== -1 );
+} );
+
+/* ------------------------------------------------- the licence sentinel */
+
+t( 'the custom marker is never a usable default', function () {
+	// Found in the browser: every newly added file had inherited
+	// license:"__custom__" with an empty box, which makes licenseWikitext()
+	// return '' and eligible() refuse the file. Silently unuploadable.
+	assert.deepStrictEqual(
+		lib.usableLicense( { license: lib.CUSTOM_LICENSE, licenseCustom: '' } ),
+		{ license: 'self|cc-by-sa-4.0', licenseCustom: '' } );
+	assert.deepStrictEqual(
+		lib.usableLicense( { license: lib.CUSTOM_LICENSE, licenseCustom: '  ' } ),
+		{ license: 'self|cc-by-sa-4.0', licenseCustom: '' } );
+} );
+
+t( 'a real custom licence is left alone', function () {
+	assert.deepStrictEqual(
+		lib.usableLicense( { license: lib.CUSTOM_LICENSE, licenseCustom: 'GJSTU-2.0' } ),
+		{ license: lib.CUSTOM_LICENSE, licenseCustom: 'GJSTU-2.0' } );
+	assert.deepStrictEqual( lib.usableLicense( { license: 'PD-USGov' } ),
+		{ license: 'PD-USGov', licenseCustom: '' } );
+	assert.deepStrictEqual( lib.usableLicense( {} ),
+		{ license: 'self|cc-by-sa-4.0', licenseCustom: '' } );
+} );
+
+t( 'a settings page carrying the empty sentinel is repaired on the way in', function () {
+	var out = lib.parseSettings( JSON.stringify( {
+		batch: { license: lib.CUSTOM_LICENSE, licenseCustom: '' } } ) );
+	assert.strictEqual( out.batch.license, 'self|cc-by-sa-4.0' );
+	var kept = lib.parseSettings( JSON.stringify( {
+		batch: { license: lib.CUSTOM_LICENSE, licenseCustom: 'GJSTU-2.0' } } ) );
+	assert.strictEqual( kept.batch.license, lib.CUSTOM_LICENSE );
+} );
+
+/* --------------------------------------------------------------- settings */
+
+t( 'a hand-broken settings page falls back to the defaults', function () {
+	[ 'not json', '[]', 'null', '"text"' ].forEach( function ( bad ) {
+		var out = lib.parseSettings( bad );
+		assert.strictEqual( out.theme, 'auto', bad );
+		assert.strictEqual( out.showLog, false );
+		assert.deepStrictEqual( out.licenses, [] );
+	} );
+} );
+
+t( 'only values of the right shape are taken from the page', function () {
+	var out = lib.parseSettings( JSON.stringify( {
+		theme: 'purple', showLog: 'yes', showNearby: false,
+		licenses: [ { data: 'GJSTU-2.0', label: 'Japan QZSS' }, { label: 'no data' }, 5 ],
+		templates: { Broken: { label: 'x' }, Good: { label: 'Good', map: { description: 'd' } } }
+	} ) );
+	assert.strictEqual( out.theme, 'auto', 'an unknown theme is ignored' );
+	assert.strictEqual( out.showLog, false, 'a string is not a boolean' );
+	assert.strictEqual( out.showNearby, false, 'a real boolean is kept' );
+	assert.deepStrictEqual( out.licenses, [ { data: 'GJSTU-2.0', label: 'Japan QZSS' } ] );
+	assert.deepStrictEqual( Object.keys( out.templates ), [ 'Good' ],
+		'a template with no description mapping would break buildWikitext' );
+} );
+
+t( 'a licence with no label is labelled by its own name', function () {
+	var out = lib.parseSettings( '{"licenses":[{"data":"PD-Japan"}]}' );
+	assert.deepStrictEqual( out.licenses, [ { data: 'PD-Japan', label: 'PD-Japan' } ] );
+} );
+
+/* ------------------------------------------------------------ raw wikitext */
+
+t( 'a hand-written page replaces everything the fields would build', function () {
+	var job = { meta: { description: 'ignored', categories: [ 'Ignored' ],
+		raw: '{{Artwork|artist=Armando Reverón|title=Autorretrato}}' } };
+	assert.strictEqual( lib.buildWikitext( job ), job.meta.raw );
+	assert.ok( lib.buildWikitextFromFields( job ).indexOf( '{{Information' ) !== -1,
+		'the fields still build their own version underneath' );
+} );
+
+t( 'an empty raw box does not blank the page', function () {
+	var job = { meta: { description: 'kept', categories: [], raw: '   ' } };
+	assert.ok( lib.buildWikitext( job ).indexOf( '{{Information' ) !== -1 );
+} );
+
+/* ----------------------------------------------------------- preset colour */
+
+t( 'a preset keeps its colour across sessions', function () {
+	assert.strictEqual( lib.presetColour( 'QZSS' ), lib.presetColour( 'QZSS' ) );
+	assert.ok( /^#[0-9a-f]{6}$/.test( lib.presetColour( 'anything' ) ) );
+	assert.strictEqual( lib.presetColour( '' ), lib.presetColour( '' ) );
+} );
+
+/* --------------------------------------------------------------- licences */
+
+t( 'any Commons licence template can be used, not only the listed ones', function () {
+	// Reported by a user uploading from Japan's QZSS site, which needs
+	// {{GJSTU-2.0}} — no fixed list would have guessed it.
+	var meta = { license: lib.CUSTOM_LICENSE, licenseCustom: 'GJSTU-2.0' };
+	assert.strictEqual( lib.licenseWikitext( meta ), '{{GJSTU-2.0}}' );
+	meta.licenseCustom = '{{GJSTU-2.0}}';
+	assert.strictEqual( lib.licenseWikitext( meta ), '{{GJSTU-2.0}}',
+		'braces are not doubled when they are already there' );
+	meta.licenseCustom = '{{GJSTU-2.0}}{{Attribution|QZSS}}';
+	assert.strictEqual( lib.licenseWikitext( meta ), '{{GJSTU-2.0}}{{Attribution|QZSS}}',
+		'several templates in a row are left alone' );
+} );
+
+t( 'the custom sentinel never reaches the page', function () {
+	assert.strictEqual(
+		lib.licenseWikitext( { license: lib.CUSTOM_LICENSE, licenseCustom: '  ' } ), '',
+		'an empty box is not a licence' );
+	assert.strictEqual( lib.licenseWikitext( {} ), '{{self|cc-by-sa-4.0}}' );
+	assert.strictEqual( lib.licenseWikitext( { license: 'PD-USGov' } ), '{{PD-USGov}}' );
+} );
+
+t( 'a file with no licence is refused rather than published', function () {
+	var report = lib.validateBatch( [ job( { id: 'a', meta: {
+		license: lib.CUSTOM_LICENSE, licenseCustom: '' } } ) ], { a: 1 } );
+	assert.strictEqual( report.noLicense.length, 1 );
+	assert.ok( /has no licence/.test( lib.describeReport( report ) ) );
+} );
+
+/* ----------------------------------------------------------- descriptions */
+
+t( 'a description can be written in several languages', function () {
+	assert.strictEqual( lib.descriptionWikitext( { descriptions: [
+		{ lang: 'en', text: 'QZSS satellite' },
+		{ lang: 'ja', text: 'みちびき' }
+	] } ), '{{en|1=QZSS satellite}}{{ja|1=みちびき}}' );
+} );
+
+t( 'a language left empty is not published', function () {
+	assert.strictEqual( lib.descriptionWikitext( { descriptions: [
+		{ lang: 'en', text: 'Only this' },
+		{ lang: 'ja', text: '   ' }
+	] } ), '{{en|1=Only this}}' );
+} );
+
+t( 'files described before the list existed still work', function () {
+	assert.deepStrictEqual( lib.descriptionList( { description: 'Un río', lang: 'es' } ),
+		[ { lang: 'es', text: 'Un río' } ] );
+	assert.strictEqual( lib.descriptionWikitext( { description: 'Un río', lang: 'es' } ),
+		'{{es|1=Un río}}' );
+	assert.deepStrictEqual( lib.descriptionList( {} ), [ { lang: 'en', text: '' } ] );
+} );
+
+t( 'a single entry that is already wikitext is not wrapped again', function () {
+	assert.strictEqual( lib.descriptionWikitext( { descriptions: [
+		{ lang: 'en', text: '{{en|1=x}}{{fr|1=y}}' } ] } ), '{{en|1=x}}{{fr|1=y}}' );
+} );
+
+t( 'each language is escaped on its own', function () {
+	assert.strictEqual( lib.descriptionWikitext( { descriptions: [
+		{ lang: 'en', text: 'a | b' }, { lang: 'es', text: 'c | d' } ] } ),
+	'{{en|1=a &#124; b}}{{es|1=c &#124; d}}' );
+} );
+
+t( 'a file counts as described when any language has text', function () {
+	assert.strictEqual( lib.hasDescription( { descriptions: [
+		{ lang: 'en', text: '' }, { lang: 'ja', text: 'みちびき' } ] } ), true );
+	assert.strictEqual( lib.hasDescription( { descriptions: [
+		{ lang: 'en', text: '  ' } ] } ), false );
+	assert.strictEqual( lib.hasDescription( { description: 'old style' } ), true );
+} );
+
+
+t( 'a description in several languages is used as it stands', function () {
+	// Wrapping it again would nest the templates.
+	var multi = '{{en|1=QZSS satellite}}{{ja|1=みちびき}}';
+	assert.strictEqual(
+		lib.descriptionWikitext( { description: multi, lang: 'en' } ), multi );
+} );
+
+t( 'plain text is wrapped in the language asked for', function () {
+	assert.strictEqual(
+		lib.descriptionWikitext( { description: 'Un río', lang: 'es' } ),
+		'{{es|1=Un río}}' );
+	assert.strictEqual(
+		lib.descriptionWikitext( { description: 'a | b' } ),
+		'{{en|1=a &#124; b}}', 'still escaped, and English by default' );
+} );
+
+/* ------------------------------------------------------------ coordinates */
+
+t( 'a coordinate outside the possible range never reaches Commons', function () {
+	[ '91 0', '-91 0', '0 181', '0 -181', '200 200' ].forEach( function ( bad ) {
+		var text = lib.buildWikitext( { meta: { description: 'x', categories: [],
+			location: bad } } );
+		assert.strictEqual( text.indexOf( 'Location' ), -1, bad );
+		assert.strictEqual( lib.jobCoords( { meta: { location: bad } } ), null, bad );
+	} );
+} );
+
+t( 'the extremes themselves are legal', function () {
+	assert.deepStrictEqual( lib.jobCoords( { meta: { location: '90 180' } } ),
+		{ lat: 90, lon: 180 } );
+	assert.deepStrictEqual( lib.jobCoords( { meta: { location: '-90 -180' } } ),
+		{ lat: -90, lon: -180 } );
+} );
+
+/* ------------------------------------------------------- description language */
+
+t( 'a language code that is not a language is caught', function () {
+	var known = { en: true, es: true, fr: true, 'pt-br': true };
+	assert.strictEqual( lib.languageProblem( 'en', known ), null );
+	assert.strictEqual( lib.languageProblem( 'PT-BR', known ), null, 'case insensitive' );
+	assert.ok( /no language/.test( lib.languageProblem( 'xy', known ) ),
+		'{{xy|1=…}} would be a red template on every file of the batch' );
+	assert.ok( /not shaped like/.test( lib.languageProblem( 'English', known ) ) );
+	assert.ok( /needs a language code/.test( lib.languageProblem( '', known ) ) );
+} );
+
+t( 'an unverifiable code is accepted rather than invented', function () {
+	assert.strictEqual( lib.languageProblem( 'xy', null ), null,
+		'if siteinfo could not be read we must not block a real language' );
+	assert.ok( lib.languageProblem( 'not a code', null ), 'the shape is still checked' );
+} );
+
+/* -------------------------------------------- what Commons will refuse */
+
+var ACCEPTS = [ 'djvu', 'gif', 'jpeg', 'jpg', 'pdf', 'png', 'svg', 'tif',
+	'tiff', 'webm', 'webp', 'xcf' ];
+
+t( 'an extension Commons does not take is caught before any transfer', function () {
+	// Commons accepts 24 extensions; mp4, mov, heic and cr2 are not among them,
+	// and a video from a phone is exactly what lands in a batch by accident.
+	[ 'mp4', 'mov', 'heic', 'cr2', 'bmp' ].forEach( function ( ext ) {
+		var problem = lib.titleProblem( 'Some file.' + ext, ACCEPTS );
+		assert.ok( problem && /does not accept/.test( problem ), ext );
+	} );
+	assert.strictEqual( lib.titleProblem( 'Good photograph.jpg', ACCEPTS ), null );
+} );
+
+t( 'titles MediaWiki rejects outright are caught here, not by the server', function () {
+	var cases = {
+		'Vista%20de%20Caracas.jpg': /percent escapes/,
+		'Caf&eacute;.jpg': /HTML entities/,
+		'Signed ~~~.jpg': /three tildes/,
+		'no-extension': /needs a file extension/,
+		'.jpg': /only an extension/,
+		'   ': /needs a name/
+	};
+	Object.keys( cases ).forEach( function ( name ) {
+		var problem = lib.titleProblem( name, ACCEPTS );
+		assert.ok( problem && cases[ name ].test( problem ),
+			name + ' -> ' + problem );
+	} );
+} );
+
+t( 'the length limit is in bytes, as MediaWiki counts it', function () {
+	assert.strictEqual( lib.utf8Length( 'abc' ), 3 );
+	assert.strictEqual( lib.utf8Length( 'é' ), 2 );
+	assert.strictEqual( lib.utf8Length( '中' ), 3 );
+	assert.strictEqual( lib.utf8Length( '😀' ), 4 );
+	// 100 accented letters is 200 bytes and fits; 130 is 260 and does not.
+	assert.strictEqual( lib.titleProblem( new Array( 101 ).join( 'é' ) + '.jpg', ACCEPTS ), null );
+	assert.ok( /240 bytes/.test(
+		lib.titleProblem( new Array( 131 ).join( 'é' ) + '.jpg', ACCEPTS ) ) );
+} );
+
+t( 'an unknown extension list blocks nothing', function () {
+	// When siteinfo could not be read we must not invent a rule.
+	assert.strictEqual( lib.titleProblem( 'Whatever.mp4', [] ), null );
+	assert.strictEqual( lib.titleProblem( 'Whatever.mp4' ), null );
+} );
+
+/* --------------------------------------------------- overwriting other files */
+
+t( 'a taken name is never waved through', function () {
+	// ignorewarnings on an `exists` warning uploads a new version OVER someone
+	// else's file. Only a rename is acceptable there.
+	assert.strictEqual( lib.overridable( { exists: 'File:Taken.jpg' } ), false );
+	// 'exists-normalized' is NOT the same thing: it means another file shares
+	// the base name with a different extension, which UploadWizard's own
+	// comment calls fine ("to upload a SVG version of a PNG file"). Blocking it
+	// stranded a legal upload whose bytes had already been sent.
+	assert.strictEqual( lib.overridable( { 'exists-normalized': 'File:Taken.png' } ), true );
+	assert.strictEqual( lib.overridable( { duplicate: [ 'File:Same.jpg' ] } ), true,
+		'a duplicate is the user own call' );
+	assert.strictEqual( lib.overridable( { 'was-deleted': 'x' } ), true );
+	assert.strictEqual( lib.overridable( {} ), true );
+} );
+
+t( 'a mix of warnings is blocked if any of them is blocking', function () {
+	assert.strictEqual( lib.overridable( {
+		duplicate: [ 'File:Same.jpg' ], exists: 'File:Taken.jpg' } ), false );
+} );
+
+/* --------------------------------------------------------------- presets */
+
+t( 'a preset carries only the fields that were filled in', function () {
+	var preset = lib.presetFromMeta( 'Museo Alejandro Otero', {
+		filename: 'DSC_0001.jpg', description: 'Sala principal',
+		source: '{{own}}', author: 'W', license: 'self|cc-by-sa-4.0',
+		categories: [ 'Museo Alejandro Otero' ], location: '', extra: '',
+		date: '2026-01-01'
+	} );
+	assert.strictEqual( preset.name, 'Museo Alejandro Otero' );
+	assert.strictEqual( preset.meta.filename, undefined,
+		'a preset must never carry a destination name' );
+	assert.strictEqual( preset.meta.location, undefined, 'empty fields are left out' );
+	assert.deepStrictEqual( preset.meta.categories, [ 'Museo Alejandro Otero' ] );
+} );
+
+t( 'applying a preset touches only what it carries', function () {
+	var meta = { description: 'mine', author: 'someone else',
+		categories: [ 'Keep me' ], license: 'self|cc-zero' };
+	var written = lib.applyPreset( meta, { name: 'p', meta: {
+		author: 'Wilfredor', license: 'self|cc-by-sa-4.0' } } );
+	assert.strictEqual( meta.author, 'Wilfredor' );
+	assert.strictEqual( meta.license, 'self|cc-by-sa-4.0' );
+	assert.strictEqual( meta.description, 'mine', 'untouched' );
+	assert.deepStrictEqual( meta.categories, [ 'Keep me' ], 'untouched' );
+	assert.deepStrictEqual( written.sort(), [ 'author', 'license' ] );
+} );
+
+t( 'a hand-edited preset cannot set the destination name', function () {
+	var meta = { filename: 'Real name.jpg' };
+	lib.applyPreset( meta, { name: 'evil', meta: { filename: 'Other.jpg', id: 'x' } } );
+	assert.strictEqual( meta.filename, 'Real name.jpg',
+		'the page is user-editable, so only known fields may be written' );
+	assert.strictEqual( meta.id, undefined );
+} );
+
+t( 'the categories of a preset are cloned, not shared', function () {
+	var preset = { name: 'p', meta: { categories: [ 'A' ] } };
+	var one = {}, two = {};
+	lib.applyPreset( one, preset );
+	lib.applyPreset( two, preset );
+	one.categories.push( 'B' );
+	assert.deepStrictEqual( two.categories, [ 'A' ] );
+	assert.deepStrictEqual( preset.meta.categories, [ 'A' ] );
+} );
+
+t( 'the presets page survives being edited by hand', function () {
+	assert.deepStrictEqual( lib.parsePresets( 'not json at all' ), [] );
+	assert.deepStrictEqual( lib.parsePresets( '"a string"' ), [] );
+	assert.deepStrictEqual( lib.parsePresets( '[]' ), [] );
+	assert.deepStrictEqual( lib.parsePresets(
+		'[{"name":"ok","meta":{"author":"W"}},{"junk":true},{"name":"no meta"}]' ),
+	[ { name: 'ok', meta: { author: 'W' }, isDefault: false } ],
+	'malformed entries are dropped' );
+	// Exactly one default, whatever the page says: two of them would make what
+	// a new file starts with depend on the order they happen to be listed in.
+	var many = lib.parsePresets( '[{"name":"a","meta":{},"isDefault":true},' +
+		'{"name":"b","meta":{},"isDefault":true}]' );
+	assert.deepStrictEqual( many.map( function ( p ) {
+		return p.isDefault;
+	} ), [ true, false ], 'the second claim to be default is ignored' );
+	assert.strictEqual( lib.parsePresets( '[{"name":"a","meta":{},"isDefault":"yes"}]' )[ 0 ]
+		.isDefault, false, 'only a real boolean counts' );
+} );
+
+t( 'an object keyed by name is accepted too', function () {
+	// The page is meant to be hand-editable, and that shape is the obvious one.
+	assert.deepStrictEqual(
+		lib.parsePresets( '{"Quebec":{"author":"W","license":"self|cc-zero"}}' ),
+		[ { name: 'Quebec', meta: { author: 'W', license: 'self|cc-zero' },
+			isDefault: false } ] );
+} );
+
+t( 'an edited preset that empties a field stops carrying it', function () {
+	// The editor builds through presetFromMeta, so clearing a box means
+	// "this preset no longer sets that", not "set it to empty".
+	var before = lib.presetFromMeta( 'p', { author: 'W', license: 'self|cc-zero' } );
+	assert.deepStrictEqual( Object.keys( before.meta ).sort(), [ 'author', 'license' ] );
+	var after = lib.presetFromMeta( 'p', { author: '', license: 'self|cc-zero' } );
+	assert.deepStrictEqual( Object.keys( after.meta ), [ 'license' ] );
+	var target = { author: 'untouched' };
+	lib.applyPreset( target, after );
+	assert.strictEqual( target.author, 'untouched' );
+} );
+
+t( 'an empty category list is not carried either', function () {
+	var preset = lib.presetFromMeta( 'p', { categories: [], author: 'W' } );
+	assert.strictEqual( preset.meta.categories, undefined );
+} );
+
+/* ------------------------------------------------------------ validation */
+
+t( 'a title Commons has thrown away before is asked about beforehand', function () {
+	// Measured 2026-08-24: Untitled.jpg and Untitled-2.jpg carry seven deleted
+	// versions each, Untitled-1.jpg twelve deletions, IMG_0001.jpg three. The
+	// API only warns about this once the bytes have been sent; list=filearchive
+	// answers it first, and is readable by anyone.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var fn = source.slice( source.indexOf( 'function deletedVersions' ),
+		source.indexOf( 'function genericName' ) );
+	assert.ok( /list: 'filearchive'/.test( fn ) && /fafrom: name, fato: name/.test( fn ),
+		'the exact title, not a prefix: a near match is a different file' );
+	assert.ok( /deletedCache\[ name \] = found/.test( fn ), 'asked once per title' );
+	assert.ok( /return 0;/.test( fn ),
+		'a question that could not be asked must not become an accusation' );
+	// It is advice, never a block.
+	var job = { state: 'new', deletedBefore: 7, meta: { filename: 'Untitled-2.jpg',
+		descriptions: [ { lang: 'en', text: 'A' } ], license: 'self|cc-by-sa-4.0',
+		categories: [ 'X' ] } };
+	var report = lib.validateBatch( [ job ], { a: true } );
+	assert.deepStrictEqual( report.deletedName, [ job ] );
+	assert.ok( /deleted before/.test( lib.describeReport( report ) ) );
+} );
+
+t( 'a name Commons accepts but nobody would find is advice, not a refusal', function () {
+	// Untitled-2.jpg is NOT blacklisted (checked against the live list), so it
+	// uploads; the tool says what it costs rather than blocking it.
+	[ 'Untitled-2.jpg', 'Untitled.jpg', 'Photo 3.png', 'Scan.pdf',
+		'Image (1).jpg', '20260824.jpg' ].forEach( function ( n ) {
+		assert.ok( lib.genericName( n ), n + ' says nothing about the picture' );
+	} );
+	// And it must never nag about a real name that happens to start with one
+	// of those words.
+	[ 'Foto de la plaza.jpg', 'New York skyline.jpg', 'Fototeca municipal.jpg',
+		'Documento sobre Bolivar.pdf', 'Museo Alejandro Otero 01.jpg'
+	].forEach( function ( n ) {
+		assert.strictEqual( lib.genericName( n ), null, n + ' is a real name' );
+	} );
+} );
+
+t( 'a name Commons blacklists is caught before a byte is sent', function () {
+	var rules = lib.parseTitleBlacklist( [
+		' File:DSC.[\\d\\s]+\\.JPG  <reupload|errmsg=titleblacklist-custom-filename>  # [[w:DCF]] (Nikon, Fuji)',
+		' File:PXL[\\d\\s]+\\.JPG  <reupload|errmsg=titleblacklist-custom-filename>  # Google Pixel phones',
+		'# a comment line, not a rule',
+		' Talk:Foo  <noedit>  # another namespace is not ours',
+		' File:[unclosed(  <reupload>  # a regex this engine cannot read'
+	].join( '\n' ) );
+	assert.strictEqual( rules.length, 2,
+		'comments, other namespaces and unreadable patterns are all skipped' );
+	// Underscores, spaces and case are all the same title to MediaWiki.
+	[ 'DSC_0042.JPG', 'DSC 0042.jpg', 'PXL_20260824_101500.jpg' ].forEach( function ( n ) {
+		assert.ok( lib.blacklistedName( n, rules ), n + ' would be refused' );
+	} );
+	assert.ok( /Nikon, Fuji/.test( lib.blacklistedName( 'DSC_0042.JPG', rules ) ),
+		'the rule says which camera, so say it' );
+	assert.strictEqual( lib.blacklistedName( 'Ecokathedraal, Mildam 01.jpg', rules ), null );
+	assert.strictEqual( lib.blacklistedName( 'Anything.jpg', [] ), null,
+		'a list that could not be fetched blocks nothing' );
+} );
+
+t( 'a file being published cannot be edited, one being uploaded can', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var fn = source.slice( source.indexOf( 'Row.prototype.applyVisibility' ),
+		source.indexOf( 'Row.prototype.refreshStatus' ) );
+	assert.ok( /state === STATES\.PUBLISHING/.test( fn ) &&
+		!/STATES\.UPLOADING/.test( fn ),
+		'the page text is what has been sent, not the bytes: uploading stays open' );
+	assert.ok( /inert/.test( fn ), 'and the keyboard has to be shut out too' );
+} );
+
+t( 'being sent ahead of time is not something a database remembers', function () {
+	// It was stored on the job, so a reload brought back a file that claimed
+	// for ever to be uploading, next to the error that had really stopped it.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.ok( !/job\.prestashing = /.test( source ),
+		'the flag must not live on the record that gets saved' );
+	assert.ok( /prestashing\[ job\.id \] = true/.test( source ) );
+	assert.ok( /delete job\.prestashing/.test( source ),
+		'and the ones already written are cleaned up on load' );
+} );
+
+t( 'a stopped file always says what stopped it', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.ok( /else if \( job\.state === STATES\.ERROR \)[\s\S]{0,220}no longer recorded/
+		.test( source ),
+		'"needs attention" with an empty note tells the user nothing' );
+	// And the reason it went empty: a rename cleared the error but left the
+	// state at ERROR.
+	var fn = source.slice( source.indexOf( 'function numberNames' ),
+		source.indexOf( 'CopyPanel.prototype.toggle' ) );
+	assert.ok( /clearError\( job \)/.test( fn ),
+		'a file stopped because of its name is not stopped once it is renamed' );
+	// And every other path that forgets the reason goes through the same door.
+	var clear = source.slice( source.indexOf( 'function clearError' ),
+		source.indexOf( 'function setState' ) );
+	assert.ok( /job\.state === STATES\.ERROR[\s\S]{0,120}fullyStashed\( job \)/.test( clear ) );
+	assert.ok( ( source.match( /clearError\( job \)/g ) || [] ).length >= 4,
+		'the editing paths must not clear the message and leave the state' );
+	assert.ok( /kinds\.join\( '; ' \)/.test( source ),
+		'the bar has to break the count down into the kinds of attention' );
+} );
+
+t( 'the cure for a refused name is offered where the problem is', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.ok( /dialog\.badNamesButton\.toggle\( refusedNames > 0 \)/.test( source ),
+		'a button that appears exactly when names are refused' );
+	var fn = source.slice( source.indexOf( "dlg.badNamesButton.on( 'click'" ),
+		source.indexOf( 'dlg.tidyButton = ' ) );
+	assert.ok( /check\.setSelected\( refused\.indexOf\( j \) !== -1 \)/.test( fn ),
+		'it ticks exactly those files' );
+	assert.ok( /mw\.notify/.test( fn ),
+		'and says so: changing a selection silently is not fair' );
+	assert.ok( /renameButton\.emit\( 'click' \)/.test( fn ) );
+} );
+
+t( 'the numbering is ticked from the selection, not from a plan made too early', function () {
+	// It counted plan().targets at opening, when no Commons file had been read
+	// yet, so plan() was still answering for the other mode and the box stayed
+	// unticked: the copy went through and the names never changed.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var toggle = source.slice( source.indexOf( 'CopyPanel.prototype.toggle' ),
+		source.indexOf( 'CopyPanel.prototype.targetsNow' ) );
+	assert.ok( /this\.targetsNow\(\)\.filter/.test( toggle ) );
+	assert.ok( !/this\.plan\(\)\.targets\.filter/.test( toggle ) );
+	assert.ok( /setSelected\( this\.asking \|\| this\.refusedNames > 0 \)/.test( toggle ),
+		'copying from an uploaded file is about its title too' );
+} );
+
+t( 'no camera folder is transferred before its names have been checked', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var fn = source.slice( source.indexOf( 'function stashEligible' ),
+		source.indexOf( 'function prestashJob' ) );
+	assert.ok( /!job\.nameChecked/.test( fn ),
+		'the blacklist answer comes from the wiki, so wait for it' );
+	assert.ok( /job\.nameChecked = true/.test( source ) &&
+		source.indexOf( 'job.nameChecked = true' ) >
+			source.indexOf( 'function checkTitles' ),
+		'and checkTitles is what says it has arrived' );
+	// Both failure paths, not just the publish one: the pre-stash wrote its own
+	// message and that is where the raw ⧼titleblacklist-custom-filename⧽ came out.
+	var prestash = source.slice( source.indexOf( 'function prestashJob' ),
+		source.indexOf( 'function pump()' ) );
+	assert.ok( /uploadErrorText\( code, result \)/.test( prestash ) );
+	assert.ok( /job\.nameProblem = job\.error/.test( prestash ),
+		'a refused name is a problem with the name, not one more upload error' );
+} );
+
+t( 'the blacklist answer is turned into words', function () {
+	var text = lib.uploadErrorText( 'titleblacklist-forbidden',
+		{ error: { info: '⧼titleblacklist-custom-filename⧽' } } );
+	assert.ok( /file name/.test( text ) && !/⧼/.test( text ),
+		'a raw message key tells the user nothing' );
+	assert.strictEqual( lib.uploadErrorText( 'ratelimited', { error: { info: 'slow down' } } ),
+		'ratelimited: slow down', 'every other code is passed through as it comes' );
+} );
+
+t( 'a numbered series is built from the name, not on top of it', function () {
+	assert.strictEqual( lib.seriesBase( 'Museo Alejandro Otero.jpg' ),
+		'Museo Alejandro Otero' );
+	assert.strictEqual( lib.seriesBase( 'Museo Alejandro Otero 03.jpg' ),
+		'Museo Alejandro Otero', 'applying it twice must not give "Otero 03 04"' );
+	assert.strictEqual( lib.seriesBase( '01.jpg' ), '01',
+		'a name that is only a number keeps it: there is nothing else left' );
+	assert.strictEqual(
+		lib.nameFromPattern( lib.seriesBase( 'Museo 3.jpg' ), 0, 12, 'jpg' ),
+		'Museo 01.jpg', 'the counter is padded to the width of the batch' );
+} );
+
+
+t( 'bytes read back out of storage reach the row that was waiting', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var fn = source.slice( source.indexOf( 'function restoreBytes(' ),
+		source.indexOf( 'function byteRoom(' ) );
+	assert.ok( /rows\[ job\.id \]\.refreshStatus\(\)/.test( fn ),
+		'init() draws the rows BEFORE this resolves, so the row has to be told' );
+	assert.ok( /pump\(\)/.test( fn ), 'a restored file may be ready to upload' );
+} );
+
+t( 'the bytes go up before the file has been described', function () {
+	// The practice every resumable uploader agrees on: send early, so a reload
+	// cannot cost the transfer. Publishing still needs everything it needed.
+	var job = { id: 'a', state: 'new', meta: { filename: 'A.jpg', categories: [] } };
+	assert.strictEqual( lib.stashEligible( job ), false, 'no bytes bound yet' );
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var fn = source.slice( source.indexOf( 'function stashEligible' ),
+		source.indexOf( 'function prestashJob' ) );
+	assert.ok( !/hasDescription|licenseWikitext/.test( fn ),
+		'neither a description nor a licence has anything to do with the bytes' );
+	assert.ok( /job\.state !== STATES\.NEW \|\| fullyStashed\( job \)/.test( fn ),
+		'never twice, and never over something in flight' );
+	var worker = source.slice( source.indexOf( 'function prestashJob' ),
+		source.indexOf( 'function pump' ) );
+	assert.ok( !/publish\(/.test( worker ),
+		'sending ahead of time must never put anything on Commons' );
+	assert.ok( /setState\( job, STATES\.STASHED \)/.test( worker ),
+		'it stops at the stash' );
+	var pump = source.slice( source.indexOf( 'function pump()' ),
+		source.indexOf( 'function updateTitle' ) );
+	assert.ok( pump.indexOf( 'jobs.filter( ready )' ) <
+		pump.indexOf( 'jobs.filter( stashEligible )' ),
+		'a file that can be finished must not wait behind one sent ahead' );
+} );
+
+t( 'a file already in the stash is never asked for again', function () {
+	var stashed = { id: 'a', state: 'stashed', size: 100, offset: 0,
+		filekey: 'k', meta: { filename: 'A.jpg', categories: [ 'X' ],
+			descriptions: [ { lang: 'en', text: 'A' } ], license: 'self|cc-by-sa-4.0' } };
+	assert.ok( lib.fullyStashed( stashed ), 'every byte of it is on the server' );
+	var report = lib.validateBatch( [ stashed ], {} );
+	assert.deepStrictEqual( report.notLoaded, [],
+		'publishing needs the filekey, not the file' );
+	// A checkpoint mid-transfer: the filekey exists but the offset says how
+	// much of the file still has to be read from disk.
+	var half = Object.assign( {}, stashed, { offset: 40 } );
+	assert.deepStrictEqual( lib.validateBatch( [ half ], {} ).notLoaded, [ half ],
+		'half a transfer still needs the bytes' );
+} );
+
+
+t( 'a template name is looked up in the form MediaWiki uses', function () {
+	assert.strictEqual( lib.templateKey( 'art photo' ), 'Art photo',
+		'the first letter of a title is case-insensitive' );
+	assert.strictEqual( lib.templateKey( 'Art_photo' ), 'Art photo',
+		'an underscore is a space' );
+	assert.strictEqual( lib.templateKey( '  ' ), '' );
+} );
+
+t( 'a file whose template does not exist is held back by the check', function () {
+	var job = { state: 'new', templateMissing: true, meta: { filename: 'A.jpg',
+		descriptions: [ { lang: 'en', text: 'A' } ], license: 'self|cc-by-sa-4.0',
+		categories: [ 'X' ] } };
+	var report = lib.validateBatch( [ job ], { } );
+	assert.deepStrictEqual( report.missingTemplate, [ job ] );
+	assert.ok( /template that does not exist/.test( lib.describeReport( report ) ) );
+} );
+
+t( 'a hand-written page is never judged on a template it does not use', function () {
+	var job = { state: 'new', templateMissing: true,
+		meta: { raw: '{{Whatever}}', filename: 'A.jpg', categories: [ 'X' ] } };
+	var report = lib.validateBatch( [ job ], {} );
+	assert.deepStrictEqual( report.noDescription, [], 'raw wikitext IS the page' );
+	assert.deepStrictEqual( report.missingTemplate, [],
+		'nor on a template field it is not using' );
+} );
+
+
+t( 'a template parameter is a field only when it carries a value', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var form = source.slice( source.indexOf( 'this.addParamField = function' ),
+		source.indexOf( 'this.$moreBox' ) );
+	assert.ok( /Object\.keys\( m\.params \|\| \{\} \)\.forEach/.test( form ),
+		'the fields shown are the parameters the file has' );
+	assert.ok( !/spec\.tail \|\| \[\] \)\.forEach\( function \( param \) \{\s*row\.addParamField/
+		.test( form ), 'a template\'s other parameters are not empty boxes' );
+	assert.ok( /row\.paramDocs = docs\.map/.test( form ),
+		'TemplateData suggests names in the add box instead of filling the form' );
+	assert.ok( /!row\.paramWidgets\[ doc\.name \] && !core\[ doc\.name\.toLowerCase\(\) \]/
+		.test( form ),
+		'a parameter that is already a field is not offered as one to add' );
+	assert.ok( /function paramTaken/.test( form ) && /focus\(\)/.test( form ),
+		'typing one anyway says where it already is instead of adding it twice' );
+	// The wikitext still carries the empty ones: that is how a Commons file
+	// page is written, and dropping them would rewrite every page this tool
+	// has produced.
+	var page = lib.buildWikitext( { meta: { template: 'Information',
+		descriptions: [ { lang: 'en', text: 'A' } ], license: 'self|cc-by-sa-4.0',
+		categories: [] } } );
+	assert.ok( page.indexOf( '|permission=' ) !== -1 );
+} );
+
+
+t( 'a date Commons can read passes, and an ambiguous one is answered', function () {
+	[ '', '2019', '2019-07', '2019-07-04', '2019-07-04 10:22:31',
+		'{{other date|circa|1930}}' ].forEach( function ( value ) {
+		assert.strictEqual( lib.dateProblem( value ), null, value + ' is a date' );
+	} );
+	assert.ok( /two different days/.test( lib.dateProblem( '04/07/2019' ).message ),
+		'the reason has to be the ambiguity, not "invalid input"' );
+	assert.ok( /other date/.test( lib.dateProblem( 'circa 1930' ).message ),
+		'a vague date is told which template says vague' );
+} );
+
+t( 'a day that never existed is caught, and the box refuses it', function () {
+	assert.strictEqual( lib.dateProblem( '2019-02-30' ).hard, true );
+	assert.strictEqual( lib.dateProblem( '2019-13-01' ).hard, true );
+	assert.strictEqual( lib.dateProblem( '04/07/2019' ).hard, true );
+	assert.strictEqual( lib.dateProblem( '2100-01-01' ).hard, false,
+		'a date in the future is said out loud but not taken away' );
+	assert.strictEqual( lib.dateProblem( '2020-02-29' ), null, '2020 had a 29th' );
+} );
+
+t( 'the description a preset carries is the one that gets published', function () {
+	var preset = lib.presetFromMeta( 'Museo', { description: 'Obra', lang: 'es' } );
+	var meta = { descriptions: [ { lang: 'en', text: '' } ], description: '' };
+	lib.applyPreset( meta, preset );
+	assert.deepStrictEqual( meta.descriptions, [ { lang: 'es', text: 'Obra' } ],
+		'an empty list must not shadow the description the preset wrote' );
+	assert.ok( lib.hasDescription( meta ) );
+} );
+
+t( 'copying the list back the other way keeps the old pair in step', function () {
+	var meta = { descriptions: [ { lang: 'ja', text: '川' } ], description: 'old', lang: 'en' };
+	lib.syncDescriptionFields( meta, [ 'descriptions' ] );
+	assert.strictEqual( meta.description, '川' );
+	assert.strictEqual( meta.lang, 'ja' );
+} );
+
+t( 'changing only the language leaves the texts where they are', function () {
+	var meta = { descriptions: [ { lang: 'en', text: 'River' },
+		{ lang: 'es', text: 'Río' } ], lang: 'fr' };
+	lib.syncDescriptionFields( meta, [ 'lang' ] );
+	assert.deepStrictEqual( meta.descriptions,
+		[ { lang: 'fr', text: 'River' }, { lang: 'es', text: 'Río' } ] );
+} );
+
+/* ------------------------------------------------- reading a page back in */
+
+t( 'a pipe belongs to the template or link it is inside', function () {
+	assert.deepStrictEqual( lib.splitTemplateParts( 'en|1=a{{x|y}}b|2=[[A|B]]' ),
+		[ 'en', '1=a{{x|y}}b', '2=[[A|B]]' ] );
+} );
+
+t( 'only the templates of the page itself are top level', function () {
+	var list = lib.topLevelTemplates( '{{Information|description={{en|1=A}}}}\n{{self}}' );
+	assert.deepStrictEqual( list.map( function ( x ) {
+		return x.name;
+	} ), [ 'Information', 'self' ], '{{en}} is part of a parameter, not of the page' );
+} );
+
+t( 'a parameter with no name gets the number MediaWiki would give it', function () {
+	var params = lib.templateParams( lib.splitTemplateParts( 'self|cc-by-sa-4.0' ).slice( 1 ) );
+	assert.deepStrictEqual( params, [ { name: '1', value: 'cc-by-sa-4.0', positional: true } ] );
+} );
+
+t( 'a description in several languages comes back as several languages', function () {
+	assert.deepStrictEqual(
+		lib.descriptionsFromWikitext( '{{es|1=Río}}{{en|1=River}}' ),
+		[ { lang: 'es', text: 'Río' }, { lang: 'en', text: 'River' } ] );
+} );
+
+t( 'a description that is anything else is kept exactly as written', function () {
+	assert.deepStrictEqual( lib.descriptionsFromWikitext( '{{Multilingual|es=Río}}' ),
+		[ { lang: '', text: '{{Multilingual|es=Río}}' } ] );
+	assert.deepStrictEqual( lib.descriptionsFromWikitext( 'plain text' ),
+		[ { lang: '', text: 'plain text' } ] );
+	assert.deepStrictEqual( lib.descriptionsFromWikitext( '{{en|1=A}} and more' ),
+		[ { lang: '', text: '{{en|1=A}} and more' } ], 'text between templates is not a list' );
+} );
+
+t( 'a page this tool wrote reads back into exactly the same page', function () {
+	var meta = { filename: 'A.jpg', template: 'Information',
+		descriptions: [ { lang: 'es', text: 'Río Orinoco' }, { lang: 'en', text: 'Orinoco' } ],
+		date: '2019-07-04', source: '{{own}}', author: 'Wilfredor',
+		license: 'self|cc-by-sa-4.0', categories: [ 'Rivers of Venezuela' ],
+		location: '8.1 -63.5', extra: '{{Panorama}}' };
+	var page = lib.buildWikitext( { meta: meta } ),
+		back = lib.fieldsFromWikitext( page, meta );
+	assert.strictEqual( back.meta.license, 'self|cc-by-sa-4.0' );
+	assert.strictEqual( back.meta.location, '8.1 -63.5' );
+	assert.strictEqual( back.meta.extra, '{{Panorama}}',
+		'a template below the licence is not a licence' );
+	assert.deepStrictEqual( back.meta.categories, [ 'Rivers of Venezuela' ] );
+	assert.deepStrictEqual( back.meta.descriptions, meta.descriptions );
+	assert.strictEqual( lib.buildWikitext( { meta: Object.assign( {}, meta, back.meta ) } ),
+		page, 'the round trip must not rewrite the page' );
+	assert.deepStrictEqual( back.lost, [] );
+} );
+
+t( 'a template the form never heard of survives the round trip whole', function () {
+	var page = [
+		'=={{int:filedesc}}==',
+		'{{Art photo',
+		'|photographer=Wilfredor',
+		'|title={{en|1=A bridge}}',
+		'|description={{en|1=Steel bridge}}',
+		'|dimensions=3000 x 2000',
+		'}}',
+		'',
+		'=={{int:license-header}}==',
+		'{{cc-by-sa-4.0}}',
+		'',
+		'[[Category:Bridges|Orinoco]]'
+	].join( '\n' );
+	var back = lib.fieldsFromWikitext( page, {} );
+	assert.strictEqual( back.meta.template, 'Art photo' );
+	assert.deepStrictEqual( back.meta.params,
+		{ photographer: 'Wilfredor', title: '{{en|1=A bridge}}', dimensions: '3000 x 2000' },
+		'every parameter the form has no field for is carried as itself' );
+	assert.deepStrictEqual( back.meta.categories, [ 'Bridges' ],
+		'the sort key is not part of the category name' );
+	var out = lib.buildWikitext( { meta: back.meta } );
+	assert.ok( out.indexOf( '|dimensions=3000 x 2000' ) !== -1 );
+	assert.ok( out.indexOf( '|source=' ) === -1,
+		'no parameter is invented for a template that never had one' );
+	assert.strictEqual( lib.buildWikitext( { meta: lib.fieldsFromWikitext( out, {} ).meta } ),
+		out, 'reading it again changes nothing' );
+} );
+
+t( 'a heading is not a licence', function () {
+	var back = lib.fieldsFromWikitext(
+		'=={{int:filedesc}}==\n{{Information|description=A}}\n' +
+		'=={{int:license-header}}==\n{{PD-old}}', {} );
+	assert.strictEqual( back.meta.license, lib.CUSTOM_LICENSE );
+	assert.strictEqual( back.meta.licenseCustom, '{{PD-old}}',
+		'{{int:license-header}} is a magic word, not a template' );
+} );
+
+t( 'a page with no licence says so instead of inventing one', function () {
+	var back = lib.fieldsFromWikitext( '{{Information|description=A}}', {} );
+	assert.strictEqual( back.meta.license, undefined );
+	assert.strictEqual( back.lost.length, 1 );
+} );
+
+t( 'a pipe typed into a field survives being written and read', function () {
+	var meta = { template: 'Information', descriptions: [ { lang: 'en', text: 'a|b' } ],
+		license: 'self|cc-by-sa-4.0', categories: [] };
+	var page = lib.buildWikitext( { meta: meta } );
+	assert.ok( page.indexOf( '&#124;' ) !== -1, 'the pipe is escaped on the way out' );
+	assert.strictEqual(
+		lib.fieldsFromWikitext( page, meta ).meta.descriptions[ 0 ].text, 'a|b' );
+} );
+
+/* ------------------------------------------------------------- templates */
+
+t( 'the default template is Information', function () {
+	assert.strictEqual( lib.templateFor( { meta: {} } ), 'Information' );
+	assert.strictEqual( lib.templateFor( { meta: { template: 'Art photo' } } ),
+		'Art photo', 'a template the list never heard of is still a template' );
+	assert.strictEqual( lib.templateFor( { meta: { template: '}}[[Category:X]]' } } ),
+		'Category:X', 'a name can never end the template it opens' );
+} );
+
+t( 'a template outside the list is described like the ones in it', function () {
+	var spec = lib.templateSpec( 'Art photo' );
+	assert.strictEqual( spec.custom, true );
+	assert.strictEqual( spec.map.description, 'description' );
+	assert.deepStrictEqual( spec.tail, [], 'nothing is invented for it' );
+	assert.strictEqual( lib.templateSpec( 'information' ), lib.templateSpec( 'Information' ),
+		'MediaWiki ignores the case of the first letter and so does this' );
+} );
+
+t( 'each template gets its own parameter names', function () {
+	var meta = { description: 'A river', date: '2019-07-04', source: '{{own}}',
+		author: 'Wilfredor', categories: [] };
+	function textFor( name ) {
+		return lib.buildWikitext( { meta: Object.assign( {}, meta, { template: name } ) } );
+	}
+	assert.ok( textFor( 'Information' ).indexOf( '|author=Wilfredor' ) !== -1 );
+	assert.ok( textFor( 'Photograph' ).indexOf( '|photographer=Wilfredor' ) !== -1,
+		'{{Photograph}} calls it photographer' );
+	assert.ok( textFor( 'Artwork' ).indexOf( '|artist=Wilfredor' ) !== -1 );
+	// {{Book}} capitalises its parameters, and a lowercase one is ignored.
+	assert.ok( textFor( 'Book' ).indexOf( '|Author=Wilfredor' ) !== -1 );
+	assert.ok( textFor( 'Book' ).indexOf( '|Description={{en|1=A river}}' ) !== -1 );
+} );
+
+t( 'the template name itself opens the block', function () {
+	[ 'Information', 'Photograph', 'Artwork', 'Book' ].forEach( function ( name ) {
+		var text = lib.buildWikitext( { meta: { template: name, description: 'x',
+			categories: [] } } );
+		assert.ok( text.indexOf( '{{' + name + '\n' ) !== -1, name );
+	} );
+} );
+
+t( 'every offered template is real and carries a mapping', function () {
+	Object.keys( lib.TEMPLATES ).forEach( function ( name ) {
+		var spec = lib.TEMPLATES[ name ];
+		[ 'description', 'date', 'source', 'author' ].forEach( function ( key ) {
+			assert.ok( spec.map[ key ], name + ' has no mapping for ' + key );
+		} );
+		assert.ok( spec.label, name + ' has no label' );
+	} );
+} );
+
+/* ---------------------------------------------------------- template values */
+
+t( 'a pipe typed in a description does not become a template parameter', function () {
+	var text = lib.buildWikitext( { meta: {
+		description: 'Caracas, 1998 | scanned from a print', categories: [] } } );
+	assert.ok( text.indexOf( 'Caracas, 1998 &#124; scanned' ) !== -1 );
+	assert.strictEqual( text.indexOf( '1998 | scanned' ), -1 );
+} );
+
+t( 'a pipe inside a wikilink or a template is left alone', function () {
+	assert.strictEqual(
+		lib.escapeTemplateValue( 'see [[Commons:Village pump|the thread]]' ),
+		'see [[Commons:Village pump|the thread]]' );
+	assert.strictEqual(
+		lib.escapeTemplateValue( '{{en|1=hello}}' ), '{{en|1=hello}}' );
+	assert.strictEqual(
+		lib.escapeTemplateValue( 'a | b [[X|Y]] c | d' ),
+		'a &#124; b [[X|Y]] c &#124; d', 'only the top-level ones' );
+} );
+
+t( 'survives unbalanced brackets without hanging or throwing', function () {
+	assert.strictEqual( lib.escapeTemplateValue( '[[a|b' ), '[[a|b' );
+	assert.strictEqual( lib.escapeTemplateValue( ']]a|b' ), ']]a&#124;b' );
+	assert.strictEqual( lib.escapeTemplateValue( '' ), '' );
+	assert.strictEqual( lib.escapeTemplateValue( null ), '' );
+} );
+
+/* ------------------------------------------------------------ nearby items */
+
+t( 'reads coordinates from whatever separator was typed', function () {
+	assert.deepStrictEqual( lib.jobCoords( { meta: { location: '46.8117 -71.2047' } } ),
+		{ lat: 46.8117, lon: -71.2047 } );
+	assert.deepStrictEqual( lib.jobCoords( { meta: { location: ' 10.5, -66.9 ' } } ),
+		{ lat: 10.5, lon: -66.9 } );
+} );
+
+t( 'refuses anything that is not a coordinate pair', function () {
+	[ '', 'somewhere', '10.5', '10.5 -66.9 3', 'a b' ].forEach( function ( bad ) {
+		assert.strictEqual( lib.jobCoords( { meta: { location: bad } } ), null,
+			JSON.stringify( bad ) );
+	} );
+} );
+
+t( 'builds a query in longitude latitude order, as WKT requires', function () {
+	var q = lib.nearbyQuery( 46.8117, -71.2047, 0.4 );
+	assert.ok( q.indexOf( 'Point(-71.2047 46.8117)' ) !== -1,
+		'a swapped pair would search the wrong hemisphere' );
+	assert.ok( /FILTER NOT EXISTS \{ \?item wdt:P18/.test( q ), 'only items with no image' );
+	assert.ok( q.indexOf( 'wikibase:radius "0.4"' ) !== -1 );
+	assert.ok( /ORDER BY \?dist/.test( q ), 'nearest first' );
+} );
+
+t( 'excludes Wikimedia categories from the suggestions', function () {
+	// Q4167836 is "Wikimedia category"; those carry coordinates too.
+	assert.ok( lib.nearbyQuery( 1, 2, 0.4 ).indexOf( 'wd:Q4167836' ) !== -1 );
+} );
+
+t( 'turns a SPARQL answer into items with a distance in metres', function () {
+	var items = lib.parseSparqlItems( { results: { bindings: [
+		{ item: { value: 'http://www.wikidata.org/entity/Q16665636' },
+			itemLabel: { value: 'Musée des Ursulines' }, dist: { value: '0.0812' } },
+		{ item: { value: 'http://www.wikidata.org/entity/Q8077976' },
+			dist: { value: '0.25' } }
+	] } } );
+	assert.deepStrictEqual( items[ 0 ],
+		{ qid: 'Q16665636', label: 'Musée des Ursulines', metres: 81 } );
+	assert.strictEqual( items[ 1 ].label, 'Q8077976', 'falls back to the id' );
+} );
+
+t( 'survives an empty or malformed answer', function () {
+	assert.deepStrictEqual( lib.parseSparqlItems( null ), [] );
+	assert.deepStrictEqual( lib.parseSparqlItems( {} ), [] );
+	assert.deepStrictEqual( lib.parseSparqlItems( { results: { bindings: [
+		{ item: { value: 'http://example.org/not-an-item' } }
+	] } } ), [], 'anything that is not a Q-id is dropped' );
+} );
+
+/* ----------------------------------------------------------- sessions */
+
+function shot( id, stamp, coords ) {
+	return { id: id, state: 'new',
+		exifNow: stamp ? { timestamp: stamp } : {},
+		meta: { description: 'd', categories: [], location: coords || '' } };
+}
+
+t( 'cuts the batch where the photographer stopped shooting', function () {
+	var groups = lib.groupBySession( [
+		shot( 'a', '2024:04:21 18:00:00' ),
+		shot( 'b', '2024:04:21 18:05:00' ),
+		shot( 'c', '2024:04:21 18:10:00' ),
+		// two hours later, a different place in the day
+		shot( 'd', '2024:04:21 20:10:00' ),
+		shot( 'e', '2024:04:21 20:12:00' )
+	] );
+	assert.strictEqual( groups.length, 2 );
+	assert.deepStrictEqual( groups[ 0 ].jobs.map( function ( j ) {
+		return j.id;
+	} ), [ 'a', 'b', 'c' ] );
+	assert.deepStrictEqual( groups[ 1 ].jobs.map( function ( j ) {
+		return j.id;
+	} ), [ 'd', 'e' ] );
+} );
+
+t( 'splits on distance even when the shots are minutes apart', function () {
+	var groups = lib.groupBySession( [
+		shot( 'a', '2024:04:21 18:00:00', '46.8117 -71.2047' ),
+		// five minutes later but two kilometres away: a different subject
+		shot( 'b', '2024:04:21 18:05:00', '46.8300 -71.2200' )
+	] );
+	assert.strictEqual( groups.length, 2, 'distance must break a session too' );
+} );
+
+t( 'keeps a session together when the walk is short', function () {
+	var groups = lib.groupBySession( [
+		shot( 'a', '2024:04:21 18:00:00', '46.81170 -71.20470' ),
+		shot( 'b', '2024:04:21 18:05:00', '46.81200 -71.20500' )
+	] );
+	assert.strictEqual( groups.length, 1 );
+} );
+
+t( 'sorts by time, whatever order the files were added in', function () {
+	var groups = lib.groupBySession( [
+		shot( 'late', '2024:04:21 18:10:00' ),
+		shot( 'early', '2024:04:21 18:00:00' )
+	] );
+	assert.deepStrictEqual( groups[ 0 ].jobs.map( function ( j ) {
+		return j.id;
+	} ), [ 'early', 'late' ] );
+} );
+
+t( 'gathers the files with no timestamp instead of scattering them', function () {
+	var groups = lib.groupBySession( [
+		shot( 'a', '2024:04:21 18:00:00' ),
+		shot( 'x', null ),
+		shot( 'y', null )
+	] );
+	assert.strictEqual( groups.length, 2 );
+	var last = groups[ groups.length - 1 ];
+	assert.strictEqual( last.from, null );
+	assert.deepStrictEqual( last.jobs.map( function ( j ) {
+		return j.id;
+	} ), [ 'x', 'y' ] );
+	assert.ok( /no timestamp/.test( lib.sessionLabel( last ) ) );
+} );
+
+t( 'labels a session by its day and its clock times', function () {
+	var groups = lib.groupBySession( [
+		shot( 'a', '2024:04:21 18:00:00' ),
+		shot( 'b', '2024:04:21 18:52:00' )
+	], { gapMinutes: 120 } );
+	assert.strictEqual( lib.sessionLabel( groups[ 0 ] ),
+		'2 files · 2024-04-21 18:00 to 18:52' );
+} );
+
+t( 'measures distance on the ground, not in degrees', function () {
+	var oneDegreeOfLatitude = lib.metresBetween( { lat: 0, lon: 0 }, { lat: 1, lon: 0 } );
+	assert.ok( Math.abs( oneDegreeOfLatitude - 111195 ) < 500,
+		'got ' + Math.round( oneDegreeOfLatitude ) );
+	assert.strictEqual( lib.metresBetween( null, { lat: 1, lon: 1 } ), 0,
+		'a missing position cannot split a session' );
+} );
+
+/* --------------------------------------------------------------- naming */
+
+t( 'numbers a group so the files sort correctly', function () {
+	assert.strictEqual( lib.nameFromPattern( 'Musée des Ursulines', 0, 5, 'jpg' ),
+		'Musée des Ursulines 1.jpg' );
+	assert.strictEqual( lib.nameFromPattern( 'Musée des Ursulines', 4, 5, 'jpg' ),
+		'Musée des Ursulines 5.jpg' );
+} );
+
+t( 'pads the counter to the width the group needs', function () {
+	assert.strictEqual( lib.nameFromPattern( 'Quebec', 0, 12, 'jpg' ), 'Quebec 01.jpg' );
+	assert.strictEqual( lib.nameFromPattern( 'Quebec', 11, 12, 'jpg' ), 'Quebec 12.jpg' );
+	assert.strictEqual( lib.nameFromPattern( 'Quebec', 0, 250, 'jpg' ), 'Quebec 001.jpg',
+		'a 250-file group needs three digits or it sorts wrongly' );
+} );
+
+t( 'puts the number where the pattern asks for it', function () {
+	assert.strictEqual( lib.nameFromPattern( 'Quebec # at dawn', 2, 9, 'jpg' ),
+		'Quebec 3 at dawn.jpg' );
+	assert.strictEqual( lib.nameFromPattern( 'Quebec ### at dawn', 2, 9, 'jpg' ),
+		'Quebec 3 at dawn.jpg', 'the run of hashes is one placeholder' );
+} );
+
+t( 'the result still goes through the title rules', function () {
+	assert.strictEqual( lib.nameFromPattern( 'A [test] | name', 0, 1, 'JPG' ),
+		'A test name 1.jpg', 'characters MediaWiki rejects are stripped' );
+} );
+
+t( 'keeps each file own extension', function () {
+	assert.strictEqual( lib.extensionOf( 'photo.TIF' ), 'tif' );
+	assert.strictEqual( lib.extensionOf( 'no-extension' ), 'jpg', 'a sane default' );
+	assert.strictEqual( lib.nameFromPattern( 'Set', 0, 2, lib.extensionOf( 'a.png' ) ),
+		'Set 1.png' );
+} );
+
+/* ------------------------------------------------------- source integrity */
+
+/*
+ * A ReferenceError inside buildForm() only shows up when a row is expanded, so
+ * neither `node --check` nor the unit tests above can see it. This bit twice for
+ * real on 2026-08-13: a span replacement in the source deleted a declaration
+ * while leaving the references behind, and the Details button threw. Cheap
+ * guard: every widget the fieldset lays out must be constructed in the same
+ * function. A bare `this.x = x;` must NOT vouch for it — that was the line left
+ * behind both times.
+ */
+var fs = require( 'fs' );
+
+t( 'every widget buildForm lays out is constructed in it', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var body = source.slice( source.indexOf( 'Row.prototype.buildForm' ),
+		source.indexOf( 'Row.prototype.syncForm' ) );
+	assert.ok( body.length > 500, 'found the function body' );
+	var laidOut = ( body.match( /new OO\.ui\.FieldLayout\(\s*(?:this\.)?(\w+)/g ) || [] )
+		.map( function ( m ) {
+			return m.replace( /.*FieldLayout\(\s*/, '' ).replace( /^this\./, '' );
+		} ).filter( function ( name ) {
+			return name !== 'new';           // a field can hold an inline widget
+		} );
+	// A floor, only to prove the body was found and parsed; the real assertion
+	// is the loop below.
+	assert.ok( laidOut.length >= 5, 'saw the fields, got ' + laidOut.length );
+
+	// Anything placed in a fieldset BY NAME has to be built here too. Missing
+	// this is how a text replacement removed the whole form assembly on
+	// 2026-08-14 while the tests stayed green: the widgets survived, the
+	// FieldsetLayouts holding them did not, and nothing checked for that.
+	( body.match( /^\t{4}\t*this\.(\w+)(?:,|\n)/gm ) || [] )
+		.map( function ( m ) {
+			return m.trim().replace( /^this\./, '' ).replace( /,$/, '' );
+		} )
+		.filter( function ( name ) {
+			return /Field$|Panel$|fieldset|moreFields/.test( name );
+		} )
+		.forEach( function ( name ) {
+			assert.ok( new RegExp( 'this\\.' + name + '\\s*=' ).test( body ),
+				name + ' is placed in a layout but never built in buildForm' );
+		} );
+	laidOut.forEach( function ( name ) {
+		var asLocal = new RegExp( 'var\\s+' + name + '\\s*=' ).test( body ),
+			onRow = body.indexOf( 'this.' + name + ' =' ),
+			statement = onRow === -1 ? '' :
+				body.slice( onRow, body.indexOf( ';', onRow ) ),
+			// A factory counts as building it: makeLanguageInput() returns a
+			// widget that no caller should be assembling by hand.
+			built = statement.indexOf( 'new ' ) !== -1 || /=\s*make[A-Z]/.test( statement );
+		assert.ok( asLocal || built,
+			name + ' is laid out but never constructed in buildForm' );
+	} );
+} );
+
+t( 'the way in does not depend on the database', function () {
+	// A single forgotten tab holding an older database made openDb() reject,
+	// and because init() ran only after it, the Batch upload button vanished
+	// from every page with nothing said.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var fail = source.slice( source.indexOf( '} ).catch( function ( error ) {' ) );
+	assert.ok( /init\(\)/.test( fail ),
+		'the entry point must still be built when storage fails' );
+	assert.ok( /var started = false/.test( source ) &&
+		/if \( started \)[\s\S]{0,60}return/.test( source ),
+		'init() may now be reached twice and must not build the button twice' );
+	assert.ok( /db\.onversionchange/.test( source ),
+		'an old tab has to let go so a new one can upgrade' );
+	assert.ok( /if \( !dbLive \|\| job\.cancelled \)/.test( source ),
+		'writes after the connection closes must be quiet, not thrown' );
+} );
+
+t( 'the licence list is the user\'s own, seeded once', function () {
+	// The seven built-ins used to be a fixed prefix that only a free-text box
+	// could be appended to, so none of them could be renamed or dropped.
+	lib.setSettings( { licenses: [], licensesSeeded: false } );
+	assert.ok( lib.seedLicenses(), 'the first run copies them in' );
+	var options = lib.licenseOptions();
+	assert.ok( options.length > 5 );
+	assert.strictEqual( options[ options.length - 1 ].label, 'Another template…',
+		'the way out always stays last' );
+
+	// Seeding is guarded by the flag, not by the list being empty: a user who
+	// deletes all but one must not find the others back on the next load.
+	var settings = { licenses: [ { data: 'GJSTU-2.0', label: 'Japan QZSS' } ],
+		licensesSeeded: true };
+	lib.setSettings( settings );
+	assert.strictEqual( lib.seedLicenses(), false );
+	assert.deepStrictEqual( lib.licenseOptions().map( function ( o ) {
+		return o.data;
+	} ), [ 'GJSTU-2.0', '__custom__' ], 'only what the user kept, plus the way out' );
+
+	// An existing user's additions survive the seeding, and nothing doubles up.
+	lib.setSettings( { licenses: [ { data: 'GJSTU-2.0', label: 'Japan QZSS' },
+		{ data: 'self|cc-zero', label: 'mine' } ], licensesSeeded: false } );
+	lib.seedLicenses();
+	var codes = lib.licenseOptions().map( function ( o ) {
+		return o.data;
+	} );
+	assert.strictEqual( codes.filter( function ( c ) {
+		return c === 'self|cc-zero';
+	} ).length, 1, 'a licence the user already had is not added twice' );
+	assert.ok( codes.indexOf( 'GJSTU-2.0' ) !== -1, 'and theirs is kept' );
+
+	// An empty list still offers something: a file with no licence cannot be
+	// uploaded at all.
+	lib.setSettings( { licenses: [], licensesSeeded: true } );
+	assert.ok( lib.licenseOptions().length > 1, 'the built-ins stand in' );
+	lib.setSettings( null );
+} );
+
+t( 'the settings page remembers that the licences were seeded', function () {
+	assert.strictEqual(
+		lib.parseSettings( '{"licensesSeeded":true}' ).licensesSeeded, true );
+	assert.strictEqual( lib.parseSettings( '{}' ).licensesSeeded, false );
+	assert.strictEqual(
+		lib.parseSettings( '{"licensesSeeded":"yes"}' ).licensesSeeded, false );
+} );
+
+t( 'a file never loses the licence it already carries', function () {
+	// Removing or renaming a licence used to relicense every queued file that
+	// used it: OOUI falls back to the first option when setValue is handed a
+	// value the list no longer offers, and the change handler saved that.
+	lib.setSettings( { licenses: [ { data: 'Cc-by-4.0', label: 'CC BY 4.0' } ],
+		licensesSeeded: true } );
+	var kept = lib.licenseOptionsFor( 'PD-old-100-expired' );
+	assert.ok( kept.some( function ( o ) {
+		return o.data === 'PD-old-100-expired';
+	} ), 'the licence the file holds has to still be offered to it' );
+	assert.strictEqual( kept[ kept.length - 1 ].data, 'PD-old-100-expired' );
+	// A licence that IS on the list is not added twice.
+	assert.strictEqual( lib.licenseOptionsFor( 'Cc-by-4.0' ).filter( function ( o ) {
+		return o.data === 'Cc-by-4.0';
+	} ).length, 1 );
+	assert.deepStrictEqual( lib.licenseOptionsFor( '' ), lib.licenseOptions() );
+	lib.setSettings( null );
+} );
+
+t( 'files dropped anywhere in the workspace are taken, not opened', function () {
+	// The dragover handler tells the browser a drop is allowed across the whole
+	// panel. Anything not claimed on drop is then handled by the browser, which
+	// navigates to the file — closing the workspace and aborting the uploads.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var fn = source.slice( source.indexOf( 'function onFolderDrop' ),
+		source.indexOf( 'dlg.folderButton = new OO.ui.ButtonWidget' ) );
+	assert.ok( /insidePicker[\s\S]{0,400}event\.preventDefault\(\)/.test( fn ),
+		'a plain-file drop outside the picker must be claimed' );
+	assert.ok( /addFiles\( dropped \)/.test( fn ) );
+	assert.ok( /dropEffect = 'copy'/.test( source ),
+		'and the drag must say so while it is happening' );
+} );
+
+t( 'a settings page that could not be read is never written over', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.ok( /settingsUnread = true/.test( source ),
+		'the failure path has to mark itself' );
+	var save = source.slice( source.indexOf( 'function saveSettings' ),
+		source.indexOf( 'function saveSettings' ) + 500 );
+	assert.ok( /if \( settingsUnread \)[\s\S]{0,200}reject/.test( save ),
+		'and saving must refuse, or one dropped request loses the real page' );
+	// Seeding must not write either: it runs while drawing the panel.
+	var render = source.slice( source.indexOf( 'function renderLicenses' ),
+		source.indexOf( 'function renderLicenses' ) + 800 );
+	assert.ok( !/seedLicenses\(\)[\s\S]{0,60}saveSettings/.test( render ),
+		'seeding happens in memory; the next real change persists it' );
+} );
+
+t( 'an open editor survives a redraw of the panel around it', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var refresh = source.slice( source.indexOf( 'function refreshPresetPanels' ),
+		source.indexOf( 'function closePresetEditor' ) );
+	assert.ok( !/is\( ':visible' \)/.test( refresh ),
+		'the queue panel is hidden whenever Settings is up, which is exactly ' +
+		'when presets are edited: guarding on visibility left it stale' );
+	assert.strictEqual( ( refresh.match( /cbu-editing/g ) || [] ).length, 3,
+		'each of the three lists is skipped while it holds an editor' );
+	assert.ok( /renderLicenses\(\)/.test( refresh ),
+		'the licence list has to be redrawn too, or it never learns which ' +
+		'licence the default preset uses' );
+
+	// ...and that same guard must not stop the editor closing itself: the flag
+	// has to be cleared before the redraw that takes the user back to the list.
+	var close = source.slice( source.indexOf( 'function closePresetEditor' ),
+		source.indexOf( 'function openPresetEditor' ) );
+	assert.ok( /cbu-editing', false \);[\s\S]{0,60}refreshPresetPanels\(\)/
+		.test( close ), 'clear the flag, then redraw' );
+	var editor = source.slice( source.indexOf( 'function openPresetEditor' ),
+		source.indexOf( 'dlg.presetButton = new' ) );
+	assert.strictEqual( ( editor.match( /closePresetEditor\( \$into \)/g ) || [] ).length,
+		3, 'saved, cancelled, and abandoned because it was deleted underneath' );
+	assert.ok( !/cancel\.on\( 'click', refreshPresetPanels \)/.test( editor ),
+		'cancelling through the guarded refresh left the form on screen' );
+} );
+
+t( 'presets are applied beside the files and managed in Settings', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var bar = source.slice( source.indexOf( 'function renderPresetBar' ),
+		source.indexOf( 'function renderPresetList' ) );
+	var list = source.slice( source.indexOf( 'function renderPresetList' ),
+		source.indexOf( 'dlg.renameButton = new' ) );
+
+	// The bar beside the files offers no way to change a preset — a panel of
+	// greyed-out managing controls reads as a broken screen.
+	[ 'Delete this preset', 'Edit this preset', 'Make default' ].forEach(
+		function ( managing ) {
+			assert.strictEqual( bar.indexOf( managing ), -1,
+				'the bar must not offer: ' + managing );
+			assert.ok( list.indexOf( managing ) !== -1,
+				'and the list must: ' + managing );
+		} );
+
+	// Nothing in the bar is disabled by the selection: a preset can always be
+	// dragged, and pressing one with nothing ticked says what it needs.
+	assert.ok( !/cbu-preset-chip[\s\S]{0,400}disabled/.test( bar ),
+		'a chip is never greyed out' );
+	assert.ok( /if \( !now\.length \)[\s\S]{0,200}mw\.notify/.test( bar ),
+		'pressing one with nothing ticked has to explain itself' );
+	assert.ok( /var now = selectedJobs\(\)/.test( bar ),
+		'the selection is read when pressed, not when the bar was drawn' );
+
+	// The bar is two gestures and nothing else: drag, or press. Every button
+	// that merely stood there was one more thing to read past.
+	// Counted as constructions, not as words: the comment explaining why the
+	// buttons went away names them, and a text search trips over that.
+	assert.strictEqual( ( bar.match( /new OO\.ui\.ButtonWidget/g ) || [] ).length, 1,
+		'the only widget in the bar is the one that closes it' );
+	assert.ok( /New preset…/.test( list ), 'making one from scratch is in Settings' );
+	// ...and making one out of a file is asked for from the selection menu,
+	// which is where every other action on the ticked files lives.
+	var menu = source.slice( source.indexOf( 'dlg.selectionMenu = new' ),
+		source.indexOf( 'dlg.checkMenu = new' ) );
+	assert.ok( /data: 'newpreset'/.test( menu ) );
+	assert.ok( /openPresetEditor\( presetFromMeta\( '', first\.meta \)/.test( menu ) );
+
+	// Deleting reads the position now, not when the row was drawn.
+	assert.ok( /var at = presets\.indexOf\( preset \)/.test( list ),
+		'a stale position deletes the wrong preset' );
+} );
+
+t( 'a preset can be dragged onto a file', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	// Its own MIME type, so the folder drop handler that sits above every row
+	// in the capture phase never mistakes a preset for files.
+	assert.ok( /PRESET_MIME = 'application\/x-cbu-preset'/.test( source ) );
+	var folderDrop = source.slice( source.indexOf( 'function onFolderDrop' ),
+		source.indexOf( 'function onFolderDrop' ) + 1200 );
+	assert.ok( /item\.kind === 'file'/.test( folderDrop ),
+		'the folder handler must only claim drags that carry files' );
+	var accept = source.slice( source.indexOf( 'Row.prototype.acceptPresetDrops' ),
+		source.indexOf( 'Row.prototype.acceptPresetDrops' ) + 2200 );
+	assert.ok( /STATES\.DONE/.test( accept ),
+		'a published file must not be rewritten by a drop' );
+	assert.ok( /row\.isSelected\(\) && picked\.length > 1/.test( accept ),
+		'dropping on a selected file acts on the selection' );
+	assert.ok( /applyPresetTo\( preset, targets \)/.test( accept ) );
+	// One apply path, so the button and the drop cannot drift apart.
+	assert.strictEqual( ( source.match( /applyPresetTo\(/g ) || [] ).length, 3,
+		'the definition and exactly two callers' );
+	assert.ok( /function applyPresetTo[\s\S]{0,2000}undoApply/.test( source ),
+		'dragging onto three hundred files must be as undoable as the button was' );
+} );
+
+t( 'there is one mechanism for what a file starts with', function () {
+	// The batch settings and the presets were the same idea twice: the same
+	// fields, applied to the same files, edited on two screens.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	[ 'setupTemplate', 'setupSource', 'setupAuthor', 'setupLang', 'applyToAll',
+		'readSetup' ].forEach( function ( gone ) {
+		assert.strictEqual( source.indexOf( gone ), -1,
+			gone + ' belonged to the duplicated batch fields' );
+	} );
+	assert.ok( /function applyDefaults[\s\S]{0,300}defaultPreset\(\)/.test( source ),
+		'a new file must start from the default preset' );
+	// Whatever the preset says, a new file has to be uploadable.
+	var ad = source.slice( source.indexOf( 'function applyDefaults' ),
+		source.indexOf( 'function applyDefaults' ) + 1100 );
+	assert.ok( /usableLicense/.test( ad ), 'a licence is guaranteed' );
+	assert.ok( /!meta\.template/.test( ad ), 'a template is guaranteed' );
+	// Editing the default must not silently demote it.
+	assert.ok( /made\.isDefault = presets\[ at \]\.isDefault/.test( source ),
+		'the flag has to survive an edit' );
+	// And it cannot be deleted, because something must always answer the
+	// question "what is this file before anyone touches it?".
+	assert.ok( /disabled: preset\.isDefault/.test( source ),
+		'the default preset cannot be deleted' );
+	// lang was the only field a preset could not carry, which is the only
+	// reason these were two different things.
+	assert.ok( /key: 'lang'/.test( source ), 'a preset can carry the language' );
+} );
+
+t( 'nothing offers work that cannot be done', function () {
+	// A menu called "With selected" was enabled with nothing selected, and even
+	// with an empty list, because two of its entries did not need a selection.
+	// Those two were not "with selected" actions at all.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var block = source.slice( source.indexOf( 'if ( dialog.selectionMenu ) {' ),
+		source.indexOf( 'if ( dialog.expandButton ) {' ) );
+	assert.ok( /selectionMenu\.setDisabled\( !selected \)/.test( block ),
+		'the menu must be disabled without a selection' );
+	assert.ok( /Add some files first/.test( block ),
+		'and say which of the two things is missing' );
+	// The entries that work without a selection must have left the menu.
+	var menu = source.slice( source.indexOf( 'dlg.selectionMenu = new' ),
+		source.indexOf( 'dlg.checkMenu = new' ) );
+	assert.ok( menu.indexOf( "data: 'session'" ) === -1,
+		'picking a group by time MAKES a selection; it cannot need one' );
+	assert.ok( menu.indexOf( "data: 'preset'" ) === -1,
+		'two doors to the same panel is one too many: the toolbar button owns it' );
+	var check = source.slice( source.indexOf( 'dlg.checkMenu = new' ),
+		source.indexOf( 'var bar = new OO.ui.HorizontalLayout' ) );
+	assert.ok( check.indexOf( "data: 'session'" ) !== -1,
+		'it belongs with the other ways of looking the batch over' );
+} );
+
+t( 'presets are managed where the files are', function () {
+	// Applying a preset needs a selection, and the selection lives on the queue
+	// screen. Sending the user to Settings to apply one was backwards.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var menu = source.slice( source.indexOf( "if ( action === 'expand' )" ),
+		source.indexOf( "dlg.checkMenu = new" ) );
+	var presetBranch = menu.slice( menu.indexOf( "action === 'preset'" ) );
+	assert.ok( presetBranch.indexOf( "showScreen( 'settings' )" ) === -1,
+		'applying a preset must not change screen' );
+	var ws = source.slice( source.indexOf( 'function buildWorkspace()' ),
+		source.indexOf( 'function mountWorkspace()' ) );
+	var queue = ws.slice( ws.indexOf( "addClass( 'cbu-screen-queue' )" ) );
+	assert.ok( queue.indexOf( 'dlg.$presets' ) !== -1,
+		'the preset panel belongs to the queue screen' );
+} );
+
+t( 'a removal that is taken back comes back whole', function () {
+	// Everything the audit found wrong with undo, in one place: both bins go
+	// through removeJobs, and restoring is the only way back.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var restore = source.slice( source.indexOf( 'function restoreRemoved' ),
+		source.indexOf( 'function removeJobs' ) );
+	assert.ok( /jobs\.splice\( at, 0, job \)/.test( restore ),
+		'a file must go back where it was, not to the end: renaming numbers by position' );
+	assert.ok( /STATES\.UPLOADING[\s\S]{0,200}fullyStashed/.test( restore ),
+		'a file taken out mid-flight must not come back stuck on "uploading"' );
+	assert.ok( /\bpump\(\)/.test( restore ),
+		'a running queue has to pick the restored file up' );
+	assert.ok( /if \( !entry \)[\s\S]{0,60}return false/.test( restore ),
+		'a second press of a stale Undo must do nothing' );
+	assert.ok( /keepBytes\( job \)/.test( restore ),
+		'the bytes went with the record, so they have to come back with it' );
+	var remove = source.slice( source.indexOf( 'function removeJobs' ),
+		source.indexOf( 'Row.prototype.removeJob' ) );
+	assert.ok( /doomed\.forEach\( function \( job \) \{\s*deleteJob\( job\.id \)/
+		.test( remove ),
+		'a removal reaches the database at once: reloading during the Undo ' +
+		'offer used to bring every removed file back' );
+	var timer = remove.slice( remove.indexOf( 'setTimeout' ) );
+	assert.ok( !/deleteJob/.test( timer ),
+		'by the time the offer runs out there is nothing left to delete' );
+	assert.ok( /delete pendingUndo\[ id \]/.test( timer ),
+		'the offer running out is what frees the memory it held' );
+	// Both bins, one path.
+	assert.strictEqual( ( source.match( /removeJobs\(/g ) || [] ).length, 3,
+		'the definition and exactly two callers' );
+} );
+
+t( 'a row is named by what the file will be called on Commons', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var fn = source.slice( source.indexOf( 'Row.prototype.refreshTitle' ),
+		source.indexOf( 'Row.prototype.setExpanded' ) );
+	assert.ok( /job\.pageTitle \) \|\| job\.meta\.filename \|\| job\.name/.test( fn ),
+		'the published title first, then the destination name, then the disk name' );
+	assert.ok( /cbu-local-name/.test( fn ),
+		'the name on disk stays visible: it is what matches the row to the file' );
+	assert.ok( source.indexOf( 'this.refreshTitle();' ) !== -1 &&
+		source.indexOf( 'this.refreshTitle();' ) <
+			source.indexOf( 'Row.prototype.refreshTitle' ),
+		'refreshStatus has to call it, or a rename never shows' );
+} );
+
+t( 'a published row can be taken off the list', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.ok( /this\.remove\.toggle\( true \)/.test( source ),
+		'hiding the button left rows nobody could get rid of' );
+	assert.ok( /The file stays on Commons/.test( source ),
+		'removing a row must say what it does NOT do' );
+	assert.ok( /dialog\.tidyButton\.toggle\( count\.done > 0 \)/.test( source ),
+		'and clearing them all is offered where it can be seen' );
+} );
+
+t( 'the list is tidied only when the queue has stopped', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var pump = source.slice( source.indexOf( 'function pump()' ),
+		source.indexOf( 'function updateTitle' ) );
+	assert.ok( /settings\.tidyPublished !== false && running === 0/.test( pump ),
+		'rows must stay visible while they are still finishing' );
+	assert.ok( /!jobs\.some\( ready \) && !jobs\.some\( eligible \)/.test( pump ),
+		'and while anything could still start' );
+} );
+
+t( 'published files are never quietly written back', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var clear = source.slice( source.indexOf( "dlg.clearButton.on( 'click'" ),
+		source.indexOf( "dlg.clearButton.on( 'click'" ) + 900 );
+	assert.ok( /j\.cancelled = true;[\s\S]{0,40}deleteJob\( j\.id \)/.test( clear ),
+		'clearing has to mark the job, or a later save resurrects it' );
+} );
+
+t( 'the filter never hides a ticked file from the user who ticks it', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var filter = source.slice( source.indexOf( "dlg.onlyProblems.on( 'change'" ),
+		source.indexOf( "dlg.onlyProblems.on( 'change'" ) + 900 );
+	assert.ok( /!shown[\s\S]{0,120}check\.setSelected\( false \)/.test( filter ),
+		'hiding a row must untick it: an invisible tick cannot be taken back' );
+	var all = source.slice( source.indexOf( "dlg.headSelectAll.on( 'change'" ),
+		source.indexOf( "dlg.headSelectAll.on( 'change'" ) + 700 );
+	assert.ok( /is\( ':visible' \)/.test( all ),
+		'select-all means the rows on screen, not the ones behind the filter' );
+} );
+
+t( 'a file removed while publishing is really stopped', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.ok( /setState\( job, STATES\.PUBLISHING \);[\s\S]{0,900}aborters\[ job\.id \] = request\.abort/
+		.test( source ),
+		'publishing is a separate request and needs its own abort handle, ' +
+		'or a binned file still lands on Commons' );
+} );
+
+t( 'nothing in the workspace is used before it is created', function () {
+	// This has now cost the preset manager twice: a panel handed to a layout
+	// above the line that creates it captures undefined, and the div the code
+	// later fills is never in the page. var assignments do not hoist.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var whole = source.slice( source.indexOf( 'function buildWorkspace()' ),
+		source.indexOf( 'function mountWorkspace()' ) );
+	// Only STRAIGHT-LINE code is ordered. A mention inside a nested function
+	// runs whenever that function is called, which is always after the build,
+	// so those bodies are blanked out first — keeping the offsets, so the
+	// positions still line up with the original text.
+	var ws = ( function ( text ) {
+		var out = text.split( '' ), i = text.indexOf( 'function', 30 );
+		while ( i !== -1 ) {
+			var open = text.indexOf( '{', i );
+			if ( open === -1 ) {
+				break;
+			}
+			var depth = 0, j = open;
+			for ( ; j < text.length; j++ ) {
+				if ( text[ j ] === '{' ) {
+					depth++;
+				} else if ( text[ j ] === '}' ) {
+					depth--;
+					if ( !depth ) {
+						break;
+					}
+				}
+			}
+			for ( var k = i; k <= j && k < out.length; k++ ) {
+				if ( out[ k ] !== '\n' ) {
+					out[ k ] = ' ';
+				}
+			}
+			i = text.indexOf( 'function', j );
+		}
+		return out.join( '' );
+	}( whole ) );
+	var names = {};
+	( ws.match( /dlg\.\$\w+/g ) || [] ).forEach( function ( name ) {
+		names[ name ] = true;
+	} );
+	Object.keys( names ).forEach( function ( name ) {
+		// Anchored on a word boundary: dlg.$log is a prefix of dlg.$logText,
+		// and a plain indexOf made the shorter name look mis-ordered.
+		var bare = name.replace( /[$.]/g, '\\$&' ) + '(?![\\w])',
+			uses = new RegExp( bare, 'g' ),
+			sets = new RegExp( bare + '\\s*=[^=]', 'g' );
+		var first = uses.exec( ws ),
+			assigned = sets.exec( ws );
+		assert.ok( assigned, name + ' is used but never created' );
+		assert.strictEqual( first.index, assigned.index,
+			name + ' is read before the line that creates it' );
+		assert.strictEqual( sets.exec( ws ), null,
+			name + ' is created twice; the second one discards the first' );
+	} );
+} );
+
+t( 'no widget is appended into two different places', function () {
+	// A widget's $element can only be in one place in the DOM, so appending it
+	// twice silently removes it from the first. That is how the preset manager
+	// vanished from the settings panel: the hidden toolbar container claimed
+	// the same button.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var ws = source.slice( source.indexOf( 'function buildWorkspace()' ),
+		source.indexOf( 'function mountWorkspace()' ) );
+	// Both ways a widget gets placed: appending its $element, and handing it to
+	// a FieldLayout. Counting only the first missed the very bug this exists
+	// for, because the settings panel used the second.
+	var appended = {};
+	function count( name ) {
+		appended[ name ] = ( appended[ name ] || 0 ) + 1;
+	}
+	// Only a BARE dlg.foo.$element is a placement. Followed by "." or "[" it is
+	// the receiver of a call — dlg.content.$element.append(...) places other
+	// widgets, it does not place itself — and counting those made this fail on
+	// code that was correct, which is how a guard gets weakened until it is
+	// useless.
+	( ws.match( /dlg\.(\w+)\.\$element(?![.[\w])/g ) || [] ).forEach( function ( m ) {
+		count( m.replace( /^dlg\./, '' ).replace( /\.\$element$/, '' ) );
+	} );
+	( ws.match( /new OO\.ui\.FieldLayout\(\s*dlg\.(\w+)/g ) || [] ).forEach( function ( m ) {
+		count( m.replace( /.*dlg\./, '' ) );
+	} );
+	Object.keys( appended ).forEach( function ( name ) {
+		assert.ok( appended[ name ] <= 1,
+			'dlg.' + name + '.$element is placed ' + appended[ name ] +
+			' times; only the last one would render' );
+	} );
+} );
+
+t( 'the bytes are kept, and let go of, at the right moments', function () {
+	// The reason this exists: "136 files from an earlier run need to be picked
+	// again" was the tool asking the user to do storage's job.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.ok( /DB_VERSION = 3/.test( source ),
+		'a new store means a new database version, or it is never created' );
+	assert.ok( source.indexOf( "createObjectStore( BYTES )" ) !== -1 );
+	// Space has to be given back as the batch runs, otherwise a long queue ends
+	// on a full disk having kept every file it already published.
+	var setState = source.slice( source.indexOf( 'function setState' ),
+		source.indexOf( 'function setState' ) + 900 );
+	assert.ok( /STATES\.DONE[\s\S]{0,120}deleteBytes/.test( setState ),
+		'a published file must not keep its copy' );
+	assert.ok( /function deleteJob[\s\S]{0,200}deleteBytes/.test( source ),
+		'removing a job must take its bytes with it' );
+	// And it must never fill the disk: the room left is measured per file.
+	var keep = source.slice( source.indexOf( 'function keepBytes' ),
+		source.indexOf( 'function keepBytes' ) + 1200 );
+	assert.ok( /byteRoom\(\)[\s\S]{0,200}room < file\.size/.test( keep ),
+		'each file must be measured against the room actually left' );
+	assert.ok( source.indexOf( 'navigator.storage.persist' ) !== -1,
+		'a half-finished batch must not be evictable' );
+} );
+
+t( 'a folder can hand back a batch nothing remembered', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var fn = source.slice( source.indexOf( 'function findFilesInFolder' ),
+		source.indexOf( 'function refreshAllRows' ) );
+	assert.ok( /bindFiles\( files, false \)/.test( fn ),
+		'it attaches what the list is waiting for' );
+	assert.ok( !/addFiles\(/.test( fn ),
+		'and never adds: a folder usually holds more than was queued' );
+	assert.ok( /pickFolderByInput\(\)/.test( fn ),
+		'the fallback control exists in every browser, so this must work in all' );
+	assert.ok( /dialog\.findButton\.toggle\( unbound > 0 \)/.test( source ),
+		'offered exactly when there is something to reconnect' );
+	var sticky = source.slice( source.indexOf( "$sticky = $( '<div>' )" ),
+		source.indexOf( "dlg.$queue = " ) );
+	assert.ok( /reconnectButton\.\$element/.test( sticky ) &&
+		/findButton\.\$element/.test( sticky ),
+		'the way back has to stay on screen: the panel at the top scrolls away ' +
+		'long before row two hundred, where the message is actually read' );
+} );
+
+t( 'the row that complains carries the button that fixes it', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.ok( /this\.locate\.on\( 'click', findFilesInFolder \)/.test( source ),
+		'one click from the row, not a hunt for a control at the top' );
+	assert.ok( /this\.locate\.toggle\( !bound && job\.state !== STATES\.DONE &&\s*!fullyStashed\( job \) \)/
+		.test( source ), 'and only on the rows that are actually waiting' );
+} );
+
+t( 'the way back is a button that can actually be seen', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.ok( /dialog\.reconnectButton\.toggle\( unbound > 0/.test( source ),
+		'created hidden, it has to be shown when there is something to reconnect' );
+	var creation = source.slice( source.indexOf( 'dlg.reconnectButton = ' ) );
+	assert.ok( creation.indexOf( 'toggle( false )' ) !== -1,
+		'and hidden when there is not' );
+} );
+
+t( 'a file picked or dropped is remembered, not just its bytes', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var pick = source.slice( source.indexOf( 'function pickFilesWithHandles' ),
+		source.indexOf( 'function resumeFromFileHandles' ) );
+	assert.ok( /rememberFileHandles\(/.test( pick ),
+		'a handle is the only thing that survives the reload' );
+	var drop = source.slice( source.indexOf( 'function onFolderDrop' ),
+		source.indexOf( 'dlg.folderButton = new OO.ui.ButtonWidget' ) );
+	assert.ok( /getAsFileSystemHandle\(\)/.test( drop ) &&
+		drop.indexOf( 'getAsFileSystemHandle()' ) < drop.indexOf( 'Promise.all' ),
+		'the items are emptied when the drop handler returns, so the handles ' +
+		'have to be asked for before anything is awaited' );
+	assert.ok( /rememberFileHandles\(/.test( drop ) );
+	var resume = source.slice( source.indexOf( 'function resumeFromFileHandles' ),
+		source.indexOf( 'function resumeFromRemembered' ) );
+	assert.ok( /refused = true/.test( resume ),
+		'the prompt covers every handle, so one refusal answers for all of them' );
+	assert.ok( /if \( !ask \)/.test( resume ),
+		'start-up may look, but only a click may ask' );
+} );
+
+t( 'the queue runs where the workspace is, and nowhere else', function () {
+	// It was restoring bytes, sending files ahead of time and registering
+	// beforeunload on EVERY page of Commons, so reading an article asked
+	// "Leave site? Changes you made may not be saved".
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var boot = source.slice( source.indexOf( 'init();' ) );
+	var stop = boot.indexOf( 'if ( !onWorkspacePage() ) {' );
+	assert.ok( stop !== -1 && stop < boot.indexOf( 'restoreBytes()' ),
+		'nothing that uploads may start before that check' );
+	assert.ok( /onWorkspacePage\(\) \) \{\s*\n\s*window\.addEventListener\( 'beforeunload'/
+		.test( source ),
+		'the leave-site warning belongs to the page that has something to lose' );
+} );
+
+t( 'the resume asks for nothing before it has tried storage', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var boot = source.slice( source.indexOf( 'init();' ) );
+	var restore = boot.indexOf( 'restoreBytes()' ),
+		remembered = boot.indexOf( 'resumeFromRemembered(' );
+	assert.ok( restore !== -1 && remembered !== -1 );
+	assert.ok( restore < remembered,
+		'the silent path has to run before the one that prompts' );
+	assert.ok( /resumeFromRemembered\( false \)/.test( boot ),
+		'nothing at start-up may ask for a permission on its own' );
+} );
+
+t( 'a dropped folder never reaches the file widget', function () {
+	// OOUI's filterFiles() allows any file whose MIME type is empty, and a
+	// dropped directory arrives exactly like that: zero bytes, no type. If the
+	// widget sees the event it adds a row that can never be read, so the
+	// listener has to take the event first (capture) and stop it.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var fn = source.slice( source.indexOf( 'function onFolderDrop' ),
+		source.indexOf( 'dlg.folderButton = new OO.ui.ButtonWidget' ) );
+	assert.ok( /event\.preventDefault\(\);\s*\n\s*event\.stopPropagation\(\);/.test( fn ),
+		'a folder drop must be stopped, not merely defaulted away' );
+	assert.ok( fn.indexOf( 'onDragLeave' ) !== -1,
+		'stopping the event means clearing the widget highlight ourselves' );
+	assert.ok( /addEventListener\( 'drop', onFolderDrop, true \)/.test( source ),
+		'the listener must run in the capture phase to beat the widget' );
+	assert.ok( /addEventListener\( 'dragover'[\s\S]{0,400}preventDefault/.test( source ),
+		'a drop only fires where the dragover was prevented' );
+} );
+
+t( 'folders are remembered as a list, not one at a time', function () {
+	// Remembering only the last folder meant that adding a second one silently
+	// cost the batch the ability to rebind the first.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.ok( source.indexOf( "putHandle( 'folders', next )" ) !== -1 );
+	( source.match( /putHandle\( 'lastFolder', ([^)]*)\)/g ) || [] )
+		.forEach( function ( call ) {
+			assert.ok( /null/.test( call ),
+				'the single-folder slot may only be cleared, never written: ' + call );
+		} );
+	assert.ok( source.indexOf( 'function resumeFromFolders' ) !== -1 &&
+		source.indexOf( 'function resumeFromFolder(' ) === -1,
+		'nothing may still resume from a single folder' );
+} );
+
+t( 'a button that says publish, publishes', function () {
+	// "Publish anyway" and "Retry" only marked the file: pump() does nothing
+	// while the queue is paused, so the user had to press Publish as well —
+	// two steps for one decision.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var ready = source.slice( source.indexOf( 'function ready( job )' ),
+		source.indexOf( 'function ready( job )' ) + 700 );
+	assert.ok( /\( !paused \|\| job\.publishNow \) && eligible\( job \)/.test( ready ),
+		'a file asked for by name goes, paused or not' );
+	assert.ok( ( source.match( /job\.publishNow = true/g ) || [] ).length === 2,
+		'both row buttons ask for it, and only those two' );
+	var proc = source.slice( source.indexOf( 'function processJob' ),
+		source.indexOf( 'function processJob' ) + 500 );
+	assert.ok( /job\.publishNow = false/.test( proc ),
+		'one file, once: the flag must not keep letting it past a paused queue' );
+} );
+
+t( 'the main action is named after what it does to the files', function () {
+	// "Start queue" named the machinery. With the bytes going up on their own,
+	// this button is the publish step, and the count is the number people are
+	// surprised by afterwards.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.ok( /'Publish ' \+ plural\( readyToStart, 'file' \)/.test( source ),
+		'it says how many are actually ready' );
+	assert.ok( /setLabel\( !paused \? 'Pause'/.test( source ) );
+	// And every sentence that tells the user to press it says the same word.
+	assert.ok( !/press Start queue/.test( source ) && !/'Start queue'/.test( source ),
+		'an interface that renames a button must rename what it calls it' );
+} );
+
+t( 'the queue controls belong to the queue screen, not to settings', function () {
+	// With settings open there is no queue to drive, so the picker and the
+	// toolbar must not be on screen inviting work that does not apply.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var ws = source.slice( source.indexOf( 'function buildWorkspace()' ),
+		source.indexOf( 'function mountWorkspace()' ) );
+	var queue = ws.slice( ws.indexOf( 'dlg.$queue = $(' ),
+		ws.indexOf( 'dlg.content.$element.append(' ) );
+	[ 'dlg.picker', '$sticky', 'dlg.$list', 'dlg.$listHead' ].forEach( function ( part ) {
+		assert.ok( queue.indexOf( part ) !== -1, part + ' must sit inside the queue screen' );
+	} );
+	assert.ok( ws.indexOf( 'dlg.showScreen = function' ) !== -1,
+		'one place decides which screen is up' );
+} );
+
+t( 'the workspace lives on a real page, not in a modal', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.strictEqual( lib.WORKSPACE_PAGE, 'Special:BlankPage/batch-upload' );
+	// The only mention left should be the comment explaining why it went.
+	assert.strictEqual( ( source.match( /OO\.ui\.ProcessDialog/g ) || [] ).length, 1,
+		'no dialog shell should remain, only the note about removing it' );
+	assert.strictEqual( source.indexOf( 'new OO.ui.WindowManager' ), -1,
+		'and no window manager to hold one' );
+} );
+
+console.log( '\n' + pass + ' assertions groups passed' );
