@@ -75,9 +75,9 @@ Each suite carries the story of the bug it was written for, so a test that
 starts failing tells you what it was protecting rather than only that something
 broke.
 
-One test is skipped rather than failed: the `exif-surgery` round trip needs a
-JPEG fixture and a `jpegmeta` oracle that are not in the repository, and it says
-so when it skips.
+One test is skipped rather than failed. The `exif-surgery` round trip compares
+this code against a `jpegmeta` oracle, which is committed, using a sample JPEG,
+which is not, so the test says so and skips instead of pretending to pass.
 
 `.gitlab-ci.yml` runs the same command on Node 20 for every push and every merge
 request. There is nothing else in the pipeline, because there is nothing else to
