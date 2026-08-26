@@ -116,6 +116,31 @@ t( 'retries transient failures only', function () {
 		} );
 } );
 
+t( 'a database row is not proof that the file arrived', function () {
+	// Met in the wild, and worse than the error that caused it. When Commons'
+	// storage backend failed part way through a publish, MediaWiki still wrote
+	// the description page and the entire image record, width, height, sha1 and
+	// 48 EXIF fields, all read out of the stash. The bytes never reached Swift.
+	// alreadyPublished() asked only whether a record existed and whether we were
+	// the uploader, both true, so the retry concluded the file had landed and
+	// the row went green for a file that answers File not found to every reader.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var fn = source.slice( source.indexOf( 'function alreadyPublished( job )' ),
+		source.indexOf( 'function publish( job )' ) );
+	assert.ok( /iiprop: 'user\|timestamp\|url'/.test( fn ),
+		'it has to ask for the url it is going to check' );
+	assert.ok( /fetch\( info\.url, \{ method: 'HEAD'/.test( fn ),
+		'and actually ask whether the bytes are there' );
+	assert.ok( /response\.ok/.test( fn ) && /return false;/.test( fn ),
+		'a 404 means not published, whatever the database says' );
+	assert.ok( /job\.ignorewarnings = true/.test( fn ),
+		'the repair is sending it again over our own half landed record, so the ' +
+		'retry must not stop on the file exists warning about itself' );
+	assert.ok( /function \(\) \{\s*return true;\s*\/\/ a failed HEAD is not evidence/.test( fn ),
+		'a HEAD that fails for its own reasons must not cause a second upload' );
+} );
+
 t( 'a storage backend having a bad moment is sent again', function () {
 	// Met in the wild during a batch: "backend-fail-internal: An unknown error
 	// occurred in storage backend local-swift-codfw". Commons keeps its files

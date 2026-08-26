@@ -2856,11 +2856,45 @@
 	function alreadyPublished( job ) {
 		return api.get( {
 			action: 'query', titles: 'File:' + job.meta.filename,
-			prop: 'imageinfo', iiprop: 'user|timestamp', formatversion: 2
+			prop: 'imageinfo', iiprop: 'user|timestamp|url', formatversion: 2
 		} ).then( function ( data ) {
 			var page = ( ( data.query || {} ).pages || [] )[ 0 ] || {},
 				info = ( page.imageinfo || [] )[ 0 ];
-			return !!info && info.user === mw.config.get( 'wgUserName' );
+			if ( !info || info.user !== mw.config.get( 'wgUserName' ) ) {
+				return false;
+			}
+			if ( !info.url ) {
+				return true;                 // nothing to check it against
+			}
+			// The row in the database is not the file. When Commons' storage
+			// backend fails part way through a publish, MediaWiki can still
+			// write the description page and the whole image record, width,
+			// height, sha1 and every EXIF field, because it read all of that
+			// out of the stash. The bytes never reach Swift. Asking only
+			// whether the record exists therefore answered "published" for a
+			// file that gives File not found to every reader, and the queue
+			// marked the row green and moved on.
+			//
+			// upload.wikimedia.org answers with Access-Control-Allow-Origin *,
+			// so the one question worth asking can be asked directly.
+			return fetch( info.url, { method: 'HEAD', mode: 'cors' } ).then(
+				function ( response ) {
+					if ( response.ok ) {
+						return true;
+					}
+					// Our own upload, half landed. Sending it again is the
+					// repair, and it has to be allowed to write over the
+					// record that is already there or the retry stops on the
+					// "file exists" warning about itself.
+					job.ignorewarnings = true;
+					logEvent( 'published without its bytes',
+						{ status: response.status }, job.meta.filename );
+					return false;
+				},
+				function () {
+					return true;             // a failed HEAD is not evidence
+				}
+			);
 		}, function () {
 			return false;
 		} );
