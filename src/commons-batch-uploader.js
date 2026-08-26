@@ -7859,8 +7859,19 @@
 			byPending[ pendingUndo[ id ].job.identity ] = id;
 		} );
 
+		// What this call has dealt with already. Two entries in ONE selection
+		// that match each other really are two files: a folder can hold the
+		// same photograph twice, and identity is name, size and date with no
+		// path in it to tell those apart. Matching a job that was in the list
+		// BEFORE this call is a different thing, and is nearly always the same
+		// folder being chosen a second time.
+		var seenNow = {},
+			already = 0;
+
 		Array.prototype.forEach.call( fileList, function ( file ) {
-			var id = identity( file ), job = byIdentity[ id ];
+			var id = identity( file ), job = byIdentity[ id ],
+				firstHere = !seenNow[ id ];
+			seenNow[ id ] = true;
 			if ( !job && byPending[ id ] && restoreRemoved( byPending[ id ] ) ) {
 				var back = jobs.filter( function ( j ) {
 					return j.identity === id;
@@ -7874,10 +7885,19 @@
 					return;
 				}
 			}
-			// Only treat this as the bytes of an existing job when that job is
-			// still waiting for them. Two copies of one photograph, same name,
-			// size and date, are two files and must not collapse into one.
 			if ( job && blobs[ job.id ] ) {
+				// Already listed, and its bytes are already in hand. Choosing
+				// the same folder again used to list every file in it a second
+				// time, so a queue of two hundred became a queue of four
+				// hundred that would publish each photograph twice and then
+				// refuse itself on its own names.
+				if ( firstHere ) {
+					already++;
+					return;
+				}
+				// Only reached by a SECOND entry in this same selection, which
+				// is the case the old rule was written for: two copies of one
+				// photograph are two files and must not collapse into one.
 				job = null;
 			}
 			if ( job ) {
@@ -7914,6 +7934,15 @@
 		} );
 
 		fresh.forEach( appendRow );
+		// Saying nothing looked like the button had failed, which is the other
+		// half of this: adding a folder twice should be uneventful, not silent.
+		if ( already ) {
+			mw.notify( plural( already, 'file was', 'files were' ) +
+				' already in the list. ' +
+				( fresh.length ?
+					plural( fresh.length, 'new file was', 'new files were' ) + ' added.' :
+					'Nothing new was added.' ) );
+		}
 		updateSummary();
 		pump();                              // rebound files may be ready to go
 		checkTitles( fresh );

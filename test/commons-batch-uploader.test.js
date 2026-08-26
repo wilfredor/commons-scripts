@@ -281,6 +281,45 @@ t( 'the destination name is never copyable', function () {
 	assert.ok( keys.indexOf( 'license' ) !== -1 );
 } );
 
+/* ---------------------------------------------------- adding the same twice */
+
+t( 'the same folder chosen twice does not list everything twice', function () {
+	// Reported: adding the same directory again duplicated every file. The
+	// guard that caused it was written for a real case, two copies of one
+	// photograph inside one selection, since identity is name, size and date
+	// with no path in it. But it fired on ANY match that already had its bytes,
+	// which is precisely what re-adding a folder produces, so a queue of two
+	// hundred became four hundred, each photograph publishing twice and then
+	// colliding with itself on the name.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var add = source.slice( source.indexOf( 'function addFiles( fileList )' ),
+		source.indexOf( 'function appendRow' ) );
+
+	assert.ok( /firstHere = !seenNow\[ id \]/.test( add ) &&
+		/seenNow\[ id \] = true;/.test( add ),
+		'it has to know whether the match is with THIS selection or with the list' );
+	assert.ok( /if \( firstHere \) \{[\s\S]{0,400}?already\+\+;[\s\S]{0,60}?return;/.test( add ),
+		'a file already listed with its bytes is left alone, not added again' );
+	assert.ok( add.indexOf( 'job = null' ) > add.indexOf( 'already++' ),
+		'and a second copy inside one selection still becomes its own file' );
+} );
+
+t( 'adding a folder that is entirely known says so instead of nothing', function () {
+	// Skipping silently is the other way to look broken: you choose the folder,
+	// the list does not move, and nothing says why.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var add = source.slice( source.indexOf( 'function addFiles( fileList )' ),
+		source.indexOf( 'function appendRow' ) );
+	assert.ok( /if \( already \) \{[\s\S]{0,120}mw\.notify\(/.test( add ),
+		'it has to say how many were already there' );
+	assert.ok( /Nothing new was added/.test( add ),
+		'and say plainly when the answer is none' );
+	assert.strictEqual( lib.plural( 1, 'file was', 'files were' ), '1 file was' );
+	assert.strictEqual( lib.plural( 12, 'file was', 'files were' ), '12 files were' );
+} );
+
 /* ------------------------------------------------- names, before sending */
 
 t( 'a name that is taken or contested stops the file leaving the browser', function () {
