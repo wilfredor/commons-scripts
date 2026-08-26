@@ -2949,6 +2949,41 @@
 		return out.join( '; ' );
 	}
 
+	/**
+	 * Whether a storage backend failure is worth sending again.
+	 *
+	 * Commons keeps its files in Swift, and the upload API hands those failures
+	 * back as backend-fail-*. Nearly all of them are the storage having a bad
+	 * moment: a node out, a rebalance, a datacentre being switched over.
+	 * "backend-fail-internal: An unknown error occurred in storage backend
+	 * local-swift-codfw" is the one met in the wild, and it is transient
+	 * by definition, because nobody can say what it was. It used to fall
+	 * through to the dead-end branch and strand the file on a manual Retry,
+	 * which is the wrong answer for a batch nobody is watching.
+	 *
+	 * The exceptions are the codes that describe the FILE or the REQUEST rather
+	 * than the storage. Sending those again transfers the bytes a second time
+	 * to be refused for the same reason, and on a batch of large photographs
+	 * that is an expensive way to reach the same answer.
+	 *
+	 * @param {string} code
+	 * @return {boolean}
+	 */
+	function backendRetryable( code ) {
+		var aboutTheFile = [
+			'backend-fail-alreadyexists',    // a real conflict, not a hiccup
+			'backend-fail-notsame',
+			'backend-fail-notexists',
+			'backend-fail-maxsize',          // it will be too big next time too
+			'backend-fail-invalidpath',
+			'backend-fail-contenttype',
+			'backend-fail-batchsize',
+			'backend-fail-usable'            // permissions, or containers missing
+		];
+		return /^backend-fail-/.test( String( code ) ) &&
+			aboutTheFile.indexOf( String( code ) ) === -1;
+	}
+
 	function retryable( code ) {
 		// A stash that expired is recoverable by definition: the bytes are
 		// still on this disk. Dropping the filekey and sending them again is
@@ -2963,7 +2998,8 @@
 			// stash that does not hold the whole file. The bytes are on this
 			// disk, so sending them again is exactly what should happen.
 			code === 'stashtruncated';
-		return stashGone || code === 'ratelimited' || code === 'http' ||
+		return stashGone || backendRetryable( code ) ||
+			code === 'ratelimited' || code === 'http' ||
 			code === 'internal_api_error' || code === 'maxlag' || code === 'readonly' ||
 			/^(0|5\d\d)$/.test( String( code ) );
 	}
@@ -3171,6 +3207,16 @@
 				'as too generic, such as a camera default (DSC_0042.jpg, ' +
 				'IMG_1234.jpg) or a screenshot name. Rename the file to describe ' +
 				'what it shows, then press Retry.';
+		}
+		// The raw text reads like something the uploader did wrong. It is not:
+		// it is Commons failing to file the bytes away in its own storage, and
+		// the photograph has nothing to do with it.
+		if ( /^backend-fail-/.test( String( code ) ) ) {
+			return 'Commons could not store the file in its own file storage. ' +
+				'This is the wiki having trouble, not a problem with your file' +
+				( backendRetryable( code ) ?
+					', and it will be sent again by itself.' : '.' ) +
+				( info ? ' The wiki said: ' + info : '' );
 		}
 		return code + ( info ? ': ' + info : '' );
 	}

@@ -61,7 +61,7 @@ No dependencies and no build step. Node 18 or newer.
 npm test
 ```
 
-396 assertion groups across six suites. Every one is plain `node:assert`.
+398 assertion groups across six suites. Every one is plain `node:assert`.
 
 Some of them read the source of the script they cover and assert on its shape.
 That is deliberate: an invariant that only shows up at runtime, in a browser,

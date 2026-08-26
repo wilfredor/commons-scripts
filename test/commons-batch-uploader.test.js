@@ -116,6 +116,47 @@ t( 'retries transient failures only', function () {
 		} );
 } );
 
+t( 'a storage backend having a bad moment is sent again', function () {
+	// Met in the wild during a batch: "backend-fail-internal: An unknown error
+	// occurred in storage backend local-swift-codfw". Commons keeps its files
+	// in Swift, that code was in none of the lists, so it fell through to the
+	// dead end and stranded the file on a manual Retry. Unwatched, which is the
+	// whole point of a queue, that is a batch that stops.
+	[ 'backend-fail-internal', 'backend-fail-connect', 'backend-fail-store',
+		'backend-fail-create', 'backend-fail-stream', 'backend-fail-synced',
+		'backend-fail-opentemp' ].forEach( function ( code ) {
+		assert.ok( lib.retryable( code ),
+			code + ' is the storage, not the file, and is worth sending again' );
+	} );
+	// The ones that describe the file or the request instead. Sending those
+	// again transfers the bytes a second time to be refused for the same
+	// reason, which on a batch of large photographs is expensive.
+	[ 'backend-fail-alreadyexists', 'backend-fail-notsame', 'backend-fail-maxsize',
+		'backend-fail-contenttype', 'backend-fail-invalidpath', 'backend-fail-usable',
+		'backend-fail-notexists', 'backend-fail-batchsize' ].forEach( function ( code ) {
+		assert.ok( !lib.retryable( code ),
+			code + ' will fail the same way next time' );
+	} );
+} );
+
+t( 'a storage failure is not blamed on the photograph', function () {
+	// "An unknown error occurred in storage backend local-swift-codfw" reads
+	// like something the uploader did.
+	var text = lib.uploadErrorText( 'backend-fail-internal', { error: {
+		info: 'An unknown error occurred in storage backend "local-swift-codfw".'
+	} } );
+	assert.ok( /not a problem with your file/.test( text ),
+		'it has to say whose problem it is' );
+	assert.ok( /sent again by itself/.test( text ),
+		'and that nothing needs doing about it' );
+	assert.ok( /local-swift-codfw/.test( text ),
+		'while keeping what the wiki actually said' );
+
+	var hard = lib.uploadErrorText( 'backend-fail-maxsize', { error: { info: 'too big' } } );
+	assert.ok( !/sent again by itself/.test( hard ),
+		'a file that is simply too large is not going to be retried' );
+} );
+
 /* --------------------------------------------------------------- copyFields */
 
 t( 'copies only the requested fields', function () {
