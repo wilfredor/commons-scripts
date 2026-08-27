@@ -170,7 +170,8 @@ t( 'a description stored without 1= does not make the row look edited', function
 	assert.ok( /untouched/.test( pending ) && /this\.original/.test( pending ),
 		'edited has to mean the user changed a value, not that the writer ' +
 		'produces different bytes' );
-	assert.ok( /body === this\.original\.text/.test( pending ) &&
+	assert.ok( /descriptionKey\( descriptions \) === this\.original\.descriptions/
+		.test( pending ) &&
 		/cats\.join\( '\\u001f' \) === this\.original\.categories/.test( pending ) );
 } );
 
@@ -208,6 +209,169 @@ t( 'one Save for a session of edits, and it does not stop at a refusal', functio
 	// And work that has not been written must not be lost to a stray click.
 	assert.ok( /beforeunload[\s\S]{0,200}editedRows\(\)\.length/.test( source ),
 		'batching means leaving the page can throw work away' );
+} );
+
+/* --------------------------------------------- several descriptions */
+
+t( 'a description in a language code with digits is read, not deleted', function () {
+	// {{es-419|1=...}} did not match the old reader, so it was invisible in
+	// the form and the next save wrote the description without it.
+	var page = PAGE.replace( '{{en|1=A stone bridge}}',
+		'{{en|1=A stone bridge}}\n{{es-419|1=Un puente de piedra}}' );
+	assert.deepStrictEqual( lib.readDescriptions( page ),
+		[ { lang: 'en', text: 'A stone bridge' },
+			{ lang: 'es-419', text: 'Un puente de piedra' } ] );
+	assert.strictEqual(
+		lib.writeDescriptions( page, lib.readDescriptions( page ) ), page,
+		'reading and writing back must not change a byte' );
+} );
+
+t( 'what the reader does not understand is carried through the save', function () {
+	var page = PAGE.replace( '{{en|1=A stone bridge}}',
+		'{{en|1=A stone bridge}}\n{{LangSwitch|de=Steinbrücke|fr=Pont}}' );
+	var read = lib.readDescriptions( page );
+	assert.deepStrictEqual( read[ 1 ],
+		{ lang: '', text: '{{LangSwitch|de=Steinbrücke|fr=Pont}}' },
+		'a template holding several languages is not a description in one' );
+	var out = lib.writeDescriptions( page,
+		[ read[ 0 ], read[ 1 ] ] );
+	assert.ok( out.indexOf( '{{LangSwitch|de=Steinbrücke|fr=Pont}}' ) !== -1,
+		'the writer replaces the whole description, so anything the reader ' +
+		'dropped would be deleted by the next save' );
+} );
+
+t( 'a template that is not a language is left where it stands', function () {
+	// {{location}} is eight letters with no hyphen and no language code is,
+	// so reading it as a description in the language "location" and writing
+	// it back as {{location|1=8.1|-63.5}} was a real risk.
+	var page = PAGE.replace( '{{en|1=A stone bridge}}',
+		'{{en|1=A stone bridge}}{{Location|8.1|-63.5}}' );
+	var read = lib.readDescriptions( page );
+	assert.strictEqual( read.length, 2 );
+	assert.strictEqual( read[ 1 ].lang, '' );
+	assert.strictEqual( read[ 1 ].text, '{{Location|8.1|-63.5}}' );
+} );
+
+t( 'a language code is two or three letters, or it has a hyphen', function () {
+	[ 'en', 'es', 'pt-br', 'es-419', 'zh-classical', 'nan-latn-tailo',
+		'simple', 'nds' ].forEach( function ( code ) {
+		assert.ok( lib.isLanguageCode( code ), code + ' is a language' );
+	} );
+	[ 'location', 'delete', 'information', 'self', 'espanol',
+		'', 'en us', 'Español' ].forEach( function ( name ) {
+		assert.ok( !lib.isLanguageCode( name ), name + ' is not a language' );
+	} );
+	// A three-letter template name cannot be told from a language code by its
+	// shape, and {{own}} is one. What keeps it out is the other half of the
+	// rule: a description is the template's first POSITIONAL parameter, and
+	// {{own}} has none.
+	assert.ok( lib.isLanguageCode( 'own' ) );
+	assert.deepStrictEqual(
+		lib.readDescriptions( PAGE.replace( '{{en|1=A stone bridge}}',
+			'{{en|1=A stone bridge}}{{own}}' ) ),
+		[ { lang: 'en', text: 'A stone bridge' },
+			{ lang: '', text: '{{own}}' } ] );
+} );
+
+t( 'a language name typed instead of a code is refused before it is sent', function () {
+	assert.ok( lib.descriptionProblem( [ { lang: 'espanol', text: 'x' } ] ),
+		'{{espanol|1=x}} is a red link on the file page' );
+	assert.strictEqual( lib.descriptionProblem(
+		[ { lang: 'es', text: 'x' }, { lang: 'pt-br', text: 'y' } ] ), null );
+	assert.strictEqual( lib.descriptionProblem(
+		[ { lang: '', text: '{{LangSwitch|de=x}}' } ] ), null,
+		'a block with no code is how anything unparsed survives' );
+} );
+
+t( 'two descriptions in one language are said, not refused', function () {
+	assert.strictEqual( lib.descriptionNotes(
+		[ { lang: 'en', text: 'a' }, { lang: 'es', text: 'b' } ] ).length, 0 );
+	var notes = lib.descriptionNotes(
+		[ { lang: 'en', text: 'a' }, { lang: 'en', text: 'b' } ] );
+	assert.strictEqual( notes.length, 1 );
+	assert.ok( /\ben\b/.test( notes[ 0 ] ) );
+	assert.strictEqual( lib.descriptionNotes(
+		[ { lang: 'en', text: 'a' }, { lang: 'en', text: '' } ] ).length, 0,
+		'an empty line is not written, so it is not a second description' );
+} );
+
+t( 'an untouched set of descriptions does not look edited', function () {
+	var before = lib.readDescriptions( PAGE );
+	assert.strictEqual( lib.descriptionKey( before ),
+		lib.descriptionKey( [ { lang: 'EN', text: ' A stone bridge ' } ] ),
+		'the case of the code and the spaces around the text are not edits' );
+	assert.notStrictEqual( lib.descriptionKey( before ),
+		lib.descriptionKey( before.concat( [ { lang: 'es', text: 'Puente' } ] ) ) );
+} );
+
+t( 'writing several descriptions writes one template per language', function () {
+	var out = lib.writeDescriptions( PAGE, [
+		{ lang: 'en', text: 'A stone bridge' },
+		{ lang: 'es', text: 'Un puente de piedra' },
+		{ lang: '', text: '{{LangSwitch|de=Brücke}}' }
+	] );
+	assert.ok( out.indexOf( '|description={{en|1=A stone bridge}}\n' +
+		'{{es|1=Un puente de piedra}}\n{{LangSwitch|de=Brücke}}\n|date=' ) !== -1,
+		'one per line, the unparsed one as it stands, and the newline the ' +
+		'page had before |date= kept' );
+} );
+
+/* ------------------------------------------------------- autocomplete */
+
+var LANGS = [
+	{ code: 'en', autonym: 'English', name: 'English' },
+	{ code: 'es', autonym: 'español', name: 'Spanish' },
+	{ code: 'es-419', autonym: 'español de América Latina', name: 'Latin American Spanish' },
+	{ code: 'de', autonym: 'Deutsch', name: 'German' },
+	{ code: 'nds', autonym: 'Plattdüütsch', name: 'Low German' },
+	{ code: 'fr', autonym: 'français', name: 'French' }
+];
+
+t( 'the code that was typed comes first', function () {
+	var hits = lib.matchLanguages( LANGS, 'es', [] );
+	assert.strictEqual( hits[ 0 ].code, 'es', 'exact before es-419' );
+	assert.strictEqual( hits[ 1 ].code, 'es-419' );
+} );
+
+t( 'a language can be found by its own name or by its English one', function () {
+	assert.strictEqual( lib.matchLanguages( LANGS, 'deutsch', [] )[ 0 ].code, 'de' );
+	assert.strictEqual( lib.matchLanguages( LANGS, 'german', [] )[ 0 ].code, 'de',
+		'somebody who does not read German knows it as German' );
+	assert.strictEqual( lib.matchLanguages( LANGS, 'españ', [] )[ 0 ].code, 'es' );
+	assert.deepStrictEqual( lib.matchLanguages( LANGS, 'klingon', [] ), [] );
+} );
+
+t( 'an empty box offers the languages this file and this user use', function () {
+	var hits = lib.matchLanguages( LANGS, '', [ 'fr', 'de' ] );
+	assert.strictEqual( hits[ 0 ].code, 'fr' );
+	assert.strictEqual( hits[ 1 ].code, 'de' );
+	assert.strictEqual( hits.length, LANGS.length, 'and then the rest of them' );
+	assert.strictEqual( lib.matchLanguages( LANGS, '', [], 2 ).length, 2 );
+} );
+
+t( 'a preferred language does not outrank what was actually typed', function () {
+	var hits = lib.matchLanguages( LANGS, 'de', [ 'nds' ] );
+	assert.strictEqual( hits[ 0 ].code, 'de',
+		'typing de and being offered Low German first is the widget arguing' );
+} );
+
+/* ---------------------------------------------------- tick a range */
+
+t( 'shift-click ticks the rows in between', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-listfiles-editor.js' ), 'utf8' );
+	var range = source.slice( source.indexOf( 'function tickRange' ),
+		source.indexOf( 'var CSS = [' ) );
+	assert.ok( /Math\.min\( from, to \)/.test( range ) &&
+		/Math\.max\( from, to \)/.test( range ),
+		'a range is a range whichever end was clicked first' );
+	var decorate = source.slice( source.indexOf( 'function decorate' ),
+		source.indexOf( 'function tickRange' ) );
+	assert.ok( /e\.shiftKey/.test( decorate ) && /order\.push\( title \)/.test( decorate ),
+		'the range is the rows of the table in the order the table shows them' );
+	assert.ok( /this\.checked/.test( decorate ) && !/check\.isSelected\(\)/.test( decorate ),
+		'OOUI reads its own flag back from a setTimeout, so during the click ' +
+		'the input is right and the widget is not' );
 } );
 
 console.log( '\n' + passed + ' assertions groups passed' );

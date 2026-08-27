@@ -246,7 +246,7 @@ PAGES['User:Wilfredor/commons-listfiles-editor'] = doc(
     'commons-listfiles-editor',
     infobox('commons-listfiles-editor',
             'Rename, describe and categorise files from Special:ListFiles',
-            '[[User:Wilfredor|Wilfredor]]', 'Maintained', '2026-08-25',
+            '[[User:Wilfredor|Wilfredor]]', 'Maintained', '2026-08-27',
             SHOT % ('ListFiles editor user script on Wikimedia Commons.jpg',
                     'A row of [[Special:ListFiles]] opened for editing')),
     """== Overview ==
@@ -257,8 +257,9 @@ PAGES['User:Wilfredor/commons-listfiles-editor'] = doc(
 
 == What it adds ==
 
-* A '''pencil''' in every row. It opens a form under that row with the file's '''name''', its '''description''' and its '''categories''', read from the file page itself.
-* A '''tick box''' in every row, and a bar above the table that adds or removes one category across every ticked file, one page at a time.
+* A '''pencil''' in every row. It opens a form under that row with the file's '''name''', its '''descriptions''' and its '''categories''', read from the file page itself.
+* '''One line per language''' in that form. A file page can describe the file in as many languages as it likes, so the form shows every one it has, the language box completes the code as it is typed, and ''Add a description'' gives the file another one.
+* A '''tick box''' in every row, and a bar above the table that adds or removes one category across every ticked file, one page at a time. The boxes take a '''shift-click''': tick one, shift-click another, and every row between them follows.
 
 == What it does not do ==
 

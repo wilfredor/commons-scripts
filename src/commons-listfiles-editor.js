@@ -11,8 +11,10 @@
  * each file page, editing, going back, losing your place, and doing it again.
  *
  * So the editing happens here. Every row gets a form that renames the file,
- * rewrites the description and edits the categories, and a bar at the top does
- * a category to every ticked file at once.
+ * rewrites the description in every language it carries, and edits the
+ * categories, and a bar at the top does a category to every ticked file at
+ * once. The tick boxes take a shift-click the way a file manager does: tick
+ * one, shift-click another, and every row between them follows.
  *
  * What it does NOT do
  * -------------------
@@ -42,9 +44,23 @@
 		],
 		DEFAULT_MOVE_REASON = 'File renamed: the uploader asked for a name that ' +
 			'describes what the file shows ([[COM:FR#1|criterion 1]])',
+		// Of the 1434 language codes MediaWiki knows, exactly one has more
+		// than three letters and no hyphen. Checked against the list on
+		// 2026-08-27; it is what tells {{en|1=text}} apart from
+		// {{location|8.1|-63.5}} sitting inside a description.
+		LANG_ONE_WORD = { simple: true },
+		MAJOR_LANGUAGES = [ 'en', 'es', 'fr', 'de', 'pt', 'it', 'ru', 'zh',
+			'ja', 'ar', 'nl', 'pl' ],
 		api = null,
 		overlay = null,
-		rows = {};
+		rows = {},
+		// The rows in the order the table shows them, which is the order a
+		// shift-click means. Object keys would very nearly do, and "very
+		// nearly" is not what a range selection can be built on.
+		order = [],
+		lastTicked = null,
+		languages = null,
+		LanguageInput = null;
 
 	/* ------------------------------------------------------- wikitext */
 
@@ -156,7 +172,95 @@
 	}
 
 	/**
-	 * The description as the editor should show it: one text per language.
+	 * Is this template name a language code?
+	 *
+	 * The shape first: letters, digits and hyphens, which is how es-419 and
+	 * nan-latn-tailo are written. Then the rule that does the real work: every
+	 * code MediaWiki knows is two or three letters, or carries a hyphen, and
+	 * the only exception is "simple". Without that second half, {{location|8.1|
+	 * -63.5}} and {{delete|reason}} read as descriptions in the languages
+	 * "location" and "delete", and the next save rewrites them.
+	 *
+	 * @param {string} name
+	 * @return {boolean}
+	 */
+	function isLanguageCode( name ) {
+		var code = String( name || '' ).trim().toLowerCase();
+		if ( code.length > 16 || !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test( code ) ) {
+			return false;
+		}
+		return code.length <= 3 || code.indexOf( '-' ) !== -1 ||
+			LANG_ONE_WORD[ code ] === true;
+	}
+
+	/**
+	 * Where the template that starts at `from` ends, or -1 if it never does.
+	 *
+	 * @param {string} s
+	 * @param {number} from Index of the opening braces
+	 * @return {number} Index just past the closing braces
+	 */
+	function templateEnd( s, from ) {
+		var depth = 0,
+			i = from;
+		while ( i < s.length ) {
+			var two = s.slice( i, i + 2 );
+			if ( two === '{{' ) {
+				depth++;
+				i += 2;
+				continue;
+			}
+			if ( two === '}}' ) {
+				depth--;
+				i += 2;
+				if ( depth <= 0 ) {
+					return i;
+				}
+				continue;
+			}
+			i++;
+		}
+		return -1;
+	}
+
+	/**
+	 * The description a language template holds, or null when it is not one.
+	 *
+	 * The text has to be the template's FIRST POSITIONAL parameter. That is
+	 * what keeps {{LangSwitch|en=a|de=b}} and {{Multilingual description|...}}
+	 * out: they carry named parameters and hold several languages at once, and
+	 * reading one as a description would delete the rest on the next save.
+	 *
+	 * @param {string} inner The template's text, without the braces
+	 * @return {Object|null} { lang, text }
+	 */
+	function languageBlock( inner ) {
+		var parts = splitParams( inner ),
+			name = parts[ 0 ].text.trim();
+		if ( parts.length < 2 || !isLanguageCode( name ) ) {
+			return null;
+		}
+		var body = parts.slice( 1 ).map( function ( part ) {
+				return part.text;
+			} ).join( '|' ),
+			named = body.match( /^\s*([A-Za-z0-9_ -]+?)\s*=/ );
+		if ( named && named[ 1 ] !== '1' ) {
+			return null;
+		}
+		return {
+			lang: name.toLowerCase(),
+			text: body.replace( /^\s*1\s*=/, '' ).trim()
+		};
+	}
+
+	/**
+	 * The description as the editor should show it: one text per language, in
+	 * the order the page writes them.
+	 *
+	 * Anything in there that is NOT a language template comes back as an entry
+	 * with no language holding its wikitext as it stands. It has to: the writer
+	 * replaces the whole description with what this returns, so a block this
+	 * reader failed to understand is a block the next save would delete.
 	 *
 	 * @param {string} text Page wikitext
 	 * @return {Object[]} { lang, text }, possibly empty
@@ -168,15 +272,48 @@
 		}
 		var value = span.value.trim(),
 			out = [],
-			re = /\{\{\s*([a-z][a-z-]{1,11})\s*\|\s*(?:1\s*=\s*)?([\s\S]*?)\}\}(?=\s*(?:\{\{|$))/gi,
-			m;
-		while ( ( m = re.exec( value ) ) !== null ) {
-			out.push( { lang: m[ 1 ].toLowerCase(), text: m[ 2 ].trim() } );
+			from = 0,
+			i = 0;
+
+		function keepRaw( to ) {
+			var raw = value.slice( from, to ).trim();
+			if ( raw ) {
+				out.push( { lang: '', text: raw } );
+			}
 		}
-		if ( !out.length && value ) {
-			out.push( { lang: '', text: value } );
+
+		while ( i < value.length ) {
+			if ( value.slice( i, i + 2 ) !== '{{' ) {
+				i++;
+				continue;
+			}
+			var end = templateEnd( value, i );
+			if ( end === -1 ) {
+				break;
+			}
+			var block = languageBlock( value.slice( i + 2, end - 2 ) );
+			if ( block ) {
+				keepRaw( i );
+				out.push( block );
+				from = end;
+			}
+			i = end;
 		}
+		keepRaw( value.length );
 		return out;
+	}
+
+	/**
+	 * One string for a set of descriptions, so two of them can be compared.
+	 *
+	 * @param {Object[]} descriptions
+	 * @return {string}
+	 */
+	function descriptionKey( descriptions ) {
+		return ( descriptions || [] ).map( function ( d ) {
+			return String( d.lang || '' ).trim().toLowerCase() + '\u001e' +
+				String( d.text || '' ).trim();
+		} ).join( '\u001f' );
 	}
 
 	/**
@@ -205,6 +342,134 @@
 			trail = ( span.value.match( /[ \t\n]*$/ ) || [ '' ] )[ 0 ];
 		return text.slice( 0, span.start ) + lead + value + trail +
 			text.slice( span.end );
+	}
+
+	/**
+	 * Why these descriptions cannot be written, or null.
+	 *
+	 * @param {Object[]} descriptions { lang, text }
+	 * @return {string|null}
+	 */
+	function descriptionProblem( descriptions ) {
+		var bad = null;
+		( descriptions || [] ).forEach( function ( d ) {
+			var lang = String( d.lang || '' ).trim();
+			if ( bad || !lang || isLanguageCode( lang ) ) {
+				return;
+			}
+			bad = '"' + lang + '" is not a language code. Commons wants the ' +
+				'code and not the name, like es for espanol, because the ' +
+				'description is written as a template with that name on it.';
+		} );
+		return bad;
+	}
+
+	/**
+	 * What is worth saying about these descriptions without refusing them.
+	 *
+	 * Both of these are legitimate. Two descriptions in one language happen on
+	 * old file pages, and a block with no code is how anything this reader did
+	 * not understand, a {{LangSwitch}} among them, is carried through a save.
+	 *
+	 * @param {Object[]} descriptions
+	 * @return {string[]}
+	 */
+	function descriptionNotes( descriptions ) {
+		var seen = {},
+			twice = [],
+			raw = 0,
+			notes = [];
+		( descriptions || [] ).forEach( function ( d ) {
+			var lang = String( d.lang || '' ).trim().toLowerCase();
+			if ( !String( d.text || '' ).trim() ) {
+				return;
+			}
+			if ( !lang ) {
+				raw++;
+				return;
+			}
+			if ( seen[ lang ] === true && twice.indexOf( lang ) === -1 ) {
+				twice.push( lang );
+			}
+			seen[ lang ] = true;
+		} );
+		if ( twice.length ) {
+			notes.push( 'This file has more than one description in ' +
+				twice.join( ' and ' ) + '. The file page will show each of them.' );
+		}
+		if ( raw === 1 ) {
+			notes.push( 'One line has no language code, so it goes in as the ' +
+				'wikitext it is.' );
+		} else if ( raw > 1 ) {
+			notes.push( raw + ' lines have no language code, so they go in as ' +
+				'the wikitext they are.' );
+		}
+		return notes;
+	}
+
+	/**
+	 * The languages worth offering for what has been typed.
+	 *
+	 * Matched against the code, the autonym and the name in the reader's own
+	 * language, because somebody looking for German knows it as de, as Deutsch
+	 * or as German and not always the same one on the same day. An exact code
+	 * wins, then a code that starts that way, then a name that does; the
+	 * languages this file and this user already use break the ties.
+	 *
+	 * @param {Object[]} list { code, autonym, name }
+	 * @param {string} query
+	 * @param {string[]} preferred Codes to float to the top
+	 * @param {number} [limit]
+	 * @return {Object[]}
+	 */
+	function matchLanguages( list, query, preferred, limit ) {
+		var q = String( query || '' ).trim().toLowerCase(),
+			top = {},
+			hits = [];
+		( preferred || [] ).forEach( function ( code, i ) {
+			var key = String( code || '' ).toLowerCase();
+			if ( key && top[ key ] === undefined ) {
+				top[ key ] = i;
+			}
+		} );
+		( list || [] ).forEach( function ( entry ) {
+			var code = String( entry.code || '' ).toLowerCase(),
+				autonym = String( entry.autonym || '' ).toLowerCase(),
+				name = String( entry.name || '' ).toLowerCase(),
+				rank;
+			if ( !q ) {
+				rank = 4;
+			} else if ( code === q ) {
+				rank = 0;
+			} else if ( code.indexOf( q ) === 0 ) {
+				rank = 1;
+			} else if ( autonym.indexOf( q ) === 0 || name.indexOf( q ) === 0 ) {
+				rank = 2;
+			} else if ( code.indexOf( q ) !== -1 || autonym.indexOf( q ) !== -1 ||
+				name.indexOf( q ) !== -1 ) {
+				rank = 3;
+			} else {
+				return;
+			}
+			hits.push( {
+				entry: entry,
+				rank: rank,
+				preferred: top[ code ] === undefined ? 999 : top[ code ],
+				code: code
+			} );
+		} );
+		hits.sort( function ( a, b ) {
+			if ( a.rank !== b.rank ) {
+				return a.rank - b.rank;
+			}
+			if ( a.preferred !== b.preferred ) {
+				return a.preferred - b.preferred;
+			}
+			return a.code < b.code ? -1 : ( a.code > b.code ? 1 : 0 );
+		} );
+		return hits.slice( 0, limit || 12 ).map( function ( hit ) {
+			return hit.entry;
+		} );
 	}
 
 	/**
@@ -339,6 +604,128 @@
 		return api.postWithEditToken( params );
 	}
 
+	/* ----------------------------------------------------- languages */
+
+	/**
+	 * Every language MediaWiki knows, asked for once.
+	 *
+	 * The list is 1434 languages and about 90 kB, so it is fetched the first
+	 * time somebody opens a language box, never on page load, and the same
+	 * promise is handed to every row afterwards.
+	 *
+	 * @return {jQuery.Promise} resolving to [ { code, autonym, name } ]
+	 */
+	function languageList() {
+		if ( !languages ) {
+			languages = api.get( {
+				action: 'query', meta: 'languageinfo',
+				liprop: 'code|autonym|name',
+				uselang: mw.config.get( 'wgUserLanguage' ) || 'en',
+				formatversion: 2
+			} ).then( function ( data ) {
+				var info = ( data.query || {} ).languageinfo || {};
+				return Object.keys( info ).map( function ( code ) {
+					return {
+						code: code,
+						autonym: info[ code ].autonym || code,
+						name: info[ code ].name || ''
+					};
+				} );
+			}, function () {
+				// Not having the list is no reason to stop somebody typing es.
+				return $.Deferred().resolve( [] ).promise();
+			} );
+		}
+		return languages;
+	}
+
+	/**
+	 * The language box: a text field that completes what is typed into it.
+	 *
+	 * Defined here rather than at the top of the file because it inherits from
+	 * OOUI, which is not loaded until the modules arrive.
+	 */
+	function defineLanguageInput() {
+		if ( LanguageInput || !OO.ui.mixin || !OO.ui.mixin.LookupElement ) {
+			return;
+		}
+
+		function Widget( config ) {
+			Widget.super.call( this, config );
+			OO.ui.mixin.LookupElement.call( this, $.extend( {
+				allowSuggestionsWhenEmpty: true,
+				$overlay: overlay || true
+			}, config ) );
+			var widget = this;
+			this.preferred = ( config || {} ).preferred || [];
+			this.remembered = null;
+			// Clicking a box that already says "en" should not mean selecting
+			// three characters by hand before typing. It empties itself, which
+			// is also what opens the whole list, and puts back what was there
+			// if the box is left without choosing anything.
+			this.$input.on( 'focus', function () {
+				if ( widget.getValue() ) {
+					widget.remembered = widget.getValue();
+					widget.setValue( '' );
+				}
+			} );
+			this.$input.on( 'blur', function () {
+				if ( !widget.getValue() && widget.remembered ) {
+					widget.setValue( widget.remembered );
+				}
+				widget.remembered = null;
+			} );
+		}
+		OO.inheritClass( Widget, OO.ui.TextInputWidget );
+		OO.mixinClass( Widget, OO.ui.mixin.LookupElement );
+
+		/**
+		 * The code this box stands for, which during a click is not the empty
+		 * field: a global Save pressed while a language box has focus must not
+		 * write a description with no language on it.
+		 *
+		 * @return {string}
+		 */
+		Widget.prototype.getCode = function () {
+			return String( this.getValue().trim() || this.remembered || '' )
+				.toLowerCase();
+		};
+
+		Widget.prototype.getLookupRequest = function () {
+			var widget = this,
+				deferred = $.Deferred();
+			languageList().then( function ( list ) {
+				deferred.resolve( matchLanguages( list, widget.getValue(),
+					widget.preferred ) );
+			}, function () {
+				deferred.resolve( [] );
+			} );
+			// OOUI calls abort() on this the moment the next keystroke
+			// supersedes it, and there is nothing here to abort: the list is
+			// fetched once and everything after that is matching in memory.
+			return deferred.promise( { abort: function () {} } );
+		};
+
+		Widget.prototype.getLookupCacheDataFromResponse = function ( response ) {
+			return response || [];
+		};
+
+		Widget.prototype.getLookupMenuOptionsFromData = function ( data ) {
+			return ( data || [] ).map( function ( entry ) {
+				var label = entry.code + '  ' + entry.autonym;
+				if ( entry.name &&
+					entry.name.toLowerCase() !== entry.autonym.toLowerCase() ) {
+					label += ' (' + entry.name + ')';
+				}
+				return new OO.ui.MenuOptionWidget( {
+					data: entry.code, label: label
+				} );
+			} );
+		};
+
+		LanguageInput = Widget;
+	}
+
 	/* ------------------------------------------------------------ ui */
 
 	function fileTitleOf( tr ) {
@@ -391,8 +778,7 @@
 	RowEditor.prototype.build = function ( page ) {
 		var self = this,
 			bare = this.title.replace( /^File:/, '' ),
-			descriptions = readDescriptions( page.text ),
-			first = descriptions[ 0 ] || { lang: 'en', text: '' };
+			descriptions = readDescriptions( page.text );
 
 		this.fName = new OO.ui.TextInputWidget( { value: bare } );
 		this.fReason = new OO.ui.TextInputWidget( {
@@ -410,13 +796,27 @@
 			label: 'Name', align: 'top'
 		} );
 
-		this.fLang = new OO.ui.TextInputWidget( {
-			value: first.lang || 'en', classes: [ 'clf-lang' ]
+		// A file can say the same thing in six languages and often should, so
+		// the form holds as many lines as the page does and can grow another.
+		this.descRows = [];
+		this.hasDescriptionSlot = !!descriptionSpan( page.text );
+		this.$descList = $( '<div>' ).addClass( 'clf-desc-list' );
+		this.addLine = new OO.ui.ButtonWidget( {
+			label: 'Add a description', icon: 'add', framed: false,
+			classes: [ 'clf-add-desc' ]
 		} );
-		this.fDesc = new OO.ui.MultilineTextInputWidget( {
-			value: first.text, rows: 3, autosize: true
+		this.addLine.on( 'click', function () {
+			self.addDescription( '', '', true );
 		} );
-		this.otherLanguages = descriptions.slice( 1 );
+		var descBox = new OO.ui.Widget( { classes: [ 'clf-desc-box' ] } );
+		descBox.$element.append( this.$descList, this.addLine.$element );
+		this.descField = new OO.ui.FieldLayout( descBox, {
+			label: 'Description', align: 'top',
+			help: 'The description on the file page, inside ' +
+				'{{Information}}, one line per language. The "Description" ' +
+				'column of this table is the upload comment, which nothing ' +
+				'can edit.'
+		} );
 
 		this.fCats = new mw.widgets.CategoryMultiselectWidget( {
 			api: new mw.Api(), $overlay: overlay || true
@@ -431,14 +831,14 @@
 		// untouched row from claiming it has unsaved work.
 		this.original = {
 			name: bare,
-			lang: first.lang || 'en',
-			text: first.text,
+			descriptions: descriptionKey( descriptions ),
 			categories: readCategories( page.text ).join( '\u001f' )
 		};
 
 		// The toolbar's count is this question asked of every open row, so it
-		// has to be asked again whenever any of them changes.
-		[ this.fName, this.fLang, this.fDesc, this.fCats ].forEach( function ( widget ) {
+		// has to be asked again whenever any of them changes. The description
+		// lines wire themselves up as they are built.
+		[ this.fName, this.fCats ].forEach( function ( widget ) {
 			widget.on( 'change', refreshGlobalSave );
 		} );
 
@@ -455,9 +855,6 @@
 		this.status = new OO.ui.LabelWidget( { label: '' } );
 		this.status.$element.addClass( 'clf-status' );
 
-		var langAndDesc = new OO.ui.Widget( { classes: [ 'clf-desc-line' ] } );
-		langAndDesc.$element.append( this.fLang.$element, this.fDesc.$element );
-
 		this.$panel.empty().append( new OO.ui.FieldsetLayout( {
 			classes: [ 'clf-fields' ],
 			items: [
@@ -468,27 +865,121 @@
 				new OO.ui.FieldLayout( this.keepRedirect, {
 					label: 'Leave a redirect behind', align: 'inline'
 				} ),
-				new OO.ui.FieldLayout( langAndDesc, {
-					label: 'Description', align: 'top',
-					help: 'The description on the file page, inside ' +
-						'{{Information}}. The "Description" column of this table ' +
-						'is the upload comment, which nothing can edit.'
-				} ),
+				this.descField,
 				new OO.ui.FieldLayout( this.fCats, {
 					label: 'Categories', align: 'top'
 				} )
 			]
 		} ).$element );
-		if ( this.otherLanguages.length ) {
-			this.$panel.append( $( '<div>' ).addClass( 'clf-note' ).text(
-				'This file also has a description in ' +
-				this.otherLanguages.map( function ( d ) {
-					return d.lang;
-				} ).join( ', ' ) + '. Those are left exactly as they are.' ) );
-		}
 		this.$panel.append( $( '<div>' ).addClass( 'clf-actions' ).append(
 			this.save.$element, this.cancel.$element, this.status.$element
 		) );
+
+		descriptions.forEach( function ( d ) {
+			self.addDescription( d.lang, d.text );
+		} );
+		if ( !this.hasDescriptionSlot ) {
+			// Nowhere to put one. Saying so beats an empty box that swallows
+			// whatever is typed into it.
+			this.addLine.setDisabled( true );
+			this.descField.setNotices( [ 'The first template on this page has ' +
+				'no description parameter, so there is nowhere here to write ' +
+				'one. The name and the categories still work.' ] );
+		} else if ( !descriptions.length ) {
+			this.addDescription( mw.config.get( 'wgUserLanguage' ) || 'en', '' );
+		} else {
+			this.updateDescriptionNotes();
+		}
+	};
+
+	/**
+	 * One more description on this file, in a language of its own.
+	 *
+	 * @param {string} lang
+	 * @param {string} text
+	 * @param {boolean} [focus] Put the cursor in the new language box
+	 * @return {Object} The line that was added
+	 */
+	RowEditor.prototype.addDescription = function ( lang, text, focus ) {
+		var self = this,
+			entry = {};
+		entry.lang = LanguageInput ?
+			new LanguageInput( {
+				value: lang, classes: [ 'clf-lang' ], placeholder: 'code',
+				preferred: this.preferredLanguages()
+			} ) :
+			new OO.ui.TextInputWidget( { value: lang, classes: [ 'clf-lang' ] } );
+		entry.text = new OO.ui.MultilineTextInputWidget( {
+			value: text, rows: 3, autosize: true
+		} );
+		entry.remove = new OO.ui.ButtonWidget( {
+			icon: 'trash', framed: false, title: 'Take this description off'
+		} );
+		entry.remove.on( 'click', function () {
+			self.removeDescription( entry );
+		} );
+		entry.$line = $( '<div>' ).addClass( 'clf-desc-line' ).append(
+			entry.lang.$element, entry.text.$element, entry.remove.$element
+		);
+		[ entry.lang, entry.text ].forEach( function ( widget ) {
+			widget.on( 'change', function () {
+				self.updateDescriptionNotes();
+				refreshGlobalSave();
+			} );
+		} );
+		this.descRows.push( entry );
+		this.$descList.append( entry.$line );
+		if ( focus ) {
+			entry.lang.focus();
+		}
+		return entry;
+	};
+
+	/** Take one description line off the form. */
+	RowEditor.prototype.removeDescription = function ( entry ) {
+		this.descRows = this.descRows.filter( function ( other ) {
+			return other !== entry;
+		} );
+		entry.$line.remove();
+		this.updateDescriptionNotes();
+		refreshGlobalSave();
+	};
+
+	/**
+	 * What the description lines say now, in the order they are shown.
+	 *
+	 * @return {Object[]} { lang, text }
+	 */
+	RowEditor.prototype.descriptions = function () {
+		return ( this.descRows || [] ).map( function ( entry ) {
+			return {
+				lang: entry.lang.getCode ? entry.lang.getCode() :
+					entry.lang.getValue().trim().toLowerCase(),
+				text: entry.text.getValue().trim()
+			};
+		} );
+	};
+
+	/**
+	 * The codes an empty language box should offer first: the ones this file
+	 * already uses, then the ones this reader is likely to write in.
+	 *
+	 * @return {string[]}
+	 */
+	RowEditor.prototype.preferredLanguages = function () {
+		return ( this.descRows || [] ).map( function ( entry ) {
+			return entry.lang.getValue().trim().toLowerCase();
+		} ).concat( [
+			mw.config.get( 'wgUserLanguage' ), mw.config.get( 'wgContentLanguage' )
+		] ).concat( MAJOR_LANGUAGES ).filter( Boolean );
+	};
+
+	/** Say what is odd about the description lines, without refusing them. */
+	RowEditor.prototype.updateDescriptionNotes = function () {
+		if ( !this.descField || !this.hasDescriptionSlot ) {
+			return;
+		}
+		this.descField.setNotices( descriptionNotes( this.descriptions() ) );
 	};
 
 	/** Say something in the row's own status line. */
@@ -505,7 +996,7 @@
 	 * and the one that saves the lot cannot disagree about it — and so the
 	 * count in the toolbar is the same question, asked cheaply.
 	 *
-	 * @return {Object|null} { bare, wanted, text, changedPage }
+	 * @return {Object|null} { bare, wanted, text, descriptions, changedPage }
 	 */
 	RowEditor.prototype.pending = function () {
 		if ( !this.page || !this.fName ) {
@@ -513,26 +1004,23 @@
 		}
 		var bare = this.title.replace( /^File:/, '' ),
 			wanted = this.fName.getValue().trim(),
-			lang = this.fLang.getValue().trim().toLowerCase(),
-			body = this.fDesc.getValue(),
+			descriptions = this.descriptions(),
 			cats = this.fCats.getValue(),
 			untouched = this.original &&
 				wanted === this.original.name &&
-				lang === this.original.lang &&
-				body === this.original.text &&
+				descriptionKey( descriptions ) === this.original.descriptions &&
 				cats.join( '\u001f' ) === this.original.categories;
 		if ( untouched ) {
 			return null;
 		}
-		var descriptions = [ { lang: lang, text: body } ].concat( this.otherLanguages ),
-			text = writeCategories(
-				writeDescriptions( this.page.text, descriptions ), cats
-			);
+		var text = writeCategories(
+			writeDescriptions( this.page.text, descriptions ), cats
+		);
 		if ( text === this.page.text && wanted === bare ) {
 			return null;
 		}
 		return { bare: bare, wanted: wanted, text: text,
-			changedPage: text !== this.page.text };
+			descriptions: descriptions, changedPage: text !== this.page.text };
 	};
 
 	/** Saved, so get out of the way and say so where it will be seen. */
@@ -562,7 +1050,8 @@
 		if ( !job ) {
 			return $.Deferred().resolve( true ).promise();
 		}
-		var problem = renameProblem( job.wanted, job.bare );
+		var problem = renameProblem( job.wanted, job.bare ) ||
+			descriptionProblem( job.descriptions );
 		if ( problem ) {
 			this.$panel.show();
 			this.say( problem, 'bad' );
@@ -822,6 +1311,8 @@
 			Object.keys( rows ).forEach( function ( title ) {
 				rows[ title ].check.setSelected( target );
 			} );
+			// A range has to start from a box somebody clicked.
+			lastTicked = null;
 		} );
 
 		var bar = $( '<div>' ).addClass( 'clf-toolbar' ).append(
@@ -851,15 +1342,54 @@
 			button.on( 'click', function () {
 				editor.toggle();
 			} );
+			// Ticking forty boxes one at a time is the other half of the work
+			// this script exists to end. Tick one, shift-click another, and
+			// every row between them takes the state of the box just clicked,
+			// which is what every file manager and every mail client does.
+			check.$input.on( 'click', function ( e ) {
+				var index = order.indexOf( title );
+				if ( e.shiftKey && lastTicked !== null && lastTicked !== index ) {
+					// The widget's own flag is still the OLD one here: OOUI
+					// reads it back from a setTimeout that has not run yet.
+					// The input itself is already right.
+					tickRange( lastTicked, index, !!this.checked );
+					// A shift-click across a table also selects the text in
+					// it, which looks like something went wrong.
+					if ( window.getSelection ) {
+						window.getSelection().removeAllRanges();
+					}
+				}
+				lastTicked = index;
+			} );
 			var cell = tr.querySelector( '.TablePager_col_img_name' );
 			if ( cell ) {
 				$( cell ).prepend( check.$element, button.$element );
 			}
 			rows[ title ] = { editor: editor, check: check };
+			order.push( title );
 		} );
 	}
 
+	/**
+	 * Every box from one row to another takes the same state.
+	 *
+	 * @param {number} from Row index
+	 * @param {number} to Row index
+	 * @param {boolean} state
+	 */
+	function tickRange( from, to, state ) {
+		var start = Math.min( from, to ),
+			end = Math.max( from, to ),
+			i;
+		for ( i = start; i <= end; i++ ) {
+			if ( rows[ order[ i ] ] ) {
+				rows[ order[ i ] ].check.setSelected( state );
+			}
+		}
+	}
+
 	var CSS = [
+		'.clf-overlay{position:absolute;top:0;left:0;z-index:100}',
 		'.clf-toolbar{display:flex;gap:.5em;align-items:center;flex-wrap:wrap;' +
 			'margin:.6em 0;padding:.5em;border:1px solid var(--border-color-base,#c8ccd1);' +
 			'border-radius:2px}',
@@ -867,9 +1397,12 @@
 		'.clf-toolbar .oo-ui-widget{max-width:28em}',
 		'.clf-panel{padding:.6em 0}',
 		'.clf-fields{max-width:52em}',
-		'.clf-desc-line{display:flex;gap:.5em;align-items:flex-start}',
-		'.clf-desc-line .clf-lang{flex:0 0 5em}',
+		'.clf-desc-line{display:flex;gap:.5em;align-items:flex-start;' +
+			'margin-bottom:.4em}',
+		'.clf-desc-line .clf-lang{flex:0 0 8em}',
 		'.clf-desc-line .oo-ui-multilineTextInputWidget{flex:1 1 auto}',
+		'.clf-desc-box{display:block}',
+		'.clf-add-desc{margin-top:.2em}',
 		'.clf-actions{display:flex;gap:.6em;align-items:center;margin-top:.5em}',
 		'.clf-status{font-size:.9em}',
 		'.clf-ok{color:#14866d}',
@@ -889,6 +1422,11 @@
 			descriptionSpan: descriptionSpan,
 			readDescriptions: readDescriptions,
 			writeDescriptions: writeDescriptions,
+			descriptionKey: descriptionKey,
+			descriptionProblem: descriptionProblem,
+			descriptionNotes: descriptionNotes,
+			isLanguageCode: isLanguageCode,
+			matchLanguages: matchLanguages,
 			readCategories: readCategories,
 			writeCategories: writeCategories,
 			renameProblem: renameProblem
@@ -953,6 +1491,7 @@
 		} );
 		mw.util.addCSS( CSS );
 		overlay = $( '<div>' ).addClass( 'clf-overlay' ).appendTo( document.body );
+		defineLanguageInput();
 		if ( !document.querySelector( 'table.listfiles' ) ) {
 			return;
 		}
