@@ -1349,9 +1349,8 @@
 			check.$input.on( 'click', function ( e ) {
 				var index = order.indexOf( title );
 				if ( e.shiftKey && lastTicked !== null && lastTicked !== index ) {
-					// The widget's own flag is still the OLD one here: OOUI
-					// reads it back from a setTimeout that has not run yet.
-					// The input itself is already right.
+					// The box is already in its new state by the time a click
+					// handler runs, so this is the state the range takes.
 					tickRange( lastTicked, index, !!this.checked );
 					// A shift-click across a table also selects the text in
 					// it, which looks like something went wrong.

@@ -784,10 +784,11 @@
 			options: [],
 			$overlay: overlay || true
 		} );
-		// 12 is room for the longest codes Commons actually has (zh-classical,
-		// roa-tarask), and no room at all for a sentence.
+		// 16 is the longest code Commons actually has (nan-latn-pehoeji, with
+		// nan-latn-tailo behind it), and no room at all for a sentence. It was
+		// 12, which is zh-classical and which those two could not be typed in.
 		input.$input.attr( {
-			maxlength: 12, spellcheck: 'false', autocapitalize: 'off',
+			maxlength: 16, spellcheck: 'false', autocapitalize: 'off',
 			autocomplete: 'off', placeholder: 'en'
 		} );
 		input.lastGood = languageProblem( input.getValue(), null ) ? '' : input.getValue();
@@ -852,6 +853,11 @@
 		return input;
 	}
 
+	// Every code Commons knows is two or three letters, or carries a hyphen.
+	// Counted against siteinfo on 2026-08-27: of its 636 languages exactly one
+	// is neither, and the shape check below was refusing it as not a code.
+	var ONE_WORD_LANGUAGES = { simple: true };
+
 	/**
 	 * @param {string} code
 	 * @param {Object} known Map of code to true, or null when unknown
@@ -862,7 +868,8 @@
 		if ( !value ) {
 			return 'The description needs a language code, such as en or es.';
 		}
-		if ( !/^[a-z]{2,3}(-[a-z0-9]+)*$/.test( value ) ) {
+		if ( !/^[a-z]{2,3}(-[a-z0-9]+)*$/.test( value ) &&
+			ONE_WORD_LANGUAGES[ value ] !== true ) {
 			return '"' + code + '" is not shaped like a language code.';
 		}
 		if ( known && !known[ value ] ) {
@@ -1599,8 +1606,23 @@
 			return 'MediaWiki rejects percent escapes in a title (%20 and the like). ' +
 				'Replace them with the characters they stand for.';
 		}
-		if ( /&[A-Za-z0-9\u0080-\uFFFF]+;/.test( value ) ) {
+		if ( /&(#[0-9]+|#[xX][0-9A-Fa-f]+|[A-Za-z0-9\u0080-\uFFFF]+);/.test( value ) ) {
 			return 'MediaWiki rejects HTML entities in a title (&amp; and the like).';
+		}
+		// The set MediaWiki calls illegal in $wgLegalTitleChars. sanitizeTitle()
+		// takes these out of a name as it is typed, which is why they had not
+		// been seen here; that leaves this the only check standing between a
+		// name that arrived some other way and an illegal-filename error after
+		// the whole file has been transferred.
+		if ( /[#<>[\]|{}]/.test( value ) ) {
+			return 'A title cannot contain # < > [ ] | { or }, so Commons ' +
+				'would refuse this name.';
+		}
+		if ( /(^|\/)\.\.?(\/|$)/.test( value ) ) {
+			return 'A title cannot have . or .. as a step in it.';
+		}
+		if ( value.charAt( 0 ) === ':' ) {
+			return 'A title cannot begin with a colon.';
 		}
 		if ( value.indexOf( '~~~' ) !== -1 ) {
 			return 'A title cannot contain three tildes.';
@@ -1664,8 +1686,12 @@
 		// |source={{own}} for a template that may have no source parameter
 		// would put a red parameter on the file page.
 		[
-			[ field.description, hasDescription( m ) ? descriptionWikitext( m ) :
-				( spec.custom ? '' : descriptionWikitext( m ) ) ],
+			// Nothing to say is written as an empty parameter, which is how a
+			// Commons file page says it. Wrapping nothing in {{en|1=}} put an
+			// empty English description on a page that never had one, which is
+			// what came back when a page with no |description= at all was read
+			// into the fields and written out again.
+			[ field.description, hasDescription( m ) ? descriptionWikitext( m ) : '' ],
 			[ field.date, escapeTemplateValue( m.date || '' ) ],
 			[ field.source, escapeTemplateValue( m.source ||
 				( spec.custom ? '' : '{{own}}' ) ) ],
@@ -5640,12 +5666,21 @@
 			if ( e.shiftKey && lastTicked !== null && lastTicked !== index ) {
 				var from = Math.min( lastTicked, index ),
 					to = Math.max( lastTicked, index ),
+					// isSelected() is safe to ask here even though OOUI syncs
+					// its own flag from a setTimeout that has not run yet: it
+					// re-reads the input before answering. Checked against the
+					// deployed OOUI on 2026-08-27.
 					state = row.check.isSelected();
 				jobs.slice( from, to + 1 ).forEach( function ( j ) {
 					if ( rows[ j.id ] ) {
 						rows[ j.id ].check.setSelected( state );
 					}
 				} );
+				// A shift-click across a list also selects the text in it,
+				// which looks like something went wrong.
+				if ( window.getSelection ) {
+					window.getSelection().removeAllRanges();
+				}
 			}
 			lastTicked = index;
 		} );

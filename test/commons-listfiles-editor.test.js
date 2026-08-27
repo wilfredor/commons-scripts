@@ -369,9 +369,8 @@ t( 'shift-click ticks the rows in between', function () {
 		source.indexOf( 'function tickRange' ) );
 	assert.ok( /e\.shiftKey/.test( decorate ) && /order\.push\( title \)/.test( decorate ),
 		'the range is the rows of the table in the order the table shows them' );
-	assert.ok( /this\.checked/.test( decorate ) && !/check\.isSelected\(\)/.test( decorate ),
-		'OOUI reads its own flag back from a setTimeout, so during the click ' +
-		'the input is right and the widget is not' );
+	assert.ok( /this\.checked/.test( decorate ),
+		'the state the range takes is the state of the box that was clicked' );
 } );
 
 console.log( '\n' + passed + ' assertions groups passed' );

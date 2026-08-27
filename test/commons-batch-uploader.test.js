@@ -1106,6 +1106,27 @@ t( 'a language code that is not a language is caught', function () {
 	assert.ok( /needs a language code/.test( lib.languageProblem( '', known ) ) );
 } );
 
+t( 'the one language code that is a whole word is still a language', function () {
+	// Counted against siteinfo: of the 636 languages Commons knows, "simple"
+	// is the only one that is neither two or three letters nor hyphenated, and
+	// the shape check refused it before the list was ever consulted.
+	assert.strictEqual( lib.languageProblem( 'simple', { simple: true } ), null );
+	assert.ok( /no language/.test( lib.languageProblem( 'simple', { en: true } ) ),
+		'and it is still the wiki that decides whether it exists' );
+	assert.ok( /not shaped like/.test( lib.languageProblem( 'espanol', null ) ),
+		'a language NAME is still not a code' );
+} );
+
+t( 'the language box has room for the longest code Commons has', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var box = source.slice( source.indexOf( 'function makeLanguageInput' ),
+		source.indexOf( 'function languageProblem' ) );
+	var cap = /maxlength: (\d+)/.exec( box );
+	assert.ok( cap && Number( cap[ 1 ] ) >= 'nan-latn-pehoeji'.length,
+		'nan-latn-pehoeji is 16 characters and could not be typed into 12' );
+} );
+
 t( 'an unverifiable code is accepted rather than invented', function () {
 	assert.strictEqual( lib.languageProblem( 'xy', null ), null,
 		'if siteinfo could not be read we must not block a real language' );
@@ -1141,6 +1162,33 @@ t( 'titles MediaWiki rejects outright are caught here, not by the server', funct
 		assert.ok( problem && cases[ name ].test( problem ),
 			name + ' -> ' + problem );
 	} );
+} );
+
+t( 'a character MediaWiki refuses is caught before the file is sent', function () {
+	// Asked of the API on 2026-08-27, title by title: every one of these comes
+	// back invalid. sanitizeTitle() takes them out of a name as it is typed,
+	// so this is the check for a name that arrived by any other route.
+	var cases = {
+		'A [bridge].jpg': /# < > \[ \] \| \{ or \}/,
+		'A {template}.jpg': /# < > \[ \] \| \{ or \}/,
+		'A|pipe.jpg': /# < > \[ \] \| \{ or \}/,
+		'A#hash.jpg': /# < > \[ \] \| \{ or \}/,
+		'A<b>.jpg': /# < > \[ \] \| \{ or \}/,
+		'../Photo.jpg': /step in it/,
+		'./Photo.jpg': /step in it/,
+		'a/./b.jpg': /step in it/,
+		'::Photo.jpg': /begin with a colon/,
+		'A&#124;b.jpg': /HTML entities/
+	};
+	Object.keys( cases ).forEach( function ( name ) {
+		var problem = lib.titleProblem( name, ACCEPTS );
+		assert.ok( problem && cases[ name ].test( problem ), name + ' -> ' + problem );
+	} );
+	assert.strictEqual( lib.titleProblem( 'Rio Orinoco at dawn.jpg', ACCEPTS ), null );
+	assert.strictEqual( lib.titleProblem( 'Rue de l&apos.jpg', ACCEPTS ), null,
+		'an ampersand is a legal character; only a reference is not' );
+	assert.strictEqual( lib.titleProblem( 'a/b.jpg', ACCEPTS ), null,
+		'a slash is legal, and only . and .. as steps are not' );
 } );
 
 t( 'the length limit is in bytes, as MediaWiki counts it', function () {
@@ -2696,6 +2744,43 @@ t( 'the workspace lives on a real page, not in a modal', function () {
 		'no dialog shell should remain, only the note about removing it' );
 	assert.strictEqual( source.indexOf( 'new OO.ui.WindowManager' ), -1,
 		'and no window manager to hold one' );
+} );
+
+t( 'nothing to say is written as nothing, not as an empty English template', function () {
+	// Met on a real file page: {{Information}} with no |description= at all.
+	// Reading it into the fields and writing it back added
+	// |description={{en|1=}}, an empty English description on a page that
+	// never had one.
+	var page = [
+		'=={{int:filedesc}}==',
+		'{{Information',
+		'|source={{Own work}}',
+		'|date=2026-03-28',
+		'|author=[[User:Someone|Someone]]',
+		'}}',
+		'',
+		'=={{int:license-header}}==',
+		'{{self|cc-by-4.0}}'
+	].join( '\n' );
+	var back = lib.fieldsFromWikitext( page, {} ),
+		out = lib.buildWikitext( { meta: back.meta } );
+	assert.ok( out.indexOf( '{{en|1=}}' ) === -1, out );
+	assert.ok( out.indexOf( '|description=\n' ) !== -1,
+		'the parameter is still offered, with nothing in it' );
+	assert.strictEqual( lib.buildWikitext( { meta: lib.fieldsFromWikitext( out, {} ).meta } ),
+		out, 'and reading it again changes nothing' );
+} );
+
+t( 'a shift-click ticks a range and leaves no text selected behind it', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var handler = source.slice( source.indexOf( 'Shift-click ticks everything' ),
+		source.indexOf( 'this.title = new OO.ui.LabelWidget' ) );
+	assert.ok( /Math\.min\( lastTicked, index \)/.test( handler ) &&
+		/Math\.max\( lastTicked, index \)/.test( handler ),
+		'a range is a range whichever end was clicked first' );
+	assert.ok( /removeAllRanges/.test( handler ),
+		'shift-clicking across a list also selects the text in it' );
 } );
 
 console.log( '\n' + pass + ' assertions groups passed' );
