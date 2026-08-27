@@ -1398,6 +1398,33 @@
 	 */
 	var titleBlacklist = null;
 
+	/**
+	 * One blacklist pattern as a regular expression this engine can run.
+	 *
+	 * The list is PCRE and the browser is not. A codepoint is written
+	 * \x{00AD} there and \u{00AD} here, and that form, like \p{L}, needs the
+	 * u flag; without it neither matches anything at all, silently. Measured
+	 * against the live list on 2026-08-27: the whole "characters that should
+	 * never appear in valid titles" block and the generic-filename rule that
+	 * catches Untitled, Image, Photo and Img were dead letters here. A pattern
+	 * the unicode mode refuses is compiled the old way instead, which is what
+	 * twelve of them still need.
+	 *
+	 * @param {string} pattern
+	 * @param {string} flags
+	 * @return {RegExp|null}
+	 */
+	function blacklistRegex( pattern, flags ) {
+		var unicode = pattern.replace( /\\x\{([0-9A-Fa-f]{1,6})\}/g, '\\u{$1}' );
+		try {
+			return new RegExp( '^(?:' + unicode + ')$', flags + 'u' );
+		} catch ( e ) {}
+		try {
+			return new RegExp( '^(?:' + pattern + ')$', flags );
+		} catch ( e2 ) {}
+		return null;                         // PCRE this engine cannot read
+	}
+
 	function parseTitleBlacklist( text ) {
 		var rules = [];
 		String( text || '' ).split( '\n' ).forEach( function ( line ) {
@@ -1406,31 +1433,63 @@
 				return;
 			}
 			// "<pattern> <options> # comment". The comment is the only part
-			// that says WHY, so it is what the row will quote.
+			// that says WHY, so it is what the row will quote. The options are
+			// the LAST <...> on the line, which is how MediaWiki itself reads
+			// them. Taking the first whitespace-separated word instead cut
+			// every pattern holding a space at that space, and turned
+			// ".*? on wheels" into ".*?", a rule that matches every title
+			// there is.
 			var hash = body.indexOf( '#' ),
 				comment = hash === -1 ? '' : body.slice( hash + 1 ).trim(),
 				rule = ( hash === -1 ? body : body.slice( 0, hash ) ).trim(),
-				pattern = rule.split( /\s+/ )[ 0 ];
-			if ( !/^File:/i.test( pattern ) ) {
-				return;                      // other namespaces are not ours
+				parts = /^([\s\S]*)\s+<([^<>]*)>$/.exec( rule ),
+				pattern = ( parts ? parts[ 1 ] : rule ).trim(),
+				options = parts ? parts[ 2 ] : '';
+			if ( !pattern ) {
+				return;
 			}
-			// A rule may be case-sensitive; by default it is not.
-			var flags = /<[^>]*casesensitive/i.test( rule ) ? '' : 'i';
-			try {
-				rules.push( {
-					re: new RegExp( '^(?:' + pattern + ')$', flags ),
-					// Wikilinks in the comment are examples, not prose, and
-					// the surrounding punctuation is left over from removing
-					// them and from the rule's own formatting.
-					comment: comment.replace( /\[\[[^\]]*\]\]/g, '' )
-						.replace( /^[\s;:,.()]+|[\s;:,.()]+$/g, '' ).trim()
-				} );
-			} catch ( e ) {
-				// PHP regex this engine cannot read. Skipping one rule is a
-				// missed warning; throwing here would lose all eighty.
+			// Not every rule is about somebody uploading a file. A rule for
+			// another namespace cannot match a File: title anyway, so it costs
+			// nothing to keep, but these three would fire on titles that are
+			// in fact allowed.
+			if ( /\b(?:moveonly|newaccountonly|autoconfirmed)\b/i.test( options ) ) {
+				return;
 			}
+			var re = blacklistRegex( pattern,
+				/casesensitive/i.test( options ) ? '' : 'i' );
+			if ( !re ) {
+				return;
+			}
+			rules.push( {
+				re: re,
+				// Wikilinks in the comment are examples, not prose, and
+				// the surrounding punctuation is left over from removing
+				// them and from the rule's own formatting.
+				comment: comment.replace( /\[\[[^\]]*\]\]/g, '' )
+					.replace( /^[\s;:,.()]+|[\s;:,.()]+$/g, '' ).trim()
+			} );
 		} );
 		return rules;
+	}
+
+	/**
+	 * A title as MediaWiki will see it.
+	 *
+	 * Runs of spaces, underscores and the space-like codepoints collapse to
+	 * one space and the direction marks are dropped, so a non-breaking space
+	 * in a name is not a name Commons refuses. A soft hyphen and a zero-width
+	 * space survive this, which is exactly why the blacklist has a rule for
+	 * them: both were checked against the API on 2026-08-27, one title at a
+	 * time, and the answers are reproduced by matching this form.
+	 *
+	 * @param {string} name
+	 * @return {string}
+	 */
+	function normalisedTitle( name ) {
+		return String( name || '' )
+			.replace( /[\u200E\u200F\u202A-\u202E]/g, '' )
+			.replace( /[ _\u00A0\u1680\u180E\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]+/g, ' ' )
+			.replace( /^ +| +$/g, '' );
 	}
 
 	function loadTitleBlacklist() {
@@ -1540,10 +1599,15 @@
 		// MediaWiki's canonical title has SPACES where the file had
 		// underscores, and some rules are written for one form and some for the
 		// other, so every form is tried.
-		var forms = [
-				'File:' + name,
-				'File:' + name.replace( /_/g, ' ' ),
-				'File:' + name.replace( / /g, '_' )
+		// The normalised title and nothing else: Commons never sees the raw
+		// one, and matching that as well refused a name holding a
+		// non-breaking space, which Commons turns into an ordinary space and
+		// accepts. Both spellings of it are tried because the rules are
+		// written for both.
+		var plain = normalisedTitle( name ),
+			forms = [
+				'File:' + plain,
+				'File:' + plain.replace( / /g, '_' )
 			],
 			hit = null;
 		list.forEach( function ( rule ) {
@@ -10876,6 +10940,7 @@
 			dateProblem: dateProblem,
 			templateKey: templateKey,
 			parseTitleBlacklist: parseTitleBlacklist,
+			normalisedTitle: normalisedTitle,
 			blacklistedName: blacklistedName,
 			genericName: genericName,
 			deletedVersions: deletedVersions,

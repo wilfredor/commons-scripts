@@ -1366,11 +1366,14 @@ t( 'a name Commons blacklists is caught before a byte is sent', function () {
 		' File:DSC.[\\d\\s]+\\.JPG  <reupload|errmsg=titleblacklist-custom-filename>  # [[w:DCF]] (Nikon, Fuji)',
 		' File:PXL[\\d\\s]+\\.JPG  <reupload|errmsg=titleblacklist-custom-filename>  # Google Pixel phones',
 		'# a comment line, not a rule',
-		' Talk:Foo  <noedit>  # another namespace is not ours',
+		' Talk:Foo  <noedit>  # kept, and unable to match a File title anyway',
 		' File:[unclosed(  <reupload>  # a regex this engine cannot read'
 	].join( '\n' ) );
-	assert.strictEqual( rules.length, 2,
-		'comments, other namespaces and unreadable patterns are all skipped' );
+	assert.strictEqual( rules.length, 3,
+		'a comment and an unreadable pattern are skipped, a rule for another ' +
+		'namespace is not: MediaWiki keeps it and it cannot match File:' );
+	assert.strictEqual( lib.blacklistedName( 'Foo.jpg', rules ), null,
+		'the Talk rule matches Talk:Foo and nothing this tool uploads' );
 	// Underscores, spaces and case are all the same title to MediaWiki.
 	[ 'DSC_0042.JPG', 'DSC 0042.jpg', 'PXL_20260824_101500.jpg' ].forEach( function ( n ) {
 		assert.ok( lib.blacklistedName( n, rules ), n + ' would be refused' );
@@ -1380,6 +1383,61 @@ t( 'a name Commons blacklists is caught before a byte is sent', function () {
 	assert.strictEqual( lib.blacklistedName( 'Ecokathedraal, Mildam 01.jpg', rules ), null );
 	assert.strictEqual( lib.blacklistedName( 'Anything.jpg', [] ), null,
 		'a list that could not be fetched blocks nothing' );
+} );
+
+t( 'a blacklist pattern that contains a space is read whole', function () {
+	// The live list carries ".*? on wheels". Taking the first word of the
+	// line made the rule ".*?", which matches every title Commons has.
+	var rules = lib.parseTitleBlacklist( ' .*? on wheels\n' );
+	assert.strictEqual( rules.length, 1 );
+	assert.strictEqual( lib.blacklistedName( 'Gregor Mendel.png', rules ), null,
+		'an ordinary name is not "something on wheels"' );
+	assert.ok( lib.blacklistedName( 'Commons on wheels', rules ) );
+} );
+
+t( 'the rules written in PCRE run here too', function () {
+	// Both of these are real lines of MediaWiki:Titleblacklist. Compiled
+	// without the u flag, \x{00AD} reads as a literal x and \P{L} as a
+	// literal P, so each rule matched nothing at all and said so silently.
+	var rules = lib.parseTitleBlacklist( [
+		' .*\\x{00AD}.* <casesensitive|errmsg=titleblacklist-custom-hidden-char> # Soft-hyphen',
+		' .*[\\x{2000}-\\x{200B}].* <casesensitive|errmsg=titleblacklist-custom-hidden-char> # unusual spaces',
+		' File:(Untitled|Picture|Image[mn]?|Img|Photo|Foto)_?\\P{L}*\\.\\w+ <reupload> # generic'
+	].join( '\n' ) );
+	assert.strictEqual( rules.length, 3 );
+	assert.ok( lib.blacklistedName( 'A soft\u00ADhyphen name.jpg', rules ),
+		'Commons refuses this one, asked title by title on 2026-08-27' );
+	assert.ok( lib.blacklistedName( 'A zero\u200Bwidth name.jpg', rules ) );
+	[ 'Untitled-2.jpg', 'Photo.jpg', 'Image.jpg', 'IMG.jpg' ].forEach( function ( n ) {
+		assert.ok( lib.blacklistedName( n, rules ), n + ' is a name Commons refuses' );
+	} );
+	assert.strictEqual( lib.blacklistedName( 'Rio Orinoco al amanecer.jpg', rules ), null );
+} );
+
+t( 'a title is matched the way MediaWiki will have normalised it', function () {
+	// A non-breaking space becomes an ordinary one before Commons looks at
+	// the title, so a name holding one is NOT refused. A soft hyphen and a
+	// zero-width space survive, which is why they are.
+	assert.strictEqual( lib.normalisedTitle( 'A\u00A0nbsp  name.jpg' ), 'A nbsp name.jpg' );
+	assert.strictEqual( lib.normalisedTitle( 'A_bidi\u202Ename.jpg' ), 'A bidiname.jpg' );
+	assert.strictEqual( lib.normalisedTitle( 'A soft\u00ADhyphen.jpg' ), 'A soft\u00ADhyphen.jpg',
+		'this one is left where it is, and the blacklist has a rule for it' );
+	var rules = lib.parseTitleBlacklist(
+		' .*[\\x{00A0}\\x{2000}-\\x{200A}].* <casesensitive> # space-like characters\n' );
+	assert.strictEqual( lib.blacklistedName( 'A\u00A0nbsp name.jpg', rules ), null,
+		'Commons answered ok for this title' );
+} );
+
+t( 'a rule that is not about uploading a file is left out', function () {
+	var rules = lib.parseTitleBlacklist( [
+		' File:Foo.* <moveonly> # only when moving',
+		' File:Bar.* <newaccountonly> # only when registering',
+		' File:Baz.* <autoconfirmed> # only for a brand new account',
+		' File:Qux.* <reupload> # this one counts'
+	].join( '\n' ) );
+	assert.strictEqual( rules.length, 1 );
+	assert.ok( lib.blacklistedName( 'Qux 1.jpg', rules ) );
+	assert.strictEqual( lib.blacklistedName( 'Foo 1.jpg', rules ), null );
 } );
 
 t( 'a file being published cannot be edited, one being uploaded can', function () {

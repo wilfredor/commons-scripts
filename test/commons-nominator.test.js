@@ -139,5 +139,25 @@ ok( 'detects existing VIC list entry', M.vicAlreadyNominated( vicList, "File:Lé
 ok( 'false for a not-listed VIC file', M.vicAlreadyNominated( vicList, 'File:Totally Absent 98765.jpg' ) === false );
 
 try { fs.unlinkSync( tmp ); } catch ( e ) {}
+
+console.log( 'QIC already-nominated, gallery syntax' );
+// Five of the 644 nomination lines on the live list on 2026-08-27 are written
+// without the File: prefix, which a gallery allows. Answering "not nominated"
+// for those is what lets a second nomination be posted over an open one.
+[
+    "Passiflora 'Lady Margaret' flower - Dhaka (4).jpg",
+    '2026-08-23 Hirsch im Hoellental HOF8053 RAW-Export.jpg'
+].forEach( function ( bare ) {
+    var withPrefix = '\nFile:' + bare + '|{{/Nomination|x --[[User:A|A]] 1 January 2026 (UTC)|}}';
+    var without = '\n' + bare + '|{{/Promotion|x|}}';
+    ok( 'listed with the File: prefix: ' + bare.slice( 0, 26 ),
+        M.qicAlreadyNominated( withPrefix, 'File:' + bare ) === true );
+    ok( 'listed without it (gallery syntax): ' + bare.slice( 0, 26 ),
+        M.qicAlreadyNominated( without, 'File:' + bare ) === true );
+} );
+ok( 'a file that is not on the list is not on the list',
+    M.qicAlreadyNominated( '\nFile:Something else.jpg|{{/Nomination|x|}}',
+        'File:Not on the list.jpg' ) === false );
+
 console.log( '\n' + ( fail === 0 ? '✅ ALL PASS' : '❌ FAIL' ) + ', ' + pass + ' passed, ' + fail + ' failed' );
 process.exit( fail ? 1 : 0 );

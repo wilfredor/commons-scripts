@@ -2707,10 +2707,17 @@
 
     // True if the file already has a line on the QIC candidate list (open
     // nomination or one awaiting QICbot archival).
+    //
+    // The namespace is OPTIONAL. The list is a gallery, where the File:
+    // prefix may be left off, and five of the 644 nomination lines live on
+    // 2026-08-27 were written that way. Requiring the prefix answered "not
+    // nominated" for every one of them, and that is the answer that lets a
+    // second nomination be posted over an open one.
     function qicAlreadyNominated( wt, filePageName ) {
         var name = filePageName.replace( /^File:/, '' );
         var esc = name.replace( /[.*+?^${}()|[\]\\]/g, '\\$&' ).replace( /[ _]/g, '[ _]' );
-        var re = new RegExp( '\\n\\s*File[ _]?:[ _]?' + esc + '\\s*\\|\\s*\\{\\{\\s*/', 'i' );
+        var re = new RegExp(
+            '\\n\\s*(?:(?:File|Image)[ _]?:[ _]?)?' + esc + '\\s*\\|\\s*\\{\\{\\s*/', 'i' );
         return re.test( '\n' + wt );
     }
 
