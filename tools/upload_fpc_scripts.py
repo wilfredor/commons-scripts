@@ -9,7 +9,7 @@ To prevent this we replace every literal "~~~~" in the JS source with the
 24-character Unicode escape "\\u007e\\u007e\\u007e\\u007e" before sending.
 The JS engine evaluates the escape to the actual four tildes at runtime,
 which MediaWiki's PST then resolves to the *voting* user's signature
-server-side — the correct behaviour.
+server-side, the correct behaviour.
 """
 import datetime
 import os
@@ -31,7 +31,7 @@ def escape_tildes(source: str) -> str:
     """Replace literal ~~~~ (and ~~~/~~~~~ siblings) with Unicode escapes.
 
     JS sees backslash-u escapes and decodes them to the real tilde character
-    at runtime — but MediaWiki's pre-save transform, applied when *this*
+    at runtime, but MediaWiki's pre-save transform, applied when *this*
     file is uploaded, doesn't see literal tildes in the source and leaves
     them alone. Order matters: handle 5-tilde first so the 4-tilde replace
     doesn't eat part of it.
@@ -49,7 +49,7 @@ def escape_template_braces(source: str) -> str:
     """Replace literal ``{{`` with Unicode-escape form ``\\u007b{``.
 
     MediaWiki's link/transclusion extractor scans even JavaScript pages for
-    ``{{Foo}}`` template invocations and records them in the links table —
+    ``{{Foo}}`` template invocations and records them in the links table,
     meaning regex patterns / string literals that mention real templates
     (e.g. ``{{Delete}}``, ``{{Information}}``) make the script appear as a
     transcluder of those templates and get the page injected into tracking
@@ -93,8 +93,8 @@ def escape_file_links(source: str) -> str:
 
     NOTE: an unclosed ``<nowiki>`` does NOT prevent any of this. It was tried on
     2026-08-12 and, after a forced link update, the phantom transclusions and
-    the maintenance category were still there — for the ``javascript`` content
-    model the links are extracted without honouring nowiki. Escaping is the only
+    the maintenance category were still there, because for the ``javascript``
+    content model the links are extracted without honouring nowiki. Escaping is the only
     thing that works.
 
     Every spelling the parser accepts has to be covered, not just ``[[File:``:
@@ -122,7 +122,7 @@ def escape_gallery_tags(source: str) -> str:
     This was the real reason fpc-archiver.js and commons-nominator.js sat in
     "Category:User pages with broken file links" with 145 and 355 phantom file
     links: INSIDE a <gallery> block every LINE is a filename, so a script that
-    builds gallery wikitext turns its own following lines — comments and code —
+    builds gallery wikitext turns its own following lines, comments and code,
     into red file links such as ``File:// Recompute value position after…``.
     Escaping ``[[File:`` alone does nothing about it.
     """
@@ -184,7 +184,7 @@ def main():
     if "voter" in targets:
         print(upload(c, "fpc-voter.js", "User:Wilfredor/fpc-voter.js", summary))
     # Deploy ORDER matters: the nominator must go live BEFORE the archiver,
-    # because the archiver no longer carries the FP nominate button — pushing
+    # because the archiver no longer carries the FP nominate button, pushing
     # the archiver first would briefly leave users with no way to nominate.
     if "nominator" in targets:
         print(upload(c, "commons-nominator.js", "User:Wilfredor/commons-nominator.js", summary))

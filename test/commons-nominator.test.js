@@ -44,14 +44,14 @@ const vicList = fs.readFileSync( path.join( DIR, 'commons-nominator-vic-sample.t
 let pass = 0, fail = 0;
 function ok( name, cond, extra ) { if ( cond ) { pass++; console.log( '  ✓ ' + name ); } else { fail++; console.log( '  ✗ ' + name + ( extra ? '  >> ' + extra : '' ) ); } }
 
-console.log( '— QIC param-1 (nominator) extraction —' );
+console.log( 'QIC param-1 (nominator) extraction' );
 const reviewerLine = 'File:Moscow_-_Troitskaya_Tower.jpg|{{/Promotion|Troitskaya Tower --[[User:Юрий Д.К.|Юрий Д.К.]] 21:45, 12 June 2026 (UTC)|<br />{{s}} Good quality. --[[User:Lmbuga|Lmbuga]] 23:20, 12 June 2026 (UTC)}}';
 const p1 = M.firstTemplateParam1( reviewerLine );
 ok( 'param1 stops at the nominator, excludes the reviewer note', /Юрий/.test( p1 ) && !/Good quality/.test( p1 ), JSON.stringify( p1 ) );
 ok( 'nominator detected in param1', M.fragmentHasUser( p1, M.canonUser( 'Юрий Д.К.' ) ) === true );
 ok( 'reviewer (param2) NOT counted as nominator', M.fragmentHasUser( p1, M.canonUser( 'Lmbuga' ) ) === false );
 
-console.log( '— QIC daily count vs real section relabelled to today —' );
+console.log( 'QIC daily count vs real section relabelled to today' );
 const today = M.qicTodayHeadingText();
 ok( 'today heading format "Month D, YYYY"', /^[A-Z][a-z]+ \d{1,2}, \d{4}$/.test( today ), today );
 const jun12 = qicList.slice( qicList.indexOf( '== June 12, 2026 ==' ), qicList.indexOf( '== June 11, 2026 ==' ) );
@@ -75,18 +75,18 @@ const tightSection = '==' + today + '==\n<gallery>\n' +
   'File:A.jpg|{{/Nomination|x --[[User:Tester|Tester]] 10:00, 1 January 2026 (UTC) |}}\n</gallery>\n';
 ok( 'whitespace-tolerant heading match (no spaces around date)', M.countQicNomsToday( tightSection, 'Tester' ) === 1, 'got ' + M.countQicNomsToday( tightSection, 'Tester' ) );
 
-console.log( '— QIC already-nominated / line building —' );
+console.log( 'QIC already-nominated / line building' );
 ok( 'detects an existing nomination', M.qicAlreadyNominated( qicList, 'File:2026. Busto de García Sabell nos Xardíns da Rúa García Sabell-3.jpg' ) === true );
 ok( 'false for a not-nominated file', M.qicAlreadyNominated( qicList, 'File:Definitely Not Listed 12345.jpg' ) === false );
 // buildQicLine signs CLIENT-SIDE ("--[[User:X|X]] <UTC timestamp>") since
-// 2026-07-16 — the candidate-list text= edit's PST did not expand ~~~~.
+// 2026-07-16, the candidate-list text= edit's PST did not expand ~~~~.
 ok( 'builds canonical line with a client-side [[User:X]] signature + UTC timestamp',
     /^File:My great photo\.jpg\|\{\{\/Nomination\|A bell tower in Spain --\[\[User:Wilfredor\|Wilfredor\]\] \d{1,2}:\d{2}, \d{1,2} [A-Z][a-z]+ \d{4} \(UTC\) \|\}\}$/.test(
         M.buildQicLine( 'File:My great photo.jpg', 'A bell tower in Spain', 'Wilfredor' ) ),
     M.buildQicLine( 'File:My great photo.jpg', 'A bell tower in Spain', 'Wilfredor' ) );
 ok( 'empty description falls back to filename', /\{\{\/Nomination\|My great photo /.test( M.buildQicLine( 'File:My great photo.jpg', '' ) ) );
 
-console.log( '— QIC own-work eligibility guard —' );
+console.log( 'QIC own-work eligibility guard' );
 ok( 'own: |Author=[[User:Tester]] link',
     M.computeOwnWork( '{{Information|Author=[[User:Tester|Tester]]|Source={{own}}}}', 'Tester', 'Tester' ).isOwn === true );
 ok( 'own: {{u|Tester}} credit (uploader differs)',
@@ -113,7 +113,7 @@ ok( 'own verdict carries author + uploader for the reason message',
 ok( 'parseAuthorField resolves a [[User:X]] author', M.parseAuthorField( '|Author=[[User:Foo|Foo]]' ).username === 'Foo' );
 ok( 'parseAuthorField returns null username for a plain name', M.parseAuthorField( '|Author=Jane Roe' ).username === null );
 
-console.log( '— free-text sanitisation (wiki-injection guard) —' );
+console.log( 'free-text sanitisation (wiki-injection guard)' );
 ok( 'top-level pipe -> {{!}}', M.sanitizeWikiField( 'a | b' ).value === 'a {{!}} b' );
 ok( 'pipe inside [[link]] preserved', M.sanitizeWikiField( '[[:Category:X|caption]]' ).value === '[[:Category:X|caption]]' );
 ok( 'balanced {{c|x}} template preserved', M.sanitizeWikiField( '{{c|x}}' ).ok === true && M.sanitizeWikiField( '{{c|x}}' ).value === '{{c|x}}' );
@@ -126,7 +126,7 @@ const builtLine = M.buildQicLine( 'File:X.jpg', sanitized, 'Wilfredor' );
 ok( 'sanitised desc keeps the nominator signature in param 1',
     /\[\[User:Wilfredor\|Wilfredor\]\]/.test( M.firstTemplateParam1( builtLine ) ), M.firstTemplateParam1( builtLine ) );
 
-console.log( '— VIC subpage + list —' );
+console.log( 'VIC subpage + list' );
 const vic = M.buildVicSubpage( '[[:Category:Foo|A short caption]]', 'because it is the best', 'portrait' );
 ok( 'noinclude/includeonly switch present', vic.includes( '{{VIC</noinclude><includeonly>{{VIC-thumb</includeonly>' ) );
 ok( 'subst SUBPAGENAME heading', vic.startsWith( '<noinclude>=== {{subst:SUBPAGENAME}} ===' ) );
@@ -139,5 +139,5 @@ ok( 'detects existing VIC list entry', M.vicAlreadyNominated( vicList, "File:Lé
 ok( 'false for a not-listed VIC file', M.vicAlreadyNominated( vicList, 'File:Totally Absent 98765.jpg' ) === false );
 
 try { fs.unlinkSync( tmp ); } catch ( e ) {}
-console.log( '\n' + ( fail === 0 ? '✅ ALL PASS' : '❌ FAIL' ) + ' — ' + pass + ' passed, ' + fail + ' failed' );
+console.log( '\n' + ( fail === 0 ? '✅ ALL PASS' : '❌ FAIL' ) + ', ' + pass + ' passed, ' + fail + ' failed' );
 process.exit( fail ? 1 : 0 );

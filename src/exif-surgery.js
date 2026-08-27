@@ -102,7 +102,7 @@
 	 *
 	 * @param {Uint8Array} bytes
 	 * @param {string[]} kinds Any of 'exif', 'xmp', 'iptc'
-	 * @return {Object} { bytes, removed } — the input is returned untouched when
+	 * @return {Object} { bytes, removed }, the input is returned untouched when
 	 *  there is nothing to remove or the file is not a JPEG
 	 */
 	function stripMetadata( bytes, kinds ) {
@@ -444,7 +444,7 @@
 	 * Correct a timestamp without moving a single other byte.
 	 *
 	 * This is the case that matters most in practice, a camera clock left on the
-	 * wrong time zone, and it can be done in place: an EXIF timestamp is always
+	 * wrong time zone, and it can be done in place. An EXIF timestamp is always
 	 * exactly twenty bytes, so the new value fits where the old one sat. Nothing
 	 * is relocated, which means the MakerNote and the embedded thumbnail survive
 	 * untouched. A full rebuild cannot promise that, because the MakerNote

@@ -1,6 +1,6 @@
 // [[Category:User scripts by Wilfredor|commons-listfiles-editor]] <nowiki>
 /**
- * Commons ListFiles Editor — rename, describe and categorise from the list.
+ * Commons ListFiles Editor, rename, describe and categorise from the list.
  *
  * Why this exists
  * ---------------
@@ -18,12 +18,12 @@
  *
  * What it does NOT do
  * -------------------
- * The "Description" column of that table is the UPLOAD COMMENT — the summary
- * typed when the file was sent — and MediaWiki keeps it in the image table,
+ * The "Description" column of that table is the UPLOAD COMMENT, the summary
+ * typed when the file was sent, and MediaWiki keeps it in the image table,
  * where nothing can edit it. The description this script writes is the one on
  * the file page, inside {{Information}}, which is the one readers see.
  *
- * Every page edit is SURGICAL: the description parameter and the category lines
+ * Every page edit is SURGICAL. The description parameter and the category lines
  * are replaced where they stand and the rest of the page is left byte for byte
  * as it was. A file page carries templates, assessments and structured data
  * that no script should rewrite because it was asked to fix a typo.
@@ -175,7 +175,7 @@
 	 * Is this template name a language code?
 	 *
 	 * The shape first: letters, digits and hyphens, which is how es-419 and
-	 * nan-latn-tailo are written. Then the rule that does the real work: every
+	 * nan-latn-tailo are written. Then the rule that does the real work. Every
 	 * code MediaWiki knows is two or three letters, or carries a hyphen, and
 	 * the only exception is "simple". Without that second half, {{location|8.1|
 	 * -63.5}} and {{delete|reason}} read as descriptions in the languages
@@ -254,7 +254,7 @@
 	}
 
 	/**
-	 * The description as the editor should show it: one text per language, in
+	 * The description as the editor should show it. One text per language, in
 	 * the order the page writes them.
 	 *
 	 * Anything in there that is NOT a language template comes back as an entry
@@ -493,7 +493,7 @@
 	/**
 	 * Write a new set of categories.
 	 *
-	 * The ones that stay keep their place and their sort key: a category with
+	 * The ones that stay keep their place and their sort key. A category with
 	 * "|*" on it is sorted deliberately and rewriting it as a plain link would
 	 * quietly change how the file sits in that category. Only the removed ones
 	 * go, and the new ones are appended.
@@ -701,7 +701,7 @@
 				deferred.resolve( [] );
 			} );
 			// OOUI calls abort() on this the moment the next keystroke
-			// supersedes it, and there is nothing here to abort: the list is
+			// supersedes it, and there is nothing here to abort. The list is
 			// fetched once and everything after that is matching in memory.
 			return deferred.promise( { abort: function () {} } );
 		};
@@ -961,7 +961,7 @@
 	};
 
 	/**
-	 * The codes an empty language box should offer first: the ones this file
+	 * The codes an empty language box should offer first. The ones this file
 	 * already uses, then the ones this reader is likely to write in.
 	 *
 	 * @return {string[]}
@@ -993,7 +993,7 @@
 	 * What this row would save, or null when it would save nothing.
 	 *
 	 * The single place that decides what "edited" means, so the row's own Save
-	 * and the one that saves the lot cannot disagree about it — and so the
+	 * and the one that saves the lot cannot disagree about it, and so the
 	 * count in the toolbar is the same question, asked cheaply.
 	 *
 	 * @return {Object|null} { bare, wanted, text, descriptions, changedPage }
@@ -1092,12 +1092,12 @@
 			self.finish( 'Saved ' + job.wanted );
 			return true;
 		}, function ( code, result ) {
-			// A failure keeps the form open on purpose: it holds the only copy
+			// A failure keeps the form open on purpose. It holds the only copy
 			// of what was typed.
 			self.save.setDisabled( false );
 			self.$panel.show();
 			self.say( 'Failed: ' + code +
-				( result && result.error ? ' — ' + result.error.info : '' ), 'bad' );
+				( result && result.error ? ', ' + result.error.info : '' ), 'bad' );
 			return $.Deferred().resolve( false ).promise();
 		} );
 	};
@@ -1146,7 +1146,7 @@
 	/**
 	 * Write every row that was edited, one after another.
 	 *
-	 * Sequential, and it does NOT stop at the first refusal: forty rows saved
+	 * Sequential, and it does NOT stop at the first refusal. Forty rows saved
 	 * except one is a result the user can act on, while "it stopped somewhere"
 	 * is not. Each row reports for itself; the ones that failed stay open with
 	 * the reason in them.
@@ -1183,7 +1183,7 @@
 	/**
 	 * Add or remove one category across every ticked file.
 	 *
-	 * One page at a time on purpose: this is somebody's watchlist and somebody
+	 * One page at a time on purpose. This is somebody's watchlist and somebody
 	 * else's recent changes, and forty simultaneous edits from a script read as
 	 * a bot that was not asked for.
 	 *
@@ -1290,7 +1290,7 @@
 			var category = names[ 0 ];
 			categoriseAll( category, remove, function ( done, total, title, what ) {
 				status.setLabel( done + '/' + total + '  ' +
-					title.replace( /^File:/, '' ) + ' — ' + what );
+					title.replace( /^File:/, '' ) + ', ' + what );
 			} ).then( function ( failed ) {
 				add.setDisabled( false );
 				drop.setDisabled( false );
@@ -1436,8 +1436,8 @@
 	if ( typeof mw === 'undefined' ) {
 		return;
 	}
-	// Loaded twice — from common.js and from a gadget, or by a second
-	// mw.loader.load — this would build a second toolbar and a second button in
+	// Loaded twice, from common.js and from a gadget, or by a second
+	// mw.loader.load, this would build a second toolbar and a second button in
 	// every row. Measured while testing: four loads, four toolbars.
 	if ( window.commonsListFilesEditorLoaded ) {
 		return;
@@ -1472,7 +1472,7 @@
 	// A tab that is not being rendered never runs requestAnimationFrame, and
 	// MediaWiki flushes its stylesheets from inside one, so an icon module can
 	// sit in 'executing' for ever and mw.loader.using() never resolves.
-	// Measured on 2026-08-25 in a background tab: three icon modules stuck,
+	// Measured on 2026-08-25 in a background tab. Three icon modules stuck,
 	// no toolbar, no error. Opening a file list in a background tab is
 	// ordinary, so the load is tried again the moment the tab is looked at.
 	document.addEventListener( 'visibilitychange', function () {
@@ -1494,7 +1494,7 @@
 		if ( !document.querySelector( 'table.listfiles' ) ) {
 			return;
 		}
-		console.info( '[listfiles-editor] build ' + SCRIPT_VERSION + ' — ready' );
+		console.info( '[listfiles-editor] build ' + SCRIPT_VERSION + 'ready' );
 		buildToolbar();
 		decorate();
 		// Editing is batched now, so leaving the page can throw work away. The

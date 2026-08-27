@@ -1,6 +1,6 @@
 // [[Category:User scripts by Wilfredor|fpc-voter]] <nowiki>
 /*
- * FPC Voter — Wilfredor
+ * FPC Voter, Wilfredor
  *
  * A voting + image-analysis assistant for Wikimedia Commons:
  *   - Commons:Featured picture candidates
@@ -10,17 +10,17 @@
  * Comment / Request / Withdraw, plus Delist & replace / Keep on removal noms)
  * to each nomination, an optional rationale panel, and a collapsible
  * image-metrics panel per file. The script only ever WRITES to the
- * nomination subpage, and only on an explicit click — one edit at a time,
+ * nomination subpage, and only on an explicit click, one edit at a time,
  * at human pace (no bulk/burst edits). Read/analysis calls are batched with
  * limited concurrency and lazy-loaded as nominations scroll into view.
  *
  * Architecture (single ResourceLoader-friendly IIFE, no build step):
- *   Util      — small string/format helpers (pure)
- *   Wikitext  — pure parsers/validators (date anchor, nominator, votes,
+ *   Util, small string/format helpers (pure)
+ *   Wikitext, pure parsers/validators (date anchor, nominator, votes,
  *               5th-day rule, closure, alternatives). Unit-tested in Node.
- *   Metrics   — imageinfo -> display model + flags + panel rendering.
- *   Api       — batched, de-duplicated, cached MediaWiki reads.
- *   UI        — toolbars, panels, refresh, lazy observer.
+ *   Metrics, imageinfo -> display model + flags + panel rendering.
+ *   Api, batched, de-duplicated, cached MediaWiki reads.
+ *   UI, toolbars, panels, refresh, lazy observer.
  *
  * The pure modules are exported via module.exports when run under Node so
  * fpc-voter.test.js can exercise them with fixtures; the browser bootstrap
@@ -77,7 +77,7 @@
         { key: 'w', label: 'Withdraw', tpl: '{{Withdraw}}', color: '#92400e', isVote: false, role: 'nominator' }
     ];
     // Quick critique tags (from Commons "Polling templates") offered in the More
-    // dropdown — inserted into a Comment so the reviewer can add their note.
+    // dropdown, inserted into a Comment so the reviewer can add their note.
     var CRITIQUE_TAGS = [
         { tpl: '{{OE}}', label: 'Overexposed' },
         { tpl: '{{UE}}', label: 'Underexposed' },
@@ -91,7 +91,7 @@
     ];
 
     /* ===================================================================== *
-     *  Util — pure helpers
+     *  Util, pure helpers
      * ===================================================================== */
     var Util = {
         /** Loose normalise for human comparison (case/space-insensitive). */
@@ -155,7 +155,7 @@
     };
 
     /* ===================================================================== *
-     *  Wikitext — pure parsers / validators (unit-tested)
+     *  Wikitext, pure parsers / validators (unit-tested)
      * ===================================================================== */
     var Wikitext = {
         /**
@@ -171,7 +171,7 @@
         /**
          * Fallback nomination start = the nominator's signature, i.e. the
          * FIRST signed UTC timestamp in the body (the "nominated by … (UTC)"
-         * line — the same anchor detectNominator keys off). Only used when
+         * line, the same anchor detectNominator keys off). Only used when
          * {{FPVotingPeriodFlag}} is absent. Must NOT use the global-oldest sig:
          * a stray earlier timestamp (a quoted prior discussion, a pasted dated
          * comment, a re-nomination's copied closing remark) would inflate
@@ -213,7 +213,7 @@
         },
 
         /**
-         * Last signer candidate in a text segment: the [[User:…]] /
+         * Last signer candidate in a text segment. The [[User:…]] /
          * [[User talk:…]] / {{u|…}} closest to the end, EXCLUDING "per
          * [[User:…]]" / "see [[User:…]]" mentions. Returns the username or null.
          * @returns {?string}
@@ -356,7 +356,7 @@
         /**
          * True if the template at `idx` on `line` sits inside an open
          * <s>/<del>/<strike>. Tolerates attributes/whitespace on the tags
-         * (e.g. `<s style="color:#888">`) — a literal "<s>"-only check would
+         * (e.g. `<s style="color:#888">`), a literal "<s>"-only check would
          * miss a styled strike and either drop a struck vote or, worse, fail to
          * recognise a still-LIVE styled vote (a double-vote hazard).
          */
@@ -387,8 +387,8 @@
                 if ( !/^[*#:]+/.test( t ) || s.indexOf( '{{' ) < 0 ) continue;
                 var topLevel = /^[*#]+/.test( t );
 
-                // Attribution anchor for THIS line: prefer the line's OWN first
-                // signed timestamp and take the signer before it — so a second
+                // Attribution anchor for THIS line. Prefer the line's OWN first
+                // signed timestamp and take the signer before it, so a second
                 // signer later on the same physical line cannot steal the vote.
                 // Only when the line carries no timestamp of its own do we
                 // extend through genuine soft-wrap continuation lines, bounded
@@ -414,7 +414,7 @@
                 if ( !signer || !Util.userEquals( signer, name ) ) continue;
 
                 // Emit one entry per vote-bearing template on the line, each with
-                // its OWN struck flag — so a live {{Support}} that follows a
+                // its OWN struck flag, so a live {{Support}} that follows a
                 // struck {{Oppose}} (changed mind on one line), or a vote after a
                 // leading {{Comment}}, is still seen (and strikeable / counted as
                 // already-voted, preventing a double vote).
@@ -435,7 +435,7 @@
                         line: i,
                         // Offset of THIS occurrence. Without it strikeUserVotes
                         // had to indexOf() the template text, which finds the
-                        // first copy on the line — so a line carrying the same
+                        // first copy on the line, so a line carrying the same
                         // vote template twice left the second one live.
                         start: start,
                         lineRaw: s,
@@ -458,7 +458,7 @@
             // Splice by recorded offset, RIGHT TO LEFT within each line, so an
             // earlier vote's offset is still valid after a later one has been
             // wrapped. The old code searched for the template text from the
-            // start of the already-modified line: with two identical votes on
+            // start of the already-modified line. With two identical votes on
             // one line it re-found the first (now struck) copy, bailed out, and
             // silently left the second one live while reporting success.
             var live = votes.filter( function ( v ) { return !v.struck; } );
@@ -512,7 +512,7 @@
                 var t = line.trim();
                 if ( !/^[*#]+/.test( t ) || line.indexOf( '{{' ) < 0 ) return;
                 // The operative vote on a line is its FIRST non-struck
-                // vote-bearing template, scanning all templates — so a same-line
+                // vote-bearing template, scanning all templates, so a same-line
                 // changed mind ("<s>{{Oppose}}</s> {{Support}}") counts as one
                 // Support instead of zero (which would otherwise drive a false
                 // "hopeless" 5th-day verdict).
@@ -570,7 +570,7 @@
 
         /**
          * Characterise the VOTE PATTERN of a nomination (snowball / contested /
-         * quiet) — a "look here" signal, never an accusation. Returns
+         * quiet), a "look here" signal, never an accusation. Returns
          * { s, o, n, total, spanH, supSpanFromStartH, supBeforeOpp, label, tone }
          * or null when there are no votes.
          */
@@ -624,7 +624,7 @@
         },
 
         /**
-         * Withdrawn / FPX / FPD detection — line-gated, struck-aware. {{Withdraw}}
+         * Withdrawn / FPX / FPD detection, line-gated, struck-aware. {{Withdraw}}
          * only counts when signed by the nominator; {{FPX}}/{{FPD}} from any
          * reviewer. @returns {?('withdrawn'|'FPXed'|'FPDed')}
          */
@@ -655,7 +655,7 @@
     };
 
     /* ===================================================================== *
-     *  Metrics — imageinfo -> display model + flags + panel
+     *  Metrics, imageinfo -> display model + flags + panel
      * ===================================================================== */
     var Metrics = {
         IIPROP: 'size|mime|mediatype|extmetadata|metadata|commonmetadata|bitdepth|url|sha1|canonicaltitle',
@@ -707,7 +707,7 @@
 
             var lat = Metrics._em( ii, 'GPSLatitude' ), lon = Metrics._em( ii, 'GPSLongitude' );
             var latN = parseFloat( lat ), lonN = parseFloat( lon );
-            // Validate BOTH coordinates — a non-numeric GPSLongitude would
+            // Validate BOTH coordinates, a non-numeric GPSLongitude would
             // otherwise render "NaN" and a dead map link.
             var gps = ( lat && lon && !isNaN( latN ) && !isNaN( lonN ) ) ? { lat: latN, lon: lonN } : null;
 
@@ -744,23 +744,23 @@
         flags: function ( m ) {
             var f = [];
             if ( m.isVector ) {
-                f.push( { level: 'ok', text: 'Vector (SVG) — resolution-independent; 2 MP rule N/A' } );
+                f.push( { level: 'ok', text: 'Vector (SVG), resolution-independent; 2 MP rule N/A' } );
             } else if ( m.isVideo ) {
                 // no resolution flag for AV
             } else if ( m.megapixels && m.megapixels < MIN_MEGAPIXELS ) {
                 f.push( { level: 'bad', text: 'Below ' + MIN_MEGAPIXELS + ' MP (' + m.megapixels.toFixed( 1 ) +
-                    ' MP) — typically rejected unless strong mitigating reasons (historical/irreplaceable).' } );
+                    ' MP), typically rejected unless strong mitigating reasons (historical/irreplaceable).' } );
             } else if ( m.megapixels ) {
-                f.push( { level: 'ok', text: m.megapixels.toFixed( 1 ) + ' MP — meets resolution minimum' } );
+                f.push( { level: 'ok', text: m.megapixels.toFixed( 1 ) + ' MP, meets resolution minimum' } );
             }
             if ( !m.license && !m.licenseId ) {
-                f.push( { level: 'warn', text: 'No license detected in metadata — verify the file has a valid copyright tag.' } );
+                f.push( { level: 'warn', text: 'No license detected in metadata, verify the file has a valid copyright tag.' } );
             }
             return f;
         },
 
         /**
-         * SOFT, neutral notes (NEVER coloured — disclaimers only). These are
+         * SOFT, neutral notes (NEVER coloured, disclaimers only). These are
          * hints for a human, calibrated not to false-positive on legit large
          * exports / restorations. @returns {string[]}
          */
@@ -769,16 +769,16 @@
             if ( m.isRaster && /jpeg/.test( m.mime ) && m.bytesPerMP != null && m.megapixels >= 1 ) {
                 // Only whisper at genuinely low byte budgets; large FPs vary widely.
                 var kbPerMP = m.bytesPerMP / 1024;
-                if ( kbPerMP < 150 ) n.push( 'Low byte budget (' + kbPerMP.toFixed( 0 ) + ' KB/MP) — could indicate strong JPEG compression; inspect at full size (not a defect by itself).' );
+                if ( kbPerMP < 150 ) n.push( 'Low byte budget (' + kbPerMP.toFixed( 0 ) + ' KB/MP), could indicate strong JPEG compression; inspect at full size (not a defect by itself).' );
             }
             if ( !m.isVideo && !m.isVector && !m.hasExif ) {
-                n.push( 'No camera EXIF — normal for restorations, scans, screenshots and many PD works; not a defect.' );
+                n.push( 'No camera EXIF, normal for restorations, scans, screenshots and many PD works; not a defect.' );
             }
             if ( m.exif && m.exif.iso && Number( m.exif.iso ) >= 3200 ) {
-                n.push( 'High ISO (' + m.exif.iso + ') — check shadows/uniform areas for noise at full size.' );
+                n.push( 'High ISO (' + m.exif.iso + '), check shadows/uniform areas for noise at full size.' );
             }
             if ( m.exif && m.exif.software && /photoshop|lightroom|gimp|topaz|gigapixel/i.test( m.exif.software ) ) {
-                n.push( 'Edited in ' + m.exif.software + ' — routine; relevant only if it suggests upscaling/over-processing.' );
+                n.push( 'Edited in ' + m.exif.software + 'routine; relevant only if it suggests upscaling/over-processing.' );
             }
             if ( m.duplicates && m.duplicates.length ) {
                 n.push( 'Exact-pixel duplicate(s) on Commons: ' + m.duplicates.slice( 0, 3 ).join( ', ' ) + ( m.duplicates.length > 3 ? '…' : '' ) );
@@ -811,12 +811,12 @@
      * ===================================================================== */
 
     /* ===================================================================== *
-     *  PREFERENCES — a discreet gear opens a settings panel; choices apply
+     *  PREFERENCES, a discreet gear opens a settings panel; choices apply
      *  live and persist to a JSON page in the user's own space
      *  (User:<name>/fpc-voter.json), mirrored to localStorage for instant
      *  load on the next visit. All cosmetic prefs are driven by CSS custom
      *  properties written into a single <style> element, so applying a change
-     *  is just re-emitting that stylesheet — no per-element churn.
+     *  is just re-emitting that stylesheet, no per-element churn.
      * ===================================================================== */
     var PREFS_PAGE_SUFFIX = '/fpc-voter.json';
     var PREFS_LS_KEY = 'fpc-voter-prefs-v1';
@@ -918,7 +918,7 @@
         var css = [];
         css.push( ':root{--fpc-font-scale:' + prefs.fontScale + ';--fpc-box-w:' + ( BOX_WIDTHS[ prefs.boxWidth ] || 680 ) + 'px;--fpc-accent:' + accent + ';}' );
         // Recolour value text + the camera-type badge to the accent (both boxes).
-        // Section labels stay muted grey by design — flooding them with accent is noisy.
+        // Section labels stay muted grey by design, flooding them with accent is noisy.
         css.push( '.fpc-archiver-exif-side b,.fpc-archiver-exif-below b{color:' + accentText + ' !important;}' );
         css.push( '.fpc-exif-cam-type{background:' + accentText + '22 !important;color:' + accentText + ' !important;}' );
         if ( light ) {
@@ -1058,7 +1058,7 @@
                     '<label class="fpc-opts-check"><input type="checkbox" data-flag="showHelpIcons"> Help (?) icons</label>' +
                     '<label class="fpc-opts-check"><input type="checkbox" data-flag="animate"> Smooth animations</label>' +
                     '<label class="fpc-opts-check"><input type="checkbox" data-flag="hidePastVotes"> Hide past votes until hover ' +
-                        '<span class="fpc-opts-i" title="Blurs everyone else\'s existing Support/Oppose/Neutral votes on each nomination until you hover them. Vote on the image itself first, free of the bandwagon / herd effect — then hover to read the discussion. Your own vote and comments stay visible.">ⓘ</span></label>' +
+                        '<span class="fpc-opts-i" title="Blurs everyone else\'s existing Support/Oppose/Neutral votes on each nomination until you hover them. Vote on the image itself first, free of the bandwagon / herd effect, then hover to read the discussion. Your own vote and comments stay visible.">ⓘ</span></label>' +
                 '</div>' +
                 '<div class="fpc-opts-group"><div class="fpc-opts-gl">Vote buttons to show</div>' +
                     voteButtonRows +
@@ -1166,7 +1166,7 @@
                 saveBtn.disabled = false;
                 if ( mw && mw.notify ) mw.notify( 'FPC-Helper preferences saved.', { type: 'success' } );
             }, function ( code ) {
-                st.textContent = 'Save failed' + ( code ? ' (' + code + ')' : '' ) + ' — kept locally';
+                st.textContent = 'Save failed' + ( code ? ' (' + code + ')' : '' ) + 'kept locally';
                 saveBtn.disabled = false;
             } );
         } );
@@ -1177,11 +1177,11 @@
         if ( mw.config.get( 'wgNamespaceNumber' ) === -1 ) return;
         var page = mw.config.get( 'wgPageName' ) || '';
         if ( !/^Commons:Featured_picture_candidates(\/|$)/.test( page ) ) return;
-        // Build stamp — lets us confirm which version is actually running in the
+        // Build stamp, lets us confirm which version is actually running in the
         // browser (vs. a stale CDN/browser-cached copy) instead of guessing.
-        try { console.info( '[fpc-voter] build 2026-06-19 — deep inspect' ); } catch ( e ) {}
+        try { console.info( '[fpc-voter] build 2026-06-19, deep inspect' ); } catch ( e ) {}
         var userName = mw.config.get( 'wgUserName' );
-        if ( !userName ) return; // anonymous — voting blocked anyway
+        if ( !userName ) return; // anonymous, voting blocked anyway
 
         mw.loader.using( [ 'mediawiki.api', 'mediawiki.notification', 'mediawiki.util' ] ).done( function () {
             init( mw, userName );
@@ -1191,7 +1191,7 @@
     function init( mw, userName ) {
         var api = new mw.Api();
         injectStyles();
-        // Preferences are non-essential cosmetics — never let them break voting.
+        // Preferences are non-essential cosmetics, never let them break voting.
         try {
             loadPrefs( userName );  // apply saved cosmetic/section prefs (local first, then userspace JSON)
             mountOptionsButton();   // discreet ⚙ gear, bottom-right
@@ -1223,10 +1223,10 @@
 
         // Dedupe headings by nomPage (sub-section headings share the nomPage).
         var seen = {};
-        // Hydrate on first intersection. We do NOT unobserve up front: a hydrate
+        // Hydrate on first intersection. We do NOT unobserve up front. A hydrate
         // that fails on a transient batched-API error (maxlag/503/network) must be
         // able to retry on a later intersection tick (scroll away + back) instead
-        // of leaving the nom stuck with a bare "FPC:" hint until a full reload —
+        // of leaving the nom stuck with a bare "FPC:" hint until a full reload,
         // that was the intermittent "no box and no buttons" bug. hydrateNom() does
         // the unobserve itself once it SUCCEEDS; the _nom / _hydrating guards stop
         // duplicate or overlapping fires.
@@ -1345,7 +1345,7 @@
                 } );
                 if ( !revScheduled ) { revScheduled = true; setTimeout( flushRev, 60 ); }
                 revCache[ nomPage ] = p;
-                // Don't let a transient API failure poison the cache: a rejected
+                // Don't let a transient API failure poison the cache. A rejected
                 // promise must NOT stay cached, or every later call returns the
                 // stale rejection until reload. Drop it so the next call retries.
                 p.catch( function () { if ( revCache[ nomPage ] === p ) { delete revCache[ nomPage ]; } } );
@@ -1374,7 +1374,7 @@
                 } );
                 if ( !iiScheduled ) { iiScheduled = true; setTimeout( flushIi, 60 ); }
                 iiCache[ fileTitle ] = p;
-                // Same anti-poisoning guard as revision(): a rejected fetch
+                // Same anti-poisoning guard as revision(). A rejected fetch
                 // must not remain cached, or the file's metrics panel stays
                 // broken until reload after one transient blip.
                 p.catch( function () { if ( iiCache[ fileTitle ] === p ) { delete iiCache[ fileTitle ]; } } );
@@ -1434,7 +1434,7 @@
             if ( ctx.observer ) ctx.observer.unobserve( widget ); // hydrated OK → stop watching
         } ).catch( function ( err ) {
             // A transient batched-API failure (maxlag/503/network) rejected the
-            // load (or a render threw). Never leave a bare "FPC:" — show a visible,
+            // load (or a render threw). Never leave a bare "FPC:", show a visible,
             // retriable control. The batched readers already dropped the rejected
             // cache entry (anti-poison), so a retry genuinely re-fetches.
             widget._hydrating = false;
@@ -1459,7 +1459,7 @@
             } );
             widget.appendChild( retry );
             // Auto-retry on the next intersection (scroll away + back), but cap it
-            // so a genuine (non-transient) failure can't loop forever — after a few
+            // so a genuine (non-transient) failure can't loop forever, after a few
             // fails stop auto-watching and rely on the manual Retry button only.
             if ( ctx.observer ) {
                 if ( widget._hydrateFails >= 3 ) ctx.observer.unobserve( widget );
@@ -1594,7 +1594,7 @@
     }
 
     /* --------------------------------------------------------------------- *
-     *  Gating — show/hide buttons by nom state, eligibility, role, prior votes.
+     *  Gating, show/hide buttons by nom state, eligibility, role, prior votes.
      * --------------------------------------------------------------------- */
     function applyContext( ctx, widget, nom ) {
         // Reset: drop any prior badges / generated buttons, keep the hint.
@@ -1655,7 +1655,7 @@
                 tagVotesForBlur( widget._head, ctx.userName );
                 attachThankButtons( ctx, widget._head, widget._nomPage, isNominator, nom );
             } else {
-                if ( struck.length ) appendBadge( widget, 'Your earlier vote was struck — you may re-vote', 'fpc-voter-nominator' );
+                if ( struck.length ) appendBadge( widget, 'Your earlier vote was struck, you may re-vote', 'fpc-voter-nominator' );
                 if ( isNominator ) appendBadge( widget, 'you are the nominator', 'fpc-voter-nominator' );
                 // Nominators who only posted {{Info}} (no self-support) still get
                 // the per-line 🙏 and the "Thank all supporters" button.
@@ -1789,7 +1789,7 @@
                         status.className = 'fpc-voter-status fpc-voter-status-block';
                         status.innerHTML = 'You already voted <b>' + conflict.map( describeVote ).join( '; ' ) + '</b>' +
                             ( altSelect ? ' on <code>' + Util.escapeHtml( sel || 'alt 1' ) + '</code>. Pick a different alternative.' :
-                                '. One vote per nomination — use Comment / Edit my vote instead.' );
+                                '. One vote per nomination, use Comment / Edit my vote instead.' );
                         submitBtn.disabled = true;
                     } else if ( prior.length && altSelect ) {
                         status.className = 'fpc-voter-status fpc-voter-status-warn';
@@ -1837,10 +1837,10 @@
         label.textContent = 'For which alternative?';
         var sel = document.createElement( 'select' );
         sel.className = 'fpc-voter-alt';
-        var none = document.createElement( 'option' ); none.value = ''; none.textContent = '(no specific alt — generic vote)';
+        var none = document.createElement( 'option' ); none.value = ''; none.textContent = '(no specific alt, generic vote)';
         sel.appendChild( none );
         images.forEach( function ( f, i ) {
-            var opt = document.createElement( 'option' ); opt.value = 'alt ' + ( i + 1 ); opt.textContent = 'alt ' + ( i + 1 ) + ' — ' + f; sel.appendChild( opt );
+            var opt = document.createElement( 'option' ); opt.value = 'alt ' + ( i + 1 ); opt.textContent = 'alt ' + ( i + 1 ) + ', ' + f; sel.appendChild( opt );
         } );
         var uncovered = ( anchor && anchor._uncoveredAlts ) || [];
         if ( uncovered.length ) sel.value = uncovered[ 0 ];
@@ -1851,7 +1851,7 @@
     }
 
     /* --------------------------------------------------------------------- *
-     *  Submit (vote) — preventive checks, then conflict-safe write.
+     *  Submit (vote), preventive checks, then conflict-safe write.
      * --------------------------------------------------------------------- */
     function submitVote( ctx, nomPage, vote, rationale, panel ) {
         if ( vote.tpl === '{{Oppose}}' || vote.tpl === '{{Weak oppose}}' ) {
@@ -1874,20 +1874,20 @@
             var sel = altSelect && altSelect.value ? Wikitext.normalizeAlt( altSelect.value.replace( /^alt\s*/i, '' ) ) : '';
             var prior = Wikitext.findUserVotes( rev.wikitext, ctx.userName ).filter( function ( v ) { return !v.struck; } );
             var conflict = altSelect ? prior.filter( function ( v ) { return ( v.alt === '' ? 'alt 1' : v.alt ) === ( sel || 'alt 1' ); } ) : prior;
-            if ( conflict.length ) { failPanel( panel, vote, 'you already voted (' + conflict.map( describeVote ).join( '; ' ) + ') — reload to edit it' ); return; }
+            if ( conflict.length ) { failPanel( panel, vote, 'you already voted (' + conflict.map( describeVote ).join( '; ' ) + '), reload to edit it' ); return; }
             doSubmitVote( ctx, nomPage, vote, rationale, panel, rev );
         }, function ( e ) {
             // Do NOT fall through to an unpinned blind append on a failed fresh
-            // read — that skips both the baserevid pin and the TOCTOU duplicate
+            // read, that skips both the baserevid pin and the TOCTOU duplicate
             // re-check. Fail and let the user retry instead.
-            failPanel( panel, vote, 'could not read the current page state — please retry (' + apiError( e ) + ')' );
+            failPanel( panel, vote, 'could not read the current page state, please retry (' + apiError( e ) + ')' );
         } );
     }
 
     function doSubmitVote( ctx, nomPage, vote, rationale, panel, rev ) {
         if ( vote.isVote && !( rev && rev.revid ) ) {
             // A vote must be pinned to a fresh revision we actually read.
-            failPanel( panel, vote, 'could not verify the current page state — please retry' );
+            failPanel( panel, vote, 'could not verify the current page state, please retry' );
             return;
         }
         var altSelect = panel.querySelector( '.fpc-voter-alt' );
@@ -1919,7 +1919,7 @@
     }
 
     /* --------------------------------------------------------------------- *
-     *  Edit / strike vote — conflict-safe read-modify-write.
+     *  Edit / strike vote, conflict-safe read-modify-write.
      * --------------------------------------------------------------------- */
     function openEditVotePanel( ctx, anchor, nomPage ) {
         closeOpenPanel();
@@ -1948,7 +1948,7 @@
             var al = document.createElement( 'label' ); al.className = 'fpc-voter-alt-label'; al.textContent = 'New vote target alt (if re-voting):';
             altSelect = document.createElement( 'select' ); altSelect.className = 'fpc-voter-alt';
             var none = document.createElement( 'option' ); none.value = ''; none.textContent = '(generic)'; altSelect.appendChild( none );
-            nom.images.forEach( function ( f, i ) { var opt = document.createElement( 'option' ); opt.value = 'alt ' + ( i + 1 ); opt.textContent = 'alt ' + ( i + 1 ) + ' — ' + f; altSelect.appendChild( opt ); } );
+            nom.images.forEach( function ( f, i ) { var opt = document.createElement( 'option' ); opt.value = 'alt ' + ( i + 1 ); opt.textContent = 'alt ' + ( i + 1 ) + ', ' + f; altSelect.appendChild( opt ); } );
             al.appendChild( document.createElement( 'br' ) ); al.appendChild( altSelect ); panel.appendChild( al );
         }
 
@@ -2016,7 +2016,7 @@
     }
 
     // True only for ACTUAL vote icons (Support/Oppose/Neutral/Keep/Delist and
-    // the weak/strong variants). NOT comments/questions/info/withdraw — those
+    // the weak/strong variants). NOT comments/questions/info/withdraw, those
     // render as "Pictogram_voting_*" (note: "voting" contains "vote", which is
     // why a naive /vote/ test wrongly flagged comments). Weak support/oppose use
     // GA_candidate / BA_candidate (no "vote" in the name), so match those too.
@@ -2061,7 +2061,7 @@
             }
             return null;
         }
-        // Walk the nodes between this heading and the next — the votes live there.
+        // Walk the nodes between this heading and the next, the votes live there.
         var node = head.nextElementSibling;
         while ( node ) {
             if ( node.classList && node.classList.contains( 'mw-heading' ) ) break;
@@ -2168,14 +2168,14 @@
     // Persistence: MediaWiki's thanks log records only the RECIPIENT, never the
     // diff, so after a reload there is no API way to know which vote you already
     // thanked. We remember thanked REVISION ids mapped to WHEN we thanked, on a
-    // DEDICATED page, User:<you>/fpc-thanked.json — kept OUT of the small prefs
+    // DEDICATED page, User:<you>/fpc-thanked.json, kept OUT of the small prefs
     // config. Loaded LAZILY (only the first time a nominator opens their own
     // nom), cached for the session, written back one edit per thank action
     // (the batch writes once at the end).
     // SELF-CLEANING: an entry only matters while its nomination is OPEN (the
     // ~9-day voting period); once the nom closes you never thank there again, so
     // the entry is dead weight. We EXPIRE entries after 30 days (well past any
-    // nom's life), pruning on every load and before every save — so the file
+    // nom's life), pruning on every load and before every save, so the file
     // only ever holds the last ~month of thanks (a few KB), never a growing log.
     // (The same supporter voting on a DIFFERENT nomination is a different
     // revision, so they are still correctly thanked once per nomination.)
@@ -2183,7 +2183,7 @@
     var THANKED_TTL_MS = 30 * 24 * 60 * 60 * 1000;   // 30 days
     var THANKED_PAGE_SUFFIX = '/fpc-thanked.json';
     var thankedRevs = {};                   // { "<revid>": <thankedAtMs> }, filled by loadThanked
-    var thankedLoadPromise = null;          // session cache — fetch at most once
+    var thankedLoadPromise = null;          // session cache, fetch at most once
     var thankedLoadOk = false;              // did the read actually succeed?
     var thankedBaseRev = 0;                 // revision the save is pinned to
     var thankedBaseTs = null;
@@ -2252,7 +2252,7 @@
         }
     }
     function saveThanked( api ) {
-        // Refuse to write a log we never managed to read — that write would be
+        // Refuse to write a log we never managed to read, that write would be
         // a full overwrite of whatever is on the wiki with a partial state.
         if ( !thankedLoadOk ) {
             return Promise.reject( new Error(
@@ -2359,7 +2359,7 @@
     }
 
     function attachThankButtons( ctx, head, nomPage, isNominator, nom ) {
-        // Thanking is the nominator's gesture — only the nominator of THIS
+        // Thanking is the nominator's gesture, only the nominator of THIS
         // nomination sees the 🙏 buttons (next to each other participant's line).
         if ( !isNominator || !head || !ctx.userName || head._fpcThankAllDone ) return;
         head._fpcThankAllDone = true;
@@ -2389,7 +2389,7 @@
                     if ( !signer || Util.userEquals( signer, ctx.userName ) ) return;
                     li._fpcThankDone = true;
                     // DEFER: do NOT create the button yet. We first need to know
-                    // whether this vote was already thanked — an already-thanked
+                    // whether this vote was already thanked, an already-thanked
                     // vote must never show the 🙏 button (not even a flash), only a
                     // small "(thanked)" note. Record the spot; fill it after load.
                     entries.push( { li: li, sigEl: sigEl, signer: signer, sigTs: sigTs } );
@@ -2545,7 +2545,7 @@
         function render( lines, idxs ) {
             panel.innerHTML = '';
             var lab = document.createElement( 'div' ); lab.className = 'fpc-voter-label';
-            lab.textContent = 'Edit the actual wikitext of this vote/comment' + ( idxs.length > 1 ? ' — pick one:' : ':' );
+            lab.textContent = 'Edit the actual wikitext of this vote/comment' + ( idxs.length > 1 ? 'pick one:' : ':' );
             panel.appendChild( lab );
             var sel = null;
             if ( idxs.length > 1 ) {
@@ -2556,7 +2556,7 @@
             var ta = document.createElement( 'textarea' ); ta.className = 'fpc-voter-line'; ta.rows = 3;
             panel.appendChild( ta );
             var hint = document.createElement( 'div' ); hint.className = 'fpc-voter-hint';
-            hint.textContent = 'Your real signed line — edit the text, keep your signature. Saving replaces exactly this line.';
+            hint.textContent = 'Your real signed line, edit the text, keep your signature. Saving replaces exactly this line.';
             panel.appendChild( hint );
             var bar = document.createElement( 'div' ); bar.className = 'fpc-voter-bar';
             var saveBtn = button( 'Save', 'fpc-voter-submit', '#7c3aed' );
@@ -2573,7 +2573,7 @@
                 var original = lines[ curIdx() ];
                 var edited = ta.value;
                 if ( edited === original ) { ctx.mw.notify( 'No change made.', { type: 'info' } ); return; }
-                if ( !edited.trim() ) { ctx.mw.notify( 'The line can\'t be empty — use the toolbar “Edit my vote” → Strike to retract.', { type: 'error' } ); return; }
+                if ( !edited.trim() ) { ctx.mw.notify( 'The line can\'t be empty, use the toolbar “Edit my vote” → Strike to retract.', { type: 'error' } ); return; }
                 saveBtn.disabled = true; cancelBtn.disabled = true; saveBtn.textContent = 'Saving…';
                 apply( 0 );
                 function apply( attempt ) {
@@ -2581,8 +2581,8 @@
                         if ( fr.missing ) { fail( 'subpage missing' ); return; }
                         // Match the vote as a WHOLE LINE. indexOf() found the
                         // first occurrence anywhere in the page, so a reviewer
-                        // quoting the line verbatim further up the thread —
-                        // routine in a disputed nomination — got their quote
+                        // quoting the line verbatim further up the thread,
+                        // routine in a disputed nomination, got their quote
                         // rewritten while the real vote stayed untouched. And
                         // if the same line genuinely appears twice there is no
                         // way to tell which is yours, so refuse rather than
@@ -2594,8 +2594,8 @@
                         for ( var li = 0; li < wtLines.length; li++ ) {
                             if ( trimEnd( wtLines[ li ] ) === target ) hits.push( li );
                         }
-                        if ( !hits.length ) { fail( 'your vote line changed on the page since you opened this — close and reopen to edit the current text' ); return; }
-                        if ( hits.length > 1 ) { fail( 'that exact line appears more than once on the page, so this cannot tell which one is your vote — edit the nomination directly' ); return; }
+                        if ( !hits.length ) { fail( 'your vote line changed on the page since you opened this, close and reopen to edit the current text' ); return; }
+                        if ( hits.length > 1 ) { fail( 'that exact line appears more than once on the page, so this cannot tell which one is your vote, edit the nomination directly' ); return; }
                         wtLines[ hits[ 0 ] ] = edited;
                         var newWt = wtLines.join( '\n' );
                         ctx.api.postWithToken( 'csrf', {
@@ -2638,7 +2638,7 @@
     }
 
     /* --------------------------------------------------------------------- *
-     *  Section refresh — rebuild toolbar from scratch (no stale context).
+     *  Section refresh, rebuild toolbar from scratch (no stale context).
      * --------------------------------------------------------------------- */
     function refreshNomSection( ctx, nomPage ) {
         if ( refreshNomSection._busy && refreshNomSection._busy[ nomPage ] ) return Promise.resolve();
@@ -2667,7 +2667,7 @@
                 var next = node.nextElementSibling;
                 // Leave fpc-archiver.js's row alone. It sits at head.nextSibling
                 // and holds Close… / 🗂 Archive / ✓ Confirm, which that script
-                // builds once from its own init() and never rebuilds — so
+                // builds once from its own init() and never rebuilds, so
                 // sweeping it away here removed those buttons for the rest of
                 // the session every time anyone cast, changed or struck a vote.
                 // The archiver has its own copy of this function deliberately
@@ -2733,10 +2733,10 @@
     /** Turn an API error into an actionable message. */
     function apiError( e ) {
         if ( typeof e === 'string' ) {
-            if ( e === 'editconflict' ) return 'edit conflict — someone edited the page; reload and retry';
+            if ( e === 'editconflict' ) return 'edit conflict, someone edited the page; reload and retry';
             if ( e === 'protectedpage' ) return 'the page is protected';
             if ( e === 'blocked' ) return 'your account is blocked';
-            if ( e === 'ratelimited' ) return 'rate limited — wait a moment and retry';
+            if ( e === 'ratelimited' ) return 'rate limited, wait a moment and retry';
             if ( e === 'missingtitle' || e === 'nocreate-missing' ) return 'the nomination subpage does not exist (it may have been moved/deleted)';
             return e;
         }
@@ -2750,7 +2750,7 @@
      *  Image-analysis engine (moved from fpc-archiver.js)
      *  The EXIF "info box" + FP-ready readiness + camera DB + OpenCV/canvas/ELA
      *  + loupe. Drives off a per-nom `entry` built by renderExifEngine() below,
-     *  exactly like the archiver's old prefetch pipeline did — but here it lives
+     *  exactly like the archiver's old prefetch pipeline did, but here it lives
      *  with the VOTER (the tool you use while reviewing), and the archiver keeps
      *  only the closing/archiving functions.
      * ===================================================================== */
@@ -2816,7 +2816,7 @@
             head: head, fileTitle: fileTitle, nomPage: nom.nomPage,
             isSet: false, isDelist: false, gallery: detectGallery( nom.wikitext ),
             // Kept for the vote report, which reads the nomination rather than
-            // the file. nom.wikitext is already in hand — no extra request.
+            // the file. nom.wikitext is already in hand, no extra request.
             nomWikitext: nom.wikitext,
             nomStartMs: nom.startDate ? +nom.startDate : null
         };
@@ -3340,19 +3340,19 @@
         'OnePlus 12': 50, 'OnePlus 11': 50, 'OnePlus 10 Pro': 48,
         'X90 Pro': 50.3, 'Mi 14 Ultra': 50, 'Mi 13 Ultra': 50,
         // ── DJI drones (EXIF Model is the camera-module code, e.g., FC2103, not "Mavic") ──
-        'FC2103': 12,      // DJI Mavic Air (original, 2018) — 1/2.3" 12MP
-        'FC3411': 20,      // DJI Air 2S (2021) — 1" 20MP
+        'FC2103': 12,      // DJI Mavic Air (original, 2018), 1/2.3" 12MP
+        'FC3411': 20,      // DJI Air 2S (2021), 1" 20MP
         'L1D-20c': 20,     // Mavic 2 Pro Hasselblad camera model id
-        'FC2403': 20,      // DJI Mavic 3 (Cine) — 4/3 Hasselblad
-        'FC6310': 20.1,    // DJI Phantom 4 Pro — 1"
-        'FC6520': 20.8,    // DJI Inspire 2 (X5S) — 4/3
-        'FC3170': 48,      // DJI Mavic Air 2 — 1/2" 48 MP
+        'FC2403': 20,      // DJI Mavic 3 (Cine), 4/3 Hasselblad
+        'FC6310': 20.1,    // DJI Phantom 4 Pro, 1"
+        'FC6520': 20.8,    // DJI Inspire 2 (X5S), 4/3
+        'FC3170': 48,      // DJI Mavic Air 2, 1/2" 48 MP
         'FC4170': 48,      // DJI Air 3
-        'FC7203': 12,      // DJI Mini 2 — 1/2.3" 12 MP
+        'FC7203': 12,      // DJI Mini 2, 1/2.3" 12 MP
         'FC2204': 48,      // DJI Air 2S successor / Air 3 variants
-        'FC8482': 48,      // DJI Mini 4 Pro (2023) — 1/1.3" 48MP (12MP is the binned mode)
+        'FC8482': 48,      // DJI Mini 4 Pro (2023), 1/1.3" 48MP (12MP is the binned mode)
         'FC8284': 12,      // DJI Mini 3
-        'FC220': 12.4,     // DJI Mavic Pro original — 1/2.3"
+        'FC220': 12.4,     // DJI Mavic Pro original, 1/2.3"
         'FC230': 12.4,     // DJI Phantom 4
         'FC300S': 12.4,    // DJI Phantom 3 Pro
         'FC300X': 12.4,    // DJI Phantom 3 Advanced/Standard
@@ -3376,7 +3376,7 @@
         // Medium-format digital BACKS (real cameras, fixed sensor MP). Specs
         // verified 2026-06-13. Multishot ceilings (H5D-50c MS, Sinar 54H) are in
         // CAMERA_HIGHRES_MP. Flatbed/repro SCANNERS are handled by classifyCamera
-        // (kind 'scanner'), NOT here — they have no fixed MP.
+        // (kind 'scanner'), NOT here, they have no fixed MP.
         'P45+': 39, 'P65+': 60.5, 'H 25': 22, 'Leaf Aptus-II 12': 80,
         'Hasselblad H4D-40': 40, 'Hasselblad H5D-50c MS': 50, 'CFMS': 39, 'Sinar 54H': 22
     };
@@ -3411,9 +3411,9 @@
     // [ maxNativeISO, fastestShutterDenominator ] per body (top FPC bodies),
     // verified vs manufacturer 2026-06-13. Used to flag EXIF that is physically
     // impossible for the body (corrupt / edited / wrong-camera metadata):
-    //   • shutter faster than the body's top speed (incl. electronic) — there is
+    //   • shutter faster than the body's top speed (incl. electronic), there is
     //     no "extended" shutter, so this is a clean signal.
-    //   • ISO far above native (×8) — generous so legit EXTENDED/Hi ISO is never
+    //   • ISO far above native (×8), generous so legit EXTENDED/Hi ISO is never
     //     flagged; only catches absurd values.
     var CAMERA_LIMITS = {
         'ILCE-1': [32000, 32000], 'ILCE-1M2': [32000, 32000], 'ILCE-7M3': [51200, 8000],
@@ -3580,7 +3580,7 @@
         'COOLPIX P7000': 2010, 'COOLPIX 8800': 2004, 'COOLPIX 5400': 2003,
         // DJI drones missing
         'FC4170': 2024, 'FC8284': 2022, 'FC2204': 2024,
-        // Added 2026-06-13 (3-month FPC scan) — release years for the new MP entries.
+        // Added 2026-06-13 (3-month FPC scan), release years for the new MP entries.
         'EOS REBEL T5i': 2013, 'EOS REBEL T4i': 2012, 'EOS REBEL T5': 2014, 'EOS REBEL T3': 2011, 'EOS REBEL SL1': 2013,
         'EOS Rebel T7i': 2017, 'EOS Kiss X4': 2010, 'EOS DIGITAL REBEL XS': 2008, 'EOS-1D Mark III': 2007,
         'ZV-E10M2': 2024, 'NEX-F3': 2012, 'SLT-A55V': 2010, 'DSC-R1': 2005,
@@ -3596,11 +3596,11 @@
         var s = ( model || '' ).toLowerCase();
         var kind = cameraType.kind;
         var crop, wMm, hMm, label, approx = false;
-        // 1. Specific model patterns first. NOTE: ordering matters — most
+        // 1. Specific model patterns first. NOTE: ordering matters, most
         // specific brands first, then brand-defaults, then generic kind
         // fallback.
 
-        // ── Canon EOS — split Full-Frame vs APS-C explicitly ──
+        // ── Canon EOS, split Full-Frame vs APS-C explicitly ──
         // FF: 5D/5DS/5DS R, 6D, 1D X, 1Ds, R/R1/R3/R5/R5C/R6/R6 Mark II/Mark III/R8/RP
         if ( /eos (?:5d|5ds|6d|1d ?x|1ds|r\b|r1\b|r3\b|r5\b|r5c\b|r5 ?mark|r6\b|r6 ?mark|r8\b|rp\b)/i.test( s ) ) {
             crop = 1.0; wMm = 36; hMm = 24; label = 'Full Frame (Canon)';
@@ -3614,7 +3614,7 @@
         } else if ( /\bpentax 645/.test( s ) ) {
             crop = 0.79; wMm = 44; hMm = 33; label = 'Medium Format (Pentax 645)';
 
-        // ── Sony — split FF vs APS-C ──
+        // ── Sony, split FF vs APS-C ──
         // Sony FF: A99/A900/A850, ILCE-1/7/9 (and all sub-variants), 7C/7CR/7CM2
         } else if ( /\bslt-a ?(?:99|900)|dslr-a ?(?:900|850)|ilca-99\b|ilca-99 ?m2|ilce-(?:1|9)(?:m\d)?\b|ilce-7\w*/i.test( s ) ) {
             crop = 1.0; wMm = 36; hMm = 24; label = 'Full Frame (Sony)';
@@ -3622,7 +3622,7 @@
         } else if ( /\bslt-a|ilca-77|nex-|ilce-(?:3|5|6)\d{3}\b|a6\d00\b/.test( s ) ) {
             crop = 1.5; wMm = 23.5; hMm = 15.6; label = 'APS-C (Sony)';
 
-        // ── Nikon — split FX (FF) vs DX (APS-C) ──
+        // ── Nikon, split FX (FF) vs DX (APS-C) ──
         // Nikon FX (FF): D6/D5/D4/D3 flagships, D850/810/800/780/750/700/610/600/Df
         } else if ( /\bnikon d(?:850|810a?|800e?|780|750|700|610|600|f|[3-6])\b/i.test( s ) ) {
             crop = 1.0; wMm = 36; hMm = 24; label = 'Full Frame (Nikon FX)';
@@ -3632,7 +3632,7 @@
         // Nikon Z DX: Z 50, Z 30, Z fc
         } else if ( /\bnikon z ?(?:50|30|fc)\b/i.test( s ) ) {
             crop = 1.5; wMm = 23.5; hMm = 15.6; label = 'APS-C (Nikon Z DX)';
-        // Nikon DX (APS-C) — D3000/5000/7000 series, D40-D500 prosumer
+        // Nikon DX (APS-C), D3000/5000/7000 series, D40-D500 prosumer
         } else if ( /\bnikon d\w+/i.test( s ) ) {
             crop = 1.5; wMm = 23.5; hMm = 15.6; label = 'APS-C (Nikon DX)';
 
@@ -3677,10 +3677,10 @@
             crop = 5.5; wMm = 6.2; hMm = 4.6; label = '1/2.3" (small drone sensor)';
             approx = true;
         } else if ( kind === 'aerial' ) {
-            // Aerial/satellite — vary wildly; assume nothing.
+            // Aerial/satellite, vary wildly; assume nothing.
             return null;
         } else {
-            // Truly unknown kind — no sensor info we can show.
+            // Truly unknown kind, no sensor info we can show.
             return null;
         }
         var sensorMm2 = wMm * hMm;
@@ -3693,7 +3693,7 @@
     //   pixel side  (μm) = pixel side (mm) × 1000
     //   = sqrt(sensorMm2 / (MP × 1e6)) × 1000
     //   = sqrt(sensorMm2 / MP)                  (algebraic simplification)
-    // Previous version multiplied by an extra 1000 — produced numbers in the
+    // Previous version multiplied by an extra 1000, produced numbers in the
     // thousands instead of the correct single-digit μm.
 
     function pixelPitchUm( sensorMm2, megapixels ) {
@@ -3825,7 +3825,7 @@
     // disallow commercial reuse of 3D works (architecture, sculptures) in
     // public spaces, which makes Commons-hosting questionable for FP
     // candidates centred on such works. Permissive countries are not listed
-    // (no flag). Some entries (Italy, France) have nuances — copy ALL the
+    // (no flag). Some entries (Italy, France) have nuances, copy ALL the
     // hedge into the user-visible note so the flag is read as "verify", not
     // "violation".
     var FOP_RESTRICTIVE = {
@@ -3846,7 +3846,7 @@
         'Vietnam':     'FoP limited to non-commercial uses only.',
         // Iceland: the old note said "sculptures OK", which is falsely
         // permissive. Article 16 puts buildings AND works of art under the same
-        // rule — photography is allowed, but anything exploited for marketing
+        // rule, photography is allowed, but anything exploited for marketing
         // owes remuneration, so Commons treats the country as no-FoP for both.
         'Iceland':     'No FoP for commercial reuse. Buildings and public artworks are treated alike: photographs are fine until the work is the main subject of a commercial use. Overview shots where no single work dominates are usually acceptable.',
         'Slovenia':    'FoP limited; commercial reuse may need permission.',
@@ -3929,7 +3929,7 @@
             if ( wmYear ) year = parseInt( wmYear[ 1 ], 10 );
         }
         if ( year && year < 1955 ) return null;
-        // 4. Indoor museum photographs of paintings / 2D art: covered by the
+        // 4. Indoor museum photographs of paintings / 2D art. Covered by the
         //    artwork's own copyright (or PD-art when applicable), not by FoP.
         //    Skip when categories indicate a 2D museum context.
         var joined = ( cats || [] ).join( ' · ' ).toLowerCase();
@@ -3938,7 +3938,7 @@
 
         return {
             name: 'Possible Freedom-of-Panorama issue',
-            pass: true, // info-level — legal nuance, not a verdict.
+            pass: true, // info-level, legal nuance, not a verdict.
             note: 'Image appears to depict ' + ( subject === 'architecture' ? 'architecture' : 'a sculpture or 3D public artwork' ) +
                 ' in ' + country + '. ' + FOP_RESTRICTIVE[ country ] + ' ' +
                 'This is a categorical heuristic, not a copyright determination. The flag is suppressed when the file declares a PD template, an FoP exception, or a pre-1955 date, and when the subject is clearly a 2D museum work. ' +
@@ -4003,10 +4003,10 @@
     // Historical weather at the capture location & time via Open-Meteo Archive
     // API (free, no key, data back to 1940). Cached by lat/lon/date (~110m,
     // daily granularity). Picks the hour closest to capture time.
-    // Historical day/hour weather REMOVED — Open-Meteo blocked by Wikimedia
+    // Historical day/hour weather REMOVED, Open-Meteo blocked by Wikimedia
     // CSP and no Wikimedia-hosted weather endpoint exists.
     //
-    // We can however show CLIMATE NORMALS (typical monthly averages) — many
+    // We can however show CLIMATE NORMALS (typical monthly averages), many
     // Wikipedia articles about places carry a {{Weather box}} template with
     // monthly high/low/mean temperatures. Fetching the article via Wikipedia
     // API is CSP-allowed. Not as precise as actual-day weather, but useful as
@@ -4053,7 +4053,7 @@
         var highC = findVal( 'high', 'C' );
         var lowC = findVal( 'low', 'C' );
         var meanC = findVal( 'mean', 'C' );
-        // Some articles only have °F — convert.
+        // Some articles only have °F, convert.
         if ( highC === null ) {
             var highF = findVal( 'high', 'F' );
             if ( highF !== null ) highC = ( highF - 32 ) * 5 / 9;
@@ -4071,7 +4071,7 @@
     }
 
     // Software string is shown as-is (whitespace normalised). OS name is kept
-    // in plain text rather than mapped to emoji icons — icon mapping created
+    // in plain text rather than mapped to emoji icons, icon mapping created
     // misleading visual cues for ambiguous Software fields.
 
     function formatSoftware( s ) {
@@ -4096,7 +4096,7 @@
         if ( !sensor || !sensor.label ) return 'https://en.wikipedia.org/wiki/Image_sensor_format';
         var l = sensor.label.toLowerCase();
         if ( l.indexOf( 'full frame' ) >= 0 || l.indexOf( '35mm' ) >= 0 || l.indexOf( '35 mm' ) >= 0 ) {
-            // "Full-frame DSLR camera" does NOT exist on en.wikipedia — the sensor
+            // "Full-frame DSLR camera" does NOT exist on en.wikipedia, the sensor
             // description lives on the general image-sensor-format article.
             return 'https://en.wikipedia.org/wiki/Image_sensor_format#Common_image_sensor_formats';
         }
@@ -4124,7 +4124,7 @@
         function push( t ) { if ( t && guesses.indexOf( t ) < 0 ) guesses.push( t ); }
 
         // Per-brand canonical form. EXIF "Make" can be "NIKON CORPORATION",
-        // "Canon", "OLYMPUS IMAGING CORP." etc. — normalise to the brand
+        // "Canon", "OLYMPUS IMAGING CORP." etc., normalise to the brand
         // Wikipedia uses in its article titles.
         var brandLower = brand.toLowerCase();
         var brandCanon = brand;
@@ -4162,7 +4162,7 @@
             push( 'Sony α' + sltDslr[ 1 ] );
             push( 'Sony Alpha ' + sltDslr[ 1 ] );
         }
-        // Nikon "NIKON D850" sometimes appears in Model — strip the brand prefix
+        // Nikon "NIKON D850" sometimes appears in Model, strip the brand prefix
         // so it isn't doubled (push covers dedupe anyway).
         var nikonDoubled = m.match( /^nikon\s+(.+)/i );
         if ( nikonDoubled ) push( 'Nikon ' + nikonDoubled[ 1 ] );
@@ -4200,7 +4200,7 @@
                 link.href = 'https://en.wikipedia.org/wiki/' + encodeURIComponent( title.replace( / /g, '_' ) );
                 link.title = 'Wikipedia: ' + title;
             } else {
-                // No matching article — replace the anchor with plain text
+                // No matching article, replace the anchor with plain text
                 // so the user can't click through to nowhere.
                 var span = document.createElement( 'span' );
                 span.innerHTML = link.innerHTML;
@@ -4257,7 +4257,7 @@
         var h = Math.max( 8, Math.round( w * ( sensor.hMm / sensor.wMm ) ) );
         var color = sensorColorByArea( sensor.sensorMm2 );
         var darker = sensorColorByArea( sensor.sensorMm2, 30 );
-        var title = sensor.label + ' — ' + sensor.wMm + '×' + sensor.hMm + 'mm = ' + Math.round( sensor.sensorMm2 ) + ' mm²';
+        var title = sensor.label + ', ' + sensor.wMm + '×' + sensor.hMm + 'mm = ' + Math.round( sensor.sensorMm2 ) + ' mm²';
         // Real-sensor visual: dark chip frame (outer) + colored active area
         // (inner) with sub-pixel Bayer-like dots so it reads as imaging silicon
         // and not just a flat colored block.
@@ -4270,7 +4270,7 @@
                 'repeating-linear-gradient(90deg,rgba(0,0,0,0.18) 0 1px,transparent 1px 3px);' +
             'box-shadow:inset 0 0 0 1px rgba(255,255,255,0.22),inset 0 -1px 0 1px rgba(0,0,0,0.35);';
         var url = sensorWikiUrl( sensor );
-        return '<a class="fpc-sensor-box" href="' + escapeAttr( url ) + '" target="_blank" rel="noopener" title="' + escapeAttr( title ) + ' — open Wikipedia article">' +
+        return '<a class="fpc-sensor-box" href="' + escapeAttr( url ) + '" target="_blank" rel="noopener" title="' + escapeAttr( title ) + 'open Wikipedia article">' +
             '<span class="fpc-sensor-box-active" style="' + innerStyle + '"></span>' +
             '</a>';
     }
@@ -4366,12 +4366,12 @@
     // ("600.0 mm f/4.0", "18.0-55.0 mm") carry no model and simply don't match
     // (no data = no flag). Grows each month from the FPC lens scan.
     var LENS_DB = {
-        'EF100mm f/2.8L Macro IS USM': { maxAp: 2.8, focal: [ 100, 100 ], sweet: [ 5.6, 8 ], macro: true, grade: 'pro', use: 'macro', note: 'Reference macro — tack-sharp even wide open; 1:1.' },
+        'EF100mm f/2.8L Macro IS USM': { maxAp: 2.8, focal: [ 100, 100 ], sweet: [ 5.6, 8 ], macro: true, grade: 'pro', use: 'macro', note: 'Reference macro, tack-sharp even wide open; 1:1.' },
         'FE 90mm F2.8 Macro G OSS': { maxAp: 2.8, focal: [ 90, 90 ], sweet: [ 5.6, 8 ], macro: true, grade: 'pro', use: 'macro', note: 'Superb 1:1 macro; razor sharp across the frame.' },
-        'FE 135mm F1.8 GM': { maxAp: 1.8, focal: [ 135, 135 ], sweet: [ 2.8, 4 ], macro: false, grade: 'pro', use: 'portrait/short tele', note: 'Exceptional — tack-sharp wide open, superb bokeh.' },
+        'FE 135mm F1.8 GM': { maxAp: 1.8, focal: [ 135, 135 ], sweet: [ 2.8, 4 ], macro: false, grade: 'pro', use: 'portrait/short tele', note: 'Exceptional, tack-sharp wide open, superb bokeh.' },
         'XF18mmF1.4 R LM WR': { maxAp: 1.4, focal: [ 18, 18 ], sweet: [ 2.8, 4 ], macro: false, grade: 'pro', use: 'wide prime/street', note: 'Sharp wide open across the frame.' },
         'EF24-70mm f/2.8L II USM': { maxAp: 2.8, focal: [ 24, 70 ], sweet: [ 5.6, 8 ], macro: false, grade: 'pro', use: 'standard zoom', note: 'Reference standard zoom; very sharp, even corners.' },
-        'EF16-35mm f/4L IS USM': { maxAp: 4, focal: [ 16, 35 ], sweet: [ 8, 11 ], macro: false, grade: 'pro', use: 'wide/landscape', note: 'Strong corners — a landscape favourite.' },
+        'EF16-35mm f/4L IS USM': { maxAp: 4, focal: [ 16, 35 ], sweet: [ 8, 11 ], macro: false, grade: 'pro', use: 'wide/landscape', note: 'Strong corners, a landscape favourite.' },
         'NIKKOR Z 24-120mm f/4 S': { maxAp: 4, focal: [ 24, 120 ], sweet: [ 5.6, 8 ], macro: false, grade: 'pro', use: 'standard zoom', note: 'Excellent constant f/4; sharp across the range.' },
         'FE 70-200mm F4 G OSS': { maxAp: 4, focal: [ 70, 200 ], sweet: [ 5.6, 8 ], macro: false, grade: 'prosumer', use: 'tele/portrait', note: 'Sharp; the GM II is a step up but this is strong.' },
         'RF70-200mm F4 L IS USM': { maxAp: 4, focal: [ 70, 200 ], sweet: [ 5.6, 8 ], macro: false, grade: 'pro', use: 'tele/portrait', note: 'Compact and very sharp through the range.' },
@@ -4381,7 +4381,7 @@
         'EF100-400mm f/4.5-5.6L IS II USM': { maxAp: 4.5, focal: [ 100, 400 ], sweet: [ 8, 8 ], macro: false, grade: 'pro', use: 'wildlife tele', note: 'Excellent; sharp throughout the zoom.' },
         'RF100-400mm F5.6-8 IS USM': { maxAp: 5.6, focal: [ 100, 400 ], sweet: [ 8, 11 ], macro: false, grade: 'consumer', use: 'light tele', note: 'Great value; soft at 400 mm wide open.' },
         'NIKKOR Z 100-400mm f/4.5-5.6 VR S': { maxAp: 4.5, focal: [ 100, 400 ], sweet: [ 8, 8 ], macro: false, grade: 'pro', use: 'wildlife tele', note: 'Excellent S-line tele; sharp wide open.' },
-        'RF800mm F11 IS STM': { maxAp: 11, focal: [ 800, 800 ], sweet: [ 11, 11 ], macro: false, grade: 'specialty', use: 'super-tele', note: 'Fixed f/11; surprisingly sharp centre — needs light + high ISO.' },
+        'RF800mm F11 IS STM': { maxAp: 11, focal: [ 800, 800 ], sweet: [ 11, 11 ], macro: false, grade: 'specialty', use: 'super-tele', note: 'Fixed f/11; surprisingly sharp centre, needs light + high ISO.' },
         'EF70-300mm f/4-5.6 IS II USM': { maxAp: 4, focal: [ 70, 300 ], sweet: [ 8, 8 ], macro: false, grade: 'consumer', use: 'tele', note: 'Decent consumer tele; soft at 300 mm wide open.' },
         'EF-S18-135mm f/3.5-5.6 IS STM': { maxAp: 3.5, focal: [ 18, 135 ], sweet: [ 5.6, 8 ], macro: false, grade: 'consumer', use: 'travel/general', note: 'All-rounder; soft corners wide open and at 135 mm.' },
         'XF18-55mmF2.8-4 R LM OIS': { maxAp: 2.8, focal: [ 18, 55 ], sweet: [ 5.6, 8 ], macro: false, grade: 'prosumer', use: 'kit-plus standard', note: 'Above-average kit zoom; sharp centre.' }
@@ -4417,7 +4417,7 @@
     function classifyCamera( make, model, meta ) {
         var combined = ( ( make || '' ) + ' ' + ( model || '' ) ).toLowerCase();
         if ( !combined.trim() ) return null;
-        // Flatbed / repro / film SCANNERS — these have no fixed sensor MP (output
+        // Flatbed / repro / film SCANNERS, these have no fixed sensor MP (output
         // = scan area × dpi), so the native-MP / diffraction / DoF checks do not
         // apply. Detect and label them so reviewers see "digitized by scanner"
         // instead of a misleading "not in DB" or a bogus MP/panorama flag.
@@ -4429,13 +4429,13 @@
         if ( /\b(dji|mavic|phantom|inspire|spark|air ?2|mini ?2|mini ?3|fpv|autel|skydio|hubsan|fimi)\b/.test( combined ) ||
                 /\bfc\d{3,4}\b|l1d-?20c\b/.test( combined ) ) {
             // Most photographic drones: FT sensor (Mavic 2/3 Pro, Inspire) → 4:3.
-            // 1" sensor drones (Air 2S) → 3:2. Default null (unknown) — caller falls back.
+            // 1" sensor drones (Air 2S) → 3:2. Default null (unknown), caller falls back.
             return { kind: 'drone', icon: '🛰️', label: 'drone/aerial', aspect: null };
         }
         // Smartphone Make brands
         if ( /\b(apple|samsung|google|huawei|xiaomi|oneplus|oppo|vivo|realme|motorola|sony ericsson|lg|honor|asus|nokia|nothing)\b/.test( ( make || '' ).toLowerCase() ) ) {
             if ( /\b(ilce|dslr|nex|dsc|ilca)\b/.test( combined ) ) {
-                // Sony camera body — fall through below
+                // Sony camera body, fall through below
             } else {
                 return { kind: 'phone', icon: '📱', label: 'smartphone', aspect: 1.333 };
             }
@@ -4468,7 +4468,7 @@
         if ( /\b(eos[ -]?\d{1,4}d|eos[ -]?1ds?|nikon d\w+|pentax k-?\w+|dslr-a\w*|ilca-\w+|slt-a\w+|\bd[3-6]\b)\b/i.test( combined ) ) {
             return { kind: 'dslr', icon: '📷', label: 'DSLR', aspect: 1.5 };
         }
-        // Older Olympus E-3/E-5/E-30/E-410/E-510/E-620 — DSLR 4/3 system
+        // Older Olympus E-3/E-5/E-30/E-410/E-510/E-620, DSLR 4/3 system
         if ( /\b(e-?3|e-?5|e-?30|e-?330|e-?410|e-?420|e-?450|e-?500|e-?510|e-?520|e-?600|e-?620)\b/i.test( combined ) ) {
             return { kind: 'dslr', icon: '📷', label: 'DSLR (Olympus 4/3)', aspect: 1.333 };
         }
@@ -4520,8 +4520,8 @@
     // Map raw Laplacian-variance sharpness number to a plain-language label.
     // Measured on the downsampled-to-canvas thumbnail; calibration is empirical
     // against many real Commons FPs.
-    //   <30: blurry        30–100: soft         100–250: acceptable
-    //   250–1000: sharp    1000–2000: very sharp >2000: exceptional detail
+    //   <30: blurry        30–100: soft         100–250. Acceptable
+    //   250–1000: sharp    1000–2000: very sharp >2000. Exceptional detail
 
     function sharpnessLabel( lapVar ) {
         if ( lapVar < 30 ) return 'blurry';
@@ -4539,7 +4539,7 @@
     // Detect focus-stacked images. Two signal sources, either is high confidence:
     //   (a) {{Focus stacked image}} / {{Focus stack}} / {{Stacked}} etc. in description
     //   (b) EXIF Software signature (Helicon Focus, Zerene Stacker, PS Auto-blend)
-    // Description templates are more reliable — the author explicitly declares it.
+    // Description templates are more reliable, the author explicitly declares it.
 
     function detectFocusStack( meta, wt ) {
         var byTemplate = !!( wt && /\{\{\s*(?:focus[ _-]?stacked?(?:[ _-]?image)?|focus[ _-]?stacking|stacked[ _-]?image|focus[ _-]?merge)\s*[}|]/i.test( wt ) );
@@ -4567,7 +4567,7 @@
 
     // Detect whether the image is a stitched panorama. Three independent signals;
     // ≥2 signals → high confidence, 1 signal → low confidence. Signals:
-    //   (a) very wide aspect ratio (≥ 2.5:1 — natural photo aspects max around 16:9 ≈ 1.78)
+    //   (a) very wide aspect ratio (≥ 2.5:1, natural photo aspects max around 16:9 ≈ 1.78)
     //   (b) total MP is significantly larger than the camera body's native MP
     //   (c) EXIF Software field names a known stitcher (PTGui, Hugin, Autopano,
     //       Microsoft ICE, Lightroom Panorama, etc.)
@@ -4630,7 +4630,7 @@
         var iLong = Math.max( imageinfo.width, imageinfo.height );
         var iShort = Math.min( imageinfo.width, imageinfo.height );
         var nLong = native.long, nShort = native.short;
-        if ( iLong > nLong * 1.05 || iShort > nShort * 1.05 ) return null; // image bigger than DB native — stale DB or wrong camera
+        if ( iLong > nLong * 1.05 || iShort > nShort * 1.05 ) return null; // image bigger than DB native, stale DB or wrong camera
         var longRetained = iLong / nLong;
         var shortRetained = iShort / nShort;
         var totalRatio = ( iLong * iShort ) / ( nLong * nShort );
@@ -4668,7 +4668,7 @@
             case 'mediumformat':
                 return 1.333;
             default:
-                // Drone/aerial/compact/unknown vary — return null, caller falls back to neutral wording.
+                // Drone/aerial/compact/unknown vary, return null, caller falls back to neutral wording.
                 return null;
         }
     }
@@ -4704,7 +4704,7 @@
     }
 
     // In-camera crop / digital-teleconverter multipliers, by brand. EXTENSIBLE
-    // config (not hardcoded inside the rule) — applied ON TOP of the body's base
+    // config (not hardcoded inside the rule), applied ON TOP of the body's base
     // sensor crop; these legitimately raise the 35mm-equivalent focal, which is
     // why a naive feq-vs-baseCrop test false-flags them (e.g. Nikon DX 1.3× crop).
     var CROP_MODE_FACTORS = {
@@ -4738,7 +4738,7 @@
     // and maker-note crop fields decide the severity (OK / INFO / WARNING).
     function focalEquivConsistency( meta, imageinfo, make, model, cameraType ) {
         if ( !meta ) return null;
-        // Skip cameras whose true sensor crop is uncertain — compacts, bridges and
+        // Skip cameras whose true sensor crop is uncertain, compacts, bridges and
         // phones vary wildly (≈2.7–6×) and we cannot compute a reliable base crop,
         // so the EXIF equiv is the only ground truth and a comparison only invents
         // false positives. The check is meaningful for interchangeable-lens bodies.
@@ -4755,7 +4755,7 @@
         if ( extra <= 1.10 ) return null;
         // Above ~2.5× the base crop is almost always a small-sensor compact/bridge
         // whose true crop we cannot know (classifyCamera mislabels many as
-        // mirrorless and sensorSpecs then guesses ×1–×2) — NOT an ILC crop mode
+        // mirrorless and sensorSpecs then guesses ×1–×2), NOT an ILC crop mode
         // (the largest, m4/3 + 2× digital TC, lands ≈2.0). Skipping avoids the
         // false positives; the trade-off is we don't flag a confirmed-FF body with
         // grossly edited EXIF, which is rare and ambiguous with a compact anyway.
@@ -4794,7 +4794,7 @@
                 if ( makerCrop || resCorroborates ) return null;
                 return { level: 'info', name: 'EXIF focal-length vs sensor crop',
                     note: 'The 35mm-equivalent (' + feq.toFixed( 0 ) + 'mm) is ≈×' + extra.toFixed( 2 ) +
-                        ' the base sensor crop (×' + baseCrop + '), consistent with an in-camera crop mode (≈' + hw[ i ] + '× — a 1.3×/DX/APS-C crop or video crop) rather than an error. No crop-mode EXIF field is present to confirm it, so this is informational.' };
+                        ' the base sensor crop (×' + baseCrop + '), consistent with an in-camera crop mode (≈' + hw[ i ] + '×, a 1.3×/DX/APS-C crop or video crop) rather than an error. No crop-mode EXIF field is present to confirm it, so this is informational.' };
             }
         }
         // 3) A digital teleconverter (≈1.4×/2×) ONLY if corroborated.
@@ -4826,11 +4826,11 @@
         var iso = parseInt( meta.ISOSpeedRatings || meta.ISO || '', 10 );
         if ( !isNaN( iso ) && iso > 0 ) {
             if ( iso >= 12800 ) flags.push( { level: 'warn', name: 'Very high ISO',
-                note: 'ISO ' + iso + '. Heavy luminance and chroma noise is almost certain at this sensitivity — check shadow areas at 100% for grain and colour blotches.' } );
+                note: 'ISO ' + iso + '. Heavy luminance and chroma noise is almost certain at this sensitivity, check shadow areas at 100% for grain and colour blotches.' } );
             else if ( iso >= 6400 ) flags.push( { level: 'info', name: 'High ISO',
                 note: 'ISO ' + iso + '. Visible noise likely in shadows; sharpness may also drop slightly as in-camera NR kicks in.' } );
             else if ( iso >= 3200 ) flags.push( { level: 'info', name: 'Elevated ISO',
-                note: 'ISO ' + iso + ' — modern full-frame and APS-C bodies handle this cleanly; expect only mild grain.' } );
+                note: 'ISO ' + iso + 'modern full-frame and APS-C bodies handle this cleanly; expect only mild grain.' } );
         }
 
         // Exposure / motion blur
@@ -4844,11 +4844,11 @@
             var reciprocal = focal35 > 0 ? 1 / focal35 : null;
             if ( expSec >= 1 ) {
                 flags.push( { level: 'info', name: 'Long exposure',
-                    note: 'Shutter ' + exposureRaw + 's (' + expSec.toFixed( 2 ) + 's) — tripod or stabilised support implied. Look for unintended blur on moving elements (water, clouds, leaves).' } );
+                    note: 'Shutter ' + exposureRaw + 's (' + expSec.toFixed( 2 ) + 's), tripod or stabilised support implied. Look for unintended blur on moving elements (water, clouds, leaves).' } );
             } else if ( reciprocal && expSec > reciprocal * 2 ) {
                 flags.push( {
                     level: 'warn', name: 'Possible motion blur',
-                    note: 'Shutter ' + exposureRaw + 's at ' + focal35 + 'mm equivalent. Reciprocal rule says 1/' + Math.round( focal35 ) + 's is the safe hand-held floor — this exposure is about ' + ( expSec * focal35 ).toFixed( 1 ) + '× slower than that. Confirm with measured sharpness before flagging.'
+                    note: 'Shutter ' + exposureRaw + 's at ' + focal35 + 'mm equivalent. Reciprocal rule says 1/' + Math.round( focal35 ) + 's is the safe hand-held floor, this exposure is about ' + ( expSec * focal35 ).toFixed( 1 ) + '× slower than that. Confirm with measured sharpness before flagging.'
                 } );
             }
         }
@@ -4858,20 +4858,20 @@
         var sw = swStr.toLowerCase();
         if ( /(adobe firefly|midjourney|dall.?e|stable diffusion|generative (?:fill|expand)|gen ?ai|ai image|leonardo\.?ai|ideogram|\bflux\.1|imagen|nightcafe|playground ?ai|bing image creator|invokeai|comfyui|automatic1111|fooocus)/i.test( sw ) ) {
             flags.push( { level: 'warn', name: 'Possible AI-generated',
-                note: 'EXIF Software field contains "' + swStr + '" — a known generative-AI tool. Verify the image is photographic, or disclose any AI fill / generative-expand in the description.' } );
+                note: 'EXIF Software field contains "' + swStr + '", a known generative-AI tool. Verify the image is photographic, or disclose any AI fill / generative-expand in the description.' } );
         }
-        // AI upscalers / super-resolution — relevant to undisclosed MP inflation
+        // AI upscalers / super-resolution, relevant to undisclosed MP inflation
         // and heavy AI processing. Info-level (Topaz DeNoise etc. are commonly
         // accepted on FPs); the hard native-MP check catches real upscaling.
         else if ( /(topaz|gigapixel|photo ?ai|on1 resize|perfect resize|let.?s enhance|upscayl|real.?esrgan|bigjpg|remini|super ?resolution|ai ?clear)/i.test( sw ) ) {
             flags.push( { level: 'info', name: 'AI enhancement / upscaling software',
-                note: 'EXIF Software is "' + swStr + '" — an AI denoise/sharpen/upscale tool. Fine if used moderately; just confirm the image was not enlarged beyond the sensor\'s native resolution and that detail looks natural at 100%.' } );
+                note: 'EXIF Software is "' + swStr + '", an AI denoise/sharpen/upscale tool. Fine if used moderately; just confirm the image was not enlarged beyond the sensor\'s native resolution and that detail looks natural at 100%.' } );
         }
 
         // HDR / tone-mapped software
         if ( /(photomatix|aurora hdr|hdr efex|hdrtist|nik hdr|easyhdr|sns-hdr|machinery hdr|fusion hdr)/i.test( sw ) ) {
             flags.push( { level: 'info', name: 'HDR tone-mapping software',
-                note: 'EXIF Software is "' + swStr + '" — a tone-mapping tool. Declare HDR in the description with {{HDR}} so reviewers know the look is intentional.' } );
+                note: 'EXIF Software is "' + swStr + '", a tone-mapping tool. Declare HDR in the description with {{HDR}} so reviewers know the look is intentional.' } );
         }
 
         // JPEG compression heuristic (file size per megapixel).
@@ -4900,7 +4900,7 @@
         var dtOrig = metaStr( meta.DateTimeOriginal || meta.DateTime ).trim();
         if ( !make && !model && !dtOrig ) {
             flags.push( { level: 'info', name: 'No EXIF metadata',
-                note: 'No Make, Model, or capture date present. Common with scans, screenshots, web-saved images, or exports that strip metadata. Not a blocker — just makes provenance harder to verify.' } );
+                note: 'No Make, Model, or capture date present. Common with scans, screenshots, web-saved images, or exports that strip metadata. Not a blocker, just makes provenance harder to verify.' } );
         }
 
         // Date sanity: DateTimeOriginal year vs camera release year.
@@ -4925,7 +4925,7 @@
             var MAJORS = { canon: 1, nikon: 1, sony: 1, fujifilm: 1, panasonic: 1, olympus: 1, pentax: 1, apple: 1, samsung: 1, google: 1, xiaomi: 1 };
             if ( mkB && mdB && mkB !== mdB && MAJORS[ mkB ] && MAJORS[ mdB ] ) {
                 flags.push( { level: 'warn', name: 'Make/Model brand mismatch',
-                    note: 'EXIF Make "' + make + '" (' + mkB + ') and Model "' + model + '" (' + mdB + ') are different brands — usually metadata copied/spoofed from another file or edited. Treat the rest of the EXIF here with suspicion.' } );
+                    note: 'EXIF Make "' + make + '" (' + mkB + ') and Model "' + model + '" (' + mdB + ') are different brands, usually metadata copied/spoofed from another file or edited. Treat the rest of the EXIF here with suspicion.' } );
             }
         }
 
@@ -4936,10 +4936,10 @@
             var nowY = new Date().getUTCFullYear();
             if ( py2 > nowY ) {
                 flags.push( { level: 'warn', name: 'EXIF date in the future',
-                    note: 'EXIF DateTimeOriginal year is ' + py2 + ' — in the future. The camera clock was wrong or the EXIF was edited.' } );
+                    note: 'EXIF DateTimeOriginal year is ' + py2 + 'in the future. The camera clock was wrong or the EXIF was edited.' } );
             } else if ( py2 < 1990 && ( make || model ) ) {
                 flags.push( { level: 'warn', name: 'Implausible EXIF date',
-                    note: 'EXIF DateTimeOriginal year ' + py2 + ' predates digital cameras like the ' + ( make + ' ' + model ).trim() + ' — clock wrong or EXIF edited.' } );
+                    note: 'EXIF DateTimeOriginal year ' + py2 + ' predates digital cameras like the ' + ( make + ' ' + model ).trim() + 'clock wrong or EXIF edited.' } );
             }
         }
 
@@ -4948,7 +4948,7 @@
         var feqFlag = focalEquivConsistency( meta, imageinfo, make, model, cameraType );
         if ( feqFlag ) flags.push( feqFlag );
 
-        // ── Lens / body mount sanity — INFO only, restricted to CLOSED mounts
+        // ── Lens / body mount sanity, INFO only, restricted to CLOSED mounts
         // (Canon RF, Nikon Z) that have no AF adapter from other systems, so a
         // native RF/Z lens on a foreign body is almost certainly spoofed EXIF.
         // Adaptable mounts (EF, F, E…) are NOT flagged (adapters are normal). ──
@@ -4957,17 +4957,17 @@
             var bodyBrand = brandOf( make ) || brandOf( model );
             if ( bodyBrand && bodyBrand !== 'canon' && /(?:^|[^a-z])RF[ -]?\d/i.test( lensStr ) ) {
                 flags.push( { level: 'info', name: 'Lens/body mount mismatch',
-                    note: 'EXIF lens "' + lensStr + '" looks like a Canon RF-mount lens, but the body reads as ' + bodyBrand + '. RF is a closed mount with no autofocus adapter from other systems — usually spoofed/edited lens EXIF. (Ignore if a rare adapter was genuinely used.)' } );
+                    note: 'EXIF lens "' + lensStr + '" looks like a Canon RF-mount lens, but the body reads as ' + bodyBrand + '. RF is a closed mount with no autofocus adapter from other systems, usually spoofed/edited lens EXIF. (Ignore if a rare adapter was genuinely used.)' } );
             } else if ( bodyBrand && bodyBrand !== 'nikon' && /nikkor\s*z\b/i.test( lensStr ) ) {
                 flags.push( { level: 'info', name: 'Lens/body mount mismatch',
-                    note: 'EXIF lens "' + lensStr + '" is a Nikon Z-mount lens, but the body reads as ' + bodyBrand + '. Z is a closed mount — usually spoofed/edited lens EXIF.' } );
+                    note: 'EXIF lens "' + lensStr + '" is a Nikon Z-mount lens, but the body reads as ' + bodyBrand + '. Z is a closed mount, usually spoofed/edited lens EXIF.' } );
             }
         }
 
         // ── Lens ↔ settings coherence (forensic, fires ONLY on the physically
         // impossible) ─────────────────────────────────────────────────────────
         // Parse the EXIF LensModel for its own limits (focal range, widest
-        // aperture) and flag settings the NAMED lens cannot produce — a strong
+        // aperture) and flag settings the NAMED lens cannot produce, a strong
         // metadata-authenticity signal. Conservative: generous teleconverter /
         // speed-booster margins, and skipped entirely when the lens string is
         // ambiguous or names a TC / focal reducer (which legitimately shift these).
@@ -4980,28 +4980,28 @@
             var lensHi = lrM ? parseFloat( lrM[ 2 ] ) : lensLo;
             // Aperture markers only: "f/2.8" or "1:2.8" (unambiguous), or a
             // space-bounded "F2.8" (Sony/Pentax style). NEVER a bare "F" glued to
-            // a letter — that is a mount prefix ("EF24-70" → would misread f/24).
+            // a letter, that is a mount prefix ("EF24-70" → would misread f/24).
             var laM = lensStr.match( /(?:f\/|1:)\s*(\d{1,2}(?:\.\d)?)/i ) || lensStr.match( /(?:^|[\s(])F(\d{1,2}(?:\.\d)?)/ );
             var lensApWide = laM ? parseFloat( laM[ 1 ] ) : null;
             if ( lensLo && lensHi && lensLo >= 4 && lensHi <= 2000 && freal > 0 &&
                 ( freal < lensLo * 0.9 || freal > lensHi * 2.1 ) ) {
                 flags.push( { level: 'warn', name: 'Focal length outside lens range',
                     note: 'EXIF LensModel "' + lensStr + '" covers ' + ( lensLo === lensHi ? lensLo + 'mm' : lensLo + '–' + lensHi + 'mm' ) +
-                        ', but FocalLength reads ' + freal.toFixed( 0 ) + 'mm — outside what this lens can produce (a teleconverter margin is already allowed). Usually a wrong lens tag or edited EXIF.' } );
+                        ', but FocalLength reads ' + freal.toFixed( 0 ) + 'mm, outside what this lens can produce (a teleconverter margin is already allowed). Usually a wrong lens tag or edited EXIF.' } );
             }
             if ( lensApWide && lensApWide >= 0.7 && lensApWide <= 45 && !isNaN( fnum0 ) && fnum0 > 0 &&
                 fnum0 < lensApWide * 0.66 ) {
                 flags.push( { level: 'warn', name: 'Aperture wider than the lens allows',
                     note: 'EXIF LensModel "' + lensStr + '" opens to f/' + lensApWide + ' at its widest, but FNumber reads f/' + fnum0 +
-                        ' — wider than the lens physically allows (a speed-booster margin is already allowed). Usually edited EXIF or a wrong lens tag.' } );
+                        'wider than the lens physically allows (a speed-booster margin is already allowed). Usually edited EXIF or a wrong lens tag.' } );
             }
         }
 
-        // ── GPS "null island" (0,0) placeholder — INFO ──
+        // ── GPS "null island" (0,0) placeholder, INFO ──
         var gpsChk = getGpsInfo( meta );
         if ( gpsChk && Math.abs( gpsChk.lat ) < 0.0001 && Math.abs( gpsChk.lon ) < 0.0001 ) {
             flags.push( { level: 'info', name: 'GPS at 0°,0° (null island)',
-                note: 'EXIF GPS is essentially 0°,0° — the "null island" in the Atlantic, a classic placeholder/garbage coordinate, not the real location. Remove or fix the GPS tag.' } );
+                note: 'EXIF GPS is essentially 0°,0°, the "null island" in the Atlantic, a classic placeholder/garbage coordinate, not the real location. Remove or fix the GPS tag.' } );
         }
 
         // ── ISO / shutter beyond what the body can physically do (corrupt EXIF) ──
@@ -5009,13 +5009,13 @@
         if ( lim ) {
             if ( !isNaN( iso ) && iso > 0 && iso > lim[ 0 ] * 8 ) {
                 flags.push( { level: 'warn', name: 'Impossible ISO for this body',
-                    note: 'EXIF ISO ' + iso + ' is far above the maximum the ' + ( make + ' ' + model ).trim() + ' can produce (native max ' + lim[ 0 ] + ', extended modes included) — almost certainly corrupt or wrong-camera EXIF.' } );
+                    note: 'EXIF ISO ' + iso + ' is far above the maximum the ' + ( make + ' ' + model ).trim() + ' can produce (native max ' + lim[ 0 ] + ', extended modes included), almost certainly corrupt or wrong-camera EXIF.' } );
             }
             if ( expSec !== null && expSec > 0 ) {
                 var shDenom = Math.round( 1 / expSec );
                 if ( shDenom > lim[ 1 ] * 1.06 ) {
                     flags.push( { level: 'warn', name: 'Shutter faster than the camera allows',
-                        note: 'EXIF shutter 1/' + shDenom + 's is faster than the ' + ( make + ' ' + model ).trim() + '\'s fastest speed (1/' + lim[ 1 ] + 's, electronic shutter included). A camera cannot expose faster than its top shutter — the EXIF is corrupt, edited, or copied from a different body.' } );
+                        note: 'EXIF shutter 1/' + shDenom + 's is faster than the ' + ( make + ' ' + model ).trim() + '\'s fastest speed (1/' + lim[ 1 ] + 's, electronic shutter included). A camera cannot expose faster than its top shutter, the EXIF is corrupt, edited, or copied from a different body.' } );
                 }
             }
         }
@@ -5053,7 +5053,7 @@
         }
 
         // Aspect ratio / heavy crop. Skip the "Panorama aspect ratio" info if a
-        // higher-confidence "Stitched panorama" check was already created — it
+        // higher-confidence "Stitched panorama" check was already created, it
         // would be redundant. Skip "Cropped aspect ratio" for panoramas (they
         // are inherently wide; comparison to camera native AR doesn't apply).
         var isHighConfPanorama = panorama && panorama.confidence === 'high';
@@ -5061,10 +5061,10 @@
             var ar = Math.max( imageinfo.width, imageinfo.height ) / Math.min( imageinfo.width, imageinfo.height );
             if ( ar >= 2.2 ) {
                 flags.push( { level: 'info', name: 'Panorama aspect ratio',
-                    note: ar.toFixed( 2 ) + ':1 aspect (' + imageinfo.width + '×' + imageinfo.height + ') — wide enough to suggest a stitched panorama, but no panorama EXIF signature was found. Could be in-camera sweep mode or a wide crop from a single frame.' } );
+                    note: ar.toFixed( 2 ) + ':1 aspect (' + imageinfo.width + '×' + imageinfo.height + '), wide enough to suggest a stitched panorama, but no panorama EXIF signature was found. Could be in-camera sweep mode or a wide crop from a single frame.' } );
             } else if ( ar < 1.1 && ar > 1 ) {
                 flags.push( { level: 'info', name: 'Near-square crop',
-                    note: ar.toFixed( 2 ) + ':1 (' + imageinfo.width + '×' + imageinfo.height + ') — almost square. No major sensor uses this aspect natively, so the frame was almost certainly cropped to a square-ish composition.' } );
+                    note: ar.toFixed( 2 ) + ':1 (' + imageinfo.width + '×' + imageinfo.height + '), almost square. No major sensor uses this aspect natively, so the frame was almost certainly cropped to a square-ish composition.' } );
             } else if ( cameraType && ( cameraType.kind === 'dslr' || cameraType.kind === 'mirrorless' || cameraType.kind === 'mediumformat' ) ) {
                 // Compare against camera's known native aspect (4:3 for M4/3 & MF,
                 // 3:2 for full-frame/APS-C). Only flag when image AR is far from
@@ -5301,14 +5301,14 @@
             // increase pixel count, so we don't need to exempt them.
             var pass, note;
             if ( camera.highResMp && actualMp > camera.mp * 1.15 && actualMp <= camera.highResMp * 1.12 ) {
-                // In-spec sensor-shift / pixel-shift high-res capture — legitimately
+                // In-spec sensor-shift / pixel-shift high-res capture, legitimately
                 // larger than the single-frame sensor MP, so NOT upscaling or stitching.
                 pass = true;
                 note = actualMp.toFixed( 1 ) + ' MP from a ' + camera.mp + ' MP ' + camera.name +
                     '. This body has a sensor-shift high-resolution mode (Olympus/OM High Res Shot, ' +
                     'Panasonic High Resolution, or Sony/Fujifilm/Nikon Pixel Shift) that composites a single ' +
                     'image up to ~' + camera.highResMp + ' MP, so ' + actualMp.toFixed( 1 ) + ' MP is consistent ' +
-                    'with high-res mode — not AI upscaling or undisclosed stitching. (Single-frame sensor = ' + camera.mp + ' MP.)';
+                    'with high-res mode, not AI upscaling or undisclosed stitching. (Single-frame sensor = ' + camera.mp + ' MP.)';
             } else if ( ratio >= 0.9 && ratio <= 1.15 ) {
                 pass = true;
                 note = 'Image is at full resolution: ' + actualMp.toFixed( 1 ) + ' MP from a ' + camera.mp + ' MP ' + camera.name +
@@ -5354,7 +5354,7 @@
         var cameraInfoCheck = null;
         if ( ownWork && noExifCamera && !descMentionsCamera ) {
             cameraInfoCheck = { name: 'No camera info', pass: true,
-                note: 'No EXIF Make/Model/Date and the description names no camera. Often a privacy-stripped export — FPC does not require camera EXIF for own work, so this is not a defect, just harder-to-verify provenance.' };
+                note: 'No EXIF Make/Model/Date and the description names no camera. Often a privacy-stripped export, FPC does not require camera EXIF for own work, so this is not a defect, just harder-to-verify provenance.' };
         } else if ( noExifCamera && !descMentionsCamera ) {
             cameraInfoCheck = { name: 'No camera info', pass: true,
                 note: 'EXIF is stripped and the description does not mention a camera. This is acceptable if the file is a scan, historical work, or derivative.' };
@@ -5364,9 +5364,9 @@
             { name: 'Resolution ≥ 2 MP (or SVG)',
               pass: isVector || pixels >= 2e6,
               note: isVector
-                ? 'SVG vector graphic — resolution-independent, the 2 MP minimum doesn\'t apply.'
+                ? 'SVG vector graphic, resolution-independent, the 2 MP minimum doesn\'t apply.'
                 : ( pixels >= 2e6
-                    ? ( pixels / 1e6 ).toFixed( 1 ) + ' MP (' + ( imageinfo.width || '?' ) + '×' + ( imageinfo.height || '?' ) + ') — comfortably above FP\'s 2 MP floor.'
+                    ? ( pixels / 1e6 ).toFixed( 1 ) + ' MP (' + ( imageinfo.width || '?' ) + '×' + ( imageinfo.height || '?' ) + '), comfortably above FP\'s 2 MP floor.'
                     : 'Only ' + ( pixels / 1e6 ).toFixed( 1 ) + ' MP (' + ( imageinfo.width || '?' ) + '×' + ( imageinfo.height || '?' ) + '). FP requires at least 2 MP.' ) },
             { name: 'Information, Artwork, or Art Photo template',
               pass: hasInformation,
@@ -5378,7 +5378,7 @@
               note: hasDescription
                 ? ( descVal ? '“' + clip( descVal, 110 ) + '”'
                     : ( hasWikidataBackedTpl ? 'Description is pulled from a linked Wikidata item (wikitext field is blank).' : 'Description is filled.' ) )
-                : 'The description= field is empty or missing — add at least a one-sentence summary of what the image shows.' },
+                : 'The description= field is empty or missing, add at least a one-sentence summary of what the image shows.' },
             { name: 'Source field populated',
               pass: hasSource,
               note: hasSource
@@ -5403,14 +5403,14 @@
             { name: 'Has topical categories (excluding meta)',
               pass: topicalCats.length >= 1,
               note: topicalCats.length === 0
-                ? 'No topical (subject) categories — only meta/maintenance cats. Add at least one category describing what the image is about.'
+                ? 'No topical (subject) categories, only meta/maintenance cats. Add at least one category describing what the image is about.'
                 : topicalCats.length + ' topical categor' + ( topicalCats.length === 1 ? 'y' : 'ies' ) + ': ' +
                     topicalCats.slice( 0, 3 ).map( function ( c ) { return c.replace( /^Category:/, '' ); } ).join( ', ' ) +
                     ( topicalCats.length > 3 ? ' (+' + ( topicalCats.length - 3 ) + ' more)' : '' ) + '.' },
             { name: 'License is not GFDL-only',
               pass: !hasGfdl,
               note: hasGfdl
-                ? 'Only GFDL is declared (no CC/PD fallback). GFDL-only licensing is no longer accepted at FPC — add a CC-BY-SA, CC-BY or compatible license.'
+                ? 'Only GFDL is declared (no CC/PD fallback). GFDL-only licensing is no longer accepted at FPC, add a CC-BY-SA, CC-BY or compatible license.'
                 : ( licenseStr ? 'License: ' + licenseStr + '.' : 'License tag present and accepted.' ) }
         ];
         if ( sizeCheck ) checks.push( sizeCheck );
@@ -5448,7 +5448,7 @@
 
         // ─── Active maintenance / deletion templates ─────────────────────────
         // A file with any of these on it is in a contested state and shouldn't
-        // be at FPC at all — let alone considered for promotion.
+        // be at FPC at all, let alone considered for promotion.
         var maintenancePatterns = [
             { re: /\{\{\s*(?:speedy(?:delete)?|db-[a-z0-9]+)\s*[\}|]/i, label: 'speedy deletion' },
             { re: /\{\{\s*delete\s*[\}|]/i, label: '{{Delete}}' },
@@ -5501,7 +5501,7 @@
         }
 
         // ─── Conflicting / impossible license combinations ───────────────────
-        // Only flag a TRUE conflict: a born-digital own-work PD release
+        // Only flag a TRUE conflict. A born-digital own-work PD release
         // ({{PD-self}}, {{CC0}}/{{cc-zero}}) on the SAME file as a CC-BY/SA
         // attribution license. Those are mutually exclusive on a single work.
         //
@@ -5512,7 +5512,7 @@
         // old prints, museum repros, US-government source images). The PD tag
         // covers the depicted/underlying work; the CC tag covers the
         // photographer's / contributor's own contribution. Reproduction FPs
-        // are a recurring FP category — flagging them as "wrong license"
+        // are a recurring FP category, flagging them as "wrong license"
         // produces false positives on legitimately-licensed files.
         var hasOwnPdRelease = /\{\{\s*(?:PD-self|CC0|cc-zero)\b/i.test( wt );
         var hasCcAttr = /\{\{\s*(?:cc-by(?:-sa)?-[1-4]\.?\d*|cc-by-sa|cc-by)\b/i.test( wt );
@@ -5520,8 +5520,8 @@
             checks.push( { name: 'Conflicting license tags', pass: false,
                 note: 'A public-domain own-work release ({{PD-self}} or {{CC0}}) and a separate Creative-Commons attribution license are both present on the same work. ' +
                     'For a single own work these are mutually exclusive: a PD/CC0 release waives all rights and needs no attribution, whereas CC-BY requires attribution. ' +
-                    'This is usually an uploader copy-paste from a template — pick the intended one before review. ' +
-                    '(Note: {{PD-art}}/{{PD-old}}/{{PD-USGov}} + a CC tag is NOT a conflict — that is the normal dual-license pattern for reproductions, where PD covers the underlying work and CC covers the photographer.)' } );
+                    'This is usually an uploader copy-paste from a template, pick the intended one before review. ' +
+                    '(Note: {{PD-art}}/{{PD-old}}/{{PD-USGov}} + a CC tag is NOT a conflict, that is the normal dual-license pattern for reproductions, where PD covers the underlying work and CC covers the photographer.)' } );
         }
 
         // ─── Useless source ──────────────────────────────────────────────────
@@ -5566,7 +5566,7 @@
                     : 'No EXIF GPS and no recognised coordinate template found ({{Location}}, {{Object location}}, {{Coord}}, etc.). Commons image guidelines recommend geocoding when it is safe and meaningful. If exact coordinates are sensitive, add {{Location estimated}}, {{Location possible}}, {{Location withheld}}, or mention a nearby place instead.' } );
         }
 
-        // Append camera-type info row (always passes — informational).
+        // Append camera-type info row (always passes, informational).
         if ( cameraType && cameraType.kind !== 'unknown' ) {
             checks.push( {
                 name: 'Camera type',
@@ -5626,7 +5626,7 @@
 
     // Shared classification so the EXIF-box headline, the readiness pill and the
     // check panel all AGREE on what is an image-QUALITY issue (vs a process /
-    // metadata fixup) and which is the most severe — that congruence is what makes
+    // metadata fixup) and which is the most severe, that congruence is what makes
     // the box headline literally the panel's top line, not a separate duplicate.
     var QUALITY_SOFT_RE = /Gallery line|Gallery target|MediaInfo caption|depicts|Red-linked categor|Description field|Author or photographer|Date field|Has topical categor|Source field|Information, Artwork|License|Disclosure template|deletion request|maintenance|caption empty|No depicts|Conflicting license|Restrictive license|not GFDL/i;
     var QUALITY_CRITICAL_RE = /Heavy crop|Severely (?:under|over)exposed|Hard (?:highlight|shadow) clipping|Possible AI-generated|Native camera resolution|Date predates camera|Stitch|Over-sharpening|Over-cooked HDR|blown|crushed|Impossible ISO|Heavy JPEG|Very high ISO|Date before photography/i;
@@ -5635,11 +5635,11 @@
     // SUGGEST and click, never automatic. A wrong depicts statement is worse
     // than a missing one: it feeds search, reuse tools and other projects, and
     // nobody re-checks it afterwards. Categories are a good source of
-    // candidates and a poor source of certainty — they carry locations,
+    // candidates and a poor source of certainty, they carry locations,
     // authors, dates and maintenance topics next to real subjects, so the
     // reviewer picks.
     //
-    // Resolution uses the chain that works: the Commons category's own Wikidata
+    // Resolution uses the chain that works. The Commons category's own Wikidata
     // item by sitelink, then, when that item is itself a category
     // (P31 = Q4167836), its P301 "category's main topic" to reach the subject.
     var CAT_META_RE = /^(files?|media|photograph|picture|image|video)s? (by|from|with|without)\b|^(files?|media) (needing|requiring|lacking)\b|\b(uploaded by|taken (with|on|by)|by user|self-published|licen[cs]e|CC-BY|PD-|copyright|watermark|retouched|quality images|featured pictures|valued images|assessed|to be |for review|check needed)\b|^\d{3,4}s?$|^(January|February|March|April|May|June|July|August|September|October|November|December) \d{4}$/i;
@@ -5709,7 +5709,7 @@
             btn.style.display = 'none';
             if ( list === null ) { slot.textContent = ' Wikidata is not reachable from here.'; return; }
             if ( !list.length ) {
-                slot.textContent = ' No usable Wikidata item in this file\'s categories — add depicts by hand.';
+                slot.textContent = ' No usable Wikidata item in this file\'s categories, add depicts by hand.';
                 return;
             }
             var hint = document.createElement( 'div' );
@@ -5726,7 +5726,7 @@
                 a.textContent = c.label + ' (' + c.id + ')';
                 var d = document.createElement( 'span' );
                 d.className = 'fpc-fix-desc';
-                d.textContent = c.desc ? ' — ' + c.desc : '';
+                d.textContent = c.desc ? ', ' + c.desc : '';
                 var b = document.createElement( 'button' );
                 b.type = 'button'; b.className = 'fpc-fix-add'; b.textContent = 'Add';
                 b.addEventListener( 'click', function () {
@@ -5803,13 +5803,13 @@
         if ( !ii ) return;
         if ( !api ) return; // safety: this function needs the mw.Api instance
 
-        // Non-existent gallery target — FPCBot can't promote a nom whose
+        // Non-existent gallery target, FPCBot can't promote a nom whose
         // Gallery: line points to a redlinked page. analyse() already
         // extracted the gallery path into entry.gallery from the nom
         // subpage wikitext loaded by loadNom(); just verify it exists.
         var galleryRaw = entry.gallery;
         if ( !galleryRaw ) {
-            // No Gallery: line at all — bot can't promote and the closer
+            // No Gallery: line at all, bot can't promote and the closer
             // will be forced to pick one manually. Surface this with a
             // suggestion if we can guess from the categories.
             var sugg = suggestGallery( entry.readiness.cats, entry.readiness.wikitext );
@@ -5825,7 +5825,7 @@
             renderReadinessBadge( entry );
         }
         if ( galleryRaw ) {
-            // Strip section anchor for the existence check — the page exists
+            // Strip section anchor for the existence check, the page exists
             // or doesn't regardless of which #section the nominator named.
             var pageOnly = String( galleryRaw ).split( '#' )[ 0 ].trim();
             if ( pageOnly ) {
@@ -5859,7 +5859,7 @@
             }
         }
 
-        // Red-linked categories — categorylinks keeps the row even when the
+        // Red-linked categories, categorylinks keeps the row even when the
         // category page doesn't exist, so we have to verify each one. A non-
         // existent category isn't navigable by reviewers and breaks the
         // discoverability that categories are supposed to provide.
@@ -5895,8 +5895,8 @@
             } );
         }
 
-        // Empty MediaInfo caption AND empty depicts (P180) — both surface
-        // discoverability problems but are independent: caption is for
+        // Empty MediaInfo caption AND empty depicts (P180), both surface
+        // discoverability problems but are independent. Caption is for
         // multilingual search & accessibility; depicts is for structured
         // reuse / cross-project linking. Query both in a single API call.
         if ( ii.__pageid ) {
@@ -5921,9 +5921,9 @@
                 // function are preserved.
                 ii.__mediaInfoStatements = statements;
                 ii.__mediaInfoLabels = labels;
-                // Preserve every check that didn't come from runChecks: the
+                // Preserve every check that didn't come from runChecks. The
                 // async-pushed ones (__asyncOnly) AND the canvas-pushed ones
-                // (__canvas, ELA / Laplacian / etc.) — both can have already
+                // (__canvas, ELA / Laplacian / etc.), both can have already
                 // landed before this wbgetentities response.
                 var asyncOnly = ( entry.readiness.checks || [] ).filter( function ( c ) {
                     return c.__asyncOnly || c.__canvas;
@@ -6064,9 +6064,9 @@
     // quality than the surrounding pixels; their re-encoding error differs
     // measurably from the rest of the frame. We bucket the error into 16×16
     // blocks and look for blocks whose mean error is well above the global
-    // mean — those are the suspicious patches.
+    // mean, those are the suspicious patches.
     //
-    // Caveats baked into the threshold and the message: every meaningful
+    // Caveats baked into the threshold and the message. Every meaningful
     // edit (selective sharpening, dodge-and-burn, masked colour grade) also
     // leaves an ELA signature. A flag here is "possibly composited / cloned",
     // not "manipulated". False positives are common; verify visually before
@@ -6078,7 +6078,7 @@
         var ii = entry.readiness.imageinfo;
         if ( !ii || !/jpe?g/i.test( ii.mime || '' ) ) return;
 
-        // ─── EXEMPTIONS — drop the analysis entirely before it runs ────────
+        // ─── EXEMPTIONS, drop the analysis entirely before it runs ────────
         // (a) The image's stored JPEG is already so high-quality that
         //     re-encoding at 90 leaves uniformly tiny errors everywhere AND
         //     any noise dominates the signal. Skip for KB·MP⁻¹ ≥ 250 (typical
@@ -6123,7 +6123,7 @@
             img.crossOrigin = 'anonymous';
             img.onload = function () {
                 try {
-                    // Work at a fixed analysis size — ELA needs enough pixels
+                    // Work at a fixed analysis size, ELA needs enough pixels
                     // to bucket into blocks but stays cheap.
                     var aw = 400;
                     var ah = Math.round( aw * img.naturalHeight / img.naturalWidth );
@@ -6272,7 +6272,7 @@
 
 
     /* ===================================================================== *
-     *  DEEP INSPECT — heavy, on-demand, high-resolution pixel forensics.
+     *  DEEP INSPECT, heavy, on-demand, high-resolution pixel forensics.
      *  Never auto-runs (it downloads a large image and crunches every pixel);
      *  only fires when the user clicks the button inside the info box. Opens a
      *  modal with tabs: Overview · ELA · Sharpness · Exposure · Noise. Each
@@ -6336,7 +6336,7 @@
 
     // Expert-style synthesis: weigh each measured finding against the GENRE and
     // whether the lens/camera/settings support it. The same defect is acceptable
-    // in one genre and disqualifying in another — a soft corner is fine for a
+    // in one genre and disqualifying in another, a soft corner is fine for a
     // 600 mm wildlife shot, fatal for an architecture nomination.
     function deepSynthesis( C, M, verdicts ) {
         var g = C.genreKey || '', label = C.genreLabel || 'general photography';
@@ -6357,18 +6357,18 @@
         if ( M.sharp ) {
             var soft = M.sharp.critPct < 20, softCorners = M.sharp.cornerRatio < 0.4;
             if ( tolShallow && ( soft || softCorners ) ) {
-                expected.push( 'Low overall sharpness (' + M.sharp.critPct.toFixed( 0 ) + '% of the frame critically sharp) is by design for ' + label + ( isTele ? ' on a ' + ( C.focal35 ? C.focal35 + 'mm ' : '' ) + 'telephoto' : isMacroLens ? ' with a macro lens' : fastAperture ? ' at f/' + C.fnum : '' ) + ' — most of the frame is intentional bokeh. The right test is whether the in-focus subject is tack-sharp, not the overall %.' );
+                expected.push( 'Low overall sharpness (' + M.sharp.critPct.toFixed( 0 ) + '% of the frame critically sharp) is by design for ' + label + ( isTele ? ' on a ' + ( C.focal35 ? C.focal35 + 'mm ' : '' ) + 'telephoto' : isMacroLens ? ' with a macro lens' : fastAperture ? ' at f/' + C.fnum : '' ) + 'most of the frame is intentional bokeh. The right test is whether the in-focus subject is tack-sharp, not the overall %.' );
             } else if ( ( soft || softCorners ) && diffraction ) {
-                expected.push( 'Softness is consistent with diffraction at f/' + C.fnum + ' (past ~f/' + C.diffraction + ' for this sensor)' + ( isMacroLens ? ', the normal depth-vs-sharpness trade-off in macro' : '' ) + ' — physics, not technique.' );
+                expected.push( 'Softness is consistent with diffraction at f/' + C.fnum + ' (past ~f/' + C.diffraction + ' for this sensor)' + ( isMacroLens ? ', the normal depth-vs-sharpness trade-off in macro' : '' ) + 'physics, not technique.' );
             } else if ( softCorners && demandsCornerSharp ) {
-                concern.push( label.charAt( 0 ).toUpperCase() + label.slice( 1 ) + ' is judged on edge-to-edge sharpness, but the corners are soft' + ( C.fnum && !diffraction ? ' with no diffraction excuse at f/' + C.fnum : '' ) + ' — a real weakness here.' );
+                concern.push( label.charAt( 0 ).toUpperCase() + label.slice( 1 ) + ' is judged on edge-to-edge sharpness, but the corners are soft' + ( C.fnum && !diffraction ? ' with no diffraction excuse at f/' + C.fnum : '' ) + 'a real weakness here.' );
             } else if ( soft ) {
-                concern.push( 'Only ' + M.sharp.critPct.toFixed( 0 ) + '% of the frame is critically sharp and neither the aperture (' + ( C.fnum ? 'f/' + C.fnum : 'n/a' ) + ') nor the genre explains it — check focus and shake.' );
+                concern.push( 'Only ' + M.sharp.critPct.toFixed( 0 ) + '% of the frame is critically sharp and neither the aperture (' + ( C.fnum ? 'f/' + C.fnum : 'n/a' ) + ') nor the genre explains it, check focus and shake.' );
             }
             // Lens-database context: sweet-spot aperture and known optical character.
             if ( C.lens && ( soft || softCorners ) ) {
                 if ( C.fnum && C.lens.sweet && C.fnum > C.lens.sweet[ 1 ] + 0.4 && C.fnum >= C.diffraction - 1 ) {
-                    expected.push( 'Shot at f/' + C.fnum + ', past the ' + C.lens.name + '’s sharpest aperture (~' + sweetTxt( C.lens.sweet ) + ') — some softness is the lens stopped too far down.' );
+                    expected.push( 'Shot at f/' + C.fnum + ', past the ' + C.lens.name + '’s sharpest aperture (~' + sweetTxt( C.lens.sweet ) + '), some softness is the lens stopped too far down.' );
                 } else if ( softCorners && /soft corner|wide open/i.test( C.lens.note ) ) {
                     expected.push( 'Known trait of the ' + C.lens.name + ': ' + C.lens.note );
                 }
@@ -6376,26 +6376,26 @@
         }
         if ( M.noise ) {
             if ( M.noise.noiseShadow > 9 ) {
-                if ( tolHighIso && C.iso && C.iso >= 3200 ) expected.push( 'Shadow noise (σ ' + M.noise.noiseShadow.toFixed( 1 ) + ') is normal at ISO ' + C.iso + ', which ' + label + ' routinely needs — acceptable.' );
-                else if ( C.iso && C.iso <= 200 ) concern.push( 'Noise at only ISO ' + C.iso + ' is unexpected' + ( demandsLowNoise ? '; ' + label + ' is judged strictly on cleanliness' : '' ) + ' — likely a heavy crop or pushed shadows.' );
+                if ( tolHighIso && C.iso && C.iso >= 3200 ) expected.push( 'Shadow noise (σ ' + M.noise.noiseShadow.toFixed( 1 ) + ') is normal at ISO ' + C.iso + ', which ' + label + ' routinely needs, acceptable.' );
+                else if ( C.iso && C.iso <= 200 ) concern.push( 'Noise at only ISO ' + C.iso + ' is unexpected' + ( demandsLowNoise ? '; ' + label + ' is judged strictly on cleanliness' : '' ) + 'likely a heavy crop or pushed shadows.' );
                 else concern.push( 'Shadow noise is high (σ ' + M.noise.noiseShadow.toFixed( 1 ) + ')' + ( C.iso ? ' at ISO ' + C.iso : '' ) + ( demandsLowNoise ? ', and clean output matters for ' + label : '' ) + '.' );
             }
-            if ( M.noise.blockRatio > 1.5 ) concern.push( 'Visible JPEG 8×8 blocking — over-compression that hurts in any genre.' );
+            if ( M.noise.blockRatio > 1.5 ) concern.push( 'Visible JPEG 8×8 blocking, over-compression that hurts in any genre.' );
         }
         if ( M.expo ) {
             if ( M.expo.blownPct > 2 ) {
-                if ( /landscape|wildlife|bird|astro/.test( g ) && M.expo.blownPct < 5 ) expected.push( 'A little highlight clipping (' + M.expo.blownPct.toFixed( 1 ) + '%) is often unavoidable in ' + label + ' (bright sky, sun, speculars) — acceptable if it is not on the subject.' );
-                else concern.push( 'Blown highlights over ' + M.expo.blownPct.toFixed( 1 ) + '% — lost detail in the brightest areas.' );
+                if ( /landscape|wildlife|bird|astro/.test( g ) && M.expo.blownPct < 5 ) expected.push( 'A little highlight clipping (' + M.expo.blownPct.toFixed( 1 ) + '%) is often unavoidable in ' + label + ' (bright sky, sun, speculars), acceptable if it is not on the subject.' );
+                else concern.push( 'Blown highlights over ' + M.expo.blownPct.toFixed( 1 ) + '%, lost detail in the brightest areas.' );
             }
             if ( M.expo.crushedPct > 3 ) concern.push( 'Crushed shadows (' + M.expo.crushedPct.toFixed( 1 ) + '%) with no recoverable detail.' );
         }
         if ( M.freq ) {
-            if ( M.freq.oversize ) concern.push( 'The file is larger than this camera\'s sensor can produce — upscaled in software, a hard problem in every genre.' );
+            if ( M.freq.oversize ) concern.push( 'The file is larger than this camera\'s sensor can produce, upscaled in software, a hard problem in every genre.' );
             else if ( M.freq.effFraction < 0.6 ) {
-                if ( tolShallow ) expected.push( 'Lower effective resolution matches the shallow-DoF look of ' + label + ' — much of the frame is intentionally out of focus.' );
-                else concern.push( 'Effective resolution (~' + M.freq.detailMP.toFixed( 1 ) + ' MP real) sits well below the pixel count — the image is soft for its size.' );
+                if ( tolShallow ) expected.push( 'Lower effective resolution matches the shallow-DoF look of ' + label + 'much of the frame is intentionally out of focus.' );
+                else concern.push( 'Effective resolution (~' + M.freq.detailMP.toFixed( 1 ) + ' MP real) sits well below the pixel count, the image is soft for its size.' );
             }
-            if ( M.freq.hasPeak ) concern.push( 'A periodic frequency pattern was found — check for moiré or a generative-AI grid.' );
+            if ( M.freq.hasPeak ) concern.push( 'A periodic frequency pattern was found, check for moiré or a generative-AI grid.' );
         }
 
         var sit = [];
@@ -6410,7 +6410,7 @@
 
         var tone = concern.length >= 2 ? 'bad' : concern.length === 1 ? 'warn' : 'good';
         var verdict = concern.length
-            ? 'Weighed against what ' + label + ' demands, ' + ( concern.length > 1 ? 'the genuine concerns remain' : 'the one genuine concern is' ) + ' below — the rest is explained by the gear and settings.'
+            ? 'Weighed against what ' + label + ' demands, ' + ( concern.length > 1 ? 'the genuine concerns remain' : 'the one genuine concern is' ) + ' below, the rest is explained by the gear and settings.'
             : ( expected.length
                 ? 'Technically sound for ' + label + ': everything the pixel analysis flagged is explained by the genre, lens and settings. Decide it on composition and encyclopedic value.'
                 : 'No technical issues found, and nothing the genre would even excuse. Decide it on composition and encyclopedic value.' );
@@ -6504,7 +6504,7 @@
         var html = '<div class="fpc-deep-stat">' +
             '<b>Blown highlights</b> (R,G,B all ≥252): ' + deepPct( blown, n ) +
             ' · <b>Crushed shadows</b> (luma ≤4): ' + deepPct( crushed, n ) + '<br>' +
-            'Per-channel clipped ≥250 — <span style="color:#f87171">R ' + deepPct( clipR, n ) + '</span> · ' +
+            'Per-channel clipped ≥250, <span style="color:#f87171">R ' + deepPct( clipR, n ) + '</span> · ' +
             '<span style="color:#4ade80">G ' + deepPct( clipG, n ) + '</span> · ' +
             '<span style="color:#60a5fa">B ' + deepPct( clipB, n ) + '</span></div>' +
             '<div class="fpc-deep-note">Red = clipped highlights, blue = blocked shadows on the photo. A little highlight clipping (speculars, sun) is normal; large red areas on the subject lose detail. Per-channel clipping can mean a colour cast even when luma looks fine.</div>';
@@ -6513,12 +6513,12 @@
         var chans = [ 100 * clipR / n, 100 * clipG / n, 100 * clipB / n ];
         var maxC = Math.max.apply( null, chans ), minC = Math.min.apply( null, chans );
         var vt = 'good', parts = [];
-        if ( bP > 2 ) { vt = 'bad'; parts.push( 'Highlights are clipping across ' + bP.toFixed( 1 ) + '% of the frame — detail is gone in the brightest areas; check whether it falls on the subject or just sky/speculars.' ); }
-        else if ( bP > 0.3 ) { vt = 'warn'; parts.push( 'Minor highlight clipping (' + bP.toFixed( 2 ) + '%), most likely speculars or bright sky — usually acceptable.' ); }
+        if ( bP > 2 ) { vt = 'bad'; parts.push( 'Highlights are clipping across ' + bP.toFixed( 1 ) + '% of the frame, detail is gone in the brightest areas; check whether it falls on the subject or just sky/speculars.' ); }
+        else if ( bP > 0.3 ) { vt = 'warn'; parts.push( 'Minor highlight clipping (' + bP.toFixed( 2 ) + '%), most likely speculars or bright sky, usually acceptable.' ); }
         if ( cP > 3 ) { vt = 'bad'; parts.push( 'Shadows are blocking up (' + cP.toFixed( 1 ) + '%) with lost detail in the darks.' ); }
         else if ( cP > 0.8 ) { if ( vt === 'good' ) vt = 'warn'; parts.push( 'Some shadow clipping (' + cP.toFixed( 2 ) + '%).' ); }
-        if ( maxC > 1 && maxC > minC * 3 && maxC - minC > 1 ) { if ( vt === 'good' ) vt = 'warn'; parts.push( 'One channel clips far more than the others — a saturated hue is blowing out (possible colour cast).' ); }
-        if ( !parts.length ) parts.push( 'Exposure is well controlled — negligible clipping at both ends and a full tonal range.' );
+        if ( maxC > 1 && maxC > minC * 3 && maxC - minC > 1 ) { if ( vt === 'good' ) vt = 'warn'; parts.push( 'One channel clips far more than the others, a saturated hue is blowing out (possible colour cast).' ); }
+        if ( !parts.length ) parts.push( 'Exposure is well controlled, negligible clipping at both ends and a full tonal range.' );
         return { overlay: deepDisplayCanvas( D.canvas, ov, 1 ), extra: hist, html: html, verdict: { tone: vt, text: parts.join( ' ' ) }, summary: 'Blown ' + deepPct( blown, n ) + ' · crushed ' + deepPct( crushed, n ), metrics: { blownPct: bP, crushedPct: cP } };
     }
 
@@ -6559,7 +6559,7 @@
         var centre = regionMean( ( cols / 2 - cw / 2 ) | 0, ( rows / 2 - ch / 2 ) | 0, ( cols / 2 + cw / 2 ) | 0, ( rows / 2 + ch / 2 ) | 0 );
         var corners = ( regionMean( 0, 0, cw, ch ) + regionMean( cols - cw, 0, cols, ch ) + regionMean( 0, rows - ch, cw, rows ) + regionMean( cols - cw, rows - ch, cols, rows ) ) / 4;
         var ratio = centre > 0 ? corners / centre : 1;
-        var cornerNote = ratio < 0.35 ? 'Corners are much softer than the centre (' + ( ratio * 100 ).toFixed( 0 ) + '%) — typical of a wide-open or lower-grade lens; fine for some genres, weak for architecture/repro.'
+        var cornerNote = ratio < 0.35 ? 'Corners are much softer than the centre (' + ( ratio * 100 ).toFixed( 0 ) + '%), typical of a wide-open or lower-grade lens; fine for some genres, weak for architecture/repro.'
             : ratio < 0.6 ? 'Corners somewhat softer than the centre (' + ( ratio * 100 ).toFixed( 0 ) + '%).'
             : 'Corner-to-centre sharpness is fairly even (' + ( ratio * 100 ).toFixed( 0 ) + '%).';
         var svt = 'good', sparts = [];
@@ -6572,27 +6572,27 @@
             // For shallow-DoF work a low "critically sharp %" is BY DESIGN (bokeh):
             // don't alarm, and don't drag in architecture. Ask the right question.
             if ( critPct < 25 ) {
-                sparts.push( 'Only ' + critPct.toFixed( 0 ) + '% of the frame is critically sharp — but that is exactly what ' + ( gName || 'a shallow-depth-of-field shot' ) + gearWhy + ' should look like: most of the frame is intentional bokeh. The overall % is not the right measure here — what matters is that the in-focus subject (eyes, key detail) is tack-sharp. Verify the subject at 100%.' );
+                sparts.push( 'Only ' + critPct.toFixed( 0 ) + '% of the frame is critically sharp, but that is exactly what ' + ( gName || 'a shallow-depth-of-field shot' ) + gearWhy + ' should look like: most of the frame is intentional bokeh. The overall % is not the right measure here, what matters is that the in-focus subject (eyes, key detail) is tack-sharp. Verify the subject at 100%.' );
             } else {
-                sparts.push( critPct.toFixed( 0 ) + '% of the frame carries crisp detail — ample for ' + ( gName || 'this style' ) + '.' );
+                sparts.push( critPct.toFixed( 0 ) + '% of the frame carries crisp detail, ample for ' + ( gName || 'this style' ) + '.' );
             }
             if ( ratio < 0.4 ) sparts.push( 'Soft corners are normal and not judged for this type of shot.' );
         } else {
             // Genres where overall and corner sharpness genuinely matter.
-            if ( critPct < 8 ) { svt = 'bad'; sparts.push( 'Only ' + critPct.toFixed( 0 ) + '% of the frame is critically sharp — soft overall; check for missed focus or motion blur before supporting.' ); }
-            else if ( critPct < 20 ) { svt = 'warn'; sparts.push( 'Just ' + critPct.toFixed( 0 ) + '% of the frame is critically sharp — confirm the key detail is tack-sharp.' ); }
+            if ( critPct < 8 ) { svt = 'bad'; sparts.push( 'Only ' + critPct.toFixed( 0 ) + '% of the frame is critically sharp, soft overall; check for missed focus or motion blur before supporting.' ); }
+            else if ( critPct < 20 ) { svt = 'warn'; sparts.push( 'Just ' + critPct.toFixed( 0 ) + '% of the frame is critically sharp, confirm the key detail is tack-sharp.' ); }
             else { sparts.push( critPct.toFixed( 0 ) + '% of the frame carries crisp detail.' ); }
             if ( ratio < 0.35 ) {
                 if ( svt === 'good' ) svt = 'warn';
-                sparts.push( 'Corners are much softer than the centre (' + ( ratio * 100 ).toFixed( 0 ) + '%)' + ( /landscape|architecture|aerial/.test( ( C && C.genreKey ) || '' ) ? ' — a real weakness for ' + gName + ', which is judged on edge-to-edge sharpness' : '' ) + '.' );
+                sparts.push( 'Corners are much softer than the centre (' + ( ratio * 100 ).toFixed( 0 ) + '%)' + ( /landscape|architecture|aerial/.test( ( C && C.genreKey ) || '' ) ? 'a real weakness for ' + gName + ', which is judged on edge-to-edge sharpness' : '' ) + '.' );
             } else if ( ratio > 0.7 ) { sparts.push( 'Sharpness holds up evenly from centre to corners.' ); }
             if ( ( svt !== 'good' ) && diffraction ) {
-                sparts.push( 'Some of this is diffraction at f/' + C.fnum + ' (past ~f/' + C.diffraction + ' for this sensor) — physics, not technique.' );
+                sparts.push( 'Some of this is diffraction at f/' + C.fnum + ' (past ~f/' + C.diffraction + ' for this sensor), physics, not technique.' );
                 if ( svt === 'bad' ) svt = 'warn';
             }
         }
         var html = '<div class="fpc-deep-stat"><b>Centre vs corners:</b> ' + cornerNote + '</div>' +
-            '<div class="fpc-deep-note">Greener = more local detail (sharper); dark = soft/out-of-focus or smooth sky. Use it to check the intended subject is the sharpest thing and to spot missed focus or motion blur. Smooth backgrounds and bokeh read as dark — that is normal.</div>';
+            '<div class="fpc-deep-note">Greener = more local detail (sharper); dark = soft/out-of-focus or smooth sky. Use it to check the intended subject is the sharpest thing and to spot missed focus or motion blur. Smooth backgrounds and bokeh read as dark, that is normal.</div>';
         return { overlay: deepDisplayCanvas( D.canvas, hm, 0.78, 0.45 ), html: html, verdict: { tone: svt, text: sparts.join( ' ' ) }, summary: critPct.toFixed( 0 ) + '% critically sharp · corner/centre ' + ( ratio * 100 ).toFixed( 0 ) + '%', metrics: { critPct: critPct, cornerRatio: ratio } };
     }
 
@@ -6610,7 +6610,7 @@
             }
             var mean = s / c, varr = s2 / c - mean * mean, sigma = varr > 0 ? Math.sqrt( varr ) : 0;
             var grad = gsum / c;
-            // "flat" = low directional gradient: there sigma ≈ noise, not detail.
+            // "flat" = low directional gradient. There sigma ≈ noise, not detail.
             if ( grad < 2.2 ) {
                 flatSigmas.push( sigma );
                 if ( mean < 60 ) shadowSig.push( sigma ); else if ( mean < 200 ) midSig.push( sigma );
@@ -6625,14 +6625,14 @@
             if ( x % 8 === 0 ) { onB += d; onC++; } else { offB += d; offC++; }
         }
         var blockRatio = ( offC && onC && ( offB / offC ) > 0.01 ) ? ( onB / onC ) / ( offB / offC ) : 1;
-        // Chromatic aberration — measure the colour fringe that is LOCAL to the
+        // Chromatic aberration, measure the colour fringe that is LOCAL to the
         // edge, not the scene's own colour. Raw |R-B| at an edge is a false
         // positive on any coloured boundary (a red flower on blue sky is not CA).
         // Real lateral CA adds an R/B misregistration fringe AT the transition
         // that is absent a few pixels to either side, so we subtract the R-B
         // already present on both flat sides and keep only the edge excess. We
         // also require the fringe to sit on a near-NEUTRAL edge (both sides low
-        // chroma) — coloured edges are excluded — which is where CA is visible
+        // chroma), coloured edges are excluded, which is where CA is visible
         // and judged. This removed the bulk of the earlier false positives.
         var caSum = 0, caN = 0;
         for ( var yy2 = 2; yy2 < h - 2; yy2 += 2 ) for ( var xx2 = 4; xx2 < w - 4; xx2 += 2 ) {
@@ -6649,25 +6649,25 @@
             caN++;
         }
         var caIdx = caN ? caSum / caN : 0;
-        var blockTxt = blockRatio > 1.6 ? 'visible (×' + blockRatio.toFixed( 2 ) + ' on the 8-px grid) — likely heavy JPEG compression'
+        var blockTxt = blockRatio > 1.6 ? 'visible (×' + blockRatio.toFixed( 2 ) + ' on the 8-px grid), likely heavy JPEG compression'
             : blockRatio > 1.25 ? 'mild (×' + blockRatio.toFixed( 2 ) + ')' : 'not detected (×' + blockRatio.toFixed( 2 ) + ')';
         var caTxt = caIdx > 26 ? 'noticeable edge fringing (' + caIdx.toFixed( 0 ) + ')' : caIdx > 15 ? 'mild (' + caIdx.toFixed( 0 ) + ')' : 'low (' + caIdx.toFixed( 0 ) + ')';
         var html = '<div class="fpc-deep-stat">' +
-            '<b>Noise σ</b> — shadows: ' + noiseShadow.toFixed( 1 ) + ' · midtones: ' + noiseMid.toFixed( 1 ) + ' · overall flat: ' + noiseFlat.toFixed( 1 ) + '<br>' +
+            '<b>Noise σ</b>, shadows: ' + noiseShadow.toFixed( 1 ) + ' · midtones: ' + noiseMid.toFixed( 1 ) + ' · overall flat: ' + noiseFlat.toFixed( 1 ) + '<br>' +
             '<b>JPEG 8×8 blocking:</b> ' + blockTxt + '<br>' +
             '<b>Chromatic aberration</b> (R/B split at edges): ' + caTxt + '</div>' +
             '<div class="fpc-deep-note">Noise σ is the luminance standard deviation in flat patches (≈ grain). σ under ~3 is clean; shadow σ above ~8 shows up at 100%. Very low σ everywhere can mean heavy denoise (waxy detail). Blocking points to over-compression; CA is purple/green fringing fixable in post.</div>';
         var nvt = 'good', nparts = [];
-        if ( noiseShadow > 9 ) { nvt = 'warn'; nparts.push( 'Shadow noise is high (σ ' + noiseShadow.toFixed( 1 ) + ') — grain will show at 100% in the darks.' ); }
-        if ( noiseFlat > 0 && noiseFlat < 1.1 && noiseMid < 1.1 ) { if ( nvt === 'good' ) nvt = 'warn'; nparts.push( 'Flat areas are unusually clean (σ ' + noiseFlat.toFixed( 1 ) + ') — possible heavy denoise; look for waxy, smeared fine detail.' ); }
-        if ( blockRatio > 1.6 ) { nvt = 'bad'; nparts.push( 'Visible JPEG 8×8 blocking (×' + blockRatio.toFixed( 2 ) + ') — the file is over-compressed; gradients and fine detail suffer.' ); }
+        if ( noiseShadow > 9 ) { nvt = 'warn'; nparts.push( 'Shadow noise is high (σ ' + noiseShadow.toFixed( 1 ) + '), grain will show at 100% in the darks.' ); }
+        if ( noiseFlat > 0 && noiseFlat < 1.1 && noiseMid < 1.1 ) { if ( nvt === 'good' ) nvt = 'warn'; nparts.push( 'Flat areas are unusually clean (σ ' + noiseFlat.toFixed( 1 ) + '), possible heavy denoise; look for waxy, smeared fine detail.' ); }
+        if ( blockRatio > 1.6 ) { nvt = 'bad'; nparts.push( 'Visible JPEG 8×8 blocking (×' + blockRatio.toFixed( 2 ) + '), the file is over-compressed; gradients and fine detail suffer.' ); }
         else if ( blockRatio > 1.25 ) { if ( nvt === 'good' ) nvt = 'warn'; nparts.push( 'Mild JPEG blocking (×' + blockRatio.toFixed( 2 ) + ').' ); }
-        if ( caIdx > 30 ) { if ( nvt === 'good' ) nvt = 'warn'; nparts.push( 'Noticeable colour fringing localised on neutral high-contrast edges (likely lateral CA) — check edges at 100%; usually correctable.' ); }
-        // Context from the info box: judge noise against the ISO it was shot at.
+        if ( caIdx > 30 ) { if ( nvt === 'good' ) nvt = 'warn'; nparts.push( 'Noticeable colour fringing localised on neutral high-contrast edges (likely lateral CA), check edges at 100%; usually correctable.' ); }
+        // Context from the info box. Judge noise against the ISO it was shot at.
         if ( C && C.iso ) {
             if ( noiseShadow > 9 && C.iso >= 3200 ) { nparts.push( 'At ISO ' + C.iso + ' this much shadow noise is expected and acceptable for the exposure.' ); if ( nvt === 'warn' ) nvt = 'good'; }
-            else if ( noiseShadow > 8 && C.iso <= 200 ) { nparts.push( 'Noticeable noise at only ISO ' + C.iso + ' is unusual — likely a heavy crop, pushed shadows, or a long exposure.' ); if ( nvt === 'good' ) nvt = 'warn'; }
-            else if ( noiseFlat > 0 && noiseFlat < 1.1 && C.iso >= 1600 ) { nparts.push( 'Very clean for ISO ' + C.iso + ' — consistent with capable high-ISO hardware or (watch for) aggressive denoise.' ); }
+            else if ( noiseShadow > 8 && C.iso <= 200 ) { nparts.push( 'Noticeable noise at only ISO ' + C.iso + ' is unusual, likely a heavy crop, pushed shadows, or a long exposure.' ); if ( nvt === 'good' ) nvt = 'warn'; }
+            else if ( noiseFlat > 0 && noiseFlat < 1.1 && C.iso >= 1600 ) { nparts.push( 'Very clean for ISO ' + C.iso + 'consistent with capable high-ISO hardware or (watch for) aggressive denoise.' ); }
         }
         if ( !nparts.length ) nparts.push( 'Clean: low noise, no compression blocking, negligible fringing.' );
         return { html: html, verdict: { tone: nvt, text: nparts.join( ' ' ) }, summary: 'noise σ ' + noiseFlat.toFixed( 1 ) + ' · block ×' + blockRatio.toFixed( 2 ), metrics: { noiseFlat: noiseFlat, noiseShadow: noiseShadow, blockRatio: blockRatio, caIdx: caIdx } };
@@ -6702,13 +6702,13 @@
                             var sline = stats
                                 ? ( '<b>Block stats:</b> peak error ' + stats.peakRatio.toFixed( 1 ) + '× the mean across ' + stats.totalBlocks + ' blocks; ' +
                                     stats.suspiciousBlocks + ' high-error block' + ( stats.suspiciousBlocks === 1 ? '' : 's' ) + ' forming ' + stats.clusterCount + ' cluster' + ( stats.clusterCount === 1 ? '' : 's' ) +
-                                    ' (largest ' + stats.largestCluster + '). ' + ( stats.suspicious ? '<span style="color:#fbbf24">Clustered hotspots — worth a close look.</span>' : 'No clustered hotspots.' ) )
+                                    ' (largest ' + stats.largestCluster + '). ' + ( stats.suspicious ? '<span style="color:#fbbf24">Clustered hotspots, worth a close look.</span>' : 'No clustered hotspots.' ) )
                                 : 'Image too small for block stats.';
                             var html = '<div class="fpc-deep-stat">' + sline + '</div>' +
-                                '<div class="fpc-deep-note">Brighter = larger re-compression error. Real photos re-compress evenly, so a uniform texture is expected; <b>bright clusters that follow an object\'s outline</b> can hint at clone-stamping, composites or generative fill — but selective sharpening, masks, stitched panoramas and HDR also light up. A heuristic prompt to look closer, never proof. Edges and high-detail areas are naturally brighter.</div>';
+                                '<div class="fpc-deep-note">Brighter = larger re-compression error. Real photos re-compress evenly, so a uniform texture is expected; <b>bright clusters that follow an object\'s outline</b> can hint at clone-stamping, composites or generative fill, but selective sharpening, masks, stitched panoramas and HDR also light up. A heuristic prompt to look closer, never proof. Edges and high-detail areas are naturally brighter.</div>';
                             var evd = ( stats && stats.suspicious )
-                                ? { tone: 'warn', text: 'ELA flags ' + stats.clusterCount + ' clustered hotspot' + ( stats.clusterCount === 1 ? '' : 's' ) + ' (peak ×' + stats.peakRatio.toFixed( 1 ) + ' the mean error). Inspect those areas at 100% for clone-stamping, composites or generative fill — but selective sharpening, masked grades, stitched panoramas and HDR also trigger this. This is a prompt to look, never proof.' }
-                                : { tone: 'good', text: 'No clustered ELA anomalies — consistent with a single unedited capture, within ELA\'s limits (it can only flag suspicious clustering, never clear an image).' };
+                                ? { tone: 'warn', text: 'ELA flags ' + stats.clusterCount + ' clustered hotspot' + ( stats.clusterCount === 1 ? '' : 's' ) + ' (peak ×' + stats.peakRatio.toFixed( 1 ) + ' the mean error). Inspect those areas at 100% for clone-stamping, composites or generative fill, but selective sharpening, masked grades, stitched panoramas and HDR also trigger this. This is a prompt to look, never proof.' }
+                                : { tone: 'good', text: 'No clustered ELA anomalies, consistent with a single unedited capture, within ELA\'s limits (it can only flag suspicious clustering, never clear an image).' };
                             resolve( { overlay: deepDisplayCanvas( heat, null, 1 ), html: html, verdict: evd, summary: stats ? ( 'ELA peak ×' + stats.peakRatio.toFixed( 1 ) + ( stats.suspicious ? ' ⚠' : '' ) ) : 'ELA n/a' } );
                         } catch ( e ) { resolve( { html: '<div class="fpc-deep-note">ELA failed: ' + ( e && e.message || e ) + '</div>' } ); }
                     };
@@ -6809,7 +6809,7 @@
 
         // Cross-check the file's pixel count against the camera's KNOWN native
         // resolution (from the info-box camera DB). A file materially larger than
-        // the sensor can produce is upscaling regardless of the spectrum — the
+        // the sensor can produce is upscaling regardless of the spectrum, the
         // single most decisive cue, so it leads the verdict when available.
         var camNative = C && C.nativeMP ? C.nativeMP : null;
         var camCeil = ( C && C.highResMp ) ? C.highResMp : ( camNative ? camNative * 1.1 : null );
@@ -6819,28 +6819,28 @@
         var fracTxt = ( effFraction * 100 ).toFixed( 0 ) + '%';
         if ( oversize ) {
             vt = 'bad';
-            parts.push( 'The file is ' + nominalMP.toFixed( 1 ) + ' MP but ' + escapeAttr( C.cameraLabel || ( C.make + ' ' + C.model ).trim() || 'this camera' ) + ' captures only ~' + camNative.toFixed( 0 ) + ' MP natively' + ( C.highResMp ? ' (' + C.highResMp + ' MP in pixel-shift)' : '' ) + ' — the image was enlarged beyond the sensor, i.e. upscaled in software.' );
-            parts.push( effFraction < 0.7 ? 'The frequency spectrum agrees: real detail only reaches ' + fracTxt + ' of Nyquist (~' + detailMP.toFixed( 1 ) + ' MP effective).' : 'Curiously the spectrum still shows detail to ' + fracTxt + ' of Nyquist — check whether it was upscaled then re-sharpened.' );
+            parts.push( 'The file is ' + nominalMP.toFixed( 1 ) + ' MP but ' + escapeAttr( C.cameraLabel || ( C.make + ' ' + C.model ).trim() || 'this camera' ) + ' captures only ~' + camNative.toFixed( 0 ) + ' MP natively' + ( C.highResMp ? ' (' + C.highResMp + ' MP in pixel-shift)' : '' ) + 'the image was enlarged beyond the sensor, i.e. upscaled in software.' );
+            parts.push( effFraction < 0.7 ? 'The frequency spectrum agrees: real detail only reaches ' + fracTxt + ' of Nyquist (~' + detailMP.toFixed( 1 ) + ' MP effective).' : 'Curiously the spectrum still shows detail to ' + fracTxt + ' of Nyquist, check whether it was upscaled then re-sharpened.' );
         } else if ( effFraction < 0.55 ) {
             vt = 'bad';
-            parts.push( 'High-frequency detail cuts off at only ' + fracTxt + ' of the sensor Nyquist — the file carries roughly ' + detailMP.toFixed( 1 ) + ' MP of real detail out of ' + nominalMP.toFixed( 1 ) + ' MP nominal.' );
+            parts.push( 'High-frequency detail cuts off at only ' + fracTxt + ' of the sensor Nyquist, the file carries roughly ' + detailMP.toFixed( 1 ) + ' MP of real detail out of ' + nominalMP.toFixed( 1 ) + ' MP nominal.' );
             var soft = ( camNative && nominalMP <= camNative * 1.1 );
             parts.push( soft ? 'The pixel count matches the sensor, so this is a soft capture (focus, lens, diffraction or shake), not upscaling.'
                 : cliff > 6 ? 'The cutoff is a sharp cliff, which specifically points to interpolation / upscaling.' : 'The roll-off is gradual, reading as a soft capture rather than deliberate upscaling.' );
         } else if ( effFraction < 0.78 ) {
             vt = 'warn';
-            parts.push( 'Detail extends to ' + fracTxt + ' of Nyquist (~' + detailMP.toFixed( 1 ) + ' of ' + nominalMP.toFixed( 1 ) + ' MP effective) — slightly soft or mild anti-aliasing; not full sensor resolution but not obviously upscaled.' );
+            parts.push( 'Detail extends to ' + fracTxt + ' of Nyquist (~' + detailMP.toFixed( 1 ) + ' of ' + nominalMP.toFixed( 1 ) + ' MP effective), slightly soft or mild anti-aliasing; not full sensor resolution but not obviously upscaled.' );
         } else {
-            parts.push( 'Detail reaches ' + fracTxt + ' of Nyquist — the image resolves essentially to its pixel grid; resolution looks honest (~' + detailMP.toFixed( 1 ) + ' MP effective)' + ( camNative ? ', matching the ' + camNative.toFixed( 0 ) + ' MP sensor' : '' ) + '.' );
+            parts.push( 'Detail reaches ' + fracTxt + ' of Nyquist, the image resolves essentially to its pixel grid; resolution looks honest (~' + detailMP.toFixed( 1 ) + ' MP effective)' + ( camNative ? ', matching the ' + camNative.toFixed( 0 ) + ' MP sensor' : '' ) + '.' );
         }
-        if ( hasPeak ) { if ( vt === 'good' ) vt = 'warn'; parts.push( 'A strong periodic frequency component was found — possible sensor moiré, a fabric/screen pattern, or (rarely) a generative-AI grid. Inspect the bright off-centre dots in the spectrum.' ); }
+        if ( hasPeak ) { if ( vt === 'good' ) vt = 'warn'; parts.push( 'A strong periodic frequency component was found, possible sensor moiré, a fabric/screen pattern, or (rarely) a generative-AI grid. Inspect the bright off-centre dots in the spectrum.' ); }
 
         var html = '<div class="fpc-deep-stat">' +
             '<b>Effective detail:</b> ' + detailMP.toFixed( 1 ) + ' MP of ' + nominalMP.toFixed( 1 ) + ' MP nominal (' + fracTxt + ' of Nyquist)' +
             ' · <b>cutoff cliff:</b> ×' + cliff.toFixed( 1 ) + ( hasPeak ? ' · <b>periodic peak:</b> yes' : '' ) +
             ( analMP < nominalMP - 0.5 ? '<br><small>Analysed at ' + analMP.toFixed( 1 ) + ' MP (the original exceeds the safe in-browser size); the cutoff fraction still holds.</small>' : '' ) +
             '</div>' +
-            '<div class="fpc-deep-note">This is the 2-D frequency spectrum (DC centred). A bright region filling the frame = detail at every scale; a small bright disk ringed by black = missing high frequencies (soft or upscaled). A hard square/circular edge to the bright area is the tell-tale of interpolation. Isolated bright dots away from the centre = a repeating pattern (moiré / screen / AI). Heuristic — confirm by viewing at 100%.</div>';
+            '<div class="fpc-deep-note">This is the 2-D frequency spectrum (DC centred). A bright region filling the frame = detail at every scale; a small bright disk ringed by black = missing high frequencies (soft or upscaled). A hard square/circular edge to the bright area is the tell-tale of interpolation. Isolated bright dots away from the centre = a repeating pattern (moiré / screen / AI). Heuristic, confirm by viewing at 100%.</div>';
         return { overlay: spec, html: html, verdict: { tone: vt, text: parts.join( ' ' ) },
             summary: detailMP.toFixed( 1 ) + '/' + nominalMP.toFixed( 1 ) + ' MP effective (' + fracTxt + ' Nyquist)' + ( hasPeak ? ' · periodic peak' : '' ),
             metrics: { effFraction: effFraction, detailMP: detailMP, nominalMP: nominalMP, cliff: cliff, hasPeak: hasPeak, oversize: !!oversize } };
@@ -6856,7 +6856,7 @@
         modal.innerHTML =
             '<div class="fpc-deep-back"></div>' +
             '<div class="fpc-deep-card">' +
-                '<div class="fpc-deep-head"><span class="fpc-deep-title">🔬 Deep inspection — ' + escapeAttr( name ) + '</span>' +
+                '<div class="fpc-deep-head"><span class="fpc-deep-title">🔬 Deep inspection,' + escapeAttr( name ) + '</span>' +
                     '<button type="button" class="fpc-deep-x" title="Close">×</button></div>' +
                 '<div class="fpc-deep-tabs">' +
                     '<button type="button" data-tab="overview" class="on">Overview</button>' +
@@ -6916,11 +6916,11 @@
             return deepDefer( function () { var r = safe( 'Exposure', function () { return deepExposure( D ); } ); fill( 'expo', r ); summary.expo = r.summary; return D; } )
             .then( function () { status.textContent = 'Analysing… (sharpness)'; return deepDefer( function () { var r = safe( 'Sharpness', function () { return deepSharpness( D, C ); } ); fill( 'sharp', r ); summary.sharp = r.summary; return D; } ); } )
             .then( function () { status.textContent = 'Analysing… (noise & artefacts)'; return deepDefer( function () { var r = safe( 'Noise', function () { return deepNoise( D, C ); } ); fill( 'noise', r ); summary.noise = r.summary; return D; } ); } )
-            .then( function () { status.textContent = 'Analysing… (frequency / resolution — this is the slow one)'; return deepDefer( function () { var r = safe( 'Resolution (FFT)', function () { return deepFrequency( D, C ); } ); fill( 'freq', r ); summary.freq = r.summary; return D; } ); } )
+            .then( function () { status.textContent = 'Analysing… (frequency / resolution, this is the slow one)'; return deepDefer( function () { var r = safe( 'Resolution (FFT)', function () { return deepFrequency( D, C ); } ); fill( 'freq', r ); summary.freq = r.summary; return D; } ); } )
             .then( function () { status.textContent = 'Analysing… (ELA forensics)'; return deepEla( D ).then( function ( r ) { fill( 'ela', r ); summary.ela = r.summary; return D; } ); } )
             .then( function () {
-                status.textContent = 'Done — analysed ' + resInfo + '. Heuristics to guide the eye, not verdicts; verify at 100%.';
-                // Transparent composite technical-quality score (NOT an ML model —
+                status.textContent = 'Done, analysed ' + resInfo + '. Heuristics to guide the eye, not verdicts; verify at 100%.';
+                // Transparent composite technical-quality score (NOT an ML model,
                 // Wikimedia CSP blocks external ML libs; this is deterministic and
                 // derived from the measurements above). Composition is NOT scored.
                 var score = 10;
@@ -6934,7 +6934,7 @@
                 var order = [ 'expo', 'sharp', 'noise', 'freq', 'ela' ];
                 var rows = order.map( function ( k ) {
                     var v = verdicts[ k ];
-                    return '<li class="fpc-deep-srow fpc-deep-' + ( v ? v.tone : 'good' ) + '"><b>' + labels[ k ] + ':</b> ' + ( v ? v.text : '—' ) + '</li>';
+                    return '<li class="fpc-deep-srow fpc-deep-' + ( v ? v.tone : 'good' ) + '"><b>' + labels[ k ] + ':</b> ' + ( v ? v.text : 'n/a' ) + '</li>';
                 } ).join( '' );
                 // Genre-/lens-/settings-aware expert synthesis.
                 var S = deepSynthesis( C, M, verdicts );
@@ -6945,18 +6945,18 @@
                 };
                 pane( 'overview' ).innerHTML =
                     '<div class="fpc-deep-score fpc-deep-' + scoreTone + '"><span class="fpc-deep-scoreval">' + score.toFixed( 1 ) + '</span><span class="fpc-deep-scoremax">/10</span>' +
-                        '<span class="fpc-deep-scorelbl">Composite technical-quality score<br><small>deterministic, from the measurements below — not an aesthetic/ML rating; composition excluded</small></span></div>' +
+                        '<span class="fpc-deep-scorelbl">Composite technical-quality score<br><small>deterministic, from the measurements below, not an aesthetic/ML rating; composition excluded</small></span></div>' +
                     '<div class="fpc-deep-ctx">📋 ' + escapeAttr( S.situation ) + '</div>' +
                     '<div class="fpc-deep-verdict fpc-deep-' + S.tone + '"><span class="fpc-deep-vicon">' + ( S.tone === 'bad' ? '⚠' : S.tone === 'warn' ? '•' : '✓' ) + '</span> ' + S.verdict + '</div>' +
                     listHtml( S.concern, 'concernlist', '⚠ Genuine concerns for this type of photo' ) +
                     listHtml( S.expected, 'expectlist', '✓ Flagged, but expected / acceptable here' ) +
                     '<div class="fpc-deep-subh">Per-measurement detail</div>' +
                     '<ul class="fpc-deep-sum">' + rows + '</ul>' +
-                    '<div class="fpc-deep-note">Conclusions weigh each measurement against the genre, lens, camera and settings shown above — the same defect can be acceptable in one type of photo and disqualifying in another. Figures come from a server image up to ' + DEEP_MAX_SIDE + ' px. Composition and encyclopedic value are never measured here.</div>';
+                    '<div class="fpc-deep-note">Conclusions weigh each measurement against the genre, lens, camera and settings shown above, the same defect can be acceptable in one type of photo and disqualifying in another. Figures come from a server image up to ' + DEEP_MAX_SIDE + ' px. Composition and encyclopedic value are never measured here.</div>';
             } );
         } ).catch( function ( err ) {
             status.textContent = err === 'tainted'
-                ? 'Could not read the pixels — the browser blocked the canvas (CORS). Try a hard reload; if it persists this image host disallows pixel reads.'
+                ? 'Could not read the pixels, the browser blocked the canvas (CORS). Try a hard reload; if it persists this image host disallows pixel reads.'
                 : 'Could not load the image for analysis (' + err + ').';
         } );
     }
@@ -6996,7 +6996,7 @@
         var sumY = 0, sumY2 = 0;
         var clipLow = 0, clipHigh = 0;
         // Per-channel clipping: a channel can be blown even when luminance
-        // isn't (e.g., saturated red flower, neon sign) — important for FP.
+        // isn't (e.g., saturated red flower, neon sign), important for FP.
         var clipR = 0, clipG = 0, clipB = 0;
         var clipR0 = 0, clipG0 = 0, clipB0 = 0;
         var sumS = 0, nSat = 0;
@@ -7026,7 +7026,7 @@
             // scale-invariant, so a dark pixel like RGB(10,20,60) scores 0.83
             // even though it carries almost no colour. A blue-hour or night
             // cityscape is mostly such pixels, and averaging them in pushed it
-            // past the "Over-cooked HDR" threshold — a check that counts double
+            // past the "Over-cooked HDR" threshold, a check that counts double
             // because it is in QUALITY_CRITICAL_RE. Below this level chroma is
             // mostly sensor noise.
             if ( mx >= SAT_MIN_VALUE ) { sumS += ( mx - mn ) / mx; nSat++; }
@@ -7138,7 +7138,7 @@
             if ( checks[ i ].__canvas ) checks.splice( i, 1 );
         }
 
-        // Macro / telephoto detection — heavy cropping is a normal compositional
+        // Macro / telephoto detection, heavy cropping is a normal compositional
         // choice for these and shouldn't trigger the "below 60% of native MP"
         // warning when the image still measures sharp.
         var canvasMeta = entry.readiness.imageinfo && entry.readiness.imageinfo.commonmetadata
@@ -7146,7 +7146,7 @@
         // FocalLengthIn35mmFilm is a plain integer, but FocalLength is a
         // RATIONAL: "500/10" is 50 mm. A bare parseFloat read that as 500, so
         // isTele (>=200) was true for essentially every body that omits the
-        // 35 mm tag — most full-frame ones — and the note printed a fabricated
+        // 35 mm tag, most full-frame ones, and the note printed a fabricated
         // "500mm equivalent" for a 50 mm frame. The raw value is also not a
         // 35 mm equivalent, so the fallback must be scaled by the body's crop.
         var canvasSpecs = checks.__cameraType
@@ -7179,24 +7179,24 @@
             if ( c.name === 'Possible motion blur' && sharpEnough ) {
                 c.pass = true;
                 c.name = 'Slow shutter (image still sharp)';
-                c.note += ' — but image actually measures ' + sharpnessText( m.sharpness ) +
+                c.note += 'but image actually measures ' + sharpnessText( m.sharpness ) +
                     ', likely tripod / IS / flash compensated';
             }
             if ( c.name === 'Very high ISO' && m.contrast > 50 && verySharp ) {
                 c.pass = true;
                 c.name = 'High ISO (image still clean)';
-                c.note += ' — but image measures ' + sharpnessText( m.sharpness ) + ' and contrasty, noise reduction likely effective';
+                c.note += 'but image measures ' + sharpnessText( m.sharpness ) + ' and contrasty, noise reduction likely effective';
             }
             // 1. Diffraction warning + canvas sharpness
             if ( c.name === 'Diffraction-limited aperture' ) {
                 if ( m.sharpness >= 150 ) {
                     c.pass = true;
                     c.name = 'Stopped-down but sharp';
-                    c.note += ' — image actually measures ' + sharpnessText( m.sharpness ) + ', so diffraction is not a problem here';
+                    c.note += 'image actually measures ' + sharpnessText( m.sharpness ) + ', so diffraction is not a problem here';
                 } else if ( m.sharpness < 60 ) {
                     c.pass = false;
                     c.name = 'Diffraction softness confirmed';
-                    c.note += ' — and image measures ' + sharpnessText( m.sharpness ) + ' — diffraction likely the cause';
+                    c.note += 'and image measures ' + sharpnessText( m.sharpness ) + 'diffraction likely the cause';
                 }
             }
             // 2. Native resolution + crop reconciliation.
@@ -7233,7 +7233,7 @@
                     cropTxt = 'native ' + nDims.long + '×' + nDims.short + ' → ' +
                         crop.imageDims.long + '×' + crop.imageDims.short + ' (' + pctWidth +
                         '% of width, ' + pctHeight + '% of height retained, ~' + zoom +
-                        '× tighter framing — like a ' + zoom + 'x teleconverter; ' + dirNote + ')';
+                        '× tighter framing, like a ' + zoom + 'x teleconverter; ' + dirNote + ')';
                 } else if ( canDecide ) {
                     cropTxt = 'image aspect ' + imgAR.toFixed( 2 ) + ':1, camera native ' + nativeAR.toFixed( 2 ) + ':1';
                 }
@@ -7248,7 +7248,7 @@
                             c.name = 'Cropped composition (' + resultMp.toFixed( 1 ) + ' MP)';
                             c.note = 'The image was cropped from the camera\'s full frame: ' + cropTxt + '. ' +
                                 'Only ' + pct + '% of the original pixels remain, but the result is still ' +
-                                resultMp.toFixed( 1 ) + ' MP — far above FP\'s 2 MP minimum and roughly the resolution of a 24 MP camera shooting full-frame. ' +
+                                resultMp.toFixed( 1 ) + ' MP, far above FP\'s 2 MP minimum and roughly the resolution of a 24 MP camera shooting full-frame. ' +
                                 'On a high-MP body this kind of crop is a normal compositional choice, not a quality concern. ' + sharpTxt + '.';
                         } else if ( ( isMacro || isTele ) && resultMp >= 6 ) {
                             // No sharpness condition here any more. The old rule
@@ -7256,7 +7256,7 @@
                             // structurally fails: in macro and wildlife most of
                             // the frame is intentional bokeh, so global Laplacian
                             // variance is low BY DESIGN. Those images fell through
-                            // to the generic "Heavy crop" failure below — the same
+                            // to the generic "Heavy crop" failure below, the same
                             // shape as the flag that caused public friction with a
                             // nominator. Heavy framing is normal here, so this is
                             // informational and never a defect.
@@ -7267,9 +7267,9 @@
                             c.note = 'The image was cropped from the camera\'s full frame: ' + cropTxt + '. ' +
                                 'Only ' + resultMp.toFixed( 1 ) + ' MP remain (' + pct + '% of native), but EXIF indicates a ' +
                                 ( isMacro ? 'macro / close-up shot' : 'telephoto shot (' + teleFocalTxt + ')' ) +
-                                ' — heavy framing is a normal compositional choice for this kind of photo. ' + sharpTxt +
+                                'heavy framing is a normal compositional choice for this kind of photo. ' + sharpTxt +
                                 ( m.sharpness < 250
-                                    ? '. A low overall sharpness figure is expected for this genre — out-of-focus ' +
+                                    ? '. A low overall sharpness figure is expected for this genre. Out-of-focus ' +
                                       'background dominates the frame by design, so judge the subject at full size ' +
                                       'rather than by that number'
                                     : '' ) + '.';
@@ -7278,14 +7278,14 @@
                             c.name = 'Extreme crop on ' + ( isMacro ? 'macro' : 'telephoto' ) + ' (' + resultMp.toFixed( 1 ) + ' MP)';
                             c.note = 'Cropped from full frame: ' + cropTxt + '. EXIF indicates a ' +
                                 ( isMacro ? 'macro / close-up' : 'telephoto shot (' + teleFocalTxt + ')' ) +
-                                ', which normally excuses heavy framing — but only ' + resultMp.toFixed( 1 ) + ' MP remain (' + pct +
+                                ', which normally excuses heavy framing, but only ' + resultMp.toFixed( 1 ) + ' MP remain (' + pct +
                                 '% of the ' + c.__camera.mp + ' MP sensor). Below ~6 MP even tele/macro starts to look like overcrop; consider a wider crop if possible. ' + sharpTxt + '.';
                         } else {
                             c.pass = false;
                             c.name = 'Heavy crop (only ' + resultMp.toFixed( 1 ) + ' MP retained)';
                             c.note = 'The image was cropped from the camera\'s full frame: ' + cropTxt + '. ' +
                                 'After the crop only ' + resultMp.toFixed( 1 ) + ' MP remain (' + pct + '% of native). ' +
-                                'The cropped resolution is on the low side — consider whether a less aggressive crop or a higher-resolution source would be possible. ' + sharpTxt + '.';
+                                'The cropped resolution is on the low side, consider whether a less aggressive crop or a higher-resolution source would be possible. ' + sharpTxt + '.';
                         }
                     } else if ( downsized ) {
                         if ( abundantMp ) {
@@ -7299,7 +7299,7 @@
                             c.name = 'Exported well below native MP';
                             c.note = 'Image aspect matches the camera\'s native ' + nativeAR.toFixed( 2 ) + ':1 (no crop detected), ' +
                                 'but only ' + resultMp.toFixed( 1 ) + ' MP were exported from a ' + c.__camera.mp + ' MP ' + camName +
-                                ' (' + pct + '% of native). Looks downsized at export — consider re-exporting at full resolution. ' + sharpTxt + '.';
+                                ' (' + pct + '% of native). Looks downsized at export, consider re-exporting at full resolution. ' + sharpTxt + '.';
                         }
                     } else {
                         if ( abundantMp ) {
@@ -7320,7 +7320,7 @@
                             c.pass = false;
                             c.name = 'Extreme crop on ' + ( isMacro ? 'macro' : 'telephoto' ) + ' (' + resultMp.toFixed( 1 ) + ' MP)';
                             c.note = 'EXIF indicates a ' + ( isMacro ? 'macro / close-up' : 'telephoto shot (' + teleFocalTxt + ')' ) +
-                                ', which normally justifies heavy framing — but only ' + resultMp.toFixed( 1 ) + ' MP remain (' + pct +
+                                ', which normally justifies heavy framing, but only ' + resultMp.toFixed( 1 ) + ' MP remain (' + pct +
                                 '% of the ' + c.__camera.mp + ' MP sensor). Below ~6 MP even tele/macro context starts to feel like an overcrop; if you have access to the original, a less aggressive crop would print and view better. ' + sharpTxt + '.';
                         } else {
                             c.pass = false;
@@ -7334,7 +7334,7 @@
                     if ( cropped ) {
                         c.name = 'Cropped but sharp';
                         c.note = 'Image was cropped: ' + cropTxt + ' (' + pct + '% of native MP, ' + resultMp.toFixed( 1 ) + ' MP retained). ' +
-                            'Image still measures sharp — the crop is tight but image quality holds up. ' + sharpTxt + '.';
+                            'Image still measures sharp, the crop is tight but image quality holds up. ' + sharpTxt + '.';
                     } else if ( downsized ) {
                         c.name = 'Downsized but sharp';
                         c.note = 'Image aspect matches camera native (no crop). Exported at ' + pct + '% of native MP (' + resultMp.toFixed( 1 ) +
@@ -7347,7 +7347,7 @@
                     if ( cropped ) {
                         c.name = 'Heavy crop, softened';
                         c.note = 'Image was cropped: ' + cropTxt + ' (' + pct + '% of native MP, ' + resultMp.toFixed( 1 ) + ' MP retained). ' +
-                            'Image measures soft — the crop magnifies any softness in the source. ' + sharpTxt + '.';
+                            'Image measures soft, the crop magnifies any softness in the source. ' + sharpTxt + '.';
                     } else if ( downsized ) {
                         c.name = 'Downsized + soft';
                         c.note = 'Image aspect matches camera native (no crop detected). Exported at ' + pct + '% of native MP, and image measures soft. ' + sharpTxt + '.';
@@ -7355,19 +7355,19 @@
                         c.note = 'Image is ' + pct + '% of camera native MP and measures soft. ' + sharpTxt + '.';
                     }
                 }
-                // 80 ≤ sharpness < 150 in the 60–90% bucket: leave pass=false (default
+                // 80 ≤ sharpness < 150 in the 60–90% bucket. Leave pass=false (default
                 // from initial Native-camera-resolution check) with the original
-                // neutral note "likely cropped or downsized" — no reconciliation.
+                // neutral note "likely cropped or downsized", no reconciliation.
             }
             // 3. JPEG compression + sharpness (over-sharpening detection).
             //    Only fire on TRUE heavy compression (<120 KB/MP), not moderate;
-            //    and require very high Lap variance — detailed scenes (foliage,
+            //    and require very high Lap variance, detailed scenes (foliage,
             //    stonework) legitimately have Lap > 1000 without sharpening.
             //    Stays info-level: detection is heuristic without halo analysis.
             if ( c.name === 'Heavy JPEG compression' && m.sharpness > 1500 ) {
                 c.pass = false;
                 c.name = 'Possible over-sharpening on heavy compression';
-                c.note += ' — image measures ' + sharpnessText( m.sharpness ) + ' for this compression level; check for halos at high-contrast edges';
+                c.note += 'image measures ' + sharpnessText( m.sharpness ) + ' for this compression level; check for halos at high-contrast edges';
             }
             // 4. HDR + saturation. Threshold 0.7 for "over-cooked" (was 0.55,
             //    which mis-flagged genuine HDR sunsets with saturated skies).
@@ -7376,22 +7376,22 @@
                 if ( m.saturation > 0.70 ) {
                     c.pass = false;
                     c.name = 'Over-cooked HDR (very high saturation)';
-                    c.note += ' — and saturation is very high (' + ( m.saturation * 100 ).toFixed( 0 ) + '%). This combination is often associated with the "fake HDR" look (artificial colours, halos, glowing edges). Verify the image looks natural and not painterly.';
+                    c.note += 'and saturation is very high (' + ( m.saturation * 100 ).toFixed( 0 ) + '%). This combination is often associated with the "fake HDR" look (artificial colours, halos, glowing edges). Verify the image looks natural and not painterly.';
                 } else if ( m.saturation < 0.40 ) {
                     c.pass = true;
                     c.name = 'HDR processed (restrained)';
-                    c.note += ' — saturation is moderate (' + ( m.saturation * 100 ).toFixed( 0 ) + '%), tone-mapping looks restrained.';
+                    c.note += 'saturation is moderate (' + ( m.saturation * 100 ).toFixed( 0 ) + '%), tone-mapping looks restrained.';
                 }
             }
             // 5. AI-generated reinforcement
             if ( c.name === 'Possible AI-generated' ) {
                 // Very smooth noise (low contrast variance in flat regions) is a tell of AI generation
                 if ( m.contrast < 35 && m.sharpness < 80 ) {
-                    c.note += ' — image also has unusually smooth tonal distribution; strong AI suspicion';
+                    c.note += 'image also has unusually smooth tonal distribution; strong AI suspicion';
                 }
             }
         } );
-        // Sharpness — qualitative label so reviewers don't need to know what
+        // Sharpness, qualitative label so reviewers don't need to know what
         // "Laplacian variance" means. The number stays in parens for those who do.
         var sharp = m.sharpness;
         var sharpCheck;
@@ -7402,13 +7402,13 @@
             // Info, not fail. Global Laplacian variance is measured over the whole
             // (downscaled) frame, so large smooth regions drag it into this band even
             // when the in-focus subject is tack-sharp. Several named intentional looks
-            // legitimately sit here — atmospheric/haze, long-exposure smoothed water or
+            // legitimately sit here, atmospheric/haze, long-exposure smoothed water or
             // cloud, soft-focus or shallow-DoF portraits with big OOF areas, minimalist
             // negative-space. Mirror the CV "Low fine detail" treatment (info-level for
             // exactly these cases) rather than hard-failing them. The local 3×3 sharpness
             // heatmap is what catches a genuinely soft subject.
             sharpCheck = { pass: true, note: 'Image measures soft overall. Detail score is ' + Math.round( sharp ) +
-                '; typical sharp images land between 250 and 1500. This can be intentional (haze, long exposure, shallow depth of field, soft-focus) or genuinely soft — check the in-focus subject at 100%.' };
+                '; typical sharp images land between 250 and 1500. This can be intentional (haze, long exposure, shallow depth of field, soft-focus) or genuinely soft, check the in-focus subject at 100%.' };
         } else if ( sharp < 250 ) {
             sharpCheck = { pass: true, note: 'Image has acceptable sharpness. Detail score is ' + Math.round( sharp ) +
                 '; typical sharp images land between 250 and 1500. Borderline, but OK for FP when the subject is in focus.' };
@@ -7417,7 +7417,7 @@
                 '. The higher the number, the more fine micro-detail. Typical sharp FPs land between 250 and 1500; focus-stacks and very detailed scenes can exceed 2000.' };
         }
         checks.push( { __canvas: true, name: 'Sharpness', pass: sharpCheck.pass, note: sharpCheck.note } );
-        // Highlight / shadow clipping — contextual.
+        // Highlight / shadow clipping, contextual.
         // A photo with mean luminance ≥180 is high-key (bright scene); a photo
         // with mean ≤80 is low-key (dark scene). Clipping in the consistent
         // direction is usually compositional, not a defect.
@@ -7462,7 +7462,7 @@
                     note: 'One channel sits at 255 in places: ' + ccLine + '. Common and usually intentional in vivid subjects (red flowers, sunsets, neon, deep-blue telephoto skies). Just check the brightest such patches for any lost texture; recover highlights in raw only if detail is actually gone.' } );
             }
         }
-        // Color cast — distinguish scene/lighting cast (golden hour, blue hour,
+        // Color cast, distinguish scene/lighting cast (golden hour, blue hour,
         // tungsten, sunset) from genuine white-balance error. Whites/highlights
         // should be near-neutral if WB is correct, regardless of overall scene
         // tone. Both branches are info-level (pass=true) because color cast is
@@ -7489,7 +7489,7 @@
                         'However, when shot in special light such as heavy tungsten or deep golden hour with no neutral whites in frame, this can still be correct. ' +
                         'Verify against any white or grey reference, and correct in raw conversion if needed.' } );
             } else {
-                // Borderline highlight neutrality — describe without blaming.
+                // Borderline highlight neutrality, describe without blaming.
                 checks.push( { __canvas: true, name: 'Strong color tone', pass: true,
                     note: 'Image has a strong overall ' + castDir + ' tone with a channel drift of ' + ( m.castMagnitude * 100 ).toFixed( 1 ) +
                         '%. This could be from scene lighting like golden hour, from colour grading, or from a white-balance error. ' +
@@ -7501,7 +7501,7 @@
             checks.push( { __canvas: true, name: 'Mild color tone', pass: true,
                 note: 'Slight ' + castDir + ' tint with a channel drift of ' + ( m.castMagnitude * 100 ).toFixed( 1 ) + '%. Usually fine, just for information.' } );
         }
-        // Luminance: too dark/bright — but only flag as problem when the image
+        // Luminance: too dark/bright, but only flag as problem when the image
         // is ALSO low-contrast (mean dark + flat = underexposed; mean dark +
         // good contrast = moody/artistic, OK).
         if ( m.meanLuminance < 40 ) {
@@ -7524,40 +7524,40 @@
         // Saturation extremes
         if ( m.saturation > 0.78 ) checks.push( { __canvas: true, name: 'Highly saturated colours', pass: true, note: 'Mean saturation is ' + ( m.saturation * 100 ).toFixed( 0 ) + '%. Often intentional (golden hour, sunsets, vivid flowers/foliage); just check the brightest colours still hold texture instead of going flat.' } );
         else if ( m.saturation < 0.05 ) checks.push( { __canvas: true, name: 'Near grayscale', pass: true, note: 'Mean saturation is ' + ( m.saturation * 100 ).toFixed( 1 ) + '%. The image is essentially black-and-white.' } );
-        // Low contrast. Skip when HDR is detected — flat tone-mapping is a
+        // Low contrast. Skip when HDR is detected, flat tone-mapping is a
         // standard HDR look and not a defect.
         if ( m.contrast < 25 && !checks.__hdr ) {
             checks.push( { __canvas: true, name: 'Low contrast', pass: true,
-                note: 'Luminance standard deviation is only ' + m.contrast.toFixed( 1 ) + ' (typical photos land 40–80). The image is flat — commonly a hazy/foggy scene, blue hour, or a flat tone-mapped look, all often intentional. Reviewer should weigh whether it is deliberate.' } );
+                note: 'Luminance standard deviation is only ' + m.contrast.toFixed( 1 ) + ' (typical photos land 40–80). The image is flat, commonly a hazy/foggy scene, blue hour, or a flat tone-mapped look, all often intentional. Reviewer should weigh whether it is deliberate.' } );
         }
     }
 
 
-    // #1 Synthesised "technical headline" — collapses every image-QUALITY
+    // #1 Synthesised "technical headline", collapses every image-QUALITY
     // check (sharpness, exposure, clipping, noise, compression, resolution,
     // AI / processing signals) into ONE limiting-factor line for the EXIF box.
-    // Process/metadata fixups are excluded — those belong to the readiness pill.
+    // Process/metadata fixups are excluded, those belong to the readiness pill.
     function buildTechVerdict( checks, genre ) {
         if ( !checks ) return null;
         // Same classification + ranking the check panel uses, so the headline is
         // literally the panel's top quality item (congruent, not a duplicate).
         var qFailed = checks.filter( function ( c ) { return !c.pass && !QUALITY_SOFT_RE.test( c.name ); } );
-        // Clean state is already conveyed by the "✓ FP-ready" pill — don't
+        // Clean state is already conveyed by the "✓ FP-ready" pill, don't
         // duplicate it in the box. Only surface a headline when there IS a
         // quality factor worth pointing at.
         if ( !qFailed.length ) return null;
         qFailed.sort( function ( a, b ) { return ( QUALITY_CRITICAL_RE.test( b.name ) ? 1 : 0 ) - ( QUALITY_CRITICAL_RE.test( a.name ) ? 1 : 0 ); } );
         var more = qFailed.length - 1;
         // Concrete tooltip: list the ACTUAL flag(s) with the measurement behind
-        // each (each check's own note carries the numbers — Lap variance, ISO,
+        // each (each check's own note carries the numbers, Lap variance, ISO,
         // % clipped, KB/MP, etc.), not a generic blurb.
         var detail = qFailed.slice( 0, 6 ).map( function ( c ) {
-            return '• ' + c.name + ( c.note ? ' — ' + c.note : '' );
+            return '• ' + c.name + ( c.note ? ', ' + c.note : '' );
         } ).join( '\n\n' ) +
             ( qFailed.length > 6 ? '\n\n…and ' + ( qFailed.length - 6 ) + ' more.' : '' ) +
             ( genre ? '\n\nGenre context (from the FP category + lens): looks like ' + genre.label +
                 '. ' + genre.guide + ' Judge the flags above with that in mind.' : '' ) +
-            '\n\nThese are the automatic image-quality flags ranked by severity (the first is the headline). A pointer to where to look at 100%, not a verdict — composition and encyclopedic value are human calls. Process/metadata fixups are excluded; the "✓ FP-ready" pill covers those.';
+            '\n\nThese are the automatic image-quality flags ranked by severity (the first is the headline). A pointer to where to look at 100%, not a verdict, composition and encyclopedic value are human calls. Process/metadata fixups are excluded; the "✓ FP-ready" pill covers those.';
         return { tone: 'warn', detail: detail, text: 'Main quality factor: <b>' + escapeAttr( qFailed[ 0 ].name ) + '</b>' +
             ( more > 0 ? ' <small>(+' + more + ' more flag' + ( more > 1 ? 's' : '' ) + ')</small>' : '' ) };
     }
@@ -7565,7 +7565,7 @@
     // ─── Per-nomination vote report ─────────────────────────────────────────
     // The nomination-level counterpart to the project-wide audit of 1,575 closed
     // nominations. Everything here describes THE NOMINATION against corpus
-    // baselines — never the people who voted, which that audit showed carries no
+    // baselines, never the people who voted, which that audit showed carries no
     // information the tally does not already hold.
     var CORPUS = {
         opposeRate: 0.058,      // project-wide share of votes that are opposes
@@ -7617,7 +7617,7 @@
     // Topical activity of frequent reviewers, kept in a page the user owns
     // rather than baked into this script: it is data about named people, so it
     // stays under their control and deleting the page turns the feature off.
-    // Activity only — which subjects someone reviews — never how they judge.
+    // Activity only, which subjects someone reviews, never how they judge.
     var PROFILES_PAGE = 'User:Wilfredor/fpc-reviewer-profiles.json';
     var PROFILES_LS = 'fpcVoter.reviewerProfiles';
     var PROFILES_TTL = 30 * 86400000;
@@ -7649,7 +7649,7 @@
         return profilesPromise;
     }
 
-    // How many of this nomination's reviewers habitually review this subject —
+    // How many of this nomination's reviewers habitually review this subject,
     // "over-index" meaning their own share of it is at least 1.5x the project's.
     // Reviewers really do specialise (one reviews Historical 72% of the time
     // against a project rate of 5%), so this says whether the picture has been
@@ -7669,7 +7669,7 @@
     }
 
     // Who has voted where, across the nominations hydrated on this page so far.
-    // Built from wikitext already in hand — no extra requests — and it grows as
+    // Built from wikitext already in hand, no extra requests, and it grows as
     // more of the page is scrolled into view.
     var pageVoters = {};
     var REPORT_USER_RE = /\[\[\s*User:([^\]|/]+)/;
@@ -7790,13 +7790,13 @@
             says.push( 'Needs ' + r.needSupport + ' more support' + ( r.needSupport === 1 ? '' : 's' ) +
                 ' to reach the threshold.' );
         } else if ( r.opposesToFlip <= 1 ) {
-            says.push( 'One more oppose would sink it — about 4% of all promotions were this close.' );
+            says.push( 'One more oppose would sink it, about 4% of all promotions were this close.' );
         } else {
             says.push( 'Passing with ' + r.opposesToFlip + ' opposes of room.' );
         }
         if ( r.quietDays !== null && r.quietDays >= 3 && !r.passing ) {
             says.push( 'No vote for ' + Math.floor( r.quietDays ) +
-                ' days — nominations that stall like this rarely recover.' );
+                ' days, nominations that stall like this rarely recover.' );
         }
         if ( r.fragility !== null && r.fragility > 0.25 ) {
             says.push( 'The result rests on who turned up: it would change ' +
@@ -7813,7 +7813,7 @@
             [ 'Panel', panel.total + ' reviewer' + ( panel.total === 1 ? '' : 's' ) +
                 ( panel.regulars ? ', ' + panel.regulars + ' also active elsewhere on this page' : '' ),
               panel.regulars >= 3 ? 'seen by the regulars' : 'mostly one-off visitors so far' ],
-            [ 'Turnout risk', r.fragility === null ? '—' : Math.round( 100 * r.fragility ) + '%',
+            [ 'Turnout risk', r.fragility === null ? 'n/a' : Math.round( 100 * r.fragility ) + '%',
               '17% is normal across the project' ]
         ].concat( match ? [
             [ 'Subject', match.matched + ' of ' + match.known + ' regulars review ' + match.subject + ' often',
@@ -7833,7 +7833,7 @@
             '<p class="rp-says">' + escapeAttr( says.join( ' ' ) ) + '</p>' +
             '<div class="rp-detail">' + detail + '</div>' +
             '<div class="rp-foot">Compared with 1,575 closed nominations. Describes the nomination, ' +
-            'not the reviewers — who casts a vote carries no information the tally does not already hold.</div>';
+            'not the reviewers, who casts a vote carries no information the tally does not already hold.</div>';
         var host = entry.head.nextElementSibling;
         entry.head.parentNode.insertBefore( box, host ? host.nextSibling : entry.head.nextSibling );
         btn.classList.add( 'is-open' );
@@ -7842,8 +7842,8 @@
     function renderReadinessBadge( entry ) {
         var existRow = ( entry.head.nextElementSibling && entry.head.nextElementSibling.classList.contains( 'fpc-widgets-row' ) ) ? entry.head.nextElementSibling : null;
         // Every element this function appends must be listed here. It runs nine
-        // times per nomination — on mount, after the canvas analysis, and after
-        // each async check lands — so anything missing from this sweep is
+        // times per nomination, on mount, after the canvas analysis, and after
+        // each async check lands, so anything missing from this sweep is
         // appended again on every pass. The vote-report button was, and showed
         // up nine times over.
         if ( existRow ) existRow.querySelectorAll( '.fpc-archiver-ready, .fpc-archiver-cam, .fpc-archiver-gps, .fpc-archiver-usage, .fpc-voter-report-btn' ).forEach( function ( e ) { e.remove(); } );
@@ -7855,13 +7855,13 @@
         if ( failed.length === 0 ) {
             pill.classList.add( 'fpc-archiver-ready-ok' );
             pill.textContent = '✓ FP-ready';
-            pill.title = '✓ FP-ready — no automatic issues found. Click for the full checklist.';
+            pill.title = '✓ FP-ready, no automatic issues found. Click for the full checklist.';
         } else {
             // Separate IMAGE-QUALITY/rule fails from process/discoverability
             // "fixups" (missing gallery line, empty caption, no depicts,
             // red-linked categories, metadata fields). A clean high-MP FP that
             // merely lacks process metadata must NOT be painted orange like a
-            // real quality defect — the pill colour reflects quality fails only.
+            // real quality defect, the pill colour reflects quality fails only.
             var softRe = /Gallery line|Gallery target|MediaInfo caption|depicts|Red-linked categor|Description field|Author or photographer|Date field|Has topical categories/i;
             var qFailed = failed.filter( function ( c ) { return !softRe.test( c.name ); } );
             var sFailed = failed.filter( function ( c ) { return softRe.test( c.name ); } );
@@ -7869,7 +7869,7 @@
                 // Only fixups, no quality defects → keep the neutral OK palette.
                 pill.classList.add( 'fpc-archiver-ready-ok' );
                 pill.textContent = '✓ FP-ready · ' + sFailed.length + ' fixup' + ( sFailed.length > 1 ? 's' : '' );
-                pill.title = '✓ No image-quality issues — ' + sFailed.length + ' process/metadata fixup' +
+                pill.title = '✓ No image-quality issues,' + sFailed.length + ' process/metadata fixup' +
                     ( sFailed.length > 1 ? 's' : '' ) + '. Click for details.';
             } else {
                 // Severity-weighted colour from QUALITY fails only; critical ×2.
@@ -7891,7 +7891,7 @@
         row.appendChild( pill );
 
         // Vote report, beside the readiness pill. FP-ready judges the picture;
-        // this judges the nomination — how the vote stands, how much of it rests
+        // this judges the nomination, how the vote stands, how much of it rests
         // on who happened to turn up, and whether it has gone quiet.
         if ( entry.nomWikitext ) {
             var rbtn = document.createElement( 'button' );
@@ -7910,7 +7910,7 @@
         }
 
         // Camera type pill is now rendered inside the EXIF aside, next to the
-        // camera name — removed from the widgets row to avoid duplication.
+        // camera name, removed from the widgets row to avoid duplication.
         var gps = checks.__gps;
         if ( gps ) {
             var gpsPill = document.createElement( 'a' );
@@ -7927,7 +7927,7 @@
         // aside (see buildExifSummary → 'Educational value' section).
 
         // Stamp the synthesised technical headline so the EXIF aside renders it
-        // at the top (re-stamped each pass — refines once Canvas checks land).
+        // at the top (re-stamped each pass, refines once Canvas checks land).
         // Pass the category-derived genre so the headline's tooltip reads the
         // flags in the right style context (macro DoF / wildlife crop / etc.).
         if ( entry.readiness.imageinfo ) {
@@ -7943,7 +7943,7 @@
     // Tier classification for encyclopedic / educational value, derived from
     // the file's GlobalUsage report (count of articles across all Wikimedia
     // projects that transclude the image). Thresholds are calibrated against
-    // typical FPC outcomes — a freshly-promoted FP usually starts in Bajo/Medio
+    // typical FPC outcomes, a freshly-promoted FP usually starts in Bajo/Medio
     // and gradually rises as projects pick it up. Truncated counts (our query
     // caps results at 50) implicitly fall into Excepcional.
 
@@ -7953,19 +7953,19 @@
         var wk = ( gu.wikis && gu.wikis.length ) || 0;
         // Cross-wiki breadth is a stronger value signal than raw count in one
         // project: an image on 6 distinct wikis is more broadly useful than 6
-        // articles on a single wiki. Breadth nudges the tier up — cheap, uses
+        // articles on a single wiki. Breadth nudges the tier up, cheap, uses
         // the wikis[] already in the GlobalUsage report (no extra requests).
-        var breadthNote = wk >= 3 ? ' Present on ' + wk + ' distinct wikis — broad cross-project reach.' : '';
+        var breadthNote = wk >= 3 ? ' Present on ' + wk + ' distinct wikis, broad cross-project reach.' : '';
         function t( key, label, stars, hint ) { return { key: key, label: label, stars: stars, hint: hint + breadthNote }; }
-        if ( gu.truncated || n >= 50 ) return t( 'exceptional', 'Exceptional', 5, 'Used in 50+ pages — iconic encyclopedic value.' );
-        if ( n >= 25 || wk >= 6 )      return t( 'outstanding', 'Outstanding', 4, 'Widespread cross-wiki use — high educational impact.' );
-        if ( n >= 10 || wk >= 4 )      return t( 'high',        'High',        3, 'Used in many articles — clear educational value.' );
-        if ( n >= 3  || wk >= 3 )      return t( 'medium',      'Medium',      2, 'Some encyclopedic adoption — moderate value.' );
-        if ( n >= 1 )                  return t( 'low',         'Low',         1, 'Limited use so far — niche or recent upload.' );
-        return                         t( 'unused',      'Unused',      0, 'Not currently used in any article — encyclopedic value unproven.' );
+        if ( gu.truncated || n >= 50 ) return t( 'exceptional', 'Exceptional', 5, 'Used in 50+ pages, iconic encyclopedic value.' );
+        if ( n >= 25 || wk >= 6 )      return t( 'outstanding', 'Outstanding', 4, 'Widespread cross-wiki use, high educational impact.' );
+        if ( n >= 10 || wk >= 4 )      return t( 'high',        'High',        3, 'Used in many articles, clear educational value.' );
+        if ( n >= 3  || wk >= 3 )      return t( 'medium',      'Medium',      2, 'Some encyclopedic adoption, moderate value.' );
+        if ( n >= 1 )                  return t( 'low',         'Low',         1, 'Limited use so far, niche or recent upload.' );
+        return                         t( 'unused',      'Unused',      0, 'Not currently used in any article, encyclopedic value unproven.' );
     }
 
-    // Build a "wiki (count)" list for the usage tooltip — one wiki per line,
+    // Build a "wiki (count)" list for the usage tooltip, one wiki per line,
     // descending by count. No article titles, just where the image lands.
 
     function formatUsageTooltip( gu ) {
@@ -8129,7 +8129,7 @@
     // "Category:Featured pictures by <user>"; falls back to a username-scoped
     // CirrusSearch when that category doesn't exist.
     // FP count + RANK for an author. Primary source: the daily Pi-bot leaderboard
-    // "Commons:Featured pictures/Statistics/Featured pictures by creator" — a
+    // "Commons:Featured pictures/Statistics/Featured pictures by creator", a
     // sortable table of User → count that the bot maintains across all the
     // inconsistently-named per-author categories. Gives the official count AND a
     // real rank among the (opt-in) listed creators. Fetched + parsed ONCE/session.
@@ -8186,8 +8186,8 @@
         return fpSearchQueries( spec )[ 0 ] || 'insource:"featured=1"';
     }
     function fpSearchQueries( spec ) {
-        // Match the contributor as an actual credit-line link — "User:Name" (or
-        // the "Creator:Name" template) — NOT the bare word. A bare insource:"Granada"
+        // Match the contributor as an actual credit-line link, "User:Name" (or
+        // the "Creator:Name" template), NOT the bare word. A bare insource:"Granada"
         // also hits every file merely categorised under or captioned about Granada,
         // Spain, wildly overcounting (the reported 58-vs-real bug). The User:/Creator:
         // prefix restricts the match to the author/uploader signature.
@@ -8248,7 +8248,7 @@
         authorFpCount( spec ).then( function ( res ) {
             if ( !slot.isConnected ) return;
             if ( !res || !res.n ) {
-                // No FP count → drop the WHOLE Author line: the bare author name
+                // No FP count → drop the WHOLE Author line. The bare author name
                 // is redundant with the file's own description/info.
                 var sec = slot.closest ? slot.closest( '.fpc-exif-sec' ) : null;
                 if ( sec ) sec.remove(); else slot.remove();
@@ -8286,7 +8286,7 @@
         reverseGeocode( gps ).then( function ( label ) {
             if ( !slot.isConnected ) return;
             if ( !label ) {
-                // No Wikipedia article matched — still show the coordinates with a
+                // No Wikipedia article matched, still show the coordinates with a
                 // Google Maps link so the reviewer can see the place.
                 slot.innerHTML = gps.lat.toFixed( 5 ) + ', ' + gps.lon.toFixed( 5 ) + mapsLink;
                 return;
@@ -8310,8 +8310,8 @@
                     ' <i>(climate normal at ' + escapeAttr( articleTitle ) + ', not the captured day)</i></small>' +
                     helpIcon(
                         'Useful as a sanity check on EXIF + image content: a snow scene in a location averaging 28°C high in that month doesn\'t fit (or the photo was taken at much higher elevation). Helps spot misdated EXIF.\n\n' +
-                        'Caveats: climate normals are decades-averaged — they hide heat waves, freak snowfalls, microclimates near coasts/mountains. Image taken at the same place but on a higher peak will be 5–10°C colder than the lowland normal.\n\n' +
-                        'Data source: the {{Weather box}} template that volunteer editors keep on Wikipedia articles for cities and regions. Many smaller places (villages, parks) don\'t have one — in those cases this line is silent.'
+                        'Caveats: climate normals are decades-averaged, they hide heat waves, freak snowfalls, microclimates near coasts/mountains. Image taken at the same place but on a higher peak will be 5–10°C colder than the lowland normal.\n\n' +
+                        'Data source: the {{Weather box}} template that volunteer editors keep on Wikipedia articles for cities and regions. Many smaller places (villages, parks) don\'t have one, in those cases this line is silent.'
                     );
                 slot.parentNode.insertBefore( climEl, slot.nextSibling );
             } );
@@ -8365,7 +8365,7 @@
         if ( !exifText ) return;
 
         // Panoramic images (aspect > 2.5) get the EXIF block placed BELOW the
-        // image as a normal block element — never scaled, never floated. The
+        // image as a normal block element, never scaled, never floated. The
         // side-anchored aside would force a panorama to grow to the EXIF
         // height, producing an absurd 2000+ px wide image. Below-placement
         // keeps the image at its authored size.
@@ -8546,7 +8546,7 @@
             if ( !alive ) return;
             rafHandle = requestAnimationFrame( tick );
             if ( !document.body.contains( img ) ) {
-                // The image was detached. Don\'t self-destruct yet — try to
+                // The image was detached. Don\'t self-destruct yet, try to
                 // rebind to a replacement node. Grace period of ~120 frames
                 // (≈2 s at 60 fps) absorbs DiscussionTools / live-preview
                 // re-renders that briefly tear out then re-insert content.
@@ -8583,7 +8583,7 @@
             // Advance the manual size tween (if any) every frame.
             advanceTween();
             // Scale the image proportionally only when the EXIF aside is taller
-            // than the image's authored size — otherwise the aside would extend
+            // than the image's authored size, otherwise the aside would extend
             // below the image and cover comments. When EXIF is shorter, leave the
             // image untouched. A change in target height (re)starts the tween.
             var h = aside.offsetHeight;
@@ -8644,20 +8644,20 @@
         astro: { label: 'astrophotography', guides: [
             'Judged on pinpoint stars, low shadow noise, light-pollution gradients, and any tracking or stacking used.',
             'Look at how tight and round the stars are, how clean the shadows stay, and whether the sky is free of gradients.',
-            'What counts here is star sharpness and controlled noise above all — plus a neutral sky; tracking or stacking is normal.',
+            'What counts here is star sharpness and controlled noise above all, plus a neutral sky; tracking or stacking is normal.',
             'Weighed mostly on sharp, round points of light and noise, then on how well gradients and the sky were handled.'
         ] },
         macro: { label: 'macro / close-up', guides: [
             'It lives or dies on where the razor-thin focus falls; check the key detail is sharp and whether frames were stacked for depth.',
-            'Depth of field is inherently tiny — what matters is that the crucial plane (eyes, stamen) is sharp, and how any focus stack blended.',
+            'Depth of field is inherently tiny, what matters is that the crucial plane (eyes, stamen) is sharp, and how any focus stack blended.',
             'Judge the exact focus plane and how the shallow depth was handled; stacking for more front-to-back detail is common and fine.',
             'The thin DoF is a given here; look at whether the important detail landed in focus and how cleanly any stack merged.'
         ] },
         wildlife: { label: 'wildlife / telephoto', guides: [
-            'Judged mostly on a tack-sharp subject and eye, the moment or behaviour caught, and clean separation from the background — a heavy crop is normal here.',
+            'Judged mostly on a tack-sharp subject and eye, the moment or behaviour caught, and clean separation from the background, a heavy crop is normal here.',
             'Look first at eye sharpness and the pose; reviewers routinely forgive a tight crop on a distant animal.',
             'What carries it is a critically sharp eye, a telling moment, and a clean background; cropping in hard on a far subject is expected, not a fault.',
-            'The bar is a sharp subject (especially the eye) plus behaviour or gesture — a big crop is part of the genre.'
+            'The bar is a sharp subject (especially the eye) plus behaviour or gesture, a big crop is part of the genre.'
         ] },
         architecture: { label: 'architecture', guides: [
             'Judged on corrected verticals and perspective, even sharpness across the frame, and Freedom-of-Panorama for the structure.',
@@ -8695,13 +8695,13 @@
         catText = catText || '';
         function R( g, why ) { return { key: g, label: GENRE_META[ g ].label, guide: GENRE_META[ g ].guides[ 0 ], why: why }; }
         // 1) Confident category match for a SPECIFIC subject (NOT the landscape
-        //    catch-all) — the strongest, least-ambiguous cue. Order: most
+        //    catch-all), the strongest, least-ambiguous cue. Order: most
         //    specific subject first.
         var SPECIFIC = [ 'astro', 'macro', 'wildlife', 'architecture', 'portrait', 'aerial' ];
         for ( var i = 0; i < SPECIFIC.length; i++ ) {
             if ( GENRE_CAT_RE[ SPECIFIC[ i ] ].test( catText ) ) return R( SPECIFIC[ i ], 'from its FP category' );
         }
-        // 2) Gear cues that BEAT a generic "landscape" category: a macro lens (or
+        // 2) Gear cues that BEAT a generic "landscape" category. A macro lens (or
         //    very close focus) means a close-up even if the file is filed under a
         //    scene category like "Forests". Also resolves the scientific-name long
         //    tail (Nymphalidae, Coccinellidae…) that keywords can't enumerate.
@@ -8709,7 +8709,7 @@
         var isClose = ( subjM !== null && subjM !== undefined && subjM > 0 && subjM < 0.5 );
         if ( shutSec !== null && shutSec !== undefined && shutSec >= 8 && iso && iso >= 1600 ) return R( 'astro', 'a long exposure at high ISO' );
         if ( isMacroLens || isClose ) return R( 'macro', isMacroLens ? 'a macro lens' : 'a very close focus distance' );
-        // 3) A landscape CATEGORY is a confident subject — it beats a tele-focal
+        // 3) A landscape CATEGORY is a confident subject, it beats a tele-focal
         //    wildlife guess (telephoto-compressed landscapes exist).
         if ( GENRE_CAT_RE.landscape.test( catText ) ) return R( 'landscape', 'from its FP category' );
         // 4) Remaining gear / focal cues.
@@ -8761,12 +8761,12 @@
     }
 
     // Genre-aware technique flags, CALIBRATED against real FP EXIF distributions
-    // (sampled from "Featured pictures of …" categories 2026-06-14): deep-DoF
-    // genres — landscape / architecture / cityscape / interior / aerial — are
+    // (sampled from "Featured pictures of …" categories 2026-06-14). Deep-DoF
+    // genres, landscape / architecture / cityscape / interior / aerial, are
     // shot near base ISO and stopped down to f/8–f/11; well under 10% of real FPs
-    // break this. INFO-level only (FP exceptions exist: selective focus, dim
-    // interiors) — "look here" prompts, not failures. Astro is deliberately
-    // excluded (its aperture is bimodal: moon/planets f/8–14 vs starfields
+    // break this. INFO-level only (FP exceptions exist, such as selective focus
+    // or dim interiors), "look here" prompts, not failures. Astro is deliberately
+    // excluded (its aperture is bimodal, moon and planets at f/8 to f/14 against
     // f/1.8–2.8), and wildlife motion is already covered by the reciprocal flag.
     function genreTechniqueFlags( gen, meta ) {
         if ( !gen || !meta ) return [];
@@ -8775,9 +8775,9 @@
         var iso = meta.ISOSpeedRatings ? parseInt( exifNumber( meta.ISOSpeedRatings, 0 ), 10 ) : null;
         if ( gen.key === 'landscape' || gen.key === 'architecture' || gen.key === 'aerial' ) {
             if ( fnum && fnum < 4 ) out.push( { level: 'info', name: 'Wide aperture for the genre',
-                note: 'f/' + fnum + ' on what looks like a ' + gen.label + ' shot. FP ' + gen.label + 's are typically f/8–f/11 for front-to-back sharpness (real FPs rarely go wider than f/5.6) — a wide aperture here risks soft corners or an out-of-focus foreground unless selective focus was intended.' } );
+                note: 'f/' + fnum + ' on what looks like a ' + gen.label + ' shot. FP ' + gen.label + 's are typically f/8–f/11 for front-to-back sharpness (real FPs rarely go wider than f/5.6), a wide aperture here risks soft corners or an out-of-focus foreground unless selective focus was intended.' } );
             if ( iso && iso > 1600 ) out.push( { level: 'info', name: 'High ISO for the genre',
-                note: 'ISO ' + iso + ' on a ' + gen.label + '. These are almost always shot near base ISO (100–200) on a stable support; this is unusually high — check the shadows for noise that would not survive FP scrutiny.' } );
+                note: 'ISO ' + iso + ' on a ' + gen.label + '. These are almost always shot near base ISO (100–200) on a stable support; this is unusually high, check the shadows for noise that would not survive FP scrutiny.' } );
         }
         return out;
     }
@@ -8805,7 +8805,7 @@
         if ( !gps && wt ) gps = extractWikitextLocation( wt );
         var captureDate = parseExifDate( meta.DateTimeOriginal );
         // Prefer the FIRST upload date (original publication on Commons) over
-        // the latest file revision — re-uploads are often years later and
+        // the latest file revision, re-uploads are often years later and
         // confuse "captured then sat X years before upload".
         var uploadDate = ( imageinfo.__firstUploadTimestamp && new Date( imageinfo.__firstUploadTimestamp ) )
             || ( imageinfo.timestamp && new Date( imageinfo.timestamp ) )
@@ -8822,7 +8822,7 @@
             sections.push( { key: secKey( label ), html: head + lines.join( '<br>' ) } );
         }
 
-        // ─── TECHNICAL HEADLINE (synthesised — see buildTechVerdict) ─────────
+        // ─── TECHNICAL HEADLINE (synthesised, see buildTechVerdict) ─────────
         var tv = imageinfo.__techVerdict;
         if ( tv ) {
             sections.push( { key: 'headline', html: '<span class="fpc-tech-verdict fpc-tech-' + tv.tone + '">' + tv.text +
@@ -8832,7 +8832,7 @@
         // ─── BLOCK 1: CAMERA & SENSOR ────────────────────────────────────────
         // Sensor box is floated to the top-right of the section (via CSS) and
         // PREPENDED to the camera line (not its own row), so there's no <br>
-        // between the box and the camera title — text flows to its left.
+        // between the box and the camera title, text flows to its left.
         var camLines = [];
         var firstLine = '';
         if ( sensor ) firstLine += sensorBoxHTML( sensor );
@@ -8849,7 +8849,7 @@
                 // points to a real verified Wikipedia article). If the model
                 // isn't in the DB, emit a "pending" link and let
                 // resolveCameraLinkInside() probe en.wikipedia.org at render
-                // time. Either way, no Special:Search redirect — only real
+                // time. Either way, no Special:Search redirect, only real
                 // articles, or plain text if none exists.
                 var camDb = expectedMpForCamera( make, model );
                 var staticTitle = camDb && CAMERA_WIKI_TITLE[ camDb.name ];
@@ -8877,7 +8877,7 @@
                             'Sharpness sweet spot: ' + sw + ( li.macro ? '\nMacro: ~1:1' : '' ) +
                             '\nMax aperture: f/' + li.maxAp + ' · ' + li.use + ' · ' + li.grade + '-grade\n\n' +
                             li.note + '\n\n' +
-                            'From the curated FPC lens database — used to put the deep-inspection sharpness/aperture calls in context.'
+                            'From the curated FPC lens database, used to put the deep-inspection sharpness/aperture calls in context.'
                         );
                     }
                 } catch ( e ) {}
@@ -8890,7 +8890,7 @@
             var sBits = [ sensor.label + ' <small>(' + sensor.wMm + '×' + sensor.hMm + 'mm' +
                 ( sensor.approx ? ', approx' : '' ) + ')</small>' ];
             if ( sensor.crop !== 1.0 ) sBits.push( '<small>crop ' + sensor.crop + 'x</small>' );
-            // Pixel pitch is a SENSOR property — use the camera's native MP
+            // Pixel pitch is a SENSOR property, use the camera's native MP
             // (from DB), NOT the image's MP (which differs when cropped/upscaled).
             var camDbForPitch = expectedMpForCamera( make, model );
             var pitchMP = ( camDbForPitch && camDbForPitch.mp ) || ( imageinfo.width * imageinfo.height / 1e6 );
@@ -8899,8 +8899,8 @@
             camLines.push( '<small>' + sBits.join( ' · ' ) + '</small>' +
                 helpIcon(
                     'Pixel pitch is how big each pixel is on the sensor. Rough guide: pro full-frame sits at 4–6 μm, modern APS-C at 3.5–4.5 μm, Micro 4/3 around 3.3 μm, 1″ compacts 2.4 μm, and phones rarely above 1.5 μm.\n\n' +
-                    'Why it matters: smaller pixels capture finer detail but get noisy sooner — usually past ISO 1600, which is where FPC reviewers start looking closely. They also hit diffraction earlier: softening begins around f/(pitch × 2), so a 4 μm sensor stays crisp to about f/8 but is visibly softer by f/16.\n\n' +
-                    'Crop factor sets the field of view: 50 mm on a 1.5× APS-C frames like 75 mm on full-frame. It also drives depth of field — bigger sensors give shallower focus at the same f-stop.'
+                    'Why it matters: smaller pixels capture finer detail but get noisy sooner, usually past ISO 1600, which is where FPC reviewers start looking closely. They also hit diffraction earlier: softening begins around f/(pitch × 2), so a 4 μm sensor stays crisp to about f/8 but is visibly softer by f/16.\n\n' +
+                    'Crop factor sets the field of view: 50 mm on a 1.5× APS-C frames like 75 mm on full-frame. It also drives depth of field, bigger sensors give shallower focus at the same f-stop.'
                 ) );
         }
         pushSection( '', camLines );
@@ -8919,13 +8919,13 @@
         if ( capBits.length ) {
             // Append FF-equivalent inline (cross-format reference) but skip the
             // descriptive interp ("sweet-spot", "fast handheld", etc.) per user
-            // request — keep just the raw technical values.
+            // request, keep just the raw technical values.
             if ( focal && fnum && sensor && sensor.crop !== 1.0 ) {
                 capBits.push( '<small>≈ FF: ' + Math.round( focal * sensor.crop ) + 'mm f/' + ( fnum * sensor.crop ).toFixed( 1 ) + '</small>' );
             }
             capLines.push( capBits.join( ' · ' ) +
                 helpIcon(
-                    'Where lenses are sharpest: most peak about 2 stops down from wide open — for an f/2.8 lens that\'s f/5.6–f/8. Beyond f/11 even top glass softens from diffraction, so stopping down further trades sharpness for depth of field.\n\n' +
+                    'Where lenses are sharpest: most peak about 2 stops down from wide open, for an f/2.8 lens that\'s f/5.6–f/8. Beyond f/11 even top glass softens from diffraction, so stopping down further trades sharpness for depth of field.\n\n' +
                     'Hand-holding rule of thumb (no stabilisation): keep the shutter at 1/(focal × crop) or faster. Modern IS/IBIS buys 3–5 extra stops, so a sharp shot at a slow shutter used either a tripod or stabilisation.\n\n' +
                     'ISO: each doubling is one stop more light and a bit more noise. As a guide, pro full-frame stays clean to about ISO 6400, APS-C shows noise from 3200, and M4/3 or phones push it past 1600.\n\n' +
                     '"≈ FF" rewrites the focal length and aperture as their full-frame equivalents, so you can compare angle of view and depth of field across different sensor sizes.'
@@ -8948,16 +8948,16 @@
             var ctxNotes = [];
             var focalEq = focal35 || ( focal && sensor ? focal * sensor.crop : null );
             if ( focalEq && focalEq >= 200 && shutSec > ( 1 / focalEq ) ) {
-                ctxNotes.push( 'long lens (' + Math.round( focalEq ) + 'mm eq.) below the 1/focal reciprocal — needs IS or a tripod for sharpness' );
+                ctxNotes.push( 'long lens (' + Math.round( focalEq ) + 'mm eq.) below the 1/focal reciprocal, needs IS or a tripod for sharpness' );
             }
-            if ( shutSec >= 1 ) ctxNotes.push( 'long exposure (' + ( shutterStr || shutSec + 's' ) + ') — tripod territory' );
+            if ( shutSec >= 1 ) ctxNotes.push( 'long exposure (' + ( shutterStr || shutSec + 's' ) + '), tripod territory' );
             var isoCeil = sensor ? ( sensor.crop <= 1.05 ? 6400 : sensor.crop <= 1.7 ? 3200 : 1600 ) : 3200;
-            if ( iso >= isoCeil * 2 ) ctxNotes.push( 'ISO ' + iso + ' is high for ' + ( sensor ? sensor.label : 'this sensor class' ) + ' — expect some noise' );
+            if ( iso >= isoCeil * 2 ) ctxNotes.push( 'ISO ' + iso + ' is high for ' + ( sensor ? sensor.label : 'this sensor class' ) + 'expect some noise' );
             var ctxLine = light + ' <small>(EV ' + ev.toFixed( 0 ) + ')</small>';
             if ( ctxNotes.length ) ctxLine += '<br><small>· ' + ctxNotes.join( '<br>· ' ) + '</small>';
             ctxLine += helpIcon(
-                'EV (exposure value) sums up how much light the scene had, independent of the camera — roughly: 15 bright sun on snow, 13 hazy sun, 11 overcast, 8 a bright room, 4 a dim interior, below 1 night. It comes from the aperture, shutter and ISO (EV = log2(N²/t) − log2(ISO/100)).\n\n' +
-                'The point is to judge the photo in context: noise and softness are expected in hard light and forgiven, but less so in easy light. The reciprocal rule and the per-sensor ISO ceilings are only rough guides — a tripod, stabilisation or a clean modern sensor easily beat them, so read these as "worth a look", not faults.'
+                'EV (exposure value) sums up how much light the scene had, independent of the camera, roughly: 15 bright sun on snow, 13 hazy sun, 11 overcast, 8 a bright room, 4 a dim interior, below 1 night. It comes from the aperture, shutter and ISO (EV = log2(N²/t) − log2(ISO/100)).\n\n' +
+                'The point is to judge the photo in context: noise and softness are expected in hard light and forgiven, but less so in easy light. The reciprocal rule and the per-sensor ISO ceilings are only rough guides, a tripod, stabilisation or a clean modern sensor easily beat them, so read these as "worth a look", not faults.'
             );
             pushSection( 'Shooting context', [ ctxLine ] );
         }
@@ -8976,7 +8976,7 @@
             var gLine = 'Looks like <b>' + gen.label + '</b>' + ( gBits.length ? ' <small>(' + gBits.join( ' · ' ) + ')</small>' : '' ) +
                 '<br><small>' + gen.guide + '</small>' +
                 helpIcon(
-                    'A best guess at the genre, so the photo is judged by the right yardstick — a razor-thin depth of field is normal for macro, and a heavy crop is normal for a distant bird. It reads the FP categories first (the subject is the clearest clue), then the lens, focal length, aperture and focus distance, because the same focal means different things by subject: ≈100 mm is a macro on an insect but a telephoto on a bird. Detected here ' + gen.why + '. It is only a hint — when the signals are unclear the line is left off rather than guessed.'
+                    'A best guess at the genre, so the photo is judged by the right yardstick, a razor-thin depth of field is normal for macro, and a heavy crop is normal for a distant bird. It reads the FP categories first (the subject is the clearest clue), then the lens, focal length, aperture and focus distance, because the same focal means different things by subject: ≈100 mm is a macro on an insect but a telephoto on a bird. Detected here ' + gen.why + '. It is only a hint, when the signals are unclear the line is left off rather than guessed.'
                 );
             pushSection( 'Likely genre', [ gLine ] );
         }
@@ -8996,24 +8996,24 @@
                 var nativeDims = nativeDimensionsFor( camDb, cameraType );
                 var nativeStr = nativeDims ? nativeDims.long + ' × ' + nativeDims.short + ' = ' : '';
                 var nativeHelp = helpIcon(
-                    'How much of the sensor the image actually uses. Below ~70% of native, the usual concern in FPC discussion is "unnecessary loss of detail" — though wildlife often passes at 30–50% (the subject was simply far away), while landscapes below ~80% tend to draw questions.\n\n' +
+                    'How much of the sensor the image actually uses. Below ~70% of native, the usual concern in FPC discussion is "unnecessary loss of detail", though wildlife often passes at 30–50% (the subject was simply far away), while landscapes below ~80% tend to draw questions.\n\n' +
                     'Absolute pixels matter more than the percentage, though: 50% of a 45 MP body still beats a full 24 MP frame, whereas a 10 MP body cropped to 80% is harder to defend.\n\n' +
                     'Above 110% usually means a stitched panorama (fine), an upscale (worth checking), or simply that the camera is not in our database.'
                 );
                 if ( pct < 95 ) {
                     outLines.push( '<b>Camera native max:</b> ' + nativeStr + '<b>' + camDb.mp + ' MP</b> ' +
-                        '<small>— this image uses <b>' + pct + '%</b> of sensor pixels</small>' + nativeHelp );
+                        '<small>this image uses <b>' + pct + '%</b> of sensor pixels</small>' + nativeHelp );
                 } else if ( pct > 110 ) {
                     if ( camDb.highResMp && mp <= camDb.highResMp * 1.12 ) {
                         outLines.push( '<b>Camera native max:</b> ' + nativeStr + '<b>' + camDb.mp + ' MP</b> ' +
-                            '<small>— image is <b>' + pct + '%</b> (' + mp.toFixed( 1 ) + ' MP), consistent with this body\'s sensor-shift high-res mode (up to ~' + camDb.highResMp + ' MP)</small>' + nativeHelp );
+                            '<small>image is <b>' + pct + '%</b> (' + mp.toFixed( 1 ) + ' MP), consistent with this body\'s sensor-shift high-res mode (up to ~' + camDb.highResMp + ' MP)</small>' + nativeHelp );
                     } else {
                         outLines.push( '<b>Camera native max:</b> ' + nativeStr + '<b>' + camDb.mp + ' MP</b> ' +
-                            '<small>— image is <b>' + pct + '%</b> of native (stitched panorama?)</small>' + nativeHelp );
+                            '<small>image is <b>' + pct + '%</b> of native (stitched panorama?)</small>' + nativeHelp );
                     }
                 } else {
                     outLines.push( '<b>Camera native max:</b> ' + nativeStr + '<b>' + camDb.mp + ' MP</b> ' +
-                        '<small>— image at full sensor resolution</small>' + nativeHelp );
+                        '<small>image at full sensor resolution</small>' + nativeHelp );
                 }
             }
         }
@@ -9029,11 +9029,11 @@
             outLines.push( sizeLine +
                 helpIcon(
                     'File size per megapixel hints at how much detail survived the JPEG export. Typical FP-grade exports: 300–500 KB/MP for detail-rich landscapes and architecture, 200–350 for portraits (skin smoothing removes fine detail), and 100–200 for sky-heavy scenes.\n\n' +
-                    'A low number alone can\'t tell heavy compression apart from heavy noise reduction — both strip fine detail. So once the canvas analysis lands, the label weighs three things together: KB/MP (file economy), sharpness (how well edges survived), and the noise floor (sensor noise left in flat areas).\n\n' +
+                    'A low number alone can\'t tell heavy compression apart from heavy noise reduction, both strip fine detail. So once the canvas analysis lands, the label weighs three things together: KB/MP (file economy), sharpness (how well edges survived), and the noise floor (sensor noise left in flat areas).\n\n' +
                     'That separates the cases: denoising leaves pixels clean but still sharp; heavy compression leaves them soft and low-detail; a small file that still shows noise was just compressed hard. Above ~700 KB/MP on a sharp image is simply a high-quality export of a busy scene (foliage, stonework, fabric).'
                 ) );
         }
-        // Depth of field at this shot — shown ONLY when EXIF gives a real
+        // Depth of field at this shot, shown ONLY when EXIF gives a real
         // subject distance. (The hyperfocal "Landscape focus tip" was removed:
         // it fired on any wide shot regardless of the actual scene and added no
         // value.)
@@ -9043,10 +9043,10 @@
             if ( dof && dof.dof !== null && dof.dof !== Infinity && subjectM ) {
                 outLines.push( 'Sharpness depth at this shot: from <b>' +
                     dof.near.toFixed( 1 ) + 'm to ' + ( dof.far === Infinity ? '∞' : dof.far.toFixed( 1 ) + 'm' ) +
-                    '</b> <small>(focus was at ' + subjectM.toFixed( 1 ) + 'm — ' + dofLabel( dof.dof ) + ')</small>' +
+                    '</b> <small>(focus was at ' + subjectM.toFixed( 1 ) + 'm,' + dofLabel( dof.dof ) + ')</small>' +
                     helpIcon(
                         'How deep the in-focus zone is. For reference: strong portrait isolation needs under 30 cm at the subject, a group needs 1–3 m to keep everyone sharp, and 1:1 macro often has under 5 mm even at f/16.\n\n' +
-                        'When FPC says "the eye isn\'t sharp", it\'s usually just 5–10 cm of depth landing on the cheek or nose instead of the iris — modern eye-detect autofocus has mostly solved this.\n\n' +
+                        'When FPC says "the eye isn\'t sharp", it\'s usually just 5–10 cm of depth landing on the cheek or nose instead of the iris, modern eye-detect autofocus has mostly solved this.\n\n' +
                         '"Acceptably sharp" is measured against a circle of confusion scaled to the sensor, so at 100% zoom the sharp zone looks a little narrower than these numbers.'
                     ) );
             }
@@ -9072,7 +9072,7 @@
                     dateLine += ' <small>· ' + todLabel + '</small>';
                 }
                 // Moon: inline on the same line, only when the scene is dark
-                // (night / blue hour / twilight) — when moonlight actually
+                // (night / blue hour / twilight), when moonlight actually
                 // matters for the image.
                 var isNightish = todLabel && /night|blue hour|twilight/i.test( todLabel );
                 if ( isNightish && captureDate ) {
@@ -9083,9 +9083,9 @@
                     }
                 }
                 dateLine += helpIcon(
-                    'Golden hour (sun 0–6° up) gives warm light, long shadows and depth — flattering for most outdoor subjects. Blue hour (sun -6° to -3°) is the brief 20–40 minute window where city lights balance a deep blue sky.\n\n' +
+                    'Golden hour (sun 0–6° up) gives warm light, long shadows and depth, flattering for most outdoor subjects. Blue hour (sun -6° to -3°) is the brief 20–40 minute window where city lights balance a deep blue sky.\n\n' +
                     'Midday sun (above 30°) is harsh: short shadows, bluish shadows on faces, washed-out colour. Good for deserts, peaks and sports; tough for portraits, food and fine architecture.\n\n' +
-                    'The sun\'s elevation is worked out astronomically from the GPS latitude and the capture date, so the label holds at any latitude and season — including high-latitude summers with no real night.\n\n' +
+                    'The sun\'s elevation is worked out astronomically from the GPS latitude and the capture date, so the label holds at any latitude and season, including high-latitude summers with no real night.\n\n' +
                     'The moon only shows when the scene is actually dark and GPS is present, since its phase doesn\'t matter for a daytime shot.'
                 );
                 whenLines.push( dateLine );
@@ -9101,7 +9101,7 @@
                 '" data-fpc-climate-month="' + escapeAttr( monthForClimate ) + '">looking up location…</span>' +
                 helpIcon(
                     'GPS marks where the camera was, not always the subject: a long telephoto can sit hundreds of metres away, a drone records its hover point, and underwater housings drop GPS entirely.\n\n' +
-                    'The location is matched to the nearest Wikipedia article — handy for a sanity check ("does this really look like Patagonia?") and for suggesting categories. "(X km away)" appears when the nearest article\'s centre is far enough to warrant caution, since big places like national parks can span tens of kilometres.\n\n' +
+                    'The location is matched to the nearest Wikipedia article, handy for a sanity check ("does this really look like Patagonia?") and for suggesting categories. "(X km away)" appears when the nearest article\'s centre is far enough to warrant caution, since big places like national parks can span tens of kilometres.\n\n' +
                     'The country comes from Wikidata\'s "country" (P17) property.'
                 ) );
         }
@@ -9113,7 +9113,7 @@
             var fpAttr = author.user
                 ? ' data-fpc-fp-user="' + escapeAttr( author.user ) + '"'
                 : ' data-fpc-fp-creator="' + escapeAttr( author.name ) + '"';
-            // On own work the uploader is the same Commons user as the creator —
+            // On own work the uploader is the same Commons user as the creator,
             // pass it so the leaderboard rank resolves even when the credit is a
             // display-name {{Creator:…}} (e.g. Diego Delso → uploaded by Poco a poco).
             if ( imageinfo.__firstUploadUser && /\{\{\s*own\b/i.test( wt ) ) {
@@ -9122,7 +9122,7 @@
             var authLine = escapeAttr( author.name ) +
                 ' <span class="fpc-author-fp"' + fpAttr + '>…</span>' +
                 helpIcon(
-                    'The author is read from the file description (the Information / Photograph / Artwork field, a [[User:…]] or {{Creator:…}} credit, or an own-work credit pointing to the uploader) — not from who uploaded or nominated the file, which can be different people.\n\n' +
+                    'The author is read from the file description (the Information / Photograph / Artwork field, a [[User:…]] or {{Creator:…}} credit, or an own-work credit pointing to the uploader), not from who uploaded or nominated the file, which can be different people.\n\n' +
                     'The number in parentheses is this author\'s featured-picture total, with their rank (#N) when they appear on the daily "Featured pictures by creator" leaderboard (maintained by Pi bot across all the inconsistently-named per-author categories). Authors not on that opt-in list fall back to a Commons search count, shown without a rank. Click the number to open the leaderboard or the matching files. Plain-text names with no Commons user or Creator get no count, since a name-only match would be unreliable.'
                 );
             pushSection( 'Author', [ authLine ] );
@@ -9145,7 +9145,7 @@
             var label = '<b class="fpc-edu-tier fpc-edu-tier-' + tier.key + '">' + tier.label + '</b>';
             var stars = '<span class="fpc-edu-stars fpc-edu-tier-' + tier.key + '">' +
                 fullStars + '<span class="fpc-edu-stars-empty">' + emptyStars + '</span></span>';
-            // Hover tooltip on the count: list the specific articles/pages
+            // Hover tooltip on the count. List the specific articles/pages
             // grouped by wiki. Truncated to keep the native tip readable.
             var usageList = formatUsageTooltip( gu );
             var hoverTitle = ( usageList
@@ -9164,7 +9164,7 @@
             line += helpIcon(
                 tier.hint + '\n\n' +
                 'Tiers by number of pages used: Exceptional ≥50, Outstanding ≥25, High ≥10, Medium ≥3, Low 1–2, Unused 0.\n\n' +
-                'On Commons, part of an image\'s value is how widely projects actually use it — a stunning photo in zero articles is harder to justify than a solid one in fifty.\n\n' +
+                'On Commons, part of an image\'s value is how widely projects actually use it, a stunning photo in zero articles is harder to justify than a solid one in fifty.\n\n' +
                 ( topWikiTxt ? 'Most-used on: ' + topWikiTxt + '.\n\n' : '' ) +
                 'Counts come from the GlobalUsage extension (article-space uses across all Wikimedia projects), capped at 50, so "50+" means at least fifty. Hover the count to see the actual pages.'
             );
@@ -9173,7 +9173,7 @@
 
         // ─── BLOCK 4c: OTHER ASSESSMENTS (FP / QI / VI badges) ───────────────
         // Render the OFFICIAL Commons logos for each assessment track the file
-        // holds. FP detection is intentionally broad — Commons FP OR FP on any
+        // holds. FP detection is intentionally broad, Commons FP OR FP on any
         // Wikipedia project (caught via the "Featured pictures..." category).
         if ( imageinfo.__isFP || imageinfo.__isQI || imageinfo.__isVI ) {
             var iconBadges = [];
@@ -9197,21 +9197,21 @@
             if ( imageinfo.__isQI ) {
                 iconBadges.push( officialBadge(
                     'Quality images logo.svg', 'QI',
-                    'Quality Image — passed Commons QI review',
+                    'Quality Image, passed Commons QI review',
                     'https://commons.wikimedia.org/wiki/Commons:Quality_images'
                 ) );
             }
             if ( imageinfo.__isVI ) {
                 iconBadges.push( officialBadge(
                     'Valued image seal.svg', 'VI',
-                    'Valued Image — best illustration of its subject on Commons',
+                    'Valued Image, best illustration of its subject on Commons',
                     'https://commons.wikimedia.org/wiki/Commons:Valued_image_candidates'
                 ) );
             }
             pushSection( 'Other assessments', [ iconBadges.join( '' ) + helpIcon(
-                'Featured Picture (FP): the top award — counted here whether it is a Commons FP or an FP on any Wikipedia.\n\n' +
+                'Featured Picture (FP): the top award, counted here whether it is a Commons FP or an FP on any Wikipedia.\n\n' +
                 'Quality Image (QI): a smaller technical-quality award. A file with QI has already cleared the basic technical bar FPC looks for.\n\n' +
-                'Valued Image (VI): "the best on Commons for this subject" — the strongest sign of usefulness, separate from artistic merit.\n\n' +
+                'Valued Image (VI): "the best on Commons for this subject", the strongest sign of usefulness, separate from artistic merit.\n\n' +
                 'The three are independent, so a file can hold any combination of them.'
             ) ] );
         }
@@ -9230,7 +9230,7 @@
                     ( showDaysSuffix ? ' <small>(' + days + ' days)</small>' : '' ) +
                     helpIcon(
                         'How long the photo sat between capture and upload, which hints at the nominator: under 48 h means a fresh shot the photographer is excited about, so processing is still fluid and feedback may be welcome; weeks usually means a considered upload.\n\n' +
-                        'Years usually means an archival upload — scanned slides, photos saved until "ready", or simply a forgotten backlog. Reviewers don\'t hold the gap against the photo, but a multi-year gap paired with very recent heavy EXIF edits can raise the question of how much was changed before upload.\n\n' +
+                        'Years usually means an archival upload, scanned slides, photos saved until "ready", or simply a forgotten backlog. Reviewers don\'t hold the gap against the photo, but a multi-year gap paired with very recent heavy EXIF edits can raise the question of how much was changed before upload.\n\n' +
                         'Measured from the EXIF capture date to the file\'s first upload on Commons (the oldest version, not a later re-upload).'
                     ) );
             }
@@ -9242,9 +9242,9 @@
                 encodeURIComponent( imageinfo.__duplicateFiles[ 0 ] ) +
                 '" target="_blank">first</a>)</small>' +
                 helpIcon(
-                    'Byte-for-byte identical files (same SHA1) under different names. Usually harmless — the photographer re-uploaded under a better name and the old one was never deleted. Occasionally it\'s someone re-uploading another author\'s FP to claim it.\n\n' +
+                    'Byte-for-byte identical files (same SHA1) under different names. Usually harmless, the photographer re-uploaded under a better name and the old one was never deleted. Occasionally it\'s someone re-uploading another author\'s FP to claim it.\n\n' +
                     'For FPC, reviewers usually keep the copy with the better description, categories and licence history. A duplicate isn\'t a reason to oppose on its own, but it can prompt "nominate the other one" or "merge the histories first".\n\n' +
-                    'This only catches exact copies — a resized or re-exported version won\'t match.'
+                    'This only catches exact copies, a resized or re-exported version won\'t match.'
                 ) );
         }
         var swDisplay = metaStr( meta.Software );
@@ -9261,9 +9261,9 @@
         if ( swDisplay ) provSmall.push( '<b>Software:</b> ' + escapeAttr( formatSoftware( swDisplay.slice( 0, 80 ) ) ) );
         if ( provSmall.length ) provLines.push( '<small>' + provSmall.join( ' · ' ) + '</small>' +
             helpIcon(
-                'sRGB is the web standard that browsers and uncalibrated screens assume. Adobe RGB holds more vivid greens and cyans but only looks right on a colour-managed setup — elsewhere it renders dull, because the wider values get read as sRGB.\n\n' +
+                'sRGB is the web standard that browsers and uncalibrated screens assume. Adobe RGB holds more vivid greens and cyans but only looks right on a colour-managed setup, elsewhere it renders dull, because the wider values get read as sRGB.\n\n' +
                 'For Commons pictures meant for web viewing, sRGB is the safe choice; Adobe RGB or ProPhoto sometimes survive Commons\' processing but show unreliably across viewers.\n\n' +
-                'The Software field is not a colour space. It only shows the editor/exporter workflow — Photoshop, Lightroom, Capture One and DxO are common. "Generative", "AI" or "Firefly" are worth a closer look given FPC\'s evolving stance on AI-assisted images.'
+                'The Software field is not a colour space. It only shows the editor/exporter workflow, Photoshop, Lightroom, Capture One and DxO are common. "Generative", "AI" or "Firefly" are worth a closer look given FPC\'s evolving stance on AI-assisted images.'
             ) );
         pushSection( 'Provenance', provLines );
 
@@ -9331,14 +9331,14 @@
         return parseFloat( s ) || null;
     }
 
-    // Interpretation helpers — concise, neutral wording.
+    // Interpretation helpers, concise, neutral wording.
 
     function jpegQualityLabel( kbMp, sharpness, noiseFloor ) {
         // Disambiguate heavy compression vs aggressive denoising by combining
         // KB/MP with two canvas measurements:
-        //   • sharpness (Laplacian variance) — how well edges are preserved.
+        //   • sharpness (Laplacian variance), how well edges are preserved.
         //     Compression damages edges; denoise keeps them.
-        //   • noiseFloor (10th-percentile block std-dev) — sensor noise that
+        //   • noiseFloor (10th-percentile block std-dev), sensor noise that
         //     survives in uniform regions. Denoise drives this near 0;
         //     compression in flat regions ALSO drives it down, BUT compression
         //     simultaneously kills sharpness, so the two metrics together
@@ -9350,22 +9350,22 @@
         //                    soft  + high noise → compression artifacts on a noisy source
         if ( kbMp < 120 ) {
             if ( sharpness != null && noiseFloor != null ) {
-                if ( noiseFloor < 1.5 && sharpness >= 700 )  return 'low size, clean & sharp — denoised';
-                if ( noiseFloor < 1.5 && sharpness < 250 )   return 'low size, smoothed flat — heavy comp. or aggressive smoothing';
-                if ( noiseFloor >= 3 )                        return 'low size, noise preserved — likely heavy comp.';
-                if ( sharpness >= 700 )                       return 'low size, sharp — denoise or quality export';
-                return 'low size — comp. or moderate denoise';
+                if ( noiseFloor < 1.5 && sharpness >= 700 )  return 'low size, clean & sharp, denoised';
+                if ( noiseFloor < 1.5 && sharpness < 250 )   return 'low size, smoothed flat, heavy comp. or aggressive smoothing';
+                if ( noiseFloor >= 3 )                        return 'low size, noise preserved, likely heavy comp.';
+                if ( sharpness >= 700 )                       return 'low size, sharp, denoise or quality export';
+                return 'low size, comp. or moderate denoise';
             }
             if ( sharpness != null ) {
-                if ( sharpness >= 800 ) return 'low size, sharp — likely denoised';
-                if ( sharpness >= 250 ) return 'low size, decent detail — denoise or moderate comp.';
-                return 'low size, soft — likely heavy comp.';
+                if ( sharpness >= 800 ) return 'low size, sharp, likely denoised';
+                if ( sharpness >= 250 ) return 'low size, decent detail, denoise or moderate comp.';
+                return 'low size, soft, likely heavy comp.';
             }
             return 'low size (comp. or denoise)';
         }
         if ( kbMp < 200 ) {
             if ( sharpness != null && noiseFloor != null && sharpness >= 500 && noiseFloor < 2 ) {
-                return 'moderate size, sharp & clean — likely denoised';
+                return 'moderate size, sharp & clean, likely denoised';
             }
             if ( sharpness != null && sharpness >= 600 ) return 'moderate size, sharp (likely denoised)';
             return 'moderate compression';
@@ -9383,7 +9383,7 @@
     // high at 8am, and in December it isn't even up yet).
     //
     // When GPS missing: degrade gracefully to plain "morning/afternoon/evening"
-    // based on the local clock alone — DO NOT claim golden hour, which would be
+    // based on the local clock alone, DO NOT claim golden hour, which would be
     // geographically wrong.
 
     function timeOfDayLabel( h, mi, gps, dateYmd ) {
@@ -9466,7 +9466,7 @@
 
         // Opening the panel widens the shrink-to-fit section, so the nomination
         // image (max-width:100%) grows to fill it. Naively that growth is an instant
-        // layout snap — the "jump". We choreograph it in two beats instead:
+        // layout snap, the "jump". We choreograph it in two beats instead:
         //   1. ease the IMAGE from its old width up to its new width, then
         //   2. once it settles, gently slide+fade the info box open.
         // Lock the image at its current width first so inserting the panel can't
@@ -9490,7 +9490,7 @@
             newBtn.addEventListener( 'click', function () { closeReadinessPanel( panel ); } );
         }
 
-        if ( reduce ) return; // no inline animation styles — appears instantly
+        if ( reduce ) return; // no inline animation styles, appears instantly
 
         // Beat 2 prep: capture the panel's natural height, then force it collapsed.
         // The explicit reflow (reading offsetHeight) commits the 0px start state so
@@ -9500,7 +9500,7 @@
         panel.style.opacity = '0';
         panel.style.transition = 'none';
         panel.style.maxHeight = '0px';
-        panel.offsetHeight; // eslint-disable-line no-unused-expressions — force reflow
+        panel.offsetHeight; // eslint-disable-line no-unused-expressions, force reflow
 
         var revealPanel = function () {
             panel.style.transition = 'max-height .35s ease, opacity .3s ease';
@@ -9532,7 +9532,7 @@
             var w1 = Math.round( nomImg.getBoundingClientRect().width );
             nomImg.style.width = w0 + 'px';
             nomImg.style.transition = 'none';
-            nomImg.offsetWidth; // eslint-disable-line no-unused-expressions — force reflow
+            nomImg.offsetWidth; // eslint-disable-line no-unused-expressions, force reflow
             if ( w1 > w0 + 2 ) {
                 // Beat 1: ease the image up; reveal the panel once it settles.
                 var settled = false;
@@ -9549,7 +9549,7 @@
                 nomImg.style.transition = 'width .35s ease';
                 nomImg.style.width = w1 + 'px';
             } else {
-                clearImg(); // no real growth — go straight to the box
+                clearImg(); // no real growth, go straight to the box
                 revealPanel();
             }
         } else {
@@ -9567,7 +9567,7 @@
         panel.style.overflow = 'hidden';
         panel.style.transition = 'none';
         panel.style.maxHeight = h + 'px';
-        panel.offsetHeight; // eslint-disable-line no-unused-expressions — force reflow
+        panel.offsetHeight; // eslint-disable-line no-unused-expressions, force reflow
         panel.style.transition = 'max-height .25s ease, opacity .25s ease';
         panel.style.maxHeight = '0px';
         panel.style.opacity = '0';
@@ -9844,7 +9844,7 @@
         'Resolution ≥ 2 MP (or SVG)':
             'Source: file imageinfo (width × height from the MediaWiki API).\n' +
             'Pass if width × height ≥ 2,000,000 px, or mime = image/svg+xml. SVG is exempt because it has no native resolution.\n' +
-            'Threshold rooted in the original (mid-2000s) FPC rule. Practical floor today is much higher — see [[Commons:Featured picture candidates/rules]].',
+            'Threshold rooted in the original (mid-2000s) FPC rule. Practical floor today is much higher, see [[Commons:Featured picture candidates/rules]].',
         'Information, Artwork, or Art Photo template':
             'Regex on the file wikitext looking for {Information}, {Artwork}, {Art Photo}, or {Photograph} template invocations (case-insensitive).\n' +
             'Pass if at least one is present. Without it the description, source and author fields can\'t be reliably extracted by tools or bots.',
@@ -9865,20 +9865,20 @@
             'Filters out meta categories (Featured pictures, Quality images, Valued images, "Photographs by X", license-tracking, "Files uploaded by", etc.). Pass if ≥1 topical category remains.',
         'License is not GFDL-only':
             'Regex on wikitext for {GFDL} or {gfdl} without any of {cc-…}, {CC-…}, {PD-…}, {self}, {own}, {CC0}.\n' +
-            'GFDL-only files exist on Commons (legacy uploads pre-2009) but FPC strongly discourages promoting them — re-use is impractical.',
+            'GFDL-only files exist on Commons (legacy uploads pre-2009) but FPC strongly discourages promoting them, re-use is impractical.',
         'Restrictive license (NC/ND)':
-            'Regex matches CC-BY-NC, CC-BY-ND, CC-BY-NC-SA, CC-BY-NC-ND, by-nc-N, by-nd-N. None are Commons-compatible — the file shouldn\'t be hosted here at all, let alone become an FP.\n' +
+            'Regex matches CC-BY-NC, CC-BY-ND, CC-BY-NC-SA, CC-BY-NC-ND, by-nc-N, by-nd-N. None are Commons-compatible, the file shouldn\'t be hosted here at all, let alone become an FP.\n' +
             'If matched, either the template is wrong or this is a wrong-license upload that should go to DR.',
         'Conflicting license tags':
             'Detects co-presence of an OWN-WORK PD release ({{PD-self}} or {{CC0}}/{{cc-zero}}) AND a CC-BY/CC-BY-SA attribution license on the same work.\n' +
-            'Those are mutually exclusive for a single own work: a PD/CC0 release needs no attribution; CC-BY does. Likely an uploader copy-paste — pick one before review.\n' +
-            'Underlying-work PD markers ({{PD-art}}, {{PD-old}}, {{PD-US…}}, {{PD-USGov}}) alongside a CC tag are NOT flagged — that is the normal dual-license pattern for reproductions (PD covers the depicted work, CC covers the photographer).',
+            'Those are mutually exclusive for a single own work: a PD/CC0 release needs no attribution; CC-BY does. Likely an uploader copy-paste, pick one before review.\n' +
+            'Underlying-work PD markers ({{PD-art}}, {{PD-old}}, {{PD-US…}}, {{PD-USGov}}) alongside a CC tag are NOT flagged, that is the normal dual-license pattern for reproductions (PD covers the depicted work, CC covers the photographer).',
         'Active maintenance / deletion template':
             'Regex sweep for blocking templates in wikitext: {Speedydelete}, {Delete}, {Copyvio}, {No source}, {No license}, {No permission}, {Permission pending}, {Disputed}, {Fair-use}, {Duplicate}.\n' +
-            'Any hit means the file is in a contested copyright or source state — should not be nominated until resolved.',
+            'Any hit means the file is in a contested copyright or source state, should not be nominated until resolved.',
         'Disclosure template present':
             'Same sweep as above, but for non-blocking templates: {Watermark}, {Retouch}, {Rename}, {Convert to SVG}.\n' +
-            'These are author-disclosed flags — not blockers, but reviewers should be aware of them when judging the image.',
+            'These are author-disclosed flags, not blockers, but reviewers should be aware of them when judging the image.',
         'File is at a deletion request':
             'Source: file categories. Looks for "Deletion requests", "Files with disputed copyright status", "Possibly unfree files", "Files at Deletion Requests".\n' +
             'These cats are auto-injected by DR templates. Even without finding the template directly, category presence confirms an active DR.',
@@ -9907,7 +9907,7 @@
             'When high-confidence, the native-MP check is exempted (panoramas legitimately exceed sensor MP).',
         'Focus-stacked image':
             'Detects {Focus stacked image} template in wikitext, or EXIF Software matching known focus-stacking tools (Helicon Focus, Zerene Stacker, Photoshop Auto-Blend, CombineZ).\n' +
-            'When detected, sharpness uniformity checks are interpreted differently — uniform front-to-back sharpness is intentional, not over-sharpening.',
+            'When detected, sharpness uniformity checks are interpreted differently, uniform front-to-back sharpness is intentional, not over-sharpening.',
         'HDR composite (multi-exposure)':
             'Detects {HDR}, {HDRI}, or {Tone mapped} template, or EXIF Software matching HDR tools (Photomatix, Aurora HDR, Nik HDR Efex, …).\n' +
             'Reconciliations: HDR + high saturation → "Over-cooked HDR"; HDR + low contrast can be intentional flat tone-mapping.',
@@ -9919,7 +9919,7 @@
         'No depicts (P180) statement':
             'API: action=wbgetentities&ids=M<pageid>&props=claims.\n' +
             'Fails when claims.P180 is empty (no "depicts" statement).\n' +
-            'Depicts is the structured-data parallel to categories — tells reusing tools and projects WHAT the image is OF (a Wikidata item, not a Commons category).',
+            'Depicts is the structured-data parallel to categories, tells reusing tools and projects WHAT the image is OF (a Wikidata item, not a Commons category).',
         'File older than uploader account':
             'API: action=query&list=users&usprop=registration on the FIRST uploader (iilimit=max, last entry = oldest revision).\n' +
             'Compares user.registration vs EXIF DateTimeOriginal. Fails only when capture predates account by ≥2 years.\n' +
@@ -9942,10 +9942,10 @@
             'EXIF ISOSpeedRatings ≥ 12800.\n' +
             'Downgraded to info-only when Laplacian variance proves the image still measures clean and contrasty (modern bodies handle 12800 well; older ones don\'t).',
         'High ISO':
-            'EXIF ISO 6400 — info-only. Modern full-frame bodies tolerate this with minor noise; APS-C and M4/3 start visibly degrading. Reviewers should look at noise and grain at 100 %.',
+            'EXIF ISO 6400, info-only. Modern full-frame bodies tolerate this with minor noise; APS-C and M4/3 start visibly degrading. Reviewers should look at noise and grain at 100 %.',
         'Possible motion blur':
             'Compares EXIF ShutterSpeedValue against focal length using the reciprocal rule (1 ÷ focal_eq seconds).\n' +
-            'Downgraded if measured sharpness (Laplacian variance) is high — implies tripod, IS, or flash.',
+            'Downgraded if measured sharpness (Laplacian variance) is high, implies tripod, IS, or flash.',
         'AI enhancement / upscaling software':
             'EXIF Software or ProcessingSoftware contains one of: Firefly, Midjourney, DALL-E, Stable Diffusion, Generative Fill, Generative Expand, Sky Replacement, Nightshade.\n' +
             'Reinforced when canvas analysis shows unusually smooth tonal distribution (AI-smoothing signature).',
@@ -9970,7 +9970,7 @@
         // ─── Canvas-derived (pixel analysis on a ~500×500 thumbnail) ────────
         'Highly saturated colours':
             'Canvas analysis on a downsampled (~500×500 px) thumbnail.\n' +
-            'Per pixel: S = (max(R,G,B) − min(R,G,B)) ÷ max(R,G,B) — the HSV saturation. Mean across all pixels.\n' +
+            'Per pixel: S = (max(R,G,B) − min(R,G,B)) ÷ max(R,G,B), the HSV saturation. Mean across all pixels.\n' +
             'Threshold: >0.65 → flag. Limitation: golden hour, sunsets, and autumn foliage legitimately hit 0.55–0.70.',
         'Near grayscale':
             'Same HSV-saturation method. Mean < 0.05 → flag. Could be intentional B&W or a colour-cast failure; check intent in the description.',
@@ -9978,9 +9978,9 @@
             'Standard deviation of luminance Y = 0.299R + 0.587G + 0.114B over the thumbnail.\n' +
             'Threshold: σ < 35 (on a 0–255 scale) → flag. Flat tone-mapped HDR or hazy long-distance shots can legitimately read low.',
         'Underexposed and flat':
-            'Mean luminance < 50 AND contrast > 30 (would be "Severely underexposed" if both are extreme). Low-key compositions are intentional — reviewer should weigh.',
+            'Mean luminance < 50 AND contrast > 30 (would be "Severely underexposed" if both are extreme). Low-key compositions are intentional, reviewer should weigh.',
         'Overexposed and flat':
-            'Mean luminance > 215. High-key compositions exist legitimately (snow, fog, beach) — context matters.',
+            'Mean luminance > 215. High-key compositions exist legitimately (snow, fog, beach), context matters.',
         'Highlight clipping':
             'Fraction of pixels with luminance > 250.\n' +
             'Threshold: ≥1.5 % AND scene mean luminance < 180 → flag (clipping inconsistent with the scene). High-key compositions naturally hit it.',
@@ -9988,17 +9988,17 @@
             'Fraction of pixels with luminance < 5. Threshold: ≥1.5 % AND mean luminance > 80 → flag.',
         'Highlights blown':
             'Per-channel: ≥2 % of pixels with R, G, or B value ≥254 (channel blown even when luminance isn\'t).\n' +
-            'Catches blown reds in flowers, blue skies pushed to 255, fluorescent neons — non-recoverable detail loss.',
+            'Catches blown reds in flowers, blue skies pushed to 255, fluorescent neons, non-recoverable detail loss.',
         'Strong color tone':
             'Per-channel mean (R, G, B) deviation from grey-world (overall mean). Magnitude in normalised units; >0.04 → flag.\n' +
-            'Reinforced by highlight cast (mean R, G, B of the brightest 5 % of pixels) — true highlights should be near-neutral.',
+            'Reinforced by highlight cast (mean R, G, B of the brightest 5 % of pixels), true highlights should be near-neutral.',
         'Sharpness':
             'Laplacian variance: for each pixel computes lap = 4·Y − Y(↑) − Y(↓) − Y(←) − Y(→), then variance over all pixels (normalised by mean to remove brightness bias).\n' +
             'Higher = more high-frequency detail. Threshold tunes for "soft" (<100), "OK" (100–500), "rich detail" (>1500).\n' +
-            'High lap variance can come from genuine detail (foliage, texture) — not necessarily over-sharpening.',
+            'High lap variance can come from genuine detail (foliage, texture), not necessarily over-sharpening.',
         'Possible AI-generated':
             'Texture entropy + tonal-distribution smoothness on the canvas analysis. Fires when distribution is unusually smooth AND no EXIF camera info or EXIF Software indicates a generator.\n' +
-            'Heuristic — false positives possible on extreme post-processing. Reinforced if EXIF Software directly names an AI tool.',
+            'Heuristic, false positives possible on extreme post-processing. Reinforced if EXIF Software directly names an AI tool.',
         // ─── Polemic / heuristic-heavy (all info-level by design) ──────────
         'Possible Freedom-of-Panorama issue':
             'Cross-reference of two heuristic signals:\n' +
@@ -10087,7 +10087,7 @@
         // copied here, so the loop below threw a ReferenceError for any file
         // with categories. Both call sites sit inside runAsyncReadinessChecks,
         // uncaught, so the throw aborted it and silently killed the six checks
-        // that follow — including the "Gallery line missing" one it was meant
+        // that follow, including the "Gallery line missing" one it was meant
         // to enrich. Degrade to "no suggestion" until the table is shared.
         if ( typeof FP_GALLERY_RULES === 'undefined' ) return null;
         var joined = cats.join( ' · ' );

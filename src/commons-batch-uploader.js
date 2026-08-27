@@ -1,19 +1,19 @@
 // [[Category:User scripts by Wilfredor|commons-batch-uploader]] <nowiki>
 /**
- * Commons Batch Uploader — metadata-first upload queue for Wikimedia Commons.
+ * Commons Batch Uploader, metadata-first upload queue for Wikimedia Commons.
  *
  * Why this exists
  * ---------------
  * Special:UploadWizard transports every file to the upload stash BEFORE it lets
- * you open the Describe step: uw.controller.Step.showNext() only reveals the
+ * you open the Describe step. Uw.controller.Step.showNext() only reveals the
  * Next button when okCount === uploads.length, with finishState 'stashed'. So a
  * 300-file batch means staring at a progress bar before any metadata can be
  * typed. Worse, UploadWizard keeps the bytes in the stash while you type, and
  * $wgUploadStashMaxAge is 6 hours: a long description session can outlive the
  * very files it describes.
  *
- * This gadget inverts the order. Files are picked and described immediately —
- * nothing is transported yet — and a background queue uploads and publishes
+ * This gadget inverts the order. Files are picked and described immediately,
+ * nothing is transported yet, and a background queue uploads and publishes
  * each file as soon as its metadata is ready. The queue survives reloads: every
  * job (metadata, state, filekey) lives in IndexedDB. Only the bytes are not
  * persisted; those stay on disk and are re-bound by (name, size, lastModified)
@@ -23,7 +23,7 @@
  * Why this is NOT a patch on top of UploadWizard
  * ----------------------------------------------
  * Unlocking the step gate is easy; living with the consequences is not. The
- * Details step is built around uploads that are already stashed — the preview
+ * Details step is built around uploads that are already stashed, the preview
  * comes from prop=stashimageinfo, which needs a filekey, and publishing goes
  * through upload.details.submit(), which needs one too. Patching would mean
  * reimplementing the queue inside someone else's state machine, across 69
@@ -50,7 +50,7 @@
  * Install: import from your common.js, e.g.
  *   importScript( 'User:Wilfredor/commons-batch-uploader.js' );
  *
- * UI language is English on purpose: this is meant to be usable by any Commons
+ * UI language is English on purpose. This is meant to be usable by any Commons
  * contributor, not only Spanish speakers.
  */
 ( function () {
@@ -73,9 +73,9 @@
 		CONCURRENCY = 3,
 		// How much goes in one request. UploadWizard sends 5 MiB and Commons
 		// allows 100 MiB per request (its own maxPhpUploadSize), so 5 was a
-		// conservative default rather than a limit — and measured against
+		// conservative default rather than a limit, and measured against
 		// Commons on 2026-08-24, a 24 MiB photograph took 30.8 s in five 5 MiB
-		// chunks and 24.5 s in one request: about 1.5 s of pure overhead per
+		// chunks and 24.5 s in one request. About 1.5 s of pure overhead per
 		// extra request. Over a batch of three hundred that is twenty minutes
 		// spent on nothing. The cost of asking for more at once is that a
 		// failure resends more, which is why it can be turned down.
@@ -107,13 +107,13 @@
 			{ data: 'PD-old-100-expired', label: 'PD-old-100-expired' },
 			{ data: 'PD-USGov', label: 'PD-USGov' },
 			// Commons has hundreds of licence templates. A fixed list can only
-			// ever be a shortcut, so it ends in a way out: a user uploading
+			// ever be a shortcut, so it ends in a way out. A user uploading
 			// from Japan's QZSS site needs {{GJSTU-2.0}}, which no list would
 			// have guessed.
 			{ data: CUSTOM_LICENSE, label: 'Another template…' }
 		],
 		// Fields the "copy to selected" flow can carry across files. The
-		// destination name is deliberately absent: two files cannot share it.
+		// destination name is deliberately absent. Two files cannot share it.
 		// `off` means the box starts unticked. Everything a shoot has in common
 		// is on; the three fields that are ABOUT the individual photograph are
 		// not, because copying them is how a batch ends up claiming that ninety
@@ -169,7 +169,7 @@
 			'oojs-ui.styles.icons-interactions', 'oojs-ui.styles.icons-moderation',
 			'oojs-ui.styles.icons-movement',
 			// copy and calendar live here, mapPin in the location pack. Both
-			// were being used without being asked for: the icons resolved only
+			// were being used without being asked for. The icons resolved only
 			// as long as something else on the page happened to have loaded
 			// them, and rendered as nothing at all when it had not.
 			'oojs-ui.styles.icons-editing-advanced', 'oojs-ui.styles.icons-location',
@@ -288,9 +288,9 @@
 		running = 0,
 		paused = true,
 		aborters = {},
-		// Which files are being sent ahead of time, in MEMORY only: it was
+		// Which files are being sent ahead of time, in MEMORY only. It was
 		// living on the job, so saveJob wrote it to the database and a reload
-		// brought back a file that claimed for ever to be uploading — next to
+		// brought back a file that claimed for ever to be uploading, next to
 		// the error that had actually stopped it.
 		prestashing = {},
 		dialog = null,               // the workspace, once it is on the page
@@ -338,7 +338,7 @@
 				reject( req.error );
 			};
 			// Another tab holding the old version blocks the upgrade. Say so at
-			// once — the fix is to close that tab — but keep waiting, because
+			// once, the fix is to close that tab, but keep waiting, because
 			// closing it lets onsuccess fire and everything carries on.
 			req.onblocked = function () {
 				if ( mw.notify ) {
@@ -365,7 +365,7 @@
 	 * quota is a share of the free disk, tens of gigabytes on any machine that
 	 * can hold the photographs in the first place, and navigator.storage tells
 	 * us exactly how much. Storing the bytes is what turns "select the same 136
-	 * files again" into nothing at all — on every browser, with no permission
+	 * files again" into nothing at all, on every browser, with no permission
 	 * prompt and no folder to reconnect.
 	 *
 	 * Each file is dropped the moment it is published, so the space in use
@@ -413,7 +413,7 @@
 
 	/**
 	 * Put back the bytes of everything still waiting, straight from storage.
-	 * This is the whole point of keeping them: an interrupted batch carries on
+	 * This is the whole point of keeping them. An interrupted batch carries on
 	 * by itself, and the only files that still have to be found by hand are the
 	 * ones there was no room for.
 	 *
@@ -423,7 +423,7 @@
 	 * Ask the browser not to evict a batch that is halfway through.
 	 *
 	 * Asked for HERE, and only with files actually waiting, because in some
-	 * browsers this opens a permission prompt — and a prompt on every Commons
+	 * browsers this opens a permission prompt, and a prompt on every Commons
 	 * page load, to protect a queue that does not exist, is exactly the kind of
 	 * message that trains people to dismiss the ones that matter.
 	 */
@@ -661,7 +661,7 @@
 	 *
 	 * The interface does NOT grow a field per template. The same short set of
 	 * questions is asked and mapped onto whatever the chosen template calls
-	 * them, which is why the parameter names below matter: they come from each
+	 * them, which is why the parameter names below matter. They come from each
 	 * template's own TemplateData, including the capitalised ones {{Book}} uses.
 	 */
 	var TEMPLATES = {
@@ -714,7 +714,7 @@
 		} ).then( function ( data ) {
 			knownLanguages = {};
 			( data.query.languages || [] ).forEach( function ( lang ) {
-				// The name, not just a flag: a code is validated against this
+				// The name, not just a flag. A code is validated against this
 				// map and also shown by name, and "pt-br" means nothing to
 				// someone who has not met it before.
 				knownLanguages[ lang.code.toLowerCase() ] = lang.name || lang.code;
@@ -767,7 +767,7 @@
 	/**
 	 * A box that only a real language code gets out of.
 	 *
-	 * Marking a wrong code in red was not enough: it could still be typed, of
+	 * Marking a wrong code in red was not enough. It could still be typed, of
 	 * any length, and it still reached the page. This one refuses at three
 	 * points instead. Nothing but the characters a code is made of can be
 	 * typed, the length is capped at what the longest real code needs, and a
@@ -811,7 +811,7 @@
 			} );
 			input.setOptions( starts.concat( contains ).slice( 0, 15 )
 				.map( function ( code ) {
-					return { data: code, label: code + ' — ' + knownLanguages[ code ] };
+					return { data: code, label: code + ' (' + knownLanguages[ code ] + ')' };
 				} ) );
 		}
 
@@ -854,7 +854,7 @@
 	}
 
 	// Every code Commons knows is two or three letters, or carries a hyphen.
-	// Counted against siteinfo on 2026-08-27: of its 636 languages exactly one
+	// Counted against siteinfo on 2026-08-27. Of its 636 languages exactly one
 	// is neither, and the shape check below was refusing it as not a code.
 	var ONE_WORD_LANGUAGES = { simple: true };
 
@@ -972,8 +972,8 @@
 	 * Keep the description list and the old description/lang pair in step.
 	 *
 	 * The list is what the editor shows and what descriptionList() prefers when
-	 * it exists. So a preset or a copy that wrote only `description` — which is
-	 * all either of them can carry — was stored, saved, and then neither shown
+	 * it exists. So a preset or a copy that wrote only `description`, which is
+	 * all either of them can carry, was stored, saved, and then neither shown
 	 * nor published: an empty list left by the editor shadowed it. Whichever
 	 * side was actually written wins, and the other is made to follow.
 	 *
@@ -1086,7 +1086,7 @@
 	 *
 	 * Any name is allowed, not only the four in the list. A page written by
 	 * hand in the code tab can use {{Art photo}}, or a template created last
-	 * week, and the fields have to be able to say the same thing — otherwise
+	 * week, and the fields have to be able to say the same thing, otherwise
 	 * reading that page back into the form would silently change what it is.
 	 * The list is a shortcut, not a limit.
 	 *
@@ -1104,7 +1104,7 @@
 
 	/**
 	 * The documented parameters of a template, or an empty list when it has no
-	 * TemplateData — which is not an error, only a template nobody documented.
+	 * TemplateData, which is not an error, only a template nobody documented.
 	 *
 	 * @param {string} name Template name, without the namespace
 	 * @return {jQuery.Promise} resolving to { name, label, required, suggested }[]
@@ -1199,10 +1199,10 @@
 	 * Whether a template exists is a question only the wiki can answer.
 	 *
 	 * The template name became free text the moment any template was allowed,
-	 * and a name with a typo in it does not fail: it publishes, and the file
+	 * and a name with a typo in it does not fail. It publishes, and the file
 	 * page shows a red link where the description block should be. Commons has
-	 * hundreds of thousands of templates, so there is no list to check against
-	 * — there is only asking.
+	 * hundreds of thousands of templates, so there is no list to check against,
+	 * there is only asking.
 	 */
 	var templateExistsCache = {};
 
@@ -1331,7 +1331,7 @@
 		} );
 	}
 
-	/** The name a template is stored under: the listed spelling when it is one. */
+	/** The name a template is stored under. The listed spelling when it is one. */
 	function canonicalTemplate( name ) {
 		var key = String( name || '' ).trim();
 		return Object.keys( TEMPLATES ).filter( function ( k ) {
@@ -1353,7 +1353,7 @@
 	 *
 	 * UploadWizard gates the extension in uw.controller.Upload.validateFile and
 	 * never queues a file the wiki does not accept. We had no such gate, so a
-	 * .mp4 or a .heic transferred in full and was rejected at the end — and
+	 * .mp4 or a .heic transferred in full and was rejected at the end, and
 	 * Commons accepts only 24 extensions, with mp4, mov, heic, cr2 and bmp all
 	 * outside them.
 	 */
@@ -1385,13 +1385,13 @@
 	 * The name Commons refuses before it refuses it.
 	 *
 	 * A folder straight off a camera is a folder of DSC_0042.JPG, IMG_1234.JPG,
-	 * PXL_20260824_101500.jpg — and Commons rejects every one of them through
+	 * PXL_20260824_101500.jpg, and Commons rejects every one of them through
 	 * [[MediaWiki:Titleblacklist]], with `titleblacklist-forbidden` and a
 	 * message key the API does not even expand, which is what a user saw as
 	 * "⧼titleblacklist-custom-filename⧽". Discovering that after the bytes have
 	 * been transferred, one file at a time, is the worst possible moment.
 	 *
-	 * The list is FETCHED, not baked in: it is edited on the wiki and has
+	 * The list is FETCHED, not baked in. It is edited on the wiki and has
 	 * eighty-odd rules. Every rule is a regular expression written for PHP, so
 	 * each one is compiled on its own and a rule this engine cannot read is
 	 * skipped rather than allowed to break the check.
@@ -1458,7 +1458,7 @@
 	 * "A file with this name was deleted before" is a warning the API only
 	 * raises once the bytes have been sent, and by then the decision is being
 	 * made in a hurry. The deleted-file archive answers the same question
-	 * beforehand and is readable by anyone: list=filearchive with fafrom and
+	 * beforehand and is readable by anyone. List=filearchive with fafrom and
 	 * fato set to the same title says how many deleted versions that exact
 	 * name carries.
 	 *
@@ -1496,7 +1496,7 @@
 	 * "Untitled-2.jpg" is not blacklisted, so this is advice and not a refusal:
 	 * the upload goes ahead. But [[COM:FN]] asks for a name that says what the
 	 * picture is, and the proof that this one does not is that Commons already
-	 * holds "Untitled-2.jpg!PinterestLarge.jpg" — a name space used as a
+	 * holds "Untitled-2.jpg!PinterestLarge.jpg", a name space used as a
 	 * drawer for whatever came off a phone.
 	 *
 	 * @param {string} filename
@@ -1657,7 +1657,7 @@
 	 * the ordinary case and nothing else; a file that needs {{Artwork}} with
 	 * fifteen parameters, or an odd permission block, needs the page itself.
 	 * When a job carries raw wikitext it IS the page, and the fields stop
-	 * driving it — said plainly in the interface, because a form that silently
+	 * driving it, said plainly in the interface, because a form that silently
 	 * does nothing is worse than no form.
 	 */
 	function buildWikitext( job ) {
@@ -1746,12 +1746,12 @@
 	/*
 	 * Reading a page back into the fields.
 	 *
-	 * The code tab used to be a one-way door: whatever was typed there was the
+	 * The code tab used to be a one-way door. Whatever was typed there was the
 	 * page, and coming back to the fields threw it away. That is wrong in both
-	 * directions — a page pasted in from another file, or a parameter added by
+	 * directions, a page pasted in from another file, or a parameter added by
 	 * hand, is exactly the kind of thing the fields should then be able to
 	 * carry on editing. So the page is parsed instead of discarded, and nothing
-	 * about which template or which parameters is decided in advance: whatever
+	 * about which template or which parameters is decided in advance. Whatever
 	 * the page says the template is, that is the template, and every parameter
 	 * it carries becomes a field.
 	 */
@@ -1911,8 +1911,8 @@
 	/**
 	 * Read a description parameter back into one text per language.
 	 *
-	 * "{{es|1=Río}}{{en|1=River}}" is the list the editor shows. Anything else
-	 * — a single {{Multilingual description}}, plain text, a mix — is one entry
+	 * "{{es|1=Río}}{{en|1=River}}" is the list the editor shows. Anything else,
+	 * a single {{Multilingual description}}, plain text, a mix, is one entry
 	 * kept exactly as written, which is what descriptionWikitext will publish
 	 * back unchanged.
 	 *
@@ -1929,7 +1929,7 @@
 			covered = 0,
 			plain = !list.length;
 		list.forEach( function ( t ) {
-			// Whitespace between them is nothing: a file page written by hand
+			// Whitespace between them is nothing. A file page written by hand
 			// puts each language on its own line, and that is still a list.
 			if ( text.slice( covered, t.start ).trim() !== '' ) {
 				plain = true;                // real text between the templates
@@ -1987,7 +1987,7 @@
 	 * Which licence a block of templates is.
 	 *
 	 * One of the offered licences if it is exactly that, and the custom box
-	 * otherwise — which is not a fallback so much as the honest answer: the
+	 * otherwise, which is not a fallback so much as the honest answer. The
 	 * custom box publishes what it holds, verbatim, so nothing is lost by not
 	 * recognising it.
 	 *
@@ -2093,8 +2093,8 @@
 
 		// The licence is the run of templates that starts the licence SECTION
 		// and ends at the first blank line, because that is how a file page is
-		// written and how this tool writes one. A template further down —
-		// {{Panorama}}, a source template, an assessment — is not a licence and
+		// written and how this tool writes one. A template further down,
+		// {{Panorama}}, a source template, an assessment, is not a licence and
 		// belongs to the free wikitext field, where it is published unchanged.
 		//
 		// Finding the heading matters on a page that already lives on Commons:
@@ -2219,7 +2219,7 @@
 	/**
 	 * Why this date would not be understood, or null.
 	 *
-	 * Commons publishes whatever is typed, which is exactly the problem: a date
+	 * Commons publishes whatever is typed, which is exactly the problem. A date
 	 * written 04/07/2019 is read as April by half the world and as July by the
 	 * other half, and nothing on the file page ever says which was meant. The
 	 * forms Commons actually reads are the ISO ones and the date templates, so
@@ -2305,7 +2305,7 @@
 			shot = exif.DateTimeOriginal || exif.DateTimeDigitized || {};
 		// What the file says right now, so the editor can show it rather than
 		// asking the user to retype a value they cannot see.
-		// Which TAG the name came from matters: offering to remove
+		// Which TAG the name came from matters. Offering to remove
 		// CameraOwnerName when the name actually sits in Artist removes nothing
 		// and the photographer's name travels to Commons anyway.
 		var ownerTag = exif.CameraOwnerName ? 'CameraOwnerName' :
@@ -2355,7 +2355,7 @@
 	 */
 	function summaryText( counts ) {
 		if ( !counts.total ) {
-			return 'No files yet — use Select files or Select folder to start';
+			return 'No files yet, use Select files or Select folder to start';
 		}
 		var parts = [ plural( counts.total, 'file' ) ];
 		function add( n, one, many ) {
@@ -2371,7 +2371,7 @@
 		add( counts.unbound, 'needs to be picked again', 'need to be picked again' );
 		// Held, not failed and not queued. Without this line a batch where 98
 		// files publish and 2 are held by their names reads as "100 files · 98
-		// published" and the last two are invisible: no error, no progress, no
+		// published" and the last two are invisible. No error, no progress, no
 		// reason given, which is how a queue looks broken while working.
 		add( counts.heldNames, 'held until its name changes',
 			'held until their names change' );
@@ -2460,7 +2460,7 @@
 	/**
 	 * Write one file's metadata onto another and show it.
 	 *
-	 * `editedAt` is set because this IS an edit: it holds the settle window
+	 * `editedAt` is set because this IS an edit. It holds the settle window
 	 * open, so a file that was already stashed does not get published in the
 	 * same second the metadata landed on it and before it can be looked at.
 	 *
@@ -2482,23 +2482,23 @@
 	/**
 	 * Copy one file's metadata onto the files below it in the queue.
 	 *
-	 * UploadWizard has the same move, and the batch shape asks for it: files
+	 * UploadWizard has the same move, and the batch shape asks for it. Files
 	 * picked out of one folder are usually one shoot, so a file described
 	 * correctly describes the ones that follow it. It runs from ANY row, not
-	 * only the first, because that is how a batch is actually described —
+	 * only the first, because that is how a batch is actually described,
 	 * the light changes, the subject changes, and each stretch of the list
 	 * gets its own source file.
 	 *
 	 * Which fields travel is asked rather than assumed: the panel that the
 	 * toolbar's "copy to selected" already uses opens with this file as the
-	 * source. Everything it does — the field ticks, the undo — is the same,
+	 * source. Everything it does, the field ticks, the undo, is the same,
 	 * because it IS the same panel.
 	 *
 	 * @param {Object} source
 	 */
 	function copyDownFrom( source ) {
 		if ( !hasCopyableMeta( source.meta ) ) {
-			mw.notify( 'Describe this file first — there is nothing to copy down yet.',
+			mw.notify( 'Describe this file first, there is nothing to copy down yet.',
 				{ type: 'warn' } );
 			return;
 		}
@@ -2530,8 +2530,8 @@
 	/*
 	 * Files too big for the server to put together inside one request.
 	 *
-	 * [[User:Rillke/bigChunkedUpload.js]] — what Commons points people at for a
-	 * long video — sends every chunk with async=1 and then polls checkstatus
+	 * [[User:Rillke/bigChunkedUpload.js]], what Commons points people at for a
+	 * long video, sends every chunk with async=1 and then polls checkstatus
 	 * while the server assembles and publishes, and its own interface calls
 	 * that "use stash and async (recommended for large videos and photos)".
 	 * The reason is not speed: assembling a multi-gigabyte file takes minutes,
@@ -2539,7 +2539,7 @@
 	 * gateway, losing every chunk already sent.
 	 *
 	 * It is used only where it is needed. Below this size the synchronous
-	 * answer is simpler and, measured, no slower — and a job queue brings
+	 * answer is simpler and, measured, no slower, and a job queue brings
 	 * T61917 with it, where the status of an assembled upload never updates.
 	 * So the polling is bounded: when it runs out, the file is sent again,
 	 * which the retry path already knows how to do.
@@ -2757,7 +2757,7 @@
 		} );
 		return deferred.promise( { abort: function () {
 			aborted = true;
-			// Call the TRANSFER's aborter, not whatever is in the map: processJob
+			// Call the TRANSFER's aborter, not whatever is in the map. ProcessJob
 			// stores this very function there, so reading the map again made it
 			// call itself until the stack blew and the row could never be removed.
 			if ( inner && inner.abort ) {
@@ -2936,7 +2936,7 @@
 			};
 		if ( big ) {
 			// Publishing a multi-gigabyte file out of the stash is the other
-			// half of the same problem: it is slow enough to lose the request
+			// half of the same problem. It is slow enough to lose the request
 			// it was asked in.
 			params.async = 1;
 		}
@@ -2954,7 +2954,7 @@
 			} ).then( function ( polled ) {
 				var done = ( polled && polled.upload ) || {};
 				// Warnings arrive with the poll instead of with the request,
-				// and they mean the same thing: a decision is needed.
+				// and they mean the same thing. A decision is needed.
 				if ( done.warnings ) {
 					return $.Deferred().reject(
 						Object.keys( done.warnings )[ 0 ], polled ).promise();
@@ -3045,7 +3045,7 @@
 	}
 
 	function retryable( code ) {
-		// A stash that expired is recoverable by definition: the bytes are
+		// A stash that expired is recoverable by definition. The bytes are
 		// still on this disk. Dropping the filekey and sending them again is
 		// exactly what should happen, so these belong here rather than in the
 		// dead-end branch that only offers a manual retry button.
@@ -3054,7 +3054,7 @@
 			// A resume that had an offset but no key to resume into. The
 			// checkpoint is dropped with it, so the retry starts the file.
 			code === 'filekeyneeded' ||
-			// Not an error from the wiki: our own check, refusing to publish a
+			// Not an error from the wiki. Our own check, refusing to publish a
 			// stash that does not hold the whole file. The bytes are on this
 			// disk, so sending them again is exactly what should happen.
 			code === 'stashtruncated';
@@ -3067,7 +3067,7 @@
 	/**
 	 * Ask the server how big the stashed file is, and refuse to publish half of one.
 	 *
-	 * The belt to the braces above: whatever else goes wrong between the last
+	 * The belt to the braces above. Whatever else goes wrong between the last
 	 * chunk and the publish call, a stash that does not hold every byte must
 	 * never become a file page. The check costs one small request per file and
 	 * is skipped only when there is nothing to compare against.
@@ -3130,7 +3130,7 @@
 			job.warnings = res.warnings;
 			if ( res.warnings && !job.ignorewarnings ) {
 				// Stop here on purpose: publishing a duplicate wastes a review.
-				job.error = 'Needs a decision — ' + warningText( res.warnings );
+				job.error = 'Needs a decision,' + warningText( res.warnings );
 				setState( job, STATES.ERROR );
 				return $.Deferred().reject( 'warnings' ).promise();
 			}
@@ -3183,11 +3183,11 @@
 				job.stashedSize = 0;
 			}
 			if ( result && result.upload && result.upload.warnings ) {
-				// Keep the warnings on the job: the row decides from them
+				// Keep the warnings on the job. The row decides from them
 				// whether to offer "Publish anyway", and without this a warning
 				// raised at publish time left the file stuck for good.
 				job.warnings = result.upload.warnings;
-				job.error = 'Needs a decision — ' + warningText( job.warnings );
+				job.error = 'Needs a decision,' + warningText( job.warnings );
 				setState( job, STATES.ERROR );
 				return;
 			}
@@ -3298,15 +3298,15 @@
 	/*
 	 * Sending the bytes before they are needed.
 	 *
-	 * The one practice every resumable-upload tool agrees on — tus, Uppy,
-	 * Google's own resumable API — is to start the transfer the moment the file
+	 * The one practice every resumable-upload tool agrees on, tus, Uppy,
+	 * Google's own resumable API, is to start the transfer the moment the file
 	 * is chosen, because a browser cannot hand a local file back after a
 	 * reload and no amount of remembering fully replaces the bytes being
 	 * somewhere else. Once a file is in the stash the local copy stops
 	 * mattering: publishing needs the filekey and nothing more.
 	 *
 	 * So the bytes go up as soon as a file joins the list, described or not,
-	 * queue running or not. NOTHING is published by this: the page text is
+	 * queue running or not. NOTHING is published by this. The page text is
 	 * never sent, Publish is still the only thing that puts a file on
 	 * Commons, and the stash is private to the uploader.
 	 */
@@ -3317,7 +3317,7 @@
 	/**
 	 * Whether this file's bytes could usefully be sent right now.
 	 *
-	 * Deliberately NOT the publishing test: no description, no licence and no
+	 * Deliberately NOT the publishing test. No description, no licence and no
 	 * settled metadata are required, because none of them affect the bytes.
 	 *
 	 * @param {Object} job
@@ -3363,7 +3363,7 @@
 	 * Send one file to the stash and stop there.
 	 *
 	 * A warning raised here (a duplicate, a name already taken) is kept on the
-	 * job rather than treated as a failure: it is a decision about publishing,
+	 * job rather than treated as a failure. It is a decision about publishing,
 	 * and it is asked at publishing time, where the answer means something.
 	 *
 	 * @param {Object} job
@@ -3410,7 +3410,7 @@
 				return;
 			}
 			// It failed for a reason sending it again will not fix, but the file
-			// has not been published and may never need to be: it is left as it
+			// has not been published and may never need to be. It is left as it
 			// was, with the reason on the row, rather than marked as a failed
 			// upload the user never asked for.
 			job.error = uploadErrorText( code, result );
@@ -3429,12 +3429,12 @@
 		} );
 	}
 
-	/** Everything except the paused flag: what makes a job eligible at all. */
+	/** Everything except the paused flag. What makes a job eligible at all. */
 	function eligible( job ) {
 		if ( job.cancelled || job.nameProblem ) {
 			return false;                    // Commons would refuse it anyway
 		}
-		// Both of these were worked out already and then not acted on: the row
+		// Both of these were worked out already and then not acted on. The row
 		// said the name was taken, and the queue published it regardless and
 		// let the server refuse it after the bytes had crossed. That is the
 		// exact failure this tool exists to avoid, and it is worst when nobody
@@ -3511,7 +3511,7 @@
 			prestashJob( early );
 		}
 		updateSummary();
-		// Something may become eligible purely with the passage of time: a
+		// Something may become eligible purely with the passage of time. A
 		// backoff expiring, or metadata that has settled. Re-check once, and
 		// only when there is such a thing pending, so this cannot become a
 		// self-perpetuating timer.
@@ -3671,7 +3671,7 @@
 	/**
 	 * One line of the record.
 	 *
-	 * Written as "time  since  subject  event  key=value …" on purpose: the
+	 * Written as "time  since  subject  event  key=value …" on purpose. The
 	 * only reason to read this file is that something went wrong, and then
 	 * what is wanted is a grep and a comparison between two runs, not prose.
 	 * The seconds since the log started sit next to the clock because "this
@@ -3713,7 +3713,7 @@
 	 * What the run was, before what it did.
 	 *
 	 * A log that starts at the first upload cannot answer "why is this slow
-	 * for you and not for me": the settings that decide it are not in it. This
+	 * for you and not for me". The settings that decide it are not in it. This
 	 * is written once, the first time anything is recorded.
 	 */
 	function logHeader() {
@@ -3767,7 +3767,7 @@
 		}
 		job.state = state;
 		// Published means the copy in the browser has done its job. Dropping it
-		// here is what keeps a long batch from ending on a full disk: the space
+		// here is what keeps a long batch from ending on a full disk. The space
 		// in use falls as the queue advances.
 		if ( state === STATES.DONE && job.stored ) {
 			deleteBytes( job.id );
@@ -3885,7 +3885,7 @@
 	/* ------------------------------------------------------ nearby subjects */
 
 	/*
-	 * A photograph with coordinates knows something the uploader does not: what
+	 * A photograph with coordinates knows something the uploader does not. What
 	 * stands around it that Wikimedia still has no picture of. Nothing in the
 	 * upload flow asks that question. The Commons app suggests nearby places to
 	 * go and photograph; this is the other direction, for pictures already taken.
@@ -3946,7 +3946,7 @@
 	 * and a photograph of Maracaibo has the same defect. Nothing in the upload
 	 * path would have questioned it.
 	 *
-	 * The test is cheap and honest: ask Wikidata what stands within a kilometre
+	 * The test is cheap and honest. Ask Wikidata what stands within a kilometre
 	 * of the point, and of its mirror. Finding nothing here and something there
 	 * is not proof, but it is worth telling the user before it reaches Commons.
 	 *
@@ -4009,7 +4009,7 @@
 			dataType: 'json',
 			headers: { Accept: 'application/sparql-results+json' }
 		} ).then( parseSparqlItems, function () {
-			// Do not remember a failure as "nothing is nearby": that is a
+			// Do not remember a failure as "nothing is nearby". That is a
 			// different statement, and the next look should ask again.
 			delete nearbyCache[ key ];
 			return $.Deferred().reject( 'query-failed' ).promise();
@@ -4059,7 +4059,7 @@
 
 	/**
 	 * Folders are kept as a LIST. A batch is regularly spread over several of
-	 * them — one per card, per day, per outing — and remembering only the last
+	 * them, one per card, per day, per outing, and remembering only the last
 	 * one meant that adding a second folder silently cost you the ability to
 	 * rebind the first.
 	 */
@@ -4116,7 +4116,7 @@
 
 	/**
 	 * Firefox and Safari have no File System Access API, but both support the
-	 * directory upload control, so they can still ADD a folder — they only
+	 * directory upload control, so they can still ADD a folder, they only
 	 * cannot be handed it again after a restart. Choosing a folder at all is
 	 * worth more than the resume, so the button is offered everywhere.
 	 */
@@ -4170,7 +4170,7 @@
 	 * Walk a dropped folder through the old drag-and-drop entry API, which is
 	 * the one Firefox and Safari have. readEntries hands back at most a hundred
 	 * at a time and signals the end with an empty batch, so it has to be called
-	 * until it dries up — reading it once quietly truncates a big folder.
+	 * until it dries up, reading it once quietly truncates a big folder.
 	 */
 	function readDroppedEntry( entry, depth ) {
 		if ( !entry ) {
@@ -4310,7 +4310,7 @@
 	 * Say once, at the moment it can still be acted on, which route survives a
 	 * reload.
 	 *
-	 * Files chosen through the file picker are Files and nothing else: the
+	 * Files chosen through the file picker are Files and nothing else. The
 	 * browser hands over the bytes and no way to ask for them again. A FOLDER
 	 * chosen through the File System Access API leaves a handle that outlives
 	 * the page, and one permission click rebinds every file in it. That is the
@@ -4341,9 +4341,9 @@
 	 * can be remembered too: a FileSystemFileHandle is structured-cloneable
 	 * exactly like a directory one.
 	 *
-	 * What makes this worth doing is Chrome 122's persistent permissions: the
+	 * What makes this worth doing is Chrome 122's persistent permissions. The
 	 * prompt lists every handle the site already had access to, so restoring
-	 * ninety files is ONE prompt — or none at all, when "Allow on every visit"
+	 * ninety files is ONE prompt, or none at all, when "Allow on every visit"
 	 * was chosen. Before that it would have been one prompt per file, which is
 	 * why this was not worth writing.
 	 *
@@ -4505,7 +4505,7 @@
 	}
 
 	/**
-	 * Both remembered routes, folders first: one folder answers for all the
+	 * Both remembered routes, folders first. One folder answers for all the
 	 * files in it, so it is the cheaper question to ask.
 	 *
 	 * @param {boolean} [ask]
@@ -4530,7 +4530,7 @@
 	/**
 	 * Point at a folder and take back every file the list is waiting for.
 	 *
-	 * Called straight from a click, never after an await: showDirectoryPicker
+	 * Called straight from a click, never after an await. ShowDirectoryPicker
 	 * needs the user gesture to still be warm, and a permission prompt awaited
 	 * first would have used it up.
 	 *
@@ -4608,7 +4608,7 @@
 	 * has to rename the lot with a counter.
 	 *
 	 * A batch is not one group though. It is the museum, then the walk along the
-	 * river, then dinner. Photographs already carry what separates those: a
+	 * river, then dinner. Photographs already carry what separates those. A
 	 * timestamp and, often, a position. Cutting the batch where the gaps are
 	 * reconstructs the groups the photographer had in mind, and then a single
 	 * click selects one.
@@ -4726,7 +4726,7 @@
 	/**
 	 * Name a group of files from one pattern and a counter.
 	 *
-	 * UploadWizard renames a whole batch this way because it has to: it copies
+	 * UploadWizard renames a whole batch this way because it has to. It copies
 	 * the description to every file below the first, so the titles would all
 	 * collide. Here it is the other way round, an option applied to the group
 	 * you chose, which is what a set of photographs of one subject actually
@@ -4768,12 +4768,12 @@
 	 * Two files heading for the same title is a collision the API only reports
 	 * once the first one has landed, and the second then overwrites it. This used
 	 * to be worked out inside validateBatch(), which runs only when "Check batch"
-	 * is pressed, and that is a button nobody has to press: a batch numbered from
+	 * is pressed, and that is a button nobody has to press. A batch numbered from
 	 * a pattern whose counter was not incremented went up in full, each file over
 	 * the last, and the queue said nothing.
 	 *
 	 * It is answered over the whole list rather than over the file that changed,
-	 * because a clash is a property of a pair: renaming one file clears the flag
+	 * because a clash is a property of a pair. Renaming one file clears the flag
 	 * on the other, and only a full pass can see that.
 	 *
 	 * @param {Object[]} list
@@ -4980,7 +4980,7 @@
 	 * @return {jQuery.Promise}
 	 */
 	function checkTitles( list ) {
-		// Over every job, not over `list`: this is called with the one file
+		// Over every job, not over `list`. This is called with the one file
 		// that was renamed, and renaming it changes whether some OTHER file is
 		// still contested. Cheap, local, and no request at all.
 		markNameClashes( jobs );
@@ -4991,7 +4991,7 @@
 				job.nameChecked = true;
 				var wasProblem = job.nameProblem;
 				job.nameProblem = titleProblem( job.meta.filename, limits.extensions ) ||
-					// Asked here rather than by the server: a camera folder is a
+					// Asked here rather than by the server. A camera folder is a
 					// folder of DSC_0042.JPG, and finding that out one completed
 					// transfer at a time is finding out far too late.
 					blacklistedName( job.meta.filename );
@@ -5092,7 +5092,7 @@
 	/*
 	 * Everything the user configures lives on one JSON page in their own space,
 	 * so it survives a new browser, a new machine and a cleared cache, and can
-	 * be edited by hand. The queue cannot live there — it holds file bytes — but
+	 * be edited by hand. The queue cannot live there, it holds file bytes, but
 	 * nothing else here is tied to one browser.
 	 */
 	var settings = null,
@@ -5289,14 +5289,14 @@
 	 *
 	 * They live at User:<you>/commons-batch-uploader-presets.json, which is an
 	 * ordinary JSON page only you can edit, so they follow you between machines
-	 * and can be edited by hand. The queue deliberately cannot do that: it holds
+	 * and can be edited by hand. The queue deliberately cannot do that. It holds
 	 * file contents and belongs to one browser, while this is just text.
 	 */
 	var presets = [],
 		presetsLoaded = false;
 
 	/*
-	 * A preset gets a colour so a batch can be read at a glance: which files
+	 * A preset gets a colour so a batch can be read at a glance. Which files
 	 * carry which set of metadata, without opening a single row. Derived from
 	 * the name so it is stable across sessions and needs nothing stored.
 	 */
@@ -5346,7 +5346,7 @@
 			return preset && typeof preset.name === 'string' &&
 				preset.meta && typeof preset.meta === 'object';
 		} ).map( function ( preset ) {
-			// Exactly one default, whatever the page says: a hand-edited file
+			// Exactly one default, whatever the page says. A hand-edited file
 			// with two of them would make "what every file starts with" depend
 			// on the order they happen to be listed in.
 			var isDefault = preset.isDefault === true && !seenDefault;
@@ -5389,7 +5389,7 @@
 	/**
 	 * Take the fields worth reusing out of one file's metadata.
 	 *
-	 * Only what was actually filled in: a preset that carries empty strings
+	 * Only what was actually filled in. A preset that carries empty strings
 	 * would wipe the fields it does not know about when applied.
 	 *
 	 * @param {string} name
@@ -5438,7 +5438,7 @@
 	 * Apply a preset to some files, with a way back.
 	 *
 	 * Shared by the Apply button and by dropping a preset onto a row, so the
-	 * two cannot drift apart — and so dragging one onto three hundred files is
+	 * two cannot drift apart, and so dragging one onto three hundred files is
 	 * as undoable as pressing the button was.
 	 *
 	 * @param {Object} preset
@@ -5534,8 +5534,8 @@
 	/**
 	 * Guarantee the one preset that must exist.
 	 *
-	 * On the first run — and for everyone whose batch defaults lived in the
-	 * settings page before these were the same thing — this turns those
+	 * On the first run, and for everyone whose batch defaults lived in the
+	 * settings page before these were the same thing, this turns those
 	 * defaults into an ordinary preset, flagged, so the two ideas become one
 	 * without anyone losing what they had set.
 	 *
@@ -5667,7 +5667,7 @@
 				var from = Math.min( lastTicked, index ),
 					to = Math.max( lastTicked, index ),
 					// isSelected() is safe to ask here even though OOUI syncs
-					// its own flag from a setTimeout that has not run yet: it
+					// its own flag from a setTimeout that has not run yet. It
 					// re-reads the input before answering. Checked against the
 					// deployed OOUI on 2026-08-27.
 					state = row.check.isSelected();
@@ -5779,7 +5779,7 @@
 
 		// A batch is described from the thumbnails, not from the file names.
 		// The bytes are already in memory, so this costs one object URL and no
-		// request at all — the file does not need to be on the server yet.
+		// request at all, the file does not need to be on the server yet.
 		this.$thumb = $( '<img>' ).addClass( 'cbu-thumb' ).hide();
 
 		// The controls sit in a column of their own on the right, so their
@@ -5819,7 +5819,7 @@
 	 * Take a preset dragged from the manager.
 	 *
 	 * Dropping on a file that is part of a selection applies it to the whole
-	 * selection — the convention everywhere else that drag and selection meet —
+	 * selection, the convention everywhere else that drag and selection meet,
 	 * and dropping on a file outside the selection means that file alone, which
 	 * is what pointing at one thing has always meant.
 	 */
@@ -5836,7 +5836,7 @@
 			if ( !carriesPreset( event ) ) {
 				return;
 			}
-			// Claimed even for a published file, which cannot take it: a text
+			// Claimed even for a published file, which cannot take it. A text
 			// box accepts a drop by itself, so leaving the event alone typed
 			// the preset's name into whatever field the pointer was over.
 			event.preventDefault();
@@ -5959,7 +5959,7 @@
 				job: job, file: blobs[ job.id ],
 				index: index === -1 ? jobs.length : index
 			};
-			// Aborting the transfer is not enough on its own: the publish call
+			// Aborting the transfer is not enough on its own. The publish call
 			// is a separate request, and the chain in processJob would happily
 			// finish it for a file the user just deleted.
 			job.cancelled = true;
@@ -6006,7 +6006,7 @@
 			var back = ids.filter( restoreRemoved ).length;
 			undo.setDisabled( true );        // one offer, one use
 			if ( !back ) {
-				mw.notify( 'Too late — those files are gone from the list.',
+				mw.notify( 'Too late, those files are gone from the list.',
 					{ type: 'warn' } );
 			}
 		} );
@@ -6032,7 +6032,7 @@
 		}
 		// While a file is PUBLISHING its page text has already been sent, so a
 		// form that still takes typing is offering to change something that is
-		// no longer here. Uploading is different and stays editable: the bytes
+		// no longer here. Uploading is different and stays editable. The bytes
 		// are on their way but the description is not, which is the whole point
 		// of sending files ahead of time. Checked before the settings are in,
 		// because a file can be publishing before they arrive.
@@ -6123,7 +6123,7 @@
 		// "uploading" next to a queue that was never started reads as "it is
 		// publishing my undescribed file". Say what is actually happening.
 		if ( prestashing[ job.id ] ) {
-			notes.push( 'Sending the file ahead of time — nothing is published ' +
+			notes.push( 'Sending the file ahead of time, nothing is published ' +
 				'until you press Publish' );
 		}
 		if ( job.prestashFailed && job.state === STATES.NEW ) {
@@ -6134,7 +6134,7 @@
 		}
 		if ( job.duplicateOf ) {
 			notes.push( 'Already on Commons as ' + job.duplicateOf +
-				' — publish anyway, or remove it' );
+				'publish anyway, or remove it' );
 		}
 		if ( job.nameProblem ) {
 			notes.push( job.nameProblem );
@@ -6211,7 +6211,7 @@
 		if ( job.state === STATES.DONE ) {
 			this.progress.$element.hide();
 		}
-		// "new — bytes not loaded — select this file again; waiting for a
+		// "new, bytes not loaded, select this file again; waiting for a
 		// description" is three messages in one breath. Show the state as a
 		// quiet chip and the problems as their own, readable line.
 		this.status.setLabel( STATE_LABEL[ job.state ] || job.state );
@@ -6377,7 +6377,7 @@
 			}
 			input.on( 'change', check );
 			// The list of languages arrives from the wiki, so the same value is
-			// checked again once it is here: until then only its shape is known.
+			// checked again once it is here. Until then only its shape is known.
 			loadLanguages().then( check );
 			check();
 		}
@@ -6442,7 +6442,7 @@
 		// it put a toggle in the row's toolbar, where a button that reads "Type
 		// it freely" looks like it governs the whole form, and it forced a
 		// choice on someone who wants the calendar for the day and the words
-		// for what follows — "2026-07-10 (released)" is both.
+		// for what follows, "2026-07-10 (released)" is both.
 		this.fDate = new OO.ui.TextInputWidget( {
 			value: m.date || '',
 			placeholder: '2026-07-10, 1890s, or 2026-07-10 (released)'
@@ -6456,7 +6456,7 @@
 		// it looked like: two fields for one date.
 		// CalendarWidget is the one OOUI widget here that does not answer to
 		// setValue/getValue: its API is a `date` config with setDate/getDate,
-		// and only null clears the selection — an empty string is an invalid
+		// and only null clears the selection, an empty string is an invalid
 		// date, which it ignores.
 		this.fCalendar = new mw.widgets.CalendarWidget( { date: isoDate( m.date ) || null } );
 		this.fDatePick = new OO.ui.PopupButtonWidget( {
@@ -6481,7 +6481,7 @@
 				return;
 			}
 			row.fDatePick.getPopup().toggle( false );
-			// Keep whatever was written after the date: picking 10 July for
+			// Keep whatever was written after the date. Picking 10 July for
 			// "2026-01-01 (released)" should leave "(released)" alone.
 			var rest = String( row.fDate.getValue() || '' )
 				.replace( /^\s*\d{4}-\d{2}-\d{2}\s*/, '' ).trim();
@@ -6554,7 +6554,7 @@
 		this.checkTemplateExists = checkTemplateExists;
 		checkTemplateExists();
 		// The template decides what the fields are called and which parameters
-		// exist, so the form has to be asked again — but not on every
+		// exist, so the form has to be asked again, but not on every
 		// keystroke, which would take the focus away mid-word.
 		function templateSettled() {
 			if ( templateFor( job ) !== templateAtBuild ) {
@@ -6605,7 +6605,7 @@
 		} );
 		this.licenseCustomField.toggle( m.license === CUSTOM_LICENSE );
 		// A licence typed by hand is a template name like any other, and a typo
-		// in it is the worst one to make: the file publishes with no usable
+		// in it is the worst one to make. The file publishes with no usable
 		// licence and lands in a deletion category.
 		var licenceSearch = null;
 		function checkCustomLicense() {
@@ -6661,7 +6661,7 @@
 		//
 		// It gets its OWN mw.Api on purpose. The widget calls this.api.abort()
 		// on every search and again in clearInput(), and mw.Api#abort() kills
-		// every pending request on that instance — sharing the queue's api
+		// every pending request on that instance, sharing the queue's api
 		// would mean that typing a category, or picking one, aborts the uploads
 		// running at that moment.
 		this.fCats = new mw.widgets.CategoryMultiselectWidget( {
@@ -6680,7 +6680,7 @@
 		} );
 		// Coordinates are the one field nobody can proofread by reading it.
 		// 10.5 -66.9 looks as right as -10.5 66.9, and the only way to know is
-		// to look at the map, so the map is one click away — the same click
+		// to look at the map, so the map is one click away, the same click
 		// whether or not there is anything to show yet, because looking a place
 		// up and reading its coordinates off the URL is how the empty box gets
 		// filled in.
@@ -6855,7 +6855,7 @@
 		// It is bound at its construction instead.
 
 		// Only offer to remove what the file actually carries, and name it.
-		// Coordinates are not in this list: they have their own control above,
+		// Coordinates are not in this list. They have their own control above,
 		// because setting and removing them are opposite intentions.
 		var removable = [
 			{ data: 'Software', label: 'Editing software', value: now.software },
@@ -7244,7 +7244,7 @@
 		// against multi-column forms is about FIELDS competing for the reading
 		// path; a picture and the generated page are not fields. So the single
 		// column of inputs keeps its sane width, and the space that was empty
-		// beside it now holds the two things that genuinely want to be big: the
+		// beside it now holds the two things that genuinely want to be big. The
 		// photograph being described, and the wikitext about to be published.
 		this.$big = $( '<img>' ).addClass( 'cbu-big-thumb' ).hide();
 		this.$imageCol = $( '<div>' ).addClass( 'cbu-col-image' );
@@ -7357,7 +7357,7 @@
 	/**
 	 * Lay the whole form out again.
 	 *
-	 * Used when something changes what the form should ASK: a different
+	 * Used when something changes what the form should ASK. A different
 	 * template renames the author field, and the EXIF read arrives after the
 	 * row was first drawn.
 	 */
@@ -7478,7 +7478,7 @@
 			return;
 		}
 		this.fName.setValue( m.filename );
-		// The description editor is rebuilt rather than set: it is a list.
+		// The description editor is rebuilt rather than set. It is a list.
 		this.fDate.setValue( m.date || '' );
 		if ( this.fCalendar ) {
 			this.syncingCalendar = true;
@@ -7541,7 +7541,7 @@
 	 * OO.ui.confirm() opens its MessageDialog in the GLOBAL window manager
 	 * (OO.ui.getWindowManager(), appended to the teleport target), which is not
 	 * the manager holding this full-size dialog. The message window then landed
-	 * behind this one — invisible, but modal and holding the focus, so the whole
+	 * behind this one, invisible, but modal and holding the focus, so the whole
 	 * tool looked frozen and only a page reload recovered it. Reported by a user
 	 * on 2026-08-13. Staying inside our own dialog removes the failure mode
 	 * rather than fighting z-indexes.
@@ -7562,7 +7562,7 @@
 		// The destination name is the one thing that CANNOT be copied as it
 		// stands: two files may not share a title. What people actually want,
 		// and what UploadWizard's own copy does not offer, is the name plus a
-		// counter — one good title typed once, then "Museo Alejandro Otero 01",
+		// counter, one good title typed once, then "Museo Alejandro Otero 01",
 		// "… 02", "… 03" down the rest of the shoot. It is off by default,
 		// because renaming files is not what "copy metadata" says.
 		this.nameSeries = new OO.ui.CheckboxInputWidget( { selected: false } );
@@ -7643,7 +7643,7 @@
 	 *
 	 * The base is the source's own name with any counter it already carries
 	 * taken off, so applying this twice does not produce "Museo 01 02". Each
-	 * file keeps its own extension: a batch is often JPEGs with one video in
+	 * file keeps its own extension. A batch is often JPEGs with one video in
 	 * it. The width of the counter comes from how many files there are, so a
 	 * hundred files sort correctly in every list that shows them.
 	 *
@@ -7688,9 +7688,9 @@
 	/**
 	 * Open the panel for one of the two ways of copying.
 	 *
-	 * `down` is the row button: one file, everything under it. Without it the
+	 * `down` is the row button. One file, everything under it. Without it the
 	 * panel is the toolbar's "copy to selected", which reads the ticked files.
-	 * Which fields to copy is asked either way — a batch shot in one place on
+	 * Which fields to copy is asked either way, a batch shot in one place on
 	 * two days wants the categories and not the date, and guessing which is
 	 * which is not something a button can do.
 	 *
@@ -7717,10 +7717,10 @@
 			// as well as its description. Ticking it for them is the difference
 			// between copying the metadata and still not being able to publish.
 			//
-			// Counted from the SELECTION, not from plan(): at this moment no
+			// Counted from the SELECTION, not from plan(). At this moment no
 			// file has been read from Commons yet, so plan() would still be
 			// answering for the other mode and the count would be taken from
-			// the wrong list — which is why the box was not being ticked.
+			// the wrong list, which is why the box was not being ticked.
 			this.refusedNames = this.targetsNow().filter( function ( job ) {
 				return job.nameProblem;
 			} ).length;
@@ -7792,7 +7792,7 @@
 				return;
 			}
 			var parsed = fieldsFromWikitext( text, {} );
-			// The name is the one thing that must not travel: it belongs to the
+			// The name is the one thing that must not travel. It belongs to the
 			// file it was read from.
 			delete parsed.meta.filename;
 			self.external = { title: page.title, meta: parsed.meta };
@@ -7841,7 +7841,7 @@
 
 	CopyPanel.prototype.describe = function () {
 		var plan = this.plan();
-		// The source of a name is not always renamed by it: a file already on
+		// The source of a name is not always renamed by it. A file already on
 		// Commons keeps its own name and only lends it.
 		this.nameSeriesField.setLabel( this.external ?
 			'Name them after this file, numbered 1, 2, 3…' :
@@ -7869,7 +7869,7 @@
 
 	CopyPanel.prototype.run = function () {
 		// Read the files NOW, not the ones captured when the panel opened: it
-		// stays on screen, and the user may well have ticked more since — or,
+		// stays on screen, and the user may well have ticked more since, or,
 		// copying downwards, published one of them.
 		var plan = this.plan(),
 			source = plan.source,
@@ -7906,7 +7906,7 @@
 				[ source ].concat( targets ) : targets,
 			// Overwriting the metadata of a hundred files is a big move to make
 			// from one button, so what they held is kept and one click puts it
-			// back. The names go in the same snapshot: numbering overwrites
+			// back. The names go in the same snapshot. Numbering overwrites
 			// them too.
 			before = run.map( function ( job ) {
 				return { job: job, meta: copyFields( {}, job.meta, fields ),
@@ -7967,7 +7967,7 @@
 
 		// A file removed a moment ago and dragged straight back in is the SAME
 		// file. Without this it became a second job, and pressing the Undo that
-		// was still on screen then listed the photograph twice — one copy
+		// was still on screen then listed the photograph twice, one copy
 		// publishing and the other failing on the name.
 		var byPending = {};
 		Object.keys( pendingUndo ).forEach( function ( id ) {
@@ -8011,7 +8011,7 @@
 					return;
 				}
 				// Only reached by a SECOND entry in this same selection, which
-				// is the case the old rule was written for: two copies of one
+				// is the case the old rule was written for. Two copies of one
 				// photograph are two files and must not collapse into one.
 				job = null;
 			}
@@ -8094,7 +8094,7 @@
 	 *
 	 * A file already carrying a licence that is no longer offered keeps it.
 	 * Without this, handing the dropdown a list that does not contain the
-	 * current value made OOUI fall back to the first entry — and the change
+	 * current value made OOUI fall back to the first entry, and the change
 	 * handler wrote that back, so removing one line from the settings quietly
 	 * relicensed every queued file that used it.
 	 *
@@ -8212,7 +8212,7 @@
 		if ( dialog.reconnectButton ) {
 			// It was created hidden and NOTHING ever showed it again, so the one
 			// button that hands a batch back in a single click has been
-			// invisible since it was written — leaving "select these three
+			// invisible since it was written, leaving "select these three
 			// hundred files again" as the only way out, which is no way out.
 			dialog.reconnectButton.toggle( unbound > 0 && folderResumeAvailable );
 			dialog.reconnectButton.setLabel( 'Reconnect ' +
@@ -8257,11 +8257,11 @@
 				'Tick the files to describe first' );
 		}
 		if ( dialog.selectionMenu ) {
-			// A menu called "With selected" that opens with nothing selected —
-			// and worse, with nothing in the list at all — offers work that
+			// A menu called "With selected" that opens with nothing selected,
+			// and worse, with nothing in the list at all, offers work that
 			// cannot be done and says nothing about why. It is disabled unless
 			// there is a selection to act on. The two entries that used to keep
-			// it alive without one were never "with selected" actions: managing
+			// it alive without one were never "with selected" actions. Managing
 			// presets is now its own button, and picking a group by time is a
 			// way of MAKING a selection, so it sits with the other checks.
 			dialog.selectionMenu.setDisabled( !selected );
@@ -8396,7 +8396,7 @@
 				'takes the whole batch back in one dialog.' };
 		}
 		if ( dialog.notice ) {
-			// An empty bar is still a bar: it was showing as a blank grey strip.
+			// An empty bar is still a bar. It was showing as a blank grey strip.
 			dialog.notice.toggle( !!( notice && notice.text ) );
 			if ( notice ) {
 				// setType does not return the widget, so this cannot be chained.
@@ -8423,7 +8423,7 @@
 	 * The workspace is built into a REAL PAGE, not a modal dialog.
 	 *
 	 * It used to be a full-screen OO.ui.ProcessDialog, and that was the wrong
-	 * shell for three reasons. Codex says as much in as many words: avoid a
+	 * shell for three reasons. Codex says as much in as many words. Avoid a
 	 * dialog when the information can be displayed in the main interface, and a
 	 * dense form for hundreds of files is a workspace, not an interruption. It
 	 * covered Commons instead of belonging to it, taking away the sidebar, the
@@ -8449,7 +8449,7 @@
 		// Created FIRST, and once. These three panels are handed to layouts far
 		// below; declaring them further down meant the layout captured
 		// undefined and the panel the code later wrote into was never in the
-		// page — which is exactly how the preset manager became a button that
+		// page, which is exactly how the preset manager became a button that
 		// did nothing at all.
 		dlg.$sessions = $( '<div>' ).addClass( 'cbu-sessions' ).hide();
 		dlg.$rename = $( '<div>' ).addClass( 'cbu-copy-panel' ).hide();
@@ -8486,8 +8486,8 @@
 		} );
 
 		// Dropping folders. The picker widget accepts any dropped file whose MIME
-		// type is empty — and a dropped FOLDER arrives exactly like that, zero
-		// bytes and no type — so without this it joined the list as a row that
+		// type is empty, and a dropped FOLDER arrives exactly like that, zero
+		// bytes and no type, so without this it joined the list as a row that
 		// could never be read. Directories are taken before the widget sees the
 		// event, and several can be dropped together, which is the only way any
 		// browser lets you choose more than one folder in one gesture.
@@ -8558,7 +8558,7 @@
 					return;                  // the widget knows what to do there
 				}
 				// Everywhere else in the panel it is ours, because the dragover
-				// above told the browser a drop was allowed here: leaving it to
+				// above told the browser a drop was allowed here. Leaving it to
 				// the default action navigated the tab to the dropped photo and
 				// took the whole workspace with it.
 				event.preventDefault();
@@ -8626,9 +8626,9 @@
 				'Add a folder (remembered for next time)' : 'Add a folder',
 			// Browsers without the File System Access API can only do this
 			// through the directory upload control, and that control makes the
-			// browser ask "Upload N files to this site?" — its own wording, not
+			// browser ask "Upload N files to this site?", its own wording, not
 			// ours, and not suppressible. Saying what it means beforehand is
-			// the only honest thing available: the files are read into the list
+			// the only honest thing available. The files are read into the list
 			// here, and nothing leaves the machine until Publish.
 			title: folderPickingSupported() ? '' :
 				'Your browser will ask to confirm the folder. Nothing is sent ' +
@@ -8650,7 +8650,7 @@
 		// The way back that needs nothing to have been remembered at all.
 		//
 		// Pointing at the folder a batch came from rebinds every file in it by
-		// name, size and date, in ONE dialog — which is the whole point, since
+		// name, size and date, in ONE dialog, which is the whole point, since
 		// picking three hundred files again by hand is not a way out of
 		// anything. It only BINDS: a folder holding more photographs than were
 		// queued must not quietly add them, which is the one thing "Add a
@@ -8891,7 +8891,7 @@
 		 * Redraw every managed list after any change.
 		 *
 		 * The guard used to be `:visible`, which is false for the whole queue
-		 * screen while Settings is up — that is, precisely when presets are
+		 * screen while Settings is up, that is, precisely when presets are
 		 * edited. So the panel beside the files kept its old rows, and their
 		 * closures held positions that no longer meant anything.
 		 *
@@ -8916,7 +8916,7 @@
 		 *
 		 * The flag that stops a redraw from throwing away a half-typed form has
 		 * to be cleared FIRST, or the very redraw that closes the editor is the
-		 * one it protects against — which is why Save and Cancel left the form
+		 * one it protects against, which is why Save and Cancel left the form
 		 * on screen while the licence editor, which calls its own renderer
 		 * directly, closed properly.
 		 *
@@ -8985,7 +8985,7 @@
 			} );
 			function checkPresetLanguage() {
 				// A preset may deliberately leave the language alone, and an
-				// empty box is how it says so — that is not a problem to report.
+				// empty box is how it says so, that is not a problem to report.
 				var problem = fLang.getValue().trim() ?
 					languageProblem( fLang.getValue(), knownLanguages ) : null;
 				fLang.setValidityFlag( !problem );
@@ -9067,7 +9067,7 @@
 					mw.notify( 'Saved.' );
 					closePresetEditor( $into );
 				}, function ( code ) {
-					// The form stays open on purpose: it holds the only copy of
+					// The form stays open on purpose. It holds the only copy of
 					// what was typed.
 					mw.notify( 'Could not save: ' + code, { type: 'error' } );
 				} );
@@ -9079,7 +9079,7 @@
 			$into.data( 'cbu-editing', true ).empty().append( new OO.ui.FieldsetLayout( {
 				label: preset ?
 					'Editing "' + preset.name + '"' +
-						( preset.isDefault ? ' — what every new file starts from' : '' ) :
+						( preset.isDefault ? 'what every new file starts from' : '' ) :
 					'New preset',
 				classes: [ 'cbu-fields' ],
 				items: [
@@ -9110,7 +9110,7 @@
 		 * The seven licences the tool ships with used to be a fixed prefix that
 		 * only a free-text box could be appended to. They are the user's list
 		 * now: renameable, removable, and with one of them marked as what a new
-		 * file is given — which is the default preset's licence, held in one
+		 * file is given, which is the default preset's licence, held in one
 		 * place rather than copied into a second setting.
 		 */
 		function renderLicenses() {
@@ -9119,8 +9119,8 @@
 			}
 			dlg.$licenses.data( 'cbu-editing', false );
 			// Seeded in memory only. Writing the page from here would have
-			// meant that a settings request which failed — loadSettings hands
-			// back the defaults when it does — could overwrite a real settings
+			// meant that a settings request which failed, loadSettings hands
+			// back the defaults when it does, could overwrite a real settings
 			// page with the shipped ones. It is saved with the next change the
 			// user actually makes.
 			seedLicenses();
@@ -9129,7 +9129,7 @@
 				// null when the presets are not in hand yet, and when the
 				// default preset carries a template typed in by hand rather
 				// than one from this list. Neither is a licence on the list, so
-				// nothing is marked — and, importantly, nothing is protected
+				// nothing is marked, and, importantly, nothing is protected
 				// from deletion on the strength of a marker that is not there.
 				current = preset && preset.meta.license !== CUSTOM_LICENSE ?
 					preset.meta.license : null;
@@ -9151,14 +9151,14 @@
 					edit = new OO.ui.ButtonWidget( {
 						icon: 'edit', framed: false, title: 'Rename this licence'
 					} ),
-					// The last one cannot go: an empty box is not a choice, and
+					// The last one cannot go. An empty box is not a choice, and
 					// a file with no licence can never be uploaded.
 					drop = new OO.ui.ButtonWidget( {
 						icon: 'trash', framed: false, flags: [ 'destructive' ],
 						disabled: list.length < 2 || isDefault,
 						title: list.length < 2 ?
 							'The last licence cannot be removed' :
-							isDefault ? 'This is the default — give another ' +
+							isDefault ? 'This is the default, give another ' +
 								'licence that job first' : 'Remove from the list'
 					} ),
 					star = isDefault ?
@@ -9298,7 +9298,7 @@
 
 		// Managing presets is not an action on a selection, and hiding it behind
 		// "With selected" meant that with nothing ticked there was no way to
-		// reach it at all — you could not create, edit or delete a preset until
+		// reach it at all, you could not create, edit or delete a preset until
 		// you had selected files you did not need. Applying one still lives in
 		// the selection menu; the manager belongs with the other settings.
 		dlg.presetButton = new OO.ui.ButtonWidget( { label: 'Presets…', icon: 'bookmark' } );
@@ -9329,7 +9329,7 @@
 		 * Beside the files: a bar of presets to drag or press.
 		 *
 		 * It used to be the same list as Settings with the managing controls
-		 * greyed out, which reads as a broken screen — and with nothing ticked
+		 * greyed out, which reads as a broken screen, and with nothing ticked
 		 * every preset in it was disabled too, so opening it showed a panel
 		 * where nothing could be pressed at all. Nothing here is ever disabled:
 		 * a preset can always be dragged onto a file, and pressing one says
@@ -9345,9 +9345,9 @@
 			var picked = selectedJobs();
 			$into.append( $( '<div>' ).addClass( 'cbu-panel-head' ).append(
 				$( '<span>' ).addClass( 'cbu-panel-title' ).text( picked.length ?
-					'Presets — press one to apply it to ' +
+					'Presets, press one to apply it to ' +
 						plural( picked.length, 'ticked file' ) :
-					'Presets — drag one onto a file, or tick files first' ),
+					'Presets, drag one onto a file, or tick files first' ),
 				close.$element
 			) );
 
@@ -9394,7 +9394,7 @@
 
 			// Nothing else. Beside the files a preset is dragged or pressed;
 			// "New from this file" was an idle button in a bar meant for two
-			// gestures, and it is asked for from the selection menu instead —
+			// gestures, and it is asked for from the selection menu instead,
 			// which is where every other action on the ticked files lives.
 		}
 
@@ -9417,7 +9417,7 @@
 						icon: 'trash', framed: false, flags: [ 'destructive' ],
 						disabled: preset.isDefault,
 						title: preset.isDefault ?
-							'The default cannot be deleted — make another one ' +
+							'The default cannot be deleted, make another one ' +
 							'the default first' : 'Delete this preset'
 					} ),
 					star = preset.isDefault ? null : new OO.ui.ButtonWidget( {
@@ -9438,7 +9438,7 @@
 					openPresetEditor( preset, $into );
 				} );
 				drop.on( 'click', function () {
-					// The position is read NOW, not when the row was drawn: the
+					// The position is read NOW, not when the row was drawn. The
 					// list can have changed under an open panel.
 					var at = presets.indexOf( preset );
 					if ( at === -1 ) {
@@ -9521,7 +9521,7 @@
 				// Read the selection NOW, not the one captured when the panel
 				// opened. The panel sits above the list and leaves every
 				// checkbox usable, so files ticked while the pattern was being
-				// typed kept their camera names — and the count also sets the
+				// typed kept their camera names, and the count also sets the
 				// width of the zero padding, so the numbering was wrong too.
 				picked = selectedJobs();
 				if ( !picked.length ) {
@@ -9656,8 +9656,8 @@
 				return j.state === STATES.DONE;
 			} ).forEach( function ( j ) {
 				// Marked before the record goes: saveJob refuses a cancelled
-				// job, and without this any later write to the same object —
-				// the undo of an "overwrite these fields", a title check —
+				// job, and without this any later write to the same object,
+				// the undo of an "overwrite these fields", a title check,
 				// wrote the row straight back into storage.
 				j.cancelled = true;
 				deleteJob( j.id );
@@ -9682,7 +9682,7 @@
 
 		dlg.summary = new OO.ui.LabelWidget( { label: '' } );
 
-		// Closing the tab is a supported way to stop: the metadata and the
+		// Closing the tab is a supported way to stop. The metadata and the
 		// filekeys are in IndexedDB, only the bytes are not. Say plainly what
 		// to do to pick the batch back up.
 		dlg.notice = new OO.ui.MessageWidget( { type: 'notice', label: '' } );
@@ -9790,13 +9790,13 @@
 		// Dragging folders in is the route that asks nothing at all, and it is
 		// the only way to choose several at once, so it is worth a line.
 		dlg.$dropHint = $( '<div>' ).addClass( 'cbu-drop-hint' ).text(
-			'You can also drag files and folders straight in — several folders ' +
+			'You can also drag files and folders straight in, several folders ' +
 			'at once if you like.' );
 
 		dlg.$setup = $( '<div>' ).addClass( 'cbu-settings' ).hide();
-		// The batch fields that used to sit here — template, licence, source,
+		// The batch fields that used to sit here, template, licence, source,
 		// author, language, and a button to push them over the files already
-		// listed — were a second, weaker copy of a preset: the same fields,
+		// listed, were a second, weaker copy of a preset. The same fields,
 		// applied to the same files, edited on a screen with no files on it.
 		// There is one mechanism now. The preset marked Default is what a new
 		// file starts from, any preset can be given that job, and pushing one
@@ -9818,9 +9818,9 @@
 			tidyBox = new OO.ui.CheckboxInputWidget(),
 			langInput = makeLanguageInput( '' ),
 			chunkInput = new OO.ui.DropdownInputWidget( { options: [
-				{ data: 'big', label: 'Fewest requests — up to 32 MB at a time' },
-				{ data: 'balanced', label: 'Balanced — up to 10 MB at a time' },
-				{ data: 'small', label: 'Smallest — 5 MB at a time' }
+				{ data: 'big', label: 'Fewest requests, up to 32 MB at a time' },
+				{ data: 'balanced', label: 'Balanced, up to 10 MB at a time' },
+				{ data: 'small', label: 'Smallest, 5 MB at a time' }
 			] } ),
 			settingsSaved = new OO.ui.LabelWidget( { label: '' } );
 
@@ -9837,7 +9837,7 @@
 			// really had showNearby, showExif and showDuplicates all false,
 			// which he had never chosen.
 			// try/finally, because if anything below throws the flag stays true
-			// and readSettingsForm returns early FOR EVER: the whole settings
+			// and readSettingsForm returns early FOR EVER. The whole settings
 			// panel becomes silently read-only, which is exactly how the theme
 			// stopped responding.
 			filling = true;
@@ -9860,7 +9860,7 @@
 			renderLicenses();
 			// The batch widgets were built from the module defaults BEFORE the
 			// stored settings arrived, so the panel showed one thing while
-			// `defaults` held another — and the first keystroke in the panel
+			// `defaults` held another, and the first keystroke in the panel
 			// wrote the stale widgets back, reverting the saved author, source,
 			// template and licence.
 			refreshLicenseOptions();
@@ -9914,7 +9914,7 @@
 			.forEach( function ( widget ) {
 				widget.on( 'change', readSettingsForm );
 			} );
-		// The theme is applied on its own as well: it is the one setting whose
+		// The theme is applied on its own as well. It is the one setting whose
 		// effect must be instant, and it should not depend on the save path.
 		themeInput.on( 'change', function () {
 			if ( filling ) {
@@ -9937,7 +9937,7 @@
 			dlg.showScreen( 'queue' );
 		} );
 
-		// Declared before the card that holds it: this used to hang under the
+		// Declared before the card that holds it. This used to hang under the
 		// whole screen in a strip of its own, worded almost exactly like the
 		// presets' JSON link, so neither said which page it opened.
 		var settingsAsJson = new OO.ui.ButtonWidget( {
@@ -10046,7 +10046,7 @@
 						'is published by it: only Publish puts a file on ' +
 						'Commons, and the stash is private to you. What it buys ' +
 						'is that a file already sent never has to be found on ' +
-						'this computer again — a reload, a closed tab or a full ' +
+						'this computer again, a reload, a closed tab or a full ' +
 						'disk stop mattering. It costs your upstream bandwidth ' +
 						'before you have decided anything, and Commons keeps a ' +
 						'stashed file for about six hours, after which it is ' +
@@ -10121,7 +10121,7 @@
 			updateSummary();
 		} );
 		// The bin stands beside the select-all box, in the same column as the
-		// per-row bins, so it acts on what is TICKED — the rule every list with
+		// per-row bins, so it acts on what is TICKED, the rule every list with
 		// checkboxes follows, and the only reading that makes its position mean
 		// anything. Emptying the whole list is the same gesture as anywhere
 		// else: tick the box next to it, then press the bin.
@@ -10138,8 +10138,8 @@
 				return;
 			}
 			removeJobs( doomed, plural( doomed.length, 'file' ) + ' from the list' );
-			// Published files are not removed here — they have their own action
-			// — and saying nothing about them left their rows ticked on screen
+			// Published files are not removed here, they have their own action,
+			// and saying nothing about them left their rows ticked on screen
 			// as if the bin had missed them.
 			var kept = ticked.length - doomed.length;
 			if ( kept ) {
@@ -10205,7 +10205,7 @@
 				Array.prototype.indexOf.call( event.dataTransfer.types || [],
 					'Files' ) !== -1 ) {
 				event.preventDefault();
-				// Saying "copy" rather than leaving it to the browser: the
+				// Saying "copy" rather than leaving it to the browser. The
 				// default for a file dragged onto a page is to OPEN it, and
 				// that is what used to happen to anything dropped beside the
 				// picker instead of on it.
@@ -10391,7 +10391,7 @@
 		//
 		// Built rather than written out, for two reasons learnt the hard way.
 		// OOUI's own stylesheet loads AFTER anything mw.util.addCSS inserts, so
-		// a rule of equal weight loses on order alone — every declaration here
+		// a rule of equal weight loses on order alone, every declaration here
 		// is therefore marked important and the selector is anchored on <html>.
 		// And OOUI icons are black SVG backgrounds, invisible on a dark surface,
 		// so they are inverted rather than recoloured, which no rule can do.
@@ -10537,7 +10537,7 @@
 		// Settings: its own place, with sections that read as sections.
 		'.cbu-settings{max-width:none;margin:0 0 1.5em}',
 		// The way back is an arrow on the left, where a way back belongs, and it
-		// is the thing you can press: the arrow drawn before the heading was
+		// is the thing you can press. The arrow drawn before the heading was
 		// decoration, and the button that worked sat at the far right.
 		'.cbu-settings-head{border-bottom:1px solid var(--border-color-base,#c8ccd1);' +
 			'padding-bottom:.6em;margin-bottom:1.2em;display:flex;gap:.4em;' +
@@ -10628,7 +10628,7 @@
 		// Choosing files and choosing folders are the same decision, so they are
 		// one panel. Sitting the folder button OUTSIDE the box the drop target
 		// draws made it look like a stray control that belonged to something
-		// else — so the box loses its own border and the panel wears it.
+		// else, so the box loses its own border and the panel wears it.
 		'.cbu-top{display:flex;flex-direction:column;gap:.5em;' +
 			'border:1px dashed var(--border-color-base,#c8ccd1);border-radius:2px;' +
 			'padding:.9em;margin-bottom:.8em}',
@@ -10674,7 +10674,7 @@
 					'The queue could not be opened: ' + storageError + '. ' +
 					'This normally means another tab has an older version of ' +
 					'Batch upload open. Close the other tabs and reload this ' +
-					'page — nothing has been lost.' ) );
+					'page, nothing has been lost.' ) );
 				return;
 			}
 			$( '#mw-content-text' ).text( 'Loading the workspace…' );
@@ -10703,14 +10703,14 @@
 			// A tab that is not being rendered never runs requestAnimationFrame,
 			// and MediaWiki flushes its stylesheets from inside one. Every
 			// .styles and .icons module therefore stays in 'executing' and
-			// mw.loader.using() never resolves — measured: 25 modules stuck, all
+			// mw.loader.using() never resolves, measured: 25 modules stuck, all
 			// of them CSS. Opening this page in a background tab, which the
 			// toolbox link invites with a middle click, would hang for ever on
 			// "Loading the workspace…". So say what is happening, and start
 			// again the moment the tab is looked at.
 			// The retry is registered NOW, not inside the timeout below: Chrome
 			// does not merely throttle a hidden tab, it FREEZES it, and a frozen
-			// tab runs no timers at all — so a listener armed inside setTimeout
+			// tab runs no timers at all, so a listener armed inside setTimeout
 			// would never exist. visibilitychange still fires on waking.
 			$( document ).on( 'visibilitychange.cbu', function () {
 				if ( settled || document.hidden ) {
@@ -10748,9 +10748,9 @@
 			} );
 		}
 
-		// Sit next to "Upload file" in the toolbox: this is an upload tool, so
+		// Sit next to "Upload file" in the toolbox. This is an upload tool, so
 		// it belongs where someone already goes to upload.
-		// A real link to a real address: middle-click it, bookmark it, reload
+		// A real link to a real address. Middle-click it, bookmark it, reload
 		// into it after a crash. That is the point of moving off the modal.
 		var uploadLink = document.getElementById( 't-upload' );
 		mw.util.addPortletLink(
@@ -10759,7 +10759,7 @@
 			null, uploadLink ? uploadLink.nextSibling : null
 		);
 
-		// And offer the handoff exactly where the waiting happens: directly under
+		// And offer the handoff exactly where the waiting happens. Directly under
 		// UploadWizard's own "Select media files to share" button.
 		if ( mw.config.get( 'wgCanonicalSpecialPageName' ) === 'UploadWizard' ) {
 			attachToUploadWizard();
@@ -10771,7 +10771,7 @@
 	 * to share" button.
 	 *
 	 * UploadWizard builds that selector asynchronously and can take a very long
-	 * time to get there — on 2026-08-13 it did not finish at all in one browser,
+	 * time to get there, on 2026-08-13 it did not finish at all in one browser,
 	 * even with ?safemode=1, sitting on its spinner with ext.uploadWizard stuck
 	 * in state 'loaded'. So this watches the DOM rather than polling on a
 	 * deadline: whenever the anchor shows up, the button follows it.
@@ -10786,7 +10786,7 @@
 				return !!anchor;
 			}
 			var button = new OO.ui.ButtonWidget( {
-				label: 'Batch upload — describe first, upload in the background',
+				label: 'Batch upload, describe first, upload in the background',
 				icon: 'upload',
 				href: workspaceUrl()
 			} );
@@ -10970,7 +10970,7 @@
 		if ( !onWorkspacePage() ) {
 			return null;
 		}
-		// The bytes we kept come back first, and silently: no folder, no
+		// The bytes we kept come back first, and silently. No folder, no
 		// permission, no picker. Only what is still missing after that is worth
 		// bothering the user about.
 		return restoreBytes().then( function () {
@@ -10993,7 +10993,7 @@
 		storageError = ( error && error.message ) || 'storage unavailable';
 		// The way in still has to exist. Without a database the queue cannot
 		// run, but a page with no button and no message is indistinguishable
-		// from a script that was never installed — and the usual cause is a
+		// from a script that was never installed, and the usual cause is a
 		// forgotten tab, which the user can only fix if they are told.
 		try {
 			init();

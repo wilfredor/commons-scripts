@@ -508,7 +508,7 @@ t( 'the calendar is driven by the API CalendarWidget actually has', function () 
 	// "this.fCalendar.setValue is not a function", which stopped the forEach
 	// over the target rows: the first row got half a copy and the rest got
 	// nothing. mw.widgets.CalendarWidget is the odd one out among the widgets
-	// here — a `date` config with setDate/getDate, no setValue/getValue — and
+	// here, a `date` config with setDate/getDate, no setValue/getValue, and
 	// null, not '', is what clears it.
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
@@ -695,7 +695,7 @@ t( 'the summary reports the problems it has', function () {
 t( 'an empty queue says what to do instead of counting nothing', function () {
 	assert.strictEqual( lib.summaryText( { total: 0, done: 0, inFlight: 0,
 		stashed: 0, error: 0, undescribed: 0, unbound: 0 } ),
-	'No files yet — use Select files or Select folder to start' );
+	'No files yet, use Select files or Select folder to start' );
 } );
 
 t( 'every clause agrees in number', function () {
@@ -715,7 +715,7 @@ t( 'every clause agrees in number', function () {
 t( 'a file too big to assemble in one request goes through the job queue', function () {
 	// What [[User:Rillke/bigChunkedUpload.js]] does for a long video: async=1
 	// on every chunk, then checkstatus while the server assembles and
-	// publishes. Used only where it is needed — a synchronous answer is
+	// publishes. Used only where it is needed, a synchronous answer is
 	// simpler, and a job queue brings T61917 with it.
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
@@ -990,7 +990,7 @@ t( 'a preset keeps its colour across sessions', function () {
 
 t( 'any Commons licence template can be used, not only the listed ones', function () {
 	// Reported by a user uploading from Japan's QZSS site, which needs
-	// {{GJSTU-2.0}} — no fixed list would have guessed it.
+	// {{GJSTU-2.0}}, no fixed list would have guessed it.
 	var meta = { license: lib.CUSTOM_LICENSE, licenseCustom: 'GJSTU-2.0' };
 	assert.strictEqual( lib.licenseWikitext( meta ), '{{GJSTU-2.0}}' );
 	meta.licenseCustom = '{{GJSTU-2.0}}';
@@ -2010,7 +2010,7 @@ t( 'keeps each file own extension', function () {
  * real on 2026-08-13: a span replacement in the source deleted a declaration
  * while leaving the references behind, and the Details button threw. Cheap
  * guard: every widget the fieldset lays out must be constructed in the same
- * function. A bare `this.x = x;` must NOT vouch for it — that was the line left
+ * function. A bare `this.x = x;` must NOT vouch for it, that was the line left
  * behind both times.
  */
 var fs = require( 'fs' );
@@ -2146,7 +2146,7 @@ t( 'a file never loses the licence it already carries', function () {
 t( 'files dropped anywhere in the workspace are taken, not opened', function () {
 	// The dragover handler tells the browser a drop is allowed across the whole
 	// panel. Anything not claimed on drop is then handled by the browser, which
-	// navigates to the file — closing the workspace and aborting the uploads.
+	// navigates to the file, closing the workspace and aborting the uploads.
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	var fn = source.slice( source.indexOf( 'function onFolderDrop' ),
@@ -2210,7 +2210,7 @@ t( 'presets are applied beside the files and managed in Settings', function () {
 	var list = source.slice( source.indexOf( 'function renderPresetList' ),
 		source.indexOf( 'dlg.renameButton = new' ) );
 
-	// The bar beside the files offers no way to change a preset — a panel of
+	// The bar beside the files offers no way to change a preset, a panel of
 	// greyed-out managing controls reads as a broken screen.
 	[ 'Delete this preset', 'Edit this preset', 'Make default' ].forEach(
 		function ( managing ) {
@@ -2454,7 +2454,7 @@ t( 'nothing in the workspace is used before it is created', function () {
 		source.indexOf( 'function mountWorkspace()' ) );
 	// Only STRAIGHT-LINE code is ordered. A mention inside a nested function
 	// runs whenever that function is called, which is always after the build,
-	// so those bodies are blanked out first — keeping the offsets, so the
+	// so those bodies are blanked out first, keeping the offsets, so the
 	// positions still line up with the original text.
 	var ws = ( function ( text ) {
 		var out = text.split( '' ), i = text.indexOf( 'function', 30 );
@@ -2520,8 +2520,8 @@ t( 'no widget is appended into two different places', function () {
 		appended[ name ] = ( appended[ name ] || 0 ) + 1;
 	}
 	// Only a BARE dlg.foo.$element is a placement. Followed by "." or "[" it is
-	// the receiver of a call — dlg.content.$element.append(...) places other
-	// widgets, it does not place itself — and counting those made this fail on
+	// the receiver of a call, dlg.content.$element.append(...) places other
+	// widgets, it does not place itself, and counting those made this fail on
 	// code that was correct, which is how a guard gets weakened until it is
 	// useless.
 	( ws.match( /dlg\.(\w+)\.\$element(?![.[\w])/g ) || [] ).forEach( function ( m ) {
@@ -2689,7 +2689,7 @@ t( 'folders are remembered as a list, not one at a time', function () {
 
 t( 'a button that says publish, publishes', function () {
 	// "Publish anyway" and "Retry" only marked the file: pump() does nothing
-	// while the queue is paused, so the user had to press Publish as well —
+	// while the queue is paused, so the user had to press Publish as well,
 	// two steps for one decision.
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );

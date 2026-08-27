@@ -2,8 +2,8 @@
  * Unit tests for fpc-voter.js pure modules (Wikitext, Metrics, Util).
  * Run: node fpc-voter.test.js
  * Fixtures:
- *   fpc-voter-fixtures.json          — 5 real nomination wikitexts
- *   fpc-voter-imageinfo-sample.json  — live imageinfo for 3 real files
+ *   fpc-voter-fixtures.json, 5 real nomination wikitexts
+ *   fpc-voter-imageinfo-sample.json, live imageinfo for 3 real files
  */
 'use strict';
 var assert = require( 'assert' );
@@ -107,7 +107,7 @@ test( 'declared Alternative + 2 lead images => alt nomination', function () {
 } );
 
 /* ---------------- vote attribution (the critical fixes) ---------------- */
-group( 'findUserVotes — attribution' );
+group( 'findUserVotes, attribution' );
 test( 'CRITICAL: :*-reply does not steal the vote above it', function () {
     // line 20 {{Oppose}} by Wolverine X-eye, line 21 :* reply by Yann
     var wolv = W.findUserVotes( HOCHIMINH, 'Wolverine X-eye' );
@@ -480,7 +480,7 @@ test( '35mm-equiv vs sensor crop is crop-mode aware (no false positives on crop 
         return F( meta, ii || null, mk, md, C( mk, md, meta ) );
     }
     var lvl = function ( r ) { return r ? r.level : 'ok'; };
-    // Nikon D7100 160→320: the 1.3× DX crop case — must be at most INFO, never a strong warn.
+    // Nikon D7100 160→320: the 1.3× DX crop case, must be at most INFO, never a strong warn.
     assert.strictEqual( lvl( check( 'NIKON CORPORATION', 'NIKON D7100', 160, 320 ) ), 'info' );
     // APS-C 1.5× base (100→150) → OK.
     assert.strictEqual( lvl( check( 'NIKON CORPORATION', 'NIKON D7100', 100, 150 ) ), 'ok' );
@@ -610,7 +610,7 @@ test( 'genre technique flags: deep-DoF genres flag wide aperture / high ISO; oth
     // Non-deep-DoF genres are exempt (wildlife shoots wide; astro aperture is bimodal).
     assert.strictEqual( T( { key: 'wildlife', label: 'wildlife' }, { FNumber: '28/10' } ).length, 0 );
     assert.strictEqual( T( { key: 'astro', label: 'astrophotography' }, { FNumber: '14' } ).length, 0 );
-    // Never a hard fail — info-level only.
+    // Never a hard fail, info-level only.
     assert.ok( T( land, { FNumber: '28/10', ISOSpeedRatings: '6400' } ).every( function ( f ) { return f.level === 'info'; } ) );
 } );
 
@@ -646,7 +646,7 @@ test( 'author FP lookup aliases renamed users (The Photographer = Wilfredor)', f
     assert.deepStrictEqual( lib.engine.userAliases( 'Wilfredor' ), [ 'Wilfredor', 'The Photographer' ] );
     var qs = lib.engine.fpSearchQueries( { user: 'The Photographer' } );
     // Must search the User: credit-line link, not the bare name (else a username
-    // like "Granada" also matches files merely about Granada, Spain — the 58-FP bug).
+    // like "Granada" also matches files merely about Granada, Spain, the 58-FP bug).
     assert.deepStrictEqual( qs, [
         'insource:"featured=1" insource:"User:The Photographer"',
         'insource:"featured=1" insource:"User:Wilfredor"'
@@ -669,12 +669,12 @@ test( 'lensInfo: matches named lenses, ignores generic EXIF strings', function (
     assert.ok( macro && macro.macro === true && macro.maxAp === 2.8, 'macro lens recognised' );
     var tele = lib.engine.lensInfo( 'FE 200-600mm F5.6-6.3 G OSS' );
     assert.ok( tele && tele.focal[ 1 ] === 600, 'telephoto recognised' );
-    // Generic EXIF (no model) must NOT match — no data is safer than wrong data.
+    // Generic EXIF (no model) must NOT match, no data is safer than wrong data.
     assert.strictEqual( lib.engine.lensInfo( '600.0 mm f/4.0' ), null );
     assert.strictEqual( lib.engine.lensInfo( '18.0-55.0 mm f/3.5-5.6' ), null );
     assert.strictEqual( lib.engine.lensInfo( '' ), null );
 } );
 
 /* ---------------- summary ---------------- */
-console.log( '\n' + ( fail === 0 ? '✅ ALL PASS' : '❌ FAIL' ) + ' — ' + pass + ' passed, ' + fail + ' failed' );
+console.log( '\n' + ( fail === 0 ? '✅ ALL PASS' : '❌ FAIL' ) + ', ' + pass + ' passed, ' + fail + ' failed' );
 process.exit( fail === 0 ? 0 : 1 );

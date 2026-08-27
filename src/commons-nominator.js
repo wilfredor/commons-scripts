@@ -1,24 +1,24 @@
 // [[Category:User scripts by Wilfredor|commons-nominator]] <nowiki>
 /*
- * Commons Nominator — Wilfredor
+ * Commons Nominator, Wilfredor
  *
  * Adds "Nominate for…" links on Commons File: pages for the three
  * image-quality processes, and files the nomination with ONE edit per
- * explicit click (strictly human-paced — nothing is written without a click):
+ * explicit click (strictly human-paced, nothing is written without a click):
  *
- *   • 🌟 Featured Picture (FPC)  — creates the nomination subpage and
+ *   • 🌟 Featured Picture (FPC), creates the nomination subpage and
  *       transcludes it at the top of the candidate list. Enforces the
  *       2-active-nomination cap (rule 11).  [extracted from fpc-archiver.js]
- *   • 🅀 Quality Image (QIC)      — adds one gallery line under today's UTC
+ *   • 🅀 Quality Image (QIC), adds one gallery line under today's UTC
  *       date heading on the QIC candidate list. Enforces the 5-per-day cap.
- *   • Ⓥ Valued Image (VIC)        — creates the nomination subpage and appends
+ *   • Ⓥ Valued Image (VIC), creates the nomination subpage and appends
  *       the file to the {{VICs}} list. No daily/open cap (per-scope uniqueness
  *       is a reviewer judgement, surfaced as a reminder).
  *
  * The FP nomination flow (button + dialog + gallery picker + submit) was moved
  * out of fpc-archiver.js verbatim; the archiver is now the closer + EXIF panel
  * only. The deep image-quality engine (camera DB, diffraction, sharpness) is
- * NOT duplicated here — the dialog shows lightweight, objective hard-rule
+ * NOT duplicated here, the dialog shows lightweight, objective hard-rule
  * checks only.
  *
  * Install: add to Special:MyPage/common.js
@@ -30,7 +30,7 @@
     var ns = mw.config.get( 'wgNamespaceNumber' );
     var page = mw.config.get( 'wgPageName' ) || '';
     var isFilePage = ns === 6 && /^File:/.test( page );
-    // FPC nomination-subpage editor — the rule-11 banner guard (moved from
+    // FPC nomination-subpage editor, the rule-11 banner guard (moved from
     // fpc-archiver.js). Fires when the user manually opens the editor for a
     // brand-new FPC nomination subpage (File:/Set/removal variants).
     var isFpcEditPage = /^Commons:Featured[ _]picture[ _]candidates\/(File:|Set\/|removal\/)/.test( page );
@@ -357,7 +357,7 @@
 
     function detectUploader( wt ) {
         // The nominator is the user whose signature is closest to (immediately
-        // before) the FIRST UTC timestamp in the wikitext — that signature is
+        // before) the FIRST UTC timestamp in the wikitext, that signature is
         // the one the nominator added when creating the nomination.
         // Common patterns:
         //   *{{Info}} … Created by [[User:Creator]] – nominated by --[[User:Nominator]] (talk) 12:00, 1 Jan 2026 (UTC)
@@ -479,7 +479,7 @@
     // #filetoc is a plain <ul> in this skin: MediaWiki no longer lays its items
     // out inline, so every gadget that appends to it adds another bullet on
     // another line. Four one-word actions became a four-line list above the
-    // photograph. They are a row of actions, so they are laid out as one —
+    // photograph. They are a row of actions, so they are laid out as one,
     // and the row covers whatever other gadgets put there too, which is the
     // point: they belong together.
     var filetocStyled = false;
@@ -625,8 +625,8 @@
     // Make a user free-text field safe to interpolate into a wiki template
     // parameter. Returns { ok, value, error }. It does NOT blindly entity-encode
     // braces (VIC scopes legitimately contain [[links]] and {{c|…}} templates);
-    // instead it REQUIRES the field to be brace/bracket balanced — so it can
-    // never close the surrounding template early or leak the rest of the page —
+    // instead it REQUIRES the field to be brace/bracket balanced, so it can
+    // never close the surrounding template early or leak the rest of the page,
     // and converts only TOP-LEVEL pipes to {{!}} (pipes inside [[…]] / {{…}}
     // are left intact). Unbalanced input is rejected so the caller can ask the
     // user to fix it rather than silently writing corrupt wikitext to a shared
@@ -673,7 +673,7 @@
             if ( stillFar.length < 2 ) return;
             renderActiveNomLimitBanner( user, stillFar );
         } ).catch( function ( err ) {
-            // Do NOT silently swallow a read failure: that would look like
+            // Do NOT silently swallow a read failure. That would look like
             // "0 active nominations" and let the user save a 3rd concurrent
             // nomination past rule 11. Make the failure visible so they can
             // re-check manually before saving.
@@ -734,7 +734,7 @@
                         if ( /\{\{\s*Withdraw\s*[}|]/i.test( wt ) ) return;
                         if ( /\{\{\s*FPX\s*[}|]/i.test( wt ) ) return;
                         if ( /\{\{\s*FPD\s*[}|]/i.test( wt ) ) return;
-                        // Detect nomination date — the first UTC timestamp in wikitext.
+                        // Detect nomination date, the first UTC timestamp in wikitext.
                         var ts = firstUtcTimestamp( wt );
                         if ( !ts ) return;
                         var daysOld = ( Date.now() - ts.getTime() ) / 86400000;
@@ -832,14 +832,14 @@
         if ( !/^File:/.test( pageName ) ) return;
         var user = _user;
         if ( !user ) return;
-        // Skip if file is already a featured picture (has FPpromoted template)
-        // — quick heuristic via category check would require an extra request,
+        // Skip if file is already a featured picture (has FPpromoted template),
+        // quick heuristic via category check would require an extra request,
         // so we just allow nomination and let the wiki rules check duplicates.
         // Insert the nominate link in MULTIPLE places so the user always sees
         // it regardless of skin / gadget conflicts:
         //   1. As an <li> inside #filetoc (the "File · File history · File
         //      usage on Commons · Metadata" bar) so it sits next to the QI
-        //      nominator gadget link — that's where users actually look on a
+        //      nominator gadget link, that's where users actually look on a
         //      file page.
         //   2. As a portlet link in p-cactions (Vector 2022 "More" dropdown,
         //      tab on legacy Vector) so it shows up in the skin chrome too.
@@ -858,12 +858,12 @@
             aLink.title = TITLE_DESC;
             li.appendChild( aLink );
             // Append at the END so the QI nominator (which prepends) stays
-            // visually first — both coexist without fighting for first slot.
+            // visually first, both coexist without fighting for first slot.
             fileToc.appendChild( li );
             link = aLink;
             try { console.log( '[fpc-archiver] Nominate link added to #filetoc' ); } catch (e) {}
         }
-        // Always also add a portlet link (different id) as a backup target —
+        // Always also add a portlet link (different id) as a backup target,
         // useful when the user's custom CSS hides #filetoc or when something
         // else clears it after our insertion.
         var portletLink = mw.util.addPortletLink(
@@ -885,7 +885,7 @@
             }
         }
         if ( !link ) {
-            try { console.warn( '[fpc-archiver] Could not insert Nominate link — no #filetoc and no portlet target' ); } catch (e) {}
+            try { console.warn( '[fpc-archiver] Could not insert Nominate link, no #filetoc and no portlet target' ); } catch (e) {}
             return;
         }
 
@@ -893,7 +893,7 @@
         // being nominated?" check fire in parallel. The link is held disabled
         // (pointer-events:none + faded) until BOTH resolve so a fast click
         // never opens a Nominate dialog for a file that already has an
-        // active nomination — the dialog would just alert "Cannot nominate"
+        // active nomination, the dialog would just alert "Cannot nominate"
         // anyway, so the gate avoids the confusing intermediate state.
         link.style.pointerEvents = 'none';
         link.style.opacity = '0.6';
@@ -931,7 +931,7 @@
             if ( a.isFP ) {
                 li.classList.add( 'fpc-nominate-already-fp', 'cn-disabled' );
                 link.setAttribute( 'aria-disabled', 'true' );
-                link.title = 'Inactive — already a Featured Picture; it can\'t be nominated again.';
+                link.title = 'Inactive, already a Featured Picture; it can\'t be nominated again.';
             } else if ( a.isQI && a.isVI ) {
                 li.classList.add( 'fpc-nominate-qi-vi' );
                 link.textContent = '🌟 Nominate for FP (QI + VI ✓)';
@@ -949,7 +949,7 @@
 
         link.addEventListener( 'click', function ( e ) {
             e.preventDefault();
-            // Inactive when already a Featured Picture — bail before any
+            // Inactive when already a Featured Picture, bail before any
             // "Checking…"/network so the link does nothing (the tooltip explains).
             if ( ( link.closest( 'li' ) || link ).classList.contains( 'cn-disabled' ) ) return;
             link.style.opacity = '0.5';
@@ -1004,7 +1004,7 @@
         } );
     }
 
-    // Detect Featured Picture / Quality Image / Valued Image assessments —
+    // Detect Featured Picture / Quality Image / Valued Image assessments,
     // primarily via the templates that the assessment processes add to the
     // file's description page, with category membership as fallback. All three
     // are independent tracks on Commons; a file can hold any combination.
@@ -1020,7 +1020,7 @@
             var wt = ( p.revisions && p.revisions[ 0 ] && p.revisions[ 0 ].slots && p.revisions[ 0 ].slots.main && p.revisions[ 0 ].slots.main.content ) || '';
             var cats = ( p.categories || [] ).map( function ( c ) { return c.title; } );
 
-            // Template-level detection (primary signal — these are placed
+            // Template-level detection (primary signal, these are placed
             // directly by the assessment process).
             //   FP: {{Featured picture}}, {{FP}}, {{Assessments|...featured=1...}}
             //   QI: {{QualityImage}}, {{Quality image}}
@@ -1030,7 +1030,7 @@
             var qiTplRe = /\{\{\s*(?:QualityImage|Quality[ _]image)\b/i;
             var viTplRe = /\{\{\s*(?:Valued[ _]image|VI)\s*[|}]/i;
 
-            // Category-level detection (fallback — covers cases where the
+            // Category-level detection (fallback, covers cases where the
             // bot updated the category but the descriptive template was
             // already removed or not yet added)
             var fpCatRe = /^Category:Featured (?:pictures? on Wikimedia Commons|pictures? by User:|pictures? of |picture(?: of the (?:day|year))?)/i;
@@ -1061,7 +1061,7 @@
         } );
     }
 
-    // Check if a File: page already has an open FPC nomination — i.e. the
+    // Check if a File: page already has an open FPC nomination, i.e. the
     // candidate-list page transcludes its candidate subpage (including any
     // renomination variants like .../File:X.jpg/2).
     function checkFileAlreadyNominated( filePageName, api ) {
@@ -1093,8 +1093,8 @@
     function showNominationDialog( filePageName, user, api ) {
         var fileTitle = filePageName.replace( /^File:/, '' ).replace( /_/g, ' ' );
         // Declared at the dialog-host scope (not inside the .then callback
-        // below) so the submit click handler — which lives inside renderDialog
-        // and fires much later — can close over it. Assigned once the author
+        // below) so the submit click handler, which lives inside renderDialog
+        // and fires much later, can close over it. Assigned once the author
         // fetch resolves.
         var authorParsed = null;
         var originalUploader = null;
@@ -1121,7 +1121,7 @@
             return smartSuggestGallery( cats, iconMap, api ).then( function ( smart ) {
                 var suggested = smart || suggestGallery( cats, '' );
                 // Only pre-fill when the suggested gallery actually exists on
-                // Commons — avoids the embarrassment of pre-filling a
+                // Commons, avoids the embarrassment of pre-filling a
                 // redlinked path that the user would then have to debug.
                 if ( !suggested ) {
                     renderDialog( originalUploader, needsNotify, null );
@@ -1155,7 +1155,7 @@
                     'Notify <b>' + escapeAttr( originalUploader ) + '</b> on their talk page (in English)</label>'
                 : '';
             dialog.innerHTML =
-                // Header: single compact line — title + close button.
+                // Header: single compact line, title + close button.
                 '<div class="fpc-nominate-header">' +
                 '  <div class="fpc-nominate-title">Nominate <i>' + escapeAttr( fileTitle ) + '</i> for Featured Picture</div>' +
                 '  <button type="button" class="fpc-nominate-close" title="Close (Esc)">×</button>' +
@@ -1174,7 +1174,7 @@
                 '        <div class="fpc-nominate-gallery-tree"></div>' +
                 '      </div>' +
                 ( suggestedGallery
-                    ? '      <div class="fpc-nominate-gallery-hint">📂 Pre-filled from this file\'s categories — verify it matches your subject.</div>'
+                    ? '      <div class="fpc-nominate-gallery-hint">📂 Pre-filled from this file\'s categories, verify it matches your subject.</div>'
                     : '' ) +
                 '    </section>' +
 
@@ -1286,7 +1286,7 @@
             // submit a redlink). Bound only after dialog mounts because we
             // need both the input and its suggest container in the DOM.
             setupGalleryAutocomplete( galleryInput, dialog.querySelector( '.fpc-nominate-gallery-suggest' ), api );
-            // In-dialog gallery navigator. Always visible — autocomplete and
+            // In-dialog gallery navigator. Always visible, autocomplete and
             // tree-pick are complementary, no toggle. Starts at the parent of
             // the pre-filled suggestion (or root) so siblings are visible.
             setupGalleryTreeBrowser(
@@ -1306,7 +1306,7 @@
 
             // Kick off the readiness check asynchronously so the dialog
             // renders immediately. Submit stays enabled regardless of the
-            // result — the panel is informational, not a blocker.
+            // result, the panel is informational, not a blocker.
             var readinessBody = dialog.querySelector( '.fpc-nominate-readiness-body' );
             fetchPreSubmitReadiness( filePageName, api ).then( function ( data ) {
                 renderPreSubmitReadiness( data, readinessBody );
@@ -1392,7 +1392,7 @@
     // Extract the |Author= line from the file's Information / Artwork / Art
     // Photo template, plus any username embedded in it (the typical patterns
     // are [[User:X|…]], {{u|X}}, {{User:X}}, or a Special:Contributions link).
-    // Falls back to the raw text when no username can be identified — callers
+    // Falls back to the raw text when no username can be identified, callers
     // that want to dedupe against the uploader/nominator should only treat
     // the username as identity-comparable.
     function fetchAuthorFromInformation( filePageName, api ) {
@@ -1433,7 +1433,7 @@
                 end = i;
                 // Allow the value to continue across a newline if the next
                 // non-whitespace char is not a new pipe (covers multi-line
-                // author fields). Single-line is fine — break.
+                // author fields). Single-line is fine, so break.
                 if ( ch === '\n' ) {
                     var rest = wt.slice( i + 1 ).match( /^\s*/ );
                     var afterWs = i + 1 + ( rest ? rest[ 0 ].length : 0 );
@@ -1489,7 +1489,7 @@
         var N = nominator || null;
         function userLink( u ) { return '[[User:' + u + '|' + u + ']]'; }
         // Pick a display token for the author. If no username, use raw text
-        // (escape any wikilinks the field already contains is unnecessary —
+        // (escape any wikilinks the field already contains is unnecessary,
         // the value comes verbatim from the file's Information template).
         var aLink = A ? userLink( A ) : ( Araw || null );
         var uLink = U ? userLink( U ) : null;
@@ -1523,10 +1523,10 @@
     // own work (the QIC link is disabled on any file that isn't yours). "Own
     // work" is recognised from the file page when EITHER signal holds:
     //   1. the |Author=/|artist=/|photographer= field resolves to the current
-    //      user — a [[User:X]] / {{u|X}} / {{User:X}} / Special:Contributions
+    //      user, a [[User:X]] / {{u|X}} / {{User:X}} / Special:Contributions
     //      link, or the owner's own {{Creator:…}} template (see parseAuthorField).
     //   2. the description carries an own-work marker ({{own}}, {{own work}} or
-    //      {{self}}) AND the file's ORIGINAL uploader is the current user — an
+    //      {{self}}) AND the file's ORIGINAL uploader is the current user, an
     //      own-work template asserts "uploader == author", so it only proves the
     //      current user's authorship when the uploader is the current user.
     // Everything else (another Wikimedian's own work, a third party's
@@ -1553,7 +1553,7 @@
     // One API round-trip: the file wikitext (author + own-work marker) plus the
     // original uploader (imageinfo, oldest revision) → the computeOwnWork()
     // verdict. On a read error it resolves { isOwn:true, unknown:true } so the
-    // link is NOT falsely disabled at load — the click-time re-check gates the
+    // link is NOT falsely disabled at load, the click-time re-check gates the
     // actual nomination, and a persistent network failure there surfaces the
     // generic precondition error instead of a wrong "not your own work" claim.
     function checkFileOwnWork( filePageName, user, api ) {
@@ -1574,7 +1574,7 @@
         } );
     }
 
-    // Reason clause appended to the "limited to your own work" message: name the
+    // Reason clause appended to the "limited to your own work" message. Name the
     // credited author, else the uploader, when known.
     function ownWorkReason( ow ) {
         if ( ow && ow.author && ow.author.username ) return ' (this file credits ' + ow.author.username + ').';
@@ -1627,7 +1627,7 @@
                 ids: 'M' + ii.__pageid,
                 // M-entities expose statements (not claims). Request 'claims'
                 // because the API does not recognise 'statements' as a prop
-                // name — the server then populates the response under either
+                // name, the server then populates the response under either
                 // statements or claims and we check both keys.
                 props: 'labels|claims',
                 format: 'json', formatversion: 2
@@ -1642,7 +1642,7 @@
             return miPromise.then( function ( mi ) {
                 ii.__mediaInfoStatements = mi.statements;
                 ii.__mediaInfoLabels = mi.labels;
-                // Lightweight hard-rule checks only — the full quality engine
+                // Lightweight hard-rule checks only, the full quality engine
                 // (runChecks) stays in fpc-archiver.js and is not duplicated here.
                 var checks = runLightChecks( ii );
                 // MediaInfo caption: accept either a non-empty Wikibase label
@@ -1655,7 +1655,7 @@
                     /\|\s*[Dd]escription\s*=\s*[^\n|{][^\n|]*/.test( wt );
                 if ( !hasLabel && !hasInfoDescription ) {
                     checks.push( { name: 'MediaInfo caption empty', pass: false,
-                        note: 'No caption is set in MediaInfo for any language and the Information template has no description either. Add a short caption on the file page before submitting — reviewers expect at least a one-sentence description.' } );
+                        note: 'No caption is set in MediaInfo for any language and the Information template has no description either. Add a short caption on the file page before submitting, reviewers expect at least a one-sentence description.' } );
                 }
                 // Depicts: accept P180 OR a template-based equivalent
                 // ({{Depicts}}, {{Wikidata}}, {{Object location}}, etc.).
@@ -1671,7 +1671,7 @@
     }
 
     // Render the verdict pill + 3-5 most-relevant signals into the dialog's
-    // readiness body. Severity is a copy of renderReadinessBadge's heuristic —
+    // readiness body. Severity is a copy of renderReadinessBadge's heuristic,
     // critical issues bubble to the top, the rest collapse into a "+ N more".
     function renderPreSubmitReadiness( data, container ) {
         var checks = data.checks || [];
@@ -1695,13 +1695,13 @@
             pill.textContent = '⚠ Risky (' + failed.length + ' issues, severity ' + Math.min( 5, Math.ceil( score / 2 ) ) + '/5)';
         }
         container.appendChild( pill );
-        // Critical first, then the rest. Cap at 5 lines — overflow into "more".
+        // Critical first, then the rest. Cap at 5 lines, overflow into "more".
         failed.sort( function ( a, b ) {
             return ( criticalRe.test( b.name ) ? 1 : 0 ) - ( criticalRe.test( a.name ) ? 1 : 0 );
         } );
         var lines = document.createElement( 'div' );
         lines.className = 'fpc-nominate-readiness-lines';
-        // Right column has room — show every issue with the full explanation
+        // Right column has room, show every issue with the full explanation
         // visible inline (no truncation, no hover-to-reveal). Severity badge in
         // front of the name makes the priority scannable.
         var maxShown = 8;
@@ -1775,7 +1775,7 @@
                 }
                 item.innerHTML = label;
                 item.addEventListener( 'mousedown', function ( e ) {
-                    // mousedown not click — fires before blur so the dropdown
+                    // mousedown not click, fires before blur so the dropdown
                     // doesn't close before our handler runs.
                     e.preventDefault();
                     input.value = r;
@@ -1789,7 +1789,7 @@
         }
 
         function search( raw ) {
-            // Strip section anchor for the search — galleries are pages, anchors
+            // Strip section anchor for the search, galleries are pages, anchors
             // are headings inside them. The user types "Plants/Asterales#Subfamily"
             // but we search "Plants/Asterales".
             var q = raw.split( '#' )[ 0 ].trim();
@@ -1821,7 +1821,7 @@
                         return true;
                     } );
                 render( paths, q );
-            } ).fail( function () { /* silent — autocomplete is best-effort */ } );
+            } ).fail( function () { /* silent, autocomplete is best-effort */ } );
         }
 
         input.addEventListener( 'input', function () {
@@ -2102,7 +2102,7 @@
     // that matches a known FP gallery leaf name (e.g., file in [[Category:
     // Felis catus]] → parent has "Felidae" → grandparent has "Carnivora",
     // which matches the gallery "Animals/Mammals/Carnivora"). Falls back to
-    // null when nothing in two hops matches — caller can then drop to the
+    // null when nothing in two hops matches, caller can then drop to the
     // rule-based suggestGallery() heuristic.
     function smartSuggestGallery( catNames, iconMap, api ) {
         if ( !iconMap || !catNames || !catNames.length ) return Promise.resolve( null );
@@ -2110,7 +2110,7 @@
         // gallery path (e.g. "Animals/Mammals/Carnivora"); we key by the last
         // segment. When a leaf name exists under several tops (e.g. "People" is
         // both the top-level "People" gallery AND "Non-photographic
-        // media/People") prefer the SHALLOWEST, most general path — the safe
+        // media/People") prefer the SHALLOWEST, most general path, the safe
         // guess. Preferring the deepest path used to send a portrait photo to
         // "Non-photographic media/People". Unique leaves (Carnivora,
         // Passeriformes, Cityscapes…) resolve the same either way.
@@ -2167,7 +2167,7 @@
                     if ( hit ) return hit;
                 }
             }
-            // Pass 2: substring match — pick the longest leaf name that
+            // Pass 2: substring match, pick the longest leaf name that
             // appears as a word inside the category. Bounded to leaves ≥ 5
             // chars so short noun matches ("Art", "Sea") don\'t fire on
             // unrelated cats. Picks the longest match if many fit.
@@ -2208,7 +2208,7 @@
     }
 
     // Returns the (deduplicated) set of parent categories of the given list of
-    // category names. One API call regardless of input size — capped at 50
+    // category names. One API call regardless of input size, capped at 50
     // titles per request (the MW limit) so we slice if a Wikidata-rich file
     // has more than that many topical cats.
     function fetchParentCategories( catNames, api ) {
@@ -2252,7 +2252,7 @@
         var iconMapResolving = false;
 
         // Initial position: parent of the pre-filled suggestion so the user
-        // sees siblings — most useful entry point. Empty input → root.
+        // sees siblings, most useful entry point. Empty input → root.
         var startPath = ( input.value || '' ).split( '#' )[ 0 ].replace( /\/$/, '' );
         if ( startPath && startPath.indexOf( '/' ) >= 0 ) {
             startPath = startPath.slice( 0, startPath.lastIndexOf( '/' ) );
@@ -2280,7 +2280,7 @@
                 if ( current !== prefix ) return; // user navigated away
                 renderLevel( prefix, data );
             } ).catch( function () {
-                tree.innerHTML = '<div class="fpc-nominate-gallery-tree-empty">Could not load — try again.</div>';
+                tree.innerHTML = '<div class="fpc-nominate-gallery-tree-empty">Could not load, try again.</div>';
             } );
         }
 
@@ -2288,7 +2288,7 @@
             if ( cache[ prefix ] ) return Promise.resolve( cache[ prefix ] );
             // Two concurrent calls: (1) child pages under this prefix via
             // allpages, (2) sections of the page AT this prefix (if it exists)
-            // via parse — only meaningful when prefix is non-empty.
+            // via parse, only meaningful when prefix is non-empty.
             var fullPrefix = FULL_PREFIX + ( prefix ? prefix + '/' : '' );
             var childrenP = api.get( {
                 action: 'query',
@@ -2307,10 +2307,10 @@
                 var children = [];
                 // 2-3 letter all-lowercase segments are ISO-639 language codes
                 // (de, es, fr, ja, ru, zh-…) for translated gallery indexes
-                // maintained by each language community — NOT nomination
+                // maintained by each language community, NOT nomination
                 // targets. Filter them out at the root level so the user
                 // sees content galleries (Plants, Animals, …) only. Deeper
-                // levels keep all children — they're already content paths.
+                // levels keep all children, they're already content paths.
                 var isRoot = !prefix;
                 var LANG_CODE_RE = /^[a-z]{2,3}(?:-[a-z0-9]+)?$/;
                 // Skip subpages that aren\'t real gallery destinations:
@@ -2345,7 +2345,7 @@
             } ).then( function ( res ) {
                 var secs = ( res && res.parse && res.parse.sections ) || [];
                 // sec.line may contain HTML (bold, italics, links). Strip tags
-                // for display. Filter out "Gallery of <page>" — that's the
+                // for display. Filter out "Gallery of <page>", that's the
                 // page-level boilerplate heading, not a useful subsection
                 // anchor (selecting it is equivalent to picking the page
                 // without an anchor at all).
@@ -2437,8 +2437,8 @@
                     item.className = 'fpc-nominate-gallery-tree-item';
                     var name = path.split( '/' ).pop();
                     var label = escapeAttr( name );
-                    // Prefer the navbox icon from Template:Commons FP galleries
-                    // — it gives a visual cue (silhouette, emoji) that matches
+                    // Prefer the navbox icon from Template:Commons FP galleries,
+                    // it gives a visual cue (silhouette, emoji) that matches
                     // what Commons uses elsewhere. Fallback to 📁 if no entry.
                     var icon = iconMap && iconMap[ path ];
                     var iconHtml = icon
@@ -2526,7 +2526,7 @@
         var content = buildNominationTemplate( filePageName, fileTitle, user, gallery, comment, selfSupport, attribution );
         // Re-check rule 11 HERE, not only when the dialog opened. The FP dialog
         // carries a gallery tree browser and a readiness panel, so users sit in
-        // it for minutes — long enough to file another nomination from a second
+        // it for minutes, long enough to file another nomination from a second
         // tab, or for one to have been filed already. QIC and VIC both re-check
         // at submit; FP was the exception. A failed read rejects rather than
         // reading as "0 active nominations".
@@ -2598,7 +2598,7 @@
                 summary: 'Adding [[' + pretty + ']] to candidate list ' +
                     '(via [[User:Wilfredor/commons-nominator.js|commons-nominator]])',
                 // Pin the edit. Without this a nomination filed by someone else
-                // between our read and this write is silently overwritten — its
+                // between our read and this write is silently overwritten, its
                 // transclusion vanishes while its subpage lives on. Every other
                 // list writer here (QIC, VIC, en.wp) already pins; this was the
                 // one that didn't.
@@ -2629,7 +2629,7 @@
         // wpImageAnnotator wrapper makes the image render centred + enables
         // the image-notes gadget; without it the image floats left and the
         // page looks broken). FPVotingPeriodFlag carries the unix timestamp
-        // when the 9-day voting period ends — FPCBot reads this for its
+        // when the 9-day voting period ends, FPCBot reads this for its
         // expiry checks.
         var lines = [];
         lines.push( '===[[:' + pretty + ']]===' );
@@ -2747,7 +2747,7 @@
         var link = addFileActionLink( 'pt-qic-nominate', '🅀 Nominate for QI',
             'Nominate this file for Quality Image (max 5 per day)' );
         if ( !link ) return;
-        // Soft styling hint once we know the assessment + own-work state: grey
+        // Soft styling hint once we know the assessment + own-work state. Grey
         // the link out when the file is already a Quality Image OR is not the
         // current user's own work (QIC is limited to your own work).
         Promise.all( [
@@ -2759,19 +2759,19 @@
             if ( a.isQI ) {
                 li.classList.add( 'cn-already', 'cn-disabled' );
                 link.setAttribute( 'aria-disabled', 'true' );
-                link.title = 'Inactive — this file is already a Quality Image' +
+                link.title = 'Inactive, this file is already a Quality Image' +
                     ( a.qiCategory ? ' (in "' + a.qiCategory + '").' : '.' );
             } else if ( ow && ow.isOwn === false ) {
                 li.classList.add( 'cn-notown', 'cn-disabled' );
                 link.setAttribute( 'aria-disabled', 'true' );
-                link.title = 'Inactive — Quality Image nominations are limited to your own work' +
+                link.title = 'Inactive, Quality Image nominations are limited to your own work' +
                     ownWorkReason( ow );
             }
         } ).catch( function () {} );
 
         link.addEventListener( 'click', function ( e ) {
             e.preventDefault();
-            // Inactive when the file is already a Quality Image — bail out BEFORE
+            // Inactive when the file is already a Quality Image, bail out BEFORE
             // any "Checking…"/network, so the link does nothing at all (like the
             // FP link, which doesn't act on already-featured files).
             if ( ( link.closest( 'li' ) || link ).classList.contains( 'cn-disabled' ) ) return;
@@ -2789,7 +2789,7 @@
                 var list = r[ 1 ];
                 var ow = r[ 2 ];
                 if ( assess.isQI ) {
-                    // Safety net (in case the class wasn't applied yet): still inert.
+                    // Safety net (in case the class wasn't applied yet). Still inert.
                     ( link.closest( 'li' ) || link ).classList.add( 'cn-already', 'cn-disabled' );
                     return;
                 }
@@ -2797,7 +2797,7 @@
                     // Own-work gate: QIC is limited to your own work. Disable the
                     // link too so a second click is inert (matches the already-QI
                     // path). Only reached when the load-time check hadn't resolved
-                    // yet — otherwise the cn-disabled early-return above fires.
+                    // yet, otherwise the cn-disabled early-return above fires.
                     ( link.closest( 'li' ) || link ).classList.add( 'cn-notown', 'cn-disabled' );
                     alert( 'Cannot nominate for Quality Image: QIC nominations are limited to your own work' +
                         ownWorkReason( ow ) );
@@ -2807,7 +2807,7 @@
                     // Fail CLOSED at the action. checkFileOwnWork deliberately
                     // resolves { isOwn:true, unknown:true } on a read error so a
                     // network blip never greys the link with a false "not your
-                    // own work" claim — but letting that same unknown through
+                    // own work" claim, but letting that same unknown through
                     // here would nominate someone else's photo on one failed
                     // request. Same stance as the rule-11 guard, which also
                     // refuses rather than reading an error as "0 nominations".
@@ -2866,7 +2866,7 @@
             var clean = sanitizeWikiField( descInput.value );
             if ( !clean.ok ) {
                 m.status.innerHTML = '<span style="color:#b91c1c">The description has ' +
-                    escapeAttr( clean.error ) + ' — please fix it before submitting.</span>';
+                    escapeAttr( clean.error ) + 'please fix it before submitting.</span>';
                 descInput.focus();
                 return;
             }
@@ -2895,7 +2895,7 @@
     // this edit saves (the file source is escaped at upload so PST does not
     // sign the .js page itself).
     // `cleanDescription` MUST already be sanitised (balanced, top-level pipes
-    // neutralised) by sanitizeWikiField — the dialog does that and surfaces an
+    // neutralised) by sanitizeWikiField, the dialog does that and surfaces an
     // error to the user on invalid input, so an unbalanced "}}" can never reach
     // here and close {{/Nomination}} early.
     function buildQicLine( filePageName, cleanDescription, user ) {
@@ -2922,7 +2922,7 @@
     }
 
     // Current UTC time in MediaWiki's signature format, e.g.
-    // "07:05, 6 July 2026 (UTC)": zero-padded 2-digit hour and minute, day
+    // "07:05, 6 July 2026 (UTC)". Zero-padded 2-digit hour and minute, day
     // without a leading zero, full month name. Matches what a five-tilde
     // timestamp expands to, so scripted QIC signatures read like hand-signed
     // ones. (Uses the browser clock in UTC, as the date-section heading
@@ -2936,7 +2936,7 @@
     }
 
     // Fetch the file's ENGLISH description (extmetadata, language=en), as plain
-    // text (HTML stripped) — used to prefill the QIC description field.
+    // text (HTML stripped), used to prefill the QIC description field.
     function fetchEnglishDescription( filePageName, api ) {
         return api.get( {
             action: 'query', prop: 'imageinfo', iiprop: 'extmetadata',
@@ -2952,7 +2952,7 @@
         }, function () { return ''; } );
     }
 
-    // The file's own (non-hidden) categories — offered as the VIC scope dropdown.
+    // The file's own (non-hidden) categories, offered as the VIC scope dropdown.
     function fetchFileCategories( filePageName, api ) {
         return api.get( {
             action: 'query', prop: 'categories', clshow: '!hidden', cllimit: 'max',
@@ -3013,7 +3013,7 @@
 
     // Scan forward (batched) for the first date with a free POTD slot. POTD is
     // scheduled YEARS ahead on Commons (huge FP backlog, ~365 slots/year), so
-    // the first free date is often ~2 years out — scan wide enough to reach it.
+    // the first free date is often ~2 years out, scan wide enough to reach it.
     function findNextFreePotdDate( api ) {
         var BATCH = 50, MAX = 1100;
         var base = new Date();
@@ -3068,7 +3068,7 @@
             link.style.pointerEvents = 'none';
             findNextFreePotdDate( api ).then( function ( dateStr ) {
                 link.textContent = old; link.style.pointerEvents = '';
-                if ( !dateStr ) { alert( 'No free Picture of the Day slot found in the next ~3 years — the schedule is completely full that far out. Try again later.' ); return; }
+                if ( !dateStr ) { alert( 'No free Picture of the Day slot found in the next ~3 years, the schedule is completely full that far out. Try again later.' ); return; }
                 showPotdDialog( pageName, user, dateStr, api );
             } ).catch( function () {
                 link.textContent = old; link.style.pointerEvents = '';
@@ -3113,7 +3113,7 @@
         chain.then( function () {
             if ( !fpFiles.length ) return;
             // For each FP gather, in parallel: (a) which en.wikipedia articles use
-            // it (ns 0), and (b) its file wikitext — so we can hide the en-FP link
+            // it (ns 0), and (b) its file wikitext, so we can hide the en-FP link
             // when it is ALREADY a Featured Picture on en.wp, and hide POTD when it
             // was already Picture of the Day.
             var usage = {}, already = {}; // already[title] = { enfp:Bool, potd:Bool }
@@ -3164,7 +3164,7 @@
                     if ( arts && arts.length && !flag.enfp ) {
                         var enfp = document.createElement( 'a' );
                         enfp.href = '#'; enfp.className = 'cn-cat-link cn-cat-enfp'; enfp.textContent = '⭐ en-FP';
-                        enfp.title = 'Nominate as Featured Picture on English Wikipedia — used in: ' + arts.join( ', ' );
+                        enfp.title = 'Nominate as Featured Picture on English Wikipedia, used in: ' + arts.join( ', ' );
                         enfp.addEventListener( 'click', function ( e ) { e.preventDefault(); showEnFpDialog( title, user, arts, api ); } );
                         bar.appendChild( enfp );
                     } else if ( !flag.enfp && ( !arts || !arts.length ) ) {
@@ -3184,7 +3184,7 @@
                         var badge = document.createElement( 'span' );
                         badge.className = 'cn-cat-flag';
                         badge.textContent = done.join( ' · ' );
-                        badge.title = 'Already ' + [ flag.enfp ? 'a Featured Picture on English Wikipedia' : '', flag.potd ? 'a Picture of the Day' : '' ].filter( Boolean ).join( ' and ' ) + ' — nothing to do.';
+                        badge.title = 'Already ' + [ flag.enfp ? 'a Featured Picture on English Wikipedia' : '', flag.potd ? 'a Picture of the Day' : '' ].filter( Boolean ).join( ' and ' ) + 'nothing to do.';
                         bar.appendChild( badge );
                     }
                     if ( bar.childNodes.length ) box.appendChild( bar );
@@ -3210,7 +3210,7 @@
         } ).catch( function () { linkEl.textContent = old; linkEl.style.pointerEvents = ''; alert( 'Failed (network/API error).' ); } );
     }
 
-    // ─── Wikidata image (P18) — propagate a FP to its depicted item ──────────
+    // ─── Wikidata image (P18), propagate a FP to its depicted item ──────────
     // FPCBot tags the file and galleries but never pushes the picture to the
     // depicted Wikidata item, whose P18 feeds infoboxes across ALL Wikipedias.
     // Offered on FP files that have a "depicts" (P180) statement.
@@ -3240,12 +3240,12 @@
 
     function openWikidataImageDialog( pageName, pageid, api ) {
         var filename = pageName.replace( /^File:/, '' ).replace( /_/g, ' ' );
-        var m = buildModal( 'Set as Wikidata image — <i>' + escapeAttr( filename ) + '</i>' );
+        var m = buildModal( 'Set as Wikidata image, <i>' + escapeAttr( filename ) + '</i>' );
         m.body.innerHTML = '<section class="fpc-nominate-section"><div class="cn-quota">Loading the depicted Wikidata items…</div></section>';
         if ( m.submitBtn ) m.submitBtn.style.display = 'none';
         var wd = ( typeof mw.ForeignApi === 'function' ) ? new mw.ForeignApi( 'https://www.wikidata.org/w/api.php' ) : null;
         fetchDepicts( pageid, api ).then( function ( qids ) {
-            if ( !qids.length ) { m.body.innerHTML = '<section class="fpc-nominate-section"><div class="cn-quota">No “depicts” (P180) statements on this file — add some first, then this can link them.</div></section>'; return; }
+            if ( !qids.length ) { m.body.innerHTML = '<section class="fpc-nominate-section"><div class="cn-quota">No “depicts” (P180) statements on this file, add some first, then this can link them.</div></section>'; return; }
             if ( !wd ) { m.body.innerHTML = '<section class="fpc-nominate-section"><div class="cn-quota">Cross-wiki API unavailable.</div></section>'; return; }
             var lang = mw.config.get( 'wgUserLanguage' ) || 'en';
             wd.get( { action: 'wbgetentities', ids: qids.join( '|' ), props: 'labels|claims', languages: lang + '|en', format: 'json', formatversion: 2 } ).then( function ( r ) {
@@ -3255,13 +3255,13 @@
                     var lab = ( e.labels && ( e.labels[ lang ] || e.labels.en ) && ( e.labels[ lang ] || e.labels.en ).value ) || q;
                     return { q: q, label: lab, hasImage: !!( e.claims && e.claims.P18 && e.claims.P18.length ) };
                 } );
-                m.body.innerHTML = '<section class="fpc-nominate-section"><div class="cn-hint">Pick the item this picture best represents. Only items <b>without</b> an image can be set — a featured picture is a strong choice for an empty infobox image across every Wikipedia.</div><div class="cn-wd-rows"></div></section>';
+                m.body.innerHTML = '<section class="fpc-nominate-section"><div class="cn-hint">Pick the item this picture best represents. Only items <b>without</b> an image can be set, a featured picture is a strong choice for an empty infobox image across every Wikipedia.</div><div class="cn-wd-rows"></div></section>';
                 var box = m.body.querySelector( '.cn-wd-rows' );
                 rows.forEach( function ( row ) {
                     var div = document.createElement( 'div' ); div.className = 'cn-wd-row';
                     var a = document.createElement( 'a' ); a.href = 'https://www.wikidata.org/wiki/' + row.q; a.target = '_blank'; a.rel = 'noopener'; a.textContent = row.label + ' (' + row.q + ')';
                     div.appendChild( a );
-                    if ( row.hasImage ) { var s = document.createElement( 'span' ); s.className = 'cn-wd-has'; s.textContent = ' — already has an image'; div.appendChild( s ); }
+                    if ( row.hasImage ) { var s = document.createElement( 'span' ); s.className = 'cn-wd-has'; s.textContent = 'already has an image'; div.appendChild( s ); }
                     else {
                         var b = document.createElement( 'button' ); b.type = 'button'; b.className = 'cn-wd-set'; b.textContent = 'Set this FP as its image';
                         b.addEventListener( 'click', function () { setWikidataImage( wd, row.q, filename, b, m ); } );
@@ -3289,7 +3289,7 @@
             } else { btn.disabled = false; btn.textContent = 'Set this FP as its image'; alert( 'Failed to set the image.' ); }
         } ).fail( function ( code ) {
             btn.disabled = false; btn.textContent = 'Set this FP as its image';
-            alert( 'Failed' + ( code ? ' (' + code + ')' : '' ) + ' — are you logged in to Wikidata?' );
+            alert( 'Failed' + ( code ? ' (' + code + ')' : '' ) + 'are you logged in to Wikidata?' );
         } );
     }
 
@@ -3339,10 +3339,10 @@
     function showEnFpDialog( filePageName, user, articles, api ) {
         var name = filePageName.replace( /^File:/, '' ).replace( /_/g, ' ' );
         var bare = name.replace( /\.[^.]+$/, '' );
-        var m = buildModal( 'English Wikipedia FP — <i>' + escapeAttr( name ) + '</i>' );
+        var m = buildModal( 'English Wikipedia FP, <i>' + escapeAttr( name ) + '</i>' );
         var catOptions = EN_FP_CATS.map( function ( c ) { return '<option value="' + escapeAttr( c ) + '"></option>'; } ).join( '' );
         m.body.innerHTML =
-            '<section class="fpc-nominate-section"><div class="cn-quota cn-quota-warn">⚠ This creates a nomination on <b>English Wikipedia</b> (cross-wiki) — you must be logged in there. Nothing is saved until you confirm. Voting runs 9 days.</div></section>' +
+            '<section class="fpc-nominate-section"><div class="cn-quota cn-quota-warn">⚠ This creates a nomination on <b>English Wikipedia</b> (cross-wiki), you must be logged in there. Nothing is saved until you confirm. Voting runs 9 days.</div></section>' +
             '<div class="cn-enfp-grid">' +
             '  <div class="cn-enfp-thumb"><img alt="" /><div class="cn-enfp-thumb-cap"></div></div>' +
             '  <div class="cn-enfp-fields">' +
@@ -3352,7 +3352,7 @@
             '    <section class="fpc-nominate-section"><div class="fpc-nominate-section-title">FP category <span class="fpc-nominate-section-hint">(required)</span></div>' +
             '      <input class="cn-enfp-cat" type="text" list="cn-enfp-catlist" autocomplete="off" placeholder="e.g. Animals/Mammals">' +
             '      <datalist id="cn-enfp-catlist">' + catOptions + '</datalist>' +
-            '      <div class="cn-hint">Path under <a href="https://en.wikipedia.org/wiki/Wikipedia:Featured_pictures" target="_blank" rel="noopener">Wikipedia:Featured pictures/</a> — start typing to pick one (e.g. <code>Places/Architecture</code>).</div></section>' +
+            '      <div class="cn-hint">Path under <a href="https://en.wikipedia.org/wiki/Wikipedia:Featured_pictures" target="_blank" rel="noopener">Wikipedia:Featured pictures/</a>, start typing to pick one (e.g. <code>Places/Architecture</code>).</div></section>' +
             '    <section class="fpc-nominate-section"><div class="fpc-nominate-section-title">Creator</div><input class="cn-enfp-creator" type="text" placeholder="User:Name or a name"></section>' +
             '  </div>' +
             '</div>' +
@@ -3414,7 +3414,7 @@
             if ( !reason ) { m.status.innerHTML = '<span style="color:#b91c1c">A reason / EV is required.</span>'; reaI.focus(); return; }
             if ( !cat ) { m.status.innerHTML = '<span style="color:#b91c1c">The FP category is required.</span>'; catI.focus(); return; }
             // The live preview above already shows the EXACT wikitext, so the
-            // "Post to en.wiki" click is itself the confirmation — no native
+            // "Post to en.wiki" click is itself the confirmation, no native
             // confirm() popup. Post, then close the dialog and notify success.
             var nomText = buildNom();
             m.submitBtn.disabled = true; m.cancelBtn.disabled = true;
@@ -3440,7 +3440,7 @@
         if ( typeof mw.ForeignApi !== 'function' ) return Promise.reject( new Error( 'mw.ForeignApi unavailable.' ) );
         var enApi = new mw.ForeignApi( 'https://en.wikipedia.org/w/api.php' );
         var sub = EN_FPC + '/' + name;
-        // 1) create the nomination subpage (createonly — never overwrite).
+        // 1) create the nomination subpage (createonly, never overwrite).
         return enApi.postWithToken( 'csrf', {
             action: 'edit', title: sub, text: nomText,
             summary: 'Nominating for [[WP:FPC|featured picture]] via [[:c:User:Wilfredor/commons-nominator.js]]',
@@ -3473,7 +3473,7 @@
     // user can add the image and later nominate it as an en.wp Featured Picture.
     // Candidates come from two complementary sources:
     //   • the file's Wikidata "depicts" (P180) items → their en.wp sitelinks
-    //     (the most on-topic — an article ABOUT what the picture shows), and
+    //     (the most on-topic, an article ABOUT what the picture shows), and
     //   • a full-text search on en.wp built from the filename + description.
     // Articles whose infobox still has no image are flagged as the best targets.
     var EN_STOPWORDS = /^(the|and|for|with|from|near|into|onto|over|under|this|that|these|those|its|his|her|their|los|las|del|una|uno|por|para|con|und|der|die|das|von|dem|des|sur|dans|avec|une)$/i;
@@ -3555,8 +3555,8 @@
         var good = primary.filter( function ( c ) { return c.emptyImage; } ).length;
 
         quota.innerHTML = 'Found <b>' + primary.length + '</b> candidate article' + ( primary.length === 1 ? '' : 's' ) +
-            ( good ? ' — <b>' + good + '</b> with an empty infobox image (best targets).' : '.' ) +
-            ' Add the picture to a fitting one, then reload this page — the ⭐ en-FP action appears once it is used in an article.';
+            ( good ? '<b>' + good + '</b> with an empty infobox image (best targets).' : '.' ) +
+            ' Add the picture to a fitting one, then reload this page, the ⭐ en-FP action appears once it is used in an article.';
 
         // Ready-to-paste file snippet.
         var snip = document.createElement( 'div' ); snip.className = 'cn-sugg-snip';
@@ -3574,7 +3574,7 @@
 
         if ( !primary.length ) {
             var none = document.createElement( 'div' ); none.className = 'cn-sugg-note';
-            none.textContent = hidden.length ? 'Every candidate already has an infobox image — see the ' + hidden.length + ' below.' : 'No article candidates without an image were found.';
+            none.textContent = hidden.length ? 'Every candidate already has an infobox image, see the ' + hidden.length + ' below.' : 'No article candidates without an image were found.';
             listEl.appendChild( none );
         }
         primary.forEach( function ( c ) { listEl.appendChild( suggestionRow( c ) ); } );
@@ -3598,7 +3598,7 @@
     function showSuggestArticlesDialog( fileTitle, api ) {
         var name = fileTitle.replace( /^File:/, '' ).replace( /_/g, ' ' );
         var bare = name.replace( /\.[^.]+$/, '' );
-        var m = buildModal( 'Find en.wp articles — <i>' + escapeAttr( name ) + '</i>' );
+        var m = buildModal( 'Find en.wp articles, <i>' + escapeAttr( name ) + '</i>' );
         if ( m.submitBtn ) m.submitBtn.style.display = 'none';
         m.body.innerHTML = '<section class="fpc-nominate-section"><div class="cn-quota">Looking for English Wikipedia articles this picture could illustrate…</div></section><div class="cn-sugg-list"></div>';
         var listEl = m.body.querySelector( '.cn-sugg-list' );
@@ -3635,7 +3635,7 @@
             var searchP = ( enApi && q ) ? enApi.get( { action: 'query', list: 'search', srsearch: q, srnamespace: 0, srlimit: 12, srprop: 'snippet', format: 'json', formatversion: 2 } ).then( function ( rr ) {
                 return ( ( rr.query && rr.query.search ) || [] )
                     // Relevance gate: keep only results whose title shares a word
-                    // with the file — drops loosely-matching full-text noise.
+                    // with the file, drops loosely-matching full-text noise.
                     .filter( function ( s ) { return titleShares( s.title, termSet ); } )
                     .map( function ( s ) {
                         var snip = ( s.snippet || '' ).replace( /<[^>]+>/g, '' ).replace( /&[a-z]+;/g, ' ' ).replace( /\s+/g, ' ' ).trim();
@@ -3658,14 +3658,14 @@
 
     function showPotdDialog( filePageName, user, dateStr, api ) {
         var fileTitle = filePageName.replace( /^File:/, '' ).replace( /_/g, ' ' );
-        var m = buildModal( 'Picture of the Day — <i>' + escapeAttr( fileTitle ) + '</i>' );
+        var m = buildModal( 'Picture of the Day, <i>' + escapeAttr( fileTitle ) + '</i>' );
         m.body.innerHTML =
             '<section class="fpc-nominate-section">' +
             '  <div class="cn-quota">Next free date: <b>' + dateStr + '</b> (UTC)' +
             ( function () {
                 var days = Math.round( ( Date.parse( dateStr + 'T00:00:00Z' ) - Date.now() ) / 86400000 );
                 var months = Math.round( days / 30.4 );
-                return days > 60 ? ' — about <b>' + months + ' months</b> from now (POTD is scheduled far ahead; this is the earliest empty slot).' : ' — the slot is currently empty.';
+                return days > 60 ? 'about <b>' + months + ' months</b> from now (POTD is scheduled far ahead; this is the earliest empty slot).' : 'the slot is currently empty.';
             }() ) +
             '</div>' +
             '</section>' +
@@ -3673,7 +3673,7 @@
             '  <div class="fpc-nominate-section-title">English description</div>' +
             '  <textarea class="cn-potd-desc"></textarea>' +
             '  <div class="cn-hint">Goes into {{Potd description}}; also adds {{Picture of the day}} to the file page. ' +
-            '    <b>Tip:</b> like other POTD entries, link the key terms — <code>{{w|Subject}}</code> or <code>[[:en:Place|Place]]</code> — and italicise titles/species (<code>\'\'…\'\'</code>); a plain line works but reads poorer. ' +
+            '    <b>Tip:</b> like other POTD entries, link the key terms, <code>{{w|Subject}}</code> or <code>[[:en:Place|Place]]</code>, and italicise titles/species (<code>\'\'…\'\'</code>); a plain line works but reads poorer. ' +
             '    Self-service per <a href="https://commons.wikimedia.org/wiki/Commons:Picture_of_the_day/Instructions" target="_blank">the POTD instructions</a>.</div>' +
             '</section>';
         var descInput = m.body.querySelector( '.cn-potd-desc' );
@@ -3687,7 +3687,7 @@
         m.submitBtn.addEventListener( 'click', function () {
             var desc = sanitizeWikiField( descInput.value );
             if ( !desc.ok ) {
-                m.status.innerHTML = '<span style="color:#b91c1c">The description has ' + escapeAttr( desc.error ) + ' — please fix it.</span>';
+                m.status.innerHTML = '<span style="color:#b91c1c">The description has ' + escapeAttr( desc.error ) + 'please fix it.</span>';
                 descInput.focus(); return;
             }
             if ( !desc.value ) {
@@ -3714,16 +3714,16 @@
         var parts = dateStr.split( '-' ), Y = parts[ 0 ], M = parts[ 1 ], D = parts[ 2 ];
         var fnPage = POTD_PREFIX + dateStr;
         var descPage = POTD_PREFIX + dateStr + ' (en)';
-        // 1) filename — re-check the slot is STILL free, then set it (never overwrite).
+        // 1) filename, re-check the slot is STILL free, then set it (never overwrite).
         return fetchPage( fnPage, api ).then( function ( fp ) {
             if ( !fp.missing && !potdFilenameEmpty( fp.wt ) ) {
                 // Our OWN name already in the slot means an earlier attempt got
                 // past this step and failed at the caption or the file page.
-                // Skip ahead instead of refusing: otherwise the retry reports
-                // "filled by someone else" — us — and the day stays scheduled
+                // Skip ahead instead of refusing. Otherwise the retry reports
+                // "filled by someone else", us, and the day stays scheduled
                 // with an image and no caption, unfixable from the UI.
                 if ( potdFilenameOf( fp.wt ) === name ) return null;
-                throw new Error( 'The slot for ' + dateStr + ' was just filled by someone else — reopen to pick the next free date.' );
+                throw new Error( 'The slot for ' + dateStr + ' was just filled by someone else, reopen to pick the next free date.' );
             }
             var fnText = '{{Potd filename|1=' + name +
                 '\n<!--DON\'T EDIT BELOW THIS LINE. IT FILLS OUT THE REST FOR YOU. \n-->|2=' + Y + '|3=' + M + '|4=' + D + '}}';
@@ -3843,9 +3843,9 @@
         assessState.then( function ( a ) {
             if ( a.isVI ) {
                 // VI is per-scope, so being a VI does NOT block a nomination for a
-                // DIFFERENT scope — the link stays active; the tooltip just informs.
+                // DIFFERENT scope, the link stays active; the tooltip just informs.
                 ( link.closest( 'li' ) || link ).classList.add( 'cn-already' );
-                link.title = 'Already a Valued Image — VI is per-scope, so you can still nominate it for a different scope.';
+                link.title = 'Already a Valued Image, VI is per-scope, so you can still nominate it for a different scope.';
             }
         } ).catch( function () {} );
 
@@ -3863,7 +3863,7 @@
                     alert( 'This file already has an open VIC nomination on the candidate list.' );
                     return;
                 }
-                // Already a VI? No popup — the tooltip already explains it is
+                // Already a VI? No popup, the tooltip already explains it is
                 // per-scope; proceed straight to the dialog (new scope).
                 showVicDialog( pageName, user, api );
             } ).catch( function () {
@@ -3880,7 +3880,7 @@
         m.body.innerHTML =
             '<section class="fpc-nominate-section">' +
             '  <div class="fpc-nominate-section-title">Scope <span class="fpc-nominate-section-hint">(required)</span></div>' +
-            '  <select class="cn-vic-cat"><option value="">— pick one of this file\'s categories to fill the scope —</option></select>' +
+            '  <select class="cn-vic-cat"><option value="">pick one of this file\'s categories to fill the scope</option></select>' +
             '  <textarea class="cn-vic-scope" placeholder="What this is the most valuable illustration OF, e.g. [[:Category:Foo|A short caption describing the subject]]"></textarea>' +
             '  <div class="cn-hint">The scope defines what the image illustrates. Only ONE image can be the ' +
             '    Valued Image of a given scope, so keep it specific. Please enable the ' +
@@ -3902,7 +3902,7 @@
             '<section class="fpc-nominate-section">' +
             '  <div class="fpc-nominate-section-title">Used in <span class="fpc-nominate-section-hint">(optional)</span></div>' +
             '  <textarea class="cn-vic-usedin" placeholder="Articles/pages that use this image, one per line."></textarea>' +
-            '  <div class="cn-hint">If the image is already used in articles, listing them here <b>reinforces the value argument</b>. Auto-filled from the file\'s real usages — edit as you like. Not required to nominate.</div>' +
+            '  <div class="cn-hint">If the image is already used in articles, listing them here <b>reinforces the value argument</b>. Auto-filled from the file\'s real usages, edit as you like. Not required to nominate.</div>' +
             '</section>';
         var scopeInput = m.body.querySelector( '.cn-vic-scope' );
         var reasonInput = m.body.querySelector( '.cn-vic-reason' );
@@ -3919,7 +3919,7 @@
 
         // Prefill the reason with the standard VIC wording (still editable).
         // Verified against promoted nominations: the reason is plain
-        // "best in scope" — the category lives in the separate scope= field and
+        // "best in scope", the category lives in the separate scope= field and
         // is NOT repeated here.
         reasonInput.value = 'best in scope';
 
@@ -3937,7 +3937,7 @@
             if ( c ) {
                 scopeInput.value = '[[:Category:' + c + '|' + c + ']]';
                 // Standard VIC reason is plain "best in scope" (the scope itself
-                // is the scope= field, not repeated in the reason) — keep it
+                // is the scope= field, not repeated in the reason), keep it
                 // unless the nominator typed something custom.
                 if ( !reasonInput.value.trim() || /^best in scope\b/i.test( reasonInput.value.trim() ) ) {
                     reasonInput.value = 'best in scope';
@@ -3951,7 +3951,7 @@
             var scope = sanitizeWikiField( scopeInput.value );
             if ( !scope.ok ) {
                 m.status.innerHTML = '<span style="color:#b91c1c">The scope has ' +
-                    escapeAttr( scope.error ) + ' — please fix it.</span>';
+                    escapeAttr( scope.error ) + 'please fix it.</span>';
                 scopeInput.focus();
                 return;
             }
@@ -3963,14 +3963,14 @@
             var reason = sanitizeWikiField( reasonInput.value );
             if ( !reason.ok ) {
                 m.status.innerHTML = '<span style="color:#b91c1c">The reason has ' +
-                    escapeAttr( reason.error ) + ' — please fix it.</span>';
+                    escapeAttr( reason.error ) + 'please fix it.</span>';
                 reasonInput.focus();
                 return;
             }
             var usedin = sanitizeUsedIn( usedinInput.value );
             if ( !usedin.ok ) {
                 m.status.innerHTML = '<span style="color:#b91c1c">The "used in" list has ' +
-                    escapeAttr( usedin.error ) + ' — please fix it.</span>';
+                    escapeAttr( usedin.error ) + 'please fix it.</span>';
                 usedinInput.focus();
                 return;
             }
@@ -3995,15 +3995,15 @@
     }
 
     // Canonical {{VIC}} subpage. subst:SUBPAGENAME / subst:VI-time / ~~~ are
-    // resolved server-side by PST when this edit saves — which reproduces the
+    // resolved server-side by PST when this edit saves, which reproduces the
     // exact title encoding the site uses. The <noinclude>/<includeonly> switch
     // makes the page render {{VIC}} standalone and {{VIC-thumb}} when the
     // {{VICs}} list transcludes it.
     // `cleanScope` / `cleanReason` MUST already be sanitised by sanitizeWikiField
-    // (balanced braces/brackets, top-level pipes neutralised) — the dialog does
+    // (balanced braces/brackets, top-level pipes neutralised), the dialog does
     // that and rejects invalid input, so the free text cannot close {{VIC}}
     // early or inject a stray template parameter.
-    // Light multi-line sanitiser for the "used in" list: balance/neutralise each
+    // Light multi-line sanitiser for the "used in" list. Balance/neutralise each
     // line via sanitizeWikiField but KEEP the line breaks (it is a bullet list).
     function sanitizeUsedIn( s ) {
         var lines = ( s || '' ).split( /\r?\n/ );
@@ -4062,7 +4062,7 @@
     }
 
     // Create the subpage FIRST (createonly), then append to the {{VICs}} list.
-    // If the list append fails the subpage is left as an orphan — the error is
+    // If the list append fails the subpage is left as an orphan, the error is
     // surfaced verbatim so the user can retry that step rather than re-creating.
     function submitVic( filePageName, scope, reason, orientation, usedin, api ) {
         var name = filePageName.replace( /^File:/, '' ).replace( /_/g, ' ' );
@@ -4077,10 +4077,10 @@
             assert: 'user',
             formatversion: 2
         } ).catch( function ( err ) {
-            // Make a retry after a partial run resumable: if step 1 already
+            // Make a retry after a partial run resumable. If step 1 already
             // succeeded on an earlier click (orphan subpage) the API now rejects
             // with "articleexists". Treat that as "subpage already there" and
-            // fall through to the list append — appendVicListEntry's own
+            // fall through to the list append, appendVicListEntry's own
             // idempotency guard completes the nomination instead of dead-ending.
             if ( err && err.error && err.error.code === 'articleexists' ) return null;
             throw err;
@@ -4101,7 +4101,7 @@
             var anchor = '<!--ADD NEW NOMINATIONS ABOVE THIS LINE--->';
             var idx = wt.indexOf( anchor );
             if ( idx < 0 ) {
-                throw new Error( 'Subpage was created, but the VIC list insertion anchor was not found — ' +
+                throw new Error( 'Subpage was created, but the VIC list insertion anchor was not found,' +
                     'please add "|' + name + '" to the {{VICs}} list manually.' );
             }
             var newText = wt.slice( 0, idx ) + '|' + name + '\n' + wt.slice( idx );

@@ -1,6 +1,6 @@
 // [[Category:User scripts by Wilfredor|fpc-archiver]] <nowiki>
 /*
- * FPC Archiver — Wilfredor
+ * FPC Archiver, Wilfredor
  *
  * Closes Commons FPC nominations using the canonical FPCBot rules.
  * Adds a "Close…" button on every nomination heading, and an
@@ -22,9 +22,9 @@
  *   === [[:File:X.jpg]], featured ===          (promoted)
  *   === [[:File:X.jpg]], not featured ===      (rejected, withdrawn, FPXed, FPDed)
  *
- * Note: FPCBot does the rest of the archival work — moving the file to galleries,
+ * Note: FPCBot does the rest of the archival work, moving the file to galleries,
  * tagging the file page with {{Assessments|featured=1}}, adding the per-user
- * "Featured pictures by User:X" category, etc. — on its next run.
+ * "Featured pictures by User:X" category, etc., on its next run.
  *
  * Install: add to your Special:MyPage/common.js as
  *     mw.loader.load('/w/index.php?title=User:Wilfredor/fpc-archiver.js&action=raw&ctype=text/javascript');
@@ -68,7 +68,7 @@
             .done( function () {
                 if ( uiStarted ) return;
                 uiStarted = true;
-                console.info( '[fpc-archiver] build ' + SCRIPT_VERSION + ' — ready' );
+                console.info( '[fpc-archiver] build ' + SCRIPT_VERSION + 'ready' );
                 init();
             } );
     }
@@ -213,7 +213,7 @@
 
     function attachNoteLayer( wrapper, img, subpage, notes, api ) {
         // Suppress the native browser tooltip from img title= / parent
-        // anchor title= attributes — those appear in addition to the loupe
+        // anchor title= attributes, those appear in addition to the loupe
         // and our note tooltip, creating triple-overlay visual noise. Keep
         // the alt= attribute intact for accessibility / screen readers.
         if ( img.hasAttribute( 'title' ) ) {
@@ -372,7 +372,7 @@
             var ny = Math.round( parseInt( draft.style.top,  10 ) * sy );
             var nw = Math.round( w * sx );
             var nh = Math.round( h * sy );
-            // Polished modal in place of the native prompt — multi-line input,
+            // Polished modal in place of the native prompt, multi-line input,
             // Cancel/Add buttons, Esc + Ctrl+Enter shortcuts.
             promptNoteText( function ( text ) {
                 if ( !text ) { draft.remove(); return; }
@@ -457,9 +457,9 @@
             var markerRe = /(\{\{\s*ImageNoteEnd\s*\|\s*id\s*=\s*-1\s*\}\}\n?)/;
             var newWt;
             if ( markerRe.test( wt ) ) {
-                // Replacer FUNCTION, not a string: noteBlock carries the text
+                // Replacer FUNCTION, not a string. NoteBlock carries the text
                 // the user typed, and a replacement string expands $&, $`, $'
-                // and $N — a note containing one would splice page content in.
+                // and $N, a note containing one would splice page content in.
                 newWt = wt.replace( markerRe, function ( m, marker ) { return marker + noteBlock; } );
             } else {
                 // No marker: append at end of the wpImageAnnotator hidden
@@ -485,7 +485,7 @@
 
 
     function headingNomPage( head ) {
-        // Real nomination subpages only — skip documentation transclusions like
+        // Real nomination subpages only, skip documentation transclusions like
         // ".../What to do after voting is finished", ".../guidelines", etc.
         var editLink = head.querySelector( '.mw-editsection a[href*="title="]' );
         if ( editLink ) {
@@ -685,7 +685,7 @@
 
     function verifyEligibility( usernames, api ) {
         // Returns a Promise<{ username: { eligible, reason } }>. Only queries
-        // users that aren't already in the whitelist with a fresh "eligible: true".
+        // users that aren't already in the whitelist with a fresh "eligible. True".
         var out = {};
         var toQuery = [];
         usernames.forEach( function ( name ) {
@@ -752,7 +752,7 @@
 
     // ─── Under-reviewed queue (read-only triage) ────────────────────────────
     // Measured over 1575 closed nominations: 52 failed without a single oppose,
-    // and 25 of those sat at 4-6 supports — 10% of ALL failures, with 13 just
+    // and 25 of those sat at 4-6 supports, 10% of ALL failures, with 13 just
     // one vote short. 68% of them received no further vote after day 5. They
     // were not rejected; nobody looked in time. This surfaces that state while
     // there is still room to act.
@@ -798,7 +798,7 @@
             ' nomination' + ( list.length === 1 ? '' : 's' ) + ' under-reviewed ' +
             '(no opposition, below ' + UNDER_REVIEWED_MIN_SUPPORT + ' supports)</summary>' +
             '<ul class="fpc-archiver-ur-list">' + rows + '</ul>' +
-            '<div class="fpc-archiver-ur-note">Not a defect list — these simply have not been looked at enough yet. ' +
+            '<div class="fpc-archiver-ur-note">Not a defect list, these simply have not been looked at enough yet. ' +
             'Shown for every nominator equally; this panel makes no edits.</div></details>';
     }
 
@@ -846,7 +846,7 @@
         wrap.style.display = 'none';
         wrap.appendChild( btn );
 
-        // Archive button — shown for noms that have already been closed (via
+        // Archive button, shown for noms that have already been closed (via
         // {{FPC-results-reviewed}}) but still sit in the candidate list because
         // FPCBot hasn't run yet. Click triggers our own post-close sequence.
         // Every step is idempotent so it is safe to fire even if the bot has
@@ -865,12 +865,12 @@
         arcWrap.style.display = 'none';
         arcWrap.appendChild( arcBtn );
 
-        // Confirm button — shown when the bot has written {{FPC-results-
+        // Confirm button, shown when the bot has written {{FPC-results-
         // unreviewed}} (its "Unconfirmed results: …" auto-close) but a human
         // reviewer hasn\'t signed off yet. Click converts the unreviewed
         // template into a signed {{FPC-results-reviewed}}, updates the
-        // heading, and runs the full 9-step parking procedure — all in one
-        // session — so the bot\'s tentative verdict becomes the final close.
+        // heading, and runs the full 9-step parking procedure, all in one
+        // session, so the bot\'s tentative verdict becomes the final close.
         var confBtn = document.createElement( 'button' );
         confBtn.type = 'button';
         confBtn.className = 'fpc-archiver-btn fpc-archiver-btn-confirm';
@@ -957,7 +957,7 @@
                     renderBadge( entry );
                 }
             } );
-        } ).catch( function () { /* network error — leave button visible */ } );
+        } ).catch( function () { /* network error, leave the button visible */ } );
     }
 
     // ─── Discussion-pattern analysis ─────────────────────────────────────────
@@ -1027,7 +1027,7 @@
         row.querySelectorAll( '.fpc-archiver-disc' ).forEach( function ( el ) { el.remove(); } );
         var d = entry.discussion;
         if ( !d ) return;
-        if ( d.firstNom ) addPill( row, '✨ first-time nominator', 'first nomination by this user — be encouraging in feedback', 'first' );
+        if ( d.firstNom ) addPill( row, '✨ first-time nominator', 'first nomination by this user, be encouraging in feedback', 'first' );
         if ( d.conditional.length ) addPill( row, '⏳ ' + d.conditional.length + ' conditional support' + ( d.conditional.length > 1 ? 's' : '' ),
             'Some voters wrote "I will support when …". The nominator should act on these:\n' + d.conditional.map( function ( l ) { return '• ' + l.slice( 0, 180 ); } ).join( '\n' ), 'cond' );
         if ( d.licenseQ ) addPill( row, '⚖ unresolved license question',
@@ -1053,13 +1053,13 @@
 
 
 
-    // Help-icon — small ⓘ rendered with a native title tooltip explaining the
+    // Help-icon, small ⓘ rendered with a native title tooltip explaining the
     // adjacent metric. Plain text only (native tooltip can't render HTML) so
     // the help strings are written as simple sentences.
-    // Per-check explanation of the underlying methodology — what data source,
+    // Per-check explanation of the underlying methodology, what data source,
     // formula, threshold, and limitation each readiness check uses. Returns
     // empty string for unrecognised names (the ⓘ icon then renders nothing,
-    // i.e. no tooltip — graceful degradation for checks we haven't documented
+    // i.e. no tooltip, graceful degradation for checks we haven't documented
     // yet). Lookups are exact first, then loose prefix on the static table.
     function ensureTipEl() {
         if ( fpcTipEl ) return fpcTipEl;
@@ -1093,11 +1093,11 @@
     function hideTip() {
         if ( fpcTipEl ) fpcTipEl.style.display = 'none';
     }
-    // Delegated listeners — work for any .fpc-help icon added now or later
+    // Delegated listeners, work for any .fpc-help icon added now or later
     // (EXIF aside, check panel, etc.) without per-icon binding. Guarded twice
     // over: the test runner has no document, and the file used to return early
     // on non-FPC pages, so binding these anywhere else would be a new
-    // behaviour — three document-level listeners on every Commons page, on a
+    // behaviour, three document-level listeners on every Commons page, on a
     // selector fpc-voter.js also listens for.
     if ( IS_BROWSER && isFpcPage ) {
         document.addEventListener( 'mouseover', function ( e ) {
@@ -1122,7 +1122,7 @@
         // A nom with {{FPC-results-unreviewed}} is finished from the voting
         // perspective and shouldn't count against the user's quota.
         // The nominator is detected as the LAST [[User:X]] before the first UTC
-        // timestamp (entry.uploader), which is the signer of the nomination —
+        // timestamp (entry.uploader), which is the signer of the nomination,
         // distinct from the author/creator of the photo.
         // Clear any previous overLimit state so re-runs (after a close) start
         // from a clean slate and previously-flagged noms get the pill removed
@@ -1146,7 +1146,7 @@
             if ( entry.alreadyClosed || entry.unreviewed || entry.cancelled ) return;
             // "Active" per the rule means "under review and NOT yet closed", so a
             // nomination whose 9-day voting period is already up (its verdict has
-            // resolved past "leave open" — speedy promote/decline or time-out)
+            // resolved past "leave open", speedy promote/decline or time-out)
             // is effectively finished and must NOT count against the quota.
             if ( entry.verdict && entry.verdict.result !== 'leave open' ) return;
             if ( !entry.nomPage || seenNomPage[ entry.nomPage ] ) return;
@@ -1175,12 +1175,12 @@
                     totalActive: list.length,
                     siblings: list.map( function ( n ) { return n.fileTitle; } ),
                     // The two genuinely-active nominations that fill the quota (the
-                    // oldest two) — shown as links when the pill is clicked.
+                    // oldest two), shown as links when the pill is clicked.
                     activeSiblings: list.slice( 0, 2 ).map( function ( n ) {
                         return { fileTitle: n.fileTitle, nomPage: n.nomPage };
                     } )
                 };
-                // Rule 11 doesn't authorise immediate closing — the remedy is
+                // Rule 11 doesn't authorise immediate closing, the remedy is
                 // {{FPD}} + 24h, normally after the nominator gets a chance to
                 // withdraw one of their other noms. We expose this as a pill
                 // only; the Close button stays hidden until the regular voting
@@ -1198,7 +1198,7 @@
         } );
     }
 
-    // Click on the "⚠ over 2-nom limit" pill: show the nominator's two genuinely-
+    // Click on the "⚠ over 2-nom limit" pill. Show the nominator's two genuinely-
     // active nominations (as links) plus the over-limit close action.
     function toggleOverLimitPanel( entry, pillEl ) {
         var host = pillEl.parentNode;
@@ -1211,7 +1211,7 @@
             return '/wiki/' + encodeURIComponent( nomPage ).replace( /%3A/g, ':' ).replace( /%2F/g, '/' );
         };
         var html = '<div class="fpc-archiver-ol-h">⚠ ' + escapeAttr( info.nominator || entry.uploader || 'This user' ) +
-            ' has ' + ( info.totalActive || '3+' ) + ' active nominations — the limit is two.</div>';
+            ' has ' + ( info.totalActive || '3+' ) + ' active nominations, the limit is two.</div>';
         if ( actives.length ) {
             html += '<div class="fpc-archiver-ol-sub">The two active nominations counting toward the limit (not withdrawn, not awaiting review, not expired):</div>' +
                 '<ul class="fpc-archiver-ol-list">' + actives.map( function ( s ) {
@@ -1265,7 +1265,7 @@
                 if ( res && res.edit && res.edit.result === 'Success' ) {
                     entry.wikitext = newText;
                     entry.cancelled = 'FPDed';
-                    mw.notify( '{{FPD}} added — FPCBot will remove it in 24 h unless resolved.', { type: 'success' } );
+                    mw.notify( '{{FPD}} added, FPCBot will remove it in 24 h unless resolved.', { type: 'success' } );
                     if ( panel ) panel.remove();
                     renderBadge( entry );
                     checkQuotaLimits();
@@ -1515,7 +1515,7 @@
             // the classifier.
             if ( !/^[*#:]+\s*(?:<\s*(?:s|del|strike)\s*>\s*)?(?:(?:very\s+)?(?:weak|strong)\s+|sup\s+)?(?:<\s*(?:s|del|strike)\s*>\s*)?\{\{/i.test( s ) ) return;
             // The FIRST NON-STRUCK template on the line decides. Testing the
-            // whole line for a strike tag was wrong twice over: it dropped the
+            // whole line for a strike tag was wrong twice over. It dropped the
             // live half of a changed vote ("<s>{{Oppose}} CA</s> {{Support}}
             // fixed"), and it dropped any vote followed by a struck phrase plus
             // a later template ("{{Support}} <s>license unclear</s> resolved by
@@ -1590,7 +1590,7 @@
         var t = { support: 0, oppose: 0, neutral: 0, weakSupport: 0, weakOppose: 0,
             comment: 0, skippedLate: 0, skippedRepeat: 0, repeatVoters: [] };
         // One vote per person. Without this a reviewer who opposes, sees a new
-        // version uploaded and then supports was counted BOTH times — their
+        // version uploaded and then supports was counted BOTH times, their
         // superseded oppose kept dragging the ratio down. The LAST vote is the
         // one that stands, which is how a human reads the thread, so records are
         // walked in reverse and earlier ones by the same signer are dropped.
@@ -1624,7 +1624,7 @@
     }
 
     // The LAST timestamp on the line, because that is where the signature is.
-    // Taking the first one let any quoted date hijack the value: a nominator
+    // Taking the first one let any quoted date hijack the value. A nominator
     // writing "*{{Info}} discussed at [[COM:VP]] 09:00, 1 January 2026 (UTC);
     // my own work. --~~~~" anchored the voting period six months early, so the
     // period read as long expired and every real vote was struck as late. The
@@ -1641,7 +1641,7 @@
 
     function detectCancellation( wt, supportCount ) {
         // {{Withdraw}}, {{FPX|...}}, {{FPD|...}} anywhere counts. Match all the
-        // withdraw spellings/shortcuts — {{Withdraw}}, {{Withdrawn}}, {{Wd}},
+        // withdraw spellings/shortcuts, {{Withdraw}}, {{Withdrawn}}, {{Wd}},
         // {{Wdn}} (the trailing "n" of {{withdrawn}} was previously missed, so the
         // nom looked like it was still in voting and no Close button appeared).
         if ( /\{\{\s*(?:Withdrawn?|Wdn?)\s*[}|]/i.test( wt ) ) return 'withdrawn';
@@ -1671,12 +1671,12 @@
     }
 
     // Returns the deduped list of full File: titles for the candidate images in
-    // the nomination body — the lead image AND any alternatives — so the closer
+    // the nomination body, the lead image AND any alternatives, so the closer
     // can pick the winner from a dropdown. The alternative ("Variante" /
     // "Alternative" / "edit") is almost always posted as a THUMB, e.g.
     // [[File:...edit.jpg|thumb|x300px|edit]]; the old code EXCLUDED thumbs, so it
     // hid the winning edit entirely and the ORIGINAL got promoted by mistake
-    // (the bug this fixes). We now include thumbs, but only STRUCTURAL links: a
+    // (the bug this fixes). We now include thumbs, but only STRUCTURAL links. A
     // [[File:]] on a line WITHOUT a signature (so an image a voter embeds inside
     // a signed comment isn't mistaken for an alternative), with a real media
     // extension, and not an icon-sized (< 100px) decoration.
@@ -1686,7 +1686,7 @@
         var seen = {};
         var files = [];
         ( wt || '' ).split( /\n/ ).forEach( function ( line ) {
-            if ( TS.test( line ) ) return;   // signed vote/comment line — its images aren't alternatives
+            if ( TS.test( line ) ) return;   // signed vote/comment line, its images aren't alternatives
             var links = line.match( /\[\[\s*(?:File|Image):[^\]]+\]\]/gi ) || [];
             links.forEach( function ( link ) {
                 var inner = link.slice( 2, -2 );
@@ -1773,8 +1773,8 @@
         if ( t.neutral ) voteSummary.push( t.neutral + ' neutral' );
         bits.push( voteSummary.length ? voteSummary.join( ', ' ) : 'no votes' );
         // How close is this to flipping? Measured over 1,575 closed
-        // nominations: 4% of promotions passed with zero margin — one absent
-        // supporter and they would have failed — and 25 failures sat at 4-6
+        // nominations: 4% of promotions passed with zero margin, one absent
+        // supporter and they would have failed, and 25 failures sat at 4-6
         // supports with nobody objecting. That margin is the one thing about a
         // nomination that reliably tells a closer or a reviewer something the
         // raw tally does not, so it belongs on the badge.
@@ -1834,7 +1834,7 @@
 
         if ( entry.closeWrap ) {
             // Hide the Close button for any nom that ALREADY has a result
-            // template — both {{FPC-results-reviewed}} (final close) and
+            // template, both {{FPC-results-reviewed}} (final close) and
             // {{FPC-results-unreviewed}} (bot auto-close pending human
             // verification). Re-opening a closed nom for re-close is risky
             // and not what the closer usually wants.
@@ -2117,7 +2117,7 @@
                     appendPostCloseLine( panel, '✗ ' + ( ( err && err.message ) || err ) );
                     // The result template is already written and entry.unreviewed
                     // is now null, so the normal submit handler would throw on
-                    // entry.unreviewed.start — and if it did not, it would
+                    // entry.unreviewed.start, and if it did not, it would
                     // re-post the PRE-edit wikitext and undo the close. Only the
                     // parking sequence is left to retry, and it is idempotent.
                     var again = submit.cloneNode( false );
@@ -2158,7 +2158,7 @@
     }
 
     // Detect status keyword from a closed nom's wikitext. Returns one of
-    // 'featured', 'not featured', 'FPXed', 'FPDed', 'withdrawn' — or null if
+    // 'featured', 'not featured', 'FPXed', 'FPDed', 'withdrawn', or null if
     // no result template is present.
     function detectClosedStatus( wt ) {
         if ( !/\{\{\s*FPC-results-reviewed\b/i.test( wt ) ) return null;
@@ -2225,7 +2225,7 @@
         submit.addEventListener( 'click', function () {
             submit.disabled = true; submit.textContent = 'Archiving…';
             cancel.disabled = true;
-            // Hide pre-archive info while the sequence is running — the
+            // Hide pre-archive info while the sequence is running, the
             // post-close panel below replaces it.
             info.style.display = 'none';
             recordPendingClose( entry, status, galleryLink );
@@ -2259,7 +2259,7 @@
         if ( bar && bar.parentNode ) bar.parentNode.removeChild( bar );
     }
 
-    // Hide the pre-action info block (close panel: tally/age/verdict; archive
+    // Hide the pre-action info block (close panel. Tally/age/verdict; archive
     // panel: result/gallery/votes preview) so the post-close progress isn't
     // shown alongside redundant pre-action metadata.
     function hidePreActionInfo( panel ) {
@@ -2292,7 +2292,7 @@
             var uo = parseInt( u.oppose, 10 )  || 0;
             var un = parseInt( u.neutral, 10 ) || 0;
             // Compare tallies. The script's count is authoritative for the
-            // numbers it would write — including sub-thread / informal votes
+            // numbers it would write, including sub-thread / informal votes
             // FPCBot misses. A divergence almost always means the bot OR the
             // script picked up a vote the other didn't; the closer must
             // resolve before writing the result template.
@@ -2308,7 +2308,7 @@
                     ( deltaS >= 0 ? '+' : '' ) + deltaS + 'S · ' +
                     ( deltaO >= 0 ? '+' : '' ) + deltaO + 'O · ' +
                     ( deltaN >= 0 ? '+' : '' ) + deltaN + 'N' +
-                    ' — REVIEW the discussion before applying</span>';
+                    'REVIEW the discussion before applying</span>';
             } else {
                 botLine += ' <i>(matches my tally)</i>';
             }
@@ -2317,7 +2317,7 @@
         info.innerHTML =
             votesLine +
             '<br><b>Age:</b> ' + ( entry.ageDays !== null ? entry.ageDays.toFixed( 1 ) + ' days' : '(unknown)' ) +
-            '<br><b>Suggested:</b> <code>' + v.result + '</code> — ' + v.reason +
+            '<br><b>Suggested:</b> <code>' + v.result + '</code>,' + v.reason +
             ( entry.cancelled ? '<br><b>Cancelled:</b> ' + entry.cancelled : '' ) +
             '<br><b>Uploader detected:</b> ' + ( entry.uploader || '(unknown)' );
         panel.appendChild( info );
@@ -2342,7 +2342,7 @@
             // so noms mixing File: and Image: prefixes still get a dropdown.
             if ( altFiles.length > 1 ) {
                 // Preselect the winner: an existing/bot `alternative=` if it names
-                // a detected file (normalise underscores↔spaces first — bot values
+                // a detected file (normalise underscores↔spaces first, bot values
                 // use underscores, e.g. File:Foo_edit.jpg, which never === the
                 // space form and silently fell back to the ORIGINAL), else the
                 // LAST image, which in the usual "original + edit/Variante" layout
@@ -2352,7 +2352,7 @@
                 var preselected = altNorm( entry.unreviewed && entry.unreviewed.params.alternative );
                 if ( !preselected || altFiles.indexOf( preselected ) < 0 ) preselected = altFiles[ altFiles.length - 1 ];
                 altRow = '<label><b>Selected alternative</b> <small>(' + altFiles.length +
-                    ' images detected; pick the winner — used as `alternative=` and as the file to promote)</small>:<br>' +
+                    ' images detected; pick the winner, used as `alternative=` and as the file to promote)</small>:<br>' +
                     '<select class="fpc-archiver-alt">' +
                     altFiles.map( function ( f ) {
                         var sel = ( f === preselected ) ? ' selected' : '';
@@ -2502,13 +2502,13 @@
 
     function doClose( opts ) {
         // Refuse delist ("removal/") nominations BEFORE anything is written.
-        // The backstop inside postCloseActions fires far too late: by then
+        // The backstop inside postCloseActions fires far too late. By then
         // doClose has already saved the result template and suffixed the
         // heading, leaving a nomination to REMOVE a picture recorded as
-        // "featured" — the exact inverse of its outcome. Nothing is disabled
+        // "featured", the exact inverse of its outcome. Nothing is disabled
         // yet at this point, so an early return leaves the panel usable.
         if ( opts.entry && /^Commons:Featured picture candidates\/removal\//i.test( opts.entry.nomPage || '' ) ) {
-            mw.notify( 'Delist (removal/) nominations are not supported by this script — ' +
+            mw.notify( 'Delist (removal/) nominations are not supported by this script,' +
                 'leave them to FPCBot or close them by hand.', { type: 'error', autoHide: false } );
             return;
         }
@@ -2531,7 +2531,7 @@
 
         verifyEligibility( voters, opts.api ).then( function ( eligibility ) {
             // 3. Build strike rewrites and recount.
-            var nominator = entry.uploader; // detectUploader returns the first [[User:X|]] in the nom — that's the nominator
+            var nominator = entry.uploader; // detectUploader returns the first [[User:X|]] in the nom, that's the nominator
             var counted = { support: 0, oppose: 0, neutral: 0 };
             var struckLines = {}; // lineIndex -> { reason }
             voteRecords.forEach( function ( r ) {
@@ -2587,7 +2587,7 @@
             // Only adopt the bot's unreviewed tally when (a) there are no
             // struck votes AND (b) the bot's counts match what the script
             // independently counted. If they diverge, the script picked up
-            // something FPCBot missed (typically a sub-thread {{o}}) — write
+            // something FPCBot missed (typically a sub-thread {{o}}), write
             // the SCRIPT's counts so the closer doesn't inherit the bot's
             // miscount. The close-panel UI already surfaced the Δ to the
             // closer at this point.
@@ -2608,7 +2608,7 @@
                 newText = strikedText.slice( 0, entry.unreviewed.start ) +
                     tpl + strikedText.slice( entry.unreviewed.end );
             } else {
-                // Concatenate — `tpl` embeds the gallery link, which is free
+                // Concatenate, `tpl` embeds the gallery link, which is free
                 // text from the close panel, and a replacement string would
                 // expand any $& / $` / $' / $N inside it.
                 newText = strikedText.replace( /\s*$/, '' ) + '\n\n' + tpl + '\n';
@@ -2651,7 +2651,7 @@
             if ( rest.charAt( i ) === '}' && rest.charAt( i + 1 ) === '}' ) { depth--; i += 2; if ( !depth ) break; continue; }
             i++;
         }
-        if ( depth !== 0 ) return line; // unbalanced — bail out
+        if ( depth !== 0 ) return line; // unbalanced, bail out
         var voteTemplate = rest.slice( openIdx, i );
         var after = rest.slice( i );
         return prefix + rest.slice( 0, openIdx ) + '<s>' + voteTemplate.trim() + '</s>' + after +
@@ -2666,18 +2666,18 @@
 
         // Re-read before writing, and refuse if the page moved underneath us.
         //
-        // `newText` was built from a snapshot: prefetchAll() fills
+        // `newText` was built from a snapshot. PrefetchAll() fills
         // entry.wikitext for every nomination at page load and loadNom() opens
         // with `if ( entry.wikitext ) return`, so it is never refreshed. This is
         // a full-page write with no basetimestamp, so a vote cast between page
         // load and this click was both missing from the tally AND silently
-        // erased by the save — with the result template then recording the
+        // erased by the save, with the result template then recording the
         // wrong count. Every other writer in this file pins its edit; this one
         // did not.
         readWikitext( entry.nomPage, opts.api ).then( function ( fresh ) {
             if ( !fresh.exists ) { fail( new Error( 'Nomination page vanished.' ) ); return; }
             if ( fresh.text !== entry.wikitext ) {
-                fail( new Error( 'The nomination changed since this page was loaded — ' +
+                fail( new Error( 'The nomination changed since this page was loaded,' +
                     'most likely a new vote. Nothing was written. Reload and close again so ' +
                     'the tally includes it.' ) );
                 return;
@@ -2705,7 +2705,7 @@
             entry.alreadyClosed = true;
             renderBadge( entry );
             // renderBadge here surfaces the Archive button (hasResultTpl=true,
-            // archived=false) — but the post-close sequence below is about to
+            // archived=false), but the post-close sequence below is about to
             // run that work in-place. Keep the heading buttons hidden until the
             // sequence completes (where another renderBadge with archived=true
             // hides them via the regular path).
@@ -2716,7 +2716,7 @@
             // should drop the pill now.
             checkQuotaLimits();
             saveWhitelist( opts.api ).catch( function () {} );
-            // Don\'t refreshNomSection on close — that re-parses the page and
+            // Don\'t refreshNomSection on close, that re-parses the page and
             // wipes every sibling between this nom\'s heading and the next,
             // including the post-close progress panel. The Archive flow
             // doesn\'t call this either; matching its behaviour keeps the
@@ -2727,7 +2727,7 @@
             // agents converge to no-op once one finishes.
             var galleryLink = extractGalleryFromResultTemplate( newText );
             var counts = extractCountsFromResultTemplate( newText );
-            // For alt noms, the user picked a winner — override entry.fileTitle
+            // For alt noms, the user picked a winner, override entry.fileTitle
             // so the promotion steps (featured list, Assessments, chrono) act
             // on the chosen file rather than the one the subpage was named after.
             if ( opts.selectedAlternative && !entry.isSet ) {
@@ -2736,7 +2736,7 @@
             recordPendingClose( entry, result, galleryLink );
             // Hide the closer form / preview / action bar BEFORE the
             // post-close sequence runs so the progress checklist is the
-            // only thing visible in the panel — matches the Archive flow\'s
+            // only thing visible in the panel, matches the Archive flow\'s
             // visual treatment instead of leaving the form rendered above
             // the progress lines.
             hidePreActionInfo( opts.panel );
@@ -2764,11 +2764,11 @@
                 // Restore the bar so the closer can dismiss or retry.
                 if ( submit ) { submit.disabled = false; submit.textContent = 'Apply close'; }
                 if ( cancel ) cancel.disabled = false;
-                finishKeepPanel( 'Closed: ' + result + ' — post-close had errors; FPCBot will finish remaining steps.' );
+                finishKeepPanel( 'Closed: ' + result + 'post-close had errors; FPCBot will finish remaining steps.' );
             } );
         }
 
-        // Use `finishKeepPanel` after the post-close runs: it surfaces a toast
+        // Use `finishKeepPanel` after the post-close runs. It surfaces a toast
         // and fires onDone but leaves the panel intact so the progress log
         // stays visible (matches the Archive button's UX).
         function finishKeepPanel( msg ) {
@@ -2830,7 +2830,7 @@
             var firstHeading = parserOutput.querySelector( '.mw-heading' );
             if ( firstHeading ) firstHeading.remove();
             // Remove existing siblings between this heading and the NEXT nom's
-            // heading — walking past sub-section headings (e.g.,
+            // heading, walking past sub-section headings (e.g.,
             // ====Alternative====) whose edit link still points at this nom.
             // Otherwise the alt section is left in place and the freshly
             // parsed output duplicates it.
@@ -2874,7 +2874,7 @@
 
     function detectUploader( wt ) {
         // The nominator is the user whose signature is closest to (immediately
-        // before) the FIRST UTC timestamp in the wikitext — that signature is
+        // before) the FIRST UTC timestamp in the wikitext, that signature is
         // the one the nominator added when creating the nomination.
         // Common patterns:
         //   *{{Info}} … Created by [[User:Creator]] – nominated by --[[User:Nominator]] (talk) 12:00, 1 Jan 2026 (UTC)
@@ -2904,8 +2904,8 @@
 
     function nominationStartDate( wt ) {
         // Canonical start time is the signature on the {{Info}} "nominated by"
-        // line — written by the nominator when the subpage was created. The
-        // naive "earliest sig in the body" approach is unsafe: voters or the
+        // line, written by the nominator when the subpage was created. The
+        // naive "earliest sig in the body" approach is unsafe. Voters or the
         // nominator sometimes paste a pre-nomination comment (e.g. a question
         // raised on the file's talk page days before the nomination) into the
         // body. That sig predates the nomination and, if used as anchor, makes
@@ -2918,7 +2918,7 @@
             // "nominated by": a quarter of live nominations are self-noms
             // written as "*{{Info}} My own work. --~~~~" with no such phrase,
             // and requiring it dropped them onto the unsafe earliest-signature
-            // fallback below — the very failure this anchor exists to prevent.
+            // fallback below, the very failure this anchor exists to prevent.
             if ( /\{\{\s*Info\b/i.test( l ) ) {
                 var t = lineSignatureTime( l );
                 if ( t !== null ) return new Date( t );
@@ -2941,7 +2941,7 @@
     //
     // Each helper takes `api` last and never references a module-scope api,
     // because the real one is local to init(). All writes read-first and skip
-    // when the target is already in the desired state — required for safe
+    // when the target is already in the desired state, required for safe
     // coexistence with FPCBot.
 
     var FPC = {
@@ -3117,7 +3117,7 @@
     }
 
     // Retry transient errors with exponential backoff (1s, 3s, 9s, 27s).
-    // assertuserfailed is NOT transient — the user got logged out.
+    // assertuserfailed is NOT transient, the user got logged out.
     function saveWithRetry( title, text, summary, api, opts ) {
         opts = opts || {};
         var attempts = 0;
@@ -3128,7 +3128,7 @@
                 var code = err && err.code;
                 var info = ( err && ( err.info || err.message ) ) || String( err );
                 if ( code === 'assertuserfailed' ) {
-                    mw.notify( 'Your Commons session expired. Please refresh and log in again — half-finished actions will resume on next load.',
+                    mw.notify( 'Your Commons session expired. Please refresh and log in again, half-finished actions will resume on next load.',
                         { type: 'error', autoHide: false } );
                     throw err;
                 }
@@ -3196,7 +3196,7 @@
 
     function extractSetFiles( wt ) {
         // Port of set_files(): first <gallery>...</gallery> block, lines starting
-        // with "File:" or "Image:" — or, as a fallback, any line that looks like
+        // with "File:" or "Image:", or, as a fallback, any line that looks like
         // a filename with a media extension.
         var m = ( wt || '' ).match( /<gallery[^>]*>([\s\S]+?)<\/gallery>/i );
         if ( !m ) return [];
@@ -3333,7 +3333,7 @@
             //   1. FPC subpage prefix,
             //   2. trailing /N renomination index,
             //   3. File:/Image: namespace,
-            //   4. file extension — without (3) the sort key would start with
+            //   4. file extension, without (3) the sort key would start with
             //      "." and sort under punctuation instead of the actual letter.
             var bareNom = subpageName
                 .replace( /^Commons:Featured picture candidates\//, '' )
@@ -3493,7 +3493,7 @@
             return { warning: 'No section anchor; using Unsorted.' };
         }
         // Same idea as fpcbot: spaces before colons are optional in the anchor.
-        // Also tolerate U+00A0 (non-breaking space) — FP gallery section
+        // Also tolerate U+00A0 (non-breaking space), FP gallery section
         // headings like "Subfamily : Asteroideae" use nbsp from a template,
         // not a regular space, but users / our tree-browser send a regular
         // space. Treating any whitespace-ish run as equivalent makes the
@@ -3517,7 +3517,7 @@
         // After the heading we allow at most one non-heading line OR a comment
         // block before the associated <gallery>. Split into two capture groups
         // so we know both the "after tag" pos AND where trailing whitespace
-        // ends — replicates fpcbot's slice(match.end(1), match.end(0)).
+        // ends, replicates fpcbot's slice(match.end(1), match.end(0)).
         var afterPos = m.index + m[ 0 ].length;
         var sub = oldText.slice( afterPos );
         var assocRe = /^((?:[^<= \n][^\n]+\n\s*| *<!--[\s\S]+?-->\s*)?<gallery\b[^>]*>)(\s*)/;
@@ -3539,7 +3539,7 @@
         var re = />(?: *\n)*/;
         var m = re.exec( oldText.slice( start ) );
         if ( !m ) return null;
-        // Replace the slice [bracket+1, end-of-trailing-newlines) — matches
+        // Replace the slice [bracket+1, end-of-trailing-newlines), matches
         // fpcbot's slice(match.start(0) + 1, match.end(0)).
         return {
             start: start + m.index + 1,
@@ -3575,7 +3575,7 @@
                 sectionLabel = 'the \'Unsorted\' section';
                 landedIn = FPC.UNSORTED_HEADING;
             }
-            // Put each entry on its own line: write a newline after the
+            // Put each entry on its own line. Write a newline after the
             // <gallery...> opening tag, then the entries (each already ends in
             // `\n`). This matches FPCBot's one-entry-per-line format, which
             // external gallery-scanning tools rely on. The replaced slice
@@ -3604,7 +3604,7 @@
     /**
      * The gallery link on the nomination is what the nominator follows to see
      * their picture in the FP gallery, and a bare page name drops them at the
-     * top of a page that can hold seventy sections and hundreds of images —
+     * top of a page that can hold seventy sections and hundreds of images,
      * reported by a nominator on 2026-08-24, whose picture was findable only by
      * searching the page. The section is known once the image has been placed,
      * so the link is rewritten to carry it. Nothing else in the template is
@@ -3741,7 +3741,7 @@
     }
 
     // ─── STEP C2: FP assessment in structured data (P6731) ─────────────────
-    // The structured-data twin of {{Assessments|featured=1}}: the claim
+    // The structured-data twin of {{Assessments|featured=1}}. The claim
     // "Commons quality assessment" (P6731) = "Wikimedia Commons featured
     // picture" (Q63348049), qualified with the promotion date (P580).
     // FPCBot implements this (fpc.py add_assessment_to_media_info) but has
@@ -3801,7 +3801,7 @@
     }
 
     function addMediaInfoAssessment( fileTitle, day, api ) {
-        // redirects:1 to match readWikitext — a file renamed between
+        // redirects:1 to match readWikitext, a file renamed between
         // nomination and close leaves a redirect behind, and the MediaInfo
         // entity that matters is the TARGET's, not the redirect's (STEP C
         // writes {{Assessments}} to the target for the same reason).
@@ -3814,8 +3814,8 @@
             var mid = 'M' + p.pageid;
             // A file with no structured data at all has no MediaInfo entity
             // yet, and wbgetclaims then answers "no-such-entity". That single
-            // code is an empty claim set, not a failure — wbeditentity creates
-            // the entity on save. Every OTHER error must propagate: treating a
+            // code is an empty claim set, not a failure, wbeditentity creates
+            // the entity on save. Every OTHER error must propagate. Treating a
             // transient 503/maxlag as "no claims" would add a SECOND P6731
             // claim to a file that already has one, and nothing downstream
             // would notice.
@@ -3827,7 +3827,7 @@
                 throw err;
             } )
                 .then( function ( claims ) {
-                    // Only the FP value blocks: a file may legitimately carry
+                    // Only the FP value blocks. A file may legitimately carry
                     // P6731 for its Quality Image status (Q63348069) and must
                     // still get the featured-picture claim alongside it.
                     if ( hasFpAssessmentClaim( claims ) ) {
@@ -3949,7 +3949,7 @@
                     '{{s|' + counts.support + '}}, {{o|' + counts.oppose + '}}, {{n|' + counts.neutral + '}}\n';
                 // A string first argument still expands $ patterns in the
                 // replacement, and newEntry carries the file title plus three
-                // usernames — any of which may legitimately contain "$".
+                // usernames, any of which may legitimately contain "$".
                 var newText = oldText.replace( '</gallery>', function () { return newEntry + '</gallery>'; } );
                 var saveOpts = page.exists
                     ? { basetimestamp: page.timestamp }
@@ -3987,7 +3987,7 @@
      * gallery. Leaving that out is what sent one nominator hunting through a
      * seventy-section gallery page and then to the closer's talk page to ask
      * (2026-08-24), so the sentence carries the section the image was really
-     * added to — not the one the nomination guessed at.
+     * added to, not the one the nomination guessed at.
      *
      * @param {string[]} fileTitles
      * @param {Object} entry
@@ -4016,7 +4016,7 @@
                 var template, body, summary;
                 if ( entry.isSet ) {
                     // FPpromotionSet2's first param is the clean set title
-                    // (no "Set/" prefix, no "/N" suffix) — fpcbot calls it
+                    // (no "Set/" prefix, no "/N" suffix), fpcbot calls it
                     // subpage_name(keep_prefix=False, keep_number=False).
                     var setBase = stripNomPrefixes( subpageRel ).replace( /\/\d+\s*$/, '' );
                     template = '{{FPpromotionSet2|' + setBase + '|subpage=' + subpageRel + '}}';
@@ -4084,7 +4084,7 @@
     }
 
     function notifyUploaderAndCreator( fileTitles, entry, runningUser, api ) {
-        // Same template prefix-doubling concern as notifyNominator: pass the
+        // Same template prefix-doubling concern as notifyNominator. Pass the
         // relative subpage to the {{FPpromotedUploader}} / {{FPpromotedCreator}}
         // templates, which prepend "Commons:Featured picture candidates/".
         var subpageName = entry.nomPage.replace( /^Commons:Featured picture candidates\//, '' );
@@ -4147,7 +4147,7 @@
             } );
         }
         return ensureWikitext().then( function ( wt ) {
-            // Counts may be stale on resume — re-parse from nom subpage.
+            // Counts may be stale on resume, re-parse from nom subpage.
             if ( !counts ) counts = extractCountsFromResultTemplate( wt );
             var fileTitles;
             if ( entry.isSet ) {
@@ -4162,7 +4162,7 @@
                 ) ];
             }
             // Clean name for {{Assessments|com-nom=…}}: same as FPCBot's
-            // subpage_name(keep_prefix=False, keep_number=True) — strips
+            // subpage_name(keep_prefix=False, keep_number=True), strips
             // Set/, File:, Image:, removal/ but keeps the /N renom index.
             var comNom = stripNomPrefixes( subpageRel );
             var gallery = parseGalleryLink( galleryLinkRaw );
@@ -4188,13 +4188,13 @@
                         logStep( key, r && r.skipped ? 'SKIP' : 'OK', r && r.reason );
                         return fpcDelay( 200 );
                     }, function ( err ) {
-                        onProgress( '✗ ' + label + ' — ' + ( err && err.message || err ) );
+                        onProgress( '✗ ' + label + ', ' + ( err && err.message || err ) );
                         logStep( key, 'FAIL', ( err && err.message ) || String( err ) );
                         // Record, but don't propagate: one failed step must not
                         // block the rest. The tally is what keeps STEP I from
                         // de-transcluding a nomination whose promotion edits
-                        // failed — that would strand it where neither this
-                        // script nor FPCBot would ever pick it up again — and
+                        // failed, that would strand it where neither this
+                        // script nor FPCBot would ever pick it up again, and
                         // what makes the whole run reject at the end so the
                         // resume journal survives for a retry.
                         failures.push( { key: key, label: label, message: ( err && err.message ) || String( err ) } );
@@ -4207,20 +4207,20 @@
                 // Critical safety: if featured but no usable gallery, REFUSE to
                 // park the nomination. Skipping promotion-only steps but still
                 // running G/H/I would remove the transclusion from the candidate
-                // list while no FP-list/Assessments/etc. edits happened — and
+                // list while no FP-list/Assessments/etc. edits happened, and
                 // FPCBot wouldn't pick it back up either (it keys off the same
                 // signal). Better to leave everything in place for manual fix.
                 // Delist ("removal/") nominations are NOT implemented. Their
                 // success keyword is "delisted", not "featured", and the work
                 // is the inverse of promotion (drop from the FP list and every
                 // gallery, set featured=2). computeVerdict has no delist branch
-                // so a passing removal comes through as "featured" — and
+                // so a passing removal comes through as "featured", and
                 // entry.fileTitle is then the un-stripped "removal/File:X.jpg",
                 // which is not a real title. Running the promotion sequence on
                 // that writes a broken entry onto the FP landing page and tags
                 // the picture being removed as featured. Refuse instead.
                 if ( /^removal\//i.test( subpageRel ) ) {
-                    onProgress( '✗ HALT: this is a delist (removal/) nomination — not supported. ' +
+                    onProgress( '✗ HALT: this is a delist (removal/) nomination, not supported. ' +
                         'Leave it to FPCBot or handle it by hand.' );
                     logStep( 'preflight', 'HALT', 'delist nomination unsupported' );
                     mw.notify( 'Post-close refused: delist nominations are not supported by this script.',
@@ -4235,7 +4235,7 @@
                     mw.notify( 'Post-close halted: nom is featured but gallery= is empty. Fix and re-close.',
                         { type: 'error', autoHide: false } );
                     clearPending( subpageName );
-                    throw permanentError( 'Halted — gallery= is empty or invalid; nothing was written.' );
+                    throw permanentError( 'Halted, gallery= is empty or invalid; nothing was written.' );
                 }
                 // Featured + multiple alternatives + no alternative= in
                 // result template AND no entry.fileTitle override means we
@@ -4251,7 +4251,7 @@
                         mw.notify( 'Post-close halted: multi-image nom with no alternative= selected.',
                             { type: 'error', autoHide: false } );
                         clearPending( subpageName );
-                        throw permanentError( 'Halted — multi-image nomination with no alternative= selected; ' +
+                        throw permanentError( 'Halted, multi-image nomination with no alternative= selected; ' +
                             'nothing was written.' );
                     }
                 }
@@ -4293,7 +4293,7 @@
                         .then( step( 'Add P6731 assessment to structured data', 'mediaInfo', function () {
                             // P580 records the promotion date. The bot reads it
                             // off the nom subpage's last revision, i.e. the close
-                            // edit this run just made — so at day precision that
+                            // edit this run just made, so at day precision that
                             // is today, except on a journal resume across midnight.
                             var day = new Date().toISOString().slice( 0, 10 );
                             var p = Promise.resolve( { skipped: true } );
@@ -4333,7 +4333,7 @@
                         // it listed and let the retry deal with it.
                         if ( failures.length ) {
                             return { skipped: true, reason: failures.length +
-                                ' earlier step(s) failed — leaving it listed so it can be retried' };
+                                ' earlier step(s) failed, leaving it listed so it can be retried' };
                         }
                         return removeFromCandidateList( subpageName, status, api );
                     } ) );
@@ -4342,7 +4342,7 @@
                         throw new Error( failures.length + ' step(s) failed (' +
                             failures.map( function ( f ) { return f.key; } ).join( ', ' ) +
                             '). The nomination was left in the candidate list and the ' +
-                            'retry journal was kept — reload to resume, or fix and re-run.' );
+                            'retry journal was kept, reload to resume, or fix and re-run.' );
                     }
                     return 'Post-close actions complete.';
                 } );
@@ -4360,7 +4360,7 @@
 
     function writePending( list ) {
         try { localStorage.setItem( PENDING_KEY, JSON.stringify( list ) ); }
-        catch ( e ) { /* quota / private mode — non-fatal */ }
+        catch ( e ) { /* quota or private mode, not fatal */ }
     }
 
     function recordPendingClose( entry, result, galleryLink ) {
@@ -4385,7 +4385,7 @@
     function resumePendingCloses( api ) {
         var pending = readPending();
         if ( !pending.length ) return;
-        // Drop entries older than 24h — by then FPCBot finished anyway.
+        // Drop entries older than 24h, by then FPCBot finished anyway.
         var now = Date.now();
         var fresh = pending.filter( function ( p ) { return now - p.startedAt < 86400000; } );
         if ( fresh.length !== pending.length ) writePending( fresh );
@@ -4411,7 +4411,7 @@
     }
 
     // Per-nom: hide the verbose meta paragraph that appears under every
-    // nom heading — "Voting period ends on …", the "Voters must check …"
+    // nom heading, "Voting period ends on …", the "Voters must check …"
     // links row, and the "Visit the nomination page to add or modify image
     // notes" line. All of this is either decorative or replaced by the
     // script's own badges (the X.Xd-remaining indicator already shows the
@@ -4441,7 +4441,7 @@
     function collapsePageIntro() {
         var parser = document.querySelector( '.mw-parser-output' );
         if ( !parser ) return;
-        // Find the first NOM heading (not just any .mw-heading — section
+        // Find the first NOM heading (not just any .mw-heading, section
         // headers like "== Daily log ==" don't carry a nomPage and we want
         // those collapsed too if they come before the first nom).
         var firstNomHead = null;
@@ -4460,7 +4460,7 @@
         while ( node && node !== firstNomHead && !( node.contains && node.contains( firstNomHead ) ) ) {
             // Never swallow our own bulk bar. attachBulkBar() runs first and
             // inserts it immediately before the first nom heading, so it sits
-            // inside this range — collapsing it hid the summary, the
+            // inside this range, collapsing it hid the summary, the
             // auto-close button and the under-reviewed queue behind a closed
             // <details> on every fresh load.
             if ( !( node.classList && node.classList.contains( 'fpc-archiver-bulk' ) ) ) {
@@ -4520,12 +4520,12 @@
         if ( !panel ) return;
         var ul = panel.querySelector( '.fpc-archiver-postclose-log' );
         if ( !ul ) return;
-        var label = line.replace( /^[⋯✓↷✗] +/, '' ).replace( / — .*$/, '' );
+        var label = line.replace( /^[⋯✓↷✗] +/, '' ).replace( /, [\s\S]*$/, '' );
         var children = Array.prototype.slice.call( ul.children );
         var existing = null;
         for ( var i = 0; i < children.length; i++ ) {
             var t = children[ i ].textContent;
-            var tlabel = t.replace( /^[⋯✓↷✗] +/, '' ).replace( / — .*$/, '' );
+            var tlabel = t.replace( /^[⋯✓↷✗] +/, '' ).replace( /, [\s\S]*$/, '' );
             if ( tlabel === label ) { existing = children[ i ]; break; }
         }
         if ( existing ) { existing.textContent = line; return; }
@@ -4545,7 +4545,7 @@
             '.fpc-archiver-btn-archive:hover { background:#b45309; }',
             '.fpc-archiver-submit-archive { background:#d97706; }',
             '.fpc-archiver-submit-archive:hover { background:#b45309; }',
-            // Confirm-the-bot button — emerald to distinguish from purple
+            // Confirm-the-bot button, emerald to distinguish from purple
             // Close and amber Archive.
             '.fpc-archiver-btn-confirm { background:#059669; }',
             '.fpc-archiver-btn-confirm:hover { background:#047857; }',
@@ -4629,13 +4629,13 @@
             '.fpc-archiver-loupe-ring { position:absolute; inset:0; width:100%; height:100%; pointer-events:none; opacity:0; transition:opacity 0.15s; }',
             '.fpc-archiver-loupe-loading .fpc-archiver-loupe-ring { opacity:1; }',
             '@keyframes fpc-loupe-spin { 0% { transform: rotate(-90deg); } 100% { transform: rotate(270deg); } }',
-            // EXIF aside — anchored beside image via JS-set top/left, same coord
+            // EXIF aside, anchored beside image via JS-set top/left, same coord
             // system as the old hover tooltip (rect + window.scroll), so it stays
             // in the same spot the hover used. Sectioned for readability.
             // EXIF aside: position:absolute in document.body, anchored to the
-            // right edge of the image. Original approach — doesn't disturb the
+            // right edge of the image. Original approach, doesn't disturb the
             // document layout at all.
-            // Below-image variant for panoramic photos: in-flow block at a
+            // Below-image variant for panoramic photos. In-flow block at a
             // fixed comfortable reading width (matches the side-aside\'s
             // 680px), never stretches to the panorama\'s 1200+ px width.
             // In-place image notes on the FPC main page.
@@ -4646,7 +4646,7 @@
             // Show the tooltip only while the loupe is hidden (otherwise both
             // overlays compete on hover and the page gets noisy). The loupe
             // sets display:block as an inline style when active, none when
-            // hidden — match the active form to suppress the tooltip.
+            // hidden, match the active form to suppress the tooltip.
             '.fpc-archiver-note:hover .fpc-archiver-note-tip { opacity:1; }',
             'body:has(.fpc-archiver-loupe-panel[style*="display: block"]) .fpc-archiver-note-tip { opacity:0 !important; }',
             '.fpc-archiver-note-draft { position:absolute; box-sizing:border-box; border:2px dashed #f59e0b; background:rgba(245,158,11,0.18); pointer-events:none; }',
@@ -4667,7 +4667,7 @@
             '.fpc-archiver-note-modal-actions button:hover { background:#f1f5f9; }',
             '.fpc-archiver-note-modal-submit { background:linear-gradient(180deg,#2563eb,#1d4ed8) !important; color:#fff !important; border-color:#1e3a8a !important; }',
             '.fpc-archiver-note-modal-submit:hover { background:linear-gradient(180deg,#1d4ed8,#1e3a8a) !important; }',
-            // Sensor-size visualizer — proportional sensor icon in the sensor
+            // Sensor-size visualizer, proportional sensor icon in the sensor
             // info row. Larger box = larger sensor. Colour gradient from red
             // (small/phone) to purple (large/medium format).
             // Outer dark frame = chip package/PCB. Inner span (set inline by JS)
@@ -4679,7 +4679,7 @@
             '.fpc-exif-cam-link:hover { color:#fbbf24; border-bottom-color:#fbbf24; }',
             '.fpc-exif-cam-type { margin-left:6px; padding:1px 6px; border-radius:3px; background:#374151; color:#fbbf24; font-size:0.85em; vertical-align:middle; }',
             '.fpc-exif-climate { margin-top:2px; }',
-            // Inline EXIF block used for SET nominations — placed below each
+            // Inline EXIF block used for SET nominations, placed below each
             // gallery thumb in the document flow (no absolute positioning, so
             // multiple thumbs in a row don\'t overlap).
             '.fpc-archiver-stats-pill { background:#fef3c7; color:#78350f; padding:2px 10px; border-radius:4px; font-size:0.85em; font-weight:600; margin-left:auto; cursor:help; }',
@@ -4687,7 +4687,7 @@
             // Educational-value tier inside EXIF aside. Five levels, warmer
             // gradient as adoption climbs. Stars use a dim "empty" track so
             // even Bajo shows the full 5-star scale for context.
-            // Post-close progress panel — shown under the close panel after the
+            // Post-close progress panel, shown under the close panel after the
             // result template is written. Each step gets one line that updates
             // in-place (⋯ → ✓ / ↷ / ✗) as the sequence runs.
             '.fpc-archiver-postclose { margin-top:12px; padding:10px; background:#f9fafb; border:1px solid #e5e7eb; border-radius:4px; }',

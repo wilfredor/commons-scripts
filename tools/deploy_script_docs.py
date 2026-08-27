@@ -96,12 +96,12 @@ PAGES['User:Wilfredor/commons-nominator'] = doc(
 '''commons-nominator''' adds three nomination buttons to every file page, one per \
 review process:
 
-* '''⭐ FP''' — [[Commons:Featured picture candidates|Featured picture candidates]]. \
+* '''⭐ FP''', [[Commons:Featured picture candidates|Featured picture candidates]]. \
 Opens a dialog, builds the nomination subpage and the day-page entry, and offers a \
 gallery picker for the target [[Commons:Featured pictures|gallery]] section.
-* '''🅀 QIC''' — [[Commons:Quality images candidates|Quality images candidates]]. \
+* '''🅀 QIC''', [[Commons:Quality images candidates|Quality images candidates]]. \
 Appends the candidate to the current day's list.
-* '''Ⓥ VIC''' — [[Commons:Valued image candidates|Valued image candidates]]. \
+* '''Ⓥ VIC''', [[Commons:Valued image candidates|Valued image candidates]]. \
 Creates the candidate subpage and adds the {{tl|VICs}} entry, with a scope field \
 pre-filled from the file's categories.
 
@@ -134,7 +134,7 @@ bar before any metadata can be typed.
 This script inverts that order:
 
 # Pick the files. Nothing is transported yet.
-# Write the metadata immediately — per file, or by copying the fields of one file \
+# Write the metadata immediately, per file, or by copying the fields of one file \
 down to every file below it.
 # Press '''Publish'''. A background queue uploads each file and publishes it as \
 soon as ''its own'' metadata is ready, three files at a time.
@@ -142,7 +142,7 @@ soon as ''its own'' metadata is ready, three files at a time.
 [[File:Batch upload user script on Wikimedia Commons, copying metadata down the queue.jpg|thumb|center|600px|Copying the metadata of one file down the queue, one checkbox per field]]
 
 Because publication follows the upload immediately, the six-hour lifetime of the \
-[[mw:Manual:$wgUploadStashMaxAge|upload stash]] is never a factor — unlike the \
+[[mw:Manual:$wgUploadStashMaxAge|upload stash]] is never a factor, unlike the \
 describe-after-upload order, where a long description session can outlive the \
 stashed bytes it describes.
 
@@ -151,7 +151,7 @@ stashed bytes it describes.
 The queue lives in the browser's IndexedDB: metadata, per-file state and the \
 <code>filekey</code> of anything already stashed. If the tab is closed, the browser \
 crashes or the connection drops, reopening the tool restores every description you \
-typed. File contents are deliberately ''not'' stored — a batch is easily several \
+typed. File contents are deliberately ''not'' stored. A batch is easily several \
 gigabytes and the storage quota is not. Files added with '''Add a folder''' are \
 found again by themselves, because the browser remembers the permission for that \
 folder; files dropped one at a time have to be picked again, and are matched back \
@@ -212,7 +212,7 @@ writes every decision in one pass, section by section.
 
 The maintained version of this script is the site gadget \
 [[MediaWiki:Gadget-QICvote.js]], which can be enabled from \
-[[Special:Preferences#mw-prefsection-gadgets|your gadget preferences]] — no \
+[[Special:Preferences#mw-prefsection-gadgets|your gadget preferences]], no \
 installation needed. This user-space page is an older, divergent copy kept for \
 reference; prefer the gadget.
 """)

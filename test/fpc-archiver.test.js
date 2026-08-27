@@ -2,7 +2,7 @@
  * Unit tests for fpc-archiver.js pure logic.
  * Run: node fpc-archiver.test.js
  *
- * Scope: the input→output parts — vote parsing, the voting-period anchor, the
+ * Scope: the input→output parts, vote parsing, the voting-period anchor, the
  * verdict, naming/sort keys, the archive-category mapping, gallery splicing and
  * the under-reviewed queue. No DOM, no API.
  *
@@ -31,7 +31,7 @@ function kindOf( line ) {
 }
 
 /* ---------------- strike handling ---------------- */
-group( 'Vote parsing — strikes' );
+group( 'Vote parsing, strikes' );
 
 test( 'isStruckAt: offset inside <s>…</s> is struck, outside is not', function () {
     var s = 'a <s>b</s> c';
@@ -96,7 +96,7 @@ group( 'Signatures and the voting period' );
 
 test( 'REGRESSION: lineSignatureTime takes the LAST timestamp, not the first', function () {
     // A quoted date used to hijack both the period anchor and a vote's time.
-    var line = '* {{Oppose}} per [[User:Zoe|Zoe]] at 10:00, 2 January 2026 (UTC) — still bad.' +
+    var line = '* {{Oppose}} per [[User:Zoe|Zoe]] at 10:00, 2 January 2026 (UTC), still bad.' +
         ' --[[User:Bob|Bob]] 09:00, 20 January 2026 (UTC)';
     assert.strictEqual( new Date( V.lineSignatureTime( line ) ).toISOString(), '2026-01-20T09:00:00.000Z' );
 } );
@@ -239,7 +239,7 @@ test( 'updateAssessmentsTemplate adds featured= to an existing template', functi
 
 test( 'gallery insertion finds taxonomic headings whatever the spacing', function () {
     // The colon matcher regressed once and dumped every colon-bearing anchor
-    // into Unsorted — i.e. all the Animals/Plants galleries.
+    // into Unsorted, i.e. all the Animals/Plants galleries.
     [ '=== Family : Muridae (Murids)===',
       '=== Family : Muridae (Murids) ===',
       '===Family : Muridae (Murids)===' ].forEach( function ( heading ) {
@@ -430,6 +430,6 @@ test( 'no tally, no claim', function () {
 
 /* ---------------- summary ---------------- */
 console.log( '\n' + ( fail === 0
-    ? '✅ ALL PASS — ' + pass + ' passed, 0 failed'
+    ? '✅ ALL PASS, ' + pass + ' passed, 0 failed'
     : '❌ ' + fail + ' FAILED (' + pass + ' passed)' ) );
 process.exit( fail === 0 ? 0 : 1 );
