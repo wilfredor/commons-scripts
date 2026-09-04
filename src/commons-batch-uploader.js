@@ -2349,11 +2349,11 @@
 	 * on 2026-09-03 and had not uploaded anything with the script because of
 	 * it.
 	 *
-	 * The value is transcribed, not interpreted. A time of 00:00:00 is more
-	 * often filler written by a scanner than a picture taken at midnight, but
-	 * deciding that here would be the same mistake in the other direction:
-	 * the tool would again be publishing less than the file says. The date box
-	 * is editable and the EXIF panel shows the raw tag.
+	 * A time of exactly 00:00:00 is dropped and the day published alone. That
+	 * is what UploadWizard does, and the reason holds: cameras do not write a
+	 * whole zeroed clock, scanners and conversion tools do, so the zeros are a
+	 * field that was never filled rather than a picture taken at midnight.
+	 * Publishing them would claim a precision the file does not have.
 	 *
 	 * Seconds are not invented when the tag has none, and no timezone is
 	 * added: EXIF local time carries one only in OffsetTimeOriginal, and
@@ -2382,6 +2382,10 @@
 			Number( m[ 6 ] || 0 ) > 60 ) {
 			return day;
 		}
+		if ( Number( m[ 4 ] ) === 0 && Number( m[ 5 ] ) === 0 &&
+			Number( m[ 6 ] || 0 ) === 0 ) {
+			return day;                      // a clock nobody set
+		}
 		return day + ' ' + m[ 4 ] + ':' + m[ 5 ] +
 			( m[ 6 ] === undefined ? '' : ':' + m[ 6 ] );
 	}
@@ -2404,7 +2408,12 @@
 		var exif = meta.exif || {},
 			tiff = meta.tiff || {},
 			gps = meta.gps || {},
-			shot = exif.DateTimeOriginal || exif.DateTimeDigitized || {};
+			// The order UploadWizard reads them in, and for the same reason:
+			// the shutter time first, then when the file was digitised, and
+			// only then the generic DateTime, which an editing program
+			// rewrites when it saves.
+			shot = exif.DateTimeOriginal || exif.DateTimeDigitized ||
+				tiff.DateTime || {};
 		// What the file says right now, so the editor can show it rather than
 		// asking the user to retype a value they cannot see.
 		// Which TAG the name came from matters. Offering to remove
@@ -6409,6 +6418,16 @@
 
 		function onChange( key, getter ) {
 			return function () {
+				// syncForm writes the widgets FROM the metadata, and OOUI emits
+				// 'change' for a setValue exactly as it does for a keystroke.
+				// Reading that back as the user typing marked the date as
+				// chosen by hand, and applyExif then threw its answer away, so
+				// a batch renamed or copied before the reads finished kept the
+				// file system date and never showed the time. The calendar had
+				// the same hazard and was already guarded; the fields were not.
+				if ( row.syncing ) {
+					return;
+				}
 				m[ key ] = getter();
 				clearError( job );
 				job.editedAt = Date.now();
@@ -6990,14 +7009,16 @@
 
 		var exifItems = [
 			new OO.ui.FieldLayout( this.exifDate, {
-				label: 'Date and time in the file', align: 'top',
+				label: 'Date and time stored inside the photo (EXIF)', align: 'top',
 				help: now.timestamp ?
-					'Currently ' + now.timestamp + '. Change it only if the camera ' +
-						'clock was wrong. The description date above is separate.' :
-					'This file has no timestamp of its own.'
+					'The file says ' + now.timestamp + '. Change it only if the ' +
+						'camera clock was wrong. This is the timestamp inside the ' +
+						'photo itself, not the Date field above, which is what the ' +
+						'file page will show.' :
+					'This photo carries no timestamp of its own.'
 			} ),
 			new OO.ui.FieldLayout( this.exifCoordsMode, {
-				label: 'Coordinates in the file', align: 'top',
+				label: 'Coordinates stored inside the photo (EXIF)', align: 'top',
 				help: now.coords ? 'The file says ' + now.coords + '.' :
 					'The camera recorded none.'
 			} ),
@@ -7579,6 +7600,15 @@
 		if ( !this.built ) {
 			return;
 		}
+		this.syncing = true;
+		try {
+			this.syncFields( m );
+		} finally {
+			this.syncing = false;
+		}
+	};
+
+	Row.prototype.syncFields = function ( m ) {
 		this.fName.setValue( m.filename );
 		// The description editor is rebuilt rather than set. It is a list.
 		this.fDate.setValue( m.date || '' );

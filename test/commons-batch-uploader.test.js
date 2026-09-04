@@ -503,6 +503,30 @@ t( 'the calendar reads the day out of a date written in words', function () {
 	assert.strictEqual( lib.isoDate( null ), '' );
 } );
 
+t( 'a programmatic sync is not read as the user typing a date', function () {
+	// Wilfredor, 2026-09-04: the date field still showed the day alone after
+	// the reader was fixed. The reason was here. syncForm writes the widgets
+	// FROM the metadata and OOUI emits 'change' for a setValue exactly as it
+	// does for a keystroke, so the handler set job.userTouchedDate. applyExif
+	// refuses to fill a date the user chose, so every read that landed after a
+	// rename or a metadata copy threw its answer away and the row kept the
+	// file system date, which carries no time. The calendar was guarded against
+	// this from the start; the text fields were not.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var syncAt = source.indexOf( 'Row.prototype.syncForm = function' );
+	assert.ok( syncAt > -1 );
+	var sync = source.slice( syncAt, syncAt + 400 );
+	assert.ok( /this\.syncing = true/.test( sync ) && /finally/.test( sync ),
+		'the flag has to be cleared even when a widget throws' );
+	var handlerAt = source.indexOf( 'function onChange( key, getter )' );
+	var handler = source.slice( handlerAt, source.indexOf( 'saveJob( job );', handlerAt ) );
+	assert.ok( /if \( row\.syncing \) \{\s*\n\s*return;/.test( handler ),
+		'the guard has to come before anything is written back' );
+	assert.ok( handler.indexOf( 'row.syncing' ) < handler.indexOf( 'userTouchedDate' ),
+		'and before the date is marked as chosen by hand' );
+} );
+
 t( 'the calendar is driven by the API CalendarWidget actually has', function () {
 	// Copying metadata down the queue died on
 	// "this.fCalendar.setValue is not a function", which stopped the forEach
@@ -534,13 +558,40 @@ t( 'reads the EXIF timestamp format and keeps the time', function () {
 	// DateTimeOriginal is read precisely because it says when the shutter
 	// fired, so throwing the time away defeated the point of reading it.
 	assert.strictEqual( lib.exifDateToIso( '2026:03:15 10:22:31' ), '2026-03-15 10:22:31' );
-	assert.strictEqual( lib.exifDateToIso( '  1998:12:01 00:00:00 ' ), '1998-12-01 00:00:00' );
+	assert.strictEqual( lib.exifDateToIso( '  1998:12:01 08:30:00 ' ), '1998-12-01 08:30:00' );
 	// A tag with no time at all still gives the day.
 	assert.strictEqual( lib.exifDateToIso( '2026:03:15' ), '2026-03-15' );
 	// Seconds are not invented when the tag does not carry them.
 	assert.strictEqual( lib.exifDateToIso( '2026:03:15 10:22' ), '2026-03-15 10:22' );
 	// No timezone is added: EXIF local time does not have one.
 	assert.ok( !/[Z+]/.test( lib.exifDateToIso( '2026:03:15 10:22:31' ) ) );
+} );
+
+t( 'a clock nobody set gives the day alone, as UploadWizard does', function () {
+	// UploadWizard's prefillDate keeps the time and leaves it out when it reads
+	// 00:00:00. Cameras do not write a whole zeroed clock; scanners and
+	// conversion tools do, so the zeros are a field never filled rather than a
+	// photograph taken at midnight.
+	assert.strictEqual( lib.exifDateToIso( '1998:12:01 00:00:00' ), '1998-12-01' );
+	assert.strictEqual( lib.exifDateToIso( '1998:12:01 00:00' ), '1998-12-01' );
+	assert.strictEqual( lib.exifDateToIso( '1998:12:01 00:00:01' ), '1998-12-01 00:00:01' );
+} );
+
+t( 'falls back through the tags UploadWizard reads, in its order', function () {
+	assert.strictEqual( lib.metaFromJpeg( { exif: {
+		DateTimeOriginal: { value: '2019:07:04 08:00:00' },
+		DateTimeDigitized: { value: '2024:01:01 09:00:00' }
+	}, tiff: { DateTime: { value: '2025:01:01 10:00:00' } } } ).date,
+	'2019-07-04 08:00:00', 'the shutter time wins' );
+	assert.strictEqual( lib.metaFromJpeg( { exif: {
+		DateTimeDigitized: { value: '2024:01:01 09:00:00' }
+	}, tiff: { DateTime: { value: '2025:01:01 10:00:00' } } } ).date,
+	'2024-01-01 09:00:00', 'then the digitised time' );
+	// DateTime is what an editing program rewrites when it saves, so it is the
+	// last resort rather than an equal.
+	assert.strictEqual( lib.metaFromJpeg( {
+		tiff: { DateTime: { value: '2025:01:01 10:00:00' } } } ).date,
+	'2025-01-01 10:00:00', 'and only then the generic one' );
 } );
 
 t( 'a broken clock loses the time, not the day', function () {
