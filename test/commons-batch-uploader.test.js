@@ -503,6 +503,46 @@ t( 'the calendar reads the day out of a date written in words', function () {
 	assert.strictEqual( lib.isoDate( null ), '' );
 } );
 
+t( 'attaching the bytes is what reads the EXIF, wherever they come from', function () {
+	// Wilfredor, 2026-09-04: the EXIF editor was always empty. The read was
+	// wired to ADDING files, and files arrive four other ways: restored from
+	// storage when the workspace opens, re-bound when the same folder is chosen
+	// again, handed back by an undo, and matched by name when the bytes turn up
+	// later. None of those read anything, so a queue that had been reloaded
+	// even once showed an empty editor and kept the file system date for every
+	// row. Anyone testing the tool reloads constantly, so it was always empty.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.ok( !/fresh\.reduce\([\s\S]{0,120}applyExif/.test( source ),
+		'the read is no longer tied to the list of newly added files' );
+	// every place a Blob is put into `blobs` has to ask for the read
+	var sites = source.split( /\n/ ).reduce( function ( acc, line, i ) {
+		if ( /blobs\[ *(job|back)\.id *\] = /.test( line ) ) { acc.push( i ); }
+		return acc;
+	}, [] );
+	assert.ok( sites.length >= 4, 'found ' + sites.length + ' places that attach bytes' );
+	var lines = source.split( /\n/ );
+	sites.forEach( function ( i ) {
+		var near = lines.slice( i, i + 6 ).join( '\n' );
+		assert.ok( /ensureExif|keepBytes/.test( near ),
+			'line ' + ( i + 1 ) + ' attaches bytes and nothing reads them' );
+	} );
+	assert.ok( /exifAsked\[ job\.id \] = true/.test( source ),
+		'a file queued twice must not open two readers' );
+	assert.ok( /exifQueue = exifQueue\.then/.test( source ),
+		'and a restored batch must not open one reader per file at once' );
+} );
+
+t( 'a reader that failed to load says so instead of looking like an empty file', function () {
+	// require() of the library is wrapped in a catch that sets it to null, so a
+	// failure there turned every photo into one that "carries no timestamp".
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.ok( /jpegmeta \? 'This photo carries no timestamp of its own\.'/.test( source ),
+		'the two cases are told apart in the help' );
+	assert.ok( /the EXIF reader did not load/.test( source ) );
+} );
+
 t( 'a programmatic sync is not read as the user typing a date', function () {
 	// Wilfredor, 2026-09-04: the date field still showed the day alone after
 	// the reader was fixed. The reason was here. syncForm writes the widgets

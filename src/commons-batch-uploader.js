@@ -451,6 +451,7 @@
 				if ( file ) {
 					blobs[ job.id ] = file;
 					job.bytesLost = false;
+					ensureExif( [ job ] );
 				} else {
 					job.bytesLost = true;    // it WAS kept, and is not there now
 					// Evicted, or written by a version that could not store
@@ -3963,6 +3964,36 @@
 		return found;
 	}
 
+	/*
+	 * Reading the EXIF was wired to ADDING files, and files arrive four other
+	 * ways: restored from storage when the workspace opens, re-bound when the
+	 * same folder is chosen again, handed back by an undo, and matched by name
+	 * when the bytes are supplied later. None of those read anything, so a
+	 * queue that had been reloaded even once showed an empty EXIF editor and
+	 * kept the file system date for every row, which is the date without a
+	 * time in it. Anyone testing the tool reloads constantly, so in practice
+	 * this was most of the time.
+	 *
+	 * Attaching bytes is now what triggers the read, wherever they come from.
+	 * The reads stay one at a time; two hundred restored files must not open
+	 * two hundred readers at once.
+	 */
+	var exifQueue = Promise.resolve(),
+		exifAsked = {};
+
+	function ensureExif( list ) {
+		( list || jobs ).forEach( function ( job ) {
+			if ( job.exifNow || exifAsked[ job.id ] || !blobs[ job.id ] ) {
+				return;
+			}
+			exifAsked[ job.id ] = true;
+			exifQueue = exifQueue.then( function () {
+				return applyExif( job );
+			} );
+		} );
+		return exifQueue;
+	}
+
 	/**
 	 * Read a file's EXIF and improve the metadata guessed from the file name.
 	 * Only fills fields the user has not already touched.
@@ -4720,6 +4751,7 @@
 			if ( job ) {
 				blobs[ job.id ] = file;
 				job.bytesLost = false;
+				ensureExif( [ job ] );
 				bound++;
 				if ( rows[ job.id ] ) {
 					rows[ job.id ].refreshStatus();
@@ -6058,6 +6090,7 @@
 		job.cancelled = false;
 		if ( entry.file ) {
 			blobs[ job.id ] = entry.file;
+			ensureExif( [ job ] );
 		}
 		// It was taken out mid-flight, and nothing is carrying it any more. Put
 		// it back at its last real checkpoint instead of restoring a row that
@@ -6918,7 +6951,9 @@
 
 		this.exifDate = new OO.ui.TextInputWidget( {
 			value: ( job.exifEdits && job.exifEdits.date ) || now.timestamp || '',
-			placeholder: now.timestamp ? '' : 'the file carries no timestamp'
+			placeholder: now.timestamp ? '' :
+				( jpegmeta ? 'the file carries no timestamp' :
+					'the EXIF reader did not load' )
 		} );
 		// Setting coordinates and removing them are opposite intentions, and
 		// offering both at once as a field plus a checkbox left it unclear
@@ -7042,7 +7077,9 @@
 						'camera clock was wrong. This is the timestamp inside the ' +
 						'photo itself, not the Date field above, which is what the ' +
 						'file page will show.' :
-					'This photo carries no timestamp of its own.'
+					( jpegmeta ? 'This photo carries no timestamp of its own.' :
+						'The EXIF reader did not load, so nothing could be read ' +
+						'from the photo. Reloading the page usually fixes it.' )
 			} ),
 			new OO.ui.FieldLayout( this.exifCoordsMode, {
 				label: 'Coordinates stored inside the photo (EXIF)', align: 'top',
@@ -7099,6 +7136,10 @@
 			title: 'Correct the date, the coordinates or the tags stored in the file'
 		} );
 		exifToggle.on( 'click', function () {
+			// Last resort. If the read was somehow never queued, asking to see
+			// the values is as clear a request for them as there can be, and
+			// applyExif lays the panel out again when it lands.
+			ensureExif( [ row.job ] );
 			row.exifPanel.$element.toggle();
 		} );
 
@@ -8225,11 +8266,9 @@
 		pump();                              // rebound files may be ready to go
 		checkTitles( fresh );
 		checkTemplates( fresh );
-		fresh.reduce( function ( chain, job ) {
-			return chain.then( function () {
-				return applyExif( job );
-			} );
-		}, Promise.resolve() );
+		// Not only `fresh`: choosing the same folder again re-binds the bytes of
+		// rows that were waiting for them, and those had never been read.
+		ensureExif();
 	}
 
 	function appendRow( job, index ) {
