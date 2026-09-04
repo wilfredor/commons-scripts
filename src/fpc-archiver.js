@@ -1494,6 +1494,22 @@
         return depth > 0;
     }
 
+    // True when offset `idx` sits inside <nowiki>, <code> or <pre>. A template
+    // written there is being shown, not cast: "vote with <code>{{Support}}</code>"
+    // is instructions, not a support. Same shape as isStruckAt so both questions
+    // are asked about a position rather than about the whole line.
+    function isVerbatimAt( s, idx ) {
+        var re = /<\s*(\/?)\s*(nowiki|code|pre|syntaxhighlight|tt)\b[^>]*>/gi;
+        var open = {}, m, any = 0;
+        while ( ( m = re.exec( s ) ) !== null ) {
+            if ( m.index >= idx ) break;
+            var tag = m[ 2 ].toLowerCase();
+            open[ tag ] = ( open[ tag ] || 0 ) + ( m[ 1 ] ? -1 : 1 );
+        }
+        for ( var k in open ) if ( open[ k ] > 0 ) any = 1;
+        return !!any;
+    }
+
     function extractVoteRecords( wikitext, startDate ) {
         // Returns list of vote records: { lineIndex, raw, name, kind, signer, sigTime, informal }
         // for every line starting with a bullet (*/#) OR a colon-indent (:)
@@ -1513,7 +1529,13 @@
             // Without this leniency Rhododendrites-style "weak {{support}}"
             // votes were dropped at the line-level filter and never reached
             // the classifier.
-            if ( !/^[*#:]+\s*(?:<\s*(?:s|del|strike)\s*>\s*)?(?:(?:very\s+)?(?:weak|strong)\s+|sup\s+)?(?:<\s*(?:s|del|strike)\s*>\s*)?\{\{/i.test( s ) ) return;
+            // Gate on the bullet only. Requiring the template to open the line
+            // dropped votes cast mid-sentence, which is how people write when
+            // they change their mind in a sub-thread: "*::Thanks, {{s}} now.".
+            // What keeps prose from voting by accident is the scan below, which
+            // stops at the first template that actually classifies, plus the
+            // `informal` flag the close panel shows the closer.
+            if ( !/^[*#:]+/.test( s ) ) return;
             // The FIRST NON-STRUCK template on the line decides. Testing the
             // whole line for a strike tag was wrong twice over. It dropped the
             // live half of a changed vote ("<s>{{Oppose}} CA</s> {{Support}}
@@ -1523,14 +1545,26 @@
             // a {{Support}} quoted further down a {{Comment}} line from
             // counting, which is why we don't simply scan for any vote template.
             var voteRe = /\{\{\s*([A-Za-z][A-Za-z _-]*?)\s*[}|]/g;
-            var m, name = null, kind = null;
+            var m, name = null, kind = null, at = -1;
             while ( ( m = voteRe.exec( s ) ) !== null ) {
                 if ( isStruckAt( s, m.index ) ) continue;
-                name = m[ 1 ].toLowerCase().replace( /\s+/g, ' ' ).trim();
-                kind = classifyTemplate( name );
+                if ( isVerbatimAt( s, m.index ) ) continue;
+                var nm = m[ 1 ].toLowerCase().replace( /\s+/g, ' ' ).trim();
+                var kd = classifyTemplate( nm );
+                // Templates that are not votes are stepped over rather than
+                // ending the scan. "*Thanks {{u|Alice}}, {{s}} now" is a support;
+                // stopping at {{u}} threw it away. A quoted {{Support}} further
+                // down a {{Comment}} line is still safe, because {{Comment}}
+                // classifies and therefore stops the scan first.
+                if ( !kd ) continue;
+                name = nm; kind = kd; at = m.index;
                 break;
             }
             if ( !kind ) return;
+            // A vote template buried deep in a long paragraph is far more often
+            // someone talking about a vote than casting one. Keep the reach short.
+            var lead = s.slice( 0, at ).replace( /^[*#:]+\s*/, '' );
+            if ( lead.replace( /<[^>]*>/g, '' ).length > 80 ) return;
             var signer = extractSignerFromLine( s );
             var sigTime = lineSignatureTime( s );
             var informal = !/^[*#]+\s*\{\{/.test( s );
@@ -2282,6 +2316,19 @@
         var info = document.createElement( 'div' );
         info.className = 'fpc-archiver-info';
         var votesLine = '<b>My tally:</b> ' + t.support + 'S · ' + t.oppose + 'O · ' + t.neutral + 'N';
+        // Votes cast outside a top-level bullet, or mid-sentence in a reply, are
+        // counted but named here. They are the ones a closer most often wants to
+        // look at with their own eyes, and until now they were counted silently.
+        var votesExt = entry.wikitext ? extractVoteRecords( entry.wikitext, entry.startDate ) : null;
+        var loose = ( votesExt && votesExt.records ? votesExt.records : [] ).filter( function ( r ) {
+            return r.informal && r.kind !== 'comment' && !r.late;
+        } );
+        if ( loose.length ) {
+            votesLine += '<br><b>Counted from a sub-thread, please check:</b> ' +
+                loose.map( function ( r ) {
+                    return escapeAttr( ( r.signer || '?' ) + ' (' + r.kind + ', line ' + ( r.lineIndex + 1 ) + ')' );
+                } ).join( ', ' );
+        }
         var discrepancy = null;
         if ( entry.unreviewed ) {
             var u = entry.unreviewed.params;
@@ -4709,6 +4756,7 @@
             constants: { VOTING_DAYS: VOTING_DAYS, FIFTH_DAY: FIFTH_DAY },
             votes: {
                 isStruckAt: isStruckAt,
+                isVerbatimAt: isVerbatimAt,
                 classifyTemplate: classifyTemplate,
                 extractSignerFromLine: extractSignerFromLine,
                 lineSignatureTime: lineSignatureTime,

@@ -91,6 +91,68 @@ test( 'oppose and neutral classify', function () {
     assert.strictEqual( kindOf( '* {{Neutral}} unsure' + SIG ), 'neutral' );
 } );
 
+/* ---------------- votes cast mid-sentence ---------------- */
+group( 'Vote parsing, template not at the start of the line' );
+
+// Reported by Zquid on 2026-09-01 for the Talin cathedral nomination: the close
+// wrote 8 supports where the page had 9. The missing one was cast in a
+// sub-thread, mid-sentence, when the voter changed a comment into a support.
+test( 'sub-thread vote written mid-sentence is counted, and flagged informal', function () {
+    var line = "*::Thanks, {{s}} now. [[User:UnpetitproleX|UnpetitproleX]] 17:12, 24 August 2026 (UTC)";
+    var recs = V.extractVoteRecords( line, START ).records;
+    assert.strictEqual( recs.length, 1 );
+    assert.strictEqual( recs[ 0 ].kind, 'support' );
+    assert.strictEqual( recs[ 0 ].informal, true );
+    assert.strictEqual( recs[ 0 ].signer, 'UnpetitproleX' );
+} );
+
+test( 'a non-vote template before the vote no longer swallows it', function () {
+    assert.strictEqual( kindOf( '*Thanks {{u|Alice}}, {{s}} now.' + SIG ), 'support' );
+} );
+
+test( 'a vote quoted inside a comment line still does not count', function () {
+    assert.strictEqual( kindOf( '*{{cmt}} please use {{Support}} to vote' + SIG ), 'comment' );
+} );
+
+test( 'a template shown as markup is not a vote', function () {
+    assert.strictEqual( kindOf( '*To vote write <nowiki>{{Support}}</nowiki>' + SIG ), null );
+    assert.strictEqual( kindOf( '*To vote write <code>{{Support}}</code>' + SIG ), null );
+    assert.strictEqual( kindOf( '*See {{tl|Support}} for the syntax' + SIG ), null );
+} );
+
+test( 'a vote template deep inside a long paragraph is not read as a vote', function () {
+    var prose = 'I have been looking at this for a while and I keep going back and forth about it, but ';
+    assert.strictEqual( kindOf( '*::' + prose + '{{s}} in the end.' + SIG ), null );
+} );
+
+test( 'isVerbatimAt: inside nowiki is verbatim, after the close tag is not', function () {
+    var s = 'a <nowiki>b</nowiki> c';
+    assert.strictEqual( V.isVerbatimAt( s, s.indexOf( 'b' ) ), true );
+    assert.strictEqual( V.isVerbatimAt( s, s.indexOf( 'c' ) ), false );
+} );
+
+test( 'the Talin tally: nine supports, three opposes', function () {
+    var page = [
+        '*{{Support}} -- [[User:Zquid|Zquid]] 23:54, 22 August 2026 (UTC)',
+        '*{{Support}} Beautiful.--[[User:Famberhorst|Famberhorst]] 05:12, 24 August 2026 (UTC)',
+        '* {{Support}} --[[User:JackyM59|JackyM59]] 06:18, 24 August 2026 (UTC)',
+        '*{{o}} Oversaturated --[[User:Uoaei1|Uoaei1]] 07:08, 24 August 2026 (UTC)',
+        '*{{o}} Overprocessed --[[User:Benjism89|Benji]] 08:09, 24 August 2026 (UTC)',
+        '*{{cmt}} Could you bring down the saturation? [[User:UnpetitproleX|UnpetitproleX]] 09:00, 24 August 2026 (UTC)',
+        '*:{{fixed}} Reduced. [[User:Paracel63|Paracel63]] 12:20, 24 August 2026 (UTC)',
+        '*::Thanks, {{s}} now. [[User:UnpetitproleX|UnpetitproleX]] 17:12, 24 August 2026 (UTC)',
+        '*{{s}} Beautiful scene. --[[User:Paracel63|Paracel63]] 12:20, 24 August 2026 (UTC)',
+        '*{{Support}} As per Famberhorst. -- [[User:Radomianin|Radomianin]] 12:59, 24 August 2026 (UTC)',
+        '*{{s}} -- [[User:Krigore|Krigore]] 18:47, 24 August 2026 (UTC)',
+        '* {{Support}} [[User:Crisco 1492|Chris Woodrich]] 11:39, 25 August 2026 (UTC)',
+        '*{{s}}--[[User:Agnes Monkelbaan|Agnes Monkelbaan]] 12:38, 25 August 2026 (UTC)',
+        '*{{o}} The sky is posterized. -- [[User:Alvesgaspar|Alvesgaspar]] 13:00, 25 August 2026 (UTC)'
+    ];
+    var t = V.tallyVotes( page.join( '\n' ), new Date( '2026-08-22T00:00:00Z' ) );
+    assert.strictEqual( t.support, 9 );
+    assert.strictEqual( t.oppose, 3 );
+} );
+
 /* ---------------- signatures and dates ---------------- */
 group( 'Signatures and the voting period' );
 
