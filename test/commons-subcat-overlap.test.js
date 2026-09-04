@@ -169,7 +169,7 @@ t( 'the figures line is the one that can be pasted into the discussion', functio
 		files: 617, cats: 81, matched: 252, groups: 55, alone: 7
 	} );
 	assert.ok( /^Second Avenue, Seattle, depth 1: /.test( line ), line );
-	assert.ok( /617 files directly in it/.test( line ) );
+	assert.ok( /617 files on this page/.test( line ) );
 	assert.ok( /81 categories below it/.test( line ), 'not "81 categorys"' );
 	assert.ok( /252 of those files \(40\.8%\) also below/.test( line ) );
 	assert.ok( /through 55 relationships, 7 of which hold a single file\./
@@ -189,7 +189,7 @@ t( 'one of everything reads as one of everything', function () {
 		root: 'Category:A', depth: 2, files: 1, cats: 1, matched: 1,
 		groups: 1, alone: 1
 	} );
-	assert.ok( /1 file directly in it, 1 category below it/.test( line ), line );
+	assert.ok( /1 file on this page, 1 category below it/.test( line ), line );
 	assert.ok( /through 1 relationship, 1 of which/.test( line ) );
 } );
 
@@ -198,7 +198,7 @@ t( 'an empty category does not divide by zero', function () {
 		root: 'Category:A', depth: 1, files: 0, cats: 3, matched: 0,
 		groups: 0, alone: 0
 	} );
-	assert.ok( /0 files directly in it/.test( line ) && /\(0%\)/.test( line ), line );
+	assert.ok( /0 files on this page/.test( line ) && /\(0%\)/.test( line ), line );
 } );
 
 /* ------------------------------------------------------------- batching */
@@ -411,6 +411,38 @@ t( 'the expensive reading is asked for, and only over what is left', function ()
 	var panel = src.slice( src.indexOf( 'function buildPanel' ) );
 	assert.ok( /history\.on\( 'click'/.test( panel ),
 		'and it happens on a click, not as part of the run' );
+} );
+
+t( 'the files read are the ones the page is showing', function () {
+	var src = source();
+	var run = src.slice( src.indexOf( 'function run(' ),
+		src.indexOf( 'function depthOptions' ) );
+	assert.ok( /Object\.keys\( shownFiles\(\) \)/.test( run ),
+		'a read of the page, not a listing of the category' );
+	assert.ok( !/members\( root, 'file'/.test( run ),
+		'so the file list is not fetched at all' );
+	assert.ok( !/MAX_FILES/.test( src ),
+		'and a cap on files has nothing left to cap' );
+	// A category of nine thousand comes in pages of two hundred, and each page
+	// answers for itself.
+	assert.ok( /on this page/.test( src ) );
+} );
+
+t( 'a small category reads itself, a big one waits to be asked', function () {
+	var src = source();
+	var panel = src.slice( src.indexOf( 'function buildPanel' ) );
+	assert.ok( /sizeOf\( root \)/.test( panel ) && /start\(\);/.test( panel ),
+		'one request says how big it is, and small ones just run' );
+	assert.ok( /AUTO_SUBCATS/.test( panel ) );
+	assert.ok( /read on request/.test( panel ),
+		'and a big one says why it is waiting rather than sitting silent' );
+	assert.ok( /!size\.subcats/.test( panel ),
+		'a category with nothing below it is not read at all' );
+	assert.ok( /commonsSubcatOverlapAuto === false/.test( panel ),
+		'and it can be turned off from common.js' );
+	// Fifty subcategories is one query's worth, which is the whole point of
+	// the number: wider than that and the comparison needs a second pass.
+	assert.strictEqual( Number( src.match( /AUTO_SUBCATS = (\d+)/ )[ 1 ] ), 50 );
 } );
 
 /* ------------------------------------------------------------- wording */

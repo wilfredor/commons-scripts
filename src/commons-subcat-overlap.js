@@ -33,6 +33,14 @@
  * is the lone result that is worth a human's attention, and grouping is what
  * makes the difference visible.
  *
+ * It reads the files the page is showing, which is what a person is looking
+ * at. A category of nine thousand comes in pages of two hundred, and each page
+ * reads itself as it is opened, so nothing is found that is not in front of
+ * the reader and nothing is fetched twice. Wide trees still wait to be asked,
+ * because the cost rises with the number of subcategories and firing that at
+ * the servers on every category view would be somebody else paying for a
+ * question nobody asked.
+ *
  * The answer is written ON THE CATEGORY PAGE'S OWN THUMBNAILS. Whether a
  * photograph belongs in a street category as well as in the category of a
  * building on that street depends on what the photograph shows, so the finding
@@ -64,7 +72,6 @@
 		// reported in the panel when they bite: a truncated answer that looks
 		// complete is worse than no answer.
 		MAX_CATEGORIES = 300,
-		MAX_FILES = 5000,
 		// titles= and clcategories= both take 50 values from an ordinary
 		// account, but the count is not the binding limit. See packBatches().
 		BATCH = 50,
@@ -94,6 +101,14 @@
 		// One request per file, so it is asked for by hand and only about the
 		// files that got that far.
 		HISTORY_CAP = 200,
+		// The files are whatever the page is showing, at most two hundred,
+		// so what is left to decide the cost is the width of the tree. Fifty
+		// subcategories fit one query, which puts the whole reading at about
+		// half a dozen requests and is worth doing as the page opens. Wider
+		// than that and it waits to be asked, because firing it at the servers
+		// on every category view would be somebody else paying for a question
+		// nobody asked.
+		AUTO_SUBCATS = 50,
 		api = null,
 		running = false,
 		stopped = false,
@@ -284,7 +299,7 @@
 		var share = counts.files ?
 			Math.round( 1000 * counts.matched / counts.files ) / 10 : 0;
 		return counts.root.replace( /^Category:/, '' ) + ', depth ' + counts.depth +
-			': ' + plural( counts.files, 'file' ) + ' directly in it, ' +
+			': ' + plural( counts.files, 'file' ) + ' on this page, ' +
 			plural( counts.cats, 'category', 'categories' ) + ' below it, ' +
 			counts.matched + ' of those files (' + share + '%) also below, ' +
 			'through ' + plural( counts.groups, 'relationship' ) + ', ' +
@@ -631,6 +646,29 @@
 	}
 
 	/**
+	 * How many files and subcategories this category holds.
+	 *
+	 * One request, and it is what decides whether the reading happens by
+	 * itself or waits to be asked for.
+	 *
+	 * @param {string} title
+	 * @return {jQuery.Promise} resolving to { files, subcats }
+	 */
+	function sizeOf( title ) {
+		var size = { files: 0, subcats: 0 };
+		return queryAll( {
+			prop: 'categoryinfo', titles: title
+		}, function ( pages ) {
+			pages.forEach( function ( page ) {
+				var info = page.categoryinfo || {};
+				size = { files: info.files || 0, subcats: info.subcats || 0 };
+			} );
+		} ).then( function () {
+			return size;
+		} );
+	}
+
+	/**
 	 * Is this category one of somebody's own.
 	 *
 	 * COM:OVERCAT exempts user categories in as many words, so a tool that
@@ -840,12 +878,6 @@
 				'this is part of the answer, not all of it.'
 			) );
 		}
-		if ( result.truncatedFiles ) {
-			$out.append( $( '<p>' ).addClass( 'cso-warn' ).text(
-				'Only the first ' + MAX_FILES + ' files of this category were ' +
-				'read, so this is part of the answer, not all of it.'
-			) );
-		}
 		if ( !result.groups.length && !result.stopped ) {
 			$out.append( $( '<p>' ).text( result.counts.cats ?
 				'No file directly in this category is in one of the ' +
@@ -856,17 +888,6 @@
 			) );
 			return;
 		}
-
-		// A category page shows two hundred files at a time. The marks are on
-		// the ones in front of the reader; the rest are on the other pages and
-		// saying so is better than a reader counting marks and finding fewer.
-		$out.append( $( '<p>' ).addClass( 'cso-note' ).text(
-			result.marks === result.counts.matched ?
-				'All of them are marked on the thumbnails below.' :
-				result.marks + ' of them are among the files shown on this ' +
-					'page and are marked on the thumbnails; the rest are on ' +
-					'the other pages of this category.'
-		) );
 
 		// What the two cheap readings account for, and what is left. The
 		// wording says "to look at", not "wrong": a file nothing explains is
@@ -898,15 +919,17 @@
 			result.descent = descent;
 			result.truncatedCats = descent.truncated;
 			result.counts.cats = below( descent ).length;
-			say( 'Reading the files of this category' );
-			return members( root, 'file', MAX_FILES );
-		} ).then( function ( files ) {
-			result.truncatedFiles = files.truncated;
-			result.counts.files = files.titles.length;
-			if ( !files.titles.length || !result.counts.cats ) {
+			// The files are the ones the page is showing, which is a read of
+			// the DOM rather than a request, and it is also the answer to a
+			// category of nine thousand: page through it and each page reads
+			// itself. Every finding is then in front of the reader by
+			// construction, with nothing hiding on a page they are not on.
+			var files = Object.keys( shownFiles() );
+			result.counts.files = files.length;
+			if ( !files.length || !result.counts.cats ) {
 				return {};
 			}
-			return overlap( files.titles, below( result.descent ), say );
+			return overlap( files, below( result.descent ), say );
 		} ).then( function ( hits ) {
 			result.hits = hits;
 			result.groups = groupHits( hits );
@@ -1001,7 +1024,7 @@
 			} );
 		} );
 
-		go.on( 'click', function () {
+		function start() {
 			if ( running ) {
 				return;
 			}
@@ -1031,7 +1054,8 @@
 					go.setDisabled( false );
 					stop.toggle( false );
 				} );
-		} );
+		}
+		go.on( 'click', start );
 		stop.on( 'click', function () {
 			stopped = true;
 			say( 'Stopping after the request in flight' );
@@ -1057,6 +1081,26 @@
 		} else {
 			$( '#mw-content-text' ).append( $box );
 		}
+
+		// Small categories read themselves as the page opens, which is where
+		// the answer is wanted anyway. Big ones wait, because the cost of a
+		// reading rises with the tree and nobody asked for it. Setting
+		// window.commonsSubcatOverlapAuto = false keeps every category on the
+		// button.
+		if ( window.commonsSubcatOverlapAuto === false ) {
+			return;
+		}
+		sizeOf( root ).then( function ( size ) {
+			if ( !size.subcats ) {
+				return;                      // nothing below, nothing to read
+			}
+			if ( size.subcats <= AUTO_SUBCATS ) {
+				start();
+				return;
+			}
+			say( plural( size.subcats, 'subcategory', 'subcategories' ) +
+				' below this one, so this one is read on request.' );
+		} );
 	}
 
 	var CSS = [

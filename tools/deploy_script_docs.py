@@ -291,7 +291,9 @@ A category page lists the files it holds and, separately, the subcategories unde
 
 == What it adds ==
 
-* A button, ''Files also in a subcategory'', immediately above the files themselves under the ''Media in category'' heading, with a depth of direct subcategories by default and up to three levels.
+* On most categories '''nothing to press'''. The page reads itself as it opens and the marks are there when you arrive. A category with more than fifty subcategories waits for the button instead, since the cost of a reading rises with the tree, and <code>window.commonsSubcatOverlapAuto = false</code> keeps every category on the button.
+* The button and the depth, when they are needed, sit immediately above the files themselves under the ''Media in category'' heading. Direct subcategories by default, up to three levels.
+* '''It reads the files the page is showing.''' A category of nine thousand comes in pages of two hundred, and each page reads itself as it is opened, so every finding is in front of you rather than on a page you are not on.
 * The result '''grouped by the relationship that produced it''', biggest group first. A group is one subcategory, and the count is how many of this category's files are also in it.
 * The answer written '''on the category page's own thumbnails'''. Whether a photograph belongs in both categories depends on what it shows, so the finding has to reach you where the picture is. A marked thumbnail says what it is also in, one subcategory named outright or a count that opens into the list, and why it was read the way it was. There is no list of results anywhere, because a list beside the thumbnails is the same findings twice with a scroll between them.
 * A tag on the groups whose subcategory carries {{tl|Non-diffusing subcategory}}, which says outright that its content is in the parent as well, and a tag on the groups that hold a single file.
