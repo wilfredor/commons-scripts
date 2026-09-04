@@ -295,6 +295,7 @@ A category page lists the files it holds and, separately, the subcategories unde
 * The result '''grouped by the relationship that produced it''', biggest group first. A group is one subcategory, and the count is how many of this category's files are also in it.
 * Opening a group shows those files as '''thumbnails''', in the same gallery the category listing itself uses. Whether a photograph belongs in both categories depends on what it shows, so the picture is the answer and a list of names would only send you to open each file. Nothing is fetched for a group nobody opens.
 * A tag on the groups whose subcategory carries {{tl|Non-diffusing subcategory}}, which says outright that its content is in the parent as well, and a tag on the groups that hold a single file.
+* Under a thumbnail, an expandable '''count of the places that file is below in'''. A photograph in five subcategories is almost always a general view, a street with five buildings on it or a group with five people in it, while a photograph in exactly one is where the parent may have nothing left to say. On [[:Category:Second Avenue, Seattle]] 143 of the 252 are below in one place, 109 in more than one, and one of them is in fourteen.
 
 == What it does not do ==
 

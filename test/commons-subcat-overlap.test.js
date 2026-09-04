@@ -130,6 +130,33 @@ t( 'nothing found is an empty answer, not an error', function () {
 	assert.deepStrictEqual( lib.groupHits( {} ), [] );
 } );
 
+/* ------------------------------------------------- below in several places */
+
+t( 'a file below in several places is counted as such', function () {
+	var hits = {
+		'File:Corner.jpg': [ 'Category:Hotel Seattle', 'Category:Collins Block' ],
+		'File:Facade.jpg': [ 'Category:Hotel Seattle' ]
+	};
+	assert.strictEqual( lib.elsewhereCount( Object.keys( hits ), hits ), 1,
+		'the corner shot is in two of them, the facade in one' );
+	assert.strictEqual( lib.elsewhereCount( [ 'File:Facade.jpg' ], hits ), 0 );
+	assert.strictEqual( lib.elsewhereCount( [ 'File:Unknown.jpg' ], hits ), 0,
+		'a file with no findings is not a crash' );
+	assert.strictEqual( lib.elsewhereCount( undefined, undefined ), 0 );
+} );
+
+t( 'the tag only appears where it says something', function () {
+	var src = source();
+	var tag = src.slice( src.indexOf( 'function alsoIn' ),
+		src.indexOf( 'function plainList' ) );
+	assert.ok( /all\.length < 2/.test( tag ) && /return '';/.test( tag ),
+		'a tag on every file is a tag that says nothing' );
+	assert.ok( /<details>/.test( tag ) && /in ' \+ all\.length \+ ' subcategories/
+		.test( tag ), 'a number that opens into the categories it counts' );
+	assert.ok( /cat !== current/.test( tag ),
+		'and it lists the OTHER ones, not the group being read' );
+} );
+
 /* --------------------------------------------------------- the figures */
 
 t( 'the figures line is the one that can be pasted into the discussion', function () {
@@ -146,6 +173,14 @@ t( 'the figures line is the one that can be pasted into the discussion', functio
 	assert.ok( /252 of those files \(40\.8%\) also below/.test( line ) );
 	assert.ok( /through 55 relationships, 7 of which hold a single file\./
 		.test( line ) );
+	assert.ok( !/more than one place/.test( line ),
+		'the clause is left out when there is no such file' );
+	var withMulti = lib.summarise( {
+		root: 'Category:Second Avenue, Seattle', depth: 1,
+		files: 617, cats: 81, matched: 252, groups: 55, alone: 7, multi: 118
+	} );
+	assert.ok( /118 of those files are below in more than one place\./
+		.test( withMulti ), withMulti );
 } );
 
 t( 'one of everything reads as one of everything', function () {

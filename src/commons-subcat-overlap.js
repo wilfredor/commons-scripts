@@ -232,6 +232,25 @@
 	}
 
 	/**
+	 * How many of these files are below in more than one place.
+	 *
+	 * A photograph in five of the subcategories is almost always a general
+	 * view, a street with five buildings on it or a group with five people in
+	 * it. A photograph in exactly one is the one where the parent may really
+	 * have nothing left to say. The number is already in hand, so it is shown
+	 * rather than thrown away.
+	 *
+	 * @param {string[]} files
+	 * @param {Object} hits file -> [ categories ]
+	 * @return {number}
+	 */
+	function elsewhereCount( files, hits ) {
+		return ( files || [] ).filter( function ( file ) {
+			return ( ( hits || {} )[ file ] || [] ).length > 1;
+		} ).length;
+	}
+
+	/**
 	 * The figures, in a line that can be pasted into a discussion.
 	 *
 	 * The single-file count is there because it is the number that matters:
@@ -248,7 +267,9 @@
 			plural( counts.cats, 'category', 'categories' ) + ' below it, ' +
 			counts.matched + ' of those files (' + share + '%) also below, ' +
 			'through ' + plural( counts.groups, 'relationship' ) + ', ' +
-			counts.alone + ' of which hold a single file.';
+			counts.alone + ' of which hold a single file.' +
+			( counts.multi ? ' ' + counts.multi + ' of those files are below ' +
+				'in more than one place.' : '' );
 	}
 
 	/* ------------------------------------------------------------ the api */
@@ -487,7 +508,7 @@
 	 * @param {Object} thumbs From thumbsFor()
 	 * @return {jQuery}
 	 */
-	function galleryFor( files, thumbs ) {
+	function galleryFor( files, thumbs, hits, current ) {
 		var $ul = $( '<ul>' ).addClass( 'gallery mw-gallery-traditional' );
 		files.forEach( function ( file ) {
 			var info = thumbs[ file ] || {},
@@ -509,11 +530,44 @@
 					$( '<div>' ).addClass( 'gallerytext' ).append(
 						$( '<a>' ).addClass( 'galleryfilename galleryfilename-truncate' )
 							.attr( { href: href, target: '_blank', title: file } )
-							.text( file.replace( /^File:/, '' ) )
+							.text( file.replace( /^File:/, '' ) ),
+						alsoIn( file, hits, current )
 					)
 				) );
 		} );
 		return $ul;
+	}
+
+	/**
+	 * The tag saying this file is below in more than one place, and where.
+	 *
+	 * Nothing at all when it is below only here, which is most of them: a tag
+	 * on everything is a tag that says nothing.
+	 *
+	 * @param {string} file
+	 * @param {Object} hits
+	 * @param {string} current The category of the group being read
+	 * @return {jQuery|string}
+	 */
+	function alsoIn( file, hits, current ) {
+		var all = ( hits || {} )[ file ] || [];
+		if ( all.length < 2 ) {
+			return '';
+		}
+		var $others = $( '<ul>' ).addClass( 'cso-others' );
+		all.forEach( function ( cat ) {
+			if ( cat !== current ) {
+				$others.append( $( '<li>' ).append( link( cat ) ) );
+			}
+		} );
+		return $( '<details>' ).addClass( 'cso-multi' ).append(
+			$( '<summary>' ).text( 'in ' + all.length + ' subcategories' )
+				.attr( 'title', 'This file is below this category in ' +
+					all.length + ' places. A file in several of them is ' +
+					'usually a general view; a file in one is where the ' +
+					'parent may have nothing left to say.' ),
+			$others
+		);
 	}
 
 	/**
@@ -584,7 +638,15 @@
 						.text( plural( group.files.length, 'file' ) ),
 					$( '<span>' ).addClass( 'cso-path' )
 						.text( pathOf( result.descent, group.category ) )
-				);
+				),
+				elsewhere = elsewhereCount( group.files, result.hits );
+			if ( elsewhere ) {
+				// A group whose files are nearly all somewhere else as well
+				// is a group of general views, and that can be read without
+				// opening it.
+				$summary.append( $( '<span>' ).addClass( 'cso-also' )
+					.text( elsewhere + ' of them also elsewhere below' ) );
+			}
 			if ( result.marked[ group.category ] ) {
 				$summary.append( $( '<span>' ).addClass( 'cso-tag' )
 					.attr( 'title', 'This subcategory carries ' +
@@ -610,7 +672,8 @@
 				$details.data( 'filled', true );
 				$slot.text( 'Loading the pictures\u2026' );
 				thumbsFor( group.files ).then( function ( thumbs ) {
-					$slot.empty().append( galleryFor( group.files, thumbs ) );
+					$slot.empty().append( galleryFor( group.files, thumbs,
+						result.hits, group.category ) );
 				}, function () {
 					$slot.empty().append( plainList( group.files ) );
 				} );
@@ -653,8 +716,10 @@
 			}
 			return overlap( files.titles, below( result.descent ), say );
 		} ).then( function ( hits ) {
+			result.hits = hits;
 			result.groups = groupHits( hits );
 			result.counts.matched = Object.keys( hits ).length;
+			result.counts.multi = elsewhereCount( Object.keys( hits ), hits );
 			result.counts.groups = result.groups.length;
 			result.counts.alone = result.groups.filter( function ( g ) {
 				return g.files.length === 1;
@@ -774,7 +839,12 @@
 		'.cso-slot .gallery{margin:0}',
 		'.cso-files{margin:0}',
 		'.cso-nothumb{display:inline-block;padding-top:3em;font-size:.85em;' +
-			'color:#54595d}'
+			'color:#54595d}',
+		'.cso-also{margin-left:.8em;font-size:.9em;color:#54595d}',
+		'.cso-multi{font-size:.85em;color:#54595d}',
+		'.cso-multi summary{cursor:pointer}',
+		'.cso-others{margin:.2em 0 0 .8em;padding:0;list-style:none;' +
+			'text-align:left}'
 	].join( '\n' );
 
 	/* --------------------------------------------------------- boot */
@@ -787,6 +857,7 @@
 			below: below,
 			pathOf: pathOf,
 			groupHits: groupHits,
+			elsewhereCount: elsewhereCount,
 			summarise: summarise,
 			plural: plural,
 			MAX_CATEGORIES: MAX_CATEGORIES,
