@@ -33,11 +33,14 @@
  * is the lone result that is worth a human's attention, and grouping is what
  * makes the difference visible.
  *
- * The files themselves are shown as thumbnails, in the wiki's own gallery
- * markup, and only for the group being read. Whether a photograph belongs in
- * the street category depends on what the photograph shows, so a list of file
- * names would ask the reader to open every one of them, which is the work this
- * is supposed to save.
+ * The answer is written ON THE CATEGORY PAGE'S OWN THUMBNAILS. Whether a
+ * photograph belongs in a street category as well as in the category of a
+ * building on that street depends on what the photograph shows, so the finding
+ * has to reach the reader where the picture is. The page has already drawn
+ * every file; a gallery of our own underneath would be the same pictures twice
+ * and a scroll between the question and the thing it is about. A marked
+ * thumbnail says what it is also in, and the panel above is an index into the
+ * page rather than a copy of it.
  *
  * So the wording here stays descriptive. The question is "which files in this
  * category are also below it, and through what path", never "which files are
@@ -51,9 +54,6 @@
 	var UI_MODULES = [
 			'oojs-ui-core', 'oojs-ui-widgets',
 			'oojs-ui.styles.icons-interactions',
-			// The category page's own gallery styles, already loaded there,
-			// so the files below look like the files above.
-			'mediawiki.page.gallery.styles',
 			'mediawiki.api', 'mediawiki.util'
 		],
 		// One level is direct subcategories, which is where nearly all of the
@@ -69,9 +69,6 @@
 		// account, but the count is not the binding limit. See packBatches().
 		BATCH = 50,
 		BATCH_BYTES = 3000,
-		// What a category listing itself asks for. Same width means the
-		// browser has the picture already, from the page it is sitting on.
-		THUMB_WIDTH = 120,
 		// {{Non-diffusing subcategory}} says in as many words that its content
 		// is here AND in the parent, so an overlap through it is the intention.
 		// Template:Non-diff redirects to it and the link tables record both.
@@ -456,38 +453,6 @@
 		} );
 	}
 
-	/**
-	 * A thumbnail for each of these files.
-	 *
-	 * Asked for only when a group is opened. Whether a photograph of a street
-	 * belongs in the street category depends on what the photograph shows, so
-	 * a list of file names asks the reader to open every one of them, which is
-	 * the work this tool is supposed to save. The picture is the answer.
-	 *
-	 * @param {string[]} files
-	 * @return {jQuery.Promise} resolving to { file: imageinfo }
-	 */
-	function thumbsFor( files ) {
-		var out = {};
-		return packBatches( files, BATCH, BATCH_BYTES ).reduce( function ( chain, batch ) {
-			return chain.then( function () {
-				return queryAll( {
-					prop: 'imageinfo', titles: batch.join( '|' ),
-					iiprop: 'url', iiurlwidth: THUMB_WIDTH
-				}, function ( pages ) {
-					pages.forEach( function ( page ) {
-						var info = ( page.imageinfo || [] )[ 0 ];
-						if ( info && info.thumburl ) {
-							out[ page.title ] = info;
-						}
-					} );
-				} );
-			} );
-		}, $.Deferred().resolve().promise() ).then( function () {
-			return out;
-		} );
-	}
-
 	/* --------------------------------------------------------------- ui */
 
 	function link( title ) {
@@ -497,95 +462,75 @@
 	}
 
 	/**
-	 * The files of one group, as the wiki itself shows files.
+	 * The files the category page is already showing, by title.
 	 *
-	 * Deliberately the same markup a category listing emits, class for class.
-	 * mediawiki.page.gallery.styles is already loaded on a category page, so
-	 * the gallery inherits the skin, the dark mode and the sizing of the
-	 * listing right above it, and there is no second look to learn.
+	 * The answer belongs on those thumbnails and not in a gallery of its own.
+	 * The page has drawn them, the reader is looking at them, and a second copy
+	 * underneath would be the same pictures twice and a scroll between the
+	 * question and the thing it is about.
 	 *
-	 * @param {string[]} files
-	 * @param {Object} thumbs From thumbsFor()
-	 * @return {jQuery}
+	 * @return {Object} file title -> the gallerybox element
 	 */
-	function galleryFor( files, thumbs, hits, current ) {
-		var $ul = $( '<ul>' ).addClass( 'gallery mw-gallery-traditional' );
-		files.forEach( function ( file ) {
-			var info = thumbs[ file ] || {},
-				href = mw.util.getUrl( file ),
-				$inner = info.thumburl ?
-					$( '<img>' ).attr( {
-						src: info.thumburl, alt: '', loading: 'lazy',
-						width: info.thumbwidth, height: info.thumbheight
-					} ) :
-					$( '<span>' ).addClass( 'cso-nothumb' ).text( 'no thumbnail' );
-			$ul.append( $( '<li>' ).addClass( 'gallerybox' )
-				.attr( 'style', 'width: 155px' )
-				.append(
-					$( '<div>' ).addClass( 'thumb' )
-						.attr( 'style', 'width: 150px; height: 150px;' )
-						.append( $( '<a>' ).attr( {
-							href: href, target: '_blank'
-						} ).append( $inner ) ),
-					$( '<div>' ).addClass( 'gallerytext' ).append(
-						$( '<a>' ).addClass( 'galleryfilename galleryfilename-truncate' )
-							.attr( { href: href, target: '_blank', title: file } )
-							.text( file.replace( /^File:/, '' ) ),
-						alsoIn( file, hits, current )
-					)
-				) );
-		} );
-		return $ul;
-	}
-
-	/**
-	 * The tag saying this file is below in more than one place, and where.
-	 *
-	 * Nothing at all when it is below only here, which is most of them: a tag
-	 * on everything is a tag that says nothing.
-	 *
-	 * @param {string} file
-	 * @param {Object} hits
-	 * @param {string} current The category of the group being read
-	 * @return {jQuery|string}
-	 */
-	function alsoIn( file, hits, current ) {
-		var all = ( hits || {} )[ file ] || [];
-		if ( all.length < 2 ) {
-			return '';
-		}
-		var $others = $( '<ul>' ).addClass( 'cso-others' );
-		all.forEach( function ( cat ) {
-			if ( cat !== current ) {
-				$others.append( $( '<li>' ).append( link( cat ) ) );
+	function shownFiles() {
+		var found = {};
+		$( '.gallerybox a.galleryfilename' ).each( function () {
+			var title = this.getAttribute( 'title' );
+			if ( title && title.indexOf( 'File:' ) === 0 ) {
+				found[ title ] = $( this ).closest( '.gallerybox' )[ 0 ];
 			}
 		} );
-		return $( '<details>' ).addClass( 'cso-multi' ).append(
-			$( '<summary>' ).text( 'in ' + all.length + ' subcategories' )
-				.attr( 'title', 'This file is below this category in ' +
-					all.length + ' places. A file in several of them is ' +
-					'usually a general view; a file in one is where the ' +
-					'parent may have nothing left to say.' ),
-			$others
-		);
+		return found;
+	}
+
+	/** Take the marks off, so a second run does not stack on the first. */
+	function undecorate() {
+		$( '.cso-mark' ).remove();
+		$( '.cso-hit' ).removeClass( 'cso-hit' );
 	}
 
 	/**
-	 * The files of one group as names, for when the thumbnails cannot be had.
+	 * Mark the thumbnails of the files that are also below.
 	 *
-	 * @param {string[]} files
-	 * @return {jQuery}
+	 * One subcategory, which is most of them, is named outright: reading it
+	 * costs nothing and a click would. Several are counted and open into the
+	 * list, because a photograph in five of them is almost always a general
+	 * view and the number says that faster than the names do.
+	 *
+	 * @param {Object} hits file -> [ categories ]
+	 * @return {number} How many of the findings are on this page
 	 */
-	function plainList( files ) {
-		var $ul = $( '<ul>' ).addClass( 'cso-files' );
-		files.forEach( function ( file ) {
-			$ul.append( $( '<li>' ).append( link( file ) ) );
+	function decorate( hits ) {
+		var shown = shownFiles(),
+			marked = 0;
+		Object.keys( hits ).forEach( function ( file ) {
+			var box = shown[ file ];
+			if ( !box ) {
+				return;                      // on another page of the category
+			}
+			marked++;
+			box.classList.add( 'cso-hit' );
+			var cats = hits[ file ],
+				$mark = $( '<div>' ).addClass( 'cso-mark' );
+			if ( cats.length === 1 ) {
+				$mark.append( $( '<span>' ).text( 'also in ' ), link( cats[ 0 ] ) );
+			} else {
+				var $others = $( '<ul>' ).addClass( 'cso-others' );
+				cats.forEach( function ( cat ) {
+					$others.append( $( '<li>' ).append( link( cat ) ) );
+				} );
+				$mark.append( $( '<details>' ).append(
+					$( '<summary>' ).text( 'also in ' + cats.length +
+						' subcategories' ),
+					$others
+				) );
+			}
+			$( box ).find( '.gallerytext' ).append( $mark );
 		} );
-		return $ul;
+		return marked;
 	}
 
 	/**
-	 * The result, biggest relationship first.
+	 * The summary, which is an index to the page rather than a copy of it.
 	 *
 	 * @param {jQuery} $out
 	 * @param {Object} result
@@ -630,63 +575,75 @@
 			return;
 		}
 
+		// A category page shows two hundred files at a time. The marks are on
+		// the ones in front of the reader; the rest are on the other pages and
+		// saying so is better than a reader counting marks and finding fewer.
+		$out.append( $( '<p>' ).addClass( 'cso-note' ).text(
+			result.marks === result.counts.matched ?
+				'All of them are marked on the thumbnails below.' :
+				result.marks + ' of them are among the files shown on this ' +
+					'page and are marked on the thumbnails; the rest are on ' +
+					'the other pages of this category.'
+		) );
+
+		// The relationships, as an index. Choosing one lights up its files
+		// where they already are, which is the whole of the reading here.
 		var $list = $( '<div>' ).addClass( 'cso-groups' );
 		result.groups.forEach( function ( group ) {
-			var $details = $( '<details>' ).addClass( 'cso-group' ),
-				$summary = $( '<summary>' ).append(
-					$( '<span>' ).addClass( 'cso-count' )
-						.text( plural( group.files.length, 'file' ) ),
-					$( '<span>' ).addClass( 'cso-path' )
-						.text( pathOf( result.descent, group.category ) )
-				),
-				elsewhere = elsewhereCount( group.files, result.hits );
+			var elsewhere = elsewhereCount( group.files, result.hits ),
+				$row = $( '<div>' ).addClass( 'cso-row' ).attr( 'tabindex', 0 )
+					.append(
+						$( '<span>' ).addClass( 'cso-count' )
+							.text( plural( group.files.length, 'file' ) ),
+						$( '<span>' ).addClass( 'cso-path' )
+							.text( pathOf( result.descent, group.category ) )
+					);
 			if ( elsewhere ) {
-				// A group whose files are nearly all somewhere else as well
-				// is a group of general views, and that can be read without
-				// opening it.
-				$summary.append( $( '<span>' ).addClass( 'cso-also' )
+				$row.append( $( '<span>' ).addClass( 'cso-also' )
 					.text( elsewhere + ' of them also elsewhere below' ) );
 			}
 			if ( result.marked[ group.category ] ) {
-				$summary.append( $( '<span>' ).addClass( 'cso-tag' )
+				$row.append( $( '<span>' ).addClass( 'cso-tag' )
 					.attr( 'title', 'This subcategory carries ' +
 						'{{Non-diffusing subcategory}}, which says its content ' +
 						'is here and in the parent as well.' )
 					.text( 'marked non-diffusing' ) );
 			}
 			if ( group.files.length === 1 ) {
-				$summary.append( $( '<span>' ).addClass( 'cso-tag cso-alone' )
+				$row.append( $( '<span>' ).addClass( 'cso-tag cso-alone' )
 					.attr( 'title', 'A relationship that produced one file is ' +
 						'the kind worth reading. A big group is usually the ' +
 						'shape of the tree rather than a mistake.' )
 					.text( 'on its own' ) );
 			}
-			// Nothing is fetched for a group nobody opens. Fifty-five
-			// relationships is a page of headings; the pictures belong to the
-			// one being read.
-			var $slot = $( '<div>' ).addClass( 'cso-slot' );
-			$details.on( 'toggle', function () {
-				if ( !this.open || $details.data( 'filled' ) ) {
+			function choose() {
+				var on = !$row.hasClass( 'cso-chosen' );
+				$( '.cso-row' ).removeClass( 'cso-chosen' );
+				$( '.cso-lit' ).removeClass( 'cso-lit' );
+				if ( !on ) {
 					return;
 				}
-				$details.data( 'filled', true );
-				$slot.text( 'Loading the pictures\u2026' );
-				thumbsFor( group.files ).then( function ( thumbs ) {
-					$slot.empty().append( galleryFor( group.files, thumbs,
-						result.hits, group.category ) );
-				}, function () {
-					$slot.empty().append( plainList( group.files ) );
+				$row.addClass( 'cso-chosen' );
+				var shown = shownFiles(),
+					first = null;
+				group.files.forEach( function ( file ) {
+					if ( shown[ file ] ) {
+						shown[ file ].classList.add( 'cso-lit' );
+						first = first || shown[ file ];
+					}
 				} );
+				if ( first ) {
+					first.scrollIntoView( { block: 'center' } );
+				}
+			}
+			$row.on( 'click', choose );
+			$row.on( 'keydown', function ( e ) {
+				if ( e.key === 'Enter' || e.key === ' ' ) {
+					e.preventDefault();
+					choose();
+				}
 			} );
-			$details.append( $summary,
-				$( '<p>' ).addClass( 'cso-in' ).append(
-					$( '<span>' ).text( 'Both in ' ),
-					link( result.counts.root ),
-					$( '<span>' ).text( ' and in ' ),
-					link( group.category )
-				),
-				$slot );
-			$list.append( $details );
+			$list.append( $row );
 		} );
 		$out.append( $list );
 	}
@@ -731,6 +688,7 @@
 		} ).then( function ( marked ) {
 			result.marked = marked;
 			result.stopped = stopped;
+			result.marks = decorate( result.hits || {} );
 			render( $out, result );
 			return result;
 		} );
@@ -784,6 +742,7 @@
 			go.setDisabled( true );
 			stop.toggle( true );
 			$out.empty();
+			undecorate();
 			var levels = Math.min( MAX_DEPTH,
 				Math.max( 1, parseInt( depth.getValue(), 10 ) || 1 ) );
 			run( root, levels, $out, say )
@@ -826,25 +785,22 @@
 		'.cso-note,.cso-warn{font-size:.92em;margin:.3em 0}',
 		'.cso-note{color:#54595d}',
 		'.cso-warn{color:#bf3c2c}',
-		'.cso-group{padding:.25em 0;border-bottom:1px solid ' +
+		'.cso-row{padding:.25em .3em;cursor:pointer;border-bottom:1px solid ' +
 			'var(--border-color-subtle,#eaecf0)}',
-		'.cso-group summary{cursor:pointer}',
+		'.cso-row:hover{background:#eaf3ff}',
+		'.cso-chosen{background:#eaf3ff;outline:1px solid #36c}',
 		'.cso-count{display:inline-block;min-width:6em;font-weight:bold}',
 		'.cso-path{color:#54595d}',
 		'.cso-tag{margin-left:.6em;padding:0 .4em;border-radius:2px;' +
 			'font-size:.85em;background:#eaecf0;color:#54595d}',
 		'.cso-alone{background:#fef6e7}',
-		'.cso-in{margin:.3em 0 .2em 6em;font-size:.92em}',
-		'.cso-slot{margin:0 0 .4em 6em;min-height:1em}',
-		'.cso-slot .gallery{margin:0}',
-		'.cso-files{margin:0}',
-		'.cso-nothumb{display:inline-block;padding-top:3em;font-size:.85em;' +
-			'color:#54595d}',
 		'.cso-also{margin-left:.8em;font-size:.9em;color:#54595d}',
-		'.cso-multi{font-size:.85em;color:#54595d}',
-		'.cso-multi summary{cursor:pointer}',
-		'.cso-others{margin:.2em 0 0 .8em;padding:0;list-style:none;' +
-			'text-align:left}'
+		// The mark on the page's own thumbnail, and the box it sits in.
+		'.cso-mark{margin-top:.25em;font-size:.85em;line-height:1.3}',
+		'.cso-mark summary{cursor:pointer}',
+		'.cso-others{margin:.2em 0 0 .6em;padding:0;list-style:none}',
+		'.gallerybox.cso-hit{outline:2px solid #fc3;border-radius:2px}',
+		'.gallerybox.cso-lit{outline:2px solid #36c;background:#eaf3ff}'
 	].join( '\n' );
 
 	/* --------------------------------------------------------- boot */

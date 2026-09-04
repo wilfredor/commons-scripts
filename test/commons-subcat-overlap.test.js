@@ -145,16 +145,17 @@ t( 'a file below in several places is counted as such', function () {
 	assert.strictEqual( lib.elsewhereCount( undefined, undefined ), 0 );
 } );
 
-t( 'the tag only appears where it says something', function () {
+t( 'only a file that was found gets a mark', function () {
 	var src = source();
-	var tag = src.slice( src.indexOf( 'function alsoIn' ),
-		src.indexOf( 'function plainList' ) );
-	assert.ok( /all\.length < 2/.test( tag ) && /return '';/.test( tag ),
-		'a tag on every file is a tag that says nothing' );
-	assert.ok( /<details>/.test( tag ) && /in ' \+ all\.length \+ ' subcategories/
-		.test( tag ), 'a number that opens into the categories it counts' );
-	assert.ok( /cat !== current/.test( tag ),
-		'and it lists the OTHER ones, not the group being read' );
+	var dec = src.slice( src.indexOf( 'function decorate' ),
+		src.indexOf( 'function render' ) );
+	// Marking every thumbnail on the page would say nothing at all.
+	assert.ok( /Object\.keys\( hits \)\.forEach/.test( dec ),
+		'the marks come from the findings, not from the page' );
+	assert.ok( /if \( !box \)/.test( dec ) && /return;/.test( dec ),
+		'a finding whose file is on another page of the category is skipped' );
+	assert.ok( /marked\+\+/.test( dec ),
+		'and the panel says how many of the findings are in front of the reader' );
 } );
 
 /* --------------------------------------------------------- the figures */
@@ -242,33 +243,52 @@ t( 'a single title larger than the budget still travels alone', function () {
 
 /* ------------------------------------------------------------ the files */
 
-t( 'the files are shown the way the wiki shows files', function () {
+t( 'the answer is written on the page\'s own thumbnails', function () {
 	var src = source();
-	var gallery = src.slice( src.indexOf( 'function galleryFor' ),
-		src.indexOf( 'function plainList' ) );
-	// Class for class what a category listing emits, so it inherits the skin
-	// and the dark mode of the page it is sitting on.
-	assert.ok( /'gallery mw-gallery-traditional'/.test( gallery ) );
-	assert.ok( /'gallerybox'/.test( gallery ) && /'thumb'/.test( gallery ) &&
-		/galleryfilename galleryfilename-truncate/.test( gallery ) );
-	assert.ok( /loading: 'lazy'/.test( gallery ),
-		'forty thumbnails should not all be fetched at once' );
-	assert.ok( /mediawiki\.page\.gallery\.styles/.test( src ),
-		'and the styles for that markup are asked for' );
-	assert.ok( /iiurlwidth: THUMB_WIDTH/.test( src ) && /THUMB_WIDTH = 120/.test( src ),
-		'at the width the category listing itself uses, which the browser has' );
+	var dec = src.slice( src.indexOf( 'function decorate' ),
+		src.indexOf( 'function render' ) );
+	// The category page has already drawn every file. A gallery of our own
+	// would be the same pictures twice and a scroll away from the question.
+	assert.ok( /shownFiles\(\)/.test( dec ) && /classList\.add\( 'cso-hit' \)/
+		.test( dec ), 'the marks go on the gallery boxes that are already there' );
+	assert.ok( /cats\.length === 1/.test( dec ) && /'also in '/.test( dec ),
+		'one subcategory is named outright, since reading it costs nothing' );
+	assert.ok( /' subcategories'/.test( dec ) && /<details>/.test( dec ),
+		'several are counted and open into the list' );
+	assert.ok( !/imageinfo|iiurlwidth|mw-gallery-traditional/.test( src ),
+		'and no thumbnail is fetched or drawn a second time' );
 } );
 
-t( 'a group nobody opens costs nothing', function () {
+t( 'the page is read for its files, not guessed at', function () {
+	var src = source();
+	var shown = src.slice( src.indexOf( 'function shownFiles' ),
+		src.indexOf( 'function undecorate' ) );
+	assert.ok( /a\.galleryfilename/.test( shown ) &&
+		/getAttribute\( 'title' \)/.test( shown ),
+		'the file title of a gallery box is the title attribute of its name' );
+	assert.ok( /indexOf\( 'File:' \) === 0/.test( shown ),
+		'and only files, not the pages a category can also hold' );
+} );
+
+t( 'a second run does not stack marks on the first', function () {
+	var src = source();
+	var undo = src.slice( src.indexOf( 'function undecorate' ),
+		src.indexOf( 'function decorate' ) );
+	assert.ok( /\.cso-mark' \)\.remove\(\)/.test( undo ) &&
+		/removeClass\( 'cso-hit' \)/.test( undo ) );
+	var panel = src.slice( src.indexOf( 'function buildPanel' ) );
+	assert.ok( /\$out\.empty\(\);\s*\n\s*undecorate\(\);/.test( panel ),
+		'and the page is cleaned when a run starts' );
+} );
+
+t( 'choosing a relationship lights its files where they are', function () {
 	var src = source();
 	var render = src.slice( src.indexOf( 'function render' ) );
-	assert.ok( /\$details\.on\( 'toggle'/.test( render ) &&
-		/thumbsFor\( group\.files \)/.test( render ),
-		'the pictures are fetched when the group is opened, not before' );
-	assert.ok( /data\( 'filled' \)/.test( render ),
-		'and once, however many times it is opened and closed' );
-	assert.ok( /plainList\( group\.files \)/.test( render ),
-		'if the thumbnails cannot be had, the names still appear' );
+	assert.ok( /function choose\(\)/.test( render ) && /'cso-lit'/.test( render ),
+		'the panel is an index into the page rather than a copy of it' );
+	assert.ok( /scrollIntoView/.test( render ) );
+	assert.ok( /tabindex/.test( render ) && /e\.key === 'Enter'/.test( render ),
+		'and a row that is clickable has to be reachable from the keyboard' );
 } );
 
 /* ------------------------------------------------------------- wording */
