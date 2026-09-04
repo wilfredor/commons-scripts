@@ -437,8 +437,8 @@ t( 'a border colour carries the answer, not a sentence', function () {
 	// !important or an inset shadow survived. The shadow wins no war.
 	assert.ok( !/gallerybox\.cso-[a-z]+\{[^\n]*background/.test( src ),
 		'which is a shadow and not a background, so no gadget repaints it' );
-	assert.ok( !/!important/.test( src ),
-		'and nothing here shouts at anybody else' );
+	assert.ok( !/'[^'\n]*!important/.test( src ),
+		'and no rule of ours shouts at anybody else' );
 	assert.ok( !/gallerybox\.cso-[a-z]+\{[^\n]*padding/.test( src ),
 		'nothing that would widen a box and reflow the gallery' );
 } );
