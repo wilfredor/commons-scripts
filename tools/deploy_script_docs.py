@@ -309,6 +309,18 @@ Measured on [[:Category:Second Avenue, Seattle]]: 617 files, 81 subcategories, 2
 
 [[:Category:Members of the Seattle City Council]], the other case raised in the proposal: 71 files, 60 subcategories, 13 files also below, through 10 relationships, 4 of them holding a single file.
 
+== What it can and cannot tell you ==
+
+The category tree can say that a file is in a category and below it. It cannot say whether that is right, because that depends on what the photograph shows. What the tool does instead is separate the findings that something explains from the ones that nothing explains yet, and say which is which.
+
+Two readings are cheap and come with the run. A file that is below in several places at once is almost always a general view, a street with five buildings on it or a group with five people in it. A file whose own name carries the subject of this category is a file about this category, and on [[:Category:Second Avenue, Seattle]] that is how most of them read. Of the 252 findings there, 109 are below in several places, 73 name the avenue in their own file name, and 70 are left to look at. On [[:Category:Members of the Seattle City Council]], 9 of 13 are below in several places and 4 are left.
+
+One reading is expensive and is asked for by hand, over the files that are left. ''Check the history'' reads each of their edit summaries and says whether this category was added in the same edit as the one below it, added afterwards, or was here first and stayed. Only the last of those looks like something forgotten. Measured on 22 of the ones left in that street category, 8 were the same edit, 4 were added afterwards, 1 had the shape of an oversight and 9 said nothing.
+
+Categories marked with {{tl|User category}} are exempt from over-categorisation by the rule itself, and the panel says so instead of listing findings.
+
+Nothing here is a verdict. Every mark carries the reason it was read that way, and where nothing explains a file the tool says nothing rather than calling it wrong.
+
 == How it reads ==
 
 The crawl keeps a visited set, so a category is walked once and a cycle in the tree ends instead of running for ever. It stops at 300 categories and 5000 files, and says so in the panel when it does: a truncated answer that looks complete is worse than no answer.

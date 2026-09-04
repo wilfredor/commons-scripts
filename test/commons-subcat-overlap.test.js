@@ -249,8 +249,10 @@ t( 'the answer is written on the page\'s own thumbnails', function () {
 		src.indexOf( 'function render' ) );
 	// The category page has already drawn every file. A gallery of our own
 	// would be the same pictures twice and a scroll away from the question.
-	assert.ok( /shownFiles\(\)/.test( dec ) && /classList\.add\( 'cso-hit' \)/
-		.test( dec ), 'the marks go on the gallery boxes that are already there' );
+	assert.ok( /shownFiles\(\)/.test( dec ) && /classList\.add\(/.test( dec ),
+		'the marks go on the gallery boxes that are already there' );
+	assert.ok( /'cso-look' : 'cso-hit'/.test( dec ),
+		'and the ones nothing explains are the ones that stand out' );
 	assert.ok( /cats\.length === 1/.test( dec ) && /'also in '/.test( dec ),
 		'one subcategory is named outright, since reading it costs nothing' );
 	assert.ok( /' subcategories'/.test( dec ) && /<details>/.test( dec ),
@@ -291,13 +293,122 @@ t( 'choosing a relationship lights its files where they are', function () {
 		'and a row that is clickable has to be reachable from the keyboard' );
 } );
 
+/* ------------------------------------------------- reading the finding */
+
+t( 'the subject of a category is what it is about', function () {
+	assert.deepStrictEqual( lib.subjectWords( 'Category:Second Avenue, Seattle' ),
+		[ 'second', 'avenue' ], 'what is after the comma is where, not what' );
+	assert.deepStrictEqual(
+		lib.subjectWords( 'Category:Photographs of Maracaibo by Wilfredor' ),
+		[ 'maracaibo', 'wilfredor' ], 'the container words are not the subject' );
+	assert.deepStrictEqual( lib.subjectWords( 'Category:Smith Tower (Seattle)' ),
+		[ 'smith', 'tower' ] );
+} );
+
+t( 'a file can say in its own name what it is of', function () {
+	var street = lib.subjectWords( 'Category:Second Avenue, Seattle' );
+	// Measured on the real category: of its 252 findings, 73 are recognised
+	// this way and they are photographs of the street that happen to show a
+	// building on it.
+	assert.ok( lib.namesSubject( 'File:2nd Ave looking north from Yesler Way.jpg',
+		street ), 'the abbreviation is how people write it' );
+	assert.ok( lib.namesSubject( 'File:2nd and Cherry, Seattle, c1907.jpg', street ),
+		'and the kind of thing a place is does not have to be in the name' );
+	assert.ok( !lib.namesSubject( 'File:Avenue Theatre, Seattle.jpg', street ),
+		'but that word on its own names nothing' );
+	assert.ok( !lib.namesSubject( 'File:Seattle Festivals Military Parade.jpg',
+		street ), 'a parade in the street is not named after the street' );
+	assert.ok( !lib.namesSubject( 'File:Anything.jpg', [] ),
+		'no subject words means no claim either way' );
+} );
+
+t( 'the reading fails towards looking, never towards settled', function () {
+	var council = lib.subjectWords( 'Category:Members of the Seattle City Council' );
+	// Nothing in this category is named after it, which is the right answer:
+	// the signal is silent rather than wrong, and all 13 findings stay to be
+	// read by a person.
+	assert.ok( !lib.namesSubject( 'File:2015 State of the City Address.jpg',
+		council ) );
+	assert.strictEqual(
+		lib.classifyHit( 'File:X.jpg', [ 'Category:A' ], council ).kind,
+		'candidate' );
+} );
+
+t( 'what kind of finding this is, and why', function () {
+	var street = lib.subjectWords( 'Category:Second Avenue, Seattle' );
+	var several = lib.classifyHit( 'File:X.jpg',
+		[ 'Category:Hotel Seattle', 'Category:Collins Block' ], street );
+	assert.strictEqual( several.kind, 'several' );
+	assert.ok( /below in 2 places/.test( several.why ) );
+	var named = lib.classifyHit( 'File:2nd Ave at night.jpg',
+		[ 'Category:Hotel Seattle' ], street );
+	assert.strictEqual( named.kind, 'named' );
+	assert.ok( named.why.length, 'every reading carries its reason' );
+	var left = lib.classifyHit( 'File:Military parade.jpg',
+		[ 'Category:Hotel Seattle' ], street );
+	assert.strictEqual( left.kind, 'candidate' );
+	assert.strictEqual( left.why, '', 'nothing explains it, so nothing is said' );
+} );
+
+t( 'the history tells deliberate from left behind', function () {
+	var P = 'Category:Second Avenue, Seattle', C = 'Category:Hotel Seattle';
+	function rev( t, c ) {
+		return { timestamp: t, comment: c };
+	}
+	assert.strictEqual( lib.historyVerdict( [
+		rev( '2019-01-01T00:00:00Z', 'added Category:Hotel Seattle' ),
+		rev( '2020-01-01T00:00:00Z', 'added Category:Second Avenue, Seattle' )
+	], P, C ), 'this category was added after it was already filed below' );
+	assert.strictEqual( lib.historyVerdict( [
+		rev( '2019-01-01T00:00:00Z', 'added Category:Second Avenue, Seattle' ),
+		rev( '2020-01-01T00:00:00Z', 'added Category:Hotel Seattle' )
+	], P, C ), 'this category was here first and stayed' );
+	assert.strictEqual( lib.historyVerdict( [
+		rev( '2019-01-01T00:00:00Z',
+			'added Category:Hotel Seattle, Category:Second Avenue, Seattle' )
+	], P, C ), 'both added in the same edit' );
+	assert.strictEqual( lib.historyVerdict( [ rev( '2019-01-01T00:00:00Z', 'crop' ) ],
+		P, C ), 'the history does not say when these were added' );
+	// A summary about taking one out says the opposite of putting one in.
+	assert.strictEqual( lib.historyVerdict( [
+		rev( '2019-01-01T00:00:00Z', 'removed Category:Second Avenue, Seattle' ),
+		rev( '2020-01-01T00:00:00Z', 'added Category:Hotel Seattle' )
+	], P, C ), 'the history does not say when these were added' );
+} );
+
+t( 'a user category is outside the rule, and it says so', function () {
+	var src = source();
+	assert.ok( /Template:User category/.test( src ) &&
+		/exempts those/.test( src ),
+		'COM:OVERCAT exempts user categories in as many words' );
+	var panel = src.slice( src.indexOf( 'function render' ) );
+	assert.ok( /result\.userCategory/.test( panel ),
+		'and the panel leads with it rather than listing two thousand faults' );
+} );
+
+t( 'the expensive reading is asked for, and only over what is left', function () {
+	var src = source();
+	var ask = src.slice( src.indexOf( 'function askHistory' ),
+		src.indexOf( 'function render' ) );
+	assert.ok( /kinds\[ file \]\.kind === 'candidate'/.test( ask ),
+		'the history is read for the files nothing else explained' );
+	assert.ok( /HISTORY_CAP/.test( ask ) && /reduce\(/.test( ask ),
+		'capped, and one at a time' );
+	var panel = src.slice( src.indexOf( 'function buildPanel' ) );
+	assert.ok( /history\.on\( 'click'/.test( panel ),
+		'and it happens on a click, not as part of the run' );
+} );
+
 /* ------------------------------------------------------------- wording */
 
 t( 'the panel describes, it does not accuse', function () {
 	var src = source();
-	assert.ok( !/over-?categoris|over-?categoriz|OVERCAT/i.test(
-		src.slice( src.indexOf( "function render" ) ) ),
-		'the button and the panel say what was found, not what is wrong' );
+	var panel = src.slice( src.indexOf( 'function render' ) );
+	var says = panel.match( /over-?categoris|over-?categoriz|OVERCAT/gi ) || [];
+	assert.strictEqual( says.length, 1,
+		'the panel names the rule once, where it says the rule does not apply' );
+	assert.ok( /exempts those/.test( panel ),
+		'and that is the only place it is named' );
 	assert.ok( /not a fault/.test( src ),
 		'the panel says outright that an overlap is not a fault on its own' );
 	assert.ok( /Files also in a subcategory/.test( src ),

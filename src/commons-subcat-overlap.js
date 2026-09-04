@@ -73,9 +73,33 @@
 		// is here AND in the parent, so an overlap through it is the intention.
 		// Template:Non-diff redirects to it and the link tables record both.
 		NON_DIFFUSING = [ 'Template:Non-diffusing subcategory', 'Template:Non-diff' ],
+		// A user category is exempt from over-categorisation by the rule
+		// itself, so a run over one is answering a question nobody asked.
+		USER_CATEGORY = [ 'Template:User category', 'Template:Usercat' ],
+		// Words that name a container rather than its subject, and the
+		// abbreviations English writes without thinking.
+		STOP_WORDS = { the: 1, and: 1, for: 1, with: 1, from: 1, images: 1,
+			photographs: 1, photos: 1, files: 1, media: 1, pictures: 1,
+			views: 1, members: 1, category: 1, categories: 1 },
+		// "Second Avenue" is named by "2nd and Cherry" as surely as by "2nd
+		// Ave", so the kind of thing a place is does not have to be in the
+		// file name. On its own it names nothing: an Avenue Theatre is not
+		// Second Avenue.
+		TYPE_WORDS = { avenue: 1, street: 1, road: 1, square: 1, lane: 1,
+			boulevard: 1, drive: 1, way: 1, place: 1, building: 1, hotel: 1 },
+		ABBREVIATIONS = { first: '1st', second: '2nd', third: '3rd',
+			fourth: '4th', fifth: '5th', sixth: '6th', seventh: '7th',
+			eighth: '8th', ninth: '9th', tenth: '10th', avenue: 'ave',
+			street: 'st', saint: 'st', mount: 'mt', road: 'rd', square: 'sq' },
+		// One request per file, so it is asked for by hand and only about the
+		// files that got that far.
+		HISTORY_CAP = 200,
 		api = null,
 		running = false,
-		stopped = false;
+		stopped = false,
+		// The mark drawn for each file, so a later answer can be written into
+		// it without drawing the page again.
+		marks = {};
 
 	/* ---------------------------------------------------------- counting */
 
@@ -269,6 +293,159 @@
 				'in more than one place.' : '' );
 	}
 
+	/* ------------------------------------------------------ what it is */
+
+	/**
+	 * The words that name what a category is about.
+	 *
+	 * "Category:Second Avenue, Seattle" is about Second Avenue; the part after
+	 * the comma is where it is, and the words a container adds ("Photographs
+	 * of") are not the subject either. Only used to see whether a file says in
+	 * its own name that it belongs here, so a word too few costs nothing and a
+	 * word too many would cost a wrong answer.
+	 *
+	 * @param {string} title
+	 * @return {string[]}
+	 */
+	function subjectWords( title ) {
+		var name = String( title || '' ).replace( /^Category:/, '' )
+			.split( ',' )[ 0 ].split( '(' )[ 0 ];
+		return ( name.toLowerCase().match( /[a-z0-9']+/g ) || [] )
+			.filter( function ( word ) {
+				return word.length > 2 && !STOP_WORDS[ word ];
+			} );
+	}
+
+	/**
+	 * Does this file say in its own name that it is of that subject.
+	 *
+	 * Measured on [[:Category:Second Avenue, Seattle]] before it was written.
+	 * Of the 252 files the tool finds there, most carry the street in their own
+	 * title, "2nd Ave looking north from Yesler Way", which is a photograph of
+	 * the street that also shows a building on it and not a file that somebody
+	 * forgot to take out of the parent.
+	 *
+	 * Every word has to be there, because one word out of two is how "Avenue
+	 * Theatre" would pass for Second Avenue. Three or more allow a single miss.
+	 * The abbreviations are the handful English writes without thinking. A file
+	 * this fails to recognise stays in the pile to be looked at, which is the
+	 * safe way round: the other way would hide a real one.
+	 *
+	 * @param {string} file
+	 * @param {string[]} words From subjectWords()
+	 * @return {boolean}
+	 */
+	function namesSubject( file, words ) {
+		if ( !words || !words.length ) {
+			return false;
+		}
+		var text = String( file || '' ).replace( /^File:/, '' )
+			.replace( /\.[a-z0-9]+$/i, '' ).toLowerCase(),
+			hits = 0,
+			matched = {};
+		words.forEach( function ( word ) {
+			var forms = [ word ];
+			if ( ABBREVIATIONS[ word ] ) {
+				forms.push( ABBREVIATIONS[ word ] );
+			}
+			var found = forms.some( function ( form ) {
+				return new RegExp( '(^|[^a-z0-9])' + form + '([^a-z0-9]|$)' )
+					.test( text );
+			} );
+			if ( found ) {
+				hits++;
+				matched[ word ] = true;
+			}
+		} );
+		// A word that only says what kind of thing this is does not have to
+		// be there, as long as something else was.
+		var named = words.filter( function ( word ) {
+			return !TYPE_WORDS[ word ];
+		} );
+		if ( named.length && named.length < words.length ) {
+			return named.every( function ( word ) {
+				return matched[ word ];
+			} );
+		}
+		return words.length > 2 ? hits >= words.length - 1 : hits === words.length;
+	}
+
+	/**
+	 * What kind of finding this is, and why.
+	 *
+	 * Never a verdict. The two structural readings are the ones the numbers
+	 * support: a file below in several places at once is almost always a
+	 * general view, and a file whose own name carries the subject of this
+	 * category is a file about this category. Everything else is left to be
+	 * looked at, which is not the same as being wrong.
+	 *
+	 * @param {string} file
+	 * @param {string[]} cats The categories below that hold it
+	 * @param {string[]} words From subjectWords()
+	 * @return {Object} { kind, why }
+	 */
+	function classifyHit( file, cats, words ) {
+		if ( ( cats || [] ).length > 1 ) {
+			return { kind: 'several',
+				why: 'below in ' + cats.length + ' places at once' };
+		}
+		if ( namesSubject( file, words ) ) {
+			return { kind: 'named', why: 'its own name carries this subject' };
+		}
+		return { kind: 'candidate', why: '' };
+	}
+
+	/**
+	 * What the file's own history says about the two categories.
+	 *
+	 * The one shape that looks like an oversight is the parent sitting there
+	 * first and staying while somebody filed the file properly below. Added in
+	 * the same edit, or added after the file was already filed below, is
+	 * somebody deciding.
+	 *
+	 * Measured on 22 of the candidates in [[:Category:Second Avenue, Seattle]]:
+	 * 8 same edit, 4 parent added afterwards, 1 of the oversight shape, and 9
+	 * where the summaries say nothing. Nearly all of them by one editor, the
+	 * one who argued in the proposal that these are deliberate, which is what
+	 * the history shows them to be.
+	 *
+	 * @param {Object[]} revisions Oldest first, with comment and timestamp
+	 * @param {string} parent
+	 * @param {string} child
+	 * @return {string}
+	 */
+	function historyVerdict( revisions, parent, child ) {
+		var bare = function ( title ) {
+				return String( title ).replace( /^Category:/, '' );
+			},
+			parentName = bare( parent ),
+			childName = bare( child ),
+			parentAt = null,
+			childAt = null;
+		( revisions || [] ).forEach( function ( rev ) {
+			var comment = rev.comment || '';
+			if ( /remov|delet/i.test( comment ) ) {
+				return;                      // it says the opposite
+			}
+			if ( !parentAt && comment.indexOf( parentName ) !== -1 ) {
+				parentAt = rev.timestamp;
+			}
+			if ( !childAt && comment.indexOf( childName ) !== -1 ) {
+				childAt = rev.timestamp;
+			}
+		} );
+		if ( !parentAt || !childAt ) {
+			return 'the history does not say when these were added';
+		}
+		if ( parentAt === childAt ) {
+			return 'both added in the same edit';
+		}
+		if ( parentAt > childAt ) {
+			return 'this category was added after it was already filed below';
+		}
+		return 'this category was here first and stayed';
+	}
+
 	/* ------------------------------------------------------------ the api */
 
 	/**
@@ -453,6 +630,55 @@
 		} );
 	}
 
+	/**
+	 * Is this category one of somebody's own.
+	 *
+	 * COM:OVERCAT exempts user categories in as many words, so a tool that
+	 * reports two thousand findings in one of them is reporting nothing.
+	 *
+	 * @param {string} title
+	 * @return {jQuery.Promise} resolving to boolean
+	 */
+	function isUserCategory( title ) {
+		var own = false;
+		return queryAll( {
+			prop: 'templates', titles: title,
+			tltemplates: USER_CATEGORY.join( '|' ), tllimit: 'max'
+		}, function ( pages ) {
+			pages.forEach( function ( page ) {
+				if ( ( page.templates || [] ).length ) {
+					own = true;
+				}
+			} );
+		} ).then( function () {
+			return own;
+		} );
+	}
+
+	/**
+	 * The edit summaries of one file, oldest first.
+	 *
+	 * rvlimit cannot be used with more than one title, which is one request
+	 * per file and the reason the history is a second, deliberate step rather
+	 * than part of the run.
+	 *
+	 * @param {string} file
+	 * @return {jQuery.Promise} resolving to revisions
+	 */
+	function revisionsOf( file ) {
+		var revs = [];
+		return queryAll( {
+			prop: 'revisions', titles: file, rvprop: 'timestamp|comment',
+			rvlimit: 'max', rvdir: 'newer'
+		}, function ( pages ) {
+			pages.forEach( function ( page ) {
+				revs = revs.concat( page.revisions || [] );
+			} );
+		} ).then( function () {
+			return revs;
+		} );
+	}
+
 	/* --------------------------------------------------------------- ui */
 
 	function link( title ) {
@@ -486,6 +712,9 @@
 	function undecorate() {
 		$( '.cso-mark' ).remove();
 		$( '.cso-hit' ).removeClass( 'cso-hit' );
+		$( '.cso-look' ).removeClass( 'cso-look' );
+		$( '.cso-lit' ).removeClass( 'cso-lit' );
+		marks = {};
 	}
 
 	/**
@@ -499,18 +728,21 @@
 	 * @param {Object} hits file -> [ categories ]
 	 * @return {number} How many of the findings are on this page
 	 */
-	function decorate( hits ) {
+	function decorate( hits, kinds ) {
 		var shown = shownFiles(),
 			marked = 0;
+		marks = {};
 		Object.keys( hits ).forEach( function ( file ) {
 			var box = shown[ file ];
 			if ( !box ) {
 				return;                      // on another page of the category
 			}
 			marked++;
-			box.classList.add( 'cso-hit' );
+			var kind = ( kinds || {} )[ file ] || { kind: 'candidate', why: '' };
+			box.classList.add( kind.kind === 'candidate' ? 'cso-look' : 'cso-hit' );
 			var cats = hits[ file ],
 				$mark = $( '<div>' ).addClass( 'cso-mark' );
+			marks[ file ] = $mark;
 			if ( cats.length === 1 ) {
 				$mark.append( $( '<span>' ).text( 'also in ' ), link( cats[ 0 ] ) );
 			} else {
@@ -524,9 +756,45 @@
 					$others
 				) );
 			}
+			if ( kind.why ) {
+				$mark.append( $( '<div>' ).addClass( 'cso-why' ).text( kind.why ) );
+			}
 			$( box ).find( '.gallerytext' ).append( $mark );
 		} );
 		return marked;
+	}
+
+	/**
+	 * Ask the history about the files nothing else explained.
+	 *
+	 * One request each, so it is a second step and only over the ones left.
+	 *
+	 * @param {Object} result
+	 * @param {Function} say
+	 * @return {jQuery.Promise}
+	 */
+	function askHistory( result, say ) {
+		var left = Object.keys( result.hits ).filter( function ( file ) {
+			return result.kinds[ file ].kind === 'candidate' && marks[ file ];
+		} ).slice( 0, HISTORY_CAP ),
+			done = 0;
+		return left.reduce( function ( chain, file ) {
+			return chain.then( function () {
+				if ( stopped ) {
+					return null;
+				}
+				return revisionsOf( file ).then( function ( revs ) {
+					done++;
+					say( 'Reading histories, ' + done + '/' + left.length );
+					marks[ file ].append( $( '<div>' ).addClass( 'cso-why' )
+						.text( historyVerdict( revs, result.counts.root,
+							result.hits[ file ][ 0 ] ) ) );
+				} );
+			} );
+		}, $.Deferred().resolve().promise() ).then( function () {
+			say( '' );
+			return left.length;
+		} );
 	}
 
 	/**
@@ -547,6 +815,15 @@
 			'and in the category of one person in it. Nothing here has been ' +
 			'edited or saved.'
 		) );
+		if ( result.userCategory ) {
+			// The rule itself says so, so a run here is not a list of faults
+			// however long it is.
+			$out.append( $( '<p>' ).addClass( 'cso-warn' ).text(
+				'This is a user category, and the over-categorisation rule ' +
+				'exempts those. What follows describes the tree; none of it ' +
+				'is a fault.'
+			) );
+		}
 		if ( result.stopped ) {
 			$out.append( $( '<p>' ).addClass( 'cso-warn' ).text(
 				'Stopped part way, so this is part of the answer, not all of it.'
@@ -584,6 +861,16 @@
 				result.marks + ' of them are among the files shown on this ' +
 					'page and are marked on the thumbnails; the rest are on ' +
 					'the other pages of this category.'
+		) );
+
+		// What the two cheap readings account for, and what is left. The
+		// wording says "to look at", not "wrong": a file nothing explains is
+		// a file nobody has explained yet.
+		$out.append( $( '<p>' ).addClass( 'cso-split' ).text(
+			result.counts.several + ' of them are below in several places at ' +
+			'once and ' + result.counts.named + ' carry this subject in ' +
+			'their own file name, which leaves ' +
+			plural( result.counts.candidate, 'file' ) + ' to look at.'
 		) );
 
 		// The relationships, as an index. Choosing one lights up its files
@@ -658,8 +945,12 @@
 	 * @return {jQuery.Promise}
 	 */
 	function run( root, depth, $out, say ) {
-		var result = { counts: { root: root, depth: depth } };
-		return crawl( root, depth, say ).then( function ( descent ) {
+		var result = { counts: { root: root, depth: depth },
+			words: subjectWords( root ) };
+		return isUserCategory( root ).then( function ( own ) {
+			result.userCategory = own;
+			return crawl( root, depth, say );
+		} ).then( function ( descent ) {
 			result.descent = descent;
 			result.truncatedCats = descent.truncated;
 			result.counts.cats = below( descent ).length;
@@ -677,6 +968,17 @@
 			result.groups = groupHits( hits );
 			result.counts.matched = Object.keys( hits ).length;
 			result.counts.multi = elsewhereCount( Object.keys( hits ), hits );
+			// What each finding looks like, and why. Never a verdict, and it
+			// fails towards "look at it" rather than towards "settled".
+			result.kinds = {};
+			result.counts.named = 0;
+			result.counts.several = 0;
+			result.counts.candidate = 0;
+			Object.keys( hits ).forEach( function ( file ) {
+				var kind = classifyHit( file, hits[ file ], result.words );
+				result.kinds[ file ] = kind;
+				result.counts[ kind.kind ]++;
+			} );
 			result.counts.groups = result.groups.length;
 			result.counts.alone = result.groups.filter( function ( g ) {
 				return g.files.length === 1;
@@ -688,7 +990,7 @@
 		} ).then( function ( marked ) {
 			result.marked = marked;
 			result.stopped = stopped;
-			result.marks = decorate( result.hits || {} );
+			result.marks = decorate( result.hits || {}, result.kinds || {} );
 			render( $out, result );
 			return result;
 		} );
@@ -725,13 +1027,34 @@
 			stop = new OO.ui.ButtonWidget( {
 				label: 'Stop', icon: 'close', flags: [ 'destructive' ]
 			} ),
+			// The expensive reading, one request per file, over the few the
+			// cheap ones could not explain. Asked for by hand on purpose.
+			history = new OO.ui.ButtonWidget( { label: 'Check the history' } ),
+			last = null,
 			status = new OO.ui.LabelWidget( { label: '' } ),
 			$out = $( '<div>' ).addClass( 'cso-out' );
 
 		stop.toggle( false );
+		history.toggle( false );
 		function say( text ) {
 			status.setLabel( text );
 		}
+		history.on( 'click', function () {
+			if ( running || !last ) {
+				return;
+			}
+			running = true;
+			history.setDisabled( true );
+			stop.toggle( true );
+			askHistory( last, say ).then( function ( n ) {
+				say( 'Read the history of ' + plural( n, 'file' ) + '.' );
+			} ).always( function () {
+				running = false;
+				stopped = false;
+				stop.toggle( false );
+				history.toggle( false );
+			} );
+		} );
 
 		go.on( 'click', function () {
 			if ( running ) {
@@ -743,10 +1066,17 @@
 			stop.toggle( true );
 			$out.empty();
 			undecorate();
+			history.toggle( false );
+			last = null;
 			var levels = Math.min( MAX_DEPTH,
 				Math.max( 1, parseInt( depth.getValue(), 10 ) || 1 ) );
 			run( root, levels, $out, say )
-				.then( function () {
+				.then( function ( result ) {
+					last = result;
+					history.setDisabled( false );
+					history.setLabel( 'Check the history of the ' +
+						plural( result.counts.candidate, 'file' ) + ' left' );
+					history.toggle( result.counts.candidate > 0 );
 					say( stopped ? 'Stopped, so this is only part of the answer.' : '' );
 				}, function ( code ) {
 					say( 'The wiki refused a request: ' + code );
@@ -763,7 +1093,8 @@
 		} );
 
 		var $bar = $( '<div>' ).addClass( 'cso-bar' ).append(
-			go.$element, depth.$element, stop.$element, status.$element
+			go.$element, depth.$element, history.$element, stop.$element,
+			status.$element
 		);
 		var $box = $( '<div>' ).addClass( 'cso-box' ).append( $bar, $out ),
 			$anchor = $( '.mw-category-generated' ).first();
@@ -799,7 +1130,11 @@
 		'.cso-mark{margin-top:.25em;font-size:.85em;line-height:1.3}',
 		'.cso-mark summary{cursor:pointer}',
 		'.cso-others{margin:.2em 0 0 .6em;padding:0;list-style:none}',
-		'.gallerybox.cso-hit{outline:2px solid #fc3;border-radius:2px}',
+		'.cso-split{margin:.3em 0;font-size:.92em}',
+		'.cso-why{color:#54595d}',
+		// Pale for the ones something explains, strong for the ones left.
+		'.gallerybox.cso-hit{outline:2px solid #eaecf0;border-radius:2px}',
+		'.gallerybox.cso-look{outline:2px solid #fc3;border-radius:2px}',
 		'.gallerybox.cso-lit{outline:2px solid #36c;background:#eaf3ff}'
 	].join( '\n' );
 
@@ -814,6 +1149,10 @@
 			pathOf: pathOf,
 			groupHits: groupHits,
 			elsewhereCount: elsewhereCount,
+			subjectWords: subjectWords,
+			namesSubject: namesSubject,
+			classifyHit: classifyHit,
+			historyVerdict: historyVerdict,
 			summarise: summarise,
 			plural: plural,
 			MAX_CATEGORIES: MAX_CATEGORIES,
