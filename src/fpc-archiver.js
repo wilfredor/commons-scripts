@@ -68,7 +68,7 @@
             .done( function () {
                 if ( uiStarted ) return;
                 uiStarted = true;
-                console.info( '[fpc-archiver] build ' + SCRIPT_VERSION + 'ready' );
+                console.info( '[fpc-archiver] build ' + SCRIPT_VERSION + ', ready' );
                 init();
             } );
     }
