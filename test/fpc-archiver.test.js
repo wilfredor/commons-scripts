@@ -131,26 +131,24 @@ test( 'isVerbatimAt: inside nowiki is verbatim, after the close tag is not', fun
     assert.strictEqual( V.isVerbatimAt( s, s.indexOf( 'c' ) ), false );
 } );
 
-test( 'the Talin tally: nine supports, three opposes', function () {
-    var page = [
-        '*{{Support}} -- [[User:Zquid|Zquid]] 23:54, 22 August 2026 (UTC)',
-        '*{{Support}} Beautiful.--[[User:Famberhorst|Famberhorst]] 05:12, 24 August 2026 (UTC)',
-        '* {{Support}} --[[User:JackyM59|JackyM59]] 06:18, 24 August 2026 (UTC)',
-        '*{{o}} Oversaturated --[[User:Uoaei1|Uoaei1]] 07:08, 24 August 2026 (UTC)',
-        '*{{o}} Overprocessed --[[User:Benjism89|Benji]] 08:09, 24 August 2026 (UTC)',
-        '*{{cmt}} Could you bring down the saturation? [[User:UnpetitproleX|UnpetitproleX]] 09:00, 24 August 2026 (UTC)',
-        '*:{{fixed}} Reduced. [[User:Paracel63|Paracel63]] 12:20, 24 August 2026 (UTC)',
-        '*::Thanks, {{s}} now. [[User:UnpetitproleX|UnpetitproleX]] 17:12, 24 August 2026 (UTC)',
-        '*{{s}} Beautiful scene. --[[User:Paracel63|Paracel63]] 12:20, 24 August 2026 (UTC)',
-        '*{{Support}} As per Famberhorst. -- [[User:Radomianin|Radomianin]] 12:59, 24 August 2026 (UTC)',
-        '*{{s}} -- [[User:Krigore|Krigore]] 18:47, 24 August 2026 (UTC)',
-        '* {{Support}} [[User:Crisco 1492|Chris Woodrich]] 11:39, 25 August 2026 (UTC)',
-        '*{{s}}--[[User:Agnes Monkelbaan|Agnes Monkelbaan]] 12:38, 25 August 2026 (UTC)',
-        '*{{o}} The sky is posterized. -- [[User:Alvesgaspar|Alvesgaspar]] 13:00, 25 August 2026 (UTC)'
-    ];
-    var t = V.tallyVotes( page.join( '\n' ), new Date( '2026-08-22T00:00:00Z' ) );
+test( 'the Talin nomination, real wikitext: nine supports, three opposes', function () {
+    // The page as it stands, kept in test/fpc-archiver-talin-sample.txt. The
+    // ninth support is the one written mid-sentence in a sub-thread; the close
+    // wrote eight until Zquid reported it. Reading the file rather than a
+    // hand-made copy means the signatures, the nested indents and the raw
+    // template spellings are the ones the parser will really meet.
+    var fs = require( 'fs' );
+    var raw = fs.readFileSync( path.join( __dirname, 'fpc-archiver-talin-sample.txt' ), 'utf8' );
+    var wt = raw.split( /\n/ ).filter( function ( l ) { return l.charAt( 0 ) !== '#'; } ).join( '\n' );
+    var t = V.tallyVotes( wt, new Date( '2026-08-22T23:54:13Z' ) );
     assert.strictEqual( t.support, 9 );
     assert.strictEqual( t.oppose, 3 );
+    assert.strictEqual( t.neutral, 0 );
+    // and the one that was being lost is named as a sub-thread vote
+    var loose = V.extractVoteRecords( wt, new Date( '2026-08-22T23:54:13Z' ) ).records
+        .filter( function ( r ) { return r.informal && r.kind === 'support'; } );
+    assert.strictEqual( loose.length, 1 );
+    assert.strictEqual( loose[ 0 ].signer, 'UnpetitproleX' );
 } );
 
 /* ---------------- signatures and dates ---------------- */

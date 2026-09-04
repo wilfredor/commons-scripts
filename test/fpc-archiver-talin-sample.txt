@@ -1,0 +1,34 @@
+# Real wikitext of the vote thread of
+# Commons:Featured picture candidates/File:Cathedral of Talin with reflection.jpg
+# as of revision 1272086950, kept verbatim. Nine supports, three opposes.
+# The ninth support is the one at 17:12, 24 August, cast mid-sentence in a
+# sub-thread; the closer wrote eight until Zquid reported it on 1 September 2026.
+# Lines beginning with a hash are this note and are stripped by the test.
+{{FPVotingPeriodFlag|1788220453}}<small>Voting period ends on <b>31 Aug 2026</b> at <b>23:54:13 (UTC)</b> (unless closed by the [[COM:FPC#5th-day|5th-day rule]])</small><br><small>Voters ''must'' check: [[COM:FN|File name]]{{·}}[[COM:IG|Quality]]{{·}}[[Template:Information#Template parameters|Image description]]{{·}}[[Commons:Copyright tags|License]]{{·}}[[COM:CAT#Categorization tips|Categories]] (what, where, who, when)</small><br>
+Visit the [[Commons:Featured picture candidates/File:Cathedral of Talin with reflection.jpg|nomination page]] to add or modify [[Help:Gadget-ImageAnnotator|image notes]].
+<div class="wpImageAnnotatorEnable">
+<span class="wpImageAnnotatorPageName" style="display:none;">Featured picture candidates/File:Cathedral of Talin with reflection.jpg</span>
+<span class="wpImageAnnotatorFullName" style="display:none;">Commons:Featured picture candidates/File:Cathedral of Talin with reflection.jpg</span>
+<div class="wpImageAnnotatorFile">[[File:Cathedral of Talin with reflection.jpg|500x320px|[[:en:Cathedral of Talin|Cathedral of Talin]] (Armenia) with reflection in water. May 2020.]]</div>
+<div style="display:none;"><div><div><!--Dummy marker to have image notes inserted below this line-->{{ImageNoteEnd|id=-1}}
+</div>
+</div>
+
+*'''Gallery:''' [[Commons:Featured pictures/Places/Architecture/Religious buildings#Armenia]] <!-- See the list at [[Template:Commons FP galleries]] and include the gallery page section using #. Example: Commons:Featured pictures/Sports#Individual sports -->
+*{{Info}} [[:en:Cathedral of Talin|Cathedral of Talin]] (Armenia) with reflection in water. May 2020. Created by [[User:Haykhove |Haykhove ]] – uploaded by [[User:Haykhove |Haykhove ]] – nominated by [[User:Zquid|Zquid]] -- [[User:Zquid|Zquid]] ([[User talk:Zquid|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 23:54, 22 August 2026 (UTC)
+*{{Support}} -- [[User:Zquid|Zquid]] ([[User talk:Zquid|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 23:54, 22 August 2026 (UTC)
+*{{Support}} Beautiful Cathedral to me.--[[User:Famberhorst|Famberhorst]] ([[User talk:Famberhorst|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 05:12, 24 August 2026 (UTC)
+* {{Support}} --[[User:JackyM59|JackyM59]] ([[User talk:JackyM59|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 06:18, 24 August 2026 (UTC)
+*{{o}} Beautiful, but oversaturated and unnatural colors --[[User:Uoaei1|Uoaei1]] ([[User talk:Uoaei1|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 07:08, 24 August 2026 (UTC)
+*{{o}} Overprocessed (saturation, unnatural clouds) --[[User:Benjism89|Benji]] 08:09, 24 August 2026 (UTC)
+*{{cmt}} Could you bring down the saturation just slightly? [[User:UnpetitproleX|<font color="#4B0082">UnpetitproleX</font>]] <small>[[User talk:UnpetitproleX|<font color="#E799A3">''('''Talk''')''</font>]]</small> 11:08, 24 August 2026 (UTC)
+*:{{fixed}} I've reduced the saturation slightly but noticeably. [[User:Paracel63|Paracel63]] ([[User talk:Paracel63|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 12:20, 24 August 2026 (UTC)
+*::Thanks, {{s}} now. [[User:UnpetitproleX|<font color="#4B0082">UnpetitproleX</font>]] <small>[[User talk:UnpetitproleX|<font color="#E799A3">''('''Talk''')''</font>]]</small> 17:12, 24 August 2026 (UTC)
+*{{s}} Beautiful scene. --[[User:Paracel63|Paracel63]] ([[User talk:Paracel63|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 12:20, 24 August 2026 (UTC)
+*{{Support}} As per Famberhorst; many thanks to [[User:Paracel63|Paracel63]] for the improvement. -- [[User:Radomianin|Radomianin]] <small>([[User talk:Radomianin|talk]])</small> 12:59, 24 August 2026 (UTC)
+*{{s}} -- [[User:Krigore|Krigore]] ([[User talk:Krigore|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 18:47, 24 August 2026 (UTC)
+* {{Support}} &nbsp;—&nbsp;[[User:Crisco 1492|Chris Woodrich]] ([[User talk:Crisco 1492|talk]]) 11:39, 25 August 2026 (UTC)
+*{{s}}--[[User:Agnes Monkelbaan|Agnes Monkelbaan]] ([[User talk:Agnes Monkelbaan|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 12:38, 25 August 2026 (UTC)
+*{{o}} The sky is posterized, probably a result of overprocessing. -- [[User:Alvesgaspar|Alvesgaspar]] ([[User talk:Alvesgaspar|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 23:20, 25 August 2026 (UTC)
+
+{{FPC-results-reviewed|support=9|oppose=3|neutral=0|featured=yes|gallery=Places/Architecture/Religious buildings#Armenia|sig=[[User:Wilfredor|Wilfredor]] ([[User talk:Wilfredor|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 00:37, 1 September 2026 (UTC)}}
