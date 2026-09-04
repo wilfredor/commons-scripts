@@ -278,8 +278,47 @@ Renaming uses <code>action=move</code>, so it needs the [[Commons:File renaming|
 Each save checks the revision it read, so an edit made by someone else while the form was open is refused instead of overwritten.
 """)
 
+PAGES['User:Wilfredor/commons-subcat-overlap'] = doc(
+    'commons-subcat-overlap',
+    infobox('commons-subcat-overlap',
+            'Which files in a category are also in a category below it',
+            '[[User:Wilfredor|Wilfredor]]', 'Maintained', '2026-09-04'),
+    """== Overview ==
+
+'''commons-subcat-overlap''' answers one question on a category page: which files sitting directly in this category are also in a category below it, and through what path?
+
+A category page lists the files it holds and, separately, the subcategories under it. It never shows the overlap between the two, and finding it by hand means opening every subcategory and comparing lists.
+
+== What it adds ==
+
+* A button, ''Files also in a subcategory'', above the category listing, with a depth: direct subcategories by default, up to three levels.
+* The result '''grouped by the relationship that produced it''', biggest group first, each row expanding to the files. A group is one subcategory, and the count is how many of this category's files are also in it.
+* A tag on the groups whose subcategory carries {{tl|Non-diffusing subcategory}}, which says outright that its content is in the parent as well, and a tag on the groups that hold a single file.
+
+== What it does not do ==
+
+It '''never edits anything'''. No page is written, no maintenance category is added, no backlog page is built and nothing is queued for anybody else. The result lives in the browser tab and goes when the tab goes.
+
+That is deliberate. A file being in a category and below it is a description of the tree, not a fault: a photograph can belong both in a street and in a building on that street, and a group photograph can belong both in a category for the group and in the category of one person in it. Whether a particular file is redundant depends on what it shows, which is not in the category tree.
+
+== Why it groups ==
+
+Measured on [[:Category:Second Avenue, Seattle]]: 617 files, 81 subcategories, 252 files also below, through 55 relationships. File by file that is 252 things to read. By relationship it is 55 lines, the top of which are whole buildings on that street, which is a street-and-building structure rather than 76 mistakes. Seven relationships held a single file, and those are the ones worth a human's attention.
+
+[[:Category:Members of the Seattle City Council]], the other case raised in the proposal: 71 files, 60 subcategories, 13 files also below, through 10 relationships, 4 of them holding a single file.
+
+== How it reads ==
+
+The crawl keeps a visited set, so a category is walked once and a cycle in the tree ends instead of running for ever. It stops at 300 categories and 5000 files, and says so in the panel when it does: a truncated answer that looks complete is worse than no answer.
+
+Each batch of files is asked only about the categories the crawl found, which keeps the answers small and exact. Batches are bounded by URL length rather than by count, because fifty long Commons file names plus fifty category names exceed what a GET request is allowed to carry. Measured on Second Avenue, Seattle: 49 requests.
+
+Proposed and discussed at [[Commons:Village pump]], 27 August 2026.
+""")
+
 TAGS = {
     'commons-listfiles-editor.js': 'commons-listfiles-editor',
+    'commons-subcat-overlap.js': 'commons-subcat-overlap',
     'fpc-voter.js': 'fpc-voter',
     'fpc-archiver.js': 'fpc-archiver',
     'commons-nominator.js': 'commons-nominator',

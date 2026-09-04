@@ -14,6 +14,7 @@ else can pick the work up.
 | --- | --- | --- |
 | `commons-batch-uploader` | Describe a batch of files first and upload it in the background. A queue in IndexedDB survives a reload, sends the bytes ahead of time and publishes each file once its own description is ready. | [doc](https://commons.wikimedia.org/wiki/User:Wilfredor/commons-batch-uploader) |
 | `commons-listfiles-editor` | Rename, describe and categorise files from `Special:ListFiles` instead of opening every file page. | [doc](https://commons.wikimedia.org/wiki/User:Wilfredor/commons-listfiles-editor) |
+| `commons-subcat-overlap` | On a category page, which files sitting directly in it are also in a category below it, grouped by the relationship that produced them. Reads only. | [doc](https://commons.wikimedia.org/wiki/User:Wilfredor/commons-subcat-overlap) |
 | `fpc-archiver` | Close and archive featured picture candidacies, which is eleven edits across seven pages done by hand otherwise. | [doc](https://commons.wikimedia.org/wiki/User:Wilfredor/fpc-archiver) |
 | `commons-nominator` | Nominate a file for featured picture, quality image or valued image from its own file page. | [doc](https://commons.wikimedia.org/wiki/User:Wilfredor/commons-nominator) |
 | `fpc-voter` | Read a candidacy properly before voting on it, with the camera and quality facts on screen. | [doc](https://commons.wikimedia.org/wiki/User:Wilfredor/fpc-voter) |
@@ -29,6 +30,7 @@ reload with Ctrl Shift R.
 importScript( 'User:Wilfredor/commons-batch-uploader.js' );
 importScript( 'User:Wilfredor/commons-listfiles-editor.js' );
 importScript( 'User:Wilfredor/commons-nominator.js' );
+importScript( 'User:Wilfredor/commons-subcat-overlap.js' );
 importScript( 'User:Wilfredor/fpc-archiver.js' );
 importScript( 'User:Wilfredor/fpc-voter.js' );
 ```
@@ -88,12 +90,12 @@ run.
 The scripts are deployed to Commons from `tools/`.
 
 ```sh
-python3 tools/upload_fpc_scripts.py "<edit summary>" batch listfiles
+python3 tools/upload_fpc_scripts.py "<edit summary>" batch listfiles subcat
 python3 tools/deploy_script_docs.py --dry
 ```
 
 Credentials come from a `.creds` file that is not in this repository. Targets
-are `voter`, `nominator`, `archiver`, `batch` and `listfiles`.
+are `voter`, `nominator`, `archiver`, `batch`, `listfiles` and `subcat`.
 
 A `.js` page on Commons **is parsed for wikitext**. Template braces, category
 links, file links, gallery tags and signature tildes therefore have to be

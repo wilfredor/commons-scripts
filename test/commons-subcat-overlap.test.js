@@ -1,0 +1,221 @@
+/**
+ * Tests for commons-subcat-overlap.js.
+ *
+ * Two things here are not ordinary unit tests and are the point of the file.
+ * One is that the tool must never write to the wiki, which was the promise made
+ * on the Village pump and is checked here against the source. The other is that
+ * the crawl must terminate: Commons has category cycles, and a tool that walks
+ * them for ever takes the browser with it.
+ */
+var assert = require( 'assert' );
+var fs = require( 'fs' );
+var path = require( 'path' );
+var SOURCE = path.join( __dirname, '..', 'src', 'commons-subcat-overlap.js' );
+var lib = require( SOURCE );
+
+var passed = 0;
+function t( name, fn ) {
+	fn();
+	passed++;
+	console.log( '  ok  ' + name );
+}
+
+function source() {
+	return fs.readFileSync( SOURCE, 'utf8' );
+}
+
+/* ------------------------------------------------------- it never writes */
+
+t( 'it cannot edit anything, which is the whole basis of the proposal', function () {
+	var src = source();
+	assert.ok( !/postWithEditToken/.test( src ),
+		'no edit token is ever asked for' );
+	assert.ok( !/action:\s*'edit'|action=edit|action:\s*'move'/.test( src ),
+		'no write action' );
+	assert.ok( !/csrftoken|meta:\s*'tokens'/.test( src ),
+		'nothing that would let it write later without being noticed' );
+	// api.get is the only way this file talks to the wiki.
+	assert.ok( !/api\.post/.test( src ), 'and no post of any kind' );
+	assert.strictEqual( ( src.match( /api\.get\(/g ) || [] ).length, 1,
+		'one request site, inside the continuation helper' );
+} );
+
+t( 'the per-query limits are continued, not read once', function () {
+	var src = source();
+	var helper = src.slice( src.indexOf( 'function queryAll' ),
+		src.indexOf( 'function members' ) );
+	assert.ok( /data\.continue/.test( helper ) && /step\( data\.continue \)/.test( helper ),
+		'fifty files with ten categories each is five hundred rows and the ' +
+		'API stops part way through' );
+	assert.ok( /more !== false/.test( helper ),
+		'and a caller that has had enough can stop it asking for more' );
+	// The batch size is what the API allows an ordinary account, not a guess.
+	assert.ok( /BATCH = 50/.test( src ) );
+	assert.ok( /clcategories/.test( src ) && /cllimit: 'max'/.test( src ),
+		'each batch of files is asked only about the categories of this crawl' );
+} );
+
+/* ------------------------------------------------------------- the crawl */
+
+t( 'a category is walked once, so a cycle ends', function () {
+	var d = lib.newDescent( 'Category:A' );
+	var fresh = lib.addSubcats( d, 'Category:A', [ 'Category:B', 'Category:C' ] );
+	assert.deepStrictEqual( fresh, [ 'Category:B', 'Category:C' ] );
+	// B points back at A, and C points at B, which is where a naive walk goes
+	// round for ever.
+	assert.deepStrictEqual( lib.addSubcats( d, 'Category:B', [ 'Category:A' ] ), [],
+		'the root is already seen' );
+	assert.deepStrictEqual( lib.addSubcats( d, 'Category:C', [ 'Category:B' ] ), [],
+		'and so is B' );
+	assert.deepStrictEqual( lib.below( d ), [ 'Category:B', 'Category:C' ] );
+} );
+
+t( 'the first path to a category is the one reported', function () {
+	var d = lib.newDescent( 'Category:A' );
+	lib.addSubcats( d, 'Category:A', [ 'Category:B' ] );
+	lib.addSubcats( d, 'Category:B', [ 'Category:C' ] );
+	assert.strictEqual( lib.pathOf( d, 'Category:C' ), 'A > B > C' );
+	assert.strictEqual( lib.pathOf( d, 'Category:B' ), 'A > B' );
+} );
+
+t( 'the crawl stops at the cap and says so', function () {
+	var d = lib.newDescent( 'Category:A' );
+	var many = [];
+	for ( var i = 0; i < lib.MAX_CATEGORIES + 10; i++ ) {
+		many.push( 'Category:Sub ' + i );
+	}
+	var fresh = lib.addSubcats( d, 'Category:A', many );
+	assert.strictEqual( fresh.length, lib.MAX_CATEGORIES );
+	assert.strictEqual( d.truncated, true,
+		'a truncated answer that looks complete is worse than no answer' );
+} );
+
+t( 'the root is not one of the categories below the root', function () {
+	var d = lib.newDescent( 'Category:A' );
+	lib.addSubcats( d, 'Category:A', [ 'Category:B' ] );
+	assert.strictEqual( lib.below( d ).indexOf( 'Category:A' ), -1,
+		'every file of A is in A, so including it would report the lot' );
+} );
+
+/* ------------------------------------------------------- the grouping */
+
+t( 'findings are grouped by the relationship that produced them', function () {
+	// The shape of Category:Second Avenue, Seattle, in miniature: two buildings
+	// on the street, each holding several of the street photographs.
+	var groups = lib.groupHits( {
+		'File:1.jpg': [ 'Category:Hotel Seattle' ],
+		'File:2.jpg': [ 'Category:Hotel Seattle' ],
+		'File:3.jpg': [ 'Category:Hotel Seattle' ],
+		'File:4.jpg': [ 'Category:Alaska Building' ],
+		'File:5.jpg': [ 'Category:Smith Tower' ]
+	} );
+	assert.deepStrictEqual( groups.map( function ( g ) {
+		return g.category + ' ' + g.files.length;
+	} ), [ 'Category:Hotel Seattle 3', 'Category:Alaska Building 1',
+		'Category:Smith Tower 1' ], 'biggest first, then by name' );
+	assert.deepStrictEqual( groups[ 0 ].files,
+		[ 'File:1.jpg', 'File:2.jpg', 'File:3.jpg' ] );
+} );
+
+t( 'a file below through two categories is two relationships', function () {
+	var groups = lib.groupHits( {
+		'File:Corner.jpg': [ 'Category:Hotel Seattle', 'Category:Collins Block' ]
+	} );
+	assert.strictEqual( groups.length, 2,
+		'each relationship is a separate thing to think about' );
+	assert.strictEqual( groups[ 0 ].files.length, 1 );
+} );
+
+t( 'nothing found is an empty answer, not an error', function () {
+	assert.deepStrictEqual( lib.groupHits( {} ), [] );
+} );
+
+/* --------------------------------------------------------- the figures */
+
+t( 'the figures line is the one that can be pasted into the discussion', function () {
+	// The real measurement, taken from the live API before the tool was
+	// written. If the wording of this drifts, the numbers reported on wiki
+	// stop matching what the tool says.
+	var line = lib.summarise( {
+		root: 'Category:Second Avenue, Seattle', depth: 1,
+		files: 617, cats: 81, matched: 252, groups: 55, alone: 7
+	} );
+	assert.ok( /^Second Avenue, Seattle, depth 1: /.test( line ), line );
+	assert.ok( /617 files directly in it/.test( line ) );
+	assert.ok( /81 categories below it/.test( line ), 'not "81 categorys"' );
+	assert.ok( /252 of those files \(40\.8%\) also below/.test( line ) );
+	assert.ok( /through 55 relationships, 7 of which hold a single file\./
+		.test( line ) );
+} );
+
+t( 'one of everything reads as one of everything', function () {
+	var line = lib.summarise( {
+		root: 'Category:A', depth: 2, files: 1, cats: 1, matched: 1,
+		groups: 1, alone: 1
+	} );
+	assert.ok( /1 file directly in it, 1 category below it/.test( line ), line );
+	assert.ok( /through 1 relationship, 1 of which/.test( line ) );
+} );
+
+t( 'an empty category does not divide by zero', function () {
+	var line = lib.summarise( {
+		root: 'Category:A', depth: 1, files: 0, cats: 3, matched: 0,
+		groups: 0, alone: 0
+	} );
+	assert.ok( /0 files directly in it/.test( line ) && /\(0%\)/.test( line ), line );
+} );
+
+/* ------------------------------------------------------------- batching */
+
+t( 'work is cut into the sizes the API accepts', function () {
+	assert.deepStrictEqual(
+		lib.packBatches( [ 'a', 'b', 'c', 'd', 'e' ], 2, 9999 ),
+		[ [ 'a', 'b' ], [ 'c', 'd' ], [ 'e' ] ], 'the count limit' );
+	assert.deepStrictEqual( lib.packBatches( [], 50, 3000 ), [] );
+} );
+
+t( 'a batch of long file names does not become a URL that is refused', function () {
+	// Real shape: File:2nd Ave looking northwest from Cherry St showing the
+	// offices of Warner and Randolph in the Hinckley Block, Seattle, probably
+	// 1891 (WARNER 294).jpg is 151 characters, and fifty of those plus fifty
+	// category names measured 9170 bytes of URL, which is a 414.
+	var long = [];
+	for ( var i = 0; i < 50; i++ ) {
+		long.push( 'File:2nd Ave looking northwest from Cherry St showing the ' +
+			'offices of Warner and Randolph in the Hinckley Block, Seattle, ' +
+			'probably 189' + ( i % 10 ) + ' (WARNER 29' + ( i % 10 ) + ').jpg' );
+	}
+	var packed = lib.packBatches( long, 50, 3000 );
+	assert.ok( packed.length > 1, 'fifty of them cannot travel in one URL' );
+	packed.forEach( function ( batch ) {
+		var bytes = batch.reduce( function ( n, title ) {
+			return n + encodeURIComponent( title ).length + 3;
+		}, 0 );
+		assert.ok( bytes <= 3000 || batch.length === 1,
+			'every batch fits the budget, unless one title is bigger than it' );
+	} );
+	assert.strictEqual( packed.reduce( function ( n, b ) {
+		return n + b.length;
+	}, 0 ), 50, 'and nothing is dropped on the way' );
+} );
+
+t( 'a single title larger than the budget still travels alone', function () {
+	var huge = new Array( 400 ).join( 'x' );
+	assert.deepStrictEqual( lib.packBatches( [ huge, 'File:B.jpg' ], 50, 100 ),
+		[ [ huge ], [ 'File:B.jpg' ] ] );
+} );
+
+/* ------------------------------------------------------------- wording */
+
+t( 'the panel describes, it does not accuse', function () {
+	var src = source();
+	assert.ok( !/over-?categoris|over-?categoriz|OVERCAT/i.test(
+		src.slice( src.indexOf( "function render" ) ) ),
+		'the button and the panel say what was found, not what is wrong' );
+	assert.ok( /not a fault/.test( src ),
+		'the panel says outright that an overlap is not a fault on its own' );
+	assert.ok( /Files also in a subcategory/.test( src ),
+		'which is also what the button is called' );
+} );
+
+console.log( '\n' + passed + ' assertions groups passed' );
