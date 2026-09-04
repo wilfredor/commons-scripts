@@ -528,9 +528,33 @@ t( 'the calendar is driven by the API CalendarWidget actually has', function () 
 
 /* ---------------------------------------------------------------- EXIF */
 
-t( 'reads the EXIF timestamp format', function () {
-	assert.strictEqual( lib.exifDateToIso( '2026:03:15 10:22:31' ), '2026-03-15' );
-	assert.strictEqual( lib.exifDateToIso( '  1998:12:01 00:00:00 ' ), '1998-12-01' );
+t( 'reads the EXIF timestamp format and keeps the time', function () {
+	// RoyZuo, 2026-09-03: the tool wrote the day only where UploadWizard writes
+	// "yyyy-mm-dd hh:mm:ss", and he would not upload with it for that reason.
+	// DateTimeOriginal is read precisely because it says when the shutter
+	// fired, so throwing the time away defeated the point of reading it.
+	assert.strictEqual( lib.exifDateToIso( '2026:03:15 10:22:31' ), '2026-03-15 10:22:31' );
+	assert.strictEqual( lib.exifDateToIso( '  1998:12:01 00:00:00 ' ), '1998-12-01 00:00:00' );
+	// A tag with no time at all still gives the day.
+	assert.strictEqual( lib.exifDateToIso( '2026:03:15' ), '2026-03-15' );
+	// Seconds are not invented when the tag does not carry them.
+	assert.strictEqual( lib.exifDateToIso( '2026:03:15 10:22' ), '2026-03-15 10:22' );
+	// No timezone is added: EXIF local time does not have one.
+	assert.ok( !/[Z+]/.test( lib.exifDateToIso( '2026:03:15 10:22:31' ) ) );
+} );
+
+t( 'a broken clock loses the time, not the day', function () {
+	assert.strictEqual( lib.exifDateToIso( '2026:03:15 25:00:00' ), '2026-03-15' );
+	assert.strictEqual( lib.exifDateToIso( '2026:03:15 10:99:00' ), '2026-03-15' );
+} );
+
+t( 'the date the EXIF read produces is one the date box accepts', function () {
+	// The two have to agree: a value the reader writes and the validator
+	// refuses would put every camera file into a red field.
+	var written = lib.exifDateToIso( '2026:03:15 10:22:31' );
+	assert.strictEqual( lib.dateProblem( written ), null );
+	assert.strictEqual( lib.dateProblem( lib.exifDateToIso( '2026:03:15 10:22' ) ), null );
+	assert.strictEqual( lib.dateProblem( lib.exifDateToIso( '2026:03:15' ) ), null );
 } );
 
 t( 'refuses timestamps that are not real dates', function () {
@@ -545,12 +569,12 @@ t( 'prefers the moment the shutter fired over the digitised time', function () {
 		DateTimeOriginal: { value: '2019:07:04 08:00:00' },
 		DateTimeDigitized: { value: '2024:01:01 08:00:00' }
 	} };
-	assert.strictEqual( lib.metaFromJpeg( meta ).date, '2019-07-04' );
+	assert.strictEqual( lib.metaFromJpeg( meta ).date, '2019-07-04 08:00:00' );
 } );
 
 t( 'falls back to the digitised time when there is no original', function () {
 	var meta = { exif: { DateTimeDigitized: { value: '2024:01:01 08:00:00' } } };
-	assert.strictEqual( lib.metaFromJpeg( meta ).date, '2024-01-01' );
+	assert.strictEqual( lib.metaFromJpeg( meta ).date, '2024-01-01 08:00:00' );
 } );
 
 t( 'turns the GPS pair into a Location argument', function () {

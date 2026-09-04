@@ -2339,13 +2339,51 @@
 		return null;
 	}
 
+	/**
+	 * The EXIF timestamp written the way Commons writes a date.
+	 *
+	 * EXIF says "2026:03:15 10:22:31". Keeping only the day threw away the
+	 * moment the shutter fired, which is the whole reason DateTimeOriginal is
+	 * read instead of the file's modification time, and it left this tool
+	 * writing less than UploadWizard writes for the same file. RoyZuo said so
+	 * on 2026-09-03 and had not uploaded anything with the script because of
+	 * it.
+	 *
+	 * The value is transcribed, not interpreted. A time of 00:00:00 is more
+	 * often filler written by a scanner than a picture taken at midnight, but
+	 * deciding that here would be the same mistake in the other direction:
+	 * the tool would again be publishing less than the file says. The date box
+	 * is editable and the EXIF panel shows the raw tag.
+	 *
+	 * Seconds are not invented when the tag has none, and no timezone is
+	 * added: EXIF local time carries one only in OffsetTimeOriginal, and
+	 * UploadWizard writes none either, so a Z or a +02:00 here would be this
+	 * tool making something up.
+	 *
+	 * @param {string} value An EXIF date-time tag
+	 * @return {string|null} "YYYY-MM-DD", or with the time when the tag has one
+	 */
 	function exifDateToIso( value ) {
-		var m = /^(\d{4}):(\d{2}):(\d{2})/.exec( String( value || '' ).trim() );
+		var m = /^(\d{4}):(\d{2}):(\d{2})(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?)?/
+			.exec( String( value || '' ).trim() );
 		if ( !m ) {
 			return null;
 		}
-		var iso = m[ 1 ] + '-' + m[ 2 ] + '-' + m[ 3 ];
-		return /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test( iso ) ? iso : null;
+		var day = m[ 1 ] + '-' + m[ 2 ] + '-' + m[ 3 ];
+		if ( !/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test( day ) ) {
+			return null;
+		}
+		if ( m[ 4 ] === undefined ) {
+			return day;
+		}
+		// A clock field that reads 25:00 is broken, and losing the day over it
+		// would be a worse answer than publishing the day alone.
+		if ( Number( m[ 4 ] ) > 23 || Number( m[ 5 ] ) > 59 ||
+			Number( m[ 6 ] || 0 ) > 60 ) {
+			return day;
+		}
+		return day + ' ' + m[ 4 ] + ':' + m[ 5 ] +
+			( m[ 6 ] === undefined ? '' : ':' + m[ 6 ] );
 	}
 
 	/**
