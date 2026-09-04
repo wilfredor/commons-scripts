@@ -250,7 +250,7 @@ PAGES['User:Wilfredor/commons-listfiles-editor'] = doc(
     'commons-listfiles-editor',
     infobox('commons-listfiles-editor',
             'Rename, describe and categorise files from Special:ListFiles',
-            '[[User:Wilfredor|Wilfredor]]', 'Maintained', '2026-08-27',
+            '[[User:Wilfredor|Wilfredor]]', 'Maintained', '2026-09-04',
             SHOT % ('ListFiles editor user script on Wikimedia Commons.jpg',
                     'A row of [[Special:ListFiles]] opened for editing')),
     """== Overview ==
@@ -261,7 +261,7 @@ PAGES['User:Wilfredor/commons-listfiles-editor'] = doc(
 
 == What it adds ==
 
-* A '''pencil''' in every row. It opens a form under that row with the file's '''name''', its '''descriptions''' and its '''categories''', read from the file page itself.
+* A '''pencil''' in every row. It opens a form under that row with the file's '''name''', its '''descriptions''' and its '''categories''', read from the file page itself. The name is only there if you may rename files.
 * '''One line per language''' in that form. A file page can describe the file in as many languages as it likes, so the form shows every one it has, the language box completes the code as it is typed, and ''Add a description'' gives the file another one.
 * A '''tick box''' in every row, and a bar above the table that adds or removes one category across every ticked file, one page at a time. The boxes take a '''shift-click''': tick one, shift-click another, and every row between them follows.
 
@@ -273,7 +273,7 @@ The ''Description'' column of that table is the '''upload comment''', the summar
 
 Every page edit is '''surgical'''. The description parameter and the category lines are replaced where they stand and the rest of the page is left byte for byte as it was: a file page carries assessments, structured data and templates that no script should rewrite because it was asked to fix a typo. A category that stays keeps its sort key, so a deliberate sort goes on sorting where it did.
 
-Renaming uses <code>action=move</code>, so it needs the [[Commons:File renaming|file mover]] right, and it leaves a redirect behind unless you untick that, so everything linking to the old name keeps working. The extension cannot be changed: Commons refuses a rename that does, because the extension says what the file is.
+Renaming uses <code>action=move</code>, so it needs the [[Commons:File renaming|file mover]] right, and the form shows the name, the reason and the redirect box only to an account that holds it: offering a field whose save Commons is going to refuse is worse than not offering the field. A rename leaves a redirect behind, so everything linking to the old name keeps working, and the box that leaves the redirect out is shown to accounts that hold <code>suppressredirect</code>, because without that right the redirect is created whatever the box says. The extension cannot be changed: Commons refuses a rename that does, because the extension says what the file is.
 
 Each save checks the revision it read, so an edit made by someone else while the form was open is refused instead of overwritten.
 """)

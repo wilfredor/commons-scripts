@@ -192,6 +192,20 @@ t( 'a saved row closes itself, a failed one stays open', function () {
 		'a failed save holds the only copy of what was typed' );
 } );
 
+t( 'a saved row stops counting as edited', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-listfiles-editor.js' ), 'utf8' );
+	var finish = source.slice( source.indexOf( 'RowEditor.prototype.finish' ),
+		source.indexOf( 'RowEditor.prototype.saveNow' ) );
+	assert.ok( /this\.page = null/.test( finish ) &&
+		/this\.original = null/.test( finish ),
+		'what it compared itself against is the version before the save' );
+	var pending = source.slice( source.indexOf( 'RowEditor.prototype.pending' ),
+		source.indexOf( 'RowEditor.prototype.finish' ) );
+	assert.ok( /if \( !this\.page \|\|/.test( pending ),
+		'and with nothing to compare against, the row has nothing waiting' );
+} );
+
 t( 'one Save for a session of edits, and it does not stop at a refusal', function () {
 	var fs = require( 'fs' );
 	var source = fs.readFileSync(
@@ -371,6 +385,63 @@ t( 'shift-click ticks the rows in between', function () {
 		'the range is the rows of the table in the order the table shows them' );
 	assert.ok( /this\.checked/.test( decorate ),
 		'the state the range takes is the state of the box that was clicked' );
+} );
+
+/* --------------------------------------------------- rename rights */
+
+t( 'the rename controls belong to an account that may rename', function () {
+	assert.deepStrictEqual(
+		lib.renamePermissions( [ 'edit', 'movefile', 'suppressredirect' ] ),
+		{ rename: true, suppressRedirect: true } );
+	assert.deepStrictEqual( lib.renamePermissions( [ 'edit', 'upload' ] ),
+		{ rename: false, suppressRedirect: false } );
+	assert.strictEqual( lib.renamePermissions( [ 'movefile' ] ).suppressRedirect,
+		false, 'leaving the redirect out is a right of its own' );
+} );
+
+t( 'a rights check that did not arrive is not a refusal', function () {
+	// Losing the rename because one request failed is worse than showing a
+	// field Commons refuses: the move is checked there as well.
+	assert.deepStrictEqual( lib.renamePermissions( null ),
+		{ rename: true, suppressRedirect: true } );
+} );
+
+t( 'the form is built from the rights, and saves without a name field', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-listfiles-editor.js' ), 'utf8' );
+	var build = source.slice( source.indexOf( 'RowEditor.prototype.build' ),
+		source.indexOf( 'RowEditor.prototype.addDescription' ) );
+	assert.ok( /if \( this\.rights\.rename \) \{[\s\S]*this\.fName = new OO\.ui/
+		.test( build ), 'the name field is only built for a file mover' );
+	assert.strictEqual( ( build.match( /this\.fName = /g ) || [] ).length, 1,
+		'and nowhere else' );
+	assert.ok(
+		/if \( this\.rights\.suppressRedirect \) \{[\s\S]*this\.keepRedirect = new OO\.ui/
+			.test( build ),
+		'the box that drops the redirect needs the right that drops it' );
+	assert.ok( /items: fields\.concat\(/.test( build ),
+		'the description and the categories are the same for everybody' );
+	// The row still has to know it was edited when there is no name field.
+	var pending = source.slice( source.indexOf( 'RowEditor.prototype.pending' ),
+		source.indexOf( 'RowEditor.prototype.finish' ) );
+	assert.ok( !/!this\.fName/.test( pending ),
+		'"never opened" cannot be asked of a widget that is not always built' );
+	assert.ok( /wanted = this\.fName \? this\.fName\.getValue\(\)\.trim\(\) : bare/
+		.test( pending ), 'without the field the file keeps the name it has' );
+	var save = source.slice( source.indexOf( 'RowEditor.prototype.saveNow' ) );
+	assert.ok( /!self\.keepRedirect \|\| self\.keepRedirect\.isSelected\(\)/.test( save ),
+		'no box to untick leaves the redirect, which Commons would do anyway' );
+} );
+
+t( 'the pencil does not promise a rename this account cannot do', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-listfiles-editor.js' ), 'utf8' );
+	var pencil = source.slice( source.indexOf( 'function pencilTitle' ),
+		source.indexOf( 'function decorate' ) );
+	assert.ok( /permissions && permissions\.rename/.test( pencil ) );
+	assert.ok( /'Describe and categorise it here'/.test( pencil ),
+		'the rights arrive after the list, so the title starts at what is ' +
+		'true of everybody and is written again when they do' );
 } );
 
 console.log( '\n' + passed + ' assertions groups passed' );

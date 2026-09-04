@@ -28,9 +28,12 @@
  * as it was. A file page carries templates, assessments and structured data
  * that no script should rewrite because it was asked to fix a typo.
  *
- * Renaming uses action=move, which needs the filemover right, and leaves a
- * redirect behind by default because everything that links to the old name
- * keeps working that way.
+ * Renaming uses action=move, which needs the movefile right, so the name, the
+ * reason and the redirect box are built only for an account that holds it:
+ * offering a field whose save Commons is going to refuse is worse than not
+ * offering the field. The redirect is left behind by default, because
+ * everything that links to the old name keeps working that way, and the box
+ * that says otherwise needs suppressredirect, which is a right of its own.
  */
 ( function () {
 	'use strict';
@@ -54,6 +57,10 @@
 		api = null,
 		overlay = null,
 		rows = {},
+		// What this account may do, once the wiki has said so. Null until
+		// then, which is not the same as "may not": see renamePermissions().
+		permissions = null,
+		permissionsPromise = null,
 		// The rows in the order the table shows them, which is the order a
 		// shift-click means. Object keys would very nearly do, and "very
 		// nearly" is not what a range selection can be built on.
@@ -564,6 +571,34 @@
 		return null;
 	}
 
+	/**
+	 * What the rename controls may do, given the rights this account holds.
+	 *
+	 * Somebody reading their own [[Special:ListFiles]] without the file mover
+	 * right was still shown a name, a reason and a redirect box, all three of
+	 * which Commons refuses on save. A form should not offer what it cannot
+	 * carry out. Asked for by LetmeEditit on the talk page, 30 August 2026.
+	 *
+	 * A check that did not arrive is deliberately read as "may". Not knowing
+	 * is not the same as being refused, and taking the rename away from a file
+	 * mover because one request failed is the worse of the two mistakes; the
+	 * move itself is checked by Commons either way.
+	 *
+	 * @param {string[]|null} rights From meta=userinfo, null if unknown
+	 * @return {Object} { rename, suppressRedirect }
+	 */
+	function renamePermissions( rights ) {
+		if ( !rights ) {
+			return { rename: true, suppressRedirect: true };
+		}
+		return {
+			rename: rights.indexOf( 'movefile' ) !== -1,
+			// Unticking the box is a right of its own. Without it the redirect
+			// is left behind whatever the box says, so there is no box.
+			suppressRedirect: rights.indexOf( 'suppressredirect' ) !== -1
+		};
+	}
+
 	/* ----------------------------------------------------------- api */
 
 	function readPage( title ) {
@@ -602,6 +637,31 @@
 			params.noredirect = 1;
 		}
 		return api.postWithEditToken( params );
+	}
+
+	/**
+	 * What this account may do, asked for once and shared by every row.
+	 *
+	 * Warmed as the list is decorated and waited on when a form is opened, so
+	 * by the time a pencil is clicked the answer is already here.
+	 *
+	 * @return {jQuery.Promise} resolving to { rename, suppressRedirect }
+	 */
+	function userPermissions() {
+		if ( !permissionsPromise ) {
+			permissionsPromise = api.get( {
+				action: 'query', meta: 'userinfo', uiprop: 'rights',
+				formatversion: 2
+			} ).then( function ( data ) {
+				return ( ( data.query || {} ).userinfo || {} ).rights || [];
+			}, function () {
+				return $.Deferred().resolve( null ).promise();
+			} ).then( function ( list ) {
+				permissions = renamePermissions( list );
+				return permissions;
+			} );
+		}
+		return permissionsPromise;
 	}
 
 	/* ----------------------------------------------------- languages */
@@ -766,35 +826,59 @@
 		this.loaded = true;
 		this.$panel.empty().append( $( '<div>' ).addClass( 'clf-loading' )
 			.text( 'Reading ' + this.title + '…' ) );
-		readPage( this.title ).then( function ( page ) {
-			self.page = page;
-			self.build( page );
-		}, function ( code ) {
-			self.$panel.empty().append( $( '<div>' ).addClass( 'clf-bad' )
-				.text( 'Could not read the page: ' + code ) );
-		} );
+		// The form is built from the rights as much as from the page, so it
+		// waits for both. The rights were asked for when the list was
+		// decorated, which leaves this waiting on the page read and nothing
+		// else.
+		$.when( readPage( this.title ), userPermissions() )
+			.then( function ( page, rights ) {
+				self.page = page;
+				self.rights = rights;
+				self.build( page );
+			}, function ( code ) {
+				self.$panel.empty().append( $( '<div>' ).addClass( 'clf-bad' )
+					.text( 'Could not read the page: ' + code ) );
+			} );
 	};
 
 	RowEditor.prototype.build = function ( page ) {
 		var self = this,
 			bare = this.title.replace( /^File:/, '' ),
-			descriptions = readDescriptions( page.text );
+			descriptions = readDescriptions( page.text ),
+			// The rename fields, which an account that may not rename does not
+			// get. Everything after them is the same for everybody.
+			fields = [];
 
-		this.fName = new OO.ui.TextInputWidget( { value: bare } );
-		this.fReason = new OO.ui.TextInputWidget( {
-			value: DEFAULT_MOVE_REASON, disabled: true
-		} );
-		this.keepRedirect = new OO.ui.CheckboxInputWidget( { selected: true } );
-		this.fName.on( 'change', function () {
-			var changed = self.fName.getValue().trim() !== bare;
-			self.fReason.setDisabled( !changed );
-			self.nameField.setNotices(
-				changed ? [ 'Renaming leaves a redirect unless you untick it, so ' +
-					'nothing that links to the old name breaks.' ] : [] );
-		} );
-		this.nameField = new OO.ui.FieldLayout( this.fName, {
-			label: 'Name', align: 'top'
-		} );
+		if ( this.rights.rename ) {
+			var redirectNote = this.rights.suppressRedirect ?
+				'Renaming leaves a redirect unless you untick it, so nothing ' +
+					'that links to the old name breaks.' :
+				'Renaming leaves a redirect behind, so nothing that links to ' +
+					'the old name breaks.';
+			this.fName = new OO.ui.TextInputWidget( { value: bare } );
+			this.fReason = new OO.ui.TextInputWidget( {
+				value: DEFAULT_MOVE_REASON, disabled: true
+			} );
+			this.fName.on( 'change', function () {
+				var changed = self.fName.getValue().trim() !== bare;
+				self.fReason.setDisabled( !changed );
+				self.nameField.setNotices( changed ? [ redirectNote ] : [] );
+			} );
+			this.nameField = new OO.ui.FieldLayout( this.fName, {
+				label: 'Name', align: 'top'
+			} );
+			fields.push( this.nameField, new OO.ui.FieldLayout( this.fReason, {
+				label: 'Reason for the rename', align: 'top'
+			} ) );
+			if ( this.rights.suppressRedirect ) {
+				this.keepRedirect = new OO.ui.CheckboxInputWidget( {
+					selected: true
+				} );
+				fields.push( new OO.ui.FieldLayout( this.keepRedirect, {
+					label: 'Leave a redirect behind', align: 'inline'
+				} ) );
+			}
+		}
 
 		// A file can say the same thing in six languages and often should, so
 		// the form holds as many lines as the page does and can grow another.
@@ -838,7 +922,7 @@
 		// The toolbar's count is this question asked of every open row, so it
 		// has to be asked again whenever any of them changes. The description
 		// lines wire themselves up as they are built.
-		[ this.fName, this.fCats ].forEach( function ( widget ) {
+		[ this.fName, this.fCats ].filter( Boolean ).forEach( function ( widget ) {
 			widget.on( 'change', refreshGlobalSave );
 		} );
 
@@ -857,19 +941,12 @@
 
 		this.$panel.empty().append( new OO.ui.FieldsetLayout( {
 			classes: [ 'clf-fields' ],
-			items: [
-				this.nameField,
-				new OO.ui.FieldLayout( this.fReason, {
-					label: 'Reason for the rename', align: 'top'
-				} ),
-				new OO.ui.FieldLayout( this.keepRedirect, {
-					label: 'Leave a redirect behind', align: 'inline'
-				} ),
+			items: fields.concat( [
 				this.descField,
 				new OO.ui.FieldLayout( this.fCats, {
 					label: 'Categories', align: 'top'
 				} )
-			]
+			] )
 		} ).$element );
 		this.$panel.append( $( '<div>' ).addClass( 'clf-actions' ).append(
 			this.save.$element, this.cancel.$element, this.status.$element
@@ -999,11 +1076,13 @@
 	 * @return {Object|null} { bare, wanted, text, descriptions, changedPage }
 	 */
 	RowEditor.prototype.pending = function () {
-		if ( !this.page || !this.fName ) {
+		if ( !this.page || !this.fCats ) {
 			return null;                     // never opened, so never edited
 		}
 		var bare = this.title.replace( /^File:/, '' ),
-			wanted = this.fName.getValue().trim(),
+			// No name field means no right to a rename, and a file that keeps
+			// the name it has.
+			wanted = this.fName ? this.fName.getValue().trim() : bare,
 			descriptions = this.descriptions(),
 			cats = this.fCats.getValue(),
 			untouched = this.original &&
@@ -1026,7 +1105,14 @@
 	/** Saved, so get out of the way and say so where it will be seen. */
 	RowEditor.prototype.finish = function ( message ) {
 		var self = this;
-		this.loaded = false;                 // read it again if it is reopened
+		// The page and the values it was compared against are the version
+		// BEFORE this save, so they go with the panel. Keeping them had the
+		// row going on reporting work that was already written: the toolbar
+		// stayed at "Save 1 edited file" and leaving the page asked to
+		// confirm. The row reads itself again if it is reopened.
+		this.loaded = false;
+		this.page = null;
+		this.original = null;
 		mw.notify( message );
 		this.$panel.hide();
 		$( this.tr ).addClass( 'clf-just-saved' );
@@ -1075,7 +1161,9 @@
 			chain = chain.then( function () {
 				return moveFile( self.title, 'File:' + job.wanted,
 					self.fReason.getValue().trim() || DEFAULT_MOVE_REASON,
-					self.keepRedirect.isSelected() );
+					// No box to untick means the redirect is left, which is
+					// what Commons would do with the request anyway.
+					!self.keepRedirect || self.keepRedirect.isSelected() );
 			} ).then( function () {
 				self.title = 'File:' + job.wanted;
 				var link = self.tr.querySelector( '.TablePager_col_img_name a' );
@@ -1328,6 +1416,19 @@
 		return n + ' ' + word + ( n === 1 ? '' : 's' );
 	}
 
+	/**
+	 * What the pencil promises, which is a rename only once the wiki has said
+	 * this account may rename. Until the rights arrive it promises the part
+	 * that is true of everybody, and gains the rest when they do.
+	 *
+	 * @return {string}
+	 */
+	function pencilTitle() {
+		return permissions && permissions.rename ?
+			'Rename, describe and categorise it here' :
+			'Describe and categorise it here';
+	}
+
 	function decorate() {
 		eachRow( function ( tr, title ) {
 			if ( rows[ title ] ) {
@@ -1337,7 +1438,7 @@
 				check = new OO.ui.CheckboxInputWidget(),
 				button = new OO.ui.ButtonWidget( {
 					icon: 'edit', framed: false,
-					title: 'Rename, describe and categorise it here'
+					title: pencilTitle()
 				} );
 			button.on( 'click', function () {
 				editor.toggle();
@@ -1364,7 +1465,7 @@
 			if ( cell ) {
 				$( cell ).prepend( check.$element, button.$element );
 			}
-			rows[ title ] = { editor: editor, check: check };
+			rows[ title ] = { editor: editor, check: check, button: button };
 			order.push( title );
 		} );
 	}
@@ -1428,7 +1529,8 @@
 			matchLanguages: matchLanguages,
 			readCategories: readCategories,
 			writeCategories: writeCategories,
-			renameProblem: renameProblem
+			renameProblem: renameProblem,
+			renamePermissions: renamePermissions
 		};
 		return;
 	}
@@ -1494,9 +1596,16 @@
 		if ( !document.querySelector( 'table.listfiles' ) ) {
 			return;
 		}
-		console.info( '[listfiles-editor] build ' + SCRIPT_VERSION + 'ready' );
+		console.info( '[listfiles-editor] build ' + SCRIPT_VERSION + ', ready' );
 		buildToolbar();
 		decorate();
+		// The list is usable before the wiki has answered, and the pencil is
+		// written again when it does.
+		userPermissions().then( function () {
+			Object.keys( rows ).forEach( function ( title ) {
+				rows[ title ].button.setTitle( pencilTitle() );
+			} );
+		} );
 		// Editing is batched now, so leaving the page can throw work away. The
 		// browser only allows this warning when there IS something to lose.
 		window.addEventListener( 'beforeunload', function ( e ) {
