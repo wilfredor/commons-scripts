@@ -2578,7 +2578,7 @@
 
         verifyEligibility( voters, opts.api ).then( function ( eligibility ) {
             // 3. Build strike rewrites and recount.
-            var nominator = entry.uploader; // detectUploader returns the first [[User:X|]] in the nom, that's the nominator
+            var nominator = entry.uploader; // detectUploader returns the first [[User:X|X]] in the nom, that's the nominator
             var counted = { support: 0, oppose: 0, neutral: 0 };
             var struckLines = {}; // lineIndex -> { reason }
             voteRecords.forEach( function ( r ) {
