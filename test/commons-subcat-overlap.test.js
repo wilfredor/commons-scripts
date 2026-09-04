@@ -440,9 +440,9 @@ t( 'a small category reads itself, a big one waits to be asked', function () {
 		'a category with nothing below it is not read at all' );
 	assert.ok( /commonsSubcatOverlapAuto === false/.test( panel ),
 		'and it can be turned off from common.js' );
-	// Fifty subcategories is one query's worth, which is the whole point of
-	// the number: wider than that and the comparison needs a second pass.
-	assert.strictEqual( Number( src.match( /AUTO_SUBCATS = (\d+)/ )[ 1 ] ), 50 );
+	// The two categories the proposal was argued over, 60 and 81
+	// subcategories, both have to fall on the automatic side of the line.
+	assert.ok( Number( src.match( /AUTO_SUBCATS = (\d+)/ )[ 1 ] ) >= 81 );
 } );
 
 /* ------------------------------------------------------------- wording */

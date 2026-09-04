@@ -102,13 +102,15 @@
 		// files that got that far.
 		HISTORY_CAP = 200,
 		// The files are whatever the page is showing, at most two hundred,
-		// so what is left to decide the cost is the width of the tree. Fifty
-		// subcategories fit one query, which puts the whole reading at about
-		// half a dozen requests and is worth doing as the page opens. Wider
-		// than that and it waits to be asked, because firing it at the servers
-		// on every category view would be somebody else paying for a question
-		// nobody asked.
-		AUTO_SUBCATS = 50,
+		// which is five batches, so what is left to decide the cost is the
+		// width of the tree. A hundred subcategories is two queries' worth,
+		// which puts the whole reading at about fifteen requests and a few
+		// seconds, and that is worth doing as the page opens. Wider than that
+		// and it waits to be asked, because firing it at the servers on every
+		// category view would be somebody else paying for a question nobody
+		// asked. Members of the Seattle City Council is 60 and reads itself,
+		// Second Avenue, Seattle is 81 and reads itself.
+		AUTO_SUBCATS = 100,
 		api = null,
 		running = false,
 		stopped = false,

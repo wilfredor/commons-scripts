@@ -291,7 +291,7 @@ A category page lists the files it holds and, separately, the subcategories unde
 
 == What it adds ==
 
-* On most categories '''nothing to press'''. The page reads itself as it opens and the marks are there when you arrive. A category with more than fifty subcategories waits for the button instead, since the cost of a reading rises with the tree, and <code>window.commonsSubcatOverlapAuto = false</code> keeps every category on the button.
+* On most categories '''nothing to press'''. The page reads itself as it opens and the marks are there when you arrive. A category with more than a hundred subcategories waits for the button instead, since the cost of a reading rises with the width of the tree, and <code>window.commonsSubcatOverlapAuto = false</code> keeps every category on the button.
 * The button and the depth, when they are needed, sit immediately above the files themselves under the ''Media in category'' heading. Direct subcategories by default, up to three levels.
 * '''It reads the files the page is showing.''' A category of nine thousand comes in pages of two hundred, and each page reads itself as it is opened, so every finding is in front of you rather than on a page you are not on.
 * The result '''grouped by the relationship that produced it''', biggest group first. A group is one subcategory, and the count is how many of this category's files are also in it.
