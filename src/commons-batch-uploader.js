@@ -918,7 +918,11 @@
 			'' : input.getValue();
 		input.on( 'change', function ( value ) {
 			var text = String( value || '' );
-			if ( text.charAt( 0 ) !== '{' ) {
+			// Once the value starts with a date nobody can misread, the rest is
+			// a note and is none of this filter's business. Stripping it was
+			// deleting the "(released)" that the calendar below goes out of its
+			// way to preserve.
+			if ( text.charAt( 0 ) !== '{' && !DATE_HEAD_RE.test( text ) ) {
 				var clean = text.replace( /[^0-9:\sT-]/g, '' ).slice( 0, 19 );
 				if ( clean !== text ) {
 					input.setValue( clean );
@@ -2275,6 +2279,14 @@
 	 * @param {string} value
 	 * @return {string}
 	 */
+	// An unambiguous date at the START of the value: a year, optionally a month
+	// and a day, optionally a time, and then either the end or something that
+	// begins a note. Shared so the box that filters what is typed and the check
+	// that judges it cannot drift apart; they did, and between them they made
+	// "2019-07-04 (released)" impossible to type and impossible to keep.
+	var DATE_HEAD_RE =
+		/^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?Z?)?(?=$|[\s(])/;
+
 	function isoDate( value ) {
 		var m = /^\s*(\d{4}-\d{2}-\d{2})/.exec( String( value || '' ) );
 		return m ? m[ 1 ] : '';
@@ -2303,10 +2315,16 @@
 		if ( !text || /^\{\{[\s\S]*\}\}$/.test( text ) ) {
 			return null;                     // empty, or {{other date|…}} and friends
 		}
-		var parts = /^(\d{4})(?:-(\d{2})(?:-(\d{2}))?)?(?:[ T](\d{2}):(\d{2})(?::(\d{2}))?Z?)?$/
-			.exec( text );
+		// The rule is about AMBIGUITY, not about the shape of the whole string.
+		// Requiring the entire value to be a date refused "2019-07-04 (released)",
+		// which says more than the date alone and is read the same way by
+		// everyone, while the thing worth refusing, 04/07/2019, is refused
+		// because it has no unambiguous date at the front. So the date is
+		// anchored at the start and whatever follows it is left alone.
+		var parts = DATE_HEAD_RE.exec( text );
 		if ( !parts ) {
-			return hard( 'A date is written 2019-07-04, or 2019-07, or 2019. "' + text +
+			return hard( 'A date is written 2019-07-04, or 2019-07, or 2019, and a ' +
+				'note may follow it, as in 2019-07-04 (released). "' + text +
 				'" is published exactly as typed, and 04/07/2019 is read as two ' +
 				'different days depending on where the reader lives. For a date ' +
 				'that is not exact, {{other date|circa|1930}} is the template ' +
@@ -2335,6 +2353,15 @@
 			// typed would be worse than saying so.
 			return { message: 'That date is in the future, which usually means ' +
 				'the camera clock was wrong.', hard: false };
+		}
+		// A bare year is a real answer for a scan and is published as one, so
+		// this says what it will mean rather than asking for anything. It stays
+		// quiet once a note explains the year, and for a month, which is
+		// deliberate about as often as it is vague.
+		if ( parts[ 2 ] === undefined && !text.slice( parts[ 0 ].length ).trim() ) {
+			return { message: 'A year on its own is published as the whole year. ' +
+				'If the date is only approximately known, {{other date|circa|' +
+				parts[ 1 ] + '}} says so.', hard: false };
 		}
 		return null;
 	}
@@ -7083,7 +7110,11 @@
 		} );
 		function checkDate() {
 			var problem = dateProblem( row.fDate.getValue() );
-			row.fDate.setValidityFlag( !problem );
+			// Only a refusal marks the field wrong. A notice is said and the
+			// value stands, so painting the box red for one contradicted it:
+			// a scan dated 1930, or a camera an hour ahead, would have sat in
+			// red for the rest of the session over something deliberate.
+			row.fDate.setValidityFlag( !( problem && problem.hard ) );
 			row.dateField.setNotices( problem ? [ problem.message ] : [] );
 		}
 		this.fDate.on( 'change', checkDate );

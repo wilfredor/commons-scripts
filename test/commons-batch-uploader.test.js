@@ -1736,14 +1736,68 @@ t( 'a template parameter is a field only when it carries a value', function () {
 
 
 t( 'a date Commons can read passes, and an ambiguous one is answered', function () {
-	[ '', '2019', '2019-07', '2019-07-04', '2019-07-04 10:22:31',
+	[ '', '2019-07', '2019-07-04', '2019-07-04 10:22:31',
 		'{{other date|circa|1930}}' ].forEach( function ( value ) {
 		assert.strictEqual( lib.dateProblem( value ), null, value + ' is a date' );
 	} );
+	// A bare year passes too. It carries a notice about what it will mean, and
+	// a notice is not a refusal.
+	assert.strictEqual( lib.dateProblem( '2019' ).hard, false );
 	assert.ok( /two different days/.test( lib.dateProblem( '04/07/2019' ).message ),
 		'the reason has to be the ambiguity, not "invalid input"' );
 	assert.ok( /other date/.test( lib.dateProblem( 'circa 1930' ).message ),
 		'a vague date is told which template says vague' );
+} );
+
+t( 'a note may follow the date, and an ambiguous date still may not', function () {
+	// Huntster asked for "2026-07-10 (released)" in August and it was answered
+	// as done, but two separate things refused it: this check wanted the whole
+	// value to be a date, and restrictDateInput deleted the letters as they
+	// were typed. The rule is about ambiguity, not about the shape of the whole
+	// string, so an unambiguous date at the front now settles it.
+	assert.strictEqual( lib.dateProblem( '2026-07-10 (released)' ), null );
+	assert.strictEqual( lib.dateProblem( '2019-07-04 (from a negative)' ), null );
+	assert.strictEqual( lib.dateProblem( '2019-07-04 08:30:00 (camera clock)' ), null );
+	// and the thing worth refusing is still refused, for the same reason
+	assert.strictEqual( lib.dateProblem( '04/07/2019' ).hard, true );
+	assert.strictEqual( lib.dateProblem( '20190704' ).hard, true,
+		'eight digits are a date to a machine and a puzzle to a reader' );
+	assert.strictEqual( lib.dateProblem( 'circa 1930' ).hard, true,
+		'with no date at the front there is nothing to attach a note to' );
+} );
+
+t( 'the box stops deleting a note as it is typed', function () {
+	// The calendar handler goes out of its way to keep whatever follows the
+	// day, and the input filter was deleting it a moment earlier.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var at = source.indexOf( 'function restrictDateInput' );
+	var fn = source.slice( at, source.indexOf( '\n\t}', at ) );
+	assert.ok( /!DATE_HEAD_RE\.test\( text \)/.test( fn ),
+		'a value that starts with a date nobody can misread is left alone' );
+	assert.ok( /DATE_HEAD_RE/.test( source.slice( 0, source.indexOf( 'function dateProblem' ) ) ),
+		'one expression, shared, so the filter and the check cannot drift apart' );
+} );
+
+t( 'a notice does not paint the field red', function () {
+	// setValidityFlag was driven by any problem at all, so a soft notice made
+	// the box look like an error. The future-date notice says it is soft on
+	// purpose, and a year is a real answer for a scan.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.ok( /setValidityFlag\( !\( problem && problem\.hard \) \)/.test( source ),
+		'only a refusal marks the value wrong' );
+} );
+
+t( 'a bare year is published as a year, and says so', function () {
+	var notice = lib.dateProblem( '2019' );
+	assert.strictEqual( notice.hard, false, 'a year is a real answer for a scan' );
+	assert.ok( /other date\|circa\|2019/.test( notice.message ),
+		'and the template for an approximate year is named with the year in it' );
+	assert.strictEqual( lib.dateProblem( '2019 (undated print)' ), null,
+		'a note already explains the year, so the notice stays quiet' );
+	assert.strictEqual( lib.dateProblem( '2019-07' ), null,
+		'a month is deliberate about as often as it is vague' );
 } );
 
 t( 'a day that never existed is caught, and the box refuses it', function () {
