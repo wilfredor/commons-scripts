@@ -831,7 +831,8 @@
 			return result.kinds[ file ].kind === 'candidate' && marks[ file ];
 		} ).slice( 0, HISTORY_CAP ),
 			done = 0,
-			forgotten = 0;
+			forgotten = 0,
+			quiet = 0;
 		return left.reduce( function ( chain, file ) {
 			return chain.then( function () {
 				if ( stopped ) {
@@ -851,14 +852,16 @@
 						box.classList.remove( 'cso-look' );
 						box.classList.add( 'cso-left' );
 					} else if ( says !== 'unknown' ) {
-						// Somebody decided this one, so it stops standing out.
+						// Somebody decided this one, so it stops standing out
+						// and stops being counted as unexplained.
+						quiet++;
 						box.classList.remove( 'cso-look' );
 						box.classList.add( 'cso-hit' );
 					}
 				} );
 			} );
 		}, $.Deferred().resolve().promise() ).then( function () {
-			return { read: left.length, forgotten: forgotten };
+			return { read: left.length, forgotten: forgotten, quiet: quiet };
 		} );
 	}
 
@@ -896,13 +899,21 @@
 				plural( counts.cats, 'category', 'categories' ) + ' below.',
 			title: caution };
 		}
-		var text = counts.matched + ' of the ' + plural( counts.files, 'file' ) +
-			' on this page are also in one of the ' +
-			plural( counts.cats, 'category', 'categories' ) + ' below, and ' +
-			counts.candidate + ' of those are not explained by anything.';
+		// Once the histories have been read, some of what nothing explained
+		// is explained, so the number here is the number of borders that are
+		// still standing out on the page.
+		var left = counts.candidate - ( result.quiet || 0 ),
+			text = counts.matched + ' of the ' + plural( counts.files, 'file' ) +
+				' on this page are also in one of the ' +
+				plural( counts.cats, 'category', 'categories' ) + ' below, and ' +
+				left + ' of those are not explained by anything.';
 		if ( result.forgotten ) {
-			text += ' ' + result.forgotten + ' of them were filed below after ' +
-				'this category was already on them.';
+			text += ' ' + result.forgotten +
+				( result.forgotten === 1 ?
+					' of them was filed below after this category was already ' +
+						'on it.' :
+					' of them were filed below after this category was already ' +
+						'on them.' );
 		}
 		if ( result.userCategory ) {
 			text = 'User category, exempt from the rule. ' + text;
@@ -1036,6 +1047,7 @@
 			} ) );
 			return askHistory( last, say ).then( function ( got ) {
 				last.forgotten = got.forgotten;
+				last.quiet = got.quiet;
 				var line = summaryLine( last );
 				say( line.text, line.title );
 			} ).always( function () {

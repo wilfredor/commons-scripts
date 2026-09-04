@@ -414,6 +414,9 @@ t( 'a border colour carries the answer, not a sentence', function () {
 		src.indexOf( 'function summaryLine' ) );
 	assert.ok( /'cso-left'/.test( ask ) && /says === 'before'/.test( ask ),
 		'the one that looks forgotten gets a border of its own' );
+	assert.ok( /quiet\+\+/.test( ask ),
+		'and the ones it explains stop being counted as unexplained, so the ' +
+		'number in the line is the number of borders still on the page' );
 	assert.ok( /classList\.remove\( 'cso-look' \)/.test( ask ) &&
 		/says !== 'unknown'/.test( ask ),
 		'and one that somebody decided stops standing out' );
@@ -433,6 +436,9 @@ t( 'a user category is outside the rule, and it says so', function () {
 		'COM:OVERCAT exempts user categories in as many words' );
 	var line = src.slice( src.indexOf( 'function summaryLine' ),
 		src.indexOf( 'function run(' ) );
+	assert.ok( /of them was filed below/.test( line ) &&
+		/of them were filed below/.test( line ),
+		'one of them was, three of them were' );
 	assert.ok( /result\.userCategory/.test( line ) &&
 		/User category, exempt from the rule/.test( line ),
 		'and the line leads with it rather than listing two thousand faults' );
