@@ -98,9 +98,20 @@
 			fourth: '4th', fifth: '5th', sixth: '6th', seventh: '7th',
 			eighth: '8th', ninth: '9th', tenth: '10th', avenue: 'ave',
 			street: 'st', saint: 'st', mount: 'mt', road: 'rd', square: 'sq' },
-		// One request per file, so it is asked for by hand and only about the
-		// files that got that far.
+		// One request per file, so only over the files that got that far, and
+		// only when there are few enough of them to be worth the asking.
 		HISTORY_CAP = 200,
+		AUTO_HISTORY = 25,
+		// What each answer means, for the mark's own tooltip. The colour of
+		// the border is what carries it at a glance.
+		HISTORY_SAYS = {
+			before: 'This category was here first and the file was filed ' +
+				'below later, which is the shape of something forgotten.',
+			after: 'This category was added after the file was already filed ' +
+				'below, so somebody decided it.',
+			same: 'Both categories were added in the same edit.',
+			unknown: 'The edit summaries do not say when these were added.'
+		},
 		// The files are whatever the page is showing, at most two hundred,
 		// which is five batches, so what is left to decide the cost is the
 		// width of the tree. A hundred subcategories is two queries' worth,
@@ -415,13 +426,13 @@
 	/**
 	 * What the file's own history says about the two categories.
 	 *
-	 * The one shape that looks like an oversight is the parent sitting there
-	 * first and staying while somebody filed the file properly below. Added in
-	 * the same edit, or added after the file was already filed below, is
-	 * somebody deciding.
+	 * Four answers and no prose. The one that matters is `before`, this
+	 * category sitting here first while somebody filed the file below and left
+	 * it, which is the only shape that looks like something forgotten rather
+	 * than something decided.
 	 *
 	 * Measured on 22 of the candidates in [[:Category:Second Avenue, Seattle]]:
-	 * 8 same edit, 4 parent added afterwards, 1 of the oversight shape, and 9
+	 * 8 the same edit, 4 added afterwards, 1 of the forgotten shape, and 9
 	 * where the summaries say nothing. Nearly all of them by one editor, the
 	 * one who argued in the proposal that these are deliberate, which is what
 	 * the history shows them to be.
@@ -429,7 +440,7 @@
 	 * @param {Object[]} revisions Oldest first, with comment and timestamp
 	 * @param {string} parent
 	 * @param {string} child
-	 * @return {string}
+	 * @return {string} before, after, same or unknown
 	 */
 	function historyVerdict( revisions, parent, child ) {
 		var bare = function ( title ) {
@@ -452,15 +463,12 @@
 			}
 		} );
 		if ( !parentAt || !childAt ) {
-			return 'the history does not say when these were added';
+			return 'unknown';
 		}
 		if ( parentAt === childAt ) {
-			return 'both added in the same edit';
+			return 'same';
 		}
-		if ( parentAt > childAt ) {
-			return 'this category was added after it was already filed below';
-		}
-		return 'this category was here first and stayed';
+		return parentAt > childAt ? 'after' : 'before';
 	}
 
 	/* ------------------------------------------------------------ the api */
@@ -781,7 +789,7 @@
 			box.classList.add( kind.kind === 'candidate' ? 'cso-look' : 'cso-hit' );
 			var cats = hits[ file ],
 				$mark = $( '<div>' ).addClass( 'cso-mark' );
-			marks[ file ] = $mark;
+			marks[ file ] = { mark: $mark, box: box };
 			if ( cats.length === 1 ) {
 				$mark.append( $( '<span>' ).text( 'also in ' ), link( cats[ 0 ] ) );
 				if ( ( nonDiff || {} )[ cats[ 0 ] ] ) {
@@ -822,7 +830,8 @@
 		var left = Object.keys( result.hits ).filter( function ( file ) {
 			return result.kinds[ file ].kind === 'candidate' && marks[ file ];
 		} ).slice( 0, HISTORY_CAP ),
-			done = 0;
+			done = 0,
+			forgotten = 0;
 		return left.reduce( function ( chain, file ) {
 			return chain.then( function () {
 				if ( stopped ) {
@@ -831,14 +840,25 @@
 				return revisionsOf( file ).then( function ( revs ) {
 					done++;
 					say( 'Reading histories, ' + done + '/' + left.length );
-					marks[ file ].append( $( '<div>' ).addClass( 'cso-why' )
-						.text( historyVerdict( revs, result.counts.root,
-							result.hits[ file ][ 0 ] ) ) );
+					var says = historyVerdict( revs, result.counts.root,
+							result.hits[ file ][ 0 ] ),
+						box = marks[ file ].box;
+					// The border says it, the tooltip spells it out, and the
+					// mark itself gains no more words.
+					$( box ).attr( 'title', HISTORY_SAYS[ says ] );
+					if ( says === 'before' ) {
+						forgotten++;
+						box.classList.remove( 'cso-look' );
+						box.classList.add( 'cso-left' );
+					} else if ( says !== 'unknown' ) {
+						// Somebody decided this one, so it stops standing out.
+						box.classList.remove( 'cso-look' );
+						box.classList.add( 'cso-hit' );
+					}
 				} );
 			} );
 		}, $.Deferred().resolve().promise() ).then( function () {
-			say( '' );
-			return left.length;
+			return { read: left.length, forgotten: forgotten };
 		} );
 	}
 
@@ -880,6 +900,10 @@
 			' on this page are also in one of the ' +
 			plural( counts.cats, 'category', 'categories' ) + ' below, and ' +
 			counts.candidate + ' of those are not explained by anything.';
+		if ( result.forgotten ) {
+			text += ' ' + result.forgotten + ' of them were filed below after ' +
+				'this category was already on them.';
+		}
 		if ( result.userCategory ) {
 			text = 'User category, exempt from the rule. ' + text;
 		}
@@ -1002,16 +1026,18 @@
 		}
 
 		function readHistories() {
-			if ( running || !last ) {
-				return;
+			if ( !last ) {
+				return $.Deferred().resolve().promise();
 			}
 			running = true;
 			working( true );
 			$actions.empty().append( action( 'stop', function () {
 				stopped = true;
 			} ) );
-			askHistory( last, say ).then( function ( n ) {
-				say( 'Read the history of ' + plural( n, 'file' ) + '.' );
+			return askHistory( last, say ).then( function ( got ) {
+				last.forgotten = got.forgotten;
+				var line = summaryLine( last );
+				say( line.text, line.title );
 			} ).always( function () {
 				running = false;
 				stopped = false;
@@ -1037,15 +1063,28 @@
 				var line = summaryLine( result );
 				say( line.text, line.title );
 				$actions.empty();
-				if ( result.counts.candidate > 0 ) {
-					$actions.append( action( 'read the history of the ' +
-						plural( result.counts.candidate, 'file' ) + ' left',
-					readHistories ) );
+				if ( !result.counts.candidate ) {
+					return null;
 				}
+				// The history is one request per file, so a handful of them
+				// reads itself and a pile of them offers to. Nobody should
+				// have to press anything to be told what the wiki already
+				// knows about ten files.
+				if ( result.counts.candidate <= AUTO_HISTORY ) {
+					return readHistories();
+				}
+				$actions.append( action( 'read the history of the ' +
+					plural( result.counts.candidate, 'file' ) + ' left',
+				readHistories ) );
 			}, function ( code ) {
 				say( 'The wiki refused a request: ' + code );
 				$actions.empty();
 			} ).always( function () {
+				// The histories, when they run, take over both flags before
+				// this fires, and set them back themselves.
+				if ( !running ) {
+					return;
+				}
 				running = false;
 				stopped = false;
 				working( false );
@@ -1109,7 +1148,8 @@
 		'.cso-why{color:#54595d}',
 		// Pale for the ones something explains, strong for the ones left.
 		'.gallerybox.cso-hit{outline:2px solid #eaecf0;border-radius:2px}',
-		'.gallerybox.cso-look{outline:2px solid #fc3;border-radius:2px}'
+		'.gallerybox.cso-look{outline:2px solid #fc3;border-radius:2px}',
+		'.gallerybox.cso-left{outline:2px solid #d33;border-radius:2px}'
 	].join( '\n' );
 
 	/* --------------------------------------------------------- boot */

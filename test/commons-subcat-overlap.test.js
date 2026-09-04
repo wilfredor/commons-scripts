@@ -382,7 +382,7 @@ t( 'what kind of finding this is, and why', function () {
 	assert.strictEqual( left.why, '', 'nothing explains it, so nothing is said' );
 } );
 
-t( 'the history tells deliberate from left behind', function () {
+t( 'the history tells deliberate from forgotten', function () {
 	var P = 'Category:Second Avenue, Seattle', C = 'Category:Hotel Seattle';
 	function rev( t, c ) {
 		return { timestamp: t, comment: c };
@@ -390,22 +390,40 @@ t( 'the history tells deliberate from left behind', function () {
 	assert.strictEqual( lib.historyVerdict( [
 		rev( '2019-01-01T00:00:00Z', 'added Category:Hotel Seattle' ),
 		rev( '2020-01-01T00:00:00Z', 'added Category:Second Avenue, Seattle' )
-	], P, C ), 'this category was added after it was already filed below' );
+	], P, C ), 'after', 'filed below first, then this category on top of it' );
 	assert.strictEqual( lib.historyVerdict( [
 		rev( '2019-01-01T00:00:00Z', 'added Category:Second Avenue, Seattle' ),
 		rev( '2020-01-01T00:00:00Z', 'added Category:Hotel Seattle' )
-	], P, C ), 'this category was here first and stayed' );
+	], P, C ), 'before', 'the only shape that looks forgotten' );
 	assert.strictEqual( lib.historyVerdict( [
 		rev( '2019-01-01T00:00:00Z',
 			'added Category:Hotel Seattle, Category:Second Avenue, Seattle' )
-	], P, C ), 'both added in the same edit' );
+	], P, C ), 'same' );
 	assert.strictEqual( lib.historyVerdict( [ rev( '2019-01-01T00:00:00Z', 'crop' ) ],
-		P, C ), 'the history does not say when these were added' );
+		P, C ), 'unknown' );
 	// A summary about taking one out says the opposite of putting one in.
 	assert.strictEqual( lib.historyVerdict( [
 		rev( '2019-01-01T00:00:00Z', 'removed Category:Second Avenue, Seattle' ),
 		rev( '2020-01-01T00:00:00Z', 'added Category:Hotel Seattle' )
-	], P, C ), 'the history does not say when these were added' );
+	], P, C ), 'unknown' );
+} );
+
+t( 'a border colour carries the answer, not a sentence', function () {
+	var src = source();
+	var ask = src.slice( src.indexOf( 'function askHistory' ),
+		src.indexOf( 'function summaryLine' ) );
+	assert.ok( /'cso-left'/.test( ask ) && /says === 'before'/.test( ask ),
+		'the one that looks forgotten gets a border of its own' );
+	assert.ok( /classList\.remove\( 'cso-look' \)/.test( ask ) &&
+		/says !== 'unknown'/.test( ask ),
+		'and one that somebody decided stops standing out' );
+	assert.ok( !/cso-why/.test( ask ),
+		'no more words are added to the mark' );
+	assert.ok( /HISTORY_SAYS\[ says \]/.test( ask ) && /attr\( 'title'/.test( ask ),
+		'the tooltip spells out what the colour means' );
+	assert.ok( /cso-left\{outline:2px solid #d33/.test( src ) &&
+		/cso-look\{outline:2px solid #fc3/.test( src ),
+		'three borders, pale for explained, amber for unread, red for that one' );
 } );
 
 t( 'a user category is outside the rule, and it says so', function () {
@@ -420,17 +438,21 @@ t( 'a user category is outside the rule, and it says so', function () {
 		'and the line leads with it rather than listing two thousand faults' );
 } );
 
-t( 'the expensive reading is asked for, and only over what is left', function () {
+t( 'the history reads itself too, unless there is a pile of it', function () {
 	var src = source();
 	var ask = src.slice( src.indexOf( 'function askHistory' ),
-		src.indexOf( 'function render' ) );
+		src.indexOf( 'function summaryLine' ) );
 	assert.ok( /kinds\[ file \]\.kind === 'candidate'/.test( ask ),
 		'the history is read for the files nothing else explained' );
 	assert.ok( /HISTORY_CAP/.test( ask ) && /reduce\(/.test( ask ),
 		'capped, and one at a time' );
 	var panel = src.slice( src.indexOf( 'function buildPanel' ) );
+	assert.ok( /candidate <= AUTO_HISTORY/.test( panel ) &&
+		/return readHistories\(\)/.test( panel ),
+		'a handful reads itself, since nobody should press a button to be ' +
+		'told what the wiki already knows about ten files' );
 	assert.ok( /action\( 'read the history of the '/.test( panel ),
-		'and it happens on a click, not as part of the run' );
+		'and a pile of them offers instead of doing it' );
 } );
 
 t( 'the files read are the ones the page is showing', function () {
