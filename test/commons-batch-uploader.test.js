@@ -533,14 +533,24 @@ t( 'attaching the bytes is what reads the EXIF, wherever they come from', functi
 		'and a restored batch must not open one reader per file at once' );
 } );
 
-t( 'a reader that failed to load says so instead of looking like an empty file', function () {
-	// require() of the library is wrapped in a catch that sets it to null, so a
-	// failure there turned every photo into one that "carries no timestamp".
+t( 'an empty EXIF editor says why, instead of blaming the photo', function () {
+	// It used to say "this photo carries no timestamp of its own", which is a
+	// claim about the photograph. Most of the time it was a report about the
+	// tool written as a claim about the file, and nothing outside could tell
+	// the two apart. The reader failing to load, the bytes not being in hand,
+	// a file that is not a JPEG and a read that has not run yet all looked
+	// exactly like a photograph with no date in it.
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
-	assert.ok( /jpegmeta \? 'This photo carries no timestamp of its own\.'/.test( source ),
-		'the two cases are told apart in the help' );
-	assert.ok( /the EXIF reader did not load/.test( source ) );
+	var at = source.indexOf( 'function emptyReason( job )' );
+	assert.ok( at > -1, 'the reasons live in one place' );
+	var fn = source.slice( at, source.indexOf( '\n\t}', at ) );
+	[ 'EXIF reader did not load', 'not in hand', 'only read from JPEG',
+		'has not been read yet', 'carries no timestamp' ].forEach( function ( reason ) {
+		assert.ok( fn.indexOf( reason ) > -1, 'names the case: ' + reason );
+	} );
+	assert.ok( /help: now\.timestamp \?[\s\S]{0,400}emptyReason\( job \)/.test( source ),
+		'and the field asks for the reason rather than assuming one' );
 } );
 
 t( 'a programmatic sync is not read as the user typing a date', function () {

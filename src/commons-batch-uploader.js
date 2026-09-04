@@ -3937,6 +3937,37 @@
 	 * @param {Uint8Array} bytes Head of the file
 	 * @return {Object} { xmp, iptc }
 	 */
+	/**
+	 * Why the EXIF editor has nothing to show.
+	 *
+	 * An empty box said "this photo carries no timestamp", which is a claim
+	 * about the photograph. Most of the time it was a report about the tool
+	 * that had been written as a claim about the file, and there was no way to
+	 * tell the two apart from the outside. Every reason it can be is named.
+	 *
+	 * @param {Object} job
+	 * @return {string}
+	 */
+	function emptyReason( job ) {
+		var file = blobs[ job.id ];
+		if ( !jpegmeta ) {
+			return 'The EXIF reader did not load, so nothing could be read from ' +
+				'the photo. Reloading the page usually fixes it.';
+		}
+		if ( !file ) {
+			return 'The file itself is not in hand at the moment, so nothing ' +
+				'could be read from it. Adding the folder again brings it back.';
+		}
+		if ( file.type !== 'image/jpeg' ) {
+			return 'EXIF is only read from JPEG files, and this one is ' +
+				( file.type || 'of an unknown type' ) + '.';
+		}
+		if ( !job.exifNow ) {
+			return 'The photo has not been read yet. It is queued.';
+		}
+		return 'This photo carries no timestamp of its own.';
+	}
+
 	function segmentsInHead( bytes ) {
 		var found = { xmp: false, iptc: false },
 			i = 2;
@@ -6951,9 +6982,7 @@
 
 		this.exifDate = new OO.ui.TextInputWidget( {
 			value: ( job.exifEdits && job.exifEdits.date ) || now.timestamp || '',
-			placeholder: now.timestamp ? '' :
-				( jpegmeta ? 'the file carries no timestamp' :
-					'the EXIF reader did not load' )
+			placeholder: now.timestamp ? '' : 'nothing was read from the photo'
 		} );
 		// Setting coordinates and removing them are opposite intentions, and
 		// offering both at once as a field plus a checkbox left it unclear
@@ -7071,18 +7100,16 @@
 
 		var exifItems = [
 			new OO.ui.FieldLayout( this.exifDate, {
-				label: 'Date and time stored inside the photo (EXIF)', align: 'top',
+				label: 'Date and time', align: 'top',
 				help: now.timestamp ?
 					'The file says ' + now.timestamp + '. Change it only if the ' +
 						'camera clock was wrong. This is the timestamp inside the ' +
 						'photo itself, not the Date field above, which is what the ' +
 						'file page will show.' :
-					( jpegmeta ? 'This photo carries no timestamp of its own.' :
-						'The EXIF reader did not load, so nothing could be read ' +
-						'from the photo. Reloading the page usually fixes it.' )
+					emptyReason( job )
 			} ),
 			new OO.ui.FieldLayout( this.exifCoordsMode, {
-				label: 'Coordinates stored inside the photo (EXIF)', align: 'top',
+				label: 'Coordinates', align: 'top',
 				help: now.coords ? 'The file says ' + now.coords + '.' :
 					'The camera recorded none.'
 			} ),
