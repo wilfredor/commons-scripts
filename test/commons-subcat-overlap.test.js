@@ -279,20 +279,38 @@ t( 'a second run does not stack marks on the first', function () {
 	assert.ok( /\.cso-mark' \)\.remove\(\)/.test( undo ) &&
 		/removeClass\( 'cso-hit' \)/.test( undo ) );
 	var panel = src.slice( src.indexOf( 'function buildPanel' ) );
-	assert.ok( /\$out\.empty\(\);\s*\n\s*undecorate\(\);/.test( panel ),
+	assert.ok( /working\( true \);\s*\n\s*undecorate\(\);/.test( panel ),
 		'and the page is cleaned when a run starts' );
 } );
 
-t( 'there is no list of results, only the files themselves', function () {
+t( 'the whole answer is one line, and it is not a paragraph', function () {
 	var src = source();
-	var render = src.slice( src.indexOf( 'function render' ),
-		src.indexOf( 'function depthOptions' ) );
-	// A list beside the thumbnails is the same findings twice and a scroll
-	// between them. What the panel says is how many and where they are.
-	assert.ok( !/cso-row|cso-groups|cso-chosen|forEach\( function \( group \)/
-		.test( render ), 'no rows, no groups, nothing to scroll past' );
-	assert.ok( /cso-figures/.test( render ) && /cso-split/.test( render ),
-		'the figures and what is left are still said, in two lines' );
+	var line = src.slice( src.indexOf( 'function summaryLine' ),
+		src.indexOf( 'function run(' ) );
+	// A paragraph of preamble over a page of pictures is furniture. Four
+	// numbers say whether the category is worth a minute.
+	assert.ok( !/cso-row|cso-groups|cso-figures|cso-split|cso-note/.test( src ),
+		'no rows, no groups, no paragraphs' );
+	assert.ok( /counts\.matched/.test( line ) && /counts\.files/.test( line ) &&
+		/counts\.cats/.test( line ) && /counts\.candidate/.test( line ),
+		'how many were read, how many are below, how many are unexplained' );
+	assert.ok( /return \{ text: text, title: caution \}/.test( line ),
+		'and the caution that none of it is a fault rides in the tooltip' );
+	assert.ok( /No subcategories/.test( line ) && /None of the/.test( line ),
+		'the empty answers are one line too' );
+} );
+
+t( 'it says it is working for as long as it is', function () {
+	var src = source();
+	var panel = src.slice( src.indexOf( 'function buildPanel' ) );
+	assert.ok( /ProgressBarWidget\( \{ progress: false \} \)/.test( panel ),
+		'an indeterminate bar, since the number of requests is not known ' +
+		'until the tree has been read' );
+	assert.ok( /function working\( on \)/.test( panel ) &&
+		/working\( true \)/.test( panel ) && /working\( false \)/.test( panel ),
+		'shown while it runs and taken away when it stops' );
+	assert.ok( ( panel.match( /working\( true \)/g ) || [] ).length === 2,
+		'for the reading and for the histories, which are both slow' );
 } );
 
 t( 'the bar sits with the files it marks', function () {
@@ -395,9 +413,11 @@ t( 'a user category is outside the rule, and it says so', function () {
 	assert.ok( /Template:User category/.test( src ) &&
 		/exempts those/.test( src ),
 		'COM:OVERCAT exempts user categories in as many words' );
-	var panel = src.slice( src.indexOf( 'function render' ) );
-	assert.ok( /result\.userCategory/.test( panel ),
-		'and the panel leads with it rather than listing two thousand faults' );
+	var line = src.slice( src.indexOf( 'function summaryLine' ),
+		src.indexOf( 'function run(' ) );
+	assert.ok( /result\.userCategory/.test( line ) &&
+		/User category, exempt from the rule/.test( line ),
+		'and the line leads with it rather than listing two thousand faults' );
 } );
 
 t( 'the expensive reading is asked for, and only over what is left', function () {
@@ -449,11 +469,12 @@ t( 'a small category reads itself, a big one waits to be asked', function () {
 
 t( 'the panel describes, it does not accuse', function () {
 	var src = source();
-	var panel = src.slice( src.indexOf( 'function render' ) );
-	var says = panel.match( /over-?categoris|over-?categoriz|OVERCAT/gi ) || [];
+	var line = src.slice( src.indexOf( 'function summaryLine' ),
+		src.indexOf( 'function run(' ) );
+	var says = line.match( /over-?categoris|over-?categoriz|OVERCAT/gi ) || [];
 	assert.strictEqual( says.length, 1,
-		'the panel names the rule once, where it says the rule does not apply' );
-	assert.ok( /exempts those/.test( panel ),
+		'the line names the rule once, where it says the rule does not apply' );
+	assert.ok( /exempts those/.test( line ),
 		'and that is the only place it is named' );
 	assert.ok( /not a fault/.test( src ),
 		'the panel says outright that an overlap is not a fault on its own' );

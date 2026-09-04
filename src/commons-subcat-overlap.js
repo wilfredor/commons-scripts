@@ -843,63 +843,54 @@
 	}
 
 	/**
-	 * The summary, which is an index to the page rather than a copy of it.
+	 * The whole answer, in one line.
 	 *
-	 * @param {jQuery} $out
+	 * Everything else is on the thumbnails. A paragraph of preamble above a
+	 * page of pictures is a paragraph nobody reads twice, so what is left here
+	 * is the four numbers that say whether this category is worth a minute:
+	 * how many files were read, how many are also below, and how many of those
+	 * nothing explains. The caution that none of this is a fault is true and
+	 * belongs somewhere, but on the hundredth run it is furniture, so it is in
+	 * the line's own tooltip.
+	 *
 	 * @param {Object} result
+	 * @return {Object} { text, title }
 	 */
-	function render( $out, result ) {
-		$out.empty();
-
-		$out.append( $( '<p>' ).addClass( 'cso-figures' )
-			.text( summarise( result.counts ) ) );
-		$out.append( $( '<p>' ).addClass( 'cso-note' ).text(
-			'A file being in a category and below it is a description of the ' +
-			'tree, not a fault. A photograph can belong in a street category ' +
-			'and in the category of a building on that street, or in a group ' +
-			'and in the category of one person in it. Nothing here has been ' +
-			'edited or saved.'
-		) );
+	function summaryLine( result ) {
+		var counts = result.counts,
+			caution = 'A file being in a category and below it describes the ' +
+				'tree, not a fault. A photograph can belong in a street ' +
+				'category and in the category of a building on that street. ' +
+				'Nothing here has been edited or saved.';
 		if ( result.userCategory ) {
-			// The rule itself says so, so a run here is not a list of faults
-			// however long it is.
-			$out.append( $( '<p>' ).addClass( 'cso-warn' ).text(
-				'This is a user category, and the over-categorisation rule ' +
-				'exempts those. What follows describes the tree; none of it ' +
-				'is a fault.'
-			) );
+			caution = 'This is a user category, and the over-categorisation ' +
+				'rule exempts those. ' + caution;
+		}
+		if ( !counts.cats ) {
+			return { text: 'No subcategories, so there is nothing below this ' +
+				'one for a file to be in as well.', title: caution };
+		}
+		if ( !counts.matched ) {
+			return { text: 'None of the ' + plural( counts.files, 'file' ) +
+				' on this page is in one of the ' +
+				plural( counts.cats, 'category', 'categories' ) + ' below.',
+			title: caution };
+		}
+		var text = counts.matched + ' of the ' + plural( counts.files, 'file' ) +
+			' on this page are also in one of the ' +
+			plural( counts.cats, 'category', 'categories' ) + ' below, and ' +
+			counts.candidate + ' of those are not explained by anything.';
+		if ( result.userCategory ) {
+			text = 'User category, exempt from the rule. ' + text;
 		}
 		if ( result.stopped ) {
-			$out.append( $( '<p>' ).addClass( 'cso-warn' ).text(
-				'Stopped part way, so this is part of the answer, not all of it.'
-			) );
+			text = 'Stopped part way. ' + text;
 		}
 		if ( result.truncatedCats ) {
-			$out.append( $( '<p>' ).addClass( 'cso-warn' ).text(
-				'The tree was cut off at ' + MAX_CATEGORIES + ' categories, so ' +
-				'this is part of the answer, not all of it.'
-			) );
+			text += ' The tree was cut off at ' + MAX_CATEGORIES +
+				' categories.';
 		}
-		if ( !result.groups.length && !result.stopped ) {
-			$out.append( $( '<p>' ).text( result.counts.cats ?
-				'No file directly in this category is in one of the ' +
-					plural( result.counts.cats, 'category', 'categories' ) +
-					' below it.' :
-				'This category has no subcategories, so there is nothing ' +
-					'below it for a file to be in as well.'
-			) );
-			return;
-		}
-
-		// What the two cheap readings account for, and what is left. The
-		// wording says "to look at", not "wrong": a file nothing explains is
-		// a file nobody has explained yet.
-		$out.append( $( '<p>' ).addClass( 'cso-split' ).text(
-			result.counts.several + ' of them are below in several places at ' +
-			'once and ' + result.counts.named + ' carry this subject in ' +
-			'their own file name, which leaves ' +
-			plural( result.counts.candidate, 'file' ) + ' to look at.'
-		) );
+		return { text: text, title: caution };
 	}
 
 	/**
@@ -907,11 +898,10 @@
 	 *
 	 * @param {string} root
 	 * @param {number} depth
-	 * @param {jQuery} $out
 	 * @param {Function} say
 	 * @return {jQuery.Promise}
 	 */
-	function run( root, depth, $out, say ) {
+	function run( root, depth, say ) {
 		var result = { counts: { root: root, depth: depth },
 			words: subjectWords( root ) };
 		return isUserCategory( root ).then( function ( own ) {
@@ -961,7 +951,6 @@
 			result.stopped = stopped;
 			result.marks = decorate( result.hits || {}, result.kinds || {},
 				result.marked || {} );
-			render( $out, result );
 			return result;
 		} );
 	}
@@ -1001,13 +990,21 @@
 			// cheap ones could not explain. Asked for by hand on purpose.
 			history = new OO.ui.ButtonWidget( { label: 'Check the history' } ),
 			last = null,
-			status = new OO.ui.LabelWidget( { label: '' } ),
-			$out = $( '<div>' ).addClass( 'cso-out' );
+			// Something moving for as long as it is working, because a bar
+			// that says nothing looks like a bar that did nothing.
+			spinner = new OO.ui.ProgressBarWidget( { progress: false } ),
+			status = new OO.ui.LabelWidget( { label: '' } );
 
 		stop.toggle( false );
 		history.toggle( false );
-		function say( text ) {
+		spinner.toggle( false );
+		function say( text, title ) {
 			status.setLabel( text );
+			status.$element.attr( 'title', title || '' );
+		}
+		function working( on ) {
+			spinner.toggle( on );
+			stop.toggle( on );
 		}
 		history.on( 'click', function () {
 			if ( running || !last ) {
@@ -1015,13 +1012,13 @@
 			}
 			running = true;
 			history.setDisabled( true );
-			stop.toggle( true );
+			working( true );
 			askHistory( last, say ).then( function ( n ) {
 				say( 'Read the history of ' + plural( n, 'file' ) + '.' );
 			} ).always( function () {
 				running = false;
 				stopped = false;
-				stop.toggle( false );
+				working( false );
 				history.toggle( false );
 			} );
 		} );
@@ -1033,28 +1030,28 @@
 			running = true;
 			stopped = false;
 			go.setDisabled( true );
-			stop.toggle( true );
-			$out.empty();
+			working( true );
 			undecorate();
 			history.toggle( false );
 			last = null;
 			var levels = Math.min( MAX_DEPTH,
 				Math.max( 1, parseInt( depth.getValue(), 10 ) || 1 ) );
-			run( root, levels, $out, say )
+			run( root, levels, say )
 				.then( function ( result ) {
 					last = result;
+					var line = summaryLine( result );
+					say( line.text, line.title );
 					history.setDisabled( false );
 					history.setLabel( 'Check the history of the ' +
 						plural( result.counts.candidate, 'file' ) + ' left' );
 					history.toggle( result.counts.candidate > 0 );
-					say( stopped ? 'Stopped, so this is only part of the answer.' : '' );
 				}, function ( code ) {
 					say( 'The wiki refused a request: ' + code );
 				} ).always( function () {
 					running = false;
 					stopped = false;
 					go.setDisabled( false );
-					stop.toggle( false );
+					working( false );
 				} );
 		}
 		go.on( 'click', start );
@@ -1065,13 +1062,13 @@
 
 		var $bar = $( '<div>' ).addClass( 'cso-bar' ).append(
 			go.$element, depth.$element, history.$element, stop.$element,
-			status.$element
+			spinner.$element, status.$element
 		);
 		// Right above the files, under the "Media in category" heading, so
 		// that pressing the button and reading the answer happen in the same
 		// place. Above the whole listing it would sit over the subcategories,
 		// which are not what it marks.
-		var $box = $( '<div>' ).addClass( 'cso-box' ).append( $bar, $out ),
+		var $box = $( '<div>' ).addClass( 'cso-box' ).append( $bar ),
 			$media = $( '#mw-category-media' ),
 			$gallery = $media.find( '.gallery' ).first();
 		if ( $gallery.length ) {
@@ -1111,16 +1108,12 @@
 			'padding:.5em;border:1px solid var(--border-color-base,#c8ccd1);' +
 			'border-radius:2px}',
 		'.cso-bar .oo-ui-dropdownInputWidget{max-width:16em}',
-		'.cso-out{margin-top:.6em}',
-		'.cso-figures{font-weight:bold;margin:.4em 0}',
-		'.cso-note,.cso-warn{font-size:.92em;margin:.3em 0}',
-		'.cso-note{color:#54595d}',
-		'.cso-warn{color:#bf3c2c}',
+		'.cso-bar .oo-ui-progressBarWidget{max-width:8em;min-width:6em}',
+		'.cso-bar .oo-ui-labelWidget{font-size:.95em}',
 		// The mark on the page's own thumbnail, and the box it sits in.
 		'.cso-mark{margin-top:.25em;font-size:.85em;line-height:1.3}',
 		'.cso-mark summary{cursor:pointer}',
 		'.cso-others{margin:.2em 0 0 .6em;padding:0;list-style:none}',
-		'.cso-split{margin:.3em 0;font-size:.92em}',
 		'.cso-why{color:#54595d}',
 		// Pale for the ones something explains, strong for the ones left.
 		'.gallerybox.cso-hit{outline:2px solid #eaecf0;border-radius:2px}',
