@@ -6888,20 +6888,6 @@
 		this.checkCustomLicense = checkCustomLicense;
 		checkCustomLicense();
 
-		this.fLang = makeLanguageInput( m.lang || defaults.lang || 'en' );
-		this.fLang.on( 'change', onChange( 'lang', function () {
-			return row.fLang.getValue().trim().toLowerCase();
-		} ) );
-		this.fLangField = new OO.ui.FieldLayout( this.fLang, {
-			label: 'Description language', align: 'top',
-			classes: [ 'cbu-narrow' ],
-			help: 'Only the language of the plain description. A description ' +
-				'written as {{en|1=…}}{{ja|1=…}} is used as it stands.'
-		} );
-		this.watchLanguage( this.fLang, function ( problem ) {
-			row.fLangField.setNotices( problem ? [ problem ] : [] );
-		} );
-
 		// The same widget UploadWizard depends on, so the autocomplete, the
 		// red-link warning and the keyboard behaviour are identical.
 		//
@@ -7074,7 +7060,9 @@
 			items: [
 				new OO.ui.FieldLayout( this.fName, { label: 'Name on Commons', align: 'top' } ),
 				new OO.ui.FieldLayout( this.fDesc, {
-					label: 'Description', align: 'top', classes: [ 'cbu-wide' ] } ),
+					label: 'Description', align: 'top', classes: [ 'cbu-wide' ],
+					help: 'The small box is the language code. Add a line for ' +
+						'each language this file is described in.' } ),
 				new OO.ui.FieldLayout( this.fCats, { label: 'Categories', align: 'top' } ),
 				this.dateField
 			]
@@ -7091,7 +7079,6 @@
 					label: spec2.labels.author, align: 'top' } ),
 				new OO.ui.FieldLayout( this.fLicense, { label: 'Licence', align: 'top' } ),
 				this.licenseCustomField,
-				this.fLangField,
 				this.locationField,
 				new OO.ui.FieldLayout( this.fExtra, {
 					label: 'Other information', align: 'top' } )
@@ -7582,9 +7569,6 @@
 			this.fLicenseCustom.setValue( m.licenseCustom || '' );
 			this.licenseCustomField.toggle( m.license === CUSTOM_LICENSE );
 			this.checkCustomLicense();
-		}
-		if ( this.fLang ) {
-			this.fLang.setValue( m.lang || 'en' );
 		}
 		this.refreshPreview();               // the page panel must follow a copy
 		this.fCats.setValue( m.categories || [] );

@@ -1915,6 +1915,26 @@ t( 'changing only the language leaves the texts where they are', function () {
 		[ { lang: 'fr', text: 'River' }, { lang: 'es', text: 'Río' } ] );
 } );
 
+t( 'the description language is asked once, beside the description', function () {
+	// Wilfredor, 2026-09-04: the form asked for it twice, once next to the
+	// description text and again under "more". The second one was not merely
+	// redundant, it did nothing: descriptionList prefers meta.descriptions, so
+	// writing meta.lang on its own changed neither the preview nor the page.
+	var meta = { descriptions: [ { lang: 'es', text: 'Un pelicano' } ],
+		description: 'Un pelicano', lang: 'es' };
+	meta.lang = 'en';                        // what the removed field did
+	assert.strictEqual( lib.descriptionWikitext( meta ), '{{es|1=Un pelicano}}',
+		'a language written to the old pair alone never reached the page' );
+	// It takes the sync to make it real, and that is what the copy-down and
+	// the presets do, which is why those keep their own language field.
+	lib.syncDescriptionFields( meta, [ 'lang' ] );
+	assert.strictEqual( lib.descriptionWikitext( meta ), '{{en|1=Un pelicano}}' );
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.ok( source.indexOf( 'this.fLangField' ) === -1,
+		'and the row no longer carries a second language field' );
+} );
+
 /* ------------------------------------------------- reading a page back in */
 
 t( 'a pipe belongs to the template or link it is inside', function () {
