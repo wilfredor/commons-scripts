@@ -1164,14 +1164,21 @@
 		// patches rather than edges, and one red file in two hundred is
 		// something the eye lands on rather than something to hunt for. The
 		// alpha is low enough that the photograph is still the photograph.
-		// Outline rather than border on purpose, since a border would widen
-		// the box and reflow the gallery.
+		//
+		// The wash is an inset shadow rather than a background, and that is
+		// not a flourish. Measured on his own dark mode gadget, which repaints
+		// background-color on everything it touches: a plain rgba background
+		// came back as the gadget's own opaque grey, an overlay child was
+		// painted over as well, and only !important or this survived. An inset
+		// shadow wins without an !important war that the next gadget update
+		// would restart. Outline rather than border for the edge, since a
+		// border would widen the box and reflow the gallery.
 		'.gallerybox.cso-hit{outline:2px solid #eaecf0;border-radius:2px;' +
-			'background:rgba(127,127,127,.10)}',
+			'box-shadow:inset 0 0 0 999px rgba(127,127,127,.10)}',
 		'.gallerybox.cso-look{outline:2px solid #fc3;border-radius:2px;' +
-			'background:rgba(255,204,51,.18)}',
+			'box-shadow:inset 0 0 0 999px rgba(255,204,51,.18)}',
 		'.gallerybox.cso-left{outline:2px solid #d33;border-radius:2px;' +
-			'background:rgba(221,51,51,.16)}'
+			'box-shadow:inset 0 0 0 999px rgba(221,51,51,.16)}'
 	].join( '\n' );
 
 	/* --------------------------------------------------------- boot */

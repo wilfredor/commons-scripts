@@ -428,10 +428,17 @@ t( 'a border colour carries the answer, not a sentence', function () {
 		/cso-look\{outline:2px solid #fc3/.test( src ),
 		'three borders, pale for explained, amber for unread, red for that one' );
 	// A hairline in a wall of two hundred thumbnails is not findable.
-	assert.ok( /background:rgba\(255,204,51/.test( src ) &&
-		/background:rgba\(221,51,51/.test( src ) &&
-		/background:rgba\(127,127,127/.test( src ),
+	assert.ok( /inset 0 0 0 999px rgba\(255,204,51/.test( src ) &&
+		/inset 0 0 0 999px rgba\(221,51,51/.test( src ) &&
+		/inset 0 0 0 999px rgba\(127,127,127/.test( src ),
 		'and each border has a wash of its own colour behind it' );
+	// Measured on his dark mode gadget: a plain background came back as the
+	// gadget's own grey, an overlay child was painted over too, and only an
+	// !important or an inset shadow survived. The shadow wins no war.
+	assert.ok( !/gallerybox\.cso-[a-z]+\{[^\n]*background/.test( src ),
+		'which is a shadow and not a background, so no gadget repaints it' );
+	assert.ok( !/!important/.test( src ),
+		'and nothing here shouts at anybody else' );
 	assert.ok( !/gallerybox\.cso-[a-z]+\{[^\n]*padding/.test( src ),
 		'nothing that would widen a box and reflow the gallery' );
 } );
