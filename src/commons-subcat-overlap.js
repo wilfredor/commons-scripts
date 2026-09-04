@@ -33,6 +33,12 @@
  * is the lone result that is worth a human's attention, and grouping is what
  * makes the difference visible.
  *
+ * The files themselves are shown as thumbnails, in the wiki's own gallery
+ * markup, and only for the group being read. Whether a photograph belongs in
+ * the street category depends on what the photograph shows, so a list of file
+ * names would ask the reader to open every one of them, which is the work this
+ * is supposed to save.
+ *
  * So the wording here stays descriptive. The question is "which files in this
  * category are also below it, and through what path", never "which files are
  * wrong". Whether a photograph of a building on a street belongs in the street
@@ -45,6 +51,9 @@
 	var UI_MODULES = [
 			'oojs-ui-core', 'oojs-ui-widgets',
 			'oojs-ui.styles.icons-interactions',
+			// The category page's own gallery styles, already loaded there,
+			// so the files below look like the files above.
+			'mediawiki.page.gallery.styles',
 			'mediawiki.api', 'mediawiki.util'
 		],
 		// One level is direct subcategories, which is where nearly all of the
@@ -60,6 +69,9 @@
 		// account, but the count is not the binding limit. See packBatches().
 		BATCH = 50,
 		BATCH_BYTES = 3000,
+		// What a category listing itself asks for. Same width means the
+		// browser has the picture already, from the page it is sitting on.
+		THUMB_WIDTH = 120,
 		// {{Non-diffusing subcategory}} says in as many words that its content
 		// is here AND in the parent, so an overlap through it is the intention.
 		// Template:Non-diff redirects to it and the link tables record both.
@@ -423,12 +435,99 @@
 		} );
 	}
 
+	/**
+	 * A thumbnail for each of these files.
+	 *
+	 * Asked for only when a group is opened. Whether a photograph of a street
+	 * belongs in the street category depends on what the photograph shows, so
+	 * a list of file names asks the reader to open every one of them, which is
+	 * the work this tool is supposed to save. The picture is the answer.
+	 *
+	 * @param {string[]} files
+	 * @return {jQuery.Promise} resolving to { file: imageinfo }
+	 */
+	function thumbsFor( files ) {
+		var out = {};
+		return packBatches( files, BATCH, BATCH_BYTES ).reduce( function ( chain, batch ) {
+			return chain.then( function () {
+				return queryAll( {
+					prop: 'imageinfo', titles: batch.join( '|' ),
+					iiprop: 'url', iiurlwidth: THUMB_WIDTH
+				}, function ( pages ) {
+					pages.forEach( function ( page ) {
+						var info = ( page.imageinfo || [] )[ 0 ];
+						if ( info && info.thumburl ) {
+							out[ page.title ] = info;
+						}
+					} );
+				} );
+			} );
+		}, $.Deferred().resolve().promise() ).then( function () {
+			return out;
+		} );
+	}
+
 	/* --------------------------------------------------------------- ui */
 
 	function link( title ) {
 		return $( '<a>' ).attr( {
 			href: mw.util.getUrl( title ), target: '_blank'
 		} ).text( title.replace( /^(Category|File):/, '' ) );
+	}
+
+	/**
+	 * The files of one group, as the wiki itself shows files.
+	 *
+	 * Deliberately the same markup a category listing emits, class for class.
+	 * mediawiki.page.gallery.styles is already loaded on a category page, so
+	 * the gallery inherits the skin, the dark mode and the sizing of the
+	 * listing right above it, and there is no second look to learn.
+	 *
+	 * @param {string[]} files
+	 * @param {Object} thumbs From thumbsFor()
+	 * @return {jQuery}
+	 */
+	function galleryFor( files, thumbs ) {
+		var $ul = $( '<ul>' ).addClass( 'gallery mw-gallery-traditional' );
+		files.forEach( function ( file ) {
+			var info = thumbs[ file ] || {},
+				href = mw.util.getUrl( file ),
+				$inner = info.thumburl ?
+					$( '<img>' ).attr( {
+						src: info.thumburl, alt: '', loading: 'lazy',
+						width: info.thumbwidth, height: info.thumbheight
+					} ) :
+					$( '<span>' ).addClass( 'cso-nothumb' ).text( 'no thumbnail' );
+			$ul.append( $( '<li>' ).addClass( 'gallerybox' )
+				.attr( 'style', 'width: 155px' )
+				.append(
+					$( '<div>' ).addClass( 'thumb' )
+						.attr( 'style', 'width: 150px; height: 150px;' )
+						.append( $( '<a>' ).attr( {
+							href: href, target: '_blank'
+						} ).append( $inner ) ),
+					$( '<div>' ).addClass( 'gallerytext' ).append(
+						$( '<a>' ).addClass( 'galleryfilename galleryfilename-truncate' )
+							.attr( { href: href, target: '_blank', title: file } )
+							.text( file.replace( /^File:/, '' ) )
+					)
+				) );
+		} );
+		return $ul;
+	}
+
+	/**
+	 * The files of one group as names, for when the thumbnails cannot be had.
+	 *
+	 * @param {string[]} files
+	 * @return {jQuery}
+	 */
+	function plainList( files ) {
+		var $ul = $( '<ul>' ).addClass( 'cso-files' );
+		files.forEach( function ( file ) {
+			$ul.append( $( '<li>' ).append( link( file ) ) );
+		} );
+		return $ul;
 	}
 
 	/**
@@ -500,9 +599,21 @@
 						'shape of the tree rather than a mistake.' )
 					.text( 'on its own' ) );
 			}
-			var $files = $( '<ul>' ).addClass( 'cso-files' );
-			group.files.forEach( function ( file ) {
-				$files.append( $( '<li>' ).append( link( file ) ) );
+			// Nothing is fetched for a group nobody opens. Fifty-five
+			// relationships is a page of headings; the pictures belong to the
+			// one being read.
+			var $slot = $( '<div>' ).addClass( 'cso-slot' );
+			$details.on( 'toggle', function () {
+				if ( !this.open || $details.data( 'filled' ) ) {
+					return;
+				}
+				$details.data( 'filled', true );
+				$slot.text( 'Loading the pictures\u2026' );
+				thumbsFor( group.files ).then( function ( thumbs ) {
+					$slot.empty().append( galleryFor( group.files, thumbs ) );
+				}, function () {
+					$slot.empty().append( plainList( group.files ) );
+				} );
 			} );
 			$details.append( $summary,
 				$( '<p>' ).addClass( 'cso-in' ).append(
@@ -511,7 +622,7 @@
 					$( '<span>' ).text( ' and in ' ),
 					link( group.category )
 				),
-				$files );
+				$slot );
 			$list.append( $details );
 		} );
 		$out.append( $list );
@@ -659,7 +770,11 @@
 			'font-size:.85em;background:#eaecf0;color:#54595d}',
 		'.cso-alone{background:#fef6e7}',
 		'.cso-in{margin:.3em 0 .2em 6em;font-size:.92em}',
-		'.cso-files{margin:0 0 .4em 6em}'
+		'.cso-slot{margin:0 0 .4em 6em;min-height:1em}',
+		'.cso-slot .gallery{margin:0}',
+		'.cso-files{margin:0}',
+		'.cso-nothumb{display:inline-block;padding-top:3em;font-size:.85em;' +
+			'color:#54595d}'
 	].join( '\n' );
 
 	/* --------------------------------------------------------- boot */

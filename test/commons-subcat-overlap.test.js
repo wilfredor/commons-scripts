@@ -205,6 +205,37 @@ t( 'a single title larger than the budget still travels alone', function () {
 		[ [ huge ], [ 'File:B.jpg' ] ] );
 } );
 
+/* ------------------------------------------------------------ the files */
+
+t( 'the files are shown the way the wiki shows files', function () {
+	var src = source();
+	var gallery = src.slice( src.indexOf( 'function galleryFor' ),
+		src.indexOf( 'function plainList' ) );
+	// Class for class what a category listing emits, so it inherits the skin
+	// and the dark mode of the page it is sitting on.
+	assert.ok( /'gallery mw-gallery-traditional'/.test( gallery ) );
+	assert.ok( /'gallerybox'/.test( gallery ) && /'thumb'/.test( gallery ) &&
+		/galleryfilename galleryfilename-truncate/.test( gallery ) );
+	assert.ok( /loading: 'lazy'/.test( gallery ),
+		'forty thumbnails should not all be fetched at once' );
+	assert.ok( /mediawiki\.page\.gallery\.styles/.test( src ),
+		'and the styles for that markup are asked for' );
+	assert.ok( /iiurlwidth: THUMB_WIDTH/.test( src ) && /THUMB_WIDTH = 120/.test( src ),
+		'at the width the category listing itself uses, which the browser has' );
+} );
+
+t( 'a group nobody opens costs nothing', function () {
+	var src = source();
+	var render = src.slice( src.indexOf( 'function render' ) );
+	assert.ok( /\$details\.on\( 'toggle'/.test( render ) &&
+		/thumbsFor\( group\.files \)/.test( render ),
+		'the pictures are fetched when the group is opened, not before' );
+	assert.ok( /data\( 'filled' \)/.test( render ),
+		'and once, however many times it is opened and closed' );
+	assert.ok( /plainList\( group\.files \)/.test( render ),
+		'if the thumbnails cannot be had, the names still appear' );
+} );
+
 /* ------------------------------------------------------------- wording */
 
 t( 'the panel describes, it does not accuse', function () {
