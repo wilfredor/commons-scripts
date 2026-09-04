@@ -424,8 +424,9 @@ t( 'a border colour carries the answer, not a sentence', function () {
 		'no more words are added to the mark' );
 	assert.ok( /HISTORY_SAYS\[ says \]/.test( ask ) && /attr\( 'title'/.test( ask ),
 		'the tooltip spells out what the colour means' );
-	assert.ok( /cso-left\{outline:2px solid #d33/.test( src ) &&
-		/cso-look\{outline:2px solid #fc3/.test( src ),
+	assert.ok( /cso-left\{outline:2px solid #b32424/.test( src ) &&
+		/cso-look\{outline:2px solid #edab00/.test( src ) &&
+		/cso-hit\{outline:2px solid #c8ccd1/.test( src ),
 		'three borders, pale for explained, amber for unread, red for that one' );
 	// A hairline in a wall of two hundred thumbnails is not findable.
 	assert.ok( /inset 0 0 0 999px rgba\(255,204,51/.test( src ) &&

@@ -1163,7 +1163,9 @@
 		// each one is also a wash of its own colour: at a glance the page has
 		// patches rather than edges, and one red file in two hundred is
 		// something the eye lands on rather than something to hunt for. The
-		// alpha is low enough that the photograph is still the photograph.
+		// alpha is low enough that the photograph is still the photograph. The
+		// edges are a step darker than the wash they sit on, which is what
+		// makes them read as edges over a photograph rather than as a haze.
 		//
 		// The wash is an inset shadow rather than a background, and that is
 		// not a flourish. Measured on his own dark mode gadget, which repaints
@@ -1173,11 +1175,11 @@
 		// shadow wins without an !important war that the next gadget update
 		// would restart. Outline rather than border for the edge, since a
 		// border would widen the box and reflow the gallery.
-		'.gallerybox.cso-hit{outline:2px solid #eaecf0;border-radius:2px;' +
+		'.gallerybox.cso-hit{outline:2px solid #c8ccd1;border-radius:2px;' +
 			'box-shadow:inset 0 0 0 999px rgba(127,127,127,.10)}',
-		'.gallerybox.cso-look{outline:2px solid #fc3;border-radius:2px;' +
+		'.gallerybox.cso-look{outline:2px solid #edab00;border-radius:2px;' +
 			'box-shadow:inset 0 0 0 999px rgba(255,204,51,.18)}',
-		'.gallerybox.cso-left{outline:2px solid #d33;border-radius:2px;' +
+		'.gallerybox.cso-left{outline:2px solid #b32424;border-radius:2px;' +
 			'box-shadow:inset 0 0 0 999px rgba(221,51,51,.16)}'
 	].join( '\n' );
 
