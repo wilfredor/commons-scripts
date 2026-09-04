@@ -303,9 +303,9 @@ t( 'the whole answer is one line, and it is not a paragraph', function () {
 t( 'it says it is working for as long as it is', function () {
 	var src = source();
 	var panel = src.slice( src.indexOf( 'function buildPanel' ) );
-	assert.ok( /ProgressBarWidget\( \{ progress: false \} \)/.test( panel ),
-		'an indeterminate bar, since the number of requests is not known ' +
-		'until the tree has been read' );
+	assert.ok( /cso-progress/.test( panel ) && /animation:cso-slide/.test( src ),
+		'a bar that walks, since the number of requests is not known until ' +
+		'the tree has been read, and drawn in CSS so it needs no widget' );
 	assert.ok( /function working\( on \)/.test( panel ) &&
 		/working\( true \)/.test( panel ) && /working\( false \)/.test( panel ),
 		'shown while it runs and taken away when it stops' );
@@ -429,14 +429,14 @@ t( 'the expensive reading is asked for, and only over what is left', function ()
 	assert.ok( /HISTORY_CAP/.test( ask ) && /reduce\(/.test( ask ),
 		'capped, and one at a time' );
 	var panel = src.slice( src.indexOf( 'function buildPanel' ) );
-	assert.ok( /history\.on\( 'click'/.test( panel ),
+	assert.ok( /action\( 'read the history of the '/.test( panel ),
 		'and it happens on a click, not as part of the run' );
 } );
 
 t( 'the files read are the ones the page is showing', function () {
 	var src = source();
 	var run = src.slice( src.indexOf( 'function run(' ),
-		src.indexOf( 'function depthOptions' ) );
+		src.indexOf( 'function buildPanel' ) );
 	assert.ok( /Object\.keys\( shownFiles\(\) \)/.test( run ),
 		'a read of the page, not a listing of the category' );
 	assert.ok( !/members\( root, 'file'/.test( run ),
@@ -454,8 +454,10 @@ t( 'a small category reads itself, a big one waits to be asked', function () {
 	assert.ok( /sizeOf\( root \)/.test( panel ) && /start\(\);/.test( panel ),
 		'one request says how big it is, and small ones just run' );
 	assert.ok( /AUTO_SUBCATS/.test( panel ) );
-	assert.ok( /read on request/.test( panel ),
+	assert.ok( /more than is read on sight/.test( panel ),
 		'and a big one says why it is waiting rather than sitting silent' );
+	assert.ok( /read it anyway/.test( panel ),
+		'with the reading behind a word in the line, not behind a button' );
 	assert.ok( /!size\.subcats/.test( panel ),
 		'a category with nothing below it is not read at all' );
 	assert.ok( /commonsSubcatOverlapAuto === false/.test( panel ),
@@ -478,8 +480,10 @@ t( 'the panel describes, it does not accuse', function () {
 		'and that is the only place it is named' );
 	assert.ok( /not a fault/.test( src ),
 		'the panel says outright that an overlap is not a fault on its own' );
-	assert.ok( /Files also in a subcategory/.test( src ),
-		'which is also what the button is called' );
+	assert.ok( !/Files also in a subcategory/.test( src ),
+		'there is no button left to call anything' );
+	assert.ok( !/OO\.ui|oojs-ui/.test( src ),
+		'and with nothing to press there is no widget library either' );
 } );
 
 console.log( '\n' + passed + ' assertions groups passed' );

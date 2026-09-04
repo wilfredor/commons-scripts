@@ -33,13 +33,14 @@
  * is the lone result that is worth a human's attention, and grouping is what
  * makes the difference visible.
  *
- * It reads the files the page is showing, which is what a person is looking
- * at. A category of nine thousand comes in pages of two hundred, and each page
- * reads itself as it is opened, so nothing is found that is not in front of
- * the reader and nothing is fetched twice. Wide trees still wait to be asked,
- * because the cost rises with the number of subcategories and firing that at
- * the servers on every category view would be somebody else paying for a
- * question nobody asked.
+ * There is nothing to press and nothing to set. It reads the files the page is
+ * showing, which is what a person is looking at, as the page opens. A category
+ * of nine thousand comes in pages of two hundred and each page reads itself,
+ * so nothing is found that is not in front of the reader and nothing is
+ * fetched twice. Wide trees are the exception and wait for a word to be
+ * clicked, because the cost rises with the number of subcategories and firing
+ * that at the servers on every category view would be somebody else paying for
+ * a question nobody asked.
  *
  * The answer is written ON THE CATEGORY PAGE'S OWN THUMBNAILS. Whether a
  * photograph belongs in a street category as well as in the category of a
@@ -59,11 +60,10 @@
 ( function () {
 	'use strict';
 
-	var UI_MODULES = [
-			'oojs-ui-core', 'oojs-ui-widgets',
-			'oojs-ui.styles.icons-interactions',
-			'mediawiki.api', 'mediawiki.util'
-		],
+	// No OOUI. There is nothing to press, so nothing to build widgets with,
+		// and the icon style modules were the one thing in here that could
+		// hang for ever in a tab that is not being rendered.
+	var UI_MODULES = [ 'mediawiki.api', 'mediawiki.util' ],
 		// One level is direct subcategories, which is where nearly all of the
 		// overlap sits. Deeper crawls cost a request per category and turn up
 		// mostly structure, so the ceiling is low on purpose.
@@ -956,72 +956,69 @@
 	}
 
 	/**
-	 * The depths on offer.
+	 * The whole interface, which is a line of text.
 	 *
-	 * One level is direct subcategories, which is where nearly all of the
-	 * overlap sits. Each further level costs a request per category and turns
-	 * up mostly structure, which is why the ceiling is MAX_DEPTH and not a box
-	 * to type a number into.
+	 * There is nothing to press. The reading happens when the page opens and
+	 * writes itself onto the thumbnails, so a button would only be a step
+	 * between somebody and an answer they already wanted. What is left in the
+	 * line is what a run has to say for itself, and the two things that cannot
+	 * be assumed live in it as words rather than as furniture, stopping a run
+	 * while it goes and reading the histories afterwards.
 	 *
-	 * @return {Object[]}
+	 * Depth stays at direct subcategories, which is where nearly all the
+	 * overlap sits and what the proposal settled on. Anybody who wants two can
+	 * set window.commonsSubcatOverlapDepth = 2 in their common.js.
 	 */
-	function depthOptions() {
-		var out = [ { data: '1', label: 'Direct subcategories' } ],
-			i;
-		for ( i = 2; i <= MAX_DEPTH; i++ ) {
-			out.push( { data: String( i ), label: i + ' levels down' } );
-		}
-		return out;
-	}
-
 	function buildPanel() {
 		var root = mw.config.get( 'wgPageName' ).replace( /_/g, ' ' ),
-			depth = new OO.ui.DropdownInputWidget( {
-				options: depthOptions(), value: '1'
-			} ),
-			go = new OO.ui.ButtonWidget( {
-				label: 'Files also in a subcategory', icon: 'search',
-				flags: [ 'progressive' ]
-			} ),
-			stop = new OO.ui.ButtonWidget( {
-				label: 'Stop', icon: 'close', flags: [ 'destructive' ]
-			} ),
-			// The expensive reading, one request per file, over the few the
-			// cheap ones could not explain. Asked for by hand on purpose.
-			history = new OO.ui.ButtonWidget( { label: 'Check the history' } ),
+			depth = Math.min( MAX_DEPTH, Math.max( 1,
+				parseInt( window.commonsSubcatOverlapDepth, 10 ) || 1 ) ),
 			last = null,
-			// Something moving for as long as it is working, because a bar
-			// that says nothing looks like a bar that did nothing.
-			spinner = new OO.ui.ProgressBarWidget( { progress: false } ),
-			status = new OO.ui.LabelWidget( { label: '' } );
+			$progress = $( '<span>' ).addClass( 'cso-progress' ),
+			$text = $( '<span>' ).addClass( 'cso-text' ),
+			$actions = $( '<span>' ).addClass( 'cso-actions' );
 
-		stop.toggle( false );
-		history.toggle( false );
-		spinner.toggle( false );
+		$progress.hide();
+
 		function say( text, title ) {
-			status.setLabel( text );
-			status.$element.attr( 'title', title || '' );
+			$text.text( text ).attr( 'title', title || '' );
 		}
 		function working( on ) {
-			spinner.toggle( on );
-			stop.toggle( on );
+			$progress.toggle( !!on );
 		}
-		history.on( 'click', function () {
+		/**
+		 * A thing to click that is a word in the line, not a button beside it.
+		 *
+		 * @param {string} label
+		 * @param {Function} fn
+		 * @return {jQuery}
+		 */
+		function action( label, fn ) {
+			return $( '<a>' ).addClass( 'cso-action' ).attr( 'href', '#' )
+				.text( label ).on( 'click', function ( e ) {
+					e.preventDefault();
+					fn();
+				} );
+		}
+
+		function readHistories() {
 			if ( running || !last ) {
 				return;
 			}
 			running = true;
-			history.setDisabled( true );
 			working( true );
+			$actions.empty().append( action( 'stop', function () {
+				stopped = true;
+			} ) );
 			askHistory( last, say ).then( function ( n ) {
 				say( 'Read the history of ' + plural( n, 'file' ) + '.' );
 			} ).always( function () {
 				running = false;
 				stopped = false;
 				working( false );
-				history.toggle( false );
+				$actions.empty();
 			} );
-		} );
+		}
 
 		function start() {
 			if ( running ) {
@@ -1029,48 +1026,38 @@
 			}
 			running = true;
 			stopped = false;
-			go.setDisabled( true );
 			working( true );
 			undecorate();
-			history.toggle( false );
+			$actions.empty().append( action( 'stop', function () {
+				stopped = true;
+			} ) );
 			last = null;
-			var levels = Math.min( MAX_DEPTH,
-				Math.max( 1, parseInt( depth.getValue(), 10 ) || 1 ) );
-			run( root, levels, say )
-				.then( function ( result ) {
-					last = result;
-					var line = summaryLine( result );
-					say( line.text, line.title );
-					history.setDisabled( false );
-					history.setLabel( 'Check the history of the ' +
-						plural( result.counts.candidate, 'file' ) + ' left' );
-					history.toggle( result.counts.candidate > 0 );
-				}, function ( code ) {
-					say( 'The wiki refused a request: ' + code );
-				} ).always( function () {
-					running = false;
-					stopped = false;
-					go.setDisabled( false );
-					working( false );
-				} );
+			run( root, depth, say ).then( function ( result ) {
+				last = result;
+				var line = summaryLine( result );
+				say( line.text, line.title );
+				$actions.empty();
+				if ( result.counts.candidate > 0 ) {
+					$actions.append( action( 'read the history of the ' +
+						plural( result.counts.candidate, 'file' ) + ' left',
+					readHistories ) );
+				}
+			}, function ( code ) {
+				say( 'The wiki refused a request: ' + code );
+				$actions.empty();
+			} ).always( function () {
+				running = false;
+				stopped = false;
+				working( false );
+			} );
 		}
-		go.on( 'click', start );
-		stop.on( 'click', function () {
-			stopped = true;
-			say( 'Stopping after the request in flight' );
-		} );
 
-		var $bar = $( '<div>' ).addClass( 'cso-bar' ).append(
-			go.$element, depth.$element, history.$element, stop.$element,
-			spinner.$element, status.$element
-		);
-		// Right above the files, under the "Media in category" heading, so
-		// that pressing the button and reading the answer happen in the same
-		// place. Above the whole listing it would sit over the subcategories,
-		// which are not what it marks.
-		var $box = $( '<div>' ).addClass( 'cso-box' ).append( $bar ),
+		var $box = $( '<div>' ).addClass( 'cso-box' )
+				.append( $progress, $text, $actions ),
 			$media = $( '#mw-category-media' ),
 			$gallery = $media.find( '.gallery' ).first();
+		// Right above the files, under the "Media in category" heading, since
+		// that is what it writes on.
 		if ( $gallery.length ) {
 			$gallery.before( $box );
 		} else if ( $media.length ) {
@@ -1081,12 +1068,11 @@
 			$( '#mw-content-text' ).append( $box );
 		}
 
-		// Small categories read themselves as the page opens, which is where
-		// the answer is wanted anyway. Big ones wait, because the cost of a
-		// reading rises with the tree and nobody asked for it. Setting
-		// window.commonsSubcatOverlapAuto = false keeps every category on the
-		// button.
+		// Setting window.commonsSubcatOverlapAuto = false leaves the line
+		// there with the reading behind a word.
 		if ( window.commonsSubcatOverlapAuto === false ) {
+			say( '' );
+			$actions.append( action( 'read this category', start ) );
 			return;
 		}
 		sizeOf( root ).then( function ( size ) {
@@ -1097,19 +1083,25 @@
 				start();
 				return;
 			}
+			// Wide trees cost more than a page view should, so this one waits
+			// for somebody to want it.
 			say( plural( size.subcats, 'subcategory', 'subcategories' ) +
-				' below this one, so this one is read on request.' );
+				' below this one, which is more than is read on sight.' );
+			$actions.append( action( 'read it anyway', start ) );
 		} );
 	}
 
 	var CSS = [
-		'.cso-box{margin:.8em 0}',
-		'.cso-bar{display:flex;gap:.5em;align-items:center;flex-wrap:wrap;' +
-			'padding:.5em;border:1px solid var(--border-color-base,#c8ccd1);' +
-			'border-radius:2px}',
-		'.cso-bar .oo-ui-dropdownInputWidget{max-width:16em}',
-		'.cso-bar .oo-ui-progressBarWidget{max-width:8em;min-width:6em}',
-		'.cso-bar .oo-ui-labelWidget{font-size:.95em}',
+		'.cso-box{margin:.6em 0;font-size:.95em;line-height:1.6}',
+		'.cso-action{margin-left:.6em}',
+		// The bar that says it is working. A gradient walking across a thin
+		// line, which needs no widget and no icons.
+		'.cso-progress{display:inline-block;width:7em;height:.5em;' +
+			'margin-right:.6em;vertical-align:middle;border-radius:2px;' +
+			'background:linear-gradient(90deg,#eaecf0 25%,#36c 50%,#eaecf0 75%);' +
+			'background-size:400% 100%;animation:cso-slide 1.4s linear infinite}',
+		'@keyframes cso-slide{0%{background-position:100% 0}' +
+			'100%{background-position:0 0}}',
 		// The mark on the page's own thumbnail, and the box it sits in.
 		'.cso-mark{margin-top:.25em;font-size:.85em;line-height:1.3}',
 		'.cso-mark summary{cursor:pointer}',
