@@ -444,9 +444,10 @@
 			.text( summarise( result.counts ) ) );
 		$out.append( $( '<p>' ).addClass( 'cso-note' ).text(
 			'A file being in a category and below it is a description of the ' +
-			'tree, not a fault. A photograph can belong in a street and in a ' +
-			'building on that street, or in a group and in the category of one ' +
-			'person in it. Nothing here has been edited or saved.'
+			'tree, not a fault. A photograph can belong in a street category ' +
+			'and in the category of a building on that street, or in a group ' +
+			'and in the category of one person in it. Nothing here has been ' +
+			'edited or saved.'
 		) );
 		if ( result.stopped ) {
 			$out.append( $( '<p>' ).addClass( 'cso-warn' ).text(
@@ -559,15 +560,29 @@
 		} );
 	}
 
+	/**
+	 * The depths on offer.
+	 *
+	 * One level is direct subcategories, which is where nearly all of the
+	 * overlap sits. Each further level costs a request per category and turns
+	 * up mostly structure, which is why the ceiling is MAX_DEPTH and not a box
+	 * to type a number into.
+	 *
+	 * @return {Object[]}
+	 */
+	function depthOptions() {
+		var out = [ { data: '1', label: 'Direct subcategories' } ],
+			i;
+		for ( i = 2; i <= MAX_DEPTH; i++ ) {
+			out.push( { data: String( i ), label: i + ' levels down' } );
+		}
+		return out;
+	}
+
 	function buildPanel() {
 		var root = mw.config.get( 'wgPageName' ).replace( /_/g, ' ' ),
 			depth = new OO.ui.DropdownInputWidget( {
-				options: [
-					{ data: '1', label: 'Direct subcategories' },
-					{ data: '2', label: 'Two levels down' },
-					{ data: '3', label: 'Three levels down' }
-				],
-				value: '1'
+				options: depthOptions(), value: '1'
 			} ),
 			go = new OO.ui.ButtonWidget( {
 				label: 'Files also in a subcategory', icon: 'search',
@@ -593,7 +608,9 @@
 			go.setDisabled( true );
 			stop.toggle( true );
 			$out.empty();
-			run( root, parseInt( depth.getValue(), 10 ) || 1, $out, say )
+			var levels = Math.min( MAX_DEPTH,
+				Math.max( 1, parseInt( depth.getValue(), 10 ) || 1 ) );
+			run( root, levels, $out, say )
 				.then( function () {
 					say( stopped ? 'Stopped, so this is only part of the answer.' : '' );
 				}, function ( code ) {
