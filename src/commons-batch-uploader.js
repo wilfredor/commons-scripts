@@ -218,7 +218,9 @@
 	 */
 	function fileForUpload( job ) {
 		var file = blobs[ job.id ],
-			edits = job.exifEdits;
+			// Derived here too, so the bytes are right even if something moved
+			// the location without going through syncExifCoords.
+			edits = exifCoordEdits( job );
 		if ( !file || !edits || file.type !== 'image/jpeg' ) {
 			return $.Deferred().resolve( file ).promise();
 		}
@@ -2941,7 +2943,7 @@
 			pieces: file.size > chunk ? Math.ceil( file.size / chunk ) : 1,
 			async: file.size > ASYNC_BYTES ? 'yes' : undefined,
 			resumeAt: job.offset || undefined,
-			exif: job.exifEdits ? 'rewritten' : undefined
+			exif: exifCoordEdits( job ) ? 'coordinates written' : undefined
 		}, job.meta.filename );
 		var lastTick = began,
 			lastDone = 0,
@@ -3492,7 +3494,8 @@
 		// An EXIF rewrite is applied on the way out, so a file whose edits are
 		// still being typed would be sent with the wrong bytes and have to go
 		// again. The same settle window the publisher uses, for the same reason.
-		if ( job.exifEdits && job.editedAt && ( Date.now() - job.editedAt ) < SETTLE_MS ) {
+		if ( exifCoordEdits( job ) && job.editedAt &&
+			( Date.now() - job.editedAt ) < SETTLE_MS ) {
 			return false;
 		}
 		return true;
@@ -3937,37 +3940,6 @@
 	 * @param {Uint8Array} bytes Head of the file
 	 * @return {Object} { xmp, iptc }
 	 */
-	/**
-	 * Why the EXIF editor has nothing to show.
-	 *
-	 * An empty box said "this photo carries no timestamp", which is a claim
-	 * about the photograph. Most of the time it was a report about the tool
-	 * that had been written as a claim about the file, and there was no way to
-	 * tell the two apart from the outside. Every reason it can be is named.
-	 *
-	 * @param {Object} job
-	 * @return {string}
-	 */
-	function emptyReason( job ) {
-		var file = blobs[ job.id ];
-		if ( !jpegmeta ) {
-			return 'The EXIF reader did not load, so nothing could be read from ' +
-				'the photo. Reloading the page usually fixes it.';
-		}
-		if ( !file ) {
-			return 'The file itself is not in hand at the moment, so nothing ' +
-				'could be read from it. Adding the folder again brings it back.';
-		}
-		if ( file.type !== 'image/jpeg' ) {
-			return 'EXIF is only read from JPEG files, and this one is ' +
-				( file.type || 'of an unknown type' ) + '.';
-		}
-		if ( !job.exifNow ) {
-			return 'The photo has not been read yet. It is queued.';
-		}
-		return 'This photo carries no timestamp of its own.';
-	}
-
 	function segmentsInHead( bytes ) {
 		var found = { xmp: false, iptc: false },
 			i = 2;
@@ -4068,13 +4040,19 @@
 				if ( found.location && !job.meta.location ) {
 					job.meta.location = found.location;
 				}
+				// Until this read landed there was nothing to compare the typed
+				// coordinates against, so anything typed in the meantime looked
+				// like a correction. Settle it now that the file has spoken.
+				syncExifCoords( job );
 				saveJob( job );
 				if ( rows[ job.id ] ) {
-					// Rebuild the EXIF section: it was laid out from job.exifNow,
-					// which was empty until this read finished.
-					rows[ job.id ].refreshExifPanel();
 					rows[ job.id ].syncForm();
 					rows[ job.id ].updateNearbyVisibility();
+					// The Location notice quotes what the file says, and it had
+					// nothing to quote until now.
+					if ( rows[ job.id ].refreshMapLinks ) {
+						rows[ job.id ].refreshMapLinks();
+					}
 				}
 				resolve();
 			};
@@ -4189,6 +4167,66 @@
 			return null;
 		}
 		return at;
+	}
+
+	/**
+	 * The coordinates the file ought to carry, when they differ from the ones
+	 * it carries today.
+	 *
+	 * Derived, never remembered, so it cannot go stale: whatever put a location
+	 * into the description, this is what the JPEG needs to say.
+	 *
+	 * @param {Object} job
+	 * @return {Object|null} { latitude, longitude }, or null to leave the file alone
+	 */
+	function exifCoordEdits( job ) {
+		// A published file's bytes are out of reach. Promising an edit to one
+		// would be a note nobody could act on.
+		if ( job.state === STATES.DONE ) {
+			return null;
+		}
+		var at = jobCoords( job );
+		if ( !at ) {
+			return null;
+		}
+		// metaFromJpeg writes what it read to six decimals, so comparing in
+		// that form compares like with like. Equal means the description is
+		// only repeating the file back to it, which is not an edit.
+		if ( at.lat.toFixed( 6 ) + ' ' + at.lon.toFixed( 6 ) ===
+			( job.exifNow || {} ).coords ) {
+			return null;
+		}
+		return { latitude: at.lat, longitude: at.lon };
+	}
+
+	/**
+	 * Keep the file in step with the Location field.
+	 *
+	 * Nothing is asked because there is nothing to decide. A photograph whose
+	 * description says where it was taken and whose bytes say somewhere else,
+	 * or say nothing at all, is wrong in the copy that travels: the file
+	 * outlives the file page, and every reuse off Commons carries whatever the
+	 * JPEG says. One typed pair of numbers is the answer to both.
+	 *
+	 * @param {Object} job
+	 */
+	function syncExifCoords( job ) {
+		var before = JSON.stringify( job.exifEdits || null );
+		job.exifEdits = exifCoordEdits( job );
+		if ( JSON.stringify( job.exifEdits || null ) === before ) {
+			return;
+		}
+		// The bytes already in the stash are the old ones. Editing the file
+		// after it has been sent has to send it again, or the edit is quietly
+		// thrown away at publish time.
+		if ( job.filekey ) {
+			job.filekey = null;
+			job.offset = 0;
+			if ( job.state === STATES.STASHED ) {
+				job.state = STATES.NEW;
+			}
+		}
+		saveJob( job );
 	}
 
 	var nearbyCache = {};
@@ -5302,7 +5340,6 @@
 			lang: '',                        // description language; '' follows the interface
 			showLog: false,
 			showNearby: true,
-			showExif: true,
 			showDuplicates: true,
 			keepBytes: true,                 // copy the files into the browser
 			prestash: true,                  // send the bytes before they are needed
@@ -5349,7 +5386,7 @@
 		if ( !stored || typeof stored !== 'object' || Array.isArray( stored ) ) {
 			return out;
 		}
-		[ 'showLog', 'showNearby', 'showExif', 'showDuplicates', 'keepBytes',
+		[ 'showLog', 'showNearby', 'showDuplicates', 'keepBytes',
 			'licensesSeeded', 'folderHintSeen', 'prestash',
 			'tidyPublished' ].forEach( function ( key ) {
 				if ( typeof stored[ key ] === 'boolean' ) {
@@ -5662,6 +5699,7 @@
 			written = applyPreset( job.meta, preset );
 			job.presetName = preset.name;
 			job.editedAt = Date.now();
+			syncExifCoords( job );
 			saveJob( job );
 			if ( rows[ job.id ] ) {
 				rows[ job.id ].rebuildForm();
@@ -5683,6 +5721,7 @@
 					}
 				} );
 				snapshot.job.presetName = snapshot.presetName;
+				syncExifCoords( snapshot.job );
 				saveJob( snapshot.job );
 				if ( rows[ snapshot.job.id ] ) {
 					rows[ snapshot.job.id ].rebuildForm();
@@ -6250,11 +6289,6 @@
 			this.nearbyToggle.toggle( settings.showNearby !== false &&
 				!!jobCoords( this.job ) );
 		}
-		if ( this.exifToggle ) {
-			var file = blobs[ this.job.id ];
-			this.exifToggle.toggle( settings.showExif !== false &&
-				!!file && file.type === 'image/jpeg' );
-		}
 	};
 
 	Row.prototype.refreshPresetTag = function () {
@@ -6319,8 +6353,8 @@
 		if ( ( job.meta.raw || '' ).trim() ) {
 			notes.push( 'Page written by hand' );
 		}
-		if ( job.exifEdits ) {
-			notes.push( 'EXIF will be edited before upload' );
+		if ( exifCoordEdits( job ) ) {
+			notes.push( 'Coordinates will be written into the file' );
 		}
 		// "uploading" next to a queue that was never started reads as "it is
 		// publishing my undescribed file". Say what is actually happening.
@@ -6936,11 +6970,20 @@
 					'coordinates from the address bar' );
 			} );
 			row.fLocation.setValidityFlag( !problem );
-			row.locationField.setNotices( problem ? [
-				'Coordinates are two numbers: latitude then longitude, as in ' +
-				'10.5 -66.9. "' + typed + '" is not a pair Commons can read, so ' +
-				'no {{Location}} would be published at all.'
-			] : [] );
+			var notices = [];
+			if ( problem ) {
+				notices.push( 'Coordinates are two numbers: latitude then ' +
+					'longitude, as in 10.5 -66.9. "' + typed + '" is not a pair ' +
+					'Commons can read, so no {{Location}} would be published at all.' );
+			} else if ( exifCoordEdits( job ) ) {
+				// An automatic edit to somebody's file has to be visible before
+				// it happens, not discovered afterwards.
+				notices.push( ( job.exifNow || {} ).coords ?
+					'Also written into the photo itself, which currently says ' +
+						job.exifNow.coords + '.' :
+					'Also written into the photo itself, which carries none.' );
+			}
+			row.locationField.setNotices( notices );
 		}
 		this.refreshMapLinks = refreshMapLinks;
 		var locationGroup = new OO.ui.Widget( { classes: [ 'cbu-location-group' ] } );
@@ -6949,7 +6992,9 @@
 			locationGroup.$element.append( button.$element );
 		} );
 		this.locationField = new OO.ui.FieldLayout( locationGroup, {
-			label: 'Location', align: 'top', classes: [ 'cbu-narrow' ]
+			label: 'Location', align: 'top', classes: [ 'cbu-narrow' ],
+			help: 'Published as {{Location}}, and written into the photo itself ' +
+				'when the photo says something different.'
 		} );
 
 		// UploadWizard has this and we did not, although buildWikitext has
@@ -6966,169 +7011,12 @@
 			return row.fLocation.getValue();
 		} ) );
 		this.fLocation.on( 'change', function () {
+			syncExifCoords( job );
 			row.updateNearbyVisibility();
+			row.refreshStatus();
 			refreshMapLinks();
 		} );
 		refreshMapLinks();
-
-		// A camera clock left on the wrong time zone, or coordinates the camera
-		// never recorded, are worth fixing in the file itself and not only in
-		// the description, because the file travels beyond Commons.
-		//
-		// Both fields are PRE-FILLED with what the file says today. Editing a
-		// value you can see is a different task from typing one blindly into an
-		// empty box, and it is the only way to tell a correction from a guess.
-		var now = job.exifNow || {};
-
-		this.exifDate = new OO.ui.TextInputWidget( {
-			value: ( job.exifEdits && job.exifEdits.date ) || now.timestamp || '',
-			placeholder: now.timestamp ? '' : 'nothing was read from the photo'
-		} );
-		// Setting coordinates and removing them are opposite intentions, and
-		// offering both at once as a field plus a checkbox left it unclear
-		// which one would win. One choice, three states, and the box only
-		// appears when there is something to type into it.
-		this.exifCoordsMode = new OO.ui.RadioSelectInputWidget( {
-			options: [
-				{ data: 'keep', label: now.coords ?
-					'Keep them as they are' : 'Leave the file without coordinates' },
-				{ data: 'set', label: now.coords ? 'Replace them' : 'Add coordinates' },
-				{ data: 'remove', label: 'Remove them', disabled: !now.coords }
-			].filter( function ( option ) {
-				return !option.disabled;
-			} ),
-			value: ( job.exifEdits && job.exifEdits.removeCoords ) ? 'remove' :
-				( job.exifEdits && typeof job.exifEdits.latitude === 'number' ? 'set' : 'keep' )
-		} );
-		this.exifCoords = new OO.ui.TextInputWidget( {
-			value: ( job.exifEdits && typeof job.exifEdits.latitude === 'number' ?
-				job.exifEdits.latitude + ' ' + job.exifEdits.longitude : now.coords ) || '',
-			placeholder: 'lat lon, e.g. 46.8117 -71.2047'
-		} );
-
-		function collectExif() {
-			var edits = {},
-				typedDate = row.exifDate.getValue().trim(),
-				mode = row.exifCoordsMode.getValue(),
-				typedCoords = row.exifCoords.getValue().trim(),
-				coords = typedCoords.split( /[\s,]+/ ),
-				chosen = row.exifStrip ? row.exifStrip.getValue() : [];
-			row.exifCoordsField.toggle( mode === 'set' );
-			// Only a CHANGE counts as an edit; the prefilled value is not one.
-			if ( /^\d{4}:\d{2}:\d{2} \d{2}:\d{2}:\d{2}$/.test( typedDate ) &&
-				typedDate !== ( now.timestamp || '' ) ) {
-				edits.date = typedDate;
-			}
-			if ( mode === 'remove' ) {
-				edits.removeCoords = true;
-				edits.remove = [ 'gps' ];
-			} else if ( mode === 'set' && coords.length === 2 &&
-				isFinite( coords[ 0 ] ) && isFinite( coords[ 1 ] ) ) {
-				edits.latitude = Number( coords[ 0 ] );
-				edits.longitude = Number( coords[ 1 ] );
-				// Coordinates written into the file belong in the description too.
-				job.meta.location = edits.latitude + ' ' + edits.longitude;
-				if ( row.fLocation ) {
-					row.fLocation.setValue( job.meta.location );
-				}
-			}
-			edits.strip = chosen.filter( function ( c ) {
-				return c === 'xmp' || c === 'iptc';
-			} );
-			edits.remove = ( edits.remove || [] ).concat( chosen.filter( function ( c ) {
-				return c !== 'xmp' && c !== 'iptc';
-			} ) );
-			var touched = edits.date || edits.latitude !== undefined ||
-				edits.removeCoords || edits.strip.length || edits.remove.length,
-				before = JSON.stringify( job.exifEdits || null );
-			job.exifEdits = touched ? edits : null;
-			// The bytes on the server are the OLD ones. Editing the EXIF after
-			// a file has been stashed has to send it again, or the edit is
-			// quietly thrown away at publish time.
-			if ( JSON.stringify( job.exifEdits || null ) !== before && job.filekey ) {
-				job.filekey = null;
-				job.offset = 0;
-				if ( job.state === STATES.STASHED ) {
-					job.state = STATES.NEW;
-				}
-			}
-			job.editedAt = Date.now();
-			saveJob( job );
-			row.refreshStatus();
-			row.refreshPreview();
-			row.updateNearbyVisibility();
-		}
-		[ this.exifDate, this.exifCoords, this.exifCoordsMode ]
-			.forEach( function ( widget ) {
-				widget.on( 'change', collectExif );
-			} );
-		// exifStrip is built further down, so binding it here caught undefined
-		// and ticking "remove the camera serial number" did nothing at all.
-		// It is bound at its construction instead.
-
-		// Only offer to remove what the file actually carries, and name it.
-		// Coordinates are not in this list. They have their own control above,
-		// because setting and removing them are opposite intentions.
-		var removable = [
-			{ data: 'Software', label: 'Editing software', value: now.software },
-			{ data: 'BodySerialNumber', label: 'Camera serial number', value: now.serial },
-			{ data: now.ownerTag || 'CameraOwnerName', label: 'Owner name', value: now.owner },
-			{ data: 'xmp', label: 'XMP block', value: now.xmp ? 'present' : '' },
-			{ data: 'iptc', label: 'IPTC block', value: now.iptc ? 'present' : '' }
-		].filter( function ( option ) {
-			return !!option.value;
-		} );
-
-		this.exifStrip = removable.length ? new OO.ui.CheckboxMultiselectInputWidget( {
-			options: removable.map( function ( option ) {
-				return {
-					data: option.data,
-					label: option.label + ' (' + String( option.value ).slice( 0, 46 ) + ')'
-				};
-			} ),
-			value: ( job.exifEdits && ( job.exifEdits.remove || [] )
-				.concat( job.exifEdits.strip || [] ) ) || []
-		} ) : null;
-		if ( this.exifStrip ) {
-			this.exifStrip.on( 'change', collectExif );
-		}
-
-		this.exifCoordsField = new OO.ui.FieldLayout( this.exifCoords, {
-			label: ' ', align: 'top',
-			help: 'Written into the file, and copied into the Location field.'
-		} );
-
-		var exifItems = [
-			new OO.ui.FieldLayout( this.exifDate, {
-				label: 'Date and time', align: 'top',
-				help: now.timestamp ?
-					'The file says ' + now.timestamp + '. Change it only if the ' +
-						'camera clock was wrong. This is the timestamp inside the ' +
-						'photo itself, not the Date field above, which is what the ' +
-						'file page will show.' :
-					emptyReason( job )
-			} ),
-			new OO.ui.FieldLayout( this.exifCoordsMode, {
-				label: 'Coordinates', align: 'top',
-				help: now.coords ? 'The file says ' + now.coords + '.' :
-					'The camera recorded none.'
-			} ),
-			this.exifCoordsField
-		];
-		if ( this.exifStrip ) {
-			exifItems.push( new OO.ui.FieldLayout( this.exifStrip, {
-				label: 'Remove from the file', align: 'top'
-			} ) );
-		}
-		if ( now.camera ) {
-			exifItems.unshift( new OO.ui.FieldLayout(
-				new OO.ui.LabelWidget( { label: now.camera } ),
-				{ label: 'Camera', align: 'top' } ) );
-		}
-
-		this.exifPanel = new OO.ui.FieldsetLayout( { items: exifItems } );
-		this.exifCoordsField.toggle( this.exifCoordsMode.getValue() === 'set' );
-		this.exifPanel.$element.hide();
 
 		this.$nearby = $( '<div>' ).addClass( 'cbu-nearby' ).hide();
 		var nearbyToggle = new OO.ui.ButtonWidget( {
@@ -7156,18 +7044,6 @@
 				row.$nearby.text( 'The Wikidata query service did not answer. ' +
 					'Try again in a moment.' );
 			} );
-		} );
-
-		var exifToggle = this.exifToggle = new OO.ui.ButtonWidget( {
-			label: 'EXIF', framed: false, icon: 'settings',
-			title: 'Correct the date, the coordinates or the tags stored in the file'
-		} );
-		exifToggle.on( 'click', function () {
-			// Last resort. If the read was somehow never queued, asking to see
-			// the values is as clear a request for them as there can be, and
-			// applyExif lays the panel out again when it lands.
-			ensureExif( [ row.job ] );
-			row.exifPanel.$element.toggle();
 		} );
 
 		var dateGroup = new OO.ui.Widget( { classes: [ 'cbu-date-group' ] } );
@@ -7372,7 +7248,7 @@
 
 		var tools = new OO.ui.HorizontalLayout( {
 			classes: [ 'cbu-row-tools' ],
-			items: [ moreToggle, nearbyToggle, exifToggle ]
+			items: [ moreToggle, nearbyToggle ]
 		} );
 		this.rowTools = tools;
 
@@ -7458,10 +7334,6 @@
 			row.refreshStatus();
 		} );
 
-		// A video or a PDF has no EXIF to edit, so do not offer it.
-		var file = blobs[ job.id ];
-		exifToggle.toggle( !!file && file.type === 'image/jpeg' );
-
 		// Three columns, and not one of them is a stretched form. The evidence
 		// against multi-column forms is about FIELDS competing for the reading
 		// path; a picture and the generated page are not fields. So the single
@@ -7484,8 +7356,7 @@
 						this.fieldset.$element,
 						this.$moreBox,
 						tools.$element,
-						this.$nearby,
-						this.exifPanel.$element
+						this.$nearby
 					),
 					$( '<div>' ).addClass( 'cbu-tab-code' ).append(
 						this.codePanel.$element
@@ -7589,7 +7460,6 @@
 		}
 		var openSections = {
 			more: this.$moreBox && this.$moreBox.is( ':visible' ),
-			exif: this.exifPanel && this.exifPanel.$element.is( ':visible' ),
 			preview: this.$preview && this.$preview.is( ':visible' )
 		};
 		this.built = false;
@@ -7598,16 +7468,9 @@
 		if ( openSections.more ) {
 			this.$moreBox.show();
 		}
-		if ( openSections.exif ) {
-			this.exifPanel.$element.show();
-		}
 		if ( openSections.preview ) {
 			this.$preview.text( buildWikitext( this.job ) ).show();
 		}
-	};
-
-	Row.prototype.refreshExifPanel = function () {
-		this.rebuildForm();
 	};
 
 	/**
@@ -7632,18 +7495,11 @@
 				var lat = Number( better.lat.toFixed( 6 ) ),
 					lon = Number( better.lon.toFixed( 6 ) );
 				job.meta.location = lat + ' ' + lon;
-				// Correct the file as well as the description. Leaving the wrong
-				// hemisphere inside the JPEG means the next person to read it
-				// re-introduces the error, and every reuse off Commons carries
-				// it. We can write EXIF, so write it.
-				job.exifEdits = $.extend( {}, job.exifEdits, {
-					latitude: lat, longitude: lon
-				} );
-				if ( job.filekey ) {
-					job.filekey = null;      // the stashed bytes are the old ones
-					job.offset = 0;
-				}
+				// Correcting the description corrects the file, which is the
+				// whole point here: leaving the wrong hemisphere inside the
+				// JPEG means the next person to read it re-introduces the error.
 				job.editedAt = Date.now();
+				syncExifCoords( job );
 				saveJob( job );
 				row.rebuildForm();
 				row.refreshStatus();
@@ -10040,7 +9896,6 @@
 			} ),
 			showLog = new OO.ui.CheckboxInputWidget(),
 			showNearby = new OO.ui.CheckboxInputWidget(),
-			showExif = new OO.ui.CheckboxInputWidget(),
 			showDuplicates = new OO.ui.CheckboxInputWidget(),
 			keepBytesBox = new OO.ui.CheckboxInputWidget(),
 			prestashBox = new OO.ui.CheckboxInputWidget(),
@@ -10063,7 +9918,7 @@
 			// one: the first widget filled triggered a save that read the rest
 			// of the form while it was still empty, and every boolean that had
 			// not been reached yet was persisted as false. His settings page
-			// really had showNearby, showExif and showDuplicates all false,
+			// really had showNearby and showDuplicates all false,
 			// which he had never chosen.
 			// try/finally, because if anything below throws the flag stays true
 			// and readSettingsForm returns early FOR EVER. The whole settings
@@ -10074,7 +9929,6 @@
 			themeInput.setValue( settings.theme );
 			showLog.setSelected( !!settings.showLog );
 			showNearby.setSelected( settings.showNearby !== false );
-			showExif.setSelected( settings.showExif !== false );
 			showDuplicates.setSelected( settings.showDuplicates !== false );
 			keepBytesBox.setSelected( settings.keepBytes !== false );
 			prestashBox.setSelected( settings.prestash !== false );
@@ -10105,7 +9959,6 @@
 			settings.theme = themeInput.getValue();
 			settings.showLog = showLog.isSelected();
 			settings.showNearby = showNearby.isSelected();
-			settings.showExif = showExif.isSelected();
 			settings.showDuplicates = showDuplicates.isSelected();
 			settings.keepBytes = keepBytesBox.isSelected();
 			settings.prestash = prestashBox.isSelected();
@@ -10137,7 +9990,7 @@
 			}, 2000 );
 		}
 
-		[ themeInput, showLog, showNearby, showExif, showDuplicates, keepBytesBox,
+		[ themeInput, showLog, showNearby, showDuplicates, keepBytesBox,
 			prestashBox, tidyBox, chunkInput, langInput
 			]
 			.forEach( function ( widget ) {
@@ -10227,9 +10080,6 @@
 				} ),
 				new OO.ui.FieldLayout( showNearby, {
 					label: 'Nearby subjects with no image', align: 'inline',
-					classes: [ 'cbu-opt' ] } ),
-				new OO.ui.FieldLayout( showExif, {
-					label: 'The EXIF editor', align: 'inline',
 					classes: [ 'cbu-opt' ] } ),
 				new OO.ui.FieldLayout( showDuplicates, {
 					label: 'The duplicate check', align: 'inline',
@@ -11058,6 +10908,7 @@
 			nearbyQuery: nearbyQuery,
 			parseSparqlItems: parseSparqlItems,
 			jobCoords: jobCoords,
+			exifCoordEdits: exifCoordEdits,
 			fullyStashed: fullyStashed,
 			suspectHemisphere: suspectHemisphere,
 			overridable: overridable,

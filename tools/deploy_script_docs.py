@@ -167,6 +167,10 @@ name is shown before publication, with a "Publish anyway" button.
 is transported.
 * The queue starts paused: nothing leaves the browser until '''Publish''' is \
 pressed, and "Preview wikitext" shows exactly what will be published.
+* Coordinates typed in the '''Location''' field are written into the JPEG itself as \
+well as onto the file page, when the photograph says something different or carries \
+none of its own. The field says so before it happens, and nothing else inside the \
+file is touched.
 * Chunked transport, offset continuation and assembly polling come from MediaWiki \
 core's own <code>mw.Api</code> upload module, not from a reimplementation.
 """)

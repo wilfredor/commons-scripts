@@ -533,24 +533,56 @@ t( 'attaching the bytes is what reads the EXIF, wherever they come from', functi
 		'and a restored batch must not open one reader per file at once' );
 } );
 
-t( 'an empty EXIF editor says why, instead of blaming the photo', function () {
-	// It used to say "this photo carries no timestamp of its own", which is a
-	// claim about the photograph. Most of the time it was a report about the
-	// tool written as a claim about the file, and nothing outside could tell
-	// the two apart. The reader failing to load, the bytes not being in hand,
-	// a file that is not a JPEG and a read that has not run yet all looked
-	// exactly like a photograph with no date in it.
+t( 'the file gets the coordinates the description was given', function () {
+	// Wilfredor, 2026-09-04: the EXIF editor is gone. Editing the date inside
+	// somebody's photograph is a claim about when the shutter fired, and the
+	// only person who can make it is the one who was there, so the tool no
+	// longer offers to. Coordinates are the opposite case: the description
+	// already asks where the photo was taken, and a file whose bytes say
+	// somewhere else, or say nothing, is wrong in the copy that travels off
+	// Commons. So the one field that already exists writes through to the file.
+	var carries = { exifNow: { coords: '46.811700 -71.204700' } };
+	assert.strictEqual( lib.exifCoordEdits(
+		Object.assign( { meta: { location: '46.8117 -71.2047' } }, carries ) ), null,
+	'a description that only repeats the file is not an edit' );
+	assert.deepStrictEqual( lib.exifCoordEdits(
+		Object.assign( { meta: { location: '46.8117 71.2047' } }, carries ) ),
+	{ latitude: 46.8117, longitude: 71.2047 },
+	'a corrected hemisphere reaches the file' );
+	assert.deepStrictEqual( lib.exifCoordEdits( { meta: { location: '10.5 -66.9' } } ),
+		{ latitude: 10.5, longitude: -66.9 },
+		'a camera that recorded nothing gets what the user typed' );
+	assert.strictEqual( lib.exifCoordEdits( { meta: {} } ), null, 'nothing typed' );
+	assert.strictEqual( lib.exifCoordEdits( { meta: { location: 'Quebec City' } } ), null,
+		'a place name is not a coordinate, and half of one is worse than none' );
+	assert.strictEqual( lib.exifCoordEdits( { meta: { location: '91 0' } } ), null,
+		'and a latitude past the pole never reaches the file' );
+} );
+
+t( 'nothing is written into a photo without saying so first', function () {
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
-	var at = source.indexOf( 'function emptyReason( job )' );
-	assert.ok( at > -1, 'the reasons live in one place' );
-	var fn = source.slice( at, source.indexOf( '\n\t}', at ) );
-	[ 'EXIF reader did not load', 'not in hand', 'only read from JPEG',
-		'has not been read yet', 'carries no timestamp' ].forEach( function ( reason ) {
-		assert.ok( fn.indexOf( reason ) > -1, 'names the case: ' + reason );
-	} );
-	assert.ok( /help: now\.timestamp \?[\s\S]{0,400}emptyReason\( job \)/.test( source ),
-		'and the field asks for the reason rather than assuming one' );
+	// The section that used to ask for permission is gone, so the field that
+	// replaced it carries the warning. An automatic edit to someone else's file
+	// has to be visible BEFORE it happens, not discovered afterwards.
+	assert.ok( /exifCoordEdits\( job \)[\s\S]{0,400}Also written into the photo itself/
+		.test( source ), 'the Location field says when it will touch the file' );
+	assert.ok( source.indexOf( 'exifPanel' ) === -1 &&
+		source.indexOf( 'this.exifDate' ) === -1 &&
+		source.indexOf( 'exifCoordsMode' ) === -1,
+	'and the EXIF editor is really gone, not merely hidden' );
+	// The bytes on the way out are derived, never read from a remembered flag:
+	// a preset, an undo or a restored session can move the location without
+	// going anywhere near the field.
+	var at = source.indexOf( 'function fileForUpload' );
+	assert.ok( /edits = exifCoordEdits\( job \)/.test( source.slice( at, at + 600 ) ),
+		'the upload path works out the edit for itself' );
+	// Stashed bytes are the OLD bytes. Changing the coordinates after the file
+	// has been sent has to send it again, or the edit is thrown away silently.
+	var sync = source.slice( source.indexOf( 'function syncExifCoords' ) );
+	sync = sync.slice( 0, sync.indexOf( '\n\t}' ) );
+	assert.ok( /job\.filekey = null/.test( sync ) && /STATES\.STASHED/.test( sync ),
+		'and a file already in the stash goes again' );
 } );
 
 t( 'a programmatic sync is not read as the user typing a date', function () {
@@ -691,7 +723,7 @@ t( 'ignores half a coordinate and survives a file with no metadata', function ()
 	assert.strictEqual( lib.metaFromJpeg( {} ).date, undefined );
 } );
 
-t( 'reports what the file carries today, so the editor can show it', function () {
+t( 'reports what the file carries today, to be compared with what was typed', function () {
 	var now = lib.metaFromJpeg( {
 		exif: { DateTimeOriginal: { value: '2024:04:21 18:27:54' },
 			BodySerialNumber: { value: '3005421' } },
