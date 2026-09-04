@@ -427,6 +427,13 @@ t( 'a border colour carries the answer, not a sentence', function () {
 	assert.ok( /cso-left\{outline:2px solid #d33/.test( src ) &&
 		/cso-look\{outline:2px solid #fc3/.test( src ),
 		'three borders, pale for explained, amber for unread, red for that one' );
+	// A hairline in a wall of two hundred thumbnails is not findable.
+	assert.ok( /background:rgba\(255,204,51/.test( src ) &&
+		/background:rgba\(221,51,51/.test( src ) &&
+		/background:rgba\(127,127,127/.test( src ),
+		'and each border has a wash of its own colour behind it' );
+	assert.ok( !/gallerybox\.cso-[a-z]+\{[^\n]*padding/.test( src ),
+		'nothing that would widen a box and reflow the gallery' );
 } );
 
 t( 'a user category is outside the rule, and it says so', function () {

@@ -1158,10 +1158,20 @@
 		'.cso-mark summary{cursor:pointer}',
 		'.cso-others{margin:.2em 0 0 .6em;padding:0;list-style:none}',
 		'.cso-why{color:#54595d}',
-		// Pale for the ones something explains, strong for the ones left.
-		'.gallerybox.cso-hit{outline:2px solid #eaecf0;border-radius:2px}',
-		'.gallerybox.cso-look{outline:2px solid #fc3;border-radius:2px}',
-		'.gallerybox.cso-left{outline:2px solid #d33;border-radius:2px}'
+		// Pale for the ones something explains, strong for the ones left. A
+		// border alone is a hairline in a wall of two hundred thumbnails, so
+		// each one is also a wash of its own colour: at a glance the page has
+		// patches rather than edges, and one red file in two hundred is
+		// something the eye lands on rather than something to hunt for. The
+		// alpha is low enough that the photograph is still the photograph.
+		// Outline rather than border on purpose, since a border would widen
+		// the box and reflow the gallery.
+		'.gallerybox.cso-hit{outline:2px solid #eaecf0;border-radius:2px;' +
+			'background:rgba(127,127,127,.10)}',
+		'.gallerybox.cso-look{outline:2px solid #fc3;border-radius:2px;' +
+			'background:rgba(255,204,51,.18)}',
+		'.gallerybox.cso-left{outline:2px solid #d33;border-radius:2px;' +
+			'background:rgba(221,51,51,.16)}'
 	].join( '\n' );
 
 	/* --------------------------------------------------------- boot */
