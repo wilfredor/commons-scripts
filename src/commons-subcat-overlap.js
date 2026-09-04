@@ -713,7 +713,6 @@
 		$( '.cso-mark' ).remove();
 		$( '.cso-hit' ).removeClass( 'cso-hit' );
 		$( '.cso-look' ).removeClass( 'cso-look' );
-		$( '.cso-lit' ).removeClass( 'cso-lit' );
 		marks = {};
 	}
 
@@ -728,7 +727,7 @@
 	 * @param {Object} hits file -> [ categories ]
 	 * @return {number} How many of the findings are on this page
 	 */
-	function decorate( hits, kinds ) {
+	function decorate( hits, kinds, nonDiff ) {
 		var shown = shownFiles(),
 			marked = 0;
 		marks = {};
@@ -745,6 +744,12 @@
 			marks[ file ] = $mark;
 			if ( cats.length === 1 ) {
 				$mark.append( $( '<span>' ).text( 'also in ' ), link( cats[ 0 ] ) );
+				if ( ( nonDiff || {} )[ cats[ 0 ] ] ) {
+					// The subcategory says outright that its content is in the
+					// parent as well, so this one is answered already.
+					$mark.append( $( '<div>' ).addClass( 'cso-why' )
+						.text( 'that subcategory is marked non-diffusing' ) );
+				}
 			} else {
 				var $others = $( '<ul>' ).addClass( 'cso-others' );
 				cats.forEach( function ( cat ) {
@@ -872,67 +877,6 @@
 			'their own file name, which leaves ' +
 			plural( result.counts.candidate, 'file' ) + ' to look at.'
 		) );
-
-		// The relationships, as an index. Choosing one lights up its files
-		// where they already are, which is the whole of the reading here.
-		var $list = $( '<div>' ).addClass( 'cso-groups' );
-		result.groups.forEach( function ( group ) {
-			var elsewhere = elsewhereCount( group.files, result.hits ),
-				$row = $( '<div>' ).addClass( 'cso-row' ).attr( 'tabindex', 0 )
-					.append(
-						$( '<span>' ).addClass( 'cso-count' )
-							.text( plural( group.files.length, 'file' ) ),
-						$( '<span>' ).addClass( 'cso-path' )
-							.text( pathOf( result.descent, group.category ) )
-					);
-			if ( elsewhere ) {
-				$row.append( $( '<span>' ).addClass( 'cso-also' )
-					.text( elsewhere + ' of them also elsewhere below' ) );
-			}
-			if ( result.marked[ group.category ] ) {
-				$row.append( $( '<span>' ).addClass( 'cso-tag' )
-					.attr( 'title', 'This subcategory carries ' +
-						'{{Non-diffusing subcategory}}, which says its content ' +
-						'is here and in the parent as well.' )
-					.text( 'marked non-diffusing' ) );
-			}
-			if ( group.files.length === 1 ) {
-				$row.append( $( '<span>' ).addClass( 'cso-tag cso-alone' )
-					.attr( 'title', 'A relationship that produced one file is ' +
-						'the kind worth reading. A big group is usually the ' +
-						'shape of the tree rather than a mistake.' )
-					.text( 'on its own' ) );
-			}
-			function choose() {
-				var on = !$row.hasClass( 'cso-chosen' );
-				$( '.cso-row' ).removeClass( 'cso-chosen' );
-				$( '.cso-lit' ).removeClass( 'cso-lit' );
-				if ( !on ) {
-					return;
-				}
-				$row.addClass( 'cso-chosen' );
-				var shown = shownFiles(),
-					first = null;
-				group.files.forEach( function ( file ) {
-					if ( shown[ file ] ) {
-						shown[ file ].classList.add( 'cso-lit' );
-						first = first || shown[ file ];
-					}
-				} );
-				if ( first ) {
-					first.scrollIntoView( { block: 'center' } );
-				}
-			}
-			$row.on( 'click', choose );
-			$row.on( 'keydown', function ( e ) {
-				if ( e.key === 'Enter' || e.key === ' ' ) {
-					e.preventDefault();
-					choose();
-				}
-			} );
-			$list.append( $row );
-		} );
-		$out.append( $list );
 	}
 
 	/**
@@ -990,7 +934,8 @@
 		} ).then( function ( marked ) {
 			result.marked = marked;
 			result.stopped = stopped;
-			result.marks = decorate( result.hits || {}, result.kinds || {} );
+			result.marks = decorate( result.hits || {}, result.kinds || {},
+				result.marked || {} );
 			render( $out, result );
 			return result;
 		} );
@@ -1096,10 +1041,19 @@
 			go.$element, depth.$element, history.$element, stop.$element,
 			status.$element
 		);
+		// Right above the files, under the "Media in category" heading, so
+		// that pressing the button and reading the answer happen in the same
+		// place. Above the whole listing it would sit over the subcategories,
+		// which are not what it marks.
 		var $box = $( '<div>' ).addClass( 'cso-box' ).append( $bar, $out ),
-			$anchor = $( '.mw-category-generated' ).first();
-		if ( $anchor.length ) {
-			$anchor.before( $box );
+			$media = $( '#mw-category-media' ),
+			$gallery = $media.find( '.gallery' ).first();
+		if ( $gallery.length ) {
+			$gallery.before( $box );
+		} else if ( $media.length ) {
+			$media.append( $box );
+		} else if ( $( '.mw-category-generated' ).length ) {
+			$( '.mw-category-generated' ).first().before( $box );
 		} else {
 			$( '#mw-content-text' ).append( $box );
 		}
@@ -1116,16 +1070,6 @@
 		'.cso-note,.cso-warn{font-size:.92em;margin:.3em 0}',
 		'.cso-note{color:#54595d}',
 		'.cso-warn{color:#bf3c2c}',
-		'.cso-row{padding:.25em .3em;cursor:pointer;border-bottom:1px solid ' +
-			'var(--border-color-subtle,#eaecf0)}',
-		'.cso-row:hover{background:#eaf3ff}',
-		'.cso-chosen{background:#eaf3ff;outline:1px solid #36c}',
-		'.cso-count{display:inline-block;min-width:6em;font-weight:bold}',
-		'.cso-path{color:#54595d}',
-		'.cso-tag{margin-left:.6em;padding:0 .4em;border-radius:2px;' +
-			'font-size:.85em;background:#eaecf0;color:#54595d}',
-		'.cso-alone{background:#fef6e7}',
-		'.cso-also{margin-left:.8em;font-size:.9em;color:#54595d}',
 		// The mark on the page's own thumbnail, and the box it sits in.
 		'.cso-mark{margin-top:.25em;font-size:.85em;line-height:1.3}',
 		'.cso-mark summary{cursor:pointer}',
@@ -1134,8 +1078,7 @@
 		'.cso-why{color:#54595d}',
 		// Pale for the ones something explains, strong for the ones left.
 		'.gallerybox.cso-hit{outline:2px solid #eaecf0;border-radius:2px}',
-		'.gallerybox.cso-look{outline:2px solid #fc3;border-radius:2px}',
-		'.gallerybox.cso-lit{outline:2px solid #36c;background:#eaf3ff}'
+		'.gallerybox.cso-look{outline:2px solid #fc3;border-radius:2px}'
 	].join( '\n' );
 
 	/* --------------------------------------------------------- boot */

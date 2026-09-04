@@ -283,14 +283,28 @@ t( 'a second run does not stack marks on the first', function () {
 		'and the page is cleaned when a run starts' );
 } );
 
-t( 'choosing a relationship lights its files where they are', function () {
+t( 'there is no list of results, only the files themselves', function () {
 	var src = source();
-	var render = src.slice( src.indexOf( 'function render' ) );
-	assert.ok( /function choose\(\)/.test( render ) && /'cso-lit'/.test( render ),
-		'the panel is an index into the page rather than a copy of it' );
-	assert.ok( /scrollIntoView/.test( render ) );
-	assert.ok( /tabindex/.test( render ) && /e\.key === 'Enter'/.test( render ),
-		'and a row that is clickable has to be reachable from the keyboard' );
+	var render = src.slice( src.indexOf( 'function render' ),
+		src.indexOf( 'function depthOptions' ) );
+	// A list beside the thumbnails is the same findings twice and a scroll
+	// between them. What the panel says is how many and where they are.
+	assert.ok( !/cso-row|cso-groups|cso-chosen|forEach\( function \( group \)/
+		.test( render ), 'no rows, no groups, nothing to scroll past' );
+	assert.ok( /cso-figures/.test( render ) && /cso-split/.test( render ),
+		'the figures and what is left are still said, in two lines' );
+} );
+
+t( 'the bar sits with the files it marks', function () {
+	var src = source();
+	var panel = src.slice( src.indexOf( 'function buildPanel' ) );
+	assert.ok( /#mw-category-media/.test( panel ),
+		'under the Media in category heading, not over the subcategories' );
+	assert.ok( /\$gallery\.before\( \$box \)/.test( panel ),
+		'immediately above the gallery it writes on' );
+	assert.ok( /mw-category-generated/.test( panel ) &&
+		/mw-content-text/.test( panel ),
+		'and it still lands somewhere on a page shaped differently' );
 } );
 
 /* ------------------------------------------------- reading the finding */
