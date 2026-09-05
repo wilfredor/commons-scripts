@@ -2976,6 +2976,132 @@ t( 'folders are remembered as a list, not one at a time', function () {
 		'nothing may still resume from a single folder' );
 } );
 
+/**
+ * Run the real pump() against a state, by cutting the queue functions out of
+ * the source and giving them what they close over. Every other test in this
+ * file reads the source; this one executes it, because "the queue publishes a
+ * file it should not" is a behaviour and a grep cannot see one.
+ */
+function runPump( state ) {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	var body = [
+		cut( '\tfunction stashEligible( job ) {', '\t/**\n\t * Send one file to the stash' ),
+		cut( '\tfunction eligible( job ) {', '\tfunction ready( job ) {' ),
+		cut( '\tfunction ready( job ) {', '\tfunction pump() {' ),
+		cut( '\tfunction pump() {', '\t/**\n\t * Show the batch progress in the tab title.' )
+	].join( '\n' );
+	state.published = [];
+	state.notices = [];
+	state.log = [];
+	state.summaries = 0;
+	return new Function( 'state', [
+		'var jobs = state.jobs, paused = state.paused, running = state.running,',
+		'    CONCURRENCY = 3, SETTLE_MS = 1500, STATES = state.STATES,',
+		'    blobs = state.blobs, settings = {}, dialog = null, pumpTimer = null;',
+		'function fullyStashed( job ) { return !!job.filekey; }',
+		'function exifCoordEdits() { return false; }',
+		'function licenseWikitext( meta ) { return meta.licence || meta.raw; }',
+		'function hasDescription( meta ) { return !!meta.description; }',
+		'function prestashWanted() { return false; }',
+		// the real ones take a transport and move the job on, which is what
+		// stops pump() finding the same job for ever
+		'function processJob( job ) { state.published.push( job.id ); running++;',
+		'    job.state = STATES.PUBLISHING; }',
+		'function prestashJob( job ) { running++; job.state = STATES.UPLOADING; }',
+		'function updateSummary() { state.summaries++; }',
+		'function logEvent( t ) { state.log.push( t ); }',
+		'var mw = { notify: function ( t ) { state.notices.push( t ); } };',
+		'var setTimeout = function () { return 1; };',
+		body,
+		'pump();',
+		'state.paused = paused;',
+		'return state;'
+	].join( '\n' ) )( state );
+}
+
+var PUMP_STATES = { NEW: 'new', UPLOADING: 'uploading', STASHED: 'stashed',
+	PUBLISHING: 'publishing', DONE: 'done', ERROR: 'error' };
+
+function pumpFile( id, extra ) {
+	var job = { id: id, state: PUMP_STATES.NEW,
+		meta: { filename: id + '.jpg', description: 'a photograph', licence: 'cc' } };
+	Object.keys( extra || {} ).forEach( function ( k ) {
+		job[ k ] = extra[ k ];
+	} );
+	return job;
+}
+
+function pumpState( jobs, paused, running ) {
+	var blobs = {};
+	jobs.forEach( function ( j ) {
+		blobs[ j.id ] = true;
+	} );
+	return { jobs: jobs, paused: !!paused, running: running || 0,
+		STATES: PUMP_STATES, blobs: blobs };
+}
+
+t( 'the reported second batch, run through the real queue', function () {
+	// One page, never reloaded. The first batch is described and published,
+	// the queue is left alone, and then a second batch is added and described.
+	// Before the fix the second file went up on the keystroke that finished
+	// its description, and Pause was the only way to stop it.
+	var live = pumpState( [ pumpFile( 'one' ) ] );
+	live = runPump( live );
+	assert.deepStrictEqual( live.published, [ 'one' ],
+		'a started queue publishes what is described' );
+
+	live.jobs[ 0 ].state = PUMP_STATES.DONE;
+	live.running = 0;
+	live = runPump( live );
+	assert.strictEqual( live.paused, true, 'the finished batch leaves it waiting' );
+	assert.strictEqual( live.notices.length, 1, 'and it says so once' );
+	assert.ok( live.summaries >= 2, 'and the button is redrawn' );
+
+	live.jobs.push( pumpFile( 'two' ) );
+	live.blobs.two = true;
+	live = runPump( live );
+	assert.deepStrictEqual( live.published, [],
+		'THE BUG: describing the next file must not publish it' );
+	assert.strictEqual( live.paused, true );
+
+	live.paused = false;                 // the user presses Publish
+	live = runPump( live );
+	assert.deepStrictEqual( live.published, [ 'two' ], 'and then it goes' );
+	assert.strictEqual( live.paused, false, 'and stays up while there is work' );
+} );
+
+t( 'the queue is not pushed back to waiting for the wrong reasons', function () {
+	// Nothing published yet, so nothing has finished.
+	var s = runPump( pumpState( [ pumpFile( 'one', { meta: { filename: 'one.jpg' } } ) ] ) );
+	assert.strictEqual( s.paused, false, 'a queue with nothing describable stays up' );
+
+	// A transport still in flight.
+	s = runPump( pumpState( [ pumpFile( 'one', { state: PUMP_STATES.DONE } ),
+		pumpFile( 'two', { state: PUMP_STATES.UPLOADING } ) ], false, 1 ) );
+	assert.strictEqual( s.paused, false, 'a batch still uploading is not finished' );
+
+	// A backoff waiting to expire is a batch in the middle of itself.
+	s = runPump( pumpState( [ pumpFile( 'one', { state: PUMP_STATES.DONE } ),
+		pumpFile( 'two', { retryAt: Date.now() + 60000 } ) ] ) );
+	assert.strictEqual( s.paused, false, 'a retry to come is not finished either' );
+
+	// So is metadata that has not settled.
+	s = runPump( pumpState( [ pumpFile( 'one', { state: PUMP_STATES.DONE } ),
+		pumpFile( 'two', { editedAt: Date.now() } ) ] ) );
+	assert.strictEqual( s.paused, false, 'nor is a description being typed' );
+
+	// And a queue already waiting says nothing at all.
+	s = runPump( pumpState( [ pumpFile( 'one', { state: PUMP_STATES.DONE } ) ], true ) );
+	assert.deepStrictEqual( s.notices, [], 'it is announced once, not on every pump' );
+} );
+
 t( 'a finished batch leaves the queue waiting again', function () {
 	// Reported from real use on 2026-09-04. A second batch on the same page,
 	// without a reload, published each file the moment its description was
