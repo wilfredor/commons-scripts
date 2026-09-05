@@ -3654,9 +3654,34 @@
 		}
 		updateSummary();
 		// Something may become eligible purely with the passage of time. A
-		// backoff expiring, or metadata that has settled. Re-check once, and
-		// only when there is such a thing pending, so this cannot become a
-		// self-perpetuating timer.
+		// backoff expiring, or metadata that has settled. Waking says there is
+		// such a thing pending, which is the difference between a queue that
+		// has finished and one that is between two beats of the same batch.
+		var idle = running === 0 && !jobs.some( ready ) &&
+				!jobs.some( stashEligible ),
+			waking = jobs.some( function ( j ) {
+				return ( j.retryAt && j.retryAt > Date.now() ) ||
+					( j.editedAt && ( Date.now() - j.editedAt ) < SETTLE_MS );
+			} );
+
+		// A finished batch used to leave the queue running, and on the same
+		// page a second batch then published each file the moment its
+		// description was typed, which is the one thing this tool exists not to
+		// do. Reported from real use on 2026-09-04 by somebody who had to reach
+		// for Pause to stop it. So the queue goes back to waiting when the work
+		// runs out: describing is always safe, and publishing is always asked
+		// for. It only happens after something was actually published, so it
+		// cannot pause a queue that was started and had nothing to do.
+		if ( !paused && idle && !waking && jobs.some( function ( j ) {
+			return j.state === STATES.DONE;
+		} ) ) {
+			paused = true;
+			logEvent( 'batch finished, the queue is waiting again' );
+			mw.notify( 'Batch finished. The queue is waiting again, so you can ' +
+				'describe the next files without them going up as you type.' );
+			updateSummary();                  // the button says Publish again
+		}
+
 		// A batch that is finished should not go on filling the screen with the
 		// work it finished. Only when everything has stopped, so the rows stay
 		// visible while they are being watched.
@@ -3667,17 +3692,11 @@
 			} ) && dialog && dialog.clearButton ) {
 			dialog.clearButton.emit( 'click' );
 		}
-		if ( running === 0 && !jobs.some( ready ) && !jobs.some( stashEligible ) ) {
-			var waking = jobs.some( function ( j ) {
-				return ( j.retryAt && j.retryAt > Date.now() ) ||
-					( j.editedAt && ( Date.now() - j.editedAt ) < SETTLE_MS );
-			} );
-			if ( waking && !pumpTimer ) {
-				pumpTimer = setTimeout( function () {
-					pumpTimer = null;
-					pump();
-				}, 2000 );
-			}
+		if ( idle && waking && !pumpTimer ) {
+			pumpTimer = setTimeout( function () {
+				pumpTimer = null;
+				pump();
+			}, 2000 );
 		}
 	}
 

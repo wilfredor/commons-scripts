@@ -2976,6 +2976,31 @@ t( 'folders are remembered as a list, not one at a time', function () {
 		'nothing may still resume from a single folder' );
 } );
 
+t( 'a finished batch leaves the queue waiting again', function () {
+	// Reported from real use on 2026-09-04. A second batch on the same page,
+	// without a reload, published each file the moment its description was
+	// typed, and the only way to stop it was to press Pause. The whole promise
+	// of the tool is that describing comes first and publishing is asked for.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var pump = source.slice( source.indexOf( 'function pump()' ),
+		source.indexOf( 'function updateTitle' ) );
+	assert.ok( /!paused && idle && !waking && jobs\.some\(/.test( pump ),
+		'it pauses only when the work has actually run out' );
+	assert.ok( /STATES\.DONE/.test( pump.slice( pump.indexOf( '!paused && idle' ) ) ),
+		'and only after something was published, so a queue that was started ' +
+		'with nothing to do is not pushed back to paused' );
+	assert.ok( /paused = true;[\s\S]{0,400}updateSummary\(\)/.test( pump ),
+		'the button has to go back to saying Publish' );
+	// A backoff waiting to expire, or metadata still settling, is a batch in
+	// the middle of itself and not a batch that has finished.
+	assert.ok( pump.indexOf( 'var idle =' ) < pump.indexOf( '!paused && idle' ),
+		'idle and waking are decided before either of them is used' );
+	assert.ok( pump.indexOf( '!paused && idle' ) < pump.indexOf( 'tidyPublished' ),
+		'and it pauses before the done rows are tidied away, since tidying ' +
+		'them first would leave nothing to prove the batch had run' );
+} );
+
 t( 'a button that says publish, publishes', function () {
 	// "Publish anyway" and "Retry" only marked the file: pump() does nothing
 	// while the queue is paused, so the user had to press Publish as well,
