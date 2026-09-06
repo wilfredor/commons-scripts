@@ -97,6 +97,44 @@ t( 'the root is not one of the categories below the root', function () {
 		'every file of A is in A, so including it would report the lot' );
 } );
 
+t( 'a hidden category is not a place in the tree', function () {
+	// Straight out of Category:Churches in France, which carries four of these
+	// and 39 real subcategories.
+	var sorted = lib.topicOnly( [
+		{ title: 'Category:Hermitages in France', categoryinfo: { hidden: false } },
+		{ title: 'Category:Quality images of churches in France',
+			categoryinfo: { hidden: true } },
+		{ title: 'Category:Featured pictures of churches in France',
+			categoryinfo: { hidden: true } },
+		// A subcategory with no page of its own still holds files, and that is
+		// the kind that collects overlap, so it stays.
+		{ title: 'Category:Churches in Ain', missing: true }
+	] );
+	assert.deepStrictEqual( sorted.titles,
+		[ 'Category:Hermitages in France', 'Category:Churches in Ain' ] );
+	assert.strictEqual( sorted.hidden.length, 2,
+		'a quality image is in both by design, so it is not a finding' );
+} );
+
+t( 'knowing that costs no extra request', function () {
+	var src = source();
+	var walk = src.slice( src.indexOf( 'function members' ),
+		src.indexOf( 'function crawl' ) );
+	assert.ok( /generator: 'categorymembers'/.test( walk ) &&
+		/prop: 'categoryinfo'/.test( walk ),
+		'the subcategories and their hidden flag come back together' );
+	assert.ok( !/list: 'categorymembers'/.test( src ),
+		'so there is no second walk of the tree to ask about them' );
+} );
+
+t( 'and the line says what it left out', function () {
+	var src = source();
+	var line = src.slice( src.indexOf( 'function summaryLine' ),
+		src.indexOf( 'function run(' ) );
+	assert.ok( /counts\.hidden/.test( line ),
+		'a tree read differently from the one on screen has to say so' );
+} );
+
 /* ------------------------------------------------------- the grouping */
 
 t( 'findings are grouped by the relationship that produced them', function () {

@@ -21,6 +21,14 @@
  * on its own, and a persistent list of "flagged" files would be worked through
  * mechanically by somebody who was not there for the reasoning.
  *
+ * The tree it reads is the topic tree
+ * -----------------------------------
+ * Hidden subcategories are left out of it. [[:Category:Quality images of X]]
+ * sits under X and is hidden because it is an assessment rather than a place,
+ * and a file in both is the assessment working, not an over-categorisation.
+ * Counted on [[:Category:Parque Florestal de Monsanto]], 30 of the 114 files
+ * on the page would have been reported for that one reason alone.
+ *
  * It answers by relationship, not by file
  * ---------------------------------------
  * Measured on [[:Category:Second Avenue, Seattle]] before this was written:
@@ -191,7 +199,8 @@
 	function newDescent( root ) {
 		var seen = {};
 		seen[ root ] = [];
-		return { root: root, seen: seen, order: [], truncated: false };
+		return { root: root, seen: seen, order: [], hidden: [],
+			truncated: false };
 	}
 
 	/**
@@ -507,29 +516,71 @@
 	}
 
 	/**
+	 * Which of these subcategories are part of the topic tree.
+	 *
+	 * A hidden category is not a place a photograph was filed, it is a label
+	 * somebody's tooling added. {{Quality image}} puts its file in
+	 * [[:Category:Quality images of X]], which sits as a subcategory of X and
+	 * is hidden for exactly that reason, so reading it as "below" turns every
+	 * assessment into a finding. Measured on
+	 * [[:Category:Parque Florestal de Monsanto]]: 114 files on the page and 30
+	 * of them also in its hidden quality-images subcategory, which would be
+	 * thirty results all working as designed. Across eight categories sampled,
+	 * 14 of 355 direct subcategories were hidden and every one of them was an
+	 * assessment or a container of categories.
+	 *
+	 * A subcategory whose own page does not exist has no categoryinfo and is
+	 * kept: it still holds files, and that is the kind that collects overlap.
+	 *
+	 * @param {Object[]} pages
+	 * @return {Object} { titles, hidden }
+	 */
+	function topicOnly( pages ) {
+		var titles = [],
+			hidden = [];
+		( pages || [] ).forEach( function ( page ) {
+			if ( ( page.categoryinfo || {} ).hidden ) {
+				hidden.push( page.title );
+			} else {
+				titles.push( page.title );
+			}
+		} );
+		return { titles: titles, hidden: hidden };
+	}
+
+	/**
 	 * The members of one category of one kind.
+	 *
+	 * Asked as a generator so that prop=categoryinfo rides along and says
+	 * which of them are hidden. That costs nothing: the same one request per
+	 * category either way, verified against a category of 500 subcategories
+	 * with no warning and the same titles a plain list returns.
 	 *
 	 * @param {string} title
 	 * @param {string} type 'subcat' or 'file'
 	 * @param {number} cap Stop asking once this many are in hand
-	 * @return {jQuery.Promise} resolving to { titles, truncated }
+	 * @return {jQuery.Promise} resolving to { titles, hidden, truncated }
 	 */
 	function members( title, type, cap ) {
 		var titles = [],
+			hidden = [],
 			truncated = false;
 		return queryAll( {
-			list: 'categorymembers', cmtitle: title, cmtype: type, cmlimit: 500
-		}, function ( pages, cms ) {
-			cms.forEach( function ( m ) {
+			generator: 'categorymembers', gcmtitle: title, gcmtype: type,
+			gcmlimit: 500, prop: 'categoryinfo'
+		}, function ( pages ) {
+			var sorted = topicOnly( pages );
+			hidden = hidden.concat( sorted.hidden );
+			sorted.titles.forEach( function ( name ) {
 				if ( titles.length >= cap ) {
 					truncated = true;
 					return;
 				}
-				titles.push( m.title );
+				titles.push( name );
 			} );
 			return !truncated;
 		} ).then( function () {
-			return { titles: titles, truncated: truncated };
+			return { titles: titles, hidden: hidden, truncated: truncated };
 		} );
 	}
 
@@ -558,6 +609,7 @@
 						plural( descent.order.length, 'category', 'categories' ) +
 						' so far' );
 					return members( cat, 'subcat', MAX_CATEGORIES ).then( function ( got ) {
+						descent.hidden = descent.hidden.concat( got.hidden );
 						next = next.concat( addSubcats( descent, cat, got.titles ) );
 					} );
 				} );
@@ -889,6 +941,13 @@
 			caution = 'This is a user category, and the over-categorisation ' +
 				'rule exempts those. ' + caution;
 		}
+		if ( counts.hidden ) {
+			caution = plural( counts.hidden, 'hidden category',
+				'hidden categories' ) + ' below this one ' +
+				( counts.hidden === 1 ? 'was' : 'were' ) + ' left out. ' +
+				'A quality or featured category is a label put on the file, ' +
+				'not a place it was filed. ' + caution;
+		}
 		if ( !counts.cats ) {
 			return { text: 'No subcategories, so there is nothing below this ' +
 				'one for a file to be in as well.', title: caution };
@@ -946,6 +1005,7 @@
 			result.descent = descent;
 			result.truncatedCats = descent.truncated;
 			result.counts.cats = below( descent ).length;
+			result.counts.hidden = descent.hidden.length;
 			// The files are the ones the page is showing, which is a read of
 			// the DOM rather than a request, and it is also the answer to a
 			// category of nine thousand: page through it and each page reads
@@ -1188,6 +1248,7 @@
 	if ( typeof module !== 'undefined' && module.exports ) {
 		module.exports = {
 			packBatches: packBatches,
+			topicOnly: topicOnly,
 			newDescent: newDescent,
 			addSubcats: addSubcats,
 			below: below,
