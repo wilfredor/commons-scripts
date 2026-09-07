@@ -645,18 +645,18 @@
 		}
 		params.tags = 'ToolSDC';
 		params.summary = 'Coordinates from the file page wikitext';
-		api.postWithToken( 'csrf', params ).then( function () {
+		post( params ).then( function () {
 			say( box, 'Written. Reload to see it.' );
-		}, function ( code, data ) {
+		}, function ( why ) {
 			b.disabled = false;
-			say( box, 'Failed: ' + errorText( code, data ) );
+			say( box, 'Failed: ' + why );
 		} );
 	}
 
 	function removeSdc( sdc, ctx, box, b ) {
 		b.disabled = true;
 		say( box, 'Deleting…' );
-		api.postWithToken( 'csrf', {
+		post( {
 			action: 'wbremoveclaims',
 			claim: sdc.guid,
 			baserevid: ctx.lastrevid,
@@ -664,9 +664,9 @@
 			summary: 'Removing a coordinate that contradicts the file page'
 		} ).then( function () {
 			say( box, 'Deleted. Reload to see it.' );
-		}, function ( code, data ) {
+		}, function ( why ) {
 			b.disabled = false;
-			say( box, 'Failed: ' + errorText( code, data ) );
+			say( box, 'Failed: ' + why );
 		} );
 	}
 
@@ -1234,9 +1234,37 @@
 		return line;
 	}
 
+	/**
+	 * A write, as a plain promise that settles on what the API actually said.
+	 *
+	 * mw.Api hands back a jQuery promise that resolves with several arguments
+	 * and rejects with (code, result), and chaining a native promise onto that
+	 * is where this went wrong: every edit in a run of twenty five landed
+	 * correctly and every one of them was reported as failed. Wrapping it once,
+	 * here, means the rest of the file deals with one kind of promise and the
+	 * answer comes from the response body rather than from how a thenable was
+	 * adopted.
+	 *
+	 * @param {Object} params
+	 * @return {Promise}
+	 */
+	function post( params ) {
+		return new Promise( function ( resolve, reject ) {
+			api.postWithToken( 'csrf', params ).then( function ( data ) {
+				if ( data && data.error ) {
+					reject( errorText( data.error.code, data ) );
+					return;
+				}
+				resolve( data );
+			}, function ( code, data ) {
+				reject( errorText( code, data ) );
+			} );
+		} );
+	}
+
 	function applyOne( r ) {
 		if ( r.backs === 'wikitext' ) {
-			return api.postWithToken( 'csrf', {
+			return post( {
 				action: 'wbsetclaim',
 				claim: JSON.stringify( {
 					id: r.sdc.guid,
@@ -1260,8 +1288,6 @@
 				baserevid: r.lastrevid,
 				tags: 'ToolSDC',
 				summary: 'Coordinates from the file page, which the camera EXIF agrees with'
-			} ).then( null, function ( code, data ) {
-				throw errorText( code, data );
 			} );
 		}
 		// The batch only ever writes structured data. Rewriting somebody's
