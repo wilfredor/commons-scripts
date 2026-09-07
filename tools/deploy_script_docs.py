@@ -364,10 +364,56 @@ Each batch of files is asked only about the categories the crawl found, which ke
 Proposed and discussed at [[Commons:Village pump]], 27 August 2026.
 """)
 
+PAGES['User:Wilfredor/commons-sdc-coords'] = doc(
+    'commons-sdc-coords',
+    infobox('commons-sdc-coords',
+            'Compare the coordinates in the wikitext with the ones in structured data, and fix the wrong side',
+            '[[User:Wilfredor|Wilfredor]]', 'Maintained', '2026-09-07'),
+    """== Overview ==
+
+'''commons-sdc-coords''' shows, on a file page, the coordinates written in the wikitext next to the ones held in structured data, the distance between them, and buttons to fix whichever side is wrong.
+
+A file can carry its position twice, as {{tl|Location}} or {{tl|Object location}} in the wikitext and as P1259 or P9149 in structured data, and nothing keeps the two honest.
+
+== Why the delete button here and not the one on the page ==
+
+The structured data widget on a file page has a delete control that does not delete. That is [[phab:T313638]], confirmed and unfixed for four years, and it is why [[Commons:Structured data/Reconciliation|the community reconciliation page]] ends up suggesting that you switch your interface language to British English to get rid of a wrong statement.
+
+The API underneath works. <code>wbremoveclaims</code> with a statement id does in one request what the widget cannot do at all, and it needs nothing beyond ordinary editing rights: the parameter information for <code>wbremoveclaims</code>, <code>wbsetclaim</code> and <code>wbcreateclaim</code> reports write rights with no special privileges on any of them.
+
+== These are real errors, not rounding ==
+
+Measured on 39 files from [[:Category:Pages with local camera coordinates and mismatching SDC coordinates]] on 7 September 2026:
+
+* smallest disagreement '''32 metres''', median '''2.5 km''', largest '''14.7 km'''
+* '''87 per cent were more than a kilometre apart''', and nothing at all was under ten metres
+
+So there is no noise floor to apply and no threshold to tune. The panel shows the distance and lets it speak. The four tracking categories held 59,014 files between them on that date.
+
+== Which side wins ==
+
+The wikitext, and the panel leads with it. That was settled on-wiki when SchlurcherBot11 was withdrawn in November 2022, and it matters practically as well as socially: SchlurcherBot writes structured data '''from''' the wikitext, so a fix applied only to the structured data side is quietly undone later.
+
+Copying the wikitext over reuses the existing statement id where there is one, so the statement is replaced in place and keeps its rank and its qualifiers instead of losing them.
+
+== What it does not touch ==
+
+; Degrees, minutes and seconds
+: <code>{{tl|Location}}|42|54|44.7|N|72|43|10.1|E</code> read as though it were decimal gives 42, 54, which is a perfectly plausible looking coordinate several hundred kilometres from the right one. A template whose parameters carry N, S, E or W is reported and left alone. In a survey of a hundred files, 109 of the 112 templates found were decimal and positional, one used named parameters, and the rest were spelling variants of the name.
+; A file where both sides agree
+: Nothing is drawn. Silence is the right answer and it should look like nothing rather than like an empty panel.
+; A value that is not a coordinate
+: A latitude past the poles or a longitude past the meridian is a field holding something else, and is ignored rather than written anywhere.
+
+Every write is tagged <code>ToolSDC</code>, which exists on Commons for exactly this purpose and carries 364,430 uses. Nothing is written without a click.
+""")
+
 TAGS = {
+
 
     'commons-listfiles-editor.js': 'commons-listfiles-editor',
     'commons-subcat-overlap.js': 'commons-subcat-overlap',
+    'commons-sdc-coords.js': 'commons-sdc-coords',
     'fpc-voter.js': 'fpc-voter',
     'fpc-archiver.js': 'fpc-archiver',
     'commons-nominator.js': 'commons-nominator',

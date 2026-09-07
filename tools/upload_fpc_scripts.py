@@ -160,7 +160,7 @@ USAGE = """Deploy the Commons user scripts.
 
     python3 tools/upload_fpc_scripts.py "<edit summary>" <target> [<target> ...]
 
-Targets: voter, nominator, archiver, batch, listfiles, subcat
+Targets: voter, nominator, archiver, batch, listfiles, subcat, coords
 
 The first argument becomes the EDIT SUMMARY on Commons, so a flag typed there
 ends up in the page history. Passing something that looks like a flag stops the
@@ -199,6 +199,9 @@ def main():
     if "subcat" in targets:
         print(upload(c, "commons-subcat-overlap.js",
                      "User:Wilfredor/commons-subcat-overlap.js", summary))
+    if "coords" in targets:
+        print(upload(c, "commons-sdc-coords.js",
+                     "User:Wilfredor/commons-sdc-coords.js", summary))
 
 
 if __name__ == "__main__":

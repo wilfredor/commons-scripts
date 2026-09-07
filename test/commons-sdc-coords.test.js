@@ -1,0 +1,174 @@
+/**
+ * Tests for commons-sdc-coords.js.
+ *
+ * The dangerous function here is parseLocation. Everything else reports; this
+ * one produces a number that a later click writes to the wiki, and the way it
+ * can be wrong is not by failing but by succeeding on the wrong reading. A
+ * template written in degrees and minutes, read as decimal, gives a coordinate
+ * that looks entirely reasonable and is in another country.
+ */
+'use strict';
+var assert = require( 'assert' );
+var path = require( 'path' );
+var lib = require( path.join( __dirname, '..', 'src', 'commons-sdc-coords.js' ) );
+
+var pass = 0;
+function t( name, fn ) {
+	fn();
+	pass++;
+	console.log( '  ok  ' + name );
+}
+
+var CAMERA = [ 'location', 'location dec' ];
+var OBJECT = [ 'object location', 'object location dec' ];
+
+/* --------------------------------------------------------- parseLocation */
+
+t( 'reads the positional decimal form, which is 97 per cent of them', function () {
+	// Real wikitext from Category:Pages with local camera coordinates and
+	// mismatching SDC coordinates.
+	var got = lib.parseLocation( '{{Location|42.91243197491601|72.7194743189074|0.0}}', CAMERA );
+	assert.equal( got.lat, 42.91243197491601 );
+	assert.equal( got.lon, 72.7194743189074 );
+} );
+
+t( 'reads it with a trailing region or source parameter', function () {
+	var got = lib.parseLocation( '{{Location|55.27089|14.75584|source:Panoramio}}', CAMERA );
+	assert.equal( got.lat, 55.27089 );
+	assert.equal( got.lon, 14.75584 );
+} );
+
+t( 'reads the dec variant of the name', function () {
+	var got = lib.parseLocation( '{{Location dec|53.81159|-2.63340|region:GB_heading:315}}', CAMERA );
+	assert.equal( got.lon, -2.6334 );
+} );
+
+t( 'reads named lat and lon parameters', function () {
+	var got = lib.parseLocation(
+		'{{Object location|lat=37.77489152722613|lon=140.9749747745043}}', OBJECT );
+	assert.equal( got.lat, 37.77489152722613 );
+	assert.equal( got.lon, 140.9749747745043 );
+} );
+
+t( 'REFUSES degrees, minutes and seconds instead of misreading it', function () {
+	// This is the one that matters. Read as decimal it gives 42, 54, which is
+	// a plausible looking coordinate several hundred kilometres away, and a
+	// tool that writes that silently is worse than no tool at all.
+	var got = lib.parseLocation( '{{Location|42|54|44.7|N|72|43|10.1|E}}', CAMERA );
+	assert.equal( got.dms, true );
+	assert.equal( got.lat, undefined );
+} );
+
+t( 'a camera template is not an object template', function () {
+	var wt = '{{Object location|35.269781|136.2487487}}';
+	assert.equal( lib.parseLocation( wt, CAMERA ), null );
+	assert.equal( lib.parseLocation( wt, OBJECT ).lat, 35.269781 );
+} );
+
+t( 'nothing at all is null, which is not the same as unreadable', function () {
+	assert.equal( lib.parseLocation( 'A file with no coordinates.', CAMERA ), null );
+	assert.equal( lib.parseLocation( '', CAMERA ), null );
+} );
+
+t( 'a value outside the earth is not a rounded coordinate', function () {
+	// 999 is a field holding something that is not a latitude.
+	assert.equal( lib.parseLocation( '{{Location|999|12.5}}', CAMERA ), null );
+	assert.equal( lib.parseLocation( '{{Location|45.1|200.4}}', CAMERA ), null );
+} );
+
+/* -------------------------------------------------------------- haversine */
+
+t( 'the distance is right at a scale a reader can check', function () {
+	// One degree of latitude is about 111 km anywhere on earth.
+	var d = lib.haversine( 0, 0, 1, 0 );
+	assert.ok( Math.abs( d - 111195 ) < 200, String( d ) );
+} );
+
+t( 'the same point twice is zero', function () {
+	assert.equal( Math.round( lib.haversine( 42.9, 72.7, 42.9, 72.7 ) ), 0 );
+} );
+
+t( 'the real sample from the category comes out at the measured distance', function () {
+	// File:"Almaty"ensiklopediasy,1983 jylgy basylym.jpg, read live on
+	// 7 September 2026: wikitext 42.91243197491601, 72.7194743189074 against
+	// P1259 42.912517, 72.720123.
+	var d = lib.haversine( 42.91243197491601, 72.7194743189074, 42.912517, 72.720123 );
+	assert.ok( d > 40 && d < 80, 'about 55 metres, got ' + d );
+} );
+
+/* ---------------------------------------------------------- formatDistance */
+
+t( 'metres below a kilometre, kilometres above it', function () {
+	assert.equal( lib.formatDistance( 55.4 ), '55 m' );
+	assert.equal( lib.formatDistance( 999 ), '999 m' );
+	assert.equal( lib.formatDistance( 2515 ), '2.5 km' );
+	assert.equal( lib.formatDistance( 14752 ), '15 km' );
+} );
+
+/* ---------------------------------------------------------------- sdcCoord */
+
+t( 'reads the statement with its guid and rank', function () {
+	var entity = { statements: { P1259: [ {
+		id: 'M130591895$24D19A37-3E0B-4CDD-B6A4-59BFE4E07D1F',
+		rank: 'normal',
+		mainsnak: { snaktype: 'value', datavalue: {
+			type: 'globecoordinate',
+			value: { latitude: 42.912517, longitude: 72.720123, precision: 1e-6 } } }
+	} ] } };
+	var got = lib.sdcCoord( entity, 'P1259' );
+	assert.equal( got.lat, 42.912517 );
+	assert.ok( /^M130591895\$/.test( got.guid ), 'the guid is what wbremoveclaims needs' );
+	assert.equal( got.extra, 0 );
+} );
+
+t( 'a novalue or somevalue statement is not a coordinate', function () {
+	var entity = { statements: { P1259: [
+		{ id: 'X', mainsnak: { snaktype: 'novalue' } }
+	] } };
+	assert.equal( lib.sdcCoord( entity, 'P1259' ), null );
+} );
+
+t( 'a second statement on the property is counted, not hidden', function () {
+	var one = { mainsnak: { snaktype: 'value', datavalue: { value: { latitude: 1, longitude: 2 } } }, id: 'A' };
+	var two = { mainsnak: { snaktype: 'value', datavalue: { value: { latitude: 3, longitude: 4 } } }, id: 'B' };
+	assert.equal( lib.sdcCoord( { statements: { P1259: [ one, two ] } }, 'P1259' ).extra, 1 );
+} );
+
+t( 'an entity with no claims at all is null, not an exception', function () {
+	assert.equal( lib.sdcCoord( {}, 'P1259' ), null );
+	assert.equal( lib.sdcCoord( null, 'P1259' ), null );
+} );
+
+/* ----------------------------------------------------------------- verdict */
+
+t( 'says nothing when there is nothing to say', function () {
+	assert.equal( lib.verdict( null, null ).state, 'none' );
+} );
+
+t( 'agreement is silence, not a panel', function () {
+	var p = { lat: 42.9, lon: 72.7 };
+	assert.equal( lib.verdict( p, { lat: 42.9, lon: 72.7 } ).state, 'agree' );
+} );
+
+t( 'a real disagreement is reported with its distance', function () {
+	var v = lib.verdict( { lat: 42.91243, lon: 72.71947 }, { lat: 42.912517, lon: 72.720123 } );
+	assert.equal( v.state, 'differ' );
+	assert.ok( v.distance > 40 && v.distance < 80 );
+} );
+
+t( 'one side missing is its own answer', function () {
+	assert.equal( lib.verdict( { lat: 1, lon: 2 }, null ).state, 'missing-sdc' );
+	assert.equal( lib.verdict( null, { lat: 1, lon: 2 } ).state, 'missing-wikitext' );
+} );
+
+t( 'degrees and minutes are reported and never compared', function () {
+	assert.equal( lib.verdict( { dms: true }, { lat: 1, lon: 2 } ).state, 'dms' );
+} );
+
+/* ----------------------------------------------------------------- mediaId */
+
+t( 'the media id is the page id with an M', function () {
+	assert.equal( lib.mediaId( 130591895 ), 'M130591895' );
+} );
+
+console.log( '\n' + pass + ' passed' );
