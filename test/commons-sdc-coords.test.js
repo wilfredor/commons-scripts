@@ -345,4 +345,60 @@ t( 'a camera template is not rewritten by an object request', function () {
 } );
 
 
+/* ----------------------------------------------------------------- rowFor */
+
+// A row that cannot be written must never reach the table, because every row
+// in the table arrives ticked. When the walk stopped routing the agreeing ones
+// away, a run of them came back saying "the batch does not rewrite wikitext".
+
+function page( wikitext, exif ) {
+	return {
+		title: 'File:X.jpg', pageid: 7,
+		revisions: [ { slots: { main: { content: wikitext } } } ],
+		imageinfo: [ { metadata: exif || [] } ]
+	};
+}
+
+function entity( lat, lon ) {
+	return { lastrevid: 9, statements: { P1259: [ {
+		id: 'g', rank: 'normal',
+		mainsnak: { snaktype: 'value', datavalue: { value: { latitude: lat, longitude: lon } } }
+	} ] } };
+}
+
+function camera( lat, lon ) {
+	return [
+		{ name: 'Make', value: 'NIKON CORPORATION' },
+		{ name: 'Model', value: 'NIKON D750' },
+		{ name: 'FNumber', value: '8' },
+		{ name: 'GPSLatitude', value: String( lat ) },
+		{ name: 'GPSLatitudeRef', value: 'N' },
+		{ name: 'GPSLongitude', value: String( lon ) },
+		{ name: 'GPSLongitudeRef', value: 'E' }
+	];
+}
+
+t( 'both sides agreeing is a stale index, not a row to write', function () {
+	var r = lib.rowFor( page( '{{Location|41.3851|2.1734}}' ), entity( 41.3851, 2.1734 ) );
+	assert.equal( r.stale, true );
+	assert.equal( r.backs, undefined, 'nothing about it is writable' );
+} );
+
+t( 'the camera backing the wikitext is the one writable row', function () {
+	var r = lib.rowFor(
+		page( '{{Location|41.3851|2.1734}}', camera( 41.3851, 2.1734 ) ),
+		entity( 41.40801, 2.19901 ) );
+	assert.equal( r.stale, undefined );
+	assert.equal( r.backs, 'wikitext' );
+} );
+
+t( 'no camera GPS leaves the row undecided, never writable', function () {
+	var r = lib.rowFor( page( '{{Location|41.3851|2.1734}}' ), entity( 41.40801, 2.19901 ) );
+	assert.equal( r.backs, 'undecided' );
+} );
+
+t( 'no coordinate on either side is not a row at all', function () {
+	assert.equal( lib.rowFor( page( 'no template here' ), {} ), null );
+} );
+
 console.log( '\n' + pass + ' passed' );

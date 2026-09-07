@@ -450,6 +450,29 @@
 		return 'M' + pageid;
 	}
 
+	function rowFor( p, entity ) {
+		var rev = p.revisions && p.revisions[ 0 ],
+			wikitext = ( rev && rev.slots && rev.slots.main && rev.slots.main.content ) || '',
+			ii = p.imageinfo && p.imageinfo[ 0 ],
+			local = parseLocation( wikitext, PAIRS[ 0 ].templates ),
+			sdc = sdcCoord( entity, PAIRS[ 0 ].prop ),
+			exif = exifCoord( ii && ii.metadata ),
+			v = verdict( local, sdc );
+		if ( v.state === 'agree' ) {
+			// Both sides say the same thing and the category still lists it.
+			// Not a fault to fix, an index to refresh.
+			return { title: p.title, stale: true };
+		}
+		if ( v.state !== 'differ' ) {
+			return null;
+		}
+		return {
+			title: p.title, pageid: p.pageid, wikitext: wikitext,
+			local: local, sdc: sdc, exif: exif, distance: v.distance,
+			backs: classify( local, sdc, exif ), lastrevid: entity.lastrevid
+		};
+	}
+
 	if ( typeof module !== 'undefined' && module.exports ) {
 		module.exports = {
 			haversine: haversine,
@@ -462,6 +485,7 @@
 			replaceLocation: replaceLocation,
 			verdict: verdict,
 			mediaId: mediaId,
+			rowFor: rowFor,
 			PAIRS: PAIRS
 		};
 		return;
@@ -1011,10 +1035,16 @@
 					var ents = ( e && e.entities ) || {};
 					pages.forEach( function ( p ) {
 						var row = rowFor( p, ents[ mediaId( p.pageid ) ] || {} );
-						if ( row ) {
-							state.rows.push( row );
-							state.ui.table.appendChild( drawRow( row, state ) );
+						if ( !row ) {
+							return;
 						}
+						if ( row.stale ) {
+							// Nothing to correct, only an index to refresh.
+							state.stale.push( row.title );
+							return;
+						}
+						state.rows.push( row );
+						state.ui.table.appendChild( drawRow( row, state ) );
 					} );
 					tick( state );
 					if ( state.stopped || !( d[ 'continue' ] && d[ 'continue' ].gcmcontinue ) ) {
@@ -1062,7 +1092,7 @@
 	function countDecided( state ) {
 		var n = 0, i;
 		for ( i = 0; i < state.rows.length; i++ ) {
-			if ( state.rows[ i ].backs !== 'undecided' ) {
+			if ( state.rows[ i ].backs === 'wikitext' ) {
 				n++;
 			}
 		}
@@ -1106,29 +1136,6 @@
 				} ) :
 				null;
 		} );
-	}
-
-	function rowFor( p, entity ) {
-		var rev = p.revisions && p.revisions[ 0 ],
-			wikitext = ( rev && rev.slots && rev.slots.main && rev.slots.main.content ) || '',
-			ii = p.imageinfo && p.imageinfo[ 0 ],
-			local = parseLocation( wikitext, PAIRS[ 0 ].templates ),
-			sdc = sdcCoord( entity, PAIRS[ 0 ].prop ),
-			exif = exifCoord( ii && ii.metadata ),
-			v = verdict( local, sdc );
-		if ( v.state === 'agree' ) {
-			// Both sides say the same thing and the category still lists it.
-			// Not a fault to fix, an index to refresh.
-			return { title: p.title, stale: true };
-		}
-		if ( v.state !== 'differ' ) {
-			return null;
-		}
-		return {
-			title: p.title, pageid: p.pageid, wikitext: wikitext,
-			local: local, sdc: sdc, exif: exif, distance: v.distance,
-			backs: classify( local, sdc, exif ), lastrevid: entity.lastrevid
-		};
 	}
 
 	function finish( box, status, table, stop, state, d ) {
@@ -1293,7 +1300,11 @@
 	function drawRow( r, state ) {
 		var line = el( 'div', 'sdcco-row' ),
 			cb;
-		if ( r.backs === 'undecided' ) {
+		// The test is for the one value that can be written, not against the
+		// one that cannot. Asking "is it undecided" ticked every row that was
+		// neither, and a run of them came back saying the batch does not
+		// rewrite wikitext, which is true and was nobody's intention.
+		if ( r.backs !== 'wikitext' ) {
 			line.appendChild( el( 'span', 'sdcco-k', 'no evidence' ) );
 		} else {
 			cb = document.createElement( 'input' );
@@ -1309,7 +1320,7 @@
 		a.rel = 'noopener';
 		line.appendChild( a );
 		line.appendChild( el( 'span', 'sdcco-note', formatDistance( r.distance ) + ' apart' ) );
-		if ( r.backs === 'undecided' ) {
+		if ( r.backs !== 'wikitext' ) {
 			line.appendChild( el( 'span', 'sdcco-note',
 				r.exif ? 'the camera is as far from one as the other' : 'no usable camera GPS' ) );
 		} else {
