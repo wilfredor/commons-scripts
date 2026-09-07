@@ -334,9 +334,43 @@ Each batch of files is asked only about the categories the crawl found, which ke
 Proposed and discussed at [[Commons:Village pump]], 27 August 2026.
 """)
 
+PAGES['User:Wilfredor/commons-fp-qi'] = doc(
+    'commons-fp-qi',
+    infobox('commons-fp-qi',
+            'Your featured pictures that were never nominated as quality images',
+            '[[User:Wilfredor|Wilfredor]]', 'Maintained', '2026-09-07'),
+    """== Overview ==
+
+'''commons-fp-qi''' lists your own featured pictures that are not also quality images.
+
+A featured picture has already cleared a higher bar than a quality image asks for, so a featured picture without the second assessment is nearly always an oversight rather than a judgement. Finding them means opening your featured pictures one at a time and looking for the assessment, so nobody does it and the gap grows quietly.
+
+A link in the toolbox opens the list from any page. It reads [[:Category:Featured pictures by User:YourName]], asks which of those files are also in [[:Category:Quality images]], and shows the ones that are not, as a grid of thumbnails large enough to decide from. It reads fifty files per request and shows the running count while it goes.
+
+== Why it reads the category and not a search ==
+
+The obvious way to ask this is a search for the assessment template with <code>featured</code> set and <code>quality</code> unset. That was tried first and it is wrong. The template is written several ways, so the search misses quality images whose assessment does not match the pattern, and every miss is a picture offered for a nomination it already has.
+
+Measured on [[:Category:Featured pictures by User:Wilfredor]] on 7 September 2026: the search answered 245, the category answers 84. There are 212 featured pictures in it and 128 of them are already quality images. Category membership is maintained by the assessment templates themselves and does not care how they were typed.
+
+One request answers both questions for fifty files, because <code>clcategories</code> filters the returned category list down to the single category being asked about, so a file that comes back with no categories array is a file that is not in it.
+
+== What it does not do ==
+
+'''It never edits any page.''' It does not nominate either. [[User:Wilfredor/commons-nominator|commons-nominator]] already does that, and already knows what makes it safe: the five per day cap, whether the file is on the candidate list already, whether the image is the current user's own work, and how today's date heading is spaced. A second copy of any of that would be two copies of one rule in two files that can drift apart, and the cap is the one that would break first.
+
+What it adds instead is how many of today's five nominations are left, read from the same candidate list the nominator writes to, so you do not open twenty pictures for three slots. Each picture links to its own file page, where the nominator's button is.
+
+== Eligibility ==
+
+Quality images must be the work of a Wikimedian, which holds by construction for your own featured pictures, and this is why the list is limited to the logged in user. Photographic reproductions of two dimensional works of art made by a Wikimedian are eligible as well and the guidelines say so, so the paintings in the list are not mistakes. Whether a given picture is worth a nomination is not something the list tries to judge; it shows the picture at a size you can decide from.
+""")
+
 TAGS = {
+
     'commons-listfiles-editor.js': 'commons-listfiles-editor',
     'commons-subcat-overlap.js': 'commons-subcat-overlap',
+    'commons-fp-qi.js': 'commons-fp-qi',
     'fpc-voter.js': 'fpc-voter',
     'fpc-archiver.js': 'fpc-archiver',
     'commons-nominator.js': 'commons-nominator',
