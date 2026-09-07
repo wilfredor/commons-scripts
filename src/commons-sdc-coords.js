@@ -771,90 +771,231 @@
 		} );
 	}
 
+	// Reading a whole category is hundreds of requests, so it is done the way
+	// the API asks for it rather than as fast as the browser can go.
+	//
+	//   Serial, never in parallel. Each batch waits for the one before it.
+	//   maxlag=5 on every read, which is the switch that lets the servers say
+	//   "not now" when replication is behind, instead of us finding out by
+	//   being throttled.
+	//   A pause between batches. At fifty files and two requests per batch,
+	//   400ms puts the whole 19,446 file category at about seven minutes,
+	//   which is polite and still usable.
+	//   And when the answer is maxlag or 429, it waits longer and tries again
+	//   rather than hammering, doubling up to a ceiling.
+	var READ_PAUSE = 400,
+		MAX_BACKOFF = 30000;
+
+	function sleep( ms ) {
+		return new Promise( function ( resolve ) {
+			setTimeout( resolve, ms );
+		} );
+	}
+
+	/**
+	 * One read, with the server's own back pressure honoured.
+	 *
+	 * @param {Object} params
+	 * @param {number} [wait] current backoff
+	 * @return {Promise}
+	 */
+	function politeGet( params, wait ) {
+		var p = {}, k;
+		for ( k in params ) {
+			if ( Object.prototype.hasOwnProperty.call( params, k ) ) {
+				p[ k ] = params[ k ];
+			}
+		}
+		p.maxlag = 5;
+		return api.get( p ).then( null, function ( code, data ) {
+			var lag = code === 'maxlag' || ( data && data.error && data.error.code === 'maxlag' ),
+				busy = code === 'ratelimited' || ( data && data.textStatus === 'error' &&
+					data.xhr && data.xhr.status === 429 );
+			if ( !lag && !busy ) {
+				throw ( data && data.error && data.error.info ) || code || 'read failed';
+			}
+			var next = Math.min( MAX_BACKOFF, ( wait || 1000 ) * 2 );
+			return sleep( next ).then( function () {
+				return politeGet( params, next );
+			} );
+		} );
+	}
+
 	function batchPanel() {
 		styles();
 		var box = el( 'div', 'sdcco' ),
-			status = el( 'div', 'sdcco-status sdcco-note', 'Reading the files on this page…' ),
-			table = el( 'div' );
+			status = el( 'div', 'sdcco-status sdcco-note', 'Reading…' ),
+			table = el( 'div' ),
+			stop = el( 'button', null, 'Stop reading' ),
+			state = { rows: [], read: 0, stopped: false, cont: null };
 		box.appendChild( el( 'h3', null, 'Coordinates, wikitext against structured data' ) );
 		box.appendChild( status );
+		stop.type = 'button';
+		stop.addEventListener( 'click', function () {
+			state.stopped = true;
+			stop.disabled = true;
+		} );
+		box.appendChild( stop );
 		box.appendChild( table );
 		var anchor = document.querySelector( '#mw-content-text' );
 		if ( anchor ) {
 			anchor.insertBefore( box, anchor.firstChild );
 		}
+		walkCategory( box, status, table, stop, state );
+	}
 
-		var titles = galleryTitles();
-		if ( !titles.length ) {
-			status.textContent = 'No files are listed on this page.';
-			return;
+	/**
+	 * The whole category, not the two hundred the page happens to render.
+	 *
+	 * The page shows 200 of 19,446, so reading the rendered gallery would cap
+	 * the tool at one per cent of the backlog and hide the rest behind ninety
+	 * seven page loads. It pages through the category itself instead, drawing
+	 * each batch as it arrives so the first findings are usable within seconds,
+	 * and it stops the moment it is asked to. A category is only read when the
+	 * link is clicked, so nobody pays for this who did not ask.
+	 *
+	 * It starts where the reader is: a category opened at its second page
+	 * carries filefrom in the URL, and continuing from there is what somebody
+	 * working through a backlog expects.
+	 */
+	function walkCategory( box, status, table, stop, state ) {
+		var params = {
+			action: 'query',
+			generator: 'categorymembers',
+			gcmtitle: mw.config.get( 'wgPageName' ).replace( /_/g, ' ' ),
+			gcmtype: 'file',
+			gcmlimit: 50,
+			prop: 'revisions|imageinfo',
+			rvprop: 'content',
+			rvslots: 'main',
+			iiprop: 'metadata',
+			formatversion: 2
+		};
+		if ( state.cont ) {
+			params.gcmcontinue = state.cont;
+		} else {
+			var from = /[?&]filefrom=([^&]*)/.exec( location.search );
+			if ( from ) {
+				try {
+					params.gcmstartsortkeyprefix = decodeURIComponent( from[ 1 ].replace( /\+/g, ' ' ) );
+				} catch ( e ) {}
+			}
 		}
 
-		var rows = [], chain = Promise.resolve(), i;
-		for ( i = 0; i < titles.length; i += 50 ) {
-			( function ( part ) {
-				chain = chain.then( function () {
-					return readBatch( part ).then( function ( got ) {
-						rows = rows.concat( got );
-						status.textContent = 'Read ' + Math.min( titles.length, part.length + rows.length ) +
-							' of ' + titles.length + '…';
-					} );
+		politeGet( params ).then( function ( d ) {
+			var pages = ( d && d.query && d.query.pages ) || [],
+				ids = [];
+			pages.forEach( function ( p ) {
+				if ( p.pageid ) {
+					ids.push( mediaId( p.pageid ) );
+				}
+			} );
+			state.read += pages.length;
+			if ( !ids.length ) {
+				return finish( box, status, table, stop, state, d );
+			}
+			return politeGet( {
+				action: 'wbgetentities', ids: ids.join( '|' ), props: 'claims|info', formatversion: 2
+			} ).then( function ( e ) {
+				var ents = ( e && e.entities ) || {};
+				pages.forEach( function ( p ) {
+					var row = rowFor( p, ents[ mediaId( p.pageid ) ] || {} );
+					if ( row ) {
+						state.rows.push( row );
+						table.appendChild( drawRow( row, state ) );
+					}
 				} );
-			}( titles.slice( i, i + 50 ) ) );
-		}
-		chain.then( function () {
-			drawBatch( box, status, table, titles.length, rows );
-		} ).catch( function ( e ) {
-			status.textContent = 'Could not read the files: ' + ( e && e.message ? e.message : 'unknown error' );
+				say( box, state.read + ' read, ' + state.rows.length + ' disagree, ' +
+					countDecided( state ) + ' the camera settles' );
+				if ( state.stopped || !( d[ 'continue' ] && d[ 'continue' ].gcmcontinue ) ) {
+					return finish( box, status, table, stop, state, d );
+				}
+				state.cont = d[ 'continue' ].gcmcontinue;
+				return sleep( READ_PAUSE ).then( function () {
+					return walkCategory( box, status, table, stop, state );
+				} );
+			} );
+		} ).catch( function ( err ) {
+			say( box, 'Stopped after ' + state.read + ' files: ' +
+				( err && err.message ? err.message : String( err ) ) );
+			finish( box, status, table, stop, state, null );
 		} );
 	}
 
-	function drawBatch( box, status, table, total, rows ) {
-		var decided = rows.filter( function ( r ) {
-				return r.backs !== 'undecided';
-			} ),
-			boxes = [];
-
-		status.textContent = total + ' files on this page, ' + rows.length +
-			' where the two sides disagree, ' + decided.length +
-			' where the camera EXIF settles it.';
-
-		if ( !rows.length ) {
-			return;
+	function countDecided( state ) {
+		var n = 0, i;
+		for ( i = 0; i < state.rows.length; i++ ) {
+			if ( state.rows[ i ].backs !== 'undecided' ) {
+				n++;
+			}
 		}
+		return n;
+	}
 
-		rows.forEach( function ( r ) {
-			var line = el( 'div', 'sdcco-row' ),
-				cb = null;
-			if ( r.backs === 'undecided' ) {
-				line.appendChild( el( 'span', 'sdcco-k', 'no evidence' ) );
-			} else {
-				cb = document.createElement( 'input' );
-				cb.type = 'checkbox';
-				cb.checked = true;
-				cb.setAttribute( 'data-title', r.title );
-				boxes.push( { cb: cb, row: r } );
-				line.appendChild( cb );
-			}
-			var a = el( 'a', null, r.title.replace( /^File:/, '' ) );
-			a.href = mw.util.getUrl( r.title );
-			a.target = '_blank';
-			a.rel = 'noopener';
-			line.appendChild( a );
-			line.appendChild( el( 'span', 'sdcco-note', formatDistance( r.distance ) + ' apart' ) );
-			if ( r.backs === 'undecided' ) {
-				line.appendChild( el( 'span', 'sdcco-note',
-					r.exif ? 'the EXIF is as far from one as the other' : 'no usable camera GPS' ) );
-			} else {
-				line.appendChild( el( 'span', 'sdcco-near', 'EXIF backs the ' +
-					( r.backs === 'wikitext' ? 'wikitext' : 'structured data' ) ) );
-			}
-			line.appendChild( el( 'span', 'sdcco-status sdcco-note' ) );
-			r.line = line;
-			table.appendChild( line );
-		} );
+	function rowFor( p, entity ) {
+		var rev = p.revisions && p.revisions[ 0 ],
+			wikitext = ( rev && rev.slots && rev.slots.main && rev.slots.main.content ) || '',
+			ii = p.imageinfo && p.imageinfo[ 0 ],
+			local = parseLocation( wikitext, PAIRS[ 0 ].templates ),
+			sdc = sdcCoord( entity, PAIRS[ 0 ].prop ),
+			exif = exifCoord( ii && ii.metadata ),
+			v = verdict( local, sdc );
+		if ( v.state !== 'differ' ) {
+			return null;
+		}
+		return {
+			title: p.title, pageid: p.pageid, wikitext: wikitext,
+			local: local, sdc: sdc, exif: exif, distance: v.distance,
+			backs: classify( local, sdc, exif ), lastrevid: entity.lastrevid
+		};
+	}
 
-		if ( !decided.length ) {
+	function finish( box, status, table, stop, state, d ) {
+		stop.parentNode.removeChild( stop );
+		var more = d && d[ 'continue' ] && d[ 'continue' ].gcmcontinue;
+		say( box, state.read + ' files read, ' + state.rows.length +
+			' where the two sides disagree, ' + countDecided( state ) +
+			' where the camera EXIF settles it' +
+			( state.stopped && more ? '. Stopped early, there are more.' : '.' ) );
+		addApply( box, status, state );
+	}
+
+	/** One row, drawn as its batch arrives rather than at the end. */
+	function drawRow( r, state ) {
+		var line = el( 'div', 'sdcco-row' ),
+			cb;
+		if ( r.backs === 'undecided' ) {
+			line.appendChild( el( 'span', 'sdcco-k', 'no evidence' ) );
+		} else {
+			cb = document.createElement( 'input' );
+			cb.type = 'checkbox';
+			cb.checked = true;
+			state.boxes = state.boxes || [];
+			state.boxes.push( { cb: cb, row: r } );
+			line.appendChild( cb );
+		}
+		var a = el( 'a', null, r.title.replace( /^File:/, '' ) );
+		a.href = mw.util.getUrl( r.title );
+		a.target = '_blank';
+		a.rel = 'noopener';
+		line.appendChild( a );
+		line.appendChild( el( 'span', 'sdcco-note', formatDistance( r.distance ) + ' apart' ) );
+		if ( r.backs === 'undecided' ) {
+			line.appendChild( el( 'span', 'sdcco-note',
+				r.exif ? 'the camera is as far from one as the other' : 'no usable camera GPS' ) );
+		} else {
+			line.appendChild( el( 'span', 'sdcco-near', 'EXIF backs the ' +
+				( r.backs === 'wikitext' ? 'wikitext' : 'structured data' ) ) );
+		}
+		line.appendChild( el( 'span', 'sdcco-status sdcco-note' ) );
+		r.line = line;
+		return line;
+	}
+
+	/** The button, added once the reading has finished or been stopped. */
+	function addApply( box, status, state ) {
+		var boxes = state.boxes || [];
+		if ( !boxes.length ) {
 			return;
 		}
 		var go = el( 'button', null, 'Apply the ticked ones, one at a time' );
@@ -865,8 +1006,8 @@
 		} );
 		box.appendChild( go );
 		box.appendChild( el( 'div', 'sdcco-note',
-			'Each one is a separate edit under your own account, written slowly and ' +
-			'in the direction the camera EXIF points, which is not always the wikitext.' ) );
+			'Each one is a separate edit under your own account, written slowly and in the ' +
+			'direction the camera points, which is not always the wikitext.' ) );
 	}
 
 	function applySelected( boxes, status, go ) {
