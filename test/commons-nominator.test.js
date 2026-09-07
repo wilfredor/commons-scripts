@@ -32,7 +32,7 @@ global.mw = {
 };
 
 let src = fs.readFileSync( path.join( SRC, 'commons-nominator.js' ), 'utf8' );
-const exportLine = '\nif (typeof module !== "undefined" && module.exports) { module.exports = { buildQicLine, buildVicSubpage, qicTodayHeadingText, qicTodayHeadingRe, firstTemplateParam1, fragmentHasUser, countQicNomsToday, qicAlreadyNominated, vicAlreadyNominated, canonUser, sanitizeWikiField, computeOwnWork, parseAuthorField }; }\n';
+const exportLine = '\nif (typeof module !== "undefined" && module.exports) { module.exports = { buildQicLine, buildVicSubpage, qicTodayHeadingText, qicTodayHeadingRe, firstTemplateParam1, fragmentHasUser, countQicNomsToday, qicAlreadyNominated, vicAlreadyNominated, canonUser, sanitizeWikiField, computeOwnWork, parseAuthorField, withoutQi, featuredCategory }; }\n';
 src = src.replace( /\n\}\(\) \);\s*$/, exportLine + '\n}() );\n' );
 const tmp = path.join( require( 'os' ).tmpdir(), 'cn_export_' + process.pid + '.js' );
 fs.writeFileSync( tmp, src );
@@ -158,6 +158,22 @@ console.log( 'QIC already-nominated, gallery syntax' );
 ok( 'a file that is not on the list is not on the list',
     M.qicAlreadyNominated( '\nFile:Something else.jpg|{{/Nomination|x|}}',
         'File:Not on the list.jpg' ) === false );
+
+
+console.log( 'FP without QI worklist' );
+ok( 'a file with no categories array is not a quality image',
+    M.withoutQi( [ { title: 'File:A.jpg' },
+        { title: 'File:B.jpg', categories: [ { title: 'Category:Quality images' } ] } ] )
+        .map( function ( p ) { return p.title; } ).join() === 'File:A.jpg' );
+ok( 'an empty categories array counts as absent too',
+    M.withoutQi( [ { title: 'File:A.jpg', categories: [] } ] ).length === 1 );
+ok( 'nothing in, nothing out',
+    M.withoutQi( [] ).length === 0 && M.withoutQi( null ).length === 0 );
+ok( 'the source is the per-user category, not a search',
+    M.featuredCategory( 'Wilfredor' ) === 'Category:Featured pictures by User:Wilfredor' );
+// The worklist nominates through qicNominateFile, so the cap, the duplicate
+// check and the own-work rule are the ones already exercised above. That is
+// the point of it living in this file: there is nothing here to test twice.
 
 console.log( '\n' + ( fail === 0 ? '✅ ALL PASS' : '❌ FAIL' ) + ', ' + pass + ' passed, ' + fail + ' failed' );
 process.exit( fail ? 1 : 0 );

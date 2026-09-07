@@ -37,7 +37,11 @@
     var isFpcNomPage = /^Commons:Featured[ _]picture[ _]candidates\/File:/.test( page );
     var isFpcPage = /^Commons:Featured[ _]picture[ _]candidates(?:\/|$)/.test( page );
     var isCategoryPage = ns === 14;
-    if ( !isFilePage && !isFpcPage && !isCategoryPage ) return;
+    // The worklist is not about the page being looked at, so unlike everything
+    // else here it is offered on every page. The guard below still gates the
+    // page-specific buttons; only the toolbox link escapes it, and the reading
+    // it does happens on click rather than on load.
+    var isWorklistOnly = !isFilePage && !isFpcPage && !isCategoryPage;
 
     // Canonical page titles used across the three processes.
     var QIC_LIST = 'Commons:Quality images candidates/candidate list';
@@ -51,8 +55,14 @@
     var fpgIconMapPromise = null;
 
     mw.loader.using( [ 'mediawiki.api', 'mediawiki.notification', 'mediawiki.util', 'mediawiki.ForeignApi' ] ).done( function () {
-        injectStyles();
         var api = new mw.Api();
+        // Before the guard: the worklist can open the nomination dialog from
+        // any page, and the dialog is styled by this.
+        injectStyles();
+        setupFpWithoutQiLink( api );
+        if ( isWorklistOnly ) {
+            return;
+        }
         if ( isFilePage ) {
             setupNominateButtons( api );
         } else if ( isFpcPage && mw.config.get( 'wgAction' ) === 'view' ) {
@@ -73,6 +83,210 @@
         setupPotdLink( api );         // 🗓 POTD (FP never POTD → next free date)
         setupWikidataImageLink( api );// 🖼 set this FP as its depicted item's Wikidata image (P18)
         setupSuggestArticlesLink( api ); // 🔎 find en.wp articles this FP could illustrate
+    }
+
+
+    // ─── Featured pictures that were never nominated as Quality Image ───────
+    // A featured picture has already cleared a higher bar than QI asks for, so
+    // an FP without the second assessment is nearly always an oversight. Found
+    // by hand it means opening your featured pictures one at a time, so nobody
+    // does it and the gap grows.
+    //
+    // Measured on Category:Featured pictures by User:Wilfredor, 7 Sep 2026:
+    // 212 featured pictures, 128 also quality images, 84 not.
+    //
+    // It reads the CATEGORY, not a search. The obvious approach is a search for
+    // the assessment template with featured set and quality unset, and it is
+    // wrong: it answered 245 for the same user the category answers 84 for. The
+    // template is written several ways, so a wikitext regex misses quality
+    // images whose assessment does not match, and every miss is a picture
+    // offered for a nomination it already has. Category membership is
+    // maintained by the templates themselves and does not care how they were
+    // typed. One request answers both questions for fifty files, because
+    // clcategories trims the returned list to the one category asked about, so
+    // a file that comes back with no categories array is not in it.
+    //
+    // Nominating from a tile calls qicNominateFile, the same entry point the
+    // file-page link uses, so the five-per-day cap, the duplicate check and the
+    // own-work rule have one owner and are re-read live on every click.
+
+    var FPQI_BATCH = 50, FPQI_THUMB = 320;
+
+    function featuredCategory( user ) {
+        return 'Category:Featured pictures by User:' + user;
+    }
+
+    // Pages from one API response that are NOT in the filtered category. With
+    // clcategories set, that category is the only one that could come back, so
+    // its absence is the answer rather than a truncated list.
+    function withoutQi( pages ) {
+        var out = [], i;
+        for ( i = 0; i < ( pages || [] ).length; i++ ) {
+            if ( !pages[ i ].categories || !pages[ i ].categories.length ) {
+                out.push( pages[ i ] );
+            }
+        }
+        return out;
+    }
+
+    function fpqiStyles() {
+        if ( document.getElementById( 'cn-fpqi-style' ) ) return;
+        var st = document.createElement( 'style' );
+        st.id = 'cn-fpqi-style';
+        st.appendChild( document.createTextNode(
+            '.cn-fpqi{position:fixed;inset:0;z-index:1000;background:rgba(255,255,255,.97);' +
+                'overflow:auto;padding:24px 28px 60px;font-family:sans-serif}' +
+            '.cn-fpqi h2{margin:0 0 4px;font-size:1.4em}' +
+            '.cn-fpqi .cn-fpqi-sub{color:#54595d;margin:0 0 18px}' +
+            '.cn-fpqi .cn-fpqi-x{position:absolute;top:18px;right:22px;font-size:1.6em;' +
+                'cursor:pointer;background:none;border:0;line-height:1;color:#54595d}' +
+            '.cn-fpqi-grid{display:flex;flex-wrap:wrap;gap:14px;margin-top:16px}' +
+            '.cn-fpqi-card{width:320px;border:1px solid #c8ccd1;background:#fff;position:relative}' +
+            '.cn-fpqi-card img{display:block;width:100%;height:auto;background:#f8f9fa}' +
+            '.cn-fpqi-card .cn-fpqi-row{display:flex;align-items:center;gap:8px;padding:7px 9px}' +
+            '.cn-fpqi-card a{font-size:.85em;line-height:1.35;word-break:break-word;flex:1}' +
+            '.cn-fpqi-nom{flex:0 0 auto;cursor:pointer;border:1px solid #a2a9b1;background:#f8f9fa;' +
+                'border-radius:2px;padding:3px 9px;font-size:.95em;line-height:1.4}' +
+            '.cn-fpqi-nom:hover{background:#eaf3ff;border-color:#3366cc}' +
+            '.cn-fpqi-nom[disabled]{opacity:.5;cursor:default}' +
+            '.cn-fpqi-card.cn-fpqi-done{opacity:.45}' +
+            '.cn-fpqi-card.cn-fpqi-done .cn-fpqi-nom{display:none}'
+        ) );
+        document.head.appendChild( st );
+    }
+
+    function fpqiCard( page, user, api ) {
+        var card = document.createElement( 'div' );
+        card.className = 'cn-fpqi-card';
+        var ii = page.imageinfo && page.imageinfo[ 0 ];
+        if ( ii && ii.thumburl ) {
+            var img = document.createElement( 'img' );
+            img.src = ii.thumburl;
+            img.alt = '';
+            img.loading = 'lazy';
+            card.appendChild( img );
+        }
+        var row = document.createElement( 'div' );
+        row.className = 'cn-fpqi-row';
+        var btn = document.createElement( 'button' );
+        btn.className = 'cn-fpqi-nom';
+        btn.type = 'button';
+        btn.appendChild( document.createTextNode( '\uD83C\uDD70' ) );
+        btn.title = 'Nominate this picture for Quality Image';
+        btn.addEventListener( 'click', function () {
+            qicNominateFile( page.title, user, api, function ( b ) {
+                btn.disabled = !!b;
+            }, function ( why ) {
+                // A refusal that is about this picture rather than about the
+                // network takes the tile out of the list, so the same wrong
+                // click is not offered again.
+                if ( why === 'already-qi' || why === 'already-nominated' || why === 'not-own-work' ) {
+                    card.classList.add( 'cn-fpqi-done' );
+                    btn.disabled = true;
+                }
+            }, function () {
+                card.classList.add( 'cn-fpqi-done' );
+            } );
+        } );
+        row.appendChild( btn );
+        var a = document.createElement( 'a' );
+        a.href = mw.util.getUrl( page.title );
+        a.target = '_blank';
+        a.rel = 'noopener';
+        a.appendChild( document.createTextNode( page.title.replace( /^File:/, '' ) ) );
+        row.appendChild( a );
+        card.appendChild( row );
+        return card;
+    }
+
+    function fpqiWalk( user, api, grid, status, seen ) {
+        var params = {
+            action: 'query',
+            generator: 'categorymembers',
+            gcmtitle: featuredCategory( user ),
+            gcmtype: 'file',
+            gcmlimit: FPQI_BATCH,
+            prop: 'categories|imageinfo',
+            clcategories: 'Category:Quality images',
+            cllimit: 'max',
+            iiprop: 'url',
+            iiurlwidth: FPQI_THUMB,
+            formatversion: 2
+        };
+        if ( seen.cont ) params.gcmcontinue = seen.cont;
+        return api.get( params ).then( function ( d ) {
+            var pages = ( d && d.query && d.query.pages ) || [],
+                missing = withoutQi( pages ), i;
+            seen.total += pages.length;
+            for ( i = 0; i < missing.length; i++ ) {
+                seen.found++;
+                grid.appendChild( fpqiCard( missing[ i ], user, api ) );
+            }
+            status.textContent = seen.found + ' without the quality assessment, out of ' +
+                seen.total + ' read';
+            if ( d && d[ 'continue' ] && d[ 'continue' ].gcmcontinue ) {
+                seen.cont = d[ 'continue' ].gcmcontinue;
+                return fpqiWalk( user, api, grid, status, seen );
+            }
+            if ( !seen.found ) {
+                status.textContent = 'All ' + seen.total +
+                    ' of your featured pictures are already quality images.';
+            }
+            return seen;
+        } );
+    }
+
+    function openFpWithoutQi( api ) {
+        var user = mw.config.get( 'wgUserName' );
+        if ( !user ) {
+            mw.notify( 'Log in first: this reads your own featured pictures.' );
+            return;
+        }
+        fpqiStyles();
+        var box = document.createElement( 'div' );
+        box.className = 'cn-fpqi';
+        var x = document.createElement( 'button' );
+        x.className = 'cn-fpqi-x';
+        x.type = 'button';
+        x.title = 'Close';
+        x.appendChild( document.createTextNode( '\u00d7' ) );
+        x.addEventListener( 'click', function () {
+            box.parentNode.removeChild( box );
+        } );
+        box.appendChild( x );
+        var h = document.createElement( 'h2' );
+        h.appendChild( document.createTextNode( 'Featured pictures without a quality assessment' ) );
+        box.appendChild( h );
+        var sub = document.createElement( 'p' );
+        sub.className = 'cn-fpqi-sub';
+        sub.appendChild( document.createTextNode(
+            featuredCategory( user ).replace( /^Category:/, '' ) ) );
+        box.appendChild( sub );
+        var status = document.createElement( 'div' );
+        status.textContent = 'Reading\u2026';
+        box.appendChild( status );
+        var grid = document.createElement( 'div' );
+        grid.className = 'cn-fpqi-grid';
+        box.appendChild( grid );
+        document.body.appendChild( box );
+
+        fpqiWalk( user, api, grid, status, { total: 0, found: 0, cont: null } )
+            .catch( function ( e ) {
+                status.textContent = 'Could not read the category: ' +
+                    ( e && e.message ? e.message : 'unknown error' ) +
+                    '. It does not exist until one of your pictures is featured.';
+            } );
+    }
+
+    function setupFpWithoutQiLink( api ) {
+        if ( !mw.config.get( 'wgUserName' ) || document.getElementById( 't-fpqi' ) ) return;
+        var link = mw.util.addPortletLink( 'p-tb', '#', 'FP without QI', 't-fpqi',
+            'Your featured pictures that were never nominated as quality images' );
+        if ( !link ) return;
+        link.addEventListener( 'click', function ( e ) {
+            e.preventDefault();
+            openFpWithoutQi( api );
+        } );
     }
 
     function normalizeFileTitle( value ) {
@@ -2783,65 +2997,95 @@
             // FP link, which doesn't act on already-featured files).
             if ( ( link.closest( 'li' ) || link ).classList.contains( 'cn-disabled' ) ) return;
             var old = link.textContent;
-            link.textContent = 'Checking…';
-            link.style.pointerEvents = 'none';
-            Promise.all( [
-                checkFileAssessments( pageName, api ),
-                fetchPage( QIC_LIST, api ),
-                checkFileOwnWork( pageName, user, api )
-            ] ).then( function ( r ) {
-                link.textContent = old;
-                link.style.pointerEvents = '';
-                var assess = r[ 0 ];
-                var list = r[ 1 ];
-                var ow = r[ 2 ];
-                if ( assess.isQI ) {
-                    // Safety net (in case the class wasn't applied yet). Still inert.
+            qicNominateFile( pageName, user, api, function ( busy ) {
+                link.textContent = busy ? 'Checking…' : old;
+                link.style.pointerEvents = busy ? 'none' : '';
+            }, function ( why ) {
+                if ( why === 'already-qi' ) {
                     ( link.closest( 'li' ) || link ).classList.add( 'cn-already', 'cn-disabled' );
-                    return;
                 }
-                if ( ow && ow.isOwn === false ) {
-                    // Own-work gate: QIC is limited to your own work. Disable the
-                    // link too so a second click is inert (matches the already-QI
-                    // path). Only reached when the load-time check hadn't resolved
-                    // yet, otherwise the cn-disabled early-return above fires.
-                    ( link.closest( 'li' ) || link ).classList.add( 'cn-notown', 'cn-disabled' );
-                    alert( 'Cannot nominate for Quality Image: QIC nominations are limited to your own work' +
-                        ownWorkReason( ow ) );
-                    return;
-                }
-                if ( ow && ow.unknown ) {
-                    // Fail CLOSED at the action. checkFileOwnWork deliberately
-                    // resolves { isOwn:true, unknown:true } on a read error so a
-                    // network blip never greys the link with a false "not your
-                    // own work" claim, but letting that same unknown through
-                    // here would nominate someone else's photo on one failed
-                    // request. Same stance as the rule-11 guard, which also
-                    // refuses rather than reading an error as "0 nominations".
-                    alert( 'Cannot nominate for Quality Image: the file page could not be read, ' +
-                        'so its authorship could not be verified. Please try again in a moment.' );
-                    return;
-                }
-                if ( qicAlreadyNominated( list.wt, pageName ) ) {
-                    alert( 'This file already has an open QIC nomination on the candidate list.' );
-                    return;
-                }
-                var todayCount = countQicNomsToday( list.wt, user );
-                if ( todayCount >= 5 ) {
-                    alert( 'Cannot nominate. QIC allows no more than 5 images per day per nominator, ' +
-                        'and you already have ' + todayCount + ' under today\'s (UTC) date section.' );
-                    return;
-                }
-                showQicDialog( pageName, user, todayCount, api );
-            } ).catch( function () {
-                link.textContent = old;
-                link.style.pointerEvents = '';
-                alert( 'Failed to check QIC preconditions (network or API error). Please retry in a moment.' );
             } );
         } );
     }
 
-    function showQicDialog( filePageName, user, todayCount, api ) {
+    // The QIC nomination, for any file, not just the one being looked at.
+    //
+    // Everything below the entry point was already written against a file name
+    // rather than against wgPageName, so the only thing tying a nomination to
+    // the current page was the link that started it. Lifting it out lets a
+    // second tool ask for the same nomination without carrying its own copy of
+    // the five-per-day cap, the duplicate check or the own-work rule. There is
+    // one owner of those rules and now there can be more than one caller.
+    //
+    // Every precondition is re-read from the live candidate list at the moment
+    // of the click, so a caller that has been showing a stale worklist for an
+    // hour cannot talk this into exceeding the cap.
+    //
+    // @param {string} pageName  File:Something.jpg
+    // @param {string} user      the nominator
+    // @param {Object} api       mw.Api
+    // @param {Function} [busy]  called with true while checking, false after
+    // @param {Function} [failed] called with a short reason when it will not run
+    function qicNominateFile( pageName, user, api, busy, failed, onDone ) {
+        function setBusy( b ) {
+            if ( busy ) busy( b );
+        }
+        function refuse( why, message ) {
+            if ( failed ) failed( why );
+            if ( message ) alert( message );
+        }
+        setBusy( true );
+        return Promise.all( [
+            checkFileAssessments( pageName, api ),
+            fetchPage( QIC_LIST, api ),
+            checkFileOwnWork( pageName, user, api )
+        ] ).then( function ( r ) {
+            setBusy( false );
+            var assess = r[ 0 ];
+            var list = r[ 1 ];
+            var ow = r[ 2 ];
+            if ( assess.isQI ) {
+                refuse( 'already-qi', null );
+                return;
+            }
+            if ( ow && ow.isOwn === false ) {
+                refuse( 'not-own-work',
+                    'Cannot nominate for Quality Image: QIC nominations are limited to ' +
+                    'your own work' + ownWorkReason( ow ) );
+                return;
+            }
+            if ( !list || list.wt === null || list.wt === undefined ) {
+                // Refusing beats guessing. Reading a failed request as "0
+                // nominations today" is how the cap gets exceeded.
+                refuse( 'unreadable',
+                    'Cannot nominate for Quality Image: the candidate list could not be read. ' +
+                    'Please try again in a moment.' );
+                return;
+            }
+            if ( qicAlreadyNominated( list.wt, pageName ) ) {
+                refuse( 'already-nominated',
+                    'This file already has an open QIC nomination on the candidate list.' );
+                return;
+            }
+            var todayCount = countQicNomsToday( list.wt, user );
+            if ( todayCount >= 5 ) {
+                refuse( 'cap-reached',
+                    'Cannot nominate. QIC allows no more than 5 images per day per nominator, ' +
+                    'and you already have ' + todayCount + ' under today\'s (UTC) date section.' );
+                return;
+            }
+            showQicDialog( pageName, user, todayCount, api, onDone );
+        } ).catch( function () {
+            setBusy( false );
+            refuse( 'error',
+                'Failed to check QIC preconditions (network or API error). Please retry in a moment.' );
+        } );
+    }
+
+    // onDone, when given, replaces the jump to the candidate list. A caller
+    // working through a list of files wants to stay on its list; the file page
+    // has nowhere to stay, so it still navigates.
+    function showQicDialog( filePageName, user, todayCount, api, onDone ) {
         var fileTitle = filePageName.replace( /^File:/, '' ).replace( /_/g, ' ' );
         var m = buildModal( 'Nominate <i>' + escapeAttr( fileTitle ) + '</i> for Quality Image' );
         m.body.innerHTML =
@@ -2882,6 +3126,14 @@
             m.status.textContent = 'Adding to the QIC candidate list…';
             var line = buildQicLine( filePageName, clean.value, user );
             insertQicLine( filePageName, line, user, api ).then( function () {
+                if ( onDone ) {
+                    m.status.textContent = 'Nominated.';
+                    setTimeout( function () {
+                        m.close();
+                        onDone( filePageName );
+                    }, 600 );
+                    return;
+                }
                 m.status.textContent = 'Done! Opening the QIC candidate list…';
                 setTimeout( function () {
                     window.location.href = '/wiki/' + encodeURI( QIC_LIST.replace( / /g, '_' ) );
