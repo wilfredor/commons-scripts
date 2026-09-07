@@ -44,6 +44,8 @@
     var VIC_LIST = 'Commons:Valued image candidates/candidate list';
     // QIC: "No more than five images per day can be added by a single nominator."
     var QIC_DAILY_CAP = 5;
+    // COM:IG, the two megapixel floor for bitmapped images.
+    var QI_MIN_PIXELS = 2000000;
     var VIC_SUBPAGE_PREFIX = 'Commons:Valued image candidates/';
     var MONTHS = [ 'January', 'February', 'March', 'April', 'May', 'June',
         'July', 'August', 'September', 'October', 'November', 'December' ];
@@ -3159,11 +3161,12 @@
         // Identify which gallery files are Commons FPs (extmetadata Assessments).
         var fpFiles = [];
         var isQi = {};
+        var isPicture = {};
         var chain = Promise.resolve();
         for ( var i = 0; i < titles.length; i += 50 ) {
             ( function ( batch ) {
                 chain = chain.then( function () {
-                    return api.get( { action: 'query', prop: 'imageinfo', iiprop: 'extmetadata', iiextmetadatafilter: 'Assessments', titles: batch.join( '|' ), format: 'json', formatversion: 2 } ).then( function ( r ) {
+                    return api.get( { action: 'query', prop: 'imageinfo', iiprop: 'extmetadata|mediatype|size', iiextmetadatafilter: 'Assessments', titles: batch.join( '|' ), format: 'json', formatversion: 2 } ).then( function ( r ) {
                         ( ( r.query && r.query.pages ) || [] ).forEach( function ( p ) {
                             var ii = p.imageinfo && p.imageinfo[ 0 ];
                             var ass = ii && ii.extmetadata && ii.extmetadata.Assessments && ii.extmetadata.Assessments.value;
@@ -3171,6 +3174,26 @@
                             // so one request already answers both questions for every file
                             // on the page. Nothing extra is fetched for the QI button.
                             if ( ass && /quality/i.test( ass ) ) isQi[ p.title ] = true;
+                            // Quality Image is a picture assessment with a size
+                            // floor, and a category holds neither only pictures
+                            // nor only large ones. Offering to nominate a two
+                            // hour webm was the first thing this did on a real
+                            // page.
+                            //
+                            // COM:IG: "Images should have at least 2 real
+                            // megapixels of information (with the exception of
+                            // animations, videos, and SVGs)". So a bitmap under
+                            // two megapixels is a near certain fail and gets no
+                            // button; an SVG is exempt from the floor and keeps
+                            // one. A file whose dimensions did not come back is
+                            // given the benefit of the doubt, because refusing
+                            // on missing data would hide good pictures.
+                            if ( ii && ii.mediatype === 'DRAWING' ) {
+                                isPicture[ p.title ] = true;
+                            } else if ( ii && ii.mediatype === 'BITMAP' ) {
+                                isPicture[ p.title ] = !ii.width || !ii.height ||
+                                    ( ii.width * ii.height ) >= QI_MIN_PIXELS;
+                            }
                             if ( ass && /featured/i.test( ass ) ) fpFiles.push( p.title );
                         } );
                     }, function () {} );
@@ -3205,7 +3228,7 @@
             // reason rather than guessing beforehand.
             var qiButtons = [];
             titles.forEach( function ( title ) {
-                if ( isQi[ title ] ) return;
+                if ( isQi[ title ] || !isPicture[ title ] ) return;
                 var box = byTitle[ title ];
                 if ( !box || box._cnQi ) return;
                 box._cnQi = true;

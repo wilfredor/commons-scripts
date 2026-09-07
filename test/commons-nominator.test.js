@@ -32,7 +32,7 @@ global.mw = {
 };
 
 let src = fs.readFileSync( path.join( SRC, 'commons-nominator.js' ), 'utf8' );
-const exportLine = '\nif (typeof module !== "undefined" && module.exports) { module.exports = { buildQicLine, buildVicSubpage, qicTodayHeadingText, qicTodayHeadingRe, firstTemplateParam1, fragmentHasUser, countQicNomsToday, qicAlreadyNominated, vicAlreadyNominated, canonUser, sanitizeWikiField, computeOwnWork, parseAuthorField, QIC_DAILY_CAP }; }\n';
+const exportLine = '\nif (typeof module !== "undefined" && module.exports) { module.exports = { buildQicLine, buildVicSubpage, qicTodayHeadingText, qicTodayHeadingRe, firstTemplateParam1, fragmentHasUser, countQicNomsToday, qicAlreadyNominated, vicAlreadyNominated, canonUser, sanitizeWikiField, computeOwnWork, parseAuthorField, QIC_DAILY_CAP, QI_MIN_PIXELS }; }\n';
 src = src.replace( /\n\}\(\) \);\s*$/, exportLine + '\n}() );\n' );
 const tmp = path.join( require( 'os' ).tmpdir(), 'cn_export_' + process.pid + '.js' );
 fs.writeFileSync( tmp, src );
@@ -169,6 +169,14 @@ ok( 'four filed leaves one slot', Math.max( 0, M.QIC_DAILY_CAP - 4 ) === 1 );
 ok( 'five filed leaves none', Math.max( 0, M.QIC_DAILY_CAP - 5 ) === 0 );
 ok( 'a hand-filed sixth still leaves none, never a negative slot count',
     Math.max( 0, M.QIC_DAILY_CAP - 6 ) === 0 );
+
+console.log( 'QI eligibility floor' );
+// COM:IG: at least 2 real megapixels, SVGs and video excepted.
+ok( 'the floor is two megapixels', M.QI_MIN_PIXELS === 2000000 );
+ok( '1600x1250, the example the guideline gives, is just over',
+    1600 * 1250 >= M.QI_MIN_PIXELS );
+ok( '1.7 megapixels, the example the guideline rejects, is under',
+    1600 * 1063 < M.QI_MIN_PIXELS );
 
 console.log( '\n' + ( fail === 0 ? '✅ ALL PASS' : '❌ FAIL' ) + ', ' + pass + ' passed, ' + fail + ' failed' );
 process.exit( fail ? 1 : 0 );
