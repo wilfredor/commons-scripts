@@ -473,6 +473,24 @@
 		};
 	}
 
+	/**
+	 * A continuation token, checked before it is sent.
+	 *
+	 * politeGet retries maxlag and 429 and rethrows everything else, and
+	 * badcontinue is everything else. A corrupted key would therefore kill
+	 * every future run over that category after reading nothing, with no way
+	 * for the person in front of it to know why. The token has a shape, so it
+	 * can be checked: type, hex of the uppercased sortkey, page id.
+	 */
+	function goodToken( t ) {
+		return typeof t === 'string' && /^(?:file|page|subcat)\|[0-9a-fA-F]*\|\d+$/.test( t );
+	}
+
+	function tokenHex( t ) {
+		var m = /^[^|]*\|([0-9a-fA-F]*)\|/.exec( t || '' );
+		return m ? m[ 1 ].toLowerCase() : '';
+	}
+
 	if ( typeof module !== 'undefined' && module.exports ) {
 		module.exports = {
 			haversine: haversine,
@@ -486,6 +504,8 @@
 			verdict: verdict,
 			mediaId: mediaId,
 			rowFor: rowFor,
+			goodToken: goodToken,
+			tokenHex: tokenHex,
 			PAIRS: PAIRS
 		};
 		return;
@@ -852,7 +872,8 @@
 	//   And when the answer is maxlag or 429, it waits longer and tries again
 	//   rather than hammering, doubling up to a ceiling.
 	var READ_PAUSE = 400,
-		MAX_BACKOFF = 30000;
+		MAX_BACKOFF = 30000,
+		CURSOR = 'sdcco-cursor:';
 
 	function sleep( ms ) {
 		return new Promise( function ( resolve ) {
@@ -889,18 +910,26 @@
 		} );
 	}
 
-	function batchPanel() {
+	function batchPanel( random ) {
 		styles();
 		var box = el( 'div', 'sdcco sdcco-batch' ),
-			state = { rows: [], stale: [], read: 0, total: 0, stopped: false, paused: false,
-				cont: null, boxes: [], waiters: [] };
+			from = random ? null : fileFrom(),
+			// An explicit page of the category, arrived at through its own
+			// pagination, is somebody saying where to look. It outranks the
+			// cursor, which is only this tool's memory of itself.
+			saved = ( from || random ) ? null : readCursor(),
+			state = { rows: [], stale: [], read: 0, base: ( saved && saved.read ) || 0,
+				total: 0, stopped: false, paused: false, from: from,
+				random: !!random, seen: {}, dry: 0, resumed: !!saved,
+				cont: ( saved && saved.cont ) || null, boxes: [], waiters: [] };
 
 		// The controls live in a bar of their own, outside the list. A run over
 		// nineteen thousand files is something you watch and steer, and having
 		// to scroll past two hundred rows to reach the stop button is not
 		// steering it.
 		var bar = el( 'div', 'sdcco-bar' );
-		bar.appendChild( el( 'strong', null, 'Coordinates, wikitext against structured data' ) );
+		bar.appendChild( el( 'strong', null, 'Coordinates, wikitext against structured data' +
+			( random ? ', sampled at random' : '' ) ) );
 
 		var progress = document.createElement( 'progress' );
 		progress.className = 'sdcco-progress';
@@ -908,7 +937,9 @@
 		progress.max = 1;
 		bar.appendChild( progress );
 
-		var status = el( 'span', 'sdcco-status sdcco-note', 'Reading…' );
+		var status = el( 'span', 'sdcco-status sdcco-note',
+			saved ? 'Carrying on where the last run stopped, ' + saved.read + ' in…' :
+				( random ? 'Drawing at random…' : 'Reading…' ) );
 		bar.appendChild( status );
 
 		var pause = button( 'Pause', 'Stop reading for a moment, without losing what is found', function ( b ) {
@@ -933,6 +964,19 @@
 		} );
 		bar.appendChild( pause );
 		bar.appendChild( stop );
+		if ( saved ) {
+			bar.appendChild( button( 'Start over',
+				'Forget where the last run stopped and read the category from the beginning',
+				function () {
+					state.stopped = true;
+					saveCursor( null );
+					state.waiters.splice( 0 ).forEach( function ( fn ) {
+						fn();
+					} );
+					box.parentNode.removeChild( box );
+					batchPanel( false );
+				} ) );
+		}
 		box.appendChild( bar );
 
 		// The findings themselves are folded away. On a tracking category this
@@ -987,46 +1031,179 @@
 	 * carries filefrom in the URL, and continuing from there is what somebody
 	 * working through a backlog expects.
 	 */
-	function walkCategory( box, status, table, stop, state ) {
+	/**
+	 * Where the last run over this category stopped.
+	 *
+	 * A pass over nineteen thousand files is long enough that it always gets
+	 * stopped partway, and starting from the beginning every time means
+	 * reading the same first few thousand for ever and never reaching the
+	 * rest. Reading in a random order would spread the sampling out, but it
+	 * would also revisit files it has already cleared and leave others
+	 * untouched by luck, and it never promises to have covered the category.
+	 * A cursor that keeps its place does.
+	 *
+	 * Keeping it is safe because the continuation token is an absolute anchor
+	 * rather than an offset into a result set. It reads
+	 * file|<hex of the uppercased sortkey>|<pageid> and means "the member
+	 * after this one", so replaying it a day later returns the same page, and
+	 * the files this tool corrects leaving the category in between does not
+	 * disturb it. Checked against the API: the same token twice gives the same
+	 * batch, and a token built by hand from the sortkey MADRID lands on
+	 * Madrid (2 de 2).jpg.
+	 *
+	 * @return {Object|null} { cont, read, when }
+	 */
+	function categoryName() {
+		return mw.config.get( 'wgPageName' ).replace( /_/g, ' ' );
+	}
+
+	function readCursor() {
+		try {
+			return JSON.parse( window.localStorage.getItem( CURSOR + mw.config.get( 'wgPageName' ) ) );
+		} catch ( e ) {
+			return null;
+		}
+	}
+
+	function saveCursor( c ) {
+		if ( c ) {
+			if ( !goodToken( c.cont ) ) {
+				return;
+			}
+			// Two tabs on one category would otherwise clobber each other,
+			// and the loser is whichever got further. The hex is the
+			// uppercased sortkey byte for byte, so comparing it as a string
+			// is the same comparison the server makes.
+			var had = readCursor();
+			if ( had && tokenHex( had.cont ) > tokenHex( c.cont ) ) {
+				return;
+			}
+		}
+		try {
+			if ( c ) {
+				window.localStorage.setItem( CURSOR + mw.config.get( 'wgPageName' ),
+					JSON.stringify( c ) );
+			} else {
+				window.localStorage.removeItem( CURSOR + mw.config.get( 'wgPageName' ) );
+			}
+		} catch ( e ) {}
+	}
+
+	/** The category page's own pagination, when somebody arrived through it. */
+	function fileFrom() {
+		var m = /[?&]filefrom=([^&]*)/.exec( location.search );
+		if ( !m ) {
+			return null;
+		}
+		try {
+			return decodeURIComponent( m[ 1 ].replace( /\+/g, ' ' ) );
+		} catch ( e ) {
+			return null;
+		}
+	}
+
+	/**
+	 * The two ways of asking a category for fifty files.
+	 *
+	 * In order, which is what a cursor needs, and at random, which is what
+	 * somebody who only wants to find work now needs. The search index answers
+	 * incategory with sort=random and hands back the same fifty pages with
+	 * their wikitext and their EXIF, so the rest of the walk cannot tell the
+	 * difference. It cannot be paginated, sroffset on a random sort is
+	 * refused, so it is drawn again instead, and repeats are dropped.
+	 */
+	function walkParams( state ) {
 		var params = {
 			action: 'query',
-			generator: 'categorymembers',
-			gcmtitle: mw.config.get( 'wgPageName' ).replace( /_/g, ' ' ),
-			gcmtype: 'file',
-			gcmlimit: 50,
 			prop: 'revisions|imageinfo',
 			rvprop: 'content',
 			rvslots: 'main',
 			iiprop: 'metadata',
 			formatversion: 2
 		};
+		if ( state.random ) {
+			params.generator = 'search';
+			params.gsrsearch = 'incategory:"' +
+				categoryName().replace( /^Category:/, '' ) + '"';
+			params.gsrnamespace = 6;
+			params.gsrsort = 'random';
+			params.gsrlimit = 50;
+			return params;
+		}
+		params.generator = 'categorymembers';
+		params.gcmtitle = categoryName();
+		params.gcmtype = 'file';
+		params.gcmlimit = 50;
 		if ( state.cont ) {
 			params.gcmcontinue = state.cont;
-		} else {
-			var from = /[?&]filefrom=([^&]*)/.exec( location.search );
-			if ( from ) {
-				try {
-					params.gcmstartsortkeyprefix = decodeURIComponent( from[ 1 ].replace( /\+/g, ' ' ) );
-				} catch ( e ) {}
-			}
+		} else if ( state.from ) {
+			params.gcmstartsortkeyprefix = state.from;
 		}
+		return params;
+	}
+
+	var DRY_DRAWS = 3;
+
+	/** Move to the next page and remember it. */
+	function step( state, d ) {
+		if ( state.random ) {
+			return;
+		}
+		state.cont = d[ 'continue' ].gcmcontinue;
+		saveCursor( { cont: state.cont, read: state.base + state.read,
+			when: new Date().toISOString() } );
+	}
+
+	function moreToRead( state, d ) {
+		if ( !state.random ) {
+			return !!( d && d[ 'continue' ] && d[ 'continue' ].gcmcontinue );
+		}
+		if ( state.dry >= DRY_DRAWS ) {
+			return false;
+		}
+		return !state.total || state.read < state.total;
+	}
+
+	function walkCategory( box, status, table, stop, state ) {
+		var params = walkParams( state );
 
 		return whenResumed( state ).then( function () {
 			if ( state.stopped ) {
 				return finish( box, status, table, stop, state, null );
 			}
 			return politeGet( params ).then( function ( d ) {
-				var pages = ( d && d.query && d.query.pages ) || [],
+				var drawn = ( d && d.query && d.query.pages ) || [],
+					pages = [],
 					ids = [];
-				pages.forEach( function ( p ) {
-					if ( p.pageid ) {
-						ids.push( mediaId( p.pageid ) );
+				drawn.forEach( function ( p ) {
+					if ( !p.pageid || state.seen[ p.pageid ] ) {
+						return;
 					}
+					state.seen[ p.pageid ] = true;
+					pages.push( p );
+					ids.push( mediaId( p.pageid ) );
 				} );
+				// A draw that turns up nothing new means the sampling has
+				// covered what it is going to cover.
+				if ( state.random && drawn.length && !pages.length ) {
+					state.dry++;
+				} else {
+					state.dry = 0;
+				}
 				state.read += pages.length;
 				tick( state );
+				// A batch with nothing new in it is not the end. Files can be
+				// deleted between the category read and the page read, and a
+				// random draw repeats itself by nature. Stopping here would
+				// leave that hole unread for ever.
 				if ( !ids.length ) {
-					return finish( box, status, table, stop, state, d );
+					if ( state.stopped || !moreToRead( state, d ) ) {
+						return finish( box, status, table, stop, state, d );
+					}
+					step( state, d );
+					return sleep( READ_PAUSE ).then( function () {
+						return walkCategory( box, status, table, stop, state );
+					} );
 				}
 				return politeGet( {
 					action: 'wbgetentities', ids: ids.join( '|' ), props: 'claims|info',
@@ -1047,18 +1224,27 @@
 						state.ui.table.appendChild( drawRow( row, state ) );
 					} );
 					tick( state );
-					if ( state.stopped || !( d[ 'continue' ] && d[ 'continue' ].gcmcontinue ) ) {
+					if ( state.stopped || !moreToRead( state, d ) ) {
 						return finish( box, status, table, stop, state, d );
 					}
-					state.cont = d[ 'continue' ].gcmcontinue;
+					step( state, d );
 					return sleep( READ_PAUSE ).then( function () {
 						return walkCategory( box, status, table, stop, state );
 					} );
 				} );
 			} );
 		} ).catch( function ( err ) {
-			state.ui.status.textContent = 'Stopped after ' + state.read + ' files: ' +
-				( err && err.message ? err.message : String( err ) );
+			var why = ( err && err.message ) ? err.message : String( err ),
+				wedged = state.resumed && !state.read;
+			if ( wedged ) {
+				// It failed on the very first request of a resumed run, so
+				// the saved place is the likeliest thing wrong with it.
+				// Leaving it there would fail the same way for ever.
+				saveCursor( null );
+			}
+			state.ui.status.textContent = 'Stopped after ' +
+				( state.base + state.read ) + ' files: ' + why +
+				( wedged ? '. The saved place was dropped, the next run reads from the beginning.' : '' );
 			finish( box, status, table, stop, state, null );
 		} );
 	}
@@ -1079,10 +1265,11 @@
 			return;
 		}
 		if ( state.total ) {
-			ui.progress.value = Math.min( state.read, state.total );
+			ui.progress.value = Math.min( state.base + state.read, state.total );
 			ui.progress.removeAttribute( 'data-indeterminate' );
 		}
-		ui.status.textContent = state.read + ( state.total ? ' of ' + state.total : '' ) +
+		ui.status.textContent = ( state.base + state.read ) +
+			( state.total ? ' of ' + state.total : '' ) +
 			' read, ' + state.rows.length + ' disagree, ' + countDecided( state ) + ' settled' +
 			( state.paused ? ' (paused)' : '' );
 		ui.summary.textContent = state.rows.length ?
@@ -1143,13 +1330,33 @@
 		ui.pause.parentNode.removeChild( ui.pause );
 		ui.stop.parentNode.removeChild( ui.stop );
 		var more = d && d[ 'continue' ] && d[ 'continue' ].gcmcontinue;
-		if ( state.total ) {
-			ui.progress.value = state.stopped ? state.read : ( state.total || state.read );
+		if ( !state.random && d && d.query ) {
+			// state.cont is only assigned once a batch has been accepted, and
+			// Stop returns before that, so it still holds the token that
+			// began the batch just read. The response has the true next page.
+			if ( more ) {
+				saveCursor( { cont: more, read: state.base + state.read,
+					when: new Date().toISOString() } );
+			} else {
+				// The end of the category. The next run starts over.
+				saveCursor( null );
+			}
 		}
-		ui.status.textContent = state.read + ' read, ' + state.rows.length +
+		if ( state.total ) {
+			ui.progress.value = state.stopped ?
+				( state.base + state.read ) : ( state.total || state.read );
+		}
+		ui.status.textContent = state.read + ' read here, ' + state.rows.length +
 			' disagree, ' + countDecided( state ) + ' the camera settles' +
 			( state.stale.length ? ', ' + state.stale.length + ' already agree' : '' ) +
-			( state.stopped && more ? '. Stopped early, there are more.' : '.' );
+			( state.random ?
+				( state.stopped ? '. Stopped. Every run draws a different sample.' :
+					'. The draws stopped turning up anything new.' ) :
+				( state.stopped && more ?
+					'. Stopped ' + ( state.base + state.read ) + ' into the category. ' +
+						'The next run carries on from here.' :
+					( d && !more ? '. That is the whole category, the next run starts over.' :
+						'.' ) ) );
 		ui.summary.textContent = state.rows.length ?
 			'Show the ' + state.rows.length + ' that disagree' : 'Nothing to show';
 		addApply( box, state );
@@ -1440,18 +1647,23 @@
 	}
 
 	function setupCategory() {
-		var link = mw.util.addPortletLink( 'p-cactions', '#', 'Reconcile coordinates',
-			'ca-sdcco', 'Compare the wikitext and structured data coordinates of the files on this page' );
-		if ( !link ) {
-			return;
-		}
-		link.addEventListener( 'click', function ( e ) {
-			e.preventDefault();
-			if ( document.querySelector( '.sdcco' ) ) {
+		function entry( label, id, tip, random ) {
+			var link = mw.util.addPortletLink( 'p-cactions', '#', label, id, tip );
+			if ( !link ) {
 				return;
 			}
-			batchPanel();
-		} );
+			link.addEventListener( 'click', function ( e ) {
+				e.preventDefault();
+				if ( document.querySelector( '.sdcco' ) ) {
+					return;
+				}
+				batchPanel( random );
+			} );
+		}
+		entry( 'Reconcile coordinates', 'ca-sdcco',
+			'Read the category in order, carrying on from where the last run stopped', false );
+		entry( 'Reconcile a random sample', 'ca-sdcco-rand',
+			'Draw fifty files at a time from anywhere in the category', true );
 	}
 
 	function start() {

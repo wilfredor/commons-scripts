@@ -401,4 +401,40 @@ t( 'no coordinate on either side is not a row at all', function () {
 	assert.equal( lib.rowFor( page( 'no template here' ), {} ), null );
 } );
 
+/* ------------------------------------------------------------ the cursor */
+
+// The continuation token is not opaque, it is file|hex of the uppercased
+// sortkey|pageid, and the API accepts one built by hand: file|hex("MADRID")|0
+// lands on Madrid (2 de 2).jpg. That is why a run can be stopped and picked up
+// a day later, and why the token can be checked before it is sent. politeGet
+// retries maxlag and 429 and rethrows everything else, badcontinue included,
+// so a corrupted one would kill every future run over that category.
+
+var REAL = 'file|274144414d20414e442045564527|149808686';
+
+t( 'a real token passes', function () {
+	assert.equal( lib.goodToken( REAL ), true );
+} );
+
+t( 'rubbish in the saved place does not reach the API', function () {
+	assert.equal( lib.goodToken( 'garbage' ), false );
+	assert.equal( lib.goodToken( 'file|274144|' ), false );
+	assert.equal( lib.goodToken( 'file|zzzz|1' ), false, 'not hex' );
+	assert.equal( lib.goodToken( '1788820000|149808686' ), false, 'a timestamp token, wrong sort' );
+	assert.equal( lib.goodToken( null ), false );
+	assert.equal( lib.goodToken( { cont: REAL } ), false );
+} );
+
+t( 'a subcat or page token is still a token', function () {
+	assert.equal( lib.goodToken( 'page|4142|7' ), true );
+	assert.equal( lib.goodToken( 'subcat|4142|7' ), true );
+} );
+
+t( 'the hex compares as a string the way the sortkey compares as bytes', function () {
+	// M sorts before Z, and the hex of their uppercased sortkeys does too.
+	assert.ok( lib.tokenHex( 'file|4d41445249|1' ) < lib.tokenHex( 'file|5a5552494348|1' ) );
+	assert.equal( lib.tokenHex( 'file|4D41|9' ), '4d41', 'case folded, the API takes either' );
+	assert.equal( lib.tokenHex( 'nonsense' ), '' );
+} );
+
 console.log( '\n' + pass + ' passed' );
