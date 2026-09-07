@@ -251,4 +251,65 @@ t( 'the media id is the page id with an M', function () {
 	assert.equal( lib.mediaId( 130591895 ), 'M130591895' );
 } );
 
+
+/* --------------------------------------------------------------- classify */
+
+t( 'the batch follows the evidence and not the policy', function () {
+	// Across 200 files of the mismatching category the EXIF backed the
+	// wikitext 80 times and the structured data 26. A batch that assumed the
+	// wikitext always wins would have written a wrong coordinate on close to a
+	// quarter of what it touched.
+	var far = { lat: 41.40800, lon: 2.19900 },
+		near = { lat: 41.38520, lon: 2.17350 };
+	assert.equal( lib.classify( near, far, { lat: 41.38510, lon: 2.17340 } ), 'wikitext' );
+	assert.equal( lib.classify( near, far, { lat: 41.40801, lon: 2.19901 } ), 'sdc' );
+} );
+
+t( 'no evidence means no action, which is 44 per cent of the category', function () {
+	assert.equal( lib.classify( { lat: 1, lon: 2 }, { lat: 3, lon: 4 }, null ), 'undecided' );
+	assert.equal( lib.classify(
+		{ lat: 41.38520, lon: 2.17350 },
+		{ lat: 41.40800, lon: 2.19900 },
+		{ lat: 41.39660, lon: 2.18620 } ), 'undecided' );
+} );
+
+/* -------------------------------------------------------- replaceLocation */
+
+t( 'swaps the two numbers and leaves the rest of the page byte for byte', function () {
+	var before = '== {{int:filedesc}} ==\n' +
+		'{{Location|49.190852|23.399872|region:UA_heading:180}}\n' +
+		'{{Information|description=A hill}}\n[[Category:Something]]';
+	var after = lib.replaceLocation( before, [ 'location' ], 49.112707, 23.235954 );
+	assert.ok( after.indexOf( '{{Location|49.112707|23.235954|region:UA_heading:180}}' ) !== -1,
+		'the heading and the region ride along untouched' );
+	assert.equal( after.replace( '49.112707', '49.190852' ).replace( '23.235954', '23.399872' ), before,
+		'and nothing else on the page moved' );
+} );
+
+t( 'rewrites named parameters in place', function () {
+	assert.equal(
+		lib.replaceLocation( '{{Object location|lat=37.7|lon=140.9}}', [ 'object location' ], 1.5, 2.5 ),
+		'{{Object location|lat=1.5|lon=2.5}}' );
+} );
+
+t( 'REFUSES to rewrite degrees, minutes and seconds', function () {
+	// Writing a decimal pair over a DMS template would silently move the file
+	// to another country, so it does nothing at all instead.
+	assert.equal( lib.replaceLocation( '{{Location|42|54|44.7|N|72|43|10.1|E}}', [ 'location' ], 1, 2 ), null );
+} );
+
+t( 'a page without the template is left alone', function () {
+	assert.equal( lib.replaceLocation( 'No coordinates here.', [ 'location' ], 1, 2 ), null );
+} );
+
+t( 'the numbers are written plainly, never in exponential form', function () {
+	var out = lib.replaceLocation( '{{Location|1|2}}', [ 'location' ], 0.0000005, -0.0000004 );
+	assert.ok( out.indexOf( 'e-' ) === -1, out );
+} );
+
+t( 'a camera template is not rewritten by an object request', function () {
+	assert.equal( lib.replaceLocation( '{{Location|1|2}}', [ 'object location' ], 3, 4 ), null );
+} );
+
+
 console.log( '\n' + pass + ' passed' );

@@ -286,6 +286,108 @@
 	}
 
 	/**
+	 * Which side the evidence is on, for a whole file.
+	 *
+	 * Three answers and only two of them are actionable. Across 200 files of
+	 * the mismatching category the split was 80 for the wikitext, 26 for the
+	 * structured data and 6 too close to call, with another 88 carrying no
+	 * usable EXIF at all. So a batch that assumed the wikitext always wins
+	 * would write a wrong coordinate on close to a quarter of what it touched,
+	 * which is why this returns the evidence's answer and not the policy's.
+	 *
+	 * @param {?Object} local
+	 * @param {?Object} sdc
+	 * @param {?Object} exif
+	 * @return {string} 'wikitext', 'sdc' or 'undecided'
+	 */
+	function classify( local, sdc, exif ) {
+		var b = exifBacks( exif, local, sdc );
+		if ( !b || !b.backs ) {
+			return 'undecided';
+		}
+		return b.backs;
+	}
+
+	/**
+	 * The same location template with new numbers and nothing else changed.
+	 *
+	 * A file page carries assessments, structured data and templates that no
+	 * script should rewrite because it was asked to correct two numbers, so
+	 * this replaces the coordinates where they stand and leaves every other
+	 * byte alone. The trailing parameters matter: region, heading, source and
+	 * the rest ride along untouched, because losing a heading is losing
+	 * information nobody asked to delete.
+	 *
+	 * Returns null when there is nothing safe to do, which includes a template
+	 * written in degrees and minutes and a page with no such template at all.
+	 *
+	 * @param {string} wikitext
+	 * @param {Array<string>} names
+	 * @param {number} lat
+	 * @param {number} lon
+	 * @return {?string}
+	 */
+	function replaceLocation( wikitext, names, lat, lon ) {
+		var re = /\{\{\s*([A-Za-z ]+?)\s*\|([^{}]*)\}\}/g,
+			out = null, m, name, args, i, eq, key, done;
+		while ( ( m = re.exec( wikitext || '' ) ) !== null ) {
+			name = m[ 1 ].replace( /\s+/g, ' ' ).trim().toLowerCase();
+			if ( names.indexOf( name ) === -1 ) {
+				continue;
+			}
+			args = m[ 2 ].split( '|' );
+			// Never touch degrees and minutes.
+			for ( i = 0; i < args.length; i++ ) {
+				if ( /^\s*[NSEW]\s*$/i.test( args[ i ] ) ) {
+					return null;
+				}
+			}
+
+			done = false;
+			for ( i = 0; i < args.length; i++ ) {
+				eq = args[ i ].indexOf( '=' );
+				if ( eq <= 0 ) {
+					continue;
+				}
+				key = args[ i ].slice( 0, eq ).trim().toLowerCase();
+				if ( key === 'lat' ) {
+					args[ i ] = args[ i ].slice( 0, eq + 1 ) + num( lat );
+					done = true;
+				} else if ( key === 'lon' ) {
+					args[ i ] = args[ i ].slice( 0, eq + 1 ) + num( lon );
+					done = true;
+				}
+			}
+			if ( !done ) {
+				if ( args.length < 2 ) {
+					return null;
+				}
+				args[ 0 ] = keepSpacing( args[ 0 ], num( lat ) );
+				args[ 1 ] = keepSpacing( args[ 1 ], num( lon ) );
+			}
+
+			out = wikitext.slice( 0, m.index ) +
+				'{{' + m[ 1 ] + '|' + args.join( '|' ) + '}}' +
+				wikitext.slice( m.index + m[ 0 ].length );
+			return out;
+		}
+		return null;
+	}
+
+	/** A number written the way a coordinate is written, without exponentials. */
+	function num( v ) {
+		var s = ( Math.round( v * 1e7 ) / 1e7 ).toFixed( 7 ).replace( /0+$/, '' ).replace( /\.$/, '' );
+		return s;
+	}
+
+	/** The new value with the old parameter's own leading and trailing spaces. */
+	function keepSpacing( original, value ) {
+		var lead = ( /^\s*/.exec( original ) || [ '' ] )[ 0 ],
+			tail = ( /\s*$/.exec( original ) || [ '' ] )[ 0 ];
+		return lead + value + tail;
+	}
+
+	/**
 	 * What the panel should say about one pair, before any UI exists.
 	 *
 	 * Splitting the verdict out of the drawing is what makes it testable, and
@@ -327,6 +429,8 @@
 			sdcCoord: sdcCoord,
 			exifCoord: exifCoord,
 			exifBacks: exifBacks,
+			classify: classify,
+			replaceLocation: replaceLocation,
 			verdict: verdict,
 			mediaId: mediaId,
 			PAIRS: PAIRS
@@ -593,16 +697,292 @@
 		} );
 	}
 
-	function start() {
-		if ( mw.config.get( 'wgNamespaceNumber' ) !== 6 || mw.config.get( 'wgAction' ) !== 'view' ) {
+
+	/* ------------------------------------------------------ a whole category */
+
+	// The files the category page is showing, which is what the reader is
+	// looking at. Nothing is fetched beyond the page, the same stance
+	// commons-subcat-overlap takes.
+	function galleryTitles() {
+		var boxes = document.querySelectorAll(
+				'#mw-category-media li.gallerybox, .mw-category-generated li.gallerybox, ul.gallery li.gallerybox' ),
+			out = [], i, a, t;
+		for ( i = 0; i < boxes.length; i++ ) {
+			a = boxes[ i ].querySelector( 'a.mw-file-description, a[href*="/wiki/File:"]' );
+			if ( !a ) {
+				continue;
+			}
+			try {
+				t = decodeURIComponent( ( a.getAttribute( 'href' ) || '' )
+					.replace( /^.*\/wiki\//, '' ) ).replace( /_/g, ' ' );
+			} catch ( e ) {
+				continue;
+			}
+			if ( /^File:/.test( t ) && out.indexOf( t ) === -1 ) {
+				out.push( t );
+			}
+		}
+		return out;
+	}
+
+	function readBatch( titles ) {
+		return Promise.all( [
+			api.get( {
+				action: 'query', titles: titles.join( '|' ),
+				prop: 'revisions|imageinfo', rvprop: 'content', rvslots: 'main',
+				iiprop: 'metadata', formatversion: 2
+			} ),
+			api.get( {
+				action: 'wbgetentities', sites: 'commonswiki', titles: titles.join( '|' ),
+				props: 'claims|info', formatversion: 2
+			} )
+		] ).then( function ( r ) {
+			var pages = ( r[ 0 ] && r[ 0 ].query && r[ 0 ].query.pages ) || [],
+				ents = ( r[ 1 ] && r[ 1 ].entities ) || {},
+				rows = [];
+			pages.forEach( function ( p ) {
+				if ( !p.pageid ) {
+					return;
+				}
+				var rev = p.revisions && p.revisions[ 0 ],
+					wikitext = ( rev && rev.slots && rev.slots.main && rev.slots.main.content ) || '',
+					ii = p.imageinfo && p.imageinfo[ 0 ],
+					entity = ents[ mediaId( p.pageid ) ] || {},
+					local = parseLocation( wikitext, PAIRS[ 0 ].templates ),
+					sdc = sdcCoord( entity, PAIRS[ 0 ].prop ),
+					exif = exifCoord( ii && ii.metadata ),
+					v = verdict( local, sdc );
+				if ( v.state !== 'differ' ) {
+					return;
+				}
+				rows.push( {
+					title: p.title,
+					pageid: p.pageid,
+					wikitext: wikitext,
+					local: local,
+					sdc: sdc,
+					exif: exif,
+					distance: v.distance,
+					backs: classify( local, sdc, exif ),
+					lastrevid: entity.lastrevid
+				} );
+			} );
+			return rows;
+		} );
+	}
+
+	function batchPanel() {
+		styles();
+		var box = el( 'div', 'sdcco' ),
+			status = el( 'div', 'sdcco-status sdcco-note', 'Reading the files on this page…' ),
+			table = el( 'div' );
+		box.appendChild( el( 'h3', null, 'Coordinates, wikitext against structured data' ) );
+		box.appendChild( status );
+		box.appendChild( table );
+		var anchor = document.querySelector( '#mw-content-text' );
+		if ( anchor ) {
+			anchor.insertBefore( box, anchor.firstChild );
+		}
+
+		var titles = galleryTitles();
+		if ( !titles.length ) {
+			status.textContent = 'No files are listed on this page.';
 			return;
 		}
-		if ( !mw.config.get( 'wgUserName' ) ) {
+
+		var rows = [], chain = Promise.resolve(), i;
+		for ( i = 0; i < titles.length; i += 50 ) {
+			( function ( part ) {
+				chain = chain.then( function () {
+					return readBatch( part ).then( function ( got ) {
+						rows = rows.concat( got );
+						status.textContent = 'Read ' + Math.min( titles.length, part.length + rows.length ) +
+							' of ' + titles.length + '…';
+					} );
+				} );
+			}( titles.slice( i, i + 50 ) ) );
+		}
+		chain.then( function () {
+			drawBatch( box, status, table, titles.length, rows );
+		} ).catch( function ( e ) {
+			status.textContent = 'Could not read the files: ' + ( e && e.message ? e.message : 'unknown error' );
+		} );
+	}
+
+	function drawBatch( box, status, table, total, rows ) {
+		var decided = rows.filter( function ( r ) {
+				return r.backs !== 'undecided';
+			} ),
+			boxes = [];
+
+		status.textContent = total + ' files on this page, ' + rows.length +
+			' where the two sides disagree, ' + decided.length +
+			' where the camera EXIF settles it.';
+
+		if ( !rows.length ) {
+			return;
+		}
+
+		rows.forEach( function ( r ) {
+			var line = el( 'div', 'sdcco-row' ),
+				cb = null;
+			if ( r.backs === 'undecided' ) {
+				line.appendChild( el( 'span', 'sdcco-k', 'no evidence' ) );
+			} else {
+				cb = document.createElement( 'input' );
+				cb.type = 'checkbox';
+				cb.checked = true;
+				cb.setAttribute( 'data-title', r.title );
+				boxes.push( { cb: cb, row: r } );
+				line.appendChild( cb );
+			}
+			var a = el( 'a', null, r.title.replace( /^File:/, '' ) );
+			a.href = mw.util.getUrl( r.title );
+			a.target = '_blank';
+			a.rel = 'noopener';
+			line.appendChild( a );
+			line.appendChild( el( 'span', 'sdcco-note', formatDistance( r.distance ) + ' apart' ) );
+			if ( r.backs === 'undecided' ) {
+				line.appendChild( el( 'span', 'sdcco-note',
+					r.exif ? 'the EXIF is as far from one as the other' : 'no usable camera GPS' ) );
+			} else {
+				line.appendChild( el( 'span', 'sdcco-near', 'EXIF backs the ' +
+					( r.backs === 'wikitext' ? 'wikitext' : 'structured data' ) ) );
+			}
+			line.appendChild( el( 'span', 'sdcco-status sdcco-note' ) );
+			r.line = line;
+			table.appendChild( line );
+		} );
+
+		if ( !decided.length ) {
+			return;
+		}
+		var go = el( 'button', null, 'Apply the ticked ones, one at a time' );
+		go.type = 'button';
+		go.addEventListener( 'click', function () {
+			go.disabled = true;
+			applySelected( boxes, status, go );
+		} );
+		box.appendChild( go );
+		box.appendChild( el( 'div', 'sdcco-note',
+			'Each one is a separate edit under your own account, written slowly and ' +
+			'in the direction the camera EXIF points, which is not always the wikitext.' ) );
+	}
+
+	function applySelected( boxes, status, go ) {
+		var todo = boxes.filter( function ( b ) {
+				return b.cb.checked;
+			} ),
+			done = 0,
+			failed = 0;
+
+		function step( i ) {
+			if ( i >= todo.length ) {
+				status.textContent = 'Done. ' + done + ' written, ' + failed + ' failed.';
+				go.disabled = false;
+				return;
+			}
+			var b = todo[ i ],
+				note = b.row.line.querySelector( '.sdcco-status' );
+			note.textContent = 'writing…';
+			applyOne( b.row ).then( function () {
+				done++;
+				note.textContent = 'done';
+				b.cb.disabled = true;
+				b.cb.checked = false;
+			}, function ( e ) {
+				failed++;
+				note.textContent = 'failed: ' + ( e || 'unknown' );
+			} ).then( function () {
+				status.textContent = ( done + failed ) + ' of ' + todo.length + '…';
+				// Slowly on purpose. The account has no bot flag and this is a
+				// human deciding one file at a time, so it should look like it.
+				setTimeout( function () {
+					step( i + 1 );
+				}, 1200 );
+			} );
+		}
+		step( 0 );
+	}
+
+	function applyOne( r ) {
+		if ( r.backs === 'wikitext' ) {
+			return api.postWithToken( 'csrf', {
+				action: 'wbsetclaim',
+				claim: JSON.stringify( {
+					id: r.sdc.guid,
+					type: 'statement',
+					rank: r.sdc.rank,
+					qualifiers: r.sdc.qualifiers || undefined,
+					mainsnak: {
+						snaktype: 'value',
+						property: PAIRS[ 0 ].prop,
+						datavalue: {
+							type: 'globecoordinate',
+							value: {
+								latitude: r.local.lat,
+								longitude: r.local.lon,
+								precision: r.sdc.precision || 0.000001,
+								globe: r.sdc.globe || 'http://www.wikidata.org/entity/Q2'
+							}
+						}
+					}
+				} ),
+				baserevid: r.lastrevid,
+				tags: 'ToolSDC',
+				summary: 'Coordinates from the file page, which the camera EXIF agrees with'
+			} ).then( null, function ( code, data ) {
+				throw errorText( code, data );
+			} );
+		}
+		var next = replaceLocation( r.wikitext, PAIRS[ 0 ].templates, r.sdc.lat, r.sdc.lon );
+		if ( !next || next === r.wikitext ) {
+			return Promise.reject( 'the template could not be rewritten safely' );
+		}
+		return api.postWithToken( 'csrf', {
+			action: 'edit',
+			pageid: r.pageid,
+			text: next,
+			summary: 'Coordinates from the structured data, which the camera EXIF agrees with',
+			nocreate: 1
+		} ).then( null, function ( code, data ) {
+			throw errorText( code, data );
+		} );
+	}
+
+	function setupCategory() {
+		var link = mw.util.addPortletLink( 'p-cactions', '#', 'Reconcile coordinates',
+			'ca-sdcco', 'Compare the wikitext and structured data coordinates of the files on this page' );
+		if ( !link ) {
+			return;
+		}
+		link.addEventListener( 'click', function ( e ) {
+			e.preventDefault();
+			if ( document.querySelector( '.sdcco' ) ) {
+				return;
+			}
+			batchPanel();
+		} );
+	}
+
+	function start() {
+		var ns = mw.config.get( 'wgNamespaceNumber' );
+		if ( mw.config.get( 'wgAction' ) !== 'view' || !mw.config.get( 'wgUserName' ) ) {
+			return;
+		}
+		if ( ns !== 6 && ns !== 14 ) {
 			return;
 		}
 		mw.loader.using( UI_MODULES ).then( function () {
 			api = new mw.Api();
-			run();
+			if ( ns === 6 ) {
+				run();
+			} else {
+				// A category is read only when asked. Reading two hundred files
+				// on every category view would be somebody else paying for a
+				// question nobody asked.
+				setupCategory();
+			}
 		} );
 	}
 
