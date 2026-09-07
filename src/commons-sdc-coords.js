@@ -499,7 +499,16 @@
 				'background:#fff;border-radius:2px;cursor:pointer}' +
 			'.sdcco button:hover{background:#eaf3ff;border-color:#3366cc}' +
 			'.sdcco button[disabled]{opacity:.5;cursor:default}' +
-			'.sdcco .sdcco-note{color:#54595d;margin-top:6px}'
+			'.sdcco .sdcco-note{color:#54595d;margin-top:6px}' +
+			'.sdcco-batch{padding:8px 12px}' +
+			'.sdcco-bar{display:flex;align-items:center;gap:10px;flex-wrap:wrap}' +
+			'.sdcco-bar strong{flex:0 0 auto}' +
+			'.sdcco-bar button{margin:0}' +
+			'.sdcco-progress{flex:1 1 160px;min-width:120px;height:12px}' +
+			'.sdcco-bar .sdcco-status{margin:0;flex:0 0 auto;font-variant-numeric:tabular-nums}' +
+			'.sdcco-fold{margin-top:8px}' +
+			'.sdcco-fold>summary{cursor:pointer;color:#3366cc}' +
+			'.sdcco-fold[open]>summary{margin-bottom:6px}'
 		) );
 		document.head.appendChild( s );
 	}
@@ -852,36 +861,97 @@
 
 	function batchPanel() {
 		styles();
-		var box = el( 'div', 'sdcco' ),
-			status = el( 'div', 'sdcco-status sdcco-note', 'Reading…' ),
-			table = el( 'div' ),
-			stop = el( 'button', null, 'Stop reading' ),
-			state = { rows: [], read: 0, stopped: false, cont: null };
-		box.appendChild( el( 'h3', null, 'Coordinates, wikitext against structured data' ) );
-		box.appendChild( status );
-		stop.type = 'button';
-		stop.addEventListener( 'click', function () {
-			state.stopped = true;
-			stop.disabled = true;
+		var box = el( 'div', 'sdcco sdcco-batch' ),
+			state = { rows: [], read: 0, total: 0, stopped: false, paused: false,
+				cont: null, boxes: [], waiters: [] };
+
+		// The controls live in a bar of their own, outside the list. A run over
+		// nineteen thousand files is something you watch and steer, and having
+		// to scroll past two hundred rows to reach the stop button is not
+		// steering it.
+		var bar = el( 'div', 'sdcco-bar' );
+		bar.appendChild( el( 'strong', null, 'Coordinates, wikitext against structured data' ) );
+
+		var progress = document.createElement( 'progress' );
+		progress.className = 'sdcco-progress';
+		progress.value = 0;
+		progress.max = 1;
+		bar.appendChild( progress );
+
+		var status = el( 'span', 'sdcco-status sdcco-note', 'Reading…' );
+		bar.appendChild( status );
+
+		var pause = button( 'Pause', 'Stop reading for a moment, without losing what is found', function ( b ) {
+			state.paused = !state.paused;
+			b.textContent = state.paused ? 'Continue' : 'Pause';
+			if ( !state.paused ) {
+				var w = state.waiters;
+				state.waiters = [];
+				w.forEach( function ( fn ) {
+					fn();
+				} );
+			}
 		} );
-		box.appendChild( stop );
-		box.appendChild( table );
+		var stop = button( 'Stop', 'Stop reading and keep what has been found', function ( b ) {
+			state.stopped = true;
+			state.paused = false;
+			b.disabled = true;
+			pause.disabled = true;
+			state.waiters.splice( 0 ).forEach( function ( fn ) {
+				fn();
+			} );
+		} );
+		bar.appendChild( pause );
+		bar.appendChild( stop );
+		box.appendChild( bar );
+
+		// The findings themselves are folded away. On a tracking category this
+		// is hundreds of rows above the files somebody came to look at, and a
+		// panel that pushes the page down before it has found anything is a
+		// panel in the way.
+		var fold = document.createElement( 'details' );
+		fold.className = 'sdcco-fold';
+		var sum = document.createElement( 'summary' );
+		sum.appendChild( document.createTextNode( 'Show what was found' ) );
+		fold.appendChild( sum );
+		var table = el( 'div' );
+		fold.appendChild( table );
+		box.appendChild( fold );
+
+		state.ui = { progress: progress, status: status, pause: pause, stop: stop,
+			bar: bar, fold: fold, summary: sum, table: table };
+
 		var anchor = document.querySelector( '#mw-content-text' );
 		if ( anchor ) {
 			anchor.insertBefore( box, anchor.firstChild );
 		}
+
+		// How many files there are, so the bar means something rather than
+		// spinning.
+		politeGet( {
+			action: 'query', prop: 'categoryinfo',
+			titles: mw.config.get( 'wgPageName' ).replace( /_/g, ' ' ), formatversion: 2
+		} ).then( function ( d ) {
+			var pg = ( d && d.query && d.query.pages && d.query.pages[ 0 ] ) || {};
+			state.total = ( pg.categoryinfo && pg.categoryinfo.files ) || 0;
+			if ( state.total ) {
+				progress.max = state.total;
+			}
+		}, function () {} );
+
 		walkCategory( box, status, table, stop, state );
 	}
 
 	/**
 	 * The whole category, not the two hundred the page happens to render.
 	 *
-	 * The page shows 200 of 19,446, so reading the rendered gallery would cap
-	 * the tool at one per cent of the backlog and hide the rest behind ninety
-	 * seven page loads. It pages through the category itself instead, drawing
-	 * each batch as it arrives so the first findings are usable within seconds,
-	 * and it stops the moment it is asked to. A category is only read when the
-	 * link is clicked, so nobody pays for this who did not ask.
+	 * The page shows 200 of more than nineteen thousand, so reading the
+	 * rendered gallery would cap the tool at one per cent of the backlog and
+	 * hide the rest behind ninety seven page loads. It pages through the
+	 * category itself instead, drawing each batch as it arrives so the first
+	 * findings are usable within seconds, pausing and stopping when asked. A
+	 * category is only read when the link is clicked, so nobody pays for this
+	 * who did not ask.
 	 *
 	 * It starts where the reader is: a category opened at its second page
 	 * carries filefrom in the URL, and continuing from there is what somebody
@@ -911,44 +981,76 @@
 			}
 		}
 
-		politeGet( params ).then( function ( d ) {
-			var pages = ( d && d.query && d.query.pages ) || [],
-				ids = [];
-			pages.forEach( function ( p ) {
-				if ( p.pageid ) {
-					ids.push( mediaId( p.pageid ) );
-				}
-			} );
-			state.read += pages.length;
-			if ( !ids.length ) {
-				return finish( box, status, table, stop, state, d );
+		return whenResumed( state ).then( function () {
+			if ( state.stopped ) {
+				return finish( box, status, table, stop, state, null );
 			}
-			return politeGet( {
-				action: 'wbgetentities', ids: ids.join( '|' ), props: 'claims|info', formatversion: 2
-			} ).then( function ( e ) {
-				var ents = ( e && e.entities ) || {};
+			return politeGet( params ).then( function ( d ) {
+				var pages = ( d && d.query && d.query.pages ) || [],
+					ids = [];
 				pages.forEach( function ( p ) {
-					var row = rowFor( p, ents[ mediaId( p.pageid ) ] || {} );
-					if ( row ) {
-						state.rows.push( row );
-						table.appendChild( drawRow( row, state ) );
+					if ( p.pageid ) {
+						ids.push( mediaId( p.pageid ) );
 					}
 				} );
-				say( box, state.read + ' read, ' + state.rows.length + ' disagree, ' +
-					countDecided( state ) + ' the camera settles' );
-				if ( state.stopped || !( d[ 'continue' ] && d[ 'continue' ].gcmcontinue ) ) {
+				state.read += pages.length;
+				tick( state );
+				if ( !ids.length ) {
 					return finish( box, status, table, stop, state, d );
 				}
-				state.cont = d[ 'continue' ].gcmcontinue;
-				return sleep( READ_PAUSE ).then( function () {
-					return walkCategory( box, status, table, stop, state );
+				return politeGet( {
+					action: 'wbgetentities', ids: ids.join( '|' ), props: 'claims|info',
+					formatversion: 2
+				} ).then( function ( e ) {
+					var ents = ( e && e.entities ) || {};
+					pages.forEach( function ( p ) {
+						var row = rowFor( p, ents[ mediaId( p.pageid ) ] || {} );
+						if ( row ) {
+							state.rows.push( row );
+							state.ui.table.appendChild( drawRow( row, state ) );
+						}
+					} );
+					tick( state );
+					if ( state.stopped || !( d[ 'continue' ] && d[ 'continue' ].gcmcontinue ) ) {
+						return finish( box, status, table, stop, state, d );
+					}
+					state.cont = d[ 'continue' ].gcmcontinue;
+					return sleep( READ_PAUSE ).then( function () {
+						return walkCategory( box, status, table, stop, state );
+					} );
 				} );
 			} );
 		} ).catch( function ( err ) {
-			say( box, 'Stopped after ' + state.read + ' files: ' +
-				( err && err.message ? err.message : String( err ) ) );
+			state.ui.status.textContent = 'Stopped after ' + state.read + ' files: ' +
+				( err && err.message ? err.message : String( err ) );
 			finish( box, status, table, stop, state, null );
 		} );
+	}
+
+	/** Held here while paused, released when continued or stopped. */
+	function whenResumed( state ) {
+		if ( !state.paused ) {
+			return Promise.resolve();
+		}
+		return new Promise( function ( resolve ) {
+			state.waiters.push( resolve );
+		} );
+	}
+
+	function tick( state ) {
+		var ui = state.ui;
+		if ( !ui ) {
+			return;
+		}
+		if ( state.total ) {
+			ui.progress.value = Math.min( state.read, state.total );
+			ui.progress.removeAttribute( 'data-indeterminate' );
+		}
+		ui.status.textContent = state.read + ( state.total ? ' of ' + state.total : '' ) +
+			' read, ' + state.rows.length + ' disagree, ' + countDecided( state ) + ' settled' +
+			( state.paused ? ' (paused)' : '' );
+		ui.summary.textContent = state.rows.length ?
+			'Show the ' + state.rows.length + ' that disagree' : 'Nothing found yet';
 	}
 
 	function countDecided( state ) {
@@ -980,13 +1082,124 @@
 	}
 
 	function finish( box, status, table, stop, state, d ) {
-		stop.parentNode.removeChild( stop );
+		var ui = state.ui;
+		ui.pause.parentNode.removeChild( ui.pause );
+		ui.stop.parentNode.removeChild( ui.stop );
 		var more = d && d[ 'continue' ] && d[ 'continue' ].gcmcontinue;
-		say( box, state.read + ' files read, ' + state.rows.length +
-			' where the two sides disagree, ' + countDecided( state ) +
-			' where the camera EXIF settles it' +
-			( state.stopped && more ? '. Stopped early, there are more.' : '.' ) );
-		addApply( box, status, state );
+		if ( state.total ) {
+			ui.progress.value = state.stopped ? state.read : ( state.total || state.read );
+		}
+		ui.status.textContent = state.read + ' read, ' + state.rows.length +
+			' disagree, ' + countDecided( state ) + ' the camera settles' +
+			( state.stopped && more ? '. Stopped early, there are more.' : '.' );
+		ui.summary.textContent = state.rows.length ?
+			'Show the ' + state.rows.length + ' that disagree' : 'Nothing to show';
+		addApply( box, state );
+	}
+
+	/**
+	 * The apply control, in the bar with the others rather than under the list.
+	 *
+	 * Applying is the part with consequences, so it keeps its own progress and
+	 * its own pause and stop: a run of a hundred edits should be interruptible
+	 * halfway through by the person who started it, and what is already written
+	 * stays written.
+	 */
+	function addApply( box, state ) {
+		var ui = state.ui,
+			todo = state.boxes;
+		if ( !todo.length ) {
+			return;
+		}
+		var go = button( 'Apply the ticked ones', 'Each one is a separate edit under your own ' +
+			'account, written slowly, in the direction the camera points', function ( b ) {
+			b.disabled = true;
+			applySelected( state, b );
+		} );
+		ui.bar.appendChild( go );
+		ui.apply = go;
+	}
+
+	function applySelected( state, go ) {
+		var ui = state.ui,
+			todo = state.boxes.filter( function ( b ) {
+				return b.cb.checked;
+			} ),
+			done = 0,
+			failed = 0;
+
+		state.stopped = false;
+		state.paused = false;
+		ui.progress.value = 0;
+		ui.progress.max = todo.length || 1;
+
+		var pause = button( 'Pause', 'Stop between edits, without undoing any', function ( b ) {
+			state.paused = !state.paused;
+			b.textContent = state.paused ? 'Continue' : 'Pause';
+			if ( !state.paused ) {
+				state.waiters.splice( 0 ).forEach( function ( fn ) {
+					fn();
+				} );
+			}
+		} );
+		var stop = button( 'Stop', 'Stop after the edit in flight. What is written stays written',
+			function ( b ) {
+				state.stopped = true;
+				state.paused = false;
+				b.disabled = true;
+				pause.disabled = true;
+				state.waiters.splice( 0 ).forEach( function ( fn ) {
+					fn();
+				} );
+			} );
+		ui.bar.appendChild( pause );
+		ui.bar.appendChild( stop );
+
+		function report() {
+			ui.progress.value = done + failed;
+			ui.status.textContent = ( done + failed ) + ' of ' + todo.length +
+				' written' + ( failed ? ', ' + failed + ' failed' : '' ) +
+				( state.paused ? ' (paused)' : '' );
+		}
+
+		function step( i ) {
+			if ( i >= todo.length || state.stopped ) {
+				pause.parentNode.removeChild( pause );
+				stop.parentNode.removeChild( stop );
+				go.disabled = false;
+				go.textContent = 'Apply the ticked ones';
+				ui.status.textContent = 'Done. ' + done + ' written, ' + failed + ' failed' +
+					( state.stopped && i < todo.length ? ', stopped with ' +
+						( todo.length - i ) + ' left' : '' ) + '.';
+				return;
+			}
+			whenResumed( state ).then( function () {
+				if ( state.stopped ) {
+					return step( todo.length );
+				}
+				var b = todo[ i ],
+					note = b.row.line.querySelector( '.sdcco-status' );
+				note.textContent = 'writing…';
+				return applyOne( b.row ).then( function () {
+					done++;
+					note.textContent = 'done';
+					b.cb.disabled = true;
+					b.cb.checked = false;
+				}, function ( e ) {
+					failed++;
+					note.textContent = 'failed: ' + ( e || 'unknown' );
+				} ).then( function () {
+					report();
+					// Slowly on purpose. The account has no bot flag and this is
+					// a person deciding file by file, so it should look like it.
+					return sleep( 1200 ).then( function () {
+						step( i + 1 );
+					} );
+				} );
+			} );
+		}
+		report();
+		step( 0 );
 	}
 
 	/** One row, drawn as its batch arrives rather than at the end. */
@@ -1019,60 +1232,6 @@
 		line.appendChild( el( 'span', 'sdcco-status sdcco-note' ) );
 		r.line = line;
 		return line;
-	}
-
-	/** The button, added once the reading has finished or been stopped. */
-	function addApply( box, status, state ) {
-		var boxes = state.boxes || [];
-		if ( !boxes.length ) {
-			return;
-		}
-		var go = el( 'button', null, 'Apply the ticked ones, one at a time' );
-		go.type = 'button';
-		go.addEventListener( 'click', function () {
-			go.disabled = true;
-			applySelected( boxes, status, go );
-		} );
-		box.appendChild( go );
-		box.appendChild( el( 'div', 'sdcco-note',
-			'Each one is a separate edit under your own account, written slowly and in the ' +
-			'direction the camera points, which is not always the wikitext.' ) );
-	}
-
-	function applySelected( boxes, status, go ) {
-		var todo = boxes.filter( function ( b ) {
-				return b.cb.checked;
-			} ),
-			done = 0,
-			failed = 0;
-
-		function step( i ) {
-			if ( i >= todo.length ) {
-				status.textContent = 'Done. ' + done + ' written, ' + failed + ' failed.';
-				go.disabled = false;
-				return;
-			}
-			var b = todo[ i ],
-				note = b.row.line.querySelector( '.sdcco-status' );
-			note.textContent = 'writing…';
-			applyOne( b.row ).then( function () {
-				done++;
-				note.textContent = 'done';
-				b.cb.disabled = true;
-				b.cb.checked = false;
-			}, function ( e ) {
-				failed++;
-				note.textContent = 'failed: ' + ( e || 'unknown' );
-			} ).then( function () {
-				status.textContent = ( done + failed ) + ' of ' + todo.length + '…';
-				// Slowly on purpose. The account has no bot flag and this is a
-				// human deciding one file at a time, so it should look like it.
-				setTimeout( function () {
-					step( i + 1 );
-				}, 1200 );
-			} );
-		}
-		step( 0 );
 	}
 
 	function applyOne( r ) {
