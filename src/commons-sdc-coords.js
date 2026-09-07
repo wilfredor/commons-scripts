@@ -649,7 +649,7 @@
 			say( box, 'Written. Reload to see it.' );
 		}, function ( why ) {
 			b.disabled = false;
-			say( box, 'Failed: ' + why );
+			say( box, 'Failed: ' + reason( why ) );
 		} );
 	}
 
@@ -666,15 +666,21 @@
 			say( box, 'Deleted. Reload to see it.' );
 		}, function ( why ) {
 			b.disabled = false;
-			say( box, 'Failed: ' + why );
+			say( box, 'Failed: ' + reason( why ) );
 		} );
 	}
 
 	function errorText( code, data ) {
-		if ( data && data.error && data.error.info ) {
-			return data.error.info;
-		}
-		return String( code || 'unknown error' );
+		return {
+			code: ( data && data.error && data.error.code ) || String( code || 'unknown' ),
+			info: ( data && data.error && data.error.info ) ||
+				String( code || 'unknown error' )
+		};
+	}
+
+	/** What to show a person about a failure. */
+	function reason( e ) {
+		return ( e && e.info ) || String( e || 'unknown error' );
 	}
 
 	/* ------------------------------------------------------------- running */
@@ -1166,7 +1172,7 @@
 							' refreshed. They leave the category as their pages are re-parsed.';
 					}, function ( why ) {
 						b.disabled = false;
-						ui.status.textContent = 'Refresh failed: ' + why;
+						ui.status.textContent = 'Refresh failed: ' + reason( why );
 					} );
 				} );
 		ui.bar.appendChild( go );
@@ -1268,7 +1274,7 @@
 					}, function () {} );
 				}, function ( e ) {
 					failed++;
-					note.textContent = 'failed: ' + ( e || 'unknown' );
+					note.textContent = 'failed: ' + reason( e );
 				} ).then( function () {
 					report();
 					// Slowly on purpose. The account has no bot flag and this is
@@ -1343,32 +1349,46 @@
 		} );
 	}
 
+	/**
+	 * Whether the statement is still the one that was read.
+	 *
+	 * A MediaInfo entity shares its revision history with the file page, so
+	 * baserevid goes stale for any edit at all, a category added by a bot
+	 * included. In a run of 670 that took twenty minutes, 15 came back with
+	 * "Edit conflict. Could not patch the current revision." Dropping
+	 * baserevid would make them all pass, and would also let the tool
+	 * overwrite a coordinate somebody corrected while it was running. So the
+	 * conflict is answered by reading the entity again and asking whether the
+	 * value that was wrong is still there.
+	 *
+	 * @param {Object} r the row
+	 * @return {Promise<Object>} the fresh entity, rejects if it moved
+	 */
+	function stillWrong( r ) {
+		return Promise.resolve( politeGet( {
+			action: 'wbgetentities', ids: mediaId( r.pageid ),
+			props: 'claims|info', formatversion: 2
+		} ) ).then( function ( d ) {
+			var ent = ( d && d.entities && d.entities[ mediaId( r.pageid ) ] ) || {},
+				now = sdcCoord( ent, PAIRS[ 0 ].prop );
+			if ( !now || now.guid !== r.sdc.guid ||
+				now.lat !== r.sdc.lat || now.lon !== r.sdc.lon ) {
+				throw { code: 'moved',
+					info: 'somebody changed this while the run was going, left alone' };
+			}
+			return ent;
+		} );
+	}
+
 	function applyOne( r ) {
 		if ( r.backs === 'wikitext' ) {
-			return post( {
-				action: 'wbsetclaim',
-				claim: JSON.stringify( {
-					id: r.sdc.guid,
-					type: 'statement',
-					rank: r.sdc.rank,
-					qualifiers: r.sdc.qualifiers || undefined,
-					mainsnak: {
-						snaktype: 'value',
-						property: PAIRS[ 0 ].prop,
-						datavalue: {
-							type: 'globecoordinate',
-							value: {
-								latitude: r.local.lat,
-								longitude: r.local.lon,
-								precision: r.sdc.precision || 0.000001,
-								globe: r.sdc.globe || 'http://www.wikidata.org/entity/Q2'
-							}
-						}
-					}
-				} ),
-				baserevid: r.lastrevid,
-				tags: 'ToolSDC',
-				summary: 'Coordinates from the file page, which the camera EXIF agrees with'
+			return writeClaim( r, r.lastrevid ).then( null, function ( e ) {
+				if ( e && e.code !== 'editconflict' && e.code !== 'failed-save' ) {
+					throw e;
+				}
+				return stillWrong( r ).then( function ( ent ) {
+					return writeClaim( r, ent.lastrevid );
+				} );
 			} );
 		}
 		// The batch only ever writes structured data. Rewriting somebody's
@@ -1376,7 +1396,36 @@
 		// was itself copied from would undo human corrections at scale, which
 		// is the one thing this must not do. That direction stays on the file
 		// page, where a person is looking at one file and can judge it.
-		return Promise.reject( 'the batch does not rewrite wikitext' );
+		return Promise.reject( { code: 'wikitext',
+			info: 'the batch does not rewrite wikitext' } );
+	}
+
+	function writeClaim( r, baserevid ) {
+		return post( {
+			action: 'wbsetclaim',
+			claim: JSON.stringify( {
+				id: r.sdc.guid,
+				type: 'statement',
+				rank: r.sdc.rank,
+				qualifiers: r.sdc.qualifiers || undefined,
+				mainsnak: {
+					snaktype: 'value',
+					property: PAIRS[ 0 ].prop,
+					datavalue: {
+						type: 'globecoordinate',
+						value: {
+							latitude: r.local.lat,
+							longitude: r.local.lon,
+							precision: r.sdc.precision || 0.000001,
+							globe: r.sdc.globe || 'http://www.wikidata.org/entity/Q2'
+						}
+					}
+				}
+			} ),
+			baserevid: baserevid,
+			tags: 'ToolSDC',
+			summary: 'Coordinates from the file page, which the camera EXIF agrees with'
+		} );
 	}
 
 	function setupCategory() {
