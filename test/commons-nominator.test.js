@@ -32,7 +32,7 @@ global.mw = {
 };
 
 let src = fs.readFileSync( path.join( SRC, 'commons-nominator.js' ), 'utf8' );
-const exportLine = '\nif (typeof module !== "undefined" && module.exports) { module.exports = { buildQicLine, buildVicSubpage, qicTodayHeadingText, qicTodayHeadingRe, firstTemplateParam1, fragmentHasUser, countQicNomsToday, qicAlreadyNominated, vicAlreadyNominated, canonUser, sanitizeWikiField, computeOwnWork, parseAuthorField, QIC_DAILY_CAP, QI_MIN_PIXELS }; }\n';
+const exportLine = '\nif (typeof module !== "undefined" && module.exports) { module.exports = { buildQicLine, buildVicSubpage, qicTodayHeadingText, qicTodayHeadingRe, firstTemplateParam1, fragmentHasUser, countQicNomsToday, qicAlreadyNominated, vicAlreadyNominated, canonUser, sanitizeWikiField, computeOwnWork, parseAuthorField, QIC_DAILY_CAP, QI_MIN_PIXELS, QIC_DESC_MAX, truncateDescription }; }\n';
 src = src.replace( /\n\}\(\) \);\s*$/, exportLine + '\n}() );\n' );
 const tmp = path.join( require( 'os' ).tmpdir(), 'cn_export_' + process.pid + '.js' );
 fs.writeFileSync( tmp, src );
@@ -169,6 +169,28 @@ ok( 'four filed leaves one slot', Math.max( 0, M.QIC_DAILY_CAP - 4 ) === 1 );
 ok( 'five filed leaves none', Math.max( 0, M.QIC_DAILY_CAP - 5 ) === 0 );
 ok( 'a hand-filed sixth still leaves none, never a negative slot count',
     Math.max( 0, M.QIC_DAILY_CAP - 6 ) === 0 );
+
+console.log( 'QIC prefilled caption' );
+// Measured over the 155 real descriptions in the candidate-list fixture:
+// median 64, p75 80, p90 103, and only 2% reach 240. A 240 cut never fired.
+ok( 'the cut sits above what the board actually writes, and well below 240',
+    M.QIC_DESC_MAX > 103 && M.QIC_DESC_MAX < 240, String( M.QIC_DESC_MAX ) );
+ok( 'a caption of median length is left exactly alone',
+    M.truncateDescription( 'Defunct fountain on Tkachey street, Saint Petersburg, Russia.', M.QIC_DESC_MAX ) ===
+    'Defunct fountain on Tkachey street, Saint Petersburg, Russia.' );
+ok( 'a long file description is cut at the end of a sentence, not mid word',
+    ( function () {
+        var out = M.truncateDescription(
+            'The Ponte Vecchio seen from the Uffizi at dusk. It was built in 1345 and is the ' +
+            'only bridge in Florence to have survived the war, because the retreating army ' +
+            'was ordered to spare it.', M.QIC_DESC_MAX );
+        return out === 'The Ponte Vecchio seen from the Uffizi at dusk.';
+    }() ) );
+ok( 'with no sentence end it cuts on a space and says it was cut',
+    ( function () {
+        var out = M.truncateDescription( new Array( 40 ).join( 'word ' ), M.QIC_DESC_MAX );
+        return out.length <= M.QIC_DESC_MAX + 1 && /…$/.test( out ) && !/wor…$/.test( out );
+    }() ) );
 
 console.log( 'QI eligibility floor' );
 // COM:IG: at least 2 real megapixels, SVGs and video excepted.
