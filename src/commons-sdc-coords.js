@@ -195,6 +195,10 @@
 	 */
 	function exifCoord( metadata ) {
 		var by = {}, i, lat, lon;
+		// Fields only a camera writes. Without one of them the GPS was put
+		// there by whatever pipeline produced the file, and a scan of an 1898
+		// postcard carrying a coordinate is not a camera saying where it was.
+		var HARDWARE = [ 'FNumber', 'ISOSpeedRatings', 'ExposureTime', 'FocalLength' ];
 		for ( i = 0; i < ( metadata || [] ).length; i++ ) {
 			by[ metadata[ i ].name ] = metadata[ i ].value;
 		}
@@ -217,7 +221,15 @@
 		if ( lat === 0 && lon === 0 ) {
 			return null;
 		}
-		return { lat: lat, lon: lon };
+		if ( !( by.Make || by.Model ) ) {
+			return null;
+		}
+		for ( i = 0; i < HARDWARE.length; i++ ) {
+			if ( by[ HARDWARE[ i ] ] !== undefined ) {
+				return { lat: lat, lon: lon };
+			}
+		}
+		return null;
 	}
 
 	/**
@@ -305,7 +317,24 @@
 		if ( !b || !b.backs ) {
 			return 'undecided';
 		}
-		return b.backs;
+		// The two directions are NOT symmetric, and reading them as though
+		// they were is the mistake this nearly shipped.
+		//
+		// Structured data P1259 is written FROM the EXIF by bots. Rkieferbot's
+		// own edit summaries say so outright, "Bot: Replaced {{GPS EXIF}} with
+		// {{location}} using local EXIF data", and BotMultichill's say "Found
+		// GPS coordinates in EXIF". So "the EXIF agrees with the structured
+		// data" is not a witness agreeing with a claim, it is the same number
+		// read twice, and what it really means is that a human moved the
+		// wikitext away from what the camera recorded. On File:"Ancla" -
+		// Willie Gutman - 01.jpg the bot wrote the EXIF into SDC and the
+		// uploader then edited the wikitext to something 107 metres away.
+		// Overwriting that would undo somebody's correction.
+		//
+		// The other direction carries real information: the EXIF agrees with
+		// the wikitext and the structured data does not, which means the
+		// statement did not come from this file's EXIF and has drifted.
+		return b.backs === 'wikitext' ? 'wikitext' : 'undecided';
 	}
 
 	/**
@@ -1076,19 +1105,12 @@
 				throw errorText( code, data );
 			} );
 		}
-		var next = replaceLocation( r.wikitext, PAIRS[ 0 ].templates, r.sdc.lat, r.sdc.lon );
-		if ( !next || next === r.wikitext ) {
-			return Promise.reject( 'the template could not be rewritten safely' );
-		}
-		return api.postWithToken( 'csrf', {
-			action: 'edit',
-			pageid: r.pageid,
-			text: next,
-			summary: 'Coordinates from the structured data, which the camera EXIF agrees with',
-			nocreate: 1
-		} ).then( null, function ( code, data ) {
-			throw errorText( code, data );
-		} );
+		// The batch only ever writes structured data. Rewriting somebody's
+		// wikitext in bulk on the strength of an EXIF that the structured data
+		// was itself copied from would undo human corrections at scale, which
+		// is the one thing this must not do. That direction stays on the file
+		// page, where a person is looking at one file and can judge it.
+		return Promise.reject( 'the batch does not rewrite wikitext' );
 	}
 
 	function setupCategory() {

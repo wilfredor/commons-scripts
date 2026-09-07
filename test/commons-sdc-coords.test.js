@@ -144,6 +144,8 @@ t( 'an entity with no claims at all is null, not an exception', function () {
 
 t( 'reads the camera GPS with its hemisphere', function () {
 	var meta = [
+		{ name: 'Make', value: 'NIKON CORPORATION' },
+		{ name: 'ExposureTime', value: '1/250' },
 		{ name: 'GPSLatitude', value: 41.3851 },
 		{ name: 'GPSLatitudeRef', value: 'N' },
 		{ name: 'GPSLongitude', value: 2.1734 },
@@ -156,6 +158,8 @@ t( 'the reference field carries the sign, and losing it moves the hemisphere', f
 	// Latitude 41 with a southern reference is minus 41. Read without the
 	// reference it lands in Catalonia instead of Argentina.
 	var meta = [
+		{ name: 'Model', value: 'Redmi Note 7' },
+		{ name: 'FNumber', value: 1.8 },
 		{ name: 'GPSLatitude', value: 41.3851 },
 		{ name: 'GPSLatitudeRef', value: 'S' },
 		{ name: 'GPSLongitude', value: 2.1734 },
@@ -166,6 +170,7 @@ t( 'the reference field carries the sign, and losing it moves the hemisphere', f
 
 t( 'a camera that never got a fix writes null island, which is not a location', function () {
 	assert.equal( lib.exifCoord( [
+		{ name: 'Make', value: 'NIKON' }, { name: 'FNumber', value: 4 },
 		{ name: 'GPSLatitude', value: 0 }, { name: 'GPSLongitude', value: 0 } ] ), null );
 } );
 
@@ -254,6 +259,35 @@ t( 'the media id is the page id with an M', function () {
 
 /* --------------------------------------------------------------- classify */
 
+t( 'GPS with no camera behind it is not evidence', function () {
+	// A scan of an 1898 postcard carrying a coordinate is not a camera saying
+	// where it stood. File:00484-Niederwartha-1898-Villa Elise had GPS, no
+	// Make, no Model and no exposure fields at all, and its GPS was the exact
+	// value a bot had already written into the structured data.
+	assert.equal( lib.exifCoord( [
+		{ name: 'GPSLatitude', value: 51.093333 },
+		{ name: 'GPSLongitude', value: 13.603611 } ] ), null );
+	assert.deepEqual( lib.exifCoord( [
+		{ name: 'Make', value: 'NIKON CORPORATION' },
+		{ name: 'FNumber', value: 4 },
+		{ name: 'GPSLatitude', value: 19.301388 },
+		{ name: 'GPSLongitude', value: 99.187665 },
+		{ name: 'GPSLongitudeRef', value: 'W' } ] ),
+	{ lat: 19.301388, lon: -99.187665 } );
+} );
+
+t( 'the two directions are not symmetric, and only one is actionable', function () {
+	// Structured data P1259 is written FROM the EXIF by bots, so "the EXIF
+	// agrees with the structured data" is the same number read twice and
+	// really means a human moved the wikitext deliberately. Acting on it would
+	// undo their correction, so it is not actionable.
+	var far = { lat: 41.40800, lon: 2.19900 },
+		near = { lat: 41.38520, lon: 2.17350 };
+	assert.equal( lib.classify( near, far, { lat: 41.38510, lon: 2.17340 } ), 'wikitext' );
+	assert.equal( lib.classify( near, far, { lat: 41.40801, lon: 2.19901 } ), 'undecided',
+		'the EXIF agreeing with the structured data is circular, not evidence' );
+} );
+
 t( 'the batch follows the evidence and not the policy', function () {
 	// Across 200 files of the mismatching category the EXIF backed the
 	// wikitext 80 times and the structured data 26. A batch that assumed the
@@ -262,7 +296,6 @@ t( 'the batch follows the evidence and not the policy', function () {
 	var far = { lat: 41.40800, lon: 2.19900 },
 		near = { lat: 41.38520, lon: 2.17350 };
 	assert.equal( lib.classify( near, far, { lat: 41.38510, lon: 2.17340 } ), 'wikitext' );
-	assert.equal( lib.classify( near, far, { lat: 41.40801, lon: 2.19901 } ), 'sdc' );
 } );
 
 t( 'no evidence means no action, which is 44 per cent of the category', function () {
