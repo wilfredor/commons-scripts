@@ -408,7 +408,57 @@ Copying the wikitext over reuses the existing statement id where there is one, s
 Every write is tagged <code>ToolSDC</code>, which exists on Commons for exactly this purpose and carries 364,430 uses. Nothing is written without a click.
 """)
 
+PAGES['User:Wilfredor/webamp'] = doc(
+    'webamp',
+    infobox('webamp',
+            'Play the audio files of a Commons category in a Winamp style player',
+            '[[User:Wilfredor|Wilfredor]]', 'Maintained', '2026-09-07',
+            SHOT % ('Webamp user script on Wikimedia Commons, track attribution panel.jpg',
+                    'The panel the script draws for the track that is playing')),
+    """== Overview ==
+
+'''webamp''' plays the audio files that are already on Commons, without leaving the page you are on. It puts a '''Webamp''' menu next to ''More'' holding three actions:
+
+; 🎵 Open Webamp
+: Opens the player with whatever playlist you had last time. The playlist is kept in your browser, so it survives closing the tab.
+; 🎵 Play this category
+: Replaces the playlist with every audio file in the category you are looking at.
+; ➕ Add to playlist
+: Appends them to the playlist instead of replacing it.
+
+The last two only appear on a category that actually holds files, so the menu does not offer something that would do nothing.
+
+Inside the player, the playlist ''ADD'' menu and its right click menu take more than files from disk:
+
+* '''ADD URL''' for any audio address
+* '''ADD FILE''' for a Commons file name, with or without the <code>File:</code> prefix
+* '''ADD CAT''' for a Commons category name, appending every audio file in it
+* '''This category''', the one you are on
+* any playlist from your own manifest at <code>User:YourName/webamp-playlists.json</code>
+
+== Attribution stays visible ==
+
+Every track carries the thing a reuser needs: a link to its file page, its licence and its author, shown for whatever is playing. A player that detaches free files from their terms is not much use on Commons, so this is drawn in the player itself rather than left behind on the page you came from.
+
+== It loads nothing from outside Commons ==
+
+The player itself is about 900 kB of JavaScript. It used to be fetched from <code>unpkg.com</code>, npm's content network. That worked, and still would: the Commons policy for scripts allows unpkg, jsDelivr and cdnjs explicitly. It was changed anyway, for two reasons. Every reader who opened the player sent their address to a third party, and the version was pinned to a range rather than to a build, so it could change underneath without anything here changing.
+
+The bundle now lives at [[User:Wilfredor/webamp.bundle.js]] and is loaded from Commons like any other script. Opening the player was checked with the browser's own resource log: '''no request leaves Wikimedia'''.
+
+=== A trap worth writing down ===
+
+The bundle cannot simply be pasted onto a wiki page. It contains a handful of raw control characters inside string literals, and the ones that matter are the ZIP file signatures the skin loader compares against, <code>PK</code> followed by bytes 3 and 4. A wiki page does not keep those verbatim: stored raw, they come back as replacement characters, and the player then loads perfectly and fails to open a single skin.
+
+They are written as <code>\\uXXXX</code> escapes instead. In minified JavaScript a raw control character can only be inside a string or a regular expression, so the escape means exactly the same thing to the engine and survives the round trip. After uploading, the page served back was compared with what was sent, byte for byte, and the signature was read back out of the running bundle as 80, 75, 3, 4.
+
+== Installation ==
+
+The player is loaded on demand, so nothing is fetched until you open it.
+""")
+
 TAGS = {
+
 
 
     'commons-listfiles-editor.js': 'commons-listfiles-editor',

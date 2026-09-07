@@ -31,14 +31,34 @@
  *   C) [ { "file": "File:…", "title": "…", "artist": "…" }, … ]
  *
  * Notes:
- *   - Loads Webamp from unpkg.com on demand. If Commons CSP ever blocks
+ *   - Loads Webamp on demand from [[User:Wilfredor/webamp.bundle.js]] on
+ *     Commons itself, so nothing is fetched from a third party. If Commons CSP ever blocks
  *     it, host webamp.bundle.min.js as a gadget and change WEBAMP_URL.
  */
 /* global mw */
 ( function () {
 	'use strict';
 
-	var WEBAMP_URL = 'https://unpkg.com/webamp@^2/built/webamp.bundle.min.js';
+	// Webamp itself, served from Commons rather than from npm's CDN.
+	//
+	// It used to be https://unpkg.com/webamp@^2/built/webamp.bundle.min.js.
+	// The Commons CSP does allow unpkg, so that worked, but it sent every
+	// reader's address to a third party and the ^2 range meant the version
+	// could change underneath without anything here changing. The bundle is
+	// 917 kB, which fits comfortably inside the two megabyte limit on a wiki
+	// page, so it lives at User:Wilfredor/webamp.bundle.js and is loaded from
+	// the same origin as everything else.
+	//
+	// That page holds the bundle with its control characters written as \uXXXX
+	// escapes. Stored raw, MediaWiki hands them back as replacement characters,
+	// and the ones that matter are the ZIP signatures the skin loader compares
+	// against, so the player would have loaded and then failed to open a single
+	// skin. In minified JavaScript a raw control character can only sit inside
+	// a string or a regex, so the escape means the same thing to the engine.
+	// Written out rather than built with mw.util.getUrl, because this runs at
+	// the top of the file and mediawiki.util is not loaded until the bottom.
+	var WEBAMP_URL = '/w/index.php?title=User:Wilfredor/webamp.bundle.js' +
+		'&action=raw&ctype=text/javascript';
 	var MANIFEST_SUBPAGE = 'webamp-playlists.json';
 	var STATE_KEY = 'webamp-commons-state-v1';
 	var WINDOW_POS_KEY = 'webamp-commons-windows-v1';
