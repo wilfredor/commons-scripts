@@ -452,8 +452,6 @@ The bundle cannot simply be pasted onto a wiki page. It contains a handful of ra
 
 They are written as <code>\\uXXXX</code> escapes instead. In minified JavaScript a raw control character can only be inside a string or a regular expression, so the escape means exactly the same thing to the engine and survives the round trip. After uploading, the page served back was compared with what was sent, byte for byte, and the signature was read back out of the running bundle as 80, 75, 3, 4.
 
-== Installation ==
-
 The player is loaded on demand, so nothing is fetched until you open it.
 """)
 
