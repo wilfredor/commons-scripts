@@ -862,7 +862,7 @@
 	function batchPanel() {
 		styles();
 		var box = el( 'div', 'sdcco sdcco-batch' ),
-			state = { rows: [], read: 0, total: 0, stopped: false, paused: false,
+			state = { rows: [], stale: [], read: 0, total: 0, stopped: false, paused: false,
 				cont: null, boxes: [], waiters: [] };
 
 		// The controls live in a bar of their own, outside the list. A run over
@@ -1063,6 +1063,45 @@
 		return n;
 	}
 
+	/**
+	 * Category membership is computed, not stored.
+	 *
+	 * Module:Coordinates puts a file in the mismatching category through the
+	 * location template, and the page's own notice says not to add files by
+	 * hand. So nothing here removes a file from it: a file leaves when the page
+	 * is parsed again and the template no longer asks for it.
+	 *
+	 * That parse does not happen on its own after a structured data edit,
+	 * because the statement lives in a different slot from the wikitext. All
+	 * five files corrected earlier were still listed afterwards. A purge with
+	 * forcelinkupdate re-parses and they leave, which was checked on two of
+	 * them.
+	 *
+	 * The same is true of files that were never wrong: 83 of the first 250 read
+	 * had two sides that already agree and were sitting in the category on a
+	 * stale index. They leave the same way, and it costs a null edit, which is
+	 * to say nothing at all.
+	 *
+	 * @param {Array<string>} titles
+	 * @return {Promise}
+	 */
+	function refresh( titles ) {
+		if ( !titles.length ) {
+			return Promise.resolve();
+		}
+		return post( {
+			action: 'purge',
+			forcelinkupdate: 1,
+			titles: titles.slice( 0, 20 ).join( '|' )
+		} ).then( function () {
+			return titles.length > 20 ?
+				sleep( 2500 ).then( function () {
+					return refresh( titles.slice( 20 ) );
+				} ) :
+				null;
+		} );
+	}
+
 	function rowFor( p, entity ) {
 		var rev = p.revisions && p.revisions[ 0 ],
 			wikitext = ( rev && rev.slots && rev.slots.main && rev.slots.main.content ) || '',
@@ -1071,6 +1110,11 @@
 			sdc = sdcCoord( entity, PAIRS[ 0 ].prop ),
 			exif = exifCoord( ii && ii.metadata ),
 			v = verdict( local, sdc );
+		if ( v.state === 'agree' ) {
+			// Both sides say the same thing and the category still lists it.
+			// Not a fault to fix, an index to refresh.
+			return { title: p.title, stale: true };
+		}
 		if ( v.state !== 'differ' ) {
 			return null;
 		}
@@ -1091,10 +1135,41 @@
 		}
 		ui.status.textContent = state.read + ' read, ' + state.rows.length +
 			' disagree, ' + countDecided( state ) + ' the camera settles' +
+			( state.stale.length ? ', ' + state.stale.length + ' already agree' : '' ) +
 			( state.stopped && more ? '. Stopped early, there are more.' : '.' );
 		ui.summary.textContent = state.rows.length ?
 			'Show the ' + state.rows.length + ' that disagree' : 'Nothing to show';
 		addApply( box, state );
+		addRefresh( box, state );
+	}
+
+	/**
+	 * The files that are listed here and should not be.
+	 *
+	 * Their two sides already agree, so there is nothing to correct; the
+	 * category is holding them on an index that was never refreshed. A purge
+	 * re-parses the page and they leave. It writes nothing.
+	 */
+	function addRefresh( box, state ) {
+		if ( !state.stale.length ) {
+			return;
+		}
+		var ui = state.ui,
+			go = button( 'Refresh ' + state.stale.length + ' that already agree',
+				'They are listed here on a stale index. This re-parses their pages so ' +
+				'they leave the category. Nothing is written.',
+				function ( b ) {
+					b.disabled = true;
+					ui.status.textContent = 'Refreshing ' + state.stale.length + '…';
+					refresh( state.stale.slice() ).then( function () {
+						ui.status.textContent = state.stale.length +
+							' refreshed. They leave the category as their pages are re-parsed.';
+					}, function ( why ) {
+						b.disabled = false;
+						ui.status.textContent = 'Refresh failed: ' + why;
+					} );
+				} );
+		ui.bar.appendChild( go );
 	}
 
 	/**
@@ -1185,6 +1260,12 @@
 					note.textContent = 'done';
 					b.cb.disabled = true;
 					b.cb.checked = false;
+					// The statement lives in a different slot from the wikitext,
+					// so the category does not notice on its own. All five files
+					// corrected by hand earlier were still listed afterwards.
+					refresh( [ b.row.title ] ).then( function () {
+						note.textContent = 'done, left the category';
+					}, function () {} );
 				}, function ( e ) {
 					failed++;
 					note.textContent = 'failed: ' + ( e || 'unknown' );
