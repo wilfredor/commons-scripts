@@ -345,7 +345,9 @@ PAGES['User:Wilfredor/commons-fp-qi'] = doc(
 
 A featured picture has already cleared a higher bar than a quality image asks for, so a featured picture without the second assessment is nearly always an oversight rather than a judgement. Finding them means opening your featured pictures one at a time and looking for the assessment, so nobody does it and the gap grows quietly.
 
-A link in the toolbox opens the list from any page. It reads [[:Category:Featured pictures by User:YourName]], asks which of those files are also in [[:Category:Quality images]], and shows the ones that are not, as a grid of thumbnails large enough to decide from. It reads fifty files per request and shows the running count while it goes.
+A link in the toolbox opens the list from any page. It reads <code>Category:Featured pictures by User:</code> followed by your own account name, for example [[:Category:Featured pictures by User:Wilfredor]], asks which of those files are also in [[:Category:Quality images]], and shows the ones that are not, as a grid of thumbnails large enough to decide from. It reads fifty files per request and shows the running count while it goes.
+
+The account name comes from the session, so the list is always your own and there is nothing to type. That is also why this page cannot show your own category as a link: a wiki page is parsed once and cached for every reader, so there is no variable that could hold the name of the person looking at it.
 
 == Why it reads the category and not a search ==
 
