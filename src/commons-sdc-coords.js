@@ -141,6 +141,12 @@
 			found = fromArgs( args );
 			if ( found ) {
 				found.raw = m[ 0 ];
+				// A template that says where it came from. source:exif means a
+				// bot copied the EXIF in here, so this is not a second witness,
+				// it is the same number again. See fromExif below.
+				found.fromExif = args.some( function ( a ) {
+					return /^source\s*:\s*exif$/i.test( a );
+				} );
 				return found;
 			}
 		}
@@ -315,6 +321,22 @@
 	function classify( local, sdc, exif ) {
 		var b = exifBacks( exif, local, sdc );
 		if ( !b || !b.backs ) {
+			return 'undecided';
+		}
+		// The reasoning below was wrong in both directions and this is what it
+		// cost. On File:Venezia- Piazza San Marco - 50337056581.jpg the
+		// uploader removed the EXIF claim by hand in September 2020, set the
+		// right one, and marked the file page "bad location". In August 2025
+		// Rkieferbot put the EXIF back into the wikitext, its summary reading
+		// "Bot: Inserted location tag from EXIF". This then read the wikitext
+		// and the EXIF agreeing and overwrote his correction with a point 474
+		// metres away, on the Rialto bridge instead of Piazza San Marco, from
+		// a camera, a Nikon D750, that has no GPS receiver in it at all.
+		//
+		// So when the template says where its numbers came from and the answer
+		// is the EXIF, there is nothing here to compare. Two readings of one
+		// number are not two witnesses.
+		if ( local && local.fromExif ) {
 			return 'undecided';
 		}
 		// The two directions are NOT symmetric, and reading them as though
@@ -1646,6 +1668,32 @@
 		} );
 	}
 
+	/**
+	 * Why the category run is switched off.
+	 *
+	 * It decided which side to keep by asking whether the camera agreed with
+	 * the wikitext, on the reasoning that bots copy the EXIF into structured
+	 * data but not into the wikitext. They copy it into both. Rkieferbot's
+	 * edit summary is "Bot: Inserted location tag from EXIF". So the test
+	 * compared one number with itself and passed, and where somebody had
+	 * already corrected the statement by hand it wrote over them.
+	 */
+	var BATCH_OFF = 'The category run is switched off. Its test for which side ' +
+		'to keep was wrong and it overwrote corrections that people had made by ' +
+		'hand. The file page panel still works, because there a person is looking ' +
+		'at one file and deciding.';
+
+	function offNotice() {
+		styles();
+		var box = el( 'div', 'sdcco sdcco-batch' );
+		box.appendChild( el( 'strong', null, 'Coordinates, wikitext against structured data' ) );
+		box.appendChild( el( 'div', 'sdcco-note', BATCH_OFF ) );
+		var anchor = document.querySelector( '#mw-content-text' );
+		if ( anchor ) {
+			anchor.insertBefore( box, anchor.firstChild );
+		}
+	}
+
 	function setupCategory() {
 		function entry( label, id, tip, random ) {
 			var link = mw.util.addPortletLink( 'p-cactions', '#', label, id, tip );
@@ -1657,8 +1705,16 @@
 				if ( document.querySelector( '.sdcco' ) ) {
 					return;
 				}
+				if ( random === null ) {
+					offNotice();
+					return;
+				}
 				batchPanel( random );
 			} );
+		}
+		if ( BATCH_OFF ) {
+			entry( 'Reconcile coordinates (off)', 'ca-sdcco', BATCH_OFF, null );
+			return;
 		}
 		entry( 'Reconcile coordinates', 'ca-sdcco',
 			'Read the category in order, carrying on from where the last run stopped', false );

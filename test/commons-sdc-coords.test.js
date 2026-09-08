@@ -437,4 +437,40 @@ t( 'the hex compares as a string the way the sortkey compares as bytes', functio
 	assert.equal( lib.tokenHex( 'nonsense' ), '' );
 } );
 
+/* --------------------------------------------------- source:exif is not a witness */
+
+// File:Venezia- Piazza San Marco - 50337056581.jpg. The uploader removed the
+// EXIF claim by hand in 2020, set the right one and marked the page "bad
+// location". Rkieferbot put the EXIF back into the wikitext in 2025, its
+// summary reading "Bot: Inserted location tag from EXIF". The old rule then
+// read the wikitext and the EXIF agreeing and overwrote the correction with a
+// point 474 metres away.
+
+var VENICE = '{{location|45.438032|12.335970|source:exif}}';
+
+t( 'a template that says it came from the EXIF is marked as such', function () {
+	var got = lib.parseLocation( VENICE, CAMERA );
+	assert.equal( got.lat, 45.438032 );
+	assert.equal( got.fromExif, true );
+	assert.equal( lib.parseLocation( '{{location|45.438032|12.335970}}', CAMERA ).fromExif, false );
+	assert.equal( lib.parseLocation( '{{location|1|2|source:Panoramio}}', CAMERA ).fromExif, false );
+} );
+
+t( 'the EXIF cannot back a wikitext that was copied from the EXIF', function () {
+	var local = lib.parseLocation( VENICE, CAMERA ),
+		sdc = { lat: 45.434294444444, lon: 12.338886111111 },
+		exif = { lat: 45.43803213333333, lon: 12.3359701 };
+	assert.equal( lib.classify( local, sdc, exif ), 'undecided',
+		'two readings of one number are not two witnesses' );
+	// Without the marker the same numbers are still actionable, so the guard
+	// is the marker and not the distance.
+	assert.equal( lib.classify( lib.parseLocation( '{{location|45.438032|12.335970}}', CAMERA ),
+		sdc, exif ), 'wikitext' );
+} );
+
+t( 'a file whose wikitext came from the EXIF never reaches the table', function () {
+	var p = page( VENICE, camera( 45.43803213333333, 12.3359701 ) );
+	assert.equal( lib.rowFor( p, entity( 45.434294444444, 12.338886111111 ) ).backs, 'undecided' );
+} );
+
 console.log( '\n' + pass + ' passed' );
