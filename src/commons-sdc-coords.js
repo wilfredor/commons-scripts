@@ -199,7 +199,7 @@
 	 * @param {Array} metadata imageinfo metadata
 	 * @return {?Object} { lat, lon }
 	 */
-	function exifCoord( metadata ) {
+	function exifCoord( metadata, swapped ) {
 		var by = {}, i, lat, lon;
 		// Fields only a camera writes. Without one of them the GPS was put
 		// there by whatever pipeline produced the file, and a scan of an 1898
@@ -222,9 +222,22 @@
 		if ( Math.abs( lat ) > 90 || Math.abs( lon ) > 180 ) {
 			return null;
 		}
-		// A camera that never got a fix writes the null island rather than
-		// nothing, and nought by nought is in the Atlantic.
-		if ( lat === 0 && lon === 0 ) {
+		// A camera that never got a fix writes something rather than nothing,
+		// and the something is always one of these. Nought by nought is in the
+		// Atlantic. Ninety by nought is the North Pole, which is what
+		// File:16-09-02-Wahlkampfabschluss in Warnemuende-RR2 4842.jpg carries
+		// and what this wrote over a coordinate a person had set in 2020.
+		if ( ( lat === 0 && lon === 0 ) || Math.abs( lat ) === 90 ) {
+			return null;
+		}
+		// Latitude and longitude the wrong way round. On
+		// File:Borsigwalde Klinnerweg-001.JPG the EXIF reads 13.30, 52.58 and
+		// the file is in Berlin, at 52.58, 13.30. Read in the order given it
+		// lands in the Arabian Sea. It cannot be told apart from a real pair
+		// in general, but it can when the swap is what the other side says,
+		// which is the only case where this matters.
+		if ( swapped && Math.abs( swapped.lat - lon ) < 0.001 &&
+			Math.abs( swapped.lon - lat ) < 0.001 ) {
 			return null;
 		}
 		if ( !( by.Make || by.Model ) ) {
@@ -478,7 +491,7 @@
 			ii = p.imageinfo && p.imageinfo[ 0 ],
 			local = parseLocation( wikitext, PAIRS[ 0 ].templates ),
 			sdc = sdcCoord( entity, PAIRS[ 0 ].prop ),
-			exif = exifCoord( ii && ii.metadata ),
+			exif = exifCoord( ii && ii.metadata, sdc ),
 			v = verdict( local, sdc );
 		if ( v.state === 'agree' ) {
 			// Both sides say the same thing and the category still lists it.
@@ -771,11 +784,12 @@
 				rev = pages && pages[ 0 ] && pages[ 0 ].revisions && pages[ 0 ].revisions[ 0 ],
 				wikitext = ( rev && rev.slots && rev.slots.main && rev.slots.main.content ) || '',
 				ii = pages && pages[ 0 ] && pages[ 0 ].imageinfo && pages[ 0 ].imageinfo[ 0 ],
-				exif = exifCoord( ii && ii.metadata ),
 				// wbgetentities keys its answer by M-id and returns no title,
 				// so the caller has to hold the mapping itself.
 				entity = ( ( r[ 1 ] && r[ 1 ].entities ) || {} )[ mediaId( pageid ) ] || {},
 				ctx = { mid: mediaId( pageid ), lastrevid: entity.lastrevid, title: title },
+				exif = exifCoord( ii && ii.metadata,
+					sdcCoord( entity, PAIRS[ 0 ].prop ) ),
 				shown = 0,
 				host = null;
 
@@ -860,7 +874,7 @@
 					entity = ents[ mediaId( p.pageid ) ] || {},
 					local = parseLocation( wikitext, PAIRS[ 0 ].templates ),
 					sdc = sdcCoord( entity, PAIRS[ 0 ].prop ),
-					exif = exifCoord( ii && ii.metadata ),
+					exif = exifCoord( ii && ii.metadata, sdc ),
 					v = verdict( local, sdc );
 				if ( v.state !== 'differ' ) {
 					return;

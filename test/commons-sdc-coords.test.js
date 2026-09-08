@@ -473,4 +473,35 @@ t( 'a file whose wikitext came from the EXIF never reaches the table', function 
 	assert.equal( lib.rowFor( p, entity( 45.434294444444, 12.338886111111 ) ).backs, 'undecided' );
 } );
 
+/* ------------------------------------------------ EXIF that is not a reading */
+
+function gps( lat, lon ) {
+	return [
+		{ name: 'Make', value: 'Canon' }, { name: 'Model', value: 'Canon EOS R5' },
+		{ name: 'FNumber', value: '8' },
+		{ name: 'GPSLatitude', value: String( lat ) },
+		{ name: 'GPSLongitude', value: String( lon ) }
+	];
+}
+
+t( 'a camera with no fix writes the pole or the null island, not nothing', function () {
+	assert.equal( lib.exifCoord( gps( 90, 0 ) ), null,
+		'File:16-09-02-Wahlkampfabschluss in Warnemuende-RR2 4842.jpg carries exactly this' );
+	assert.equal( lib.exifCoord( gps( -90, 0 ) ), null );
+	assert.equal( lib.exifCoord( gps( 0, 0 ) ), null );
+	assert.ok( lib.exifCoord( gps( 52.5878, 13.30176 ) ), 'a real reading still passes' );
+} );
+
+t( 'latitude and longitude the wrong way round, when the other side says so', function () {
+	// File:Borsigwalde Klinnerweg-001.JPG. The EXIF reads 13.30, 52.58 and the
+	// file is in Berlin at 52.58, 13.30, which the statement already said.
+	var berlin = { lat: 52.58780, lon: 13.30176 };
+	assert.equal( lib.exifCoord( gps( 13.301763, 52.587802 ), berlin ), null );
+	// The same EXIF with no statement to compare against is still read, since
+	// a swap cannot be told from a real pair on its own.
+	assert.ok( lib.exifCoord( gps( 13.301763, 52.587802 ) ) );
+	// And a genuine reading is not thrown away by the check.
+	assert.ok( lib.exifCoord( gps( 52.587802, 13.301763 ), berlin ) );
+} );
+
 console.log( '\n' + pass + ' passed' );
