@@ -46,6 +46,7 @@
     var QIC_DAILY_CAP = 5;
     // COM:IG, the two megapixel floor for bitmapped images.
     var QI_MIN_PIXELS = 2000000;
+    var TICK_PICK = 'Pick this one, then use the button at the bottom right';
     // How long the prefilled QIC caption may be. See the note where it is used.
     var QIC_DESC_MAX = 120;
     var VIC_SUBPAGE_PREFIX = 'Commons:Valued image candidates/';
@@ -3302,10 +3303,19 @@
                 // The tick sits beside the button, not instead of it. One file
                 // is still one click; the tick is for the case where you are
                 // going to pick several anyway.
+                // A disabled input gets no tooltip, so the reason for being
+                // unavailable would never be read. Checked in Chrome 152:
+                // elementFromPoint over a disabled checkbox returns the input
+                // itself, and only pointer-events:none on it hands the hover to
+                // a wrapper whose title does show. So the explanation lives on
+                // the wrapper and the box is just the box.
+                var cbWrap = document.createElement( 'span' );
+                cbWrap.className = 'cn-tick-wrap';
                 var cb = document.createElement( 'input' );
                 cb.type = 'checkbox';
                 cb.className = 'cn-cat-tick';
-                cb.title = 'Pick this one, then use the button at the bottom right';
+                cbWrap.appendChild( cb );
+                cb._cnWrap = cbWrap;
                 cb.addEventListener( 'change', function () {
                     refreshPicked();
                     // Another window may have nominated since this page was
@@ -3316,7 +3326,8 @@
                 } );
                 qi._cnTick = cb;
                 qi._cnTitle = title;
-                bar.appendChild( cb );
+                setTickState( cb, false, TICK_PICK );
+                bar.appendChild( cbWrap );
                 bar.appendChild( qi );
             } );
 
@@ -3377,6 +3388,16 @@
                     }
                 }, function () {} );
             }
+            /** One place that decides how a tick looks and what it explains. */
+            function setTickState( cb, blocked, why ) {
+                cb.disabled = blocked;
+                if ( cb._cnWrap ) {
+                    cb._cnWrap.title = why;
+                    cb._cnWrap.className = 'cn-tick-wrap' +
+                        ( blocked ? ' cn-tick-wrap-off' : '' );
+                }
+            }
+
             function picked() {
                 return qiButtons.filter( function ( b ) {
                     return b._cnTick && b._cnTick.checked && b.parentNode &&
@@ -3410,17 +3431,16 @@
                     }
                     if ( !st.left ) {
                         cb.checked = false;
-                        cb.disabled = true;
-                        cb.title = 'All ' + QIC_DAILY_CAP + ' Quality Image nominations ' +
-                            'for today (UTC) are used. The count resets at 00:00 UTC.';
+                        setTickState( cb, true, 'All ' + QIC_DAILY_CAP + ' Quality Image ' +
+                            'nominations for today (UTC) are used. The count resets at 00:00 UTC.' );
                         return;
                     }
                     var block = st.full && !cb.checked;
-                    cb.disabled = block;
-                    cb.title = block ?
-                        'Only ' + st.left + ' Quality Image nominations left today. ' +
-                            'Untick one to pick a different file.' :
-                        'Pick this one, then use the button at the bottom right';
+                    setTickState( cb, block, block ?
+                        'You have picked all ' + st.left +
+                            ( st.left === 1 ? ' nomination' : ' nominations' ) +
+                            ' you have left today. Untick one to choose a different file.' :
+                        TICK_PICK );
                 } );
                 return st;
             }
@@ -3454,9 +3474,13 @@
                 }
                 pickBtn.textContent = 'Nominate the ' + n + ' ticked for QI';
                 pickBtn.disabled = false;
+                // Said here as well as on each box, because a tooltip has to
+                // be hunted for and this is the question somebody is asking the
+                // moment the boxes stop responding.
                 pickNote.textContent = st.room ?
                     st.room + ' more can still be picked today' :
-                    'that is all ' + st.left + ' left today';
+                    'That is all ' + st.left + ' you have left today. The other boxes ' +
+                        'are closed until you untick one.';
             }
             function nominatePicked() {
                 var chosen = picked();
@@ -4777,7 +4801,12 @@
             '.cn-rename-plan { margin-top:2px; padding:10px 12px; border:1px solid #e2e8f0; border-radius:5px; background:#f8fafc; font-size:12.5px; color:#334155; }',
             '.cn-rename-plan ul { margin:6px 0 0 18px; padding:0; }',
             '.cn-cat-actions { margin:3px 0 2px; text-align:center; line-height:1.4; }',
-            '.cn-cat-tick { vertical-align:middle; margin:0 4px 0 0; cursor:pointer; }',
+            '.cn-tick-wrap { display:inline-block; vertical-align:middle; margin:0 4px 0 0; }',
+            // The hover has to land here and not on the box, or the disabled
+            // box swallows it and the explanation is never shown.
+            '.cn-tick-wrap-off { cursor:not-allowed; }',
+            '.cn-tick-wrap-off .cn-cat-tick { pointer-events:none; }',
+            '.cn-cat-tick { vertical-align:middle; margin:0; cursor:pointer; }',
             '.cn-cat-pending { display:inline-block; padding:1px 6px; border-radius:2px;',
             '  background:#eaecf0; color:#54595d; font-size:.85em; }',
             '.cn-cat-tick:disabled { cursor:not-allowed; opacity:.45; }',
