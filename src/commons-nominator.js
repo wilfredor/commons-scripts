@@ -3227,11 +3227,22 @@
             if ( left > 0 ) {
                 qi.classList.remove( 'cn-cat-qi-off' );
                 qi.title = qi.getAttribute( 'data-cn-title' ) || qi.title;
+                if ( qi._cnTick ) {
+                    qi._cnTick.disabled = false;
+                    qi._cnTick.title = 'Pick this one, then use "Nominate the ticked ones"';
+                }
                 return;
             }
             qi.classList.add( 'cn-cat-qi-off' );
             qi.title = 'You have already used all ' + QIC_DAILY_CAP +
                 ' Quality Image nominations for today (UTC). The count resets at 00:00 UTC.';
+            // A tick that cannot be acted on is a lie. Clearing it also takes
+            // the batch bar away, since picked() skips disabled buttons.
+            if ( qi._cnTick ) {
+                qi._cnTick.checked = false;
+                qi._cnTick.disabled = true;
+                qi._cnTick.title = qi.title;
+            }
         }
 
         chain.then( function () {
@@ -3287,14 +3298,131 @@
                     } );
                 } );
                 qiButtons.push( qi );
-                qiBar( box ).appendChild( qi );
+                var bar = qiBar( box );
+                // The tick sits beside the button, not instead of it. One file
+                // is still one click; the tick is for the case where you are
+                // going to pick several anyway.
+                var cb = document.createElement( 'input' );
+                cb.type = 'checkbox';
+                cb.className = 'cn-cat-tick';
+                cb.title = 'Pick this one, then use "Nominate the ticked ones"';
+                cb.addEventListener( 'change', function () {
+                    refreshPicked();
+                } );
+                qi._cnTick = cb;
+                qi._cnTitle = title;
+                bar.appendChild( cb );
+                bar.appendChild( qi );
             } );
+
+            // One read and one write for however many are ticked. See
+            // insertQicLines for why this groups inside a single click and
+            // never across time.
+            var pickBar = null, pickBtn = null, pickNote = null;
+            function picked() {
+                return qiButtons.filter( function ( b ) {
+                    return b._cnTick && b._cnTick.checked && b.parentNode &&
+                        !b.classList.contains( 'cn-cat-qi-off' );
+                } );
+            }
+            function refreshPicked() {
+                var n = picked().length;
+                if ( !n ) {
+                    if ( pickBar ) {
+                        pickBar.parentNode.removeChild( pickBar );
+                        pickBar = null;
+                    }
+                    return;
+                }
+                if ( !pickBar ) {
+                    pickBar = document.createElement( 'div' );
+                    pickBar.className = 'cn-pick-bar';
+                    pickBtn = document.createElement( 'button' );
+                    pickBtn.type = 'button';
+                    pickBtn.className = 'cn-pick-go';
+                    pickBtn.addEventListener( 'click', function () {
+                        nominatePicked();
+                    } );
+                    pickNote = document.createElement( 'span' );
+                    pickNote.className = 'cn-pick-note';
+                    pickBar.appendChild( pickBtn );
+                    pickBar.appendChild( pickNote );
+                    document.body.appendChild( pickBar );
+                }
+                var left = Math.max( 0, QIC_DAILY_CAP - capUsed );
+                pickBtn.textContent = 'Nominate the ' + n + ' ticked for QI';
+                pickBtn.disabled = false;
+                pickNote.textContent = n > left ?
+                    left + ' left today, the rest will be refused' :
+                    left + ' of ' + QIC_DAILY_CAP + ' left today';
+            }
+            function nominatePicked() {
+                var chosen = picked();
+                if ( !chosen.length ) {
+                    return;
+                }
+                pickBtn.disabled = true;
+                pickNote.textContent = 'Reading the descriptions…';
+                // The description each nomination carries is the file's own,
+                // shortened, which is what the single-file dialog prefills and
+                // what a reviewer expects to read next to the thumbnail. Asking
+                // for five of them by hand would undo the point of the batch.
+                Promise.all( chosen.map( function ( b ) {
+                    return fetchEnglishDescription( b._cnTitle, api ).then( function ( d ) {
+                        var clean = sanitizeWikiField( truncateDescription( d || '', QIC_DESC_MAX ) );
+                        return { title: b._cnTitle, btn: b,
+                            line: buildQicLine( b._cnTitle,
+                                clean.ok ? clean.value : '', user ) };
+                    }, function () {
+                        return { title: b._cnTitle, btn: b,
+                            line: buildQicLine( b._cnTitle, '', user ) };
+                    } );
+                } ) ).then( function ( items ) {
+                    pickNote.textContent = 'Writing one edit…';
+                    return insertQicLines( items, user, api ).then( function ( r ) {
+                        var byTitleBtn = {};
+                        items.forEach( function ( it ) {
+                            byTitleBtn[ it.title ] = it.btn;
+                        } );
+                        r.done.forEach( function ( t ) {
+                            var b = byTitleBtn[ t ];
+                            if ( b && b.parentNode ) {
+                                if ( b._cnTick && b._cnTick.parentNode ) {
+                                    b._cnTick.parentNode.removeChild( b._cnTick );
+                                }
+                                b.parentNode.removeChild( b );
+                            }
+                            capUsed++;
+                        } );
+                        applyCap();
+                        if ( r.refused.length ) {
+                            r.refused.forEach( function ( x ) {
+                                var b = byTitleBtn[ x.title ];
+                                if ( b && b._cnTick ) {
+                                    b._cnTick.checked = false;
+                                }
+                            } );
+                            alert( r.done.length + ' nominated in one edit. ' +
+                                r.refused.length + ' were not: ' +
+                                r.refused.map( function ( x ) {
+                                    return x.title.replace( /^File:/, '' ) + ' (' + x.why + ')';
+                                } ).join( '; ' ) );
+                        }
+                        refreshPicked();
+                    } );
+                } ).catch( function ( err ) {
+                    pickBtn.disabled = false;
+                    pickNote.textContent = 'Failed: ' +
+                        ( err && err.message ? err.message : String( err ) );
+                } );
+            }
 
             // The daily cap, shown before the click rather than discovered by it.
             // One extra request, and only when there is at least one button on
             // the page that it could apply to.
             applyCap = function () {
                 qiButtons.forEach( applyCapTo );
+                refreshPicked();
             };
             if ( qiButtons.length ) {
                 fetchPage( QIC_LIST, api ).then( function ( list ) {
@@ -3956,59 +4084,133 @@
     // race), pins baserevid/basetimestamp, and inserts at the TOP of today's
     // gallery (creating today's date section if this is the day's first nom).
     function insertQicLine( filePageName, line, user, api ) {
+        return insertQicLines( [ { title: filePageName, line: line } ], user, api );
+    }
+
+    /**
+     * One read, one write, however many files.
+     *
+     * The candidate list is 216 KB and takes about 200 edits a day, so five
+     * separate nominations are five reads and five writes of that page to add
+     * five gallery lines. The resulting wikitext is identical either way, which
+     * is why this is safe to group.
+     *
+     * What is NOT safe is holding nominations across time, which is the obvious
+     * next idea and a worse one. A queue has to live in localStorage, and a
+     * private window or another machine loses it with no sign; the 5-a-day cap
+     * is enforced by reading the live page at the moment of writing, so a held
+     * queue decides against stale numbers; and what sits in a queue is not
+     * nominated, it is just sitting in a browser. Everything here happens
+     * inside one click, so there is nothing to remember and nothing to lose.
+     *
+     * @param {Array} items [ { title, line } ], in the order they were picked
+     * @param {string} user
+     * @param {Object} api
+     * @return {Promise<Object>} { done: [ titles ], refused: [ { title, why } ] }
+     */
+    function insertQicLines( items, user, api ) {
         return fetchPage( QIC_LIST, api ).then( function ( data ) {
-            var wt = data.wt;
-            if ( qicAlreadyNominated( wt, filePageName ) ) {
-                throw new Error( 'This file already has an open QIC nomination.' );
+            var wt = data.wt, i;
+            if ( wt === null || wt === undefined ) {
+                throw new Error( 'The candidate list could not be read.' );
             }
-            var cnt = countQicNomsToday( wt, user );
-            if ( cnt >= 5 ) {
-                throw new Error( 'QIC daily limit reached (5/day). You already have ' + cnt +
-                    ' under today\'s date section.' );
+            var sorted = qicPickWithinCap( wt, items, user ),
+                take = sorted.take,
+                refused = sorted.refused;
+            if ( !take.length ) {
+                return { done: [], refused: refused };
             }
-            var heading = '== ' + qicTodayHeadingText() + ' ==';
-            var newText;
-            var mh = qicTodayHeadingRe().exec( wt );
-            if ( mh ) {
-                var secStart = mh.index + mh[ 0 ].length;
-                var nextSec = wt.slice( secStart ).search( /\n==[^=]/ );
-                var secEnd = nextSec >= 0 ? secStart + nextSec : wt.length;
-                // Tolerate gallery attributes (e.g. "<gallery mode=packed>").
-                var galRe = /<gallery\b[^>]*>/g;
-                galRe.lastIndex = secStart;
-                var gm = galRe.exec( wt );
-                if ( !gm || gm.index >= secEnd ) {
-                    throw new Error( "Could not find today's <gallery> block." );
-                }
-                var insertAt = gm.index + gm[ 0 ].length;
-                newText = wt.slice( 0, insertAt ) + '\n' + line + wt.slice( insertAt );
-            } else {
-                var block = '\n\n' + heading + '\n<gallery>\n' + line + '\n</gallery>\n';
-                var anchor = 'new nominations -->';
-                var aIdx = wt.indexOf( anchor );
-                if ( aIdx >= 0 ) {
-                    var after = aIdx + anchor.length;
-                    newText = wt.slice( 0, after ) + block + wt.slice( after );
-                } else {
-                    var nomH = wt.search( /^=\s*Nominations\s*=/m );
-                    if ( nomH < 0 ) throw new Error( 'Could not locate the QIC nominations section.' );
-                    var nl = wt.indexOf( '\n', nomH );
-                    newText = wt.slice( 0, nl + 1 ) + block + wt.slice( nl + 1 );
-                }
+            var text = wt;
+            // Written back to front so each insertion point is still valid, and
+            // because each new line goes to the top of the gallery, this leaves
+            // them in the order they were picked.
+            for ( i = take.length - 1; i >= 0; i-- ) {
+                text = qicWithLine( text, take[ i ].line );
             }
+            var names = take.map( function ( t ) {
+                return '[[:' + t.title.replace( /_/g, ' ' ) + ']]';
+            } );
             return api.postWithToken( 'csrf', {
                 action: 'edit',
                 title: QIC_LIST,
-                text: newText,
-                summary: 'Nominating [[:' + filePageName.replace( /_/g, ' ' ) +
-                    ']] for QI (via [[User:Wilfredor/commons-nominator.js|commons-nominator]])',
+                text: text,
+                summary: 'Nominating ' + ( take.length > 1 ?
+                    take.length + ' files for QI: ' + names.join( ', ' ) :
+                    names[ 0 ] + ' for QI' ) +
+                    ' (via [[User:Wilfredor/commons-nominator.js|commons-nominator]])',
                 baserevid: data.baserevid,
                 basetimestamp: data.basetimestamp,
                 nocreate: 1,
                 assert: 'user',
                 formatversion: 2
+            } ).then( function () {
+                return { done: take.map( function ( t ) {
+                    return t.title;
+                } ), refused: refused };
             } );
         } );
+    }
+
+    /**
+     * Which of the offered files this edit may actually nominate.
+     *
+     * Pure, and separate from the writing, because this is the part that can
+     * break a rule. The cap has to be counted once against the page as read
+     * and then against what this same edit is about to add. Asking "is the
+     * page's count below five" once per file passes five times over and puts
+     * nine nominations under one date heading.
+     *
+     * @param {string} wt the candidate list as read
+     * @param {Array} items [ { title, line } ]
+     * @param {string} user
+     * @return {Object} { take: [ items ], refused: [ { title, why } ] }
+     */
+    function qicPickWithinCap( wt, items, user ) {
+        var refused = [], take = [], i,
+            cnt = countQicNomsToday( wt, user );
+        for ( i = 0; i < items.length; i++ ) {
+            if ( qicAlreadyNominated( wt, items[ i ].title ) ) {
+                refused.push( { title: items[ i ].title, why: 'already nominated' } );
+            } else if ( cnt + take.length >= QIC_DAILY_CAP ) {
+                refused.push( { title: items[ i ].title, why: 'daily cap' } );
+            } else {
+                take.push( items[ i ] );
+            }
+        }
+        return { take: take, refused: refused };
+    }
+
+    /** Put one gallery line at the top of today's section, creating it if new. */
+    function qicWithLine( wt, line ) {
+        var heading = '== ' + qicTodayHeadingText() + ' ==',
+            mh = qicTodayHeadingRe().exec( wt );
+        if ( mh ) {
+            var secStart = mh.index + mh[ 0 ].length,
+                nextSec = wt.slice( secStart ).search( /\n==[^=]/ ),
+                secEnd = nextSec >= 0 ? secStart + nextSec : wt.length,
+                // Tolerate gallery attributes (e.g. "<gallery mode=packed>").
+                galRe = /<gallery\b[^>]*>/g;
+            galRe.lastIndex = secStart;
+            var gm = galRe.exec( wt );
+            if ( !gm || gm.index >= secEnd ) {
+                throw new Error( "Could not find today's <gallery> block." );
+            }
+            var insertAt = gm.index + gm[ 0 ].length;
+            return wt.slice( 0, insertAt ) + '\n' + line + wt.slice( insertAt );
+        }
+        var block = '\n\n' + heading + '\n<gallery>\n' + line + '\n</gallery>\n',
+            anchor = 'new nominations -->',
+            aIdx = wt.indexOf( anchor );
+        if ( aIdx >= 0 ) {
+            var after = aIdx + anchor.length;
+            return wt.slice( 0, after ) + block + wt.slice( after );
+        }
+        var nomH = wt.search( /^=\s*Nominations\s*=/m );
+        if ( nomH < 0 ) {
+            throw new Error( 'Could not locate the QIC nominations section.' );
+        }
+        var nl = wt.indexOf( '\n', nomH );
+        return wt.slice( 0, nl + 1 ) + block + wt.slice( nl + 1 );
     }
 
     // ─── Valued Image Candidates (VIC) ──────────────────────────────────────
@@ -4434,6 +4636,23 @@
             '.cn-rename-plan { margin-top:2px; padding:10px 12px; border:1px solid #e2e8f0; border-radius:5px; background:#f8fafc; font-size:12.5px; color:#334155; }',
             '.cn-rename-plan ul { margin:6px 0 0 18px; padding:0; }',
             '.cn-cat-actions { margin:3px 0 2px; text-align:center; line-height:1.4; }',
+            '.cn-cat-tick { vertical-align:middle; margin:0 4px 0 0; cursor:pointer; }',
+            '.cn-cat-tick:disabled { cursor:not-allowed; opacity:.45; }',
+            // Fixed, because the point of ticking several thumbnails is that
+            // you scroll while you do it, and a button that scrolls away is a
+            // button you have to go and find again.
+            '.cn-pick-bar { position:fixed; z-index:90; right:16px; bottom:16px;',
+            '  display:flex; align-items:center; gap:8px; padding:8px 12px;',
+            '  background:#fff; border:1px solid #a2a9b1; border-radius:4px;',
+            '  box-shadow:0 2px 8px rgba(0,0,0,.2); font-size:.9em; }',
+            '.cn-pick-go { padding:5px 12px; border:1px solid #3366cc; border-radius:2px;',
+            '  background:#3366cc; color:#fff; cursor:pointer; font-weight:600; }',
+            '.cn-pick-go:disabled { background:#c8ccd1; border-color:#c8ccd1; cursor:default; }',
+            '.cn-pick-note { color:#54595d; }',
+            '@media (prefers-color-scheme: dark) {',
+            '  .cn-pick-bar { background:#202122; border-color:#54595d; color:#eaecf0; }',
+            '  .cn-pick-note { color:#a2a9b1; }',
+            '}',
             '.cn-cat-link { display:inline-block; margin:1px 3px; padding:1px 7px; font-size:11px; font-weight:600; border-radius:9px; background:#1f2937; color:#fff !important; text-decoration:none !important; cursor:pointer; }',
             '.cn-cat-link:hover { background:#374151; }',
             // QI nomination. A plain file gets a quiet grey pill; a featured

@@ -32,7 +32,7 @@ global.mw = {
 };
 
 let src = fs.readFileSync( path.join( SRC, 'commons-nominator.js' ), 'utf8' );
-const exportLine = '\nif (typeof module !== "undefined" && module.exports) { module.exports = { buildQicLine, buildVicSubpage, qicTodayHeadingText, qicTodayHeadingRe, firstTemplateParam1, fragmentHasUser, countQicNomsToday, qicAlreadyNominated, vicAlreadyNominated, canonUser, sanitizeWikiField, computeOwnWork, parseAuthorField, QIC_DAILY_CAP, QI_MIN_PIXELS, QIC_DESC_MAX, truncateDescription }; }\n';
+const exportLine = '\nif (typeof module !== "undefined" && module.exports) { module.exports = { buildQicLine, buildVicSubpage, qicTodayHeadingText, qicTodayHeadingRe, firstTemplateParam1, fragmentHasUser, countQicNomsToday, qicAlreadyNominated, vicAlreadyNominated, canonUser, sanitizeWikiField, computeOwnWork, parseAuthorField, QIC_DAILY_CAP, QI_MIN_PIXELS, QIC_DESC_MAX, truncateDescription, qicWithLine, qicPickWithinCap }; }\n';
 src = src.replace( /\n\}\(\) \);\s*$/, exportLine + '\n}() );\n' );
 const tmp = path.join( require( 'os' ).tmpdir(), 'cn_export_' + process.pid + '.js' );
 fs.writeFileSync( tmp, src );
@@ -199,6 +199,71 @@ ok( '1600x1250, the example the guideline gives, is just over',
     1600 * 1250 >= M.QI_MIN_PIXELS );
 ok( '1.7 megapixels, the example the guideline rejects, is under',
     1600 * 1063 < M.QI_MIN_PIXELS );
+
+console.log( 'QIC batch: one edit for however many files' );
+{
+    const today = M.qicTodayHeadingText();
+    const nom = ( f, who ) => 'File:' + f + '|{{/Nomination|d --[[User:' + who + '|' + who +
+        ']] 10:00, 1 January 2026 (UTC) |}}';
+    const BASE = '= Nominations =\n<!-- new nominations -->\n';
+    const fill = ( names, from ) => names.reduce( ( wt, f ) => M.qicWithLine( wt, nom( f, 'Tester' ) ),
+        from === undefined ? BASE : from );
+
+    // qicWithLine IS the batch: applying it N times must give what N separate
+    // edits would have given.
+    const two = fill( [ 'A.jpg', 'B.jpg' ] );
+    ok( 'two lines land under one date heading', ( two.match( /^== .+ ==$/gm ) || [] ).length === 1 );
+    ok( 'both files present', /File:A\.jpg/.test( two ) && /File:B\.jpg/.test( two ) );
+    ok( 'and they count as two nominations', M.countQicNomsToday( two, 'Tester' ) === 2,
+        'got ' + M.countQicNomsToday( two, 'Tester' ) );
+    ok( 'the heading is today', two.indexOf( '== ' + today + ' ==' ) !== -1 );
+
+    // insertQicLines writes back to front so the picked order survives.
+    const ordered = fill( [ 'C.jpg', 'B.jpg', 'A.jpg' ] );
+    ok( 'reverse insertion leaves the picked order',
+        ordered.indexOf( 'File:A.jpg' ) < ordered.indexOf( 'File:B.jpg' ) &&
+        ordered.indexOf( 'File:B.jpg' ) < ordered.indexOf( 'File:C.jpg' ) );
+
+    // The cap. This is the only thing a batch can break that one-at-a-time
+    // could not, so it is tested against a page that already holds four.
+    const four = fill( [ 'W.jpg', 'X.jpg', 'Y.jpg', 'Z.jpg' ] );
+    ok( 'fixture really holds four', M.countQicNomsToday( four, 'Tester' ) === 4 );
+
+    const offer = [ 'P.jpg', 'Q.jpg', 'R.jpg' ].map( ( f ) => ( { title: 'File:' + f, line: nom( f, 'Tester' ) } ) );
+    const pick = M.qicPickWithinCap( four, offer, 'Tester' );
+    ok( 'four used, three offered, exactly one is taken', pick.take.length === 1,
+        'took ' + pick.take.length );
+    ok( 'the one taken is the first picked', pick.take[ 0 ].title === 'File:P.jpg' );
+    ok( 'the other two are refused for the cap',
+        pick.refused.length === 2 && pick.refused.every( ( r ) => r.why === 'daily cap' ) );
+
+    // And the written result really stops at five, which is the whole point.
+    const after = pick.take.reduce( ( wt, it ) => M.qicWithLine( wt, it.line ), four );
+    ok( 'the page ends at exactly the cap', M.countQicNomsToday( after, 'Tester' ) === M.QIC_DAILY_CAP,
+        'got ' + M.countQicNomsToday( after, 'Tester' ) );
+
+    // An empty page takes all five and refuses the sixth.
+    const six = [ 'a', 'b', 'c', 'd', 'e', 'f' ].map( ( f ) => ( { title: 'File:' + f + '.jpg', line: nom( f + '.jpg', 'Tester' ) } ) );
+    const p6 = M.qicPickWithinCap( BASE, six, 'Tester' );
+    ok( 'from empty it takes five and refuses one', p6.take.length === M.QIC_DAILY_CAP && p6.refused.length === 1 );
+
+    // A file already on the list is refused for that reason, not the cap, and
+    // does not consume a slot.
+    const withA = fill( [ 'A.jpg' ] );
+    const dup = M.qicPickWithinCap( withA, [
+        { title: 'File:A.jpg', line: nom( 'A.jpg', 'Tester' ) },
+        { title: 'File:N.jpg', line: nom( 'N.jpg', 'Tester' ) }
+    ], 'Tester' );
+    ok( 'a duplicate is refused as duplicate', dup.refused.length === 1 &&
+        dup.refused[ 0 ].why === 'already nominated' );
+    ok( 'and it does not eat a slot', dup.take.length === 1 && dup.take[ 0 ].title === 'File:N.jpg' );
+
+    // Somebody else's five do not count against yours.
+    const theirs = [ 'K.jpg', 'L.jpg', 'M.jpg', 'N.jpg', 'O.jpg' ].reduce(
+        ( wt, f ) => M.qicWithLine( wt, nom( f, 'Someone' ) ), BASE );
+    ok( 'another nominator does not consume your cap',
+        M.qicPickWithinCap( theirs, offer, 'Tester' ).take.length === 3 );
+}
 
 console.log( '\n' + ( fail === 0 ? '✅ ALL PASS' : '❌ FAIL' ) + ', ' + pass + ' passed, ' + fail + ' failed' );
 process.exit( fail ? 1 : 0 );
