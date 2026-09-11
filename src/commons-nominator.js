@@ -3227,10 +3227,9 @@
             if ( left > 0 ) {
                 qi.classList.remove( 'cn-cat-qi-off' );
                 qi.title = qi.getAttribute( 'data-cn-title' ) || qi.title;
-                if ( qi._cnTick ) {
-                    qi._cnTick.disabled = false;
-                    qi._cnTick.title = 'Pick this one, then use "Nominate the ticked ones"';
-                }
+                // The tick's own state is decided by refreshTicks, which
+                // knows how many are already picked. Re-enabling it here would
+                // undo that every time the cap is recomputed.
                 return;
             }
             qi.classList.add( 'cn-cat-qi-off' );
@@ -3305,7 +3304,7 @@
                 var cb = document.createElement( 'input' );
                 cb.type = 'checkbox';
                 cb.className = 'cn-cat-tick';
-                cb.title = 'Pick this one, then use "Nominate the ticked ones"';
+                cb.title = 'Pick this one, then use the button at the bottom right';
                 cb.addEventListener( 'change', function () {
                     refreshPicked();
                 } );
@@ -3325,8 +3324,49 @@
                         !b.classList.contains( 'cn-cat-qi-off' );
                 } );
             }
+            /**
+             * What can still be ticked, which is not the same as what exists.
+             *
+             * Letting somebody tick twenty when three slots are left and then
+             * refusing seventeen is telling them afterwards what could have
+             * been said before. Once the ticked count reaches the allowance the
+             * rest of the boxes go unavailable, and unticking one brings them
+             * back.
+             */
+            function refreshTicks() {
+                var left = Math.max( 0, QIC_DAILY_CAP - capUsed ),
+                    chosen = picked();
+                // The cap is read from the wiki a moment after the page is
+                // drawn, so somebody quick can tick six before the answer says
+                // only two are left. Dropping the excess here is the only
+                // honest moment: later it is a refusal after the fact.
+                while ( chosen.length > left ) {
+                    chosen.pop()._cnTick.checked = false;
+                }
+                var n = chosen.length,
+                    full = n >= left;
+                qiButtons.forEach( function ( b ) {
+                    var cb = b._cnTick;
+                    if ( !cb || !b.parentNode ) {
+                        return;
+                    }
+                    if ( !left ) {
+                        // The day is spent. applyCapTo already said so on the
+                        // button, and it cleared this box.
+                        return;
+                    }
+                    var block = full && !cb.checked;
+                    cb.disabled = block;
+                    cb.title = block ?
+                        'Only ' + left + ' Quality Image nominations left today. ' +
+                            'Untick one to pick a different file.' :
+                        'Pick this one, then use the button at the bottom right';
+                } );
+            }
+
             function refreshPicked() {
                 var n = picked().length;
+                refreshTicks();
                 if ( !n ) {
                     if ( pickBar ) {
                         pickBar.parentNode.removeChild( pickBar );
@@ -3352,9 +3392,9 @@
                 var left = Math.max( 0, QIC_DAILY_CAP - capUsed );
                 pickBtn.textContent = 'Nominate the ' + n + ' ticked for QI';
                 pickBtn.disabled = false;
-                pickNote.textContent = n > left ?
-                    left + ' left today, the rest will be refused' :
-                    left + ' of ' + QIC_DAILY_CAP + ' left today';
+                pickNote.textContent = n >= left ?
+                    'that is all ' + left + ' left today' :
+                    ( left - n ) + ' more can still be picked today';
             }
             function nominatePicked() {
                 var chosen = picked();
