@@ -32,7 +32,7 @@ global.mw = {
 };
 
 let src = fs.readFileSync( path.join( SRC, 'commons-nominator.js' ), 'utf8' );
-const exportLine = '\nif (typeof module !== "undefined" && module.exports) { module.exports = { buildQicLine, buildVicSubpage, qicTodayHeadingText, qicTodayHeadingRe, firstTemplateParam1, fragmentHasUser, countQicNomsToday, qicAlreadyNominated, vicAlreadyNominated, canonUser, sanitizeWikiField, computeOwnWork, parseAuthorField, QIC_DAILY_CAP, QI_MIN_PIXELS, QIC_DESC_MAX, truncateDescription, qicWithLine, qicPickWithinCap }; }\n';
+const exportLine = '\nif (typeof module !== "undefined" && module.exports) { module.exports = { buildQicLine, buildVicSubpage, qicTodayHeadingText, qicTodayHeadingRe, firstTemplateParam1, fragmentHasUser, countQicNomsToday, qicAlreadyNominated, vicAlreadyNominated, canonUser, sanitizeWikiField, computeOwnWork, parseAuthorField, QIC_DAILY_CAP, QI_MIN_PIXELS, QIC_DESC_MAX, truncateDescription, qicWithLine, qicPickWithinCap, qicTickState }; }\n';
 src = src.replace( /\n\}\(\) \);\s*$/, exportLine + '\n}() );\n' );
 const tmp = path.join( require( 'os' ).tmpdir(), 'cn_export_' + process.pid + '.js' );
 fs.writeFileSync( tmp, src );
@@ -263,6 +263,43 @@ console.log( 'QIC batch: one edit for however many files' );
         ( wt, f ) => M.qicWithLine( wt, nom( f, 'Someone' ) ), BASE );
     ok( 'another nominator does not consume your cap',
         M.qicPickWithinCap( theirs, offer, 'Tester' ).take.length === 3 );
+}
+
+console.log( 'QIC ticks: never offer more than the day allows' );
+{
+    const S = M.qicTickState;
+    const CAP = M.QIC_DAILY_CAP;
+
+    ok( 'nothing used, nothing picked: the whole day is open',
+        S( 0, 0 ).left === CAP && S( 0, 0 ).room === CAP && S( 0, 0 ).full === false );
+    ok( 'three used leaves two',
+        S( 3, 0 ).left === 2 && S( 3, 0 ).room === 2 );
+    ok( 'three used and two picked leaves no room',
+        S( 3, 2 ).room === 0 && S( 3, 2 ).full === true );
+    ok( 'the day spent blocks everything',
+        S( CAP, 0 ).left === 0 && S( CAP, 0 ).room === 0 && S( CAP, 0 ).full === true );
+
+    // This is the bug the user reported twice: with slots left you could still
+    // tick past them, and be told afterwards.
+    ok( 'picking up to the allowance closes the rest', S( 0, CAP ).room === 0 && S( 0, CAP ).full === true );
+    ok( 'one short of it still has room', S( 0, CAP - 1 ).room === 1 && S( 0, CAP - 1 ).full === false );
+
+    // The page is drawn before the cap comes back from the wiki, so a fast
+    // hand can tick more than the answer will allow.
+    ok( 'six ticked against two left drops four', S( 3, 6 ).drop === 4 );
+    ok( 'and what is kept exactly fills the allowance',
+        S( 3, 6 ).drop === 4 && S( 3, 6 ).room === 0 && S( 3, 6 ).full === true );
+    ok( 'nothing is dropped when it already fits', S( 3, 2 ).drop === 0 && S( 0, 1 ).drop === 0 );
+    ok( 'the day spent drops every tick', S( CAP, 4 ).drop === 4 );
+
+    // A second window nominates while this one is open. capUsed arrives from
+    // the live page, not from counting locally, so the state has to hold.
+    ok( 'another window using all five closes this one', S( CAP, 0 ).full === true );
+    ok( 'another window using two leaves three here', S( 2, 0 ).room === 3 );
+
+    // Defensive: the count never comes back negative or beyond the cap.
+    ok( 'a count above the cap is still zero left', S( 99, 0 ).left === 0 && S( 99, 0 ).room === 0 );
+    ok( 'missing arguments read as none used', S( undefined, undefined ).left === CAP );
 }
 
 console.log( '\n' + ( fail === 0 ? '✅ ALL PASS' : '❌ FAIL' ) + ', ' + pass + ' passed, ' + fail + ' failed' );

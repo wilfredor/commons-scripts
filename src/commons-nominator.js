@@ -3307,6 +3307,11 @@
                 cb.title = 'Pick this one, then use the button at the bottom right';
                 cb.addEventListener( 'change', function () {
                     refreshPicked();
+                    // Another window may have nominated since this page was
+                    // drawn. Asking again the moment somebody starts picking
+                    // costs one request and stops the whole selection being
+                    // refused at the end.
+                    recheckCap();
                 } );
                 qi._cnTick = cb;
                 qi._cnTitle = title;
@@ -3317,7 +3322,24 @@
             // One read and one write for however many are ticked. See
             // insertQicLines for why this groups inside a single click and
             // never across time.
-            var pickBar = null, pickBtn = null, pickNote = null;
+            var pickBar = null, pickBtn = null, pickNote = null, recheckAt = 0;
+            function recheckCap() {
+                var now = Date.now();
+                if ( now - recheckAt < 20000 ) {
+                    return;
+                }
+                recheckAt = now;
+                fetchPage( QIC_LIST, api ).then( function ( list ) {
+                    if ( !list || list.wt === null || list.wt === undefined ) {
+                        return;
+                    }
+                    var live = countQicNomsToday( list.wt, user );
+                    if ( live !== capUsed ) {
+                        capUsed = live;
+                        applyCap();
+                    }
+                }, function () {} );
+            }
             function picked() {
                 return qiButtons.filter( function ( b ) {
                     return b._cnTick && b._cnTick.checked && b.parentNode &&
@@ -3334,39 +3356,43 @@
              * back.
              */
             function refreshTicks() {
-                var left = Math.max( 0, QIC_DAILY_CAP - capUsed ),
-                    chosen = picked();
+                var chosen = picked(),
+                    st = qicTickState( capUsed, chosen.length ),
+                    i;
                 // The cap is read from the wiki a moment after the page is
                 // drawn, so somebody quick can tick six before the answer says
                 // only two are left. Dropping the excess here is the only
                 // honest moment: later it is a refusal after the fact.
-                while ( chosen.length > left ) {
+                for ( i = 0; i < st.drop; i++ ) {
                     chosen.pop()._cnTick.checked = false;
                 }
-                var n = chosen.length,
-                    full = n >= left;
                 qiButtons.forEach( function ( b ) {
                     var cb = b._cnTick;
                     if ( !cb || !b.parentNode ) {
                         return;
                     }
-                    if ( !left ) {
-                        // The day is spent. applyCapTo already said so on the
-                        // button, and it cleared this box.
+                    if ( !st.left ) {
+                        cb.checked = false;
+                        cb.disabled = true;
+                        cb.title = 'All ' + QIC_DAILY_CAP + ' Quality Image nominations ' +
+                            'for today (UTC) are used. The count resets at 00:00 UTC.';
                         return;
                     }
-                    var block = full && !cb.checked;
+                    var block = st.full && !cb.checked;
                     cb.disabled = block;
                     cb.title = block ?
-                        'Only ' + left + ' Quality Image nominations left today. ' +
+                        'Only ' + st.left + ' Quality Image nominations left today. ' +
                             'Untick one to pick a different file.' :
                         'Pick this one, then use the button at the bottom right';
                 } );
+                return st;
             }
 
             function refreshPicked() {
-                var n = picked().length;
-                refreshTicks();
+                // refreshTicks may untick the excess, so the count has to be
+                // read after it and not before.
+                var st = refreshTicks(),
+                    n = picked().length;
                 if ( !n ) {
                     if ( pickBar ) {
                         pickBar.parentNode.removeChild( pickBar );
@@ -3389,12 +3415,11 @@
                     pickBar.appendChild( pickNote );
                     document.body.appendChild( pickBar );
                 }
-                var left = Math.max( 0, QIC_DAILY_CAP - capUsed );
                 pickBtn.textContent = 'Nominate the ' + n + ' ticked for QI';
                 pickBtn.disabled = false;
-                pickNote.textContent = n >= left ?
-                    'that is all ' + left + ' left today' :
-                    ( left - n ) + ' more can still be picked today';
+                pickNote.textContent = st.room ?
+                    st.room + ' more can still be picked today' :
+                    'that is all ' + st.left + ' left today';
             }
             function nominatePicked() {
                 var chosen = picked();
@@ -3432,8 +3457,10 @@
                                 }
                                 b.parentNode.removeChild( b );
                             }
-                            capUsed++;
                         } );
+                        // Taken from the page rather than counted here, so a
+                        // second window's nominations are included.
+                        capUsed = r.used;
                         applyCap();
                         if ( r.refused.length ) {
                             r.refused.forEach( function ( x ) {
@@ -3442,11 +3469,16 @@
                                     b._cnTick.checked = false;
                                 }
                             } );
-                            alert( r.done.length + ' nominated in one edit. ' +
-                                r.refused.length + ' were not: ' +
+                            alert( ( r.done.length ? r.done.length +
+                                ' nominated in one edit. ' : 'Nothing was nominated. ' ) +
+                                r.refused.length + ' refused: ' +
                                 r.refused.map( function ( x ) {
                                     return x.title.replace( /^File:/, '' ) + ' (' + x.why + ')';
-                                } ).join( '; ' ) );
+                                } ).join( '; ' ) +
+                                ( r.refused.some( function ( x ) {
+                                    return x.why === 'daily cap';
+                                } ) ? '\n\nThe list says you have ' + r.used +
+                                    ' today. Another window or another device counts too.' : '' ) );
                         }
                         refreshPicked();
                     } );
@@ -4156,9 +4188,13 @@
             }
             var sorted = qicPickWithinCap( wt, items, user ),
                 take = sorted.take,
-                refused = sorted.refused;
+                refused = sorted.refused,
+                // What the wiki says right now, which is the only number that
+                // settles it. A second window has its own idea of the count and
+                // both of them can be out of date.
+                cntNow = countQicNomsToday( wt, user );
             if ( !take.length ) {
-                return { done: [], refused: refused };
+                return { done: [], refused: refused, used: cntNow };
             }
             var text = wt;
             // Written back to front so each insertion point is still valid, and
@@ -4186,7 +4222,7 @@
             } ).then( function () {
                 return { done: take.map( function ( t ) {
                     return t.title;
-                } ), refused: refused };
+                } ), refused: refused, used: cntNow + take.length };
             } );
         } );
     }
@@ -4218,6 +4254,33 @@
             }
         }
         return { take: take, refused: refused };
+    }
+
+    /**
+     * How many more may be ticked, and whether the ones already ticked fit.
+     *
+     * Pure so it can be tested, because the DOM version of this was wrong
+     * twice: first it only blocked once the whole day was spent, then it read
+     * the picked count before dropping the excess.
+     *
+     * `pickedCount` may exceed the allowance when the page was drawn before
+     * the cap came back from the wiki, so the caller is told how many to drop
+     * rather than being trusted to notice.
+     *
+     * @param {number} capUsed nominations already on the list today
+     * @param {number} pickedCount boxes currently ticked
+     * @return {Object} { left, room, drop, full }
+     */
+    function qicTickState( capUsed, pickedCount ) {
+        var left = Math.max( 0, QIC_DAILY_CAP - ( capUsed || 0 ) ),
+            drop = Math.max( 0, ( pickedCount || 0 ) - left ),
+            kept = ( pickedCount || 0 ) - drop;
+        return {
+            left: left,
+            drop: drop,
+            room: Math.max( 0, left - kept ),
+            full: kept >= left
+        };
     }
 
     /** Put one gallery line at the top of today's section, creating it if new. */
