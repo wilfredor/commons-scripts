@@ -3257,6 +3257,7 @@
             // qicNominateFile at the moment of the click, which refuses with a
             // reason rather than guessing beforehand.
             var qiButtons = [];
+
             titles.forEach( function ( title ) {
                 if ( isQi[ title ] || !isPicture[ title ] ) return;
                 var box = byTitle[ title ];
@@ -3323,6 +3324,39 @@
             // insertQicLines for why this groups inside a single click and
             // never across time.
             var pickBar = null, pickBtn = null, pickNote = null, recheckAt = 0;
+            /**
+             * Take away the files that are already waiting at QIC.
+             *
+             * A file with an open nomination is not a Quality Image yet, so the
+             * assessment check says nothing about it and the button appeared.
+             * Clicking it got as far as the write and was refused there, which
+             * is late. The candidate list is already being read for the daily
+             * count, so knowing this costs no extra request.
+             */
+            function dropAlreadyNominated( wt ) {
+                qiButtons.slice().forEach( function ( b ) {
+                    if ( !b.parentNode || !qicAlreadyNominated( wt, b._cnTitle ) ) {
+                        return;
+                    }
+                    if ( b._cnTick ) {
+                        b._cnTick.checked = false;
+                        if ( b._cnTick.parentNode ) {
+                            b._cnTick.parentNode.removeChild( b._cnTick );
+                        }
+                    }
+                    var note = document.createElement( 'span' );
+                    note.className = 'cn-cat-pending';
+                    note.textContent = 'at QIC';
+                    note.title = 'This file already has an open nomination on the ' +
+                        'Quality Image candidate list.';
+                    b.parentNode.insertBefore( note, b );
+                    b.parentNode.removeChild( b );
+                } );
+                qiButtons = qiButtons.filter( function ( b ) {
+                    return b.parentNode;
+                } );
+            }
+
             function recheckCap() {
                 var now = Date.now();
                 if ( now - recheckAt < 20000 ) {
@@ -3333,6 +3367,9 @@
                     if ( !list || list.wt === null || list.wt === undefined ) {
                         return;
                     }
+                    // A second window may also have nominated one of the
+                    // files on this page, not only used up the allowance.
+                    dropAlreadyNominated( list.wt );
                     var live = countQicNomsToday( list.wt, user );
                     if ( live !== capUsed ) {
                         capUsed = live;
@@ -3499,6 +3536,7 @@
             if ( qiButtons.length ) {
                 fetchPage( QIC_LIST, api ).then( function ( list ) {
                     if ( !list || list.wt === null || list.wt === undefined ) return;
+                    dropAlreadyNominated( list.wt );
                     capUsed = countQicNomsToday( list.wt, user );
                     applyCap();
                 }, function () {} );
@@ -4740,6 +4778,8 @@
             '.cn-rename-plan ul { margin:6px 0 0 18px; padding:0; }',
             '.cn-cat-actions { margin:3px 0 2px; text-align:center; line-height:1.4; }',
             '.cn-cat-tick { vertical-align:middle; margin:0 4px 0 0; cursor:pointer; }',
+            '.cn-cat-pending { display:inline-block; padding:1px 6px; border-radius:2px;',
+            '  background:#eaecf0; color:#54595d; font-size:.85em; }',
             '.cn-cat-tick:disabled { cursor:not-allowed; opacity:.45; }',
             // Fixed, because the point of ticking several thumbnails is that
             // you scroll while you do it, and a button that scrolls away is a

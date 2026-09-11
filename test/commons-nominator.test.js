@@ -302,5 +302,28 @@ console.log( 'QIC ticks: never offer more than the day allows' );
     ok( 'missing arguments read as none used', S( undefined, undefined ).left === CAP );
 }
 
+console.log( 'QIC: a file already waiting at QIC is not offered' );
+{
+    // The assessment check cannot see this: an open nomination is not a Quality
+    // Image yet, so the button appeared and the write refused it at the end.
+    // Checked against the real candidate list fixture.
+    const open = [ ...qicList.matchAll( /\n\s*(?:File|Image)[ _]?:[ _]?([^|\n]+?)\s*\|\s*\{\{\s*\//g ) ]
+        .map( ( m ) => 'File:' + m[ 1 ].replace( /_/g, ' ' ) );
+    ok( 'the fixture holds open nominations to test against', open.length > 20, 'got ' + open.length );
+    const missed = open.filter( ( t ) => !M.qicAlreadyNominated( qicList, t ) );
+    ok( 'every open nomination in the list is recognised', missed.length === 0,
+        missed.slice( 0, 3 ).join( ', ' ) );
+    ok( 'a file that is not there is not claimed',
+        M.qicAlreadyNominated( qicList, 'File:Definitely not nominated 12345.jpg' ) === false );
+    // Underscores and spaces are the same title on Commons, and the list mixes
+    // both spellings.
+    const withUnderscores = open[ 0 ].replace( / /g, '_' );
+    ok( 'underscores and spaces match the same file',
+        M.qicAlreadyNominated( qicList, withUnderscores ) === true );
+    // And a longer name that merely starts with a nominated one must not match.
+    ok( 'a longer name is not a match',
+        M.qicAlreadyNominated( qicList, open[ 0 ].replace( /\.(\w+)$/, ' other.$1' ) ) === false );
+}
+
 console.log( '\n' + ( fail === 0 ? '✅ ALL PASS' : '❌ FAIL' ) + ', ' + pass + ' passed, ' + fail + ' failed' );
 process.exit( fail ? 1 : 0 );
