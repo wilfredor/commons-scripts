@@ -959,7 +959,7 @@ t( 'the summary reports the problems it has', function () {
 t( 'an empty queue says what to do instead of counting nothing', function () {
 	assert.strictEqual( lib.summaryText( { total: 0, done: 0, inFlight: 0,
 		stashed: 0, error: 0, undescribed: 0, unbound: 0 } ),
-	'No files yet, use Select files or Select folder to start' );
+	'No files yet, use Select files or Add a folder to start' );
 } );
 
 t( 'every clause agrees in number', function () {
@@ -3276,6 +3276,43 @@ t( 'a removal that is taken back comes back whole', function () {
 	// the one that empties the list.
 	assert.strictEqual( ( source.match( /removeJobs\(/g ) || [] ).length, 4,
 		'the definition and exactly three callers' );
+} );
+
+t( 'the files that will not go are marked without being asked for', function () {
+	// His question, 2026-09-20: does the Check button not lose most of its
+	// point, since the checking happens all the time anyway? It does. Ten of
+	// the eleven things the batch check reports are already on the row the
+	// moment they become true, and Publish runs the check itself when nothing
+	// can go. What the check was still needed for was MARKING the rows, so the
+	// filter had nothing to filter on until somebody pressed a button with
+	// nothing on screen to suggest it.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var mark = source.slice( source.indexOf( 'function markHeldBack' ),
+		source.indexOf( 'function markOffenders' ) );
+	assert.ok( mark.length > 200, 'the slice must still hold it' );
+	// One definition of "this will not go", shared with the ticked-files
+	// action, rather than a second rule that can drift from it.
+	assert.ok( /publishPlan\( jobs, eligibleSoon, STATES \)\.held/.test( mark ),
+		'the same rule the ticked-files action uses' );
+	assert.ok( /eligibleSoon/.test( mark ) && !/, eligible,/.test( mark ),
+		'a file being typed into is not called a problem while it settles' );
+	assert.ok( /onlyProblems\.toggle\( held\.length > 0 \)/.test( mark ) &&
+		/'file that will not go'/.test( mark ),
+	'and the filter appears by itself, saying how many' );
+	// Run from updateSummary, which already runs on everything worth noticing.
+	var sum = source.slice( source.indexOf( 'function updateSummary' ),
+		source.indexOf( 'function onWorkspacePage' ) );
+	assert.ok( /markHeldBack\(\);/.test( sum ) );
+	// A check may take the flags over, because a duplicate is something the
+	// ordinary rule cannot know and that file WILL publish. It gives them
+	// back when the filter is switched off or the batch changes.
+	assert.strictEqual( ( source.match( /flagsFromCheck = true;/g ) || [] ).length, 2,
+		'the batch check and the duplicate check' );
+	assert.ok( /if \( !on \)[\s\S]{0,200}flagsFromCheck = false/.test( source ),
+		'switching the filter off gives them back' );
+	assert.ok( /flagsFromCheck = false;\s*\/\/ a check's answer is about the old list/
+		.test( source ), 'and so does adding files' );
 } );
 
 t( 'emptying the list is its own action, and it says so', function () {

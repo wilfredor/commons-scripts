@@ -281,8 +281,8 @@
 			// user typed, or the serial number they asked to remove, quietly
 			// travel to Commons anyway. Say so and refuse the file instead.
 			job.error = reason === 'no-exif' ?
-				'This file carries no EXIF block, so the values cannot be written into it. ' +
-					'Clear the EXIF section to upload it as it is.' :
+				'This file carries no EXIF block, so the coordinates cannot be written ' +
+					'into it. Empty the Location field to upload it as it is.' :
 				'The EXIF could not be rewritten (' + reason + '), so nothing was sent.';
 			setState( job, STATES.ERROR );
 			return $.Deferred().reject( 'exif-failed' ).promise();
@@ -3107,7 +3107,7 @@
 	 */
 	function summaryText( counts ) {
 		if ( !counts.total ) {
-			return 'No files yet, use Select files or Select folder to start';
+			return 'No files yet, use Select files or Add a folder to start';
 		}
 		var parts = [ plural( counts.total, 'file' ) ];
 		function add( n, one, many ) {
@@ -3986,7 +3986,7 @@
 			job.warnings = res.warnings;
 			if ( res.warnings && !job.ignorewarnings ) {
 				// Stop here on purpose: publishing a duplicate wastes a review.
-				job.error = 'Needs a decision,' + warningText( res.warnings );
+				job.error = 'Needs a decision, ' + warningText( res.warnings );
 				setState( job, STATES.ERROR );
 				return $.Deferred().reject( 'warnings' ).promise();
 			}
@@ -4044,7 +4044,7 @@
 				// whether to offer "Publish anyway", and without this a warning
 				// raised at publish time left the file stuck for good.
 				job.warnings = result.upload.warnings;
-				job.error = 'Needs a decision,' + warningText( job.warnings );
+				job.error = 'Needs a decision, ' + warningText( job.warnings );
 				setState( job, STATES.ERROR );
 				return;
 			}
@@ -5635,7 +5635,7 @@
 		}
 		settings.folderHintSeen = true;
 		saveSettings();
-		mw.notify( 'Tip: for a batch this size, use "Select folder" or drag the ' +
+		mw.notify( 'Tip: for a batch this size, use "Add a folder" or drag the ' +
 			'folder in. Files picked one by one cannot be handed back to this ' +
 			'tool after a reload, but a folder can, with one click.',
 			{ type: 'info', autoHide: false } );
@@ -7767,7 +7767,7 @@
 		}
 		if ( job.duplicateOf ) {
 			notes.push( 'Already on Commons as ' + job.duplicateOf +
-				'publish anyway, or remove it' );
+				'. Publish it anyway with the button on this row, or remove it' );
 		}
 		if ( job.nameProblem ) {
 			notes.push( job.nameProblem );
@@ -9758,6 +9758,7 @@
 		// end. The list then no longer matched the order anything else works
 		// in: a shift-click range, "copy to the files below" and numbering
 		// from a pattern all go by position.
+		flagsFromCheck = false;              // a check's answer is about the old list
 		fresh.forEach( function ( job ) {
 			appendRow( job );
 		} );
@@ -9846,6 +9847,49 @@
 		} );
 	}
 
+	/**
+	 * Which files will NOT go if Publish is pressed right now.
+	 *
+	 * His question, 2026-09-20: does the Check button not lose most of its
+	 * point, since the checking happens all the time anyway? It does. Ten of
+	 * the eleven things the batch check reports are already written on the row
+	 * the moment they become true, and Publish runs the check by itself when
+	 * nothing can go. What the check was still needed for was MARKING the
+	 * rows, because the filter that shows only the files needing attention had
+	 * nothing to filter on until somebody pressed it. That was a hidden step
+	 * with nothing on screen to suggest it.
+	 *
+	 * So the marking is continuous now, and it reuses the one definition that
+	 * already existed for it: the `held` group of publishPlan(), which is what
+	 * "Publish the ticked files" leaves behind. One rule, not two.
+	 *
+	 * eligibleSoon rather than eligible, so a file being typed into is not
+	 * called a problem for the six seconds its metadata is settling.
+	 */
+	function markHeldBack() {
+		if ( !jobs.length || flagsFromCheck ) {
+			return;                          // a check is showing its own answer
+		}
+		var held = publishPlan( jobs, eligibleSoon, STATES ).held;
+		markOffenders( held );
+		if ( dialog && dialog.onlyProblems ) {
+			dialog.onlyProblems.toggle( held.length > 0 );
+			dialog.onlyProblems.setLabel( 'Show only the ' +
+				plural( held.length, 'file that will not go',
+					'files that will not go' ) );
+		}
+	}
+
+	/*
+	 * Whether the flags on the rows belong to a check the user just ran rather
+	 * than to the continuous "this will not go" rule. The duplicate check
+	 * marks something the ordinary rule cannot know, a file already on Commons
+	 * byte for byte, and that file WILL publish, so it is not held back. Its
+	 * answer is left on screen until the filter is switched off or the batch
+	 * changes, and then the ordinary rule has the flags back.
+	 */
+	var flagsFromCheck = false;
+
 	function markOffenders( offenders ) {
 		var flagged = {};
 		offenders.forEach( function ( job ) {
@@ -9908,6 +9952,8 @@
 			heldNames: heldNames
 		};
 		dialog.summary.setLabel( summaryText( totals ) );
+		// Before the labels below, since the filter's count is read from it.
+		markHeldBack();
 		// A button that can be pressed but cannot work is worse than a disabled
 		// one: the first time it does nothing, the tool looks broken. Each of
 		// these says why it is unavailable instead.
@@ -10149,8 +10195,9 @@
 				'. ' + ( folderResumeAvailable ?
 					'Press Reconnect above: one permission covers the whole batch. ' :
 					'' ) +
-				'"Find ' + ( unbound === 1 ? 'it' : 'them' ) + ' in a folder" ' +
-				'takes the whole batch back in one dialog.' };
+				'The button above that offers to find ' +
+				( unbound === 1 ? 'it' : 'them' ) +
+				' in a folder takes the whole batch back in one dialog.' };
 		}
 		if ( dialog.notice ) {
 			// An empty bar is still a bar. It was showing as a blank grey strip.
@@ -11383,7 +11430,14 @@
 
 		dlg.onlyProblems = new OO.ui.ToggleButtonWidget( { label: '' } );
 		dlg.onlyProblems.toggle( false );
+		dlg.onlyProblems.setTitle( 'The files that will not go if you press ' +
+			'Publish now, with the reason on each row.' );
 		dlg.onlyProblems.on( 'change', function ( on ) {
+			if ( !on ) {
+				// Switched off, so whatever a check was showing is finished
+				// with and the ordinary rule takes the flags back.
+				flagsFromCheck = false;
+			}
 			jobs.forEach( function ( job ) {
 				if ( rows[ job.id ] ) {
 					var shown = !on || !!job.flagged;
@@ -11452,6 +11506,7 @@
 			if ( offenders.length <= 1 ) {
 				dlg.onlyProblems.setValue( false );
 			}
+			flagsFromCheck = true;
 			dlg.onlyProblems.toggle( offenders.length > 1 );
 			dlg.onlyProblems.setLabel( 'Show only the ' +
 				plural( offenders.length, 'file needing attention',
@@ -11474,9 +11529,16 @@
 				if ( dupes.length <= 1 ) {
 					dlg.onlyProblems.setValue( false );
 				}
+				// Outside the "found some" branch on purpose. markOffenders()
+				// has just cleared the flag on every file, so a check that
+				// found nothing used to leave the filter on screen with its
+				// old count, and pressing it then hid all three hundred rows
+				// and showed an empty list. The batch check already does this
+				// unconditionally; only this path was asymmetric.
+				flagsFromCheck = true;
+			dlg.onlyProblems.toggle( dupes.length > 1 );
 				if ( dupes.length ) {
 					focusJob( dupes[ 0 ] );
-					dlg.onlyProblems.toggle( dupes.length > 1 );
 					dlg.onlyProblems.setLabel( 'Show only the ' +
 						plural( dupes.length, 'file already on Commons',
 							'files already on Commons' ) );
