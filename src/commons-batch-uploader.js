@@ -7752,7 +7752,11 @@
 		mw.notify( $( '<span>' ).append(
 			document.createTextNode( 'Removed ' + label + '. ' ), undo.$element
 		) );
-		// A file that has left the queue stops lending it its categories.
+		// A file that has left the queue stops lending it its categories, and
+		// stops counting towards the problem it shared with the others.
+		doomed.forEach( function ( job ) {
+			delete noteLines[ job.id ];
+		} );
 		refreshCategoriesUsed();
 	}
 
@@ -7837,6 +7841,123 @@
 			color: '#fff'
 		} ).attr( 'title', 'Metadata from the preset "' + name + '"' ).show();
 	};
+
+	/*
+	 * When one problem holds up a hundred files, say it once.
+	 *
+	 * Reported 2026-09-20: "sometimes the same error message is shown on a ton
+	 * of files, which creates visual noise". It is structural. Nineteen of the
+	 * twenty one places that write a note on a row produce text that is
+	 * identical on every affected row, so a dead session put the same sentence
+	 * on a hundred and forty of them and the one row that said something
+	 * different was invisible among them.
+	 *
+	 * What the reading says, and it is unanimous on the part that matters: do
+	 * NOT let the row go silent. Nielsen Norman Group, guideline 8, "a
+	 * validation summary ... shouldn't be used as the only form of error
+	 * indication"; the GOV.UK Design System, "you must show both an error
+	 * summary and an error message next to each answer that contains an
+	 * error". Their reason is that people arrive at a row by scrolling, by
+	 * filtering or by searching, and must learn what is wrong with THAT row
+	 * without travelling back up. WCAG 3.3.1 agrees but demands less than it
+	 * is often read to demand: the item in error must be identified and the
+	 * error described in text, and the Understanding document says outright
+	 * that it "does not mandate any particular way in which errors should be
+	 * displayed".
+	 *
+	 * So the sentence moves, the identification stays. The row keeps a short
+	 * label naming the cause, in the words the bar uses, plus anything that is
+	 * genuinely its own. The bar carries the sentence once, with the count.
+	 *
+	 * Grouped by CAUSE and never by the rendered text, which is the mistake
+	 * Sentry's own writing on fingerprinting warns about: group on the message
+	 * and two different failures merge into one and the count stops meaning
+	 * anything.
+	 */
+	var SHARED_CAUSE_MIN = 4,
+		sharedCauses = {},
+		// What each row's notes line currently says, and how many rows say
+		// each thing. The COLLAPSE is decided on the rendered line, which is
+		// exact: a row that has something of its own to add is not the same
+		// line as its neighbours and keeps its sentence. The BAR groups by
+		// cause instead, because grouping a report on the message is how two
+		// different failures end up counted as one.
+		noteLines = {},
+		lineCounts = {};
+
+	/**
+	 * Why this file is held up, as a stable key and a few words.
+	 *
+	 * Read from the job's own state rather than from what its row happens to
+	 * say, so two files stopped by one cause group together however their
+	 * sentences were worded by the version that wrote them.
+	 *
+	 * @param {Object} job
+	 * @return {Object|null} { key, label }
+	 */
+	function causeOf( job ) {
+		if ( !job || job.cancelled || job.state === STATES.DONE ) {
+			return null;
+		}
+		if ( job.sessionError || /assertuserfailed|assertnameduserfailed|notloggedin|no longer logged in/i
+			.test( String( job.error || '' ) ) ) {
+			return { key: 'session', label: 'Logged out' };
+		}
+		if ( job.nameProblem ) {
+			return { key: 'name', label: 'Name refused' };
+		}
+		if ( job.nameClash ) {
+			return { key: 'clash', label: 'Name clash' };
+		}
+		if ( job.nameTaken && !job.ignorewarnings ) {
+			return { key: 'taken', label: 'Name taken' };
+		}
+		if ( job.state === STATES.ERROR && job.error ) {
+			return { key: 'error:' + String( job.error ).slice( 0, 40 ),
+				label: 'Stopped' };
+		}
+		if ( !blobs[ job.id ] && !fullyStashed( job ) ) {
+			return { key: 'unbound', label: 'Not on this computer' };
+		}
+		if ( !hasDescription( job.meta ) && !( job.meta.raw || '' ).trim() ) {
+			return { key: 'nodesc', label: 'Needs a description' };
+		}
+		if ( !licenseWikitext( job.meta ) && !( job.meta.raw || '' ).trim() ) {
+			return { key: 'nolicence', label: 'Needs a licence' };
+		}
+		return null;
+	}
+
+	/** How many files each cause is holding up, counted once per redraw. */
+	function tallyCauses() {
+		var out = {}, lines = {};
+		jobs.forEach( function ( job ) {
+			var c = causeOf( job );
+			if ( c ) {
+				out[ c.key ] = ( out[ c.key ] || 0 ) + 1;
+			}
+			var line = noteLines[ job.id ];
+			if ( line ) {
+				lines[ line ] = ( lines[ line ] || 0 ) + 1;
+			}
+		} );
+		sharedCauses = out;
+		lineCounts = lines;
+	}
+
+	/**
+	 * Whether this row should name its cause instead of explaining it.
+	 *
+	 * Four, not two. Two or three rows saying the same thing is a list, not
+	 * noise, and the sentence is worth more there than the tidiness is.
+	 *
+	 * @param {Object} job
+	 * @return {Object|null} the cause, when it is shared widely enough
+	 */
+	function sharedCause( job ) {
+		var c = causeOf( job );
+		return c && sharedCauses[ c.key ] >= SHARED_CAUSE_MIN ? c : null;
+	}
 
 	Row.prototype.refreshStatus = function () {
 		var job = this.job,
@@ -8003,8 +8124,22 @@
 		// description" is three messages in one breath. Show the state as a
 		// quiet chip and the problems as their own, readable line.
 		this.status.setLabel( STATE_LABEL[ job.state ] || job.state );
-		this.status.$element.attr( 'title', notes.join( ' · ' ) || '' );
-		this.$notes.text( notes.join( ' · ' ) ).toggle( notes.length > 0 );
+		var line = notes.join( ' · ' );
+		this.status.$element.attr( 'title', line || '' );
+		noteLines[ job.id ] = line;
+		// One problem holding up four files or more says itself once, in the
+		// bar, and the rows name it instead of repeating it. The row never
+		// goes silent: it keeps the words the bar uses, so somebody who
+		// arrived here by scrolling or by filtering still learns what is
+		// wrong with THIS file, which is the thing NN/g and GOV.UK both
+		// insist on. The sentence stays reachable on hover.
+		var shared = line && lineCounts[ line ] >= SHARED_CAUSE_MIN ?
+			causeOf( job ) : null;
+		this.$notes
+			.text( shared ? shared.label : line )
+			.attr( 'title', shared ? line : null )
+			.toggleClass( 'cbu-note-short', !!shared )
+			.toggle( notes.length > 0 );
 		// "A file with this name was deleted before" is worth looking into
 		// rather than waving through: it is how a copyright violation comes
 		// back under the name it was deleted from.
@@ -10120,6 +10255,7 @@
 		};
 		dialog.summary.setLabel( summaryText( totals ) );
 		// Before the labels below, since the filter's count is read from it.
+		tallyCauses();
 		markHeldBack();
 		// A button that can be pressed but cannot work is worse than a disabled
 		// one: the first time it does nothing, the tool looks broken. Each of
@@ -10330,10 +10466,41 @@
 		// stacked message boxes, each repeating a clause the summary line
 		// already carries, is how a screen teaches people to ignore it.
 		var notice = null;
+		// The sentence each shared problem no longer repeats on its rows, said
+		// here once with the number it applies to. Only the ones the rows have
+		// stopped explaining, so nothing is ever in neither place.
+		var shared = [];
+		Object.keys( sharedCauses ).forEach( function ( key ) {
+			if ( sharedCauses[ key ] < SHARED_CAUSE_MIN ) {
+				return;
+			}
+			var one = null;
+			jobs.forEach( function ( job ) {
+				var c = causeOf( job );
+				if ( !one && c && c.key === key ) {
+					one = job;
+				}
+			} );
+			if ( one && noteLines[ one.id ] ) {
+				shared.push( { key: key, n: sharedCauses[ key ],
+					text: noteLines[ one.id ] } );
+			}
+		} );
+		shared.sort( function ( a, b ) {
+			return b.n - a.n;
+		} );
 		if ( sessionLost ) {
+			// One root cause, not a hundred and forty symptoms. While the
+			// login is gone every one of those files has the same thing wrong
+			// with it, and saying so once is the whole of what there is to say.
 			notice = { type: 'error', text: 'You are no longer logged in, so the ' +
 				'queue stopped. Log in again in another tab, come back and press ' +
 				'Publish. Nothing was lost.' };
+		} else if ( shared.length ) {
+			notice = { type: 'warn', text: shared.map( function ( g ) {
+				return plural( g.n, 'file' ) + ': ' + g.text;
+			} ).join( '  ·  ' ) + ( shared.length > 1 ?
+				'' : '  The rows name it rather than repeating it.' ) };
 		} else if ( count.error ) {
 			// "3 need attention" is a count, not a reason. The bar says what
 			// KIND of attention, because the three kinds have three different
@@ -12792,6 +12959,10 @@
 		// The reuse strip under Categories. Quieter and smaller than a preset
 		// chip: these are shortcuts beside a field, not objects to pick up.
 		'.cbu-cats-used{display:flex;flex-wrap:wrap;gap:.3em;margin:.3em 0 0}',
+		// A shared problem named rather than explained. Quieter than the full
+		// sentence it stands for, and still a word rather than a colour, which
+		// is what WCAG 1.4.1 asks of anything carrying meaning.
+		'.cbu-notes.cbu-note-short{font-style:italic;opacity:.85}',
 		'.cbu-cat-chip{font:inherit;font-size:.85em;padding:.15em .6em;' +
 			'border-radius:2px;cursor:pointer;' +
 			'border:1px solid var(--border-color-base,#c8ccd1);' +

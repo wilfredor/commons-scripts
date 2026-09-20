@@ -2329,6 +2329,65 @@ t( 'a parameter with no name gets the number MediaWiki would give it', function 
 	assert.deepStrictEqual( params, [ { name: '1', value: 'cc-by-sa-4.0', positional: true } ] );
 } );
 
+t( 'one problem holding up many files says itself once', function () {
+	// Reported 2026-09-20: "sometimes the same error message is shown on a ton
+	// of files, which creates visual noise". Nineteen of the twenty one places
+	// that write a note on a row produce text identical on every affected row,
+	// so a dead session put one sentence on a hundred and forty of them.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+
+	// Grouped by CAUSE, read from the job's own state, never from what its row
+	// happens to say. Grouping a report on the message is how two different
+	// failures end up counted as one.
+	var cause = source.slice( source.indexOf( 'function causeOf' ),
+		source.indexOf( 'function tallyCauses' ) );
+	assert.ok( cause.length > 400, 'the slice must still hold it' );
+	[ 'session', 'name', 'clash', 'taken', 'unbound', 'nodesc', 'nolicence' ]
+		.forEach( function ( key ) {
+			assert.ok( cause.indexOf( "key: '" + key + "'" ) !== -1,
+				'grouped on ' + key );
+		} );
+	assert.ok( !/\$notes|noteLines/.test( cause ),
+		'and read from the job, not from the row' );
+
+	// The COLLAPSE is decided on the rendered line, which is exact: a row with
+	// something of its own to add is not the same line and keeps its sentence.
+	var row = source.slice( source.indexOf( 'var shared = line && lineCounts' ),
+		source.indexOf( 'var shared = line && lineCounts' ) + 500 );
+	assert.ok( /lineCounts\[ line \] >= SHARED_CAUSE_MIN/.test( row ) );
+	assert.ok( /SHARED_CAUSE_MIN = 4/.test( source ),
+		'four, because two or three is a list rather than noise' );
+
+	// The row NEVER goes silent. NN/g guideline 8 and the GOV.UK error summary
+	// both forbid the summary being the only indication, because people arrive
+	// at a row by scrolling or by filtering.
+	assert.ok( /\.text\( shared \? shared\.label : line \)/.test( row ),
+		'it names the cause instead of explaining it' );
+	assert.ok( /\.attr\( 'title', shared \? line : null \)/.test( row ),
+		'and the sentence stays reachable on the row' );
+	// A word, not a colour: WCAG 1.4.1.
+	assert.ok( /cbu-note-short\{font-style/.test( source ) &&
+		!/cbu-note-short\{[^}]*display:none/.test( source ),
+	'the short form is styling, never hiding' );
+
+	// And the bar says each one once, with the count.
+	var bar = source.slice( source.indexOf( 'var shared = [];' ),
+		source.indexOf( '} else if ( count.error ) {' ) );
+	assert.ok( /sharedCauses\[ key \] < SHARED_CAUSE_MIN/.test( bar ),
+		'only the ones the rows have stopped explaining' );
+	assert.ok( /plural\( g\.n, 'file' \)/.test( bar ), 'with how many files' );
+	// The dead session is one root cause and outranks the rest, rather than
+	// being listed beside the symptoms it produced.
+	assert.ok( bar.indexOf( 'if ( sessionLost )' ) < bar.indexOf( 'shared.length' ),
+		'a root cause replaces its symptoms' );
+
+	// A file that leaves the queue stops counting towards the group.
+	var remove = source.slice( source.indexOf( 'function removeJobs' ),
+		source.indexOf( 'Row.prototype.removeJob' ) );
+	assert.ok( /delete noteLines\[ job\.id \]/.test( remove ) );
+} );
+
 t( 'a category read out of a field is taken out of it', function () {
 	// A file page often carries a category glued to the end of its description
 	// block, inside the {{Information}}. Reading it into the category list and
