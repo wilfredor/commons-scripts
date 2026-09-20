@@ -10455,9 +10455,6 @@
 			dialog.dupButton.setTitle( withBytes ? '' :
 				'The files have to be loaded before they can be hashed' );
 		}
-		if ( dialog.checkButton ) {
-			dialog.checkButton.setDisabled( !jobs.length );
-		}
 		if ( dialog.sessionButton ) {
 			var datable = jobs.filter( function ( j ) {
 				return ( j.exifNow || {} ).timestamp;
@@ -11000,10 +10997,11 @@
 		} );
 		dlg.startButton.on( 'click', function () {
 			// A disabled primary action at the end of a long form tells the user
-			// nothing. If nothing can start, run the check that finds out why
-			// and opens the offending rows.
+			// nothing. If nothing can start, say why and open the offending
+			// rows. This is what the "Check batch" button used to be for, and
+			// it is the only moment anybody pressed it.
 			if ( paused && jobs.length && !jobs.filter( eligible ).length ) {
-				dlg.checkButton.emit( 'click' );
+				reportWhyNothingGoes();
 				return;
 			}
 			paused = !paused;
@@ -11931,11 +11929,24 @@
 			}
 		} );
 
-		dlg.checkButton = new OO.ui.ButtonWidget( { label: 'Check batch' } );
-		dlg.checkButton.on( 'click', function () {
+		/*
+		 * Say why nothing can go, when nothing can go.
+		 *
+		 * This used to be a button called "Check batch". Ten of the eleven
+		 * things it reports are already written on the row the moment they
+		 * become true, and the marking of which rows cannot go is continuous,
+		 * so the button had almost nothing of its own left. What it still does
+		 * that nothing else does is total the cautions that do not block,
+		 * above all a file with no categories at all, and take the user to the
+		 * first row worth looking at.
+		 *
+		 * So the work stays and the button goes. Publish already called this
+		 * whenever nothing could start, which is the only moment anybody
+		 * needed it, and that is now the only door.
+		 */
+		function reportWhyNothingGoes() {
 			// The template lookup is a request, so the answer may land after
-			// this report is drawn. Ask now: the rows update themselves, and
-			// the next press of Check has it.
+			// this report is drawn. Ask now: the rows update themselves.
 			checkTemplates( jobs );
 			var report = validateBatch( jobs, blobs );
 			// Only the files with something to press. A file uploading right
@@ -11980,7 +11991,7 @@
 			dlg.onlyProblems.setLabel( 'Show only the ' +
 				plural( offenders.length, 'file needing attention',
 					'files needing attention' ) );
-		} );
+		}
 
 		dlg.dupButton = new OO.ui.ButtonWidget( { label: 'Check for duplicates' } );
 		dlg.dupButton.on( 'click', function () {
@@ -12118,7 +12129,6 @@
 			icon: 'check',
 			label: 'Check',
 			menu: { items: [
-				new OO.ui.MenuOptionWidget( { data: 'batch', label: 'Everything that is not ready' } ),
 				new OO.ui.MenuOptionWidget( { data: 'dupes', label: 'Whether they are already on Commons' } ),
 				new OO.ui.MenuOptionWidget( { data: 'session',
 					label: 'Which were taken in one sitting' } ),
@@ -12129,8 +12139,7 @@
 		dlg.checkMenu.getMenu().on( 'choose', function ( item ) {
 			var action = item.getData();
 			dlg.checkMenu.getMenu().selectItem( null );
-			var target = action === 'batch' ? dlg.checkButton :
-				action === 'dupes' ? dlg.dupButton :
+			var target = action === 'dupes' ? dlg.dupButton :
 					action === 'session' ? dlg.sessionButton : dlg.clearButton;
 			// Every entry goes through the same door. Two of them used to
 			// return in silence when their button could not work, and the
@@ -12167,7 +12176,7 @@
 			dlg.sessionButton.$element, dlg.expandButton.$element,
 			dlg.copyButton.$element, dlg.copyCommonsButton.$element,
 			dlg.renameButton.$element,
-			dlg.checkButton.$element, dlg.dupButton.$element,
+			dlg.dupButton.$element,
 			dlg.clearButton.$element, dlg.publishSelectedButton.$element
 		);
 		dlg.folderBar = new OO.ui.HorizontalLayout( {
