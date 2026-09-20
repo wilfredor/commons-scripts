@@ -194,11 +194,13 @@ batches at once, several people photographed at one event, and it offers three \
 things for that shape:
 
 * '''Copy the fields of one file''' onto the files below it or onto the files you \
-have ticked, choosing which fields travel. The copy button on the row opens it, and \
-both the file it copies from and the files it copies onto are chosen inside: the \
-source can also be a file already on Commons, named there. "None" clears the field \
-boxes in one press when only one field should move, and the set you leave stands \
-the next time the panel opens.
+have ticked, choosing which fields travel. The copy button on the row opens the \
+panel under that row, and both the file it copies from and the files it copies onto \
+are chosen inside: the source can also be a file already on Commons, named there. \
+"None" clears the field boxes in one press when only one field should move, and the \
+set you leave stands the next time the panel opens. The same panel will keep those \
+fields as a preset instead of copying them, which is how a file page written \
+properly months ago becomes the starting point for a new batch.
 * '''The categories this queue already uses''' appear as buttons under the \
 '''Categories''' box, most recently used first. A category box cannot be pasted \
 into, so naming the same three people across a shoot otherwise means typing each \

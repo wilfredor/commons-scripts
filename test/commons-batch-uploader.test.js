@@ -450,7 +450,7 @@ t( 'copying is one door, and its two questions are asked inside', function () {
 		'and the buttons they stood for are gone, not just hidden' );
 	var opens = source.match( /copyPanel\.toggle\( true/g ) || [];
 	assert.strictEqual( opens.length, 1, 'exactly one thing opens the copy panel' );
-	assert.ok( /function copyDownFrom[\s\S]{0,700}copyPanel\.toggle\( true, source \)/
+	assert.ok( /function copyDownFrom[\s\S]{0,1200}copyPanel\.toggle\( true, source \)/
 		.test( source ), 'and it is the button on the row' );
 	var ctor = source.slice( source.indexOf( 'function CopyPanel()' ),
 		source.indexOf( 'function seriesBase' ) );
@@ -468,7 +468,7 @@ t( 'the copy panel refuses nothing at the door', function () {
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	var door = source.slice( source.indexOf( 'function copyDownFrom(' ),
-		source.indexOf( 'function copyDownFrom(' ) + 900 );
+		source.indexOf( 'function copyDownFrom(' ) + 1400 );
 	assert.ok( !/hasCopyableMeta/.test( door ) && !/copyDownTargets/.test( door ),
 		'the door does not judge the file or the list' );
 	var plan = source.slice( source.indexOf( 'CopyPanel.prototype.plan =' ),
@@ -578,7 +578,7 @@ t( 'copying down asks which fields, in the same panel as copying to selected', f
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	var fn = source.slice( source.indexOf( 'function copyDownFrom(' ),
-		source.indexOf( 'function copyDownFrom(' ) + 900 );
+		source.indexOf( 'function copyDownFrom(' ) + 1400 );
 	assert.ok( /copyPanel\.toggle\( true, source \)/.test( fn ),
 		'the row button opens the field picker instead of copying everything' );
 	assert.ok( !/applyCopiedMeta/.test( fn ),
@@ -3433,13 +3433,17 @@ t( 'a preset made from a file can actually be saved', function () {
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	assert.ok( /function openPresetEditor\( preset, \$into, seeded \)/.test( source ),
 		'the editor is told when it was handed a draft' );
-	assert.ok( /openPresetEditor\( presetFromMeta\( '', job\.meta \), dlg\.\$presets, true \)/
+	assert.ok( /openPresetEditor\( presetFromMeta\( '', meta \), dlg\.\$presets, true \)/
 		.test( source ),
-	'and the row hands it one, seeded' );
+	'and it is handed one, seeded' );
 	assert.ok( !/data: 'newpreset'/.test( source ),
 		'making a preset is not a thing done to a selection' );
-	assert.ok( /presetFromThis\.on\( 'click'[\s\S]{0,160}presetFromFile\( row\.job \)/
+	assert.ok( /presetFromThis\.on\( 'click'[\s\S]{0,180}presetFromFields\( row\.job\.meta \)/
 		.test( source ), 'the button is on the file whose fields it saves' );
+	// The copy panel offers the same thing over the fields ticked there, so
+	// both routes have to end in the same editor rather than two.
+	assert.strictEqual( ( source.match( /openPresetEditor\( presetFromMeta/g ) || [] ).length,
+		1, 'one editor, reached from the row and from the copy panel' );
 	var save = source.slice( source.indexOf( 'var at = preset && !seeded' ),
 		source.indexOf( 'var at = preset && !seeded' ) + 600 );
 	assert.ok( /if \( preset && !seeded && at === -1 \)/.test( save ),
@@ -3553,7 +3557,7 @@ t( 'presets are applied beside the files and managed in Settings', function () {
 	assert.ok( !/newpreset/.test( menu ), 'not a thing done to a selection' );
 	var tools = source.slice( source.indexOf( 'var presetFromThis = new' ),
 		source.indexOf( "classes: [ 'cbu-row-tools' ]" ) );
-	assert.ok( /presetFromFile\( row\.job \)/.test( tools ),
+	assert.ok( /presetFromFields\( row\.job\.meta \)/.test( tools ),
 		'the button saves the fields of the file it sits on' );
 
 	// Deleting reads the position now, not when the row was drawn.
@@ -5321,6 +5325,53 @@ t( 'nothing opens the whole batch at once', function () {
 		'it opens the row it focuses, so the advice and the screen agree' );
 	assert.ok( report.indexOf( 'focusJob( offenders[ 0 ] )' ) !== -1,
 		'and it still takes the user there' );
+} );
+
+t( 'the copy panel opens where it was asked for', function () {
+	// It lived at the top of the queue, so pressing the copy button on file
+	// three hundred threw the page back to the top, and answering the panel
+	// meant scrolling down again to see which file it was talking about.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var door = source.slice( source.indexOf( 'function copyDownFrom(' ),
+		source.indexOf( 'function copyDownFrom(' ) + 1400 );
+	assert.ok( /row\.panel\.\$element\.after\( dialog\.copyPanel\.panel\.\$element \)/
+		.test( door ), 'the panel moves to the row that asked for it' );
+	assert.ok( /row && row\.panel\.\$element\.parent\(\)\.length/.test( door ),
+		'and a row that is not drawn is not moved next to' );
+	var toggle = source.slice( source.indexOf( 'CopyPanel.prototype.toggle' ),
+		source.indexOf( 'CopyPanel.prototype.loadExternal' ) );
+	assert.ok( /this\.panel\.\$element\.trigger\( 'focus' \)/.test( toggle ),
+		'and it takes the focus, so the next Tab is inside it' );
+	assert.ok( /tabindex', '-1'/.test( source ),
+		'which needs the panel to be focusable without being in the tab order' );
+	// The focus goes to the panel, never to a control that acts. A stray
+	// Enter on the Copy button would rewrite a hundred files.
+	assert.ok( !/this\.apply\.\$element[\s\S]{0,40}focus\(\)/.test( source ) &&
+		!/this\.apply\.focus\(\)/.test( source ),
+		'nothing focuses the button that writes' );
+} );
+
+t( 'the fields ticked to copy are also the fields a preset keeps', function () {
+	// Making a preset out of a file took every field the file happened to
+	// carry. The copy panel has already asked which fields matter, and "just
+	// the licence and the author" is a useful preset where "everything this
+	// photograph says" is not. It is also the only route that can make one
+	// out of a file already on Commons.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var keep = source.slice( source.indexOf( 'CopyPanel.prototype.savePreset' ),
+		source.indexOf( 'CopyPanel.prototype.run =' ) );
+	assert.ok( /c\.box\.isSelected\(\)/.test( keep ),
+		'it keeps what is ticked, not what the file holds' );
+	assert.ok( /this\.plan\(\)\.source/.test( keep ),
+		'from whichever source the panel is set to, including one on Commons' );
+	assert.ok( /delete meta\.filename/.test( keep ),
+		'a preset that renamed every file it touched would be a worse thing' );
+	assert.ok( /this\.toggle\( false \)/.test( keep ),
+		'and the panel closes, because the editor opens somewhere else' );
+	assert.ok( /if \( !fields\.length \)[\s\S]{0,160}Tick at least one field to keep/
+		.test( keep ), 'an empty preset is refused rather than saved' );
 } );
 
 console.log( '\n' + pass + ' assertions groups passed' );

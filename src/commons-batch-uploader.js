@@ -3396,6 +3396,14 @@
 		if ( !dialog || !dialog.copyPanel ) {
 			return;
 		}
+		// Under the row it was opened from. The panel used to live at the top
+		// of the queue, so pressing this on file three hundred threw the page
+		// back to the top, and answering it meant scrolling down again to see
+		// which file you were talking about. It moves to the press instead.
+		var row = rows[ source.id ];
+		if ( row && row.panel.$element.parent().length ) {
+			row.panel.$element.after( dialog.copyPanel.panel.$element );
+		}
 		dialog.copyPanel.toggle( true, source );
 	}
 
@@ -9024,8 +9032,8 @@
 				'is not changed.'
 		} );
 		presetFromThis.on( 'click', function () {
-			if ( dialog && dialog.presetFromFile ) {
-				dialog.presetFromFile( row.job );
+			if ( dialog && dialog.presetFromFields ) {
+				dialog.presetFromFields( row.job.meta );
 			}
 		} );
 
@@ -9598,6 +9606,19 @@
 		this.apply.on( 'click', function () {
 			self.run();
 		} );
+		// The same fields, kept instead of copied. Whatever is ticked above is
+		// what a preset is made of, which is the part a preset made from a
+		// whole file cannot do: "just the licence and the author" is a useful
+		// preset and "everything this photograph happens to say" is not.
+		this.keep = new OO.ui.ButtonWidget( {
+			label: 'Save these fields as a preset', framed: false, icon: 'bookmark',
+			title: 'Open a new preset holding the fields ticked above, taken ' +
+				'from the file this panel is copying from. Nothing is saved ' +
+				'until you name it and press Save.'
+		} );
+		this.keep.on( 'click', function () {
+			self.savePreset();
+		} );
 		this.cancel = new OO.ui.ButtonWidget( { label: 'Cancel' } );
 		this.cancel.on( 'click', function () {
 			self.toggle( false );
@@ -9688,6 +9709,10 @@
 		this.panel = new OO.ui.PanelLayout( {
 			expanded: false, framed: true, padded: true, classes: [ 'cbu-copy-panel' ]
 		} );
+		// Focusable without being in the tab order, which is what lets the
+		// panel take the focus when it opens so the next Tab is inside it and
+		// a screen reader reads it out.
+		this.panel.$element.attr( 'tabindex', '-1' );
 		this.panel.$element.append(
 			this.heading.$element,
 			this.fromCommonsField.$element,
@@ -9695,7 +9720,8 @@
 			this.$tick,
 			this.fieldset.$element,
 			$( '<div>' ).addClass( 'cbu-copy-actions' )
-				.append( this.apply.$element, this.cancel.$element )
+				.append( this.apply.$element, this.keep.$element,
+					this.cancel.$element )
 		).hide();
 	}
 
@@ -9774,12 +9800,6 @@
 			// between copying the metadata and still not being able to publish.
 			this.nameSeries.setSelected( this.refusedNames > 0 );
 			this.heading.setLabel( this.describe() );
-			// The panel lives at the top of the queue; opened from a row three
-			// hundred files down it would otherwise appear off screen and the
-			// button would look broken.
-			if ( this.panel.$element[ 0 ].scrollIntoView ) {
-				this.panel.$element[ 0 ].scrollIntoView( { block: 'nearest' } );
-			}
 		} else {
 			this.down = null;
 			// A source read from Commons belongs to the copy that was being set
@@ -9789,6 +9809,17 @@
 			this.fromCommonsClear.toggle( false );
 		}
 		this.panel.$element.toggle( !!show );
+		if ( show ) {
+			// The panel itself, not a control inside it. The first thing in it
+			// is the sentence saying what this copy will do, and putting the
+			// caret on the Copy button would turn a stray Enter into an edit
+			// of a hundred files.
+			this.panel.$element.trigger( 'focus' );
+			// It is beside the row now, so this is a nudge rather than a jump.
+			if ( this.panel.$element[ 0 ].scrollIntoView ) {
+				this.panel.$element[ 0 ].scrollIntoView( { block: 'nearest' } );
+			}
+		}
 	};
 
 	/**
@@ -10032,6 +10063,43 @@
 		return 'Copy from "' + ( plan.source.meta.filename || plan.source.name ) +
 			'"' + ( plan.source.external ? ' (already on Commons)' : '' ) +
 			' to ' + where + ':' + refusedNote;
+	};
+
+	/**
+	 * Keep the ticked fields as a preset instead of copying them.
+	 *
+	 * The source may be a file already on Commons, which makes this the way
+	 * to turn a file page written properly months ago into the starting point
+	 * for a new batch. The name never travels: a preset that renamed every
+	 * file it touched would be a different and much worse thing.
+	 */
+	CopyPanel.prototype.savePreset = function () {
+		var source = this.plan().source,
+			fields = this.checks.filter( function ( c ) {
+				return c.box.isSelected();
+			} ).map( function ( c ) {
+				return c.field.key;
+			} );
+		if ( !source ) {
+			mw.notify( 'There is nothing on this file to keep yet. Describe it, ' +
+				'or name a file already on Commons above and press "Read it".',
+				{ type: 'warn' } );
+			return;
+		}
+		if ( !fields.length ) {
+			mw.notify( 'Tick at least one field to keep.', { type: 'warn' } );
+			return;
+		}
+		if ( !dialog || !dialog.presetFromFields ) {
+			return;
+		}
+		var meta = copyFields( {}, source.meta, fields );
+		// "Name, numbered" is about renaming files and has no meaning here.
+		delete meta.filename;
+		// The editor opens above the list, so the panel standing open beside a
+		// row three hundred files down would be left behind and forgotten.
+		this.toggle( false );
+		dialog.presetFromFields( meta );
 	};
 
 	CopyPanel.prototype.run = function () {
@@ -11728,19 +11796,21 @@
 
 		dlg.refreshPresetPanels = refreshPresetPanels;
 		/**
-		 * Open a new, unsaved preset filled in from one file.
+		 * Open a new, unsaved preset filled in from a set of fields.
 		 *
-		 * The rows are built outside this closure, so the button on a row
-		 * reaches the editor through here rather than through the toolbar.
+		 * Takes the fields rather than the file, because the copy panel hands
+		 * over only the ones ticked there, and because a file already on
+		 * Commons has no row to be named by. The rows and the panel are built
+		 * outside this closure, so both reach the editor through here.
 		 *
-		 * @param {Object} job The file whose fields the preset starts from
+		 * @param {Object} meta The fields the preset starts from
 		 */
-		dlg.presetFromFile = function ( job ) {
-			if ( !job ) {
+		dlg.presetFromFields = function ( meta ) {
+			if ( !meta ) {
 				return;
 			}
 			dlg.$presets.show();
-			openPresetEditor( presetFromMeta( '', job.meta ), dlg.$presets, true );
+			openPresetEditor( presetFromMeta( '', meta ), dlg.$presets, true );
 			dlg.$presets[ 0 ].scrollIntoView( { block: 'nearest' } );
 		};
 
