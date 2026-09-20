@@ -4045,29 +4045,12 @@
 				setState( job, STATES.ERROR );
 				return;
 			}
-			if ( code === 'assertuserfailed' || code === 'notloggedin' ||
-				code === 'assertnameduserfailed' ) {
+			if ( sessionCode( code ) ) {
 				// Same idea as the loginRequired callback in
 				// [[User:Rillke/bigChunkedUpload.js]]: a dead session is not a
 				// per-file failure. Stop the whole queue, keep the file where it
 				// is, and let the user log back in and carry on.
-				sessionLost = true;
-				paused = true;
-				// Pausing is not enough any more. A file carrying publishNow
-				// goes past the pause by design, so with a ticked group of
-				// twenty the other nineteen would each spend a refusal on a
-				// session that is gone. The request is withdrawn, not the
-				// selection: the files stay ticked, so one click asks again
-				// after logging back in.
-				jobs.forEach( function ( other ) {
-					if ( other.publishNow && other !== job ) {
-						other.publishNow = false;
-						saveJob( other );
-					}
-				} );
-				job.error = 'Paused, you are no longer logged in';
-				setState( job, fullyStashed( job ) ? STATES.STASHED : STATES.NEW );
-				updateSummary();
+				sessionDied( job );
 				return;
 			}
 			job.attempts = ( job.attempts || 0 ) + 1;
@@ -4210,6 +4193,13 @@
 		if ( !prestashWanted() || job.cancelled || job.nameProblem ) {
 			return false;
 		}
+		if ( sessionLost ) {
+			// Sending ahead of time ignores `paused` on purpose, so this is
+			// the only thing that stops it while the login is gone. Without
+			// it, one dead session turned into a hundred and fifty rows each
+			// reporting it.
+			return false;
+		}
 		// Sending ahead of time is a courtesy to the user, not a commitment:
 		// bytes spent on a name that cannot be published are bytes spent twice,
 		// once now and again after the rename.
@@ -4299,6 +4289,10 @@
 			setState( job, STATES.STASHED );
 		}, function ( code, result ) {
 			if ( job.cancelled || code === 'aborted' || code === 'cancelled' ) {
+				return;
+			}
+			if ( sessionCode( code ) ) {
+				sessionDied( job );
 				return;
 			}
 			if ( job.state === STATES.ERROR && job.error ) {
@@ -4435,6 +4429,77 @@
 			return false;                     // not described yet
 		}
 		return job.state === STATES.NEW || job.state === STATES.STASHED;
+	}
+
+	/**
+	 * The session is gone. Stop everything and keep every file where it is.
+	 *
+	 * Reported 2026-09-20 with a batch of a hundred and fifty CT scans. Only
+	 * the PUBLISH path knew what assertuserfailed meant. Sending files ahead
+	 * of time treated it as one more reason this particular file could not be
+	 * sent, wrote it on the row and moved straight on to the next one, and
+	 * since sending ahead of time ignores `paused` by design it burned through
+	 * the whole batch in seconds. A hundred and forty rows each said "You are
+	 * no longer logged in", which reads as the tool logging you out.
+	 *
+	 * Nothing here is the file's fault, so nothing is marked as having failed.
+	 *
+	 * @param {Object} [job] The file that found out
+	 */
+	function sessionDied( job ) {
+		sessionLost = true;
+		paused = true;
+		// A file carrying publishNow goes past the pause by design, so with a
+		// ticked group the rest would each spend a refusal on a session that
+		// is gone. The request is withdrawn, not the selection.
+		jobs.forEach( function ( other ) {
+			if ( other.publishNow ) {
+				other.publishNow = false;
+				saveJob( other );
+			}
+		} );
+		if ( job ) {
+			job.error = 'Paused, you are no longer logged in';
+			// The file is not marked as having failed to send. It is fine. The
+			// login is what is gone, and it will go up untouched afterwards.
+			job.attempts = 0;
+			setState( job, fullyStashed( job ) ? STATES.STASHED : STATES.NEW );
+		}
+		logEvent( 'the session is gone, everything is waiting' );
+		updateSummary();
+	}
+
+	/**
+	 * The user says they have logged back in. Clear what the dead session left.
+	 *
+	 * Starting the queue again used to clear the flag and nothing else, so
+	 * every row the dead session had touched kept its message, and the ones it
+	 * had stopped from being sent ahead of time kept the refusal too. The
+	 * files were fine all along.
+	 */
+	function sessionBack() {
+		if ( !sessionLost ) {
+			return;
+		}
+		sessionLost = false;
+		jobs.forEach( function ( job ) {
+			if ( job.error === 'Paused, you are no longer logged in' ) {
+				clearError( job );
+				job.prestashFailed = false;
+				job.attempts = 0;
+				saveJob( job );
+				if ( rows[ job.id ] ) {
+					rows[ job.id ].refreshStatus();
+				}
+			}
+		} );
+		logEvent( 'logged in again, carrying on' );
+	}
+
+	/** Whether this API code means the login is gone rather than the file. */
+	function sessionCode( code ) {
+		return code === 'assertuserfailed' || code === 'notloggedin' ||
+			code === 'assertnameduserfailed';
 	}
 
 	/**
@@ -10371,7 +10436,7 @@
 			}
 			paused = !paused;
 			if ( !paused ) {
-				sessionLost = false;
+				sessionBack();
 			}
 			pump();
 		} );
@@ -10420,7 +10485,7 @@
 			} );
 			// The user is asking for work again, so the banner about a dead
 			// session is answered by the asking, exactly as Publish answers it.
-			sessionLost = false;
+			sessionBack();
 			logEvent( 'publishing the ticked files', { files: going.length,
 				already: plan.already.length, held: held.length,
 				queuePaused: paused } );
@@ -12804,6 +12869,24 @@
 		// fifty rows redrawing one at a time as the answers trickled in, and
 		// a list that grows a row at a time for a minute drags everything
 		// below it down the screen, including an open autocomplete menu.
+		// Is the login still good? Asked ONCE, before anything is sent.
+		//
+		// Reported 2026-09-20. A session that had quietly expired was found
+		// out one file at a time by the transport, so the answer arrived as a
+		// hundred and forty identical error messages rather than as one. A
+		// batch left overnight is the ordinary case for this tool, and an
+		// expired login is the ordinary thing to come back to.
+		api.get( { action: 'query', meta: 'userinfo', formatversion: 2 } ).then(
+			function ( data ) {
+				var who = ( ( data.query || {} ).userinfo || {} ).name;
+				if ( who && who !== mw.config.get( 'wgUserName' ) ) {
+					sessionDied( null );
+					mw.notify( 'You are not logged in on this page any more, so ' +
+						'nothing will be sent. Log in again in another tab, come ' +
+						'back and press Publish. Nothing has been lost.',
+					{ type: 'warn', autoHide: false } );
+				}
+			} );
 		var restored = jobs.filter( function ( job ) {
 			return job.state !== STATES.DONE && !job.cancelled && job.meta.filename;
 		} );

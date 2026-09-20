@@ -3627,7 +3627,10 @@ function runPump( state ) {
 	return new Function( 'state', [
 		'var jobs = state.jobs, paused = state.paused, running = state.running,',
 		'    CONCURRENCY = 3, SETTLE_MS = 1500, STATES = state.STATES,',
-		'    blobs = state.blobs, settings = {}, dialog = null, pumpTimer = null;',
+		'    blobs = state.blobs, settings = {}, dialog = null, pumpTimer = null,',
+		// Sending ahead of time ignores `paused` on purpose, so this is the
+		// only thing that stops it while the login is gone.
+		'    sessionLost = !!state.sessionLost;',
 		// The real one refuses a filekey with an offset behind it, because
 		// that is a PARTIAL stash and publishing it truncates the file.
 		'function fullyStashed( job ) { return !!job.filekey && !job.offset; }',
@@ -4161,6 +4164,14 @@ t( 'a rename forgets every verdict about the old name', function () {
 	assert.ok( boot.indexOf( 'checkTitles( restored )' ) <
 		boot.indexOf( 'return restoreBytes()' ),
 	'and asked before the bytes come back, since it gates the pre-stash' );
+	// And whether the login is still good, once, before anything is sent. A
+	// session that has quietly expired used to be found out one file at a
+	// time by the transport, so the answer arrived as a hundred and forty
+	// identical messages instead of one.
+	assert.ok( /meta: 'userinfo'/.test( boot ) &&
+		/who !== mw\.config\.get\( 'wgUserName' \)[\s\S]{0,120}sessionDied\( null \)/
+			.test( boot ),
+	'the login is checked once at the door' );
 } );
 
 t( 'a pattern keeps its number, and does not keep its extension', function () {
@@ -4302,8 +4313,9 @@ t( 'the ticked files action is wired to that plan and to nothing else',
 			'the queue is left where it is, which is the whole point' );
 		assert.ok( /markOffenders\( held \);[\s\S]{0,200}if \( !going\.length \)/.test( handler ),
 			'what cannot go is marked whether or not something else went' );
-		assert.ok( /sessionLost = false/.test( handler ),
-			'asking for work again answers the banner about a dead session' );
+		assert.ok( /sessionBack\(\)/.test( handler ),
+			'asking for work again answers the banner about a dead session, ' +
+			'and clears what it left on the rows' );
 	} );
 
 t( 'a file just copied onto is waited for, not left behind', function () {
@@ -4369,18 +4381,84 @@ t( 'a standing request to publish does not survive a reload', function () {
 		'the flag is dropped when the queue comes back' );
 } );
 
-t( 'a dead session withdraws the whole ticked group', function () {
-	// Pausing used to be enough, because only one file at a time could carry
-	// the flag. With twenty ticked, the other nineteen go straight past the
-	// pause and spend a refusal each on a session that is gone.
+t( 'a dead session stops everything, once, and blames no file', function () {
+	// Reported 2026-09-20 with a batch of a hundred and fifty CT scans. Only
+	// the PUBLISH path knew what assertuserfailed meant. Sending files ahead
+	// of time treated it as one more reason THIS file could not be sent, wrote
+	// it on the row and moved to the next, and since that path ignores
+	// `paused` by design it burned through the whole batch in seconds. A
+	// hundred and forty rows each said "You are no longer logged in".
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
-	var branch = source.slice( source.indexOf( "code === 'assertuserfailed'" ),
-		source.indexOf( "code === 'assertuserfailed'" ) + 1400 );
-	assert.ok( /other\.publishNow = false/.test( branch ),
+	var died = source.slice( source.indexOf( 'function sessionDied' ),
+		source.indexOf( 'function sessionBack' ) );
+	assert.ok( died.length > 400, 'the slice must still hold sessionDied' );
+	assert.ok( /sessionLost = true;[\s\S]{0,80}paused = true/.test( died ),
+		'the queue stops' );
+	assert.ok( /other\.publishNow = false/.test( died ),
 		'every standing request is withdrawn with the pause' );
-	assert.ok( !/rows\[ other\.id \]\.check/.test( branch ),
+	assert.ok( !/rows\[ other\.id \]\.check/.test( died ),
 		'the selection is not touched, so one click asks again' );
+	assert.ok( !/prestashFailed/.test( died ),
+		'and no file is marked as having failed: the session did, not the file' );
+
+	// BOTH transports have to recognise it, through the one test.
+	var codes = source.slice( source.indexOf( 'function sessionCode' ),
+		source.indexOf( 'function sessionCode' ) + 320 );
+	[ 'assertuserfailed', 'notloggedin', 'assertnameduserfailed' ].forEach( function ( c ) {
+		assert.ok( codes.indexOf( c ) !== -1, c + ' means the login, not the file' );
+	} );
+	assert.strictEqual( ( source.match( /\n\t+sessionDied\( job \);/g ) || [] ).length, 2,
+		'the publish path and the sending ahead of time path' );
+	var pre = source.slice( source.indexOf( 'function prestashJob' ),
+		source.indexOf( 'function notReadyReason' ) );
+	assert.ok( pre.indexOf( 'sessionCode( code )' ) < pre.indexOf( 'job.prestashFailed = true' ),
+		'and it is asked BEFORE the file is blamed' );
+
+	// Nothing may be sent ahead of time while the login is gone. That path
+	// ignores `paused` on purpose, so this is the only thing that stops it.
+	var elig = source.slice( source.indexOf( 'function stashEligible' ),
+		source.indexOf( 'function stashEligible' ) + 700 );
+	assert.ok( /if \( sessionLost \)[\s\S]{0,240}return false/.test( elig ) );
+
+	// And logging back in has to clear what the dead session left behind, or
+	// every row it touched keeps a message about a login that is now fine.
+	var back = source.slice( source.indexOf( 'function sessionBack' ),
+		source.indexOf( 'function sessionCode' ) );
+	assert.ok( /job\.error === 'Paused, you are no longer logged in'/.test( back ) &&
+		/clearError\( job \)/.test( back ) && /job\.prestashFailed = false/.test( back ),
+	'the message goes, the refusal goes, and the file is untouched' );
+	assert.strictEqual( ( source.match( /\n\t+sessionBack\(\);/g ) || [] ).length, 2,
+		'Publish and publishing a ticked group both answer it' );
+} );
+
+t( 'and the queue really does stop sending', function () {
+	// Executed, not read. Three transports and a hundred and fifty files is
+	// how a dead session became a hundred and fifty error messages.
+	function batch() {
+		var out = [];
+		for ( var i = 0; i < 10; i++ ) {
+			// nameChecked, because sending ahead of time waits for the name
+			// check and would otherwise refuse for that reason instead.
+			out.push( pumpFile( 'f' + i, { nameChecked: true } ) );
+		}
+		return out;
+	}
+	var live = pumpState( batch(), true );
+	live.prestash = true;
+	live = runPump( live );
+	assert.ok( live.jobs.filter( function ( j ) {
+		return j.state === PUMP_STATES.UPLOADING;
+	} ).length > 0, 'ordinarily the files go up while the queue waits' );
+
+	var dead = pumpState( batch(), true );
+	dead.prestash = true;
+	dead.sessionLost = true;
+	dead = runPump( dead );
+	assert.deepStrictEqual( dead.jobs.filter( function ( j ) {
+		return j.state !== PUMP_STATES.NEW;
+	} ), [], 'and not one of them moves once the login is gone' );
+	assert.deepStrictEqual( dead.published, [] );
 } );
 
 t( 'and it publishes while the queue is waiting, which is the whole point',
