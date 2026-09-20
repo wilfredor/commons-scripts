@@ -160,8 +160,8 @@ USAGE = """Deploy the Commons user scripts.
 
     python3 tools/upload_fpc_scripts.py "<edit summary>" <target> [<target> ...]
 
-Targets: voter, nominator, archiver, batch, listfiles, subcat, coords, social,
-webamp
+Targets: voter, nominator, archiver, batch, exif, listfiles, subcat, coords,
+social, webamp
 
 The first argument becomes the EDIT SUMMARY on Commons, so a flag typed there
 ends up in the page history. Passing something that looks like a flag stops the
@@ -194,6 +194,13 @@ def main():
     if "batch" in targets:
         print(upload(c, "commons-batch-uploader.js",
                      "User:Wilfredor/commons-batch-uploader.js", summary))
+    # The batch uploader loads this one with $.getScript when a JPEG needs its
+    # EXIF rewritten, so it lives on a page of its own. It had no target here at
+    # all, which is how the page drifted behind the source and kept a line the
+    # file had already had rewritten.
+    if "exif" in targets:
+        print(upload(c, "exif-surgery.js",
+                     "User:Wilfredor/commons-batch-uploader-exif.js", summary))
     if "listfiles" in targets:
         print(upload(c, "commons-listfiles-editor.js",
                      "User:Wilfredor/commons-listfiles-editor.js", summary))
