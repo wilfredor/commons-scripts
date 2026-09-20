@@ -771,17 +771,24 @@
 			return;
 		}
 		byteChain = byteChain.then( function () {
+			// Read again, here. Copies are written one at a time, so a file can
+			// wait its turn for a long while, and what it is bound to can
+			// change in that time: re-exporting a photograph and reconnecting
+			// the folder replaces the bytes. Keeping the File captured before
+			// the wait wrote the OLD version into the browser, and after a
+			// reload that old version is what went to Commons.
+			var current = blobs[ job.id ];
 			// The queue may have finished or dropped it while it waited its turn.
 			if ( job.stored || job.cancelled || job.state === STATES.DONE ||
-				!blobs[ job.id ] ) {
+				!current ) {
 				return null;
 			}
 			return byteRoom().then( function ( room ) {
-				if ( room < file.size ) {
+				if ( room < current.size ) {
 					storageFull = true;
 					return null;
 				}
-				return putBytes( job.id, file ).then( function () {
+				return putBytes( job.id, current ).then( function () {
 					job.stored = true;
 					saveJob( job );
 					updateSummary();
@@ -893,6 +900,18 @@
 			value = String( text === undefined || text === null ? '' : text );
 		while ( i < value.length ) {
 			var two = value.slice( i, i + 2 );
+			// A pipe inside <gallery> or <nowiki> is not a parameter
+			// separator, so neutralising it does not protect the template, it
+			// breaks the tag: a gallery came out with its captions reading
+			// &#124; instead of being captions. Same rule as the reader.
+			if ( value.charAt( i ) === '<' ) {
+				var past = skipExtensionTag( value, i );
+				if ( past !== -1 ) {
+					out += value.slice( i, past );
+					i = past;
+					continue;
+				}
+			}
 			if ( two === '[[' || two === '{{' ) {
 				depth++;
 				out += two;
@@ -1414,6 +1433,19 @@
 	}
 
 	function descriptionWikitext( meta ) {
+		// A description the reader could not read as a list of languages comes
+		// back as ONE entry with no language at all, which is its way of
+		// saying "keep this exactly as written". Wrapping it in {{en|1=…}} and
+		// escaping its pipes turned a gallery inside a description into
+		// captions reading &#124;, and double wrapped whatever language
+		// template it already carried. The editor never writes an empty
+		// language, so this can only be the reader's mark.
+		var raw = ( meta && meta.descriptions ) || null;
+		if ( Array.isArray( raw ) && raw.length === 1 &&
+			String( ( raw[ 0 ] || {} ).lang || '' ).trim() === '' &&
+			String( ( raw[ 0 ] || {} ).text || '' ).trim() ) {
+			return String( raw[ 0 ].text ).trim();
+		}
 		var written = descriptionList( meta ).filter( function ( item ) {
 			return item.text.trim();
 		} );
@@ -2252,6 +2284,42 @@
 	 * @param {string} inner Text between the braces
 	 * @return {string[]} the name, then one entry per parameter
 	 */
+	/*
+	 * Extension tags are opaque to the preprocessor, and have to be here too.
+	 *
+	 * MediaWiki turns <gallery>, <nowiki> and their siblings into single nodes
+	 * BEFORE it splits a template's parameters, so a pipe inside one of them
+	 * separates nothing. Counting them as separators shredded a gallery in a
+	 * description into positional parameters named 1 and 2, double wrapped the
+	 * description around what was left, and reported nothing lost.
+	 */
+	var EXT_TAGS = 'gallery|nowiki|pre|poem|ref|references|score|syntaxhighlight' +
+		'|source|math|chem|ce|timeline|mapframe|maplink|graph|imagemap|inputbox' +
+		'|charinsert|templatestyles|hiero|categorytree';
+
+	/**
+	 * If an extension tag opens at `i`, where the text after it resumes.
+	 *
+	 * @param {string} s
+	 * @param {number} i Index of a "<"
+	 * @return {number} The index just past the tag, or -1 if none opens here
+	 */
+	function skipExtensionTag( s, i ) {
+		var open = new RegExp( '^<(' + EXT_TAGS + ')\\b[^>]*?(/?)>', 'i' ).exec(
+			s.slice( i, i + 200 ) );
+		if ( !open ) {
+			return -1;
+		}
+		if ( open[ 2 ] === '/' ) {
+			return i + open[ 0 ].length;     // <ref name="x"/>, nothing inside
+		}
+		var close = s.toLowerCase().indexOf( '</' + open[ 1 ].toLowerCase() + '>',
+			i + open[ 0 ].length );
+		// An unclosed tag runs to the end, which is what MediaWiki does with it.
+		return close === -1 ? s.length :
+			close + open[ 1 ].length + 3;
+	}
+
 	function splitTemplateParts( inner ) {
 		var s = String( inner || '' ),
 			parts = [],
@@ -2260,6 +2328,14 @@
 			i = 0;
 		while ( i < s.length ) {
 			var two = s.slice( i, i + 2 );
+			if ( s.charAt( i ) === '<' ) {
+				var past = skipExtensionTag( s, i );
+				if ( past !== -1 ) {
+					current += s.slice( i, past );
+					i = past;
+					continue;
+				}
+			}
 			if ( two === '{{' || two === '[[' ) {
 				depth++;
 				current += two;
@@ -2303,6 +2379,14 @@
 			i = 0;
 		while ( i < s.length ) {
 			var two = s.slice( i, i + 2 );
+			// Braces inside <nowiki> or a gallery caption are not a template.
+			if ( s.charAt( i ) === '<' && depth === 0 ) {
+				var past = skipExtensionTag( s, i );
+				if ( past !== -1 ) {
+					i = past;
+					continue;
+				}
+			}
 			if ( two === '[[' && depth === 0 ) {
 				link++;
 				i += 2;
@@ -2592,11 +2676,18 @@
 			templateParams( info.parts ).forEach( function ( p ) {
 				var field = core[ p.name.toLowerCase() ];
 				if ( field === 'description' ) {
-					var written = descriptionsFromWikitext( p.value );
+					var written = descriptionsFromWikitext( p.value ),
+						// ONE entry with no language is the reader saying it
+						// could not read this as a list of languages, so it
+						// has to be published exactly as written. Filling in a
+						// language there threw that mark away, and the page
+						// came back with its gallery wrapped in {{en|1=…}} and
+						// its captions escaped to &#124;.
+						verbatim = written.length === 1 && !written[ 0 ].lang;
 					patch.descriptions = written.map( function ( item ) {
 						return {
-							lang: item.lang ||
-								String( ( meta || {} ).lang || 'en' ).toLowerCase(),
+							lang: verbatim ? '' : ( item.lang ||
+								String( ( meta || {} ).lang || 'en' ).toLowerCase() ),
 							text: item.text
 						};
 					} );
@@ -3851,6 +3942,9 @@
 		}
 		setState( job, fullyStashed( job ) ? STATES.PUBLISHING : STATES.UPLOADING );
 
+		// Which version of this file's bytes we are about to put on Commons.
+		// syncExifCoords bumps it when the photograph itself has to change.
+		var sentGeneration = job.bytesGeneration || 0;
 		var chain;
 		if ( fullyStashed( job ) ) {
 			chain = verifyStash( job ).then( function () {
@@ -3868,6 +3962,18 @@
 		chain.then( function ( res ) {
 			if ( job.cancelled ) {
 				return $.Deferred().reject( 'cancelled' ).promise();
+			}
+			if ( ( job.bytesGeneration || 0 ) !== sentGeneration ) {
+				// The file was edited while these bytes were going up, so what
+				// is in the stash is not what this row now says.
+				job.filekey = null;
+				job.offset = 0;
+				job.stashedSize = 0;
+				job.error = null;
+				logEvent( 'the file changed while it was being sent, sending it again',
+					{}, job.meta.filename );
+				setState( job, STATES.NEW );
+				return $.Deferred().reject( 'restaged' ).promise();
 			}
 			job.filekey = res.filekey;
 			job.warnings = res.warnings;
@@ -3912,7 +4018,8 @@
 			delete job.publishBegan;
 			setState( job, STATES.DONE );
 		} ).fail( function ( code, result ) {
-			if ( code === 'warnings' || code === 'cancelled' || job.cancelled ) {
+			if ( code === 'warnings' || code === 'cancelled' ||
+				code === 'restaged' || job.cancelled ) {
 				return;                       // already reported, or gone
 			}
 			if ( code === 'stashfailed' || code === 'stashnosuchfilekey' ||
@@ -4161,12 +4268,24 @@
 		}, job.meta.filename );
 		prestashing[ job.id ] = true;
 		setState( job, STATES.UPLOADING );
-		var chain = stash( job );
+		var sentGeneration = job.bytesGeneration || 0,
+			chain = stash( job );
 		if ( chain.abort ) {
 			aborters[ job.id ] = chain.abort;
 		}
 		chain.then( function ( res ) {
 			if ( job.cancelled ) {
+				return;
+			}
+			if ( ( job.bytesGeneration || 0 ) !== sentGeneration ) {
+				// Edited while it was going up. Keeping this filekey would
+				// publish the bytes as they were before the edit.
+				job.filekey = null;
+				job.offset = 0;
+				job.stashedSize = 0;
+				logEvent( 'the file changed while it was being sent ahead of time',
+					{}, job.meta.filename );
+				setState( job, STATES.NEW );
 				return;
 			}
 			job.filekey = res.filekey;
@@ -5031,6 +5150,15 @@
 		// The bytes already in the stash are the old ones. Editing the file
 		// after it has been sent has to send it again, or the edit is quietly
 		// thrown away at publish time.
+		//
+		// The counter is what makes that true for a transfer that is STILL
+		// RUNNING. Pre-stash starts the moment a file is added, so the common
+		// case is typing coordinates into a row whose bytes are on their way
+		// up, and the transfer's own success handler then wrote the filekey of
+		// the old bytes straight back over this reset. The photograph was
+		// published with EXIF that disagreed with its file page and nothing
+		// said so.
+		job.bytesGeneration = ( job.bytesGeneration || 0 ) + 1;
 		if ( job.filekey ) {
 			job.filekey = null;
 			job.offset = 0;
@@ -5885,11 +6013,33 @@
 			counter = '0' + counter;
 		}
 		var base = String( pattern || '' ).trim();
+		// Typing the extension into the pattern is the obvious thing to do and
+		// it used to publish "Musee 01.jpg.jpg", or "Musee.JPG 005.jpg" when
+		// the number went at the end. Each file keeps its OWN extension, which
+		// is the whole reason the pattern does not carry one: a batch is often
+		// photographs with one video in it. Only two to four letters count,
+		// so "Paris. 2019" and "U.S.A" are left alone.
+		var stripped = base.replace( /\.[a-z]{2,4}$/i, '' ).trim();
+		if ( stripped ) {
+			base = stripped;
+		}
 		// A # marks where the number goes; without one it goes at the end.
-		base = base.indexOf( '#' ) !== -1 ?
-			base.replace( /#+/, counter ) :
-			base + ' ' + counter;
-		return sanitizeTitle( base + '.' + extension );
+		//
+		// The counter is fitted FIRST and the typed part is shortened around
+		// it. sanitizeTitle cuts a long name at 200 characters from the left,
+		// so a long pattern used to lose the number itself, and a hundred
+		// ticked files came out with one identical name. The clash check
+		// stops them now, but a rename that silently refuses to number is not
+		// a rename.
+		var at = base.indexOf( '#' ),
+			marked = at !== -1,
+			tail = marked ? base.slice( at ).replace( /#+/, counter ) : ' ' + counter,
+			head = marked ? base.slice( 0, at ) : base,
+			room = 200 - tail.length;
+		if ( head.length > room ) {
+			head = head.slice( 0, Math.max( 0, room ) ).replace( / +$/, '' );
+		}
+		return sanitizeTitle( head + tail + '.' + extension );
 	}
 
 	/** The extension of a destination name, lowercased, without the dot. */
@@ -7161,6 +7311,19 @@
 		}
 		delete pendingUndo[ id ];
 		var job = entry.job;
+		// Clearing `cancelled` is what lets this file be worked on again, and
+		// it is also the only thing standing between a transport that is STILL
+		// RUNNING and the row it belonged to. Binning the row aborts that
+		// transport, but an abort is not instant, and an Undo pressed inside
+		// that window used to hand a live chain a job that no longer called
+		// itself cancelled. If anything is still registered for this id, it is
+		// asked to stop again before the flag goes.
+		if ( aborters[ job.id ] ) {
+			try {
+				aborters[ job.id ]();
+			} catch ( e ) {}
+			delete aborters[ job.id ];
+		}
 		job.cancelled = false;
 		if ( entry.file ) {
 			blobs[ job.id ] = entry.file;
@@ -12461,6 +12624,7 @@
 			templateSpec: templateSpec,
 			canonicalTemplate: canonicalTemplate,
 			splitTemplateParts: splitTemplateParts,
+			skipExtensionTag: skipExtensionTag,
 			topLevelTemplates: topLevelTemplates,
 			templateParams: templateParams,
 			descriptionsFromWikitext: descriptionsFromWikitext,

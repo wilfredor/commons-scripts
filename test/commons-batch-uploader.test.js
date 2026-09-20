@@ -2329,6 +2329,49 @@ t( 'a parameter with no name gets the number MediaWiki would give it', function 
 	assert.deepStrictEqual( params, [ { name: '1', value: 'cc-by-sa-4.0', positional: true } ] );
 } );
 
+t( 'a gallery inside a description survives being read and written', function () {
+	// Extension tags are opaque to MediaWiki's preprocessor, which turns them
+	// into single nodes BEFORE it splits a template's parameters. Counting
+	// their pipes as separators shredded a gallery into positional parameters
+	// called 1 and 2, double wrapped the description around what was left,
+	// escaped the captions to &#124;, and reported nothing lost.
+	var page = [ '=={{int:filedesc}}==', '{{Information',
+		'|description={{en|1=Two views}}', '<gallery>',
+		'File:A.jpg|First view', 'File:B.jpg|Second view', '</gallery>',
+		'|date=2019', '|source={{own}}', '|author=W', '|permission=',
+		'|other versions=', '}}', '', '=={{int:license-header}}==',
+		'{{self|cc-by-sa-4.0}}' ].join( '\n' );
+	var back = lib.fieldsFromWikitext( page, {} );
+	assert.deepStrictEqual( back.meta.params, {},
+		'the captions are not parameters of {{Information}}' );
+	var out = lib.buildWikitext( { meta: back.meta } );
+	assert.strictEqual( out.replace( /\s+$/, '' ), page.replace( /\s+$/, '' ),
+		'and the page comes back as it went in' );
+	assert.ok( out.indexOf( '&#124;' ) === -1, 'with real pipes in the captions' );
+	// The same rule on the way out. A pipe inside a tag is not a separator, so
+	// neutralising it does not protect the template, it breaks the tag: a
+	// gallery in |other versions= came out with its captions reading &#124;.
+	assert.strictEqual(
+		lib.escapeTemplateValue( '<gallery>File:A.jpg|caption</gallery> and | this' ),
+		'<gallery>File:A.jpg|caption</gallery> and &#124; this' );
+	assert.strictEqual( lib.escapeTemplateValue( 'a | b' ), 'a &#124; b',
+		'and an ordinary pipe is still neutralised' );
+	// Stable on a second pass, which is what the code tab does.
+	var again = lib.buildWikitext( { meta: lib.fieldsFromWikitext( out, {} ).meta } );
+	assert.strictEqual( again.replace( /\s+$/, '' ), out.replace( /\s+$/, '' ) );
+
+	// The same rule for braces: a template named inside <nowiki> is not one.
+	assert.deepStrictEqual( lib.fieldsFromWikitext(
+		'{{Information|description=<nowiki>{{not a template|x}}</nowiki>|date=2019}}',
+		{} ).meta.params, {} );
+	// A self closing tag has nothing inside it and must not eat the rest.
+	assert.deepStrictEqual(
+		lib.splitTemplateParts( 'Information|a=<ref name="x"/>|b=2' ).length, 3 );
+	// An unclosed tag runs to the end, which is what MediaWiki does with it.
+	assert.strictEqual( lib.skipExtensionTag( '<gallery>A|B', 0 ), 12 );
+	assert.strictEqual( lib.skipExtensionTag( 'not a tag', 0 ), -1 );
+} );
+
 t( 'a location in degrees and minutes is read as the place it names', function () {
 	// {{Location}} takes two shapes that cannot be told apart by counting.
 	// Reading the first two numbers of the degrees form gave latitude 48,
@@ -3207,6 +3250,12 @@ t( 'a removal that is taken back comes back whole', function () {
 		'a second press of a stale Undo must do nothing' );
 	assert.ok( /keepBytes\( job \)/.test( restore ),
 		'the bytes went with the record, so they have to come back with it' );
+	// Clearing `cancelled` is the only thing standing between a transport that
+	// is still running and the row it belonged to, and an abort is not
+	// instant. Anything still registered is asked to stop first.
+	assert.ok( /aborters\[ job\.id \][\s\S]{0,160}delete aborters\[ job\.id \][\s\S]{0,60}job\.cancelled = false/
+		.test( restore ),
+	'and nothing in flight is handed a job that has stopped calling itself cancelled' );
 	var remove = source.slice( source.indexOf( 'function removeJobs' ),
 		source.indexOf( 'Row.prototype.removeJob' ) );
 	assert.ok( /doomed\.forEach\( function \( job \) \{[\s\S]{0,400}deleteJob\( job\.id \)/
@@ -3406,8 +3455,17 @@ t( 'the bytes are kept, and let go of, at the right moments', function () {
 	// And it must never fill the disk: the room left is measured per file.
 	var keep = source.slice( source.indexOf( 'function keepBytes' ),
 		source.indexOf( 'function keepBytes' ) + 1200 );
-	assert.ok( /byteRoom\(\)[\s\S]{0,200}room < file\.size/.test( keep ),
+	assert.ok( /byteRoom\(\)[\s\S]{0,200}room < current\.size/.test( keep ),
 		'each file must be measured against the room actually left' );
+	// And against the bytes it is bound to NOW. Copies are written one at a
+	// time, so a file can wait a long while, and re-exporting a photograph
+	// and reconnecting the folder replaces what it is bound to. Keeping the
+	// File captured before the wait wrote the old version into the browser,
+	// and after a reload that old version is what went to Commons.
+	assert.ok( /var current = blobs\[ job\.id \];/.test( keep ),
+		'the bytes are read again when the turn comes, not before the wait' );
+	assert.ok( /putBytes\( job\.id, current \)/.test( keep ),
+		'and those are the ones written' );
 	assert.ok( source.indexOf( 'navigator.storage.persist' ) !== -1,
 		'a half-finished batch must not be evictable' );
 } );
@@ -3997,6 +4055,71 @@ t( 'a category put in by clicking is written once, not through the widget',
 			'compared the way MediaWiki compares a title, not by string' );
 	} );
 
+t( 'a photograph edited while it is going up is sent again', function () {
+	// Pre-stash starts the moment a file is added, so the ordinary case is
+	// typing coordinates into a row whose bytes are already on their way.
+	// syncExifCoords dropped the filekey to force a resend, and the transfer's
+	// own success handler then wrote the filekey of the OLD bytes straight
+	// back over it. The photograph was published carrying EXIF that disagreed
+	// with its own file page, and nothing said so.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var sync = source.slice( source.indexOf( 'function syncExifCoords' ),
+		source.indexOf( 'var nearbyCache' ) );
+	assert.ok( /job\.bytesGeneration = \( job\.bytesGeneration \|\| 0 \) \+ 1/.test( sync ),
+		'an edit to the photograph itself counts the bytes on' );
+	// Both transports have to read it back before they trust what they sent.
+	[ [ 'function processJob', 'function uploadErrorText' ],
+		[ 'function prestashJob', 'function notReadyReason' ]
+	].forEach( function ( span ) {
+		var fn = source.slice( source.indexOf( span[ 0 ] ), source.indexOf( span[ 1 ] ) );
+		assert.ok( /var sentGeneration = job\.bytesGeneration \|\| 0/.test( fn ),
+			span[ 0 ] + ' records which bytes it is sending' );
+		assert.ok( /\( job\.bytesGeneration \|\| 0 \) !== sentGeneration[\s\S]{0,200}job\.filekey = null/
+			.test( fn ),
+		span[ 0 ] + ' throws the filekey away when they are no longer current' );
+	} );
+	// And the restage is not reported as a failure of the file.
+	var fail = source.slice( source.indexOf( "code === 'warnings' || code === 'cancelled'" ),
+		source.indexOf( "code === 'warnings' || code === 'cancelled'" ) + 200 );
+	assert.ok( /code === 'restaged'/.test( fail ),
+		'sending it again is not an error to show on the row' );
+} );
+
+t( 'a pattern keeps its number, and does not keep its extension', function () {
+	// Typing the extension into the pattern is the obvious thing to do, and it
+	// published "Musee 01.jpg.jpg", or "Musee.JPG 005.jpg" when the number
+	// went at the end. Each file keeps its OWN extension, which is why the
+	// pattern does not carry one: a batch is often photographs with one video.
+	assert.strictEqual( lib.nameFromPattern( 'Musee #.jpg', 0, 10, 'jpg' ),
+		'Musee 01.jpg' );
+	assert.strictEqual( lib.nameFromPattern( 'Musee.JPG', 0, 10, 'png' ),
+		'Musee 01.png', 'and the file\'s own extension wins' );
+	// Only two to four letters count as one, so a real title survives.
+	assert.strictEqual( lib.nameFromPattern( 'Paris. 2019', 0, 10, 'jpg' ),
+		'Paris. 2019 01.jpg' );
+	assert.strictEqual( lib.nameFromPattern( 'U.S.A', 0, 10, 'jpg' ), 'U.S.A 01.jpg' );
+	assert.strictEqual( lib.nameFromPattern( 'Foo.2019', 0, 10, 'jpg' ),
+		'Foo.2019 01.jpg', 'digits are not an extension' );
+
+	// sanitizeTitle cuts a long name at 200 characters from the left, so a
+	// long pattern used to lose the number itself and a hundred ticked files
+	// came out with one identical name. The counter is fitted first now and
+	// the typed part is shortened around it.
+	var long = new Array( 250 ).join( 'a' );
+	[ long + ' #', long ].forEach( function ( pattern ) {
+		var first = lib.nameFromPattern( pattern, 0, 100, 'jpg' ),
+			later = lib.nameFromPattern( pattern, 41, 100, 'jpg' );
+		assert.notStrictEqual( first, later, 'two files, two names: ' + pattern );
+		assert.ok( /001\.jpg$/.test( first ) && /042\.jpg$/.test( later ),
+			'and the number is what survived: ' + first.slice( -10 ) );
+	} );
+	// The ordinary cases are untouched, including a # in the middle.
+	assert.strictEqual( lib.nameFromPattern( 'Museo # de Caracas', 2, 10, 'jpg' ),
+		'Museo 03 de Caracas.jpg' );
+	assert.strictEqual( lib.nameFromPattern( 'Musee', 4, 120, 'jpg' ), 'Musee 005.jpg' );
+} );
+
 t( 'files added to a batch land at the end of it', function () {
 	// appendRow takes an index INTO jobs and inserts the new row before the
 	// one after it, which is how restoring a removed file puts it back where
@@ -4033,13 +4156,22 @@ t( 'the ticked files go together, and only them', function () {
 		'the ticked ones, in queue order' );
 	assert.strictEqual( live.paused, true, 'and the queue is still waiting' );
 
-	// And nothing carries on afterwards. The two that went are left exactly as
-	// processJob leaves them, still NEW, so only the spent flag can stop them
-	// going again; setting them DONE here would have proved nothing.
+	// And nothing carries on afterwards. The two that went are put back to
+	// NEW by hand, which is where a recoverable refusal leaves a file, so the
+	// ONLY thing that can stop them going again is that processJob spent the
+	// flag on the way in. Leaving them in the state the transport put them in
+	// would have proved nothing: eligible() refuses a publishing file anyway.
 	live.running = 0;
+	live.jobs[ 2 ].state = PUMP_STATES.NEW;
+	live.jobs[ 3 ].state = PUMP_STATES.NEW;
 	live = runPump( live );
 	assert.deepStrictEqual( live.published, [],
 		'the flag is spent on the way in, and A, B and E were never asked for' );
+	// The control, so this is a test of the flag and not of the state: asking
+	// for one of them again sends it again.
+	live.jobs[ 3 ].publishNow = true;
+	live = runPump( live );
+	assert.deepStrictEqual( live.published, [ 'd' ] );
 } );
 
 t( 'what the ticked files action would do, file by file', function () {
