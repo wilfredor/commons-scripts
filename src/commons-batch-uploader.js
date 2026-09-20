@@ -2779,6 +2779,16 @@
 			read.push( 'the {{' + patch.template + '}} block' );
 			templateParams( info.parts ).forEach( function ( p ) {
 				var field = core[ p.name.toLowerCase() ];
+				// A categorisation written inside a field is taken out of it
+				// before the field is read, because it is held in the category
+				// list instead. A file page often carries one glued to the end
+				// of its description block, and leaving it there wrote it
+				// twice and made every further round trip add another:
+				// measured over four hundred real file pages on 2026-09-20, 25
+				// of them grew a category on every pass. It also stopped the
+				// description reading as a list of languages at all, since the
+				// stray link counted as text after the templates.
+				p.value = withoutCategoryLinks( p.value );
 				if ( field === 'description' ) {
 					var written = descriptionsFromWikitext( p.value ),
 						// ONE entry with no language is the reader saying it
@@ -2905,6 +2915,24 @@
 		}
 
 		return { meta: patch, read: read, lost: lost };
+	}
+
+	/**
+	 * A field value without the categorisations that were read out of it.
+	 *
+	 * "[[:Category:X]]" is left alone. The leading colon makes it a LINK to a
+	 * category, which is ordinary prose and categorises nothing, so taking it
+	 * out would change what the page says.
+	 *
+	 * @param {string} text
+	 * @return {string}
+	 */
+	function withoutCategoryLinks( text ) {
+		return String( text || '' )
+			.replace( /\[\[\s*Category\s*:[^\]]*\]\]/gi, function ( all, at, whole ) {
+				return /\[\[\s*:/.test( all ) ? all : '';
+			} )
+			.replace( /[ \t]+$/gm, '' );
 	}
 
 	function parseCategories( raw ) {
@@ -13074,6 +13102,7 @@
 		module.exports = {
 			sanitizeTitle: sanitizeTitle,
 			parseCategories: parseCategories,
+			withoutCategoryLinks: withoutCategoryLinks,
 			buildWikitext: buildWikitext,
 			buildWikitextFromFields: buildWikitextFromFields,
 			copyFields: copyFields,

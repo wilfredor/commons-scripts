@@ -2329,6 +2329,37 @@ t( 'a parameter with no name gets the number MediaWiki would give it', function 
 	assert.deepStrictEqual( params, [ { name: '1', value: 'cc-by-sa-4.0', positional: true } ] );
 } );
 
+t( 'a category read out of a field is taken out of it', function () {
+	// A file page often carries a category glued to the end of its description
+	// block, inside the {{Information}}. Reading it into the category list and
+	// leaving it in the description wrote it twice, and every further round
+	// trip added another. Measured over four hundred real file pages on
+	// 2026-09-20: 25 of them grew a category on every pass, 11 becoming 12
+	// becoming 13. The rendered page does not change either way, since the
+	// categorisation is the same.
+	var page = '{{Information|description={{en|1=A whale}}' +
+		'[[Category:Whales with raised tail]]|date=2019}}\n' +
+		'[[Category:Photos by X]]';
+	var back = lib.fieldsFromWikitext( page, {} );
+	assert.deepStrictEqual( back.meta.categories,
+		[ 'Whales with raised tail', 'Photos by X' ],
+		'both are read, wherever they were written' );
+	assert.deepStrictEqual( back.meta.descriptions, [ { lang: 'en', text: 'A whale' } ],
+		'and the one inside the description is taken out of it' );
+	var out = lib.buildWikitext( { meta: back.meta } );
+	assert.strictEqual( ( out.match( /Whales with raised tail/g ) || [] ).length, 1,
+		'so the page carries it once' );
+	// Stable however many times it goes round.
+	var again = lib.buildWikitext( { meta: lib.fieldsFromWikitext( out, {} ).meta } );
+	assert.strictEqual( again, out );
+
+	// A LINK to a category is prose and categorises nothing, so it stays.
+	assert.strictEqual( lib.withoutCategoryLinks( 'see [[:Category:Whales]] there' ),
+		'see [[:Category:Whales]] there' );
+	assert.strictEqual( lib.withoutCategoryLinks( 'text [[Category:One]] more' ),
+		'text  more' );
+} );
+
 t( 'a maintenance banner is not mistaken for the description block', function () {
 	// "The first top-level template with a named parameter" was too generous.
 	// Commons puts its banners at the top of a file page and most carry a
