@@ -4423,13 +4423,24 @@ t( 'a dead session stops everything, once, and blames no file', function () {
 
 	// And logging back in has to clear what the dead session left behind, or
 	// every row it touched keeps a message about a login that is now fine.
-	var back = source.slice( source.indexOf( 'function sessionBack' ),
+	var back = source.slice( source.indexOf( 'function forgetSessionError' ),
 		source.indexOf( 'function sessionCode' ) );
-	assert.ok( /job\.error === 'Paused, you are no longer logged in'/.test( back ) &&
-		/clearError\( job \)/.test( back ) && /job\.prestashFailed = false/.test( back ),
+	assert.ok( back.length > 400, 'the slice must still hold it' );
+	assert.ok( /clearError\( job \)/.test( back ) &&
+		/job\.prestashFailed = false/.test( back ),
 	'the message goes, the refusal goes, and the file is untouched' );
+	// Matched on the TEXT as well as on the flag. The rows that suffered this
+	// were written by a version that had no flag, and a hundred and forty of
+	// them kept saying it long after the login was fine.
+	assert.ok( /assertuserfailed\|assertnameduserfailed\|notloggedin/.test( back ),
+		'including the messages an older version wrote' );
 	assert.strictEqual( ( source.match( /\n\t+sessionBack\(\);/g ) || [] ).length, 2,
 		'Publish and publishing a ticked group both answer it' );
+	// And the ones already stored are taken off when the queue comes back,
+	// because nothing else will ever clear them.
+	var boot2 = source.slice( source.indexOf( 'jobs = stored;' ) );
+	assert.ok( /forgetSessionError\( job \)/.test( boot2 ),
+		'a message about a login two sessions ago does not survive a reload' );
 } );
 
 t( 'and the queue really does stop sending', function () {

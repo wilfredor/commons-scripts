@@ -4462,6 +4462,7 @@
 			job.error = 'Paused, you are no longer logged in';
 			// The file is not marked as having failed to send. It is fine. The
 			// login is what is gone, and it will go up untouched afterwards.
+			job.sessionError = true;
 			job.attempts = 0;
 			setState( job, fullyStashed( job ) ? STATES.STASHED : STATES.NEW );
 		}
@@ -4478,22 +4479,41 @@
 	 * files were fine all along.
 	 */
 	function sessionBack() {
-		if ( !sessionLost ) {
-			return;
-		}
 		sessionLost = false;
-		jobs.forEach( function ( job ) {
-			if ( job.error === 'Paused, you are no longer logged in' ) {
-				clearError( job );
-				job.prestashFailed = false;
-				job.attempts = 0;
-				saveJob( job );
-				if ( rows[ job.id ] ) {
-					rows[ job.id ].refreshStatus();
-				}
-			}
-		} );
-		logEvent( 'logged in again, carrying on' );
+		var cleared = jobs.filter( forgetSessionError ).length;
+		if ( cleared ) {
+			logEvent( 'logged in again, carrying on', { files: cleared } );
+		}
+	}
+
+	/**
+	 * Take a dead session's message off a file, if that is what stopped it.
+	 *
+	 * Matched on the TEXT as well as on the flag, because the rows that
+	 * suffered this were written by an older version and their message is
+	 * whatever it was then. A hundred and forty of them kept saying "You are
+	 * no longer logged in" long after the login was fine again, since nothing
+	 * ever cleared a stored error that was never the file's fault.
+	 *
+	 * @param {Object} job
+	 * @return {boolean} whether anything was cleared
+	 */
+	function forgetSessionError( job ) {
+		var said = String( job.error || '' );
+		if ( !job.sessionError && !/assertuserfailed|assertnameduserfailed|notloggedin|no longer logged in/i.test( said ) ) {
+			return false;
+		}
+		job.sessionError = false;
+		// It could not be sent ahead of time BECAUSE of the session, which is
+		// not a reason to stop trying once the session is back.
+		job.prestashFailed = false;
+		job.attempts = 0;
+		clearError( job );
+		saveJob( job );
+		if ( rows[ job.id ] ) {
+			rows[ job.id ].refreshStatus();
+		}
+		return true;
 	}
 
 	/** Whether this API code means the login is gone rather than the file. */
@@ -12814,6 +12834,10 @@
 				delete job.publishNow;
 				saveJob( job );
 			}
+			// A message about a login, written by a version that had no way of
+			// taking it off again. The session it complains about is two
+			// sessions ago; the file was never the problem.
+			forgetSessionError( job );
 			// A file left stopped with no reason recorded, by a version that
 			// cleared the message and not the state. It cannot be reported and
 			// it cannot be retried by itself, so it goes back to waiting.
