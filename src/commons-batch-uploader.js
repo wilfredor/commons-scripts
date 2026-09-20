@@ -102,6 +102,9 @@
 		// will send it. Long enough to finish a sentence, short enough not to
 		// feel stuck.
 		SETTLE_MS = 6000,
+		// How long a published file stays on the list before it is taken off,
+		// when that is switched on. Long enough to see it go green.
+		TIDY_MS = 4000,
 		// How many of the batch's own categories are offered back for reuse.
 		// A shoot at one event repeats a small set; a queue with fifty
 		// different ones is a queue where the strip is not the answer anyway.
@@ -4645,26 +4648,28 @@
 		// runs out: describing is always safe, and publishing is always asked
 		// for. It only happens after something was actually published, so it
 		// cannot pause a queue that was started and had nothing to do.
-		if ( !paused && idle && !waking && jobs.some( function ( j ) {
-			return j.state === STATES.DONE;
-		} ) ) {
+		// `publishedSinceStart`, NOT a DONE row still sitting in the list. The
+		// two used to be the same thing. Now that a published file leaves the
+		// list a few seconds after it lands, asking the list would mean a
+		// batch that tidied itself away before the last file finished left the
+		// queue RUNNING, and the next description typed on that page would go
+		// straight up. That is exactly the defect this block exists to stop,
+		// reported on 2026-09-04, and it would have come back through the door
+		// the tidying opened.
+		if ( !paused && idle && !waking && publishedSinceStart ) {
 			paused = true;
+			publishedSinceStart = false;
 			logEvent( 'batch finished, the queue is waiting again' );
 			mw.notify( 'Batch finished. The queue is waiting again, so you can ' +
 				'describe the next files without them going up as you type.' );
 			updateSummary();                  // the button says Publish again
 		}
 
-		// A batch that is finished should not go on filling the screen with the
-		// work it finished. Only when everything has stopped, so the rows stay
-		// visible while they are being watched.
-		if ( settings && settings.tidyPublished !== false && running === 0 &&
-			!jobs.some( ready ) && !jobs.some( eligible ) &&
-			jobs.some( function ( j ) {
-				return j.state === STATES.DONE;
-			} ) && dialog && dialog.clearButton ) {
-			dialog.clearButton.emit( 'click' );
-		}
+		// A batch should not go on filling the screen with the work it has
+		// finished. setState arms this as each file lands; asking again here
+		// catches the rows that were already published when the queue came
+		// back, and the case where the setting was switched on later.
+		tidySoon();
 		if ( idle && waking && !pumpTimer ) {
 			pumpTimer = setTimeout( function () {
 				pumpTimer = null;
@@ -4934,6 +4939,10 @@
 		if ( state === STATES.DONE && job.stored ) {
 			deleteBytes( job.id );
 			job.stored = false;
+		}
+		if ( state === STATES.DONE ) {
+			publishedSinceStart = true;      // the batch really did run
+			tidySoon();                      // it is finished, so it can go
 		}
 		logHeader();
 		logEvent( 'state ' + state, {
@@ -6724,6 +6733,40 @@
 		}, 2000 );
 	}
 
+	/**
+	 * Take the published files off the list, a few seconds after they land.
+	 *
+	 * This used to wait until the WHOLE queue had nothing left to do, so a
+	 * batch of a hundred and fifty kept every finished row on screen for the
+	 * entire run and the list only emptied at the very end. Reported
+	 * 2026-09-20: "once it is published it should disappear from the list on
+	 * its own". It should, and the setting said it would.
+	 *
+	 * The few seconds are the part worth keeping from the old rule. A row that
+	 * vanishes the instant it succeeds never shows that it succeeded.
+	 */
+	var tidyTimer = null,
+		// Whether anything has actually been published since the queue was
+		// last started. The end-of-batch pause used to ask the LIST, and the
+		// list no longer keeps published files.
+		publishedSinceStart = false;
+
+	function tidySoon() {
+		if ( tidyTimer || !settings || settings.tidyPublished === false ) {
+			return;
+		}
+		tidyTimer = setTimeout( function () {
+			tidyTimer = null;
+			var done = jobs.filter( function ( j ) {
+				return j.state === STATES.DONE;
+			} );
+			if ( done.length && dialog && dialog.clearButton ) {
+				logEvent( 'taking published files off the list', { files: done.length } );
+				dialog.clearButton.emit( 'click' );
+			}
+		}, TIDY_MS );
+	}
+
 	/** Everything the settings decide about what is on screen. */
 	function applySettings() {
 		var wanted = !settings || settings.keepBytes !== false;
@@ -6765,6 +6808,12 @@
 		} );
 		// A strip switched back on has to be filled, not merely shown.
 		refreshCategoriesUsed();
+		// And the files published LAST time can go now that we know whether
+		// they should. This is the case the report was about: opening the
+		// queue a second time and finding the finished work still in it. At
+		// boot the settings arrive over the network, so the sweep armed by the
+		// first pump gave up before it knew the answer.
+		tidySoon();
 	}
 
 	/* -------------------------------------------------------------- presets */

@@ -3303,15 +3303,45 @@ t( 'a published row can be taken off the list', function () {
 		'and clearing them all is offered where it can be seen' );
 } );
 
-t( 'the list is tidied only when the queue has stopped', function () {
+t( 'a published file leaves the list a few seconds after it lands', function () {
+	// It used to wait until the WHOLE queue had nothing left to do, so a batch
+	// of a hundred and fifty kept every finished row on screen for the entire
+	// run and only emptied at the very end. Reported 2026-09-20: "once it is
+	// published it should disappear from the list on its own". The setting
+	// said it would.
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var tidy = source.slice( source.indexOf( 'function tidySoon' ),
+		source.indexOf( 'function applySettings' ) );
+	assert.ok( tidy.length > 200, 'the slice must still hold it' );
+	assert.ok( /settings\.tidyPublished === false[\s\S]{0,60}return/.test( tidy ),
+		'the setting still decides whether it happens at all' );
+	assert.ok( /if \( tidyTimer \|\|/.test( tidy ),
+		'one sweep per burst, not one per file' );
+	assert.ok( /TIDY_MS/.test( tidy ) && /TIDY_MS = 4000/.test( source ),
+		'after a few seconds, so a row that succeeded is seen to succeed' );
+	assert.ok( !/running === 0/.test( tidy ) && !/jobs\.some\( eligible \)/.test( tidy ),
+		'and NOT only once the whole batch has drained' );
+
+	// Armed the moment a file is published, and asked again by the queue for
+	// rows that were already published when it came back.
+	var setState = source.slice( source.indexOf( 'function setState' ),
+		source.indexOf( 'function segmentsInHead' ) );
+	assert.ok( /state === STATES\.DONE[\s\S]{0,120}tidySoon\(\)/.test( setState ),
+		'a file that lands can go' );
 	var pump = source.slice( source.indexOf( 'function pump()' ),
 		source.indexOf( 'function updateTitle' ) );
-	assert.ok( /settings\.tidyPublished !== false && running === 0/.test( pump ),
-		'rows must stay visible while they are still finishing' );
-	assert.ok( /!jobs\.some\( ready \) && !jobs\.some\( eligible \)/.test( pump ),
-		'and while anything could still start' );
+	assert.ok( /tidySoon\(\);/.test( pump ) &&
+		!/tidyPublished/.test( pump ),
+	'one mechanism, not two' );
+	// And once the settings have arrived. Opening the queue a SECOND time and
+	// finding last time's finished work still in it is the case the report was
+	// about, and at boot the settings come over the network, so the sweep the
+	// first pump arms gives up before it knows whether it is wanted.
+	var apply = source.slice( source.indexOf( 'function applySettings' ),
+		source.indexOf( 'function presetColour' ) );
+	assert.ok( /tidySoon\(\);/.test( apply ),
+		'the files published last time can go once the answer is known' );
 } );
 
 t( 'published files are never quietly written back', function () {
@@ -3646,6 +3676,13 @@ function runPump( state ) {
 		'    job.publishNow = false; job.state = STATES.PUBLISHING; }',
 		'function prestashJob( job ) { running++; job.state = STATES.UPLOADING; }',
 		'function updateSummary() { state.summaries++; }',
+		// Taking the published rows off the list is a thing the real queue
+		// asks for and the harness has no list to take them off.
+		'function tidySoon() { state.tidied = ( state.tidied || 0 ) + 1; }',
+		// The end-of-batch pause asks this, not the list, because a published
+		// file leaves the list a few seconds after it lands.
+		'var publishedSinceStart = state.jobs.some( function ( j ) {',
+		'    return j.state === STATES.DONE; } );',
 		'function logEvent( t ) { state.log.push( t ); }',
 		'var mw = { notify: function ( t ) { state.notices.push( t ); } };',
 		'var setTimeout = function () { return 1; };',
@@ -3865,20 +3902,30 @@ t( 'a finished batch leaves the queue waiting again', function () {
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	var pump = source.slice( source.indexOf( 'function pump()' ),
 		source.indexOf( 'function updateTitle' ) );
-	assert.ok( /!paused && idle && !waking && jobs\.some\(/.test( pump ),
+	assert.ok( /!paused && idle && !waking && publishedSinceStart/.test( pump ),
 		'it pauses only when the work has actually run out' );
-	assert.ok( /STATES\.DONE/.test( pump.slice( pump.indexOf( '!paused && idle' ) ) ),
+	// Asked of a FLAG, not of the list. A published file leaves the list a few
+	// seconds after it lands, so a batch that tidied itself away before the
+	// last file finished would have left the queue running, and the next
+	// description typed on that page would have gone straight up. That is the
+	// very defect this block exists to stop.
+	var src2 = source.slice( source.indexOf( 'function setState' ),
+		source.indexOf( 'function segmentsInHead' ) );
+	assert.ok( /publishedSinceStart = true/.test( src2 ),
 		'and only after something was published, so a queue that was started ' +
 		'with nothing to do is not pushed back to paused' );
+	assert.ok( /publishedSinceStart = false/.test( pump ),
+		'and the flag is spent, or the next idle pump pauses again' );
 	assert.ok( /paused = true;[\s\S]{0,400}updateSummary\(\)/.test( pump ),
 		'the button has to go back to saying Publish' );
 	// A backoff waiting to expire, or metadata still settling, is a batch in
 	// the middle of itself and not a batch that has finished.
 	assert.ok( pump.indexOf( 'var idle =' ) < pump.indexOf( '!paused && idle' ),
 		'idle and waking are decided before either of them is used' );
-	assert.ok( pump.indexOf( '!paused && idle' ) < pump.indexOf( 'tidyPublished' ),
-		'and it pauses before the done rows are tidied away, since tidying ' +
-		'them first would leave nothing to prove the batch had run' );
+	assert.ok( pump.indexOf( 'tidySoon()' ) !== -1 &&
+		pump.indexOf( '!paused && idle' ) < pump.indexOf( 'tidySoon()' ),
+	'and it pauses before the done rows are taken off, since taking them ' +
+	'off first would leave nothing to prove the batch had run' );
 } );
 
 t( 'a button that says publish, publishes', function () {
