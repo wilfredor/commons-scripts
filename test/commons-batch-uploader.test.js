@@ -2353,8 +2353,11 @@ t( 'one problem holding up many files says itself once', function () {
 
 	// The COLLAPSE is decided on the rendered line, which is exact: a row with
 	// something of its own to add is not the same line and keeps its sentence.
-	var row = source.slice( source.indexOf( 'var shared = line && lineCounts' ),
-		source.indexOf( 'var shared = line && lineCounts' ) + 500 );
+	var rowAt = source.indexOf( 'var shared = line && lineCounts' ),
+		row = source.slice( rowAt,
+			source.indexOf( 'if ( job.deletedBefore ||', rowAt ) );
+	assert.ok( row.length > 600 && row.length < 3000,
+		'the slice must still hold the rendering and nothing else' );
 	assert.ok( /lineCounts\[ line \] >= SHARED_CAUSE_MIN/.test( row ) );
 	assert.ok( /SHARED_CAUSE_MIN = 4/.test( source ),
 		'four, because two or three is a list rather than noise' );
@@ -2386,6 +2389,35 @@ t( 'one problem holding up many files says itself once', function () {
 	var remove = source.slice( source.indexOf( 'function removeJobs' ),
 		source.indexOf( 'Row.prototype.removeJob' ) );
 	assert.ok( /delete noteLines\[ job\.id \]/.test( remove ) );
+
+	// Taking the sentence off a row is only safe for somebody using a screen
+	// reader if the row still says what is wrong with it. WCAG 3.3.1 asks that
+	// the item in error be identified and the error described in text: the
+	// label identifies, aria-describedby keeps the description attached.
+	assert.ok( /aria-invalid[\s\S]{0,80}aria-describedby/.test( row ) ||
+		/aria-describedby[\s\S]{0,80}aria-invalid/.test( row ),
+	'the row is marked and points at the sentence' );
+	assert.ok( /'cbu-shared-problem'/.test( source ) &&
+		( source.match( /cbu-shared-problem/g ) || [] ).length === 2,
+	'one node carries it, and one name reaches it' );
+	// One announcement, not a hundred and forty. A live region per row would
+	// be worse than the noise it replaced.
+	assert.ok( /'aria-live': 'polite'/.test( source ) &&
+		!/aria-live[^\n]*assertive/.test( source ),
+	'polite, and on the bar alone' );
+	assert.strictEqual( ( source.match( /'aria-live'/g ) || [] ).length, 1,
+		'exactly one live region in the whole tool' );
+
+	// A count nobody can act on is decoration, so each group can be walked.
+	assert.ok( /causeShown = g\.key/.test( source ) &&
+		/label: 'Show these ' \+ g\.n/.test( source ),
+	'each group narrows the list to exactly its members' );
+	var filter = source.slice( source.indexOf( 'dlg.applyProblemFilter = function' ),
+		source.indexOf( "dlg.onlyProblems.on( 'change'" ) );
+	assert.ok( /causeOf\( job \) \|\| \{\} \)\.key === causeShown/.test( filter ),
+		'by cause, the same key the bar grouped on' );
+	assert.ok( /causeShown = ''/.test( source ),
+		'and switching the filter off gives the whole list back' );
 } );
 
 t( 'a category read out of a field is taken out of it', function () {

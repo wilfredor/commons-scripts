@@ -7875,6 +7875,9 @@
 	 * anything.
 	 */
 	var SHARED_CAUSE_MIN = 4,
+		// Which single cause the list is narrowed to, when the user has
+		// pressed one of the groups in the bar. Empty means all of them.
+		causeShown = '',
 		sharedCauses = {},
 		// What each row's notes line currently says, and how many rows say
 		// each thing. The COLLAPSE is decided on the rendered line, which is
@@ -8140,6 +8143,16 @@
 			.attr( 'title', shared ? line : null )
 			.toggleClass( 'cbu-note-short', !!shared )
 			.toggle( notes.length > 0 );
+		// WCAG 3.3.1 asks that the item in error be identified and the error
+		// described in text. The label identifies it; this is what keeps the
+		// description attached to it once the row has stopped carrying the
+		// words itself. aria-invalid marks the row, aria-describedby names
+		// where the sentence is. Neither is a live region: one bar announces
+		// once, and a hundred and forty announcements would be worse than the
+		// noise they replaced.
+		this.panel.$element
+			.attr( 'aria-invalid', notes.length ? 'true' : null )
+			.attr( 'aria-describedby', shared ? 'cbu-shared-problem' : null );
 		// "A file with this name was deleted before" is worth looking into
 		// rather than waving through: it is how a copyright violation comes
 		// back under the name it was deleted from.
@@ -10497,10 +10510,9 @@
 				'queue stopped. Log in again in another tab, come back and press ' +
 				'Publish. Nothing was lost.' };
 		} else if ( shared.length ) {
-			notice = { type: 'warn', text: shared.map( function ( g ) {
+			notice = { type: 'warn', groups: shared, text: shared.map( function ( g ) {
 				return plural( g.n, 'file' ) + ': ' + g.text;
-			} ).join( '  ·  ' ) + ( shared.length > 1 ?
-				'' : '  The rows name it rather than repeating it.' ) };
+			} ).join( '  ·  ' ) + '  The rows name it rather than repeating it.' };
 		} else if ( count.error ) {
 			// "3 need attention" is a count, not a reason. The bar says what
 			// KIND of attention, because the three kinds have three different
@@ -10555,6 +10567,29 @@
 				dialog.notice.setType( notice.type );
 				dialog.notice.setLabel( notice.text );
 			}
+			// Polite, and only here. This is the one place a change is
+			// announced, which is the whole point of the rows having stopped
+			// saying it: an assertive region, or one per row, would interrupt
+			// whatever the user was reading a hundred and forty times.
+			dialog.notice.$element.attr( {
+				role: 'status',
+				'aria-live': 'polite'
+			} );
+			// One button per group, so the number can be walked rather than
+			// believed. Built fresh each time, because the groups are.
+			dialog.notice.$element.find( '.cbu-group-jump' ).remove();
+			( ( notice && notice.groups ) || [] ).forEach( function ( g ) {
+				var button = new OO.ui.ButtonWidget( {
+					label: 'Show these ' + g.n, framed: false, flags: [ 'progressive' ],
+					classes: [ 'cbu-group-jump' ]
+				} );
+				button.on( 'click', function () {
+					causeShown = g.key;
+					dialog.onlyProblems.setValue( true );
+					dialog.applyProblemFilter();
+				} );
+				dialog.notice.$element.append( button.$element );
+			} );
 		}
 		dialog.content.$element.toggleClass( 'cbu-has-files', jobs.length > 0 );
 		// "Start queue" named the machinery; what the user is doing is putting
@@ -11813,7 +11848,12 @@
 				if ( !rows[ job.id ] ) {
 					return;
 				}
-				var shown = !on || !!job.flagged;
+				// A count nobody can act on is decoration. Pressing a group in
+				// the bar narrows the list to exactly its members, which is
+				// the half of aggregation that makes it honest: the number is
+				// checkable rather than something to take on trust.
+				var mine = !causeShown || ( causeOf( job ) || {} ).key === causeShown,
+					shown = ( !on && !causeShown ) || ( !!job.flagged && mine );
 				rows[ job.id ].panel.$element.toggle( shown );
 				// A tick you cannot see is a tick you cannot take back. With
 				// the filter on, the select-all box sat directly above three
@@ -11829,6 +11869,7 @@
 				// Switched off, so whatever a check was showing is finished
 				// with and the ordinary rule takes the flags back.
 				flagsFromCheck = false;
+				causeShown = '';
 			}
 			dlg.applyProblemFilter();
 			dlg.headSelectAll.setSelected( false );
@@ -11968,6 +12009,14 @@
 		// filekeys are in IndexedDB, only the bytes are not. Say plainly what
 		// to do to pick the batch back up.
 		dlg.notice = new OO.ui.MessageWidget( { type: 'notice', label: '' } );
+		// A name the rows can point at. Collapsing the sentence off a hundred
+		// and forty rows is only safe for somebody using a screen reader if
+		// each of those rows still SAYS what is wrong with it, and the way to
+		// do that without repeating the text in the page is to describe the
+		// row by the one node that carries it. MDN is explicit that the target
+		// of aria-describedby does not have to be visible to the eye, and it
+		// is visible here anyway.
+		dlg.notice.$element.attr( 'id', 'cbu-shared-problem' );
 		dlg.notice.toggle( false );
 
 		// Three jobs, three groups: run the queue, act on what is ticked, look
