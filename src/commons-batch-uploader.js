@@ -7931,6 +7931,35 @@
 		return null;
 	}
 
+	/**
+	 * The bulk way out of each cause, where there is one.
+	 *
+	 * His question, 2026-09-20: should a rename be offered as well as stating
+	 * the problem? It should, and the reading agrees: a group entry is meant
+	 * to carry the count, the way to see its members AND the fix. A count and
+	 * a sentence without the remedy leaves the user to go and find it, which
+	 * is the hunting that summaries exist to remove.
+	 *
+	 * Only where a real bulk fix exists. Offering a button that merely opens
+	 * the rows would be worse than offering nothing: it looks like an answer
+	 * and is a shrug. A dead session has no button at all, because the thing
+	 * to do about it happens in another tab.
+	 *
+	 * Every one of these is an existing control, reached through its own
+	 * button, so there is one behaviour behind two doors rather than two
+	 * behaviours that drift.
+	 */
+	function remedyFor( key ) {
+		if ( key === 'name' || key === 'clash' || key === 'taken' ) {
+			return { label: 'Name them from one pattern', button: 'badNamesButton',
+				fits: key === 'name' };
+		}
+		if ( key === 'unbound' ) {
+			return { label: 'Find them in a folder', button: 'findButton' };
+		}
+		return null;
+	}
+
 	/** How many files each cause is holding up, counted once per redraw. */
 	function tallyCauses() {
 		var out = {}, lines = {};
@@ -10589,6 +10618,40 @@
 					dialog.applyProblemFilter();
 				} );
 				dialog.notice.$element.append( button.$element );
+				// And the way out, beside the way to look. Only when the
+				// control behind it can actually act on these files: the
+				// rename ticks the files whose NAME Commons refuses, so a
+				// group held up by a clash or a taken name is pointed at the
+				// same panel without pretending the button already tries them.
+				var fix = remedyFor( g.key );
+				if ( fix && dialog[ fix.button ] ) {
+					var doIt = new OO.ui.ButtonWidget( {
+						label: fix.label, framed: false, flags: [ 'progressive' ],
+						classes: [ 'cbu-group-jump' ]
+					} );
+					doIt.on( 'click', function () {
+						if ( fix.fits ) {
+							dialog[ fix.button ].emit( 'click' );
+							return;
+						}
+						// Not the button's own set, so the files are ticked
+						// here and the panel opened on them. Said out loud,
+						// because changing a selection under somebody is only
+						// fair if they are told.
+						var mine = jobs.filter( function ( j ) {
+							return ( causeOf( j ) || {} ).key === g.key;
+						} );
+						jobs.forEach( function ( j ) {
+							if ( rows[ j.id ] ) {
+								rows[ j.id ].check.setSelected( mine.indexOf( j ) !== -1 );
+							}
+						} );
+						mw.notify( 'Ticked ' + plural( mine.length, 'file' ) +
+							'. Type one title for them; a number is added to each.' );
+						dialog.renameButton.emit( 'click' );
+					} );
+					dialog.notice.$element.append( doIt.$element );
+				}
 			} );
 		}
 		dialog.content.$element.toggleClass( 'cbu-has-files', jobs.length > 0 );

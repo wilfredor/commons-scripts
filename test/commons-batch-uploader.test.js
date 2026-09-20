@@ -2418,6 +2418,36 @@ t( 'one problem holding up many files says itself once', function () {
 		'by cause, the same key the bar grouped on' );
 	assert.ok( /causeShown = ''/.test( source ),
 		'and switching the filter off gives the whole list back' );
+
+	// A count and a sentence without the remedy leaves the user to go and
+	// find it, which is the hunting a summary exists to remove. So a group
+	// carries the way out as well as the way to look, WHERE there is one.
+	var rem = source.slice( source.indexOf( 'function remedyFor' ),
+		source.indexOf( 'function tallyCauses' ) );
+	assert.ok( rem.length > 200, 'the slice must still hold it' );
+	[ 'name', 'clash', 'taken' ].forEach( function ( key ) {
+		assert.ok( new RegExp( "'" + key + "'" ).test( rem ),
+			key + ' is answered by naming the files from one pattern' );
+	} );
+	assert.ok( /'unbound'/.test( rem ) && /findButton/.test( rem ),
+		'and a batch that is not on this computer is answered by finding it' );
+	// Deliberately WITHOUT one. A button that merely opens the rows looks
+	// like an answer and is a shrug, and a dead session is dealt with in
+	// another tab.
+	[ 'session', 'nodesc', 'nolicence' ].forEach( function ( key ) {
+		assert.ok( !new RegExp( "'" + key + "'" ).test( rem ),
+			key + ' is left without a button on purpose' );
+	} );
+	// One behaviour behind two doors, not two behaviours that drift.
+	assert.ok( /dialog\[ fix\.button \]\.emit\( 'click' \)/.test( source ),
+		'the group presses the control that already exists' );
+	// The rename button ticks the files whose NAME is refused, so a group
+	// held up by something else must tick its own before opening the panel.
+	assert.ok( /fits: key === 'name'/.test( rem ) &&
+		/if \( fix\.fits \)/.test( source ),
+	'a group the button does not already cover ticks its own files' );
+	assert.ok( /Ticked ' \+ plural\( mine\.length, 'file' \)/.test( source ),
+		'and says so, since changing a selection under somebody has to be told' );
 } );
 
 t( 'a category read out of a field is taken out of it', function () {
