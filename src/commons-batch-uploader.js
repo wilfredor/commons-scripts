@@ -2723,8 +2723,44 @@
 			list = topLevelTemplates( source ),
 			info = null;
 
+		/*
+		 * Which template describes the FILE, out of everything on the page.
+		 *
+		 * "The first one with a named parameter" was too generous by half.
+		 * Commons puts its maintenance banners at the top of a file page, and
+		 * most of them carry a named parameter, so a page opening with
+		 * {{Rename|reason=typo|1=New name.jpg}} handed the reason and the new
+		 * name to the fields as if they were the description block, and the
+		 * real description was never read at all. Measured on 2026-09-20; it
+		 * is reached through "copy metadata from a file already on Commons",
+		 * where the file being read is exactly the sort that carries a banner.
+		 *
+		 * Two passes. A template that actually names a description parameter
+		 * wins outright, whatever its own name is, which is what makes an
+		 * unknown local template still work. Only if nothing does that is the
+		 * old rule used, so a page with no description block at all reads as
+		 * it did before.
+		 */
+		function describes( t ) {
+			var core = coreParams( templateSpec( canonicalTemplate( t.name ) ) );
+			return templateParams( t.parts ).some( function ( p ) {
+				return !p.positional &&
+					( core[ p.name.toLowerCase() ] === 'description' ||
+						p.name.toLowerCase() === 'description' );
+			} );
+		}
 		list.forEach( function ( t ) {
-			if ( info || !isRealTemplate( t ) || /^location(\s+dec)?$/i.test( t.name ) ) {
+			if ( info || !isRealTemplate( t ) ||
+				/^location(\s+dec)?$/i.test( t.name ) ) {
+				return;
+			}
+			if ( describes( t ) ) {
+				info = t;
+			}
+		} );
+		list.forEach( function ( t ) {
+			if ( info || !isRealTemplate( t ) ||
+				/^location(\s+dec)?$/i.test( t.name ) ) {
 				return;
 			}
 			var named = templateParams( t.parts ).some( function ( p ) {

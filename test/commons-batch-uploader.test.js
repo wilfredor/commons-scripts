@@ -2329,6 +2329,35 @@ t( 'a parameter with no name gets the number MediaWiki would give it', function 
 	assert.deepStrictEqual( params, [ { name: '1', value: 'cc-by-sa-4.0', positional: true } ] );
 } );
 
+t( 'a maintenance banner is not mistaken for the description block', function () {
+	// "The first top-level template with a named parameter" was too generous.
+	// Commons puts its banners at the top of a file page and most carry a
+	// named parameter, so a page opening with {{Rename|reason=...}} handed the
+	// reason and the new name to the fields as the description block, and the
+	// real description was never read. Reached through "copy metadata from a
+	// file already on Commons", where the file being read is exactly the sort
+	// that carries a banner.
+	var renamed = lib.fieldsFromWikitext(
+		'{{Rename|reason=typo|1=New name.jpg}}\n' +
+		'{{Information|description={{en|1=Real}}|date=2019}}', {} );
+	assert.strictEqual( renamed.meta.template, 'Information' );
+	assert.deepStrictEqual( renamed.meta.descriptions,
+		[ { lang: 'en', text: 'Real' } ] );
+	// Whatever the template is called: naming a description parameter is what
+	// makes it the description block, so a local template still works.
+	var art = lib.fieldsFromWikitext(
+		'{{Delete|reason=copyvio}}\n{{Artwork|description={{en|1=A painting}}|artist=X}}',
+		{} );
+	assert.strictEqual( art.meta.template, 'Artwork' );
+	assert.deepStrictEqual( art.meta.descriptions,
+		[ { lang: 'en', text: 'A painting' } ] );
+	// And a page with no description block at all still reads as it did, or
+	// this would have taken away the only thing it could find.
+	var bare = lib.fieldsFromWikitext( '{{Some template|foo=bar}}', {} );
+	assert.strictEqual( bare.meta.template, 'Some template' );
+	assert.deepStrictEqual( bare.meta.params, { foo: 'bar' } );
+} );
+
 t( 'a gallery inside a description survives being read and written', function () {
 	// Extension tags are opaque to MediaWiki's preprocessor, which turns them
 	// into single nodes BEFORE it splits a template's parameters. Counting
