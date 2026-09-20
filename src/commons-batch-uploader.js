@@ -1880,13 +1880,57 @@
 	 * @param {string} flags
 	 * @return {RegExp|null}
 	 */
+	/**
+	 * An underscore in a rule means "underscore or space", as it does to
+	 * MediaWiki.
+	 *
+	 * A title holds no real difference between the two, so the blacklist is
+	 * written with whichever the reported file happened to use, and MediaWiki
+	 * matches both. This code compared against the title normalised to spaces
+	 * and left the rule's underscore alone, so every rule written with one
+	 * silently matched nothing. Measured against the live blacklist on
+	 * 2026-09-20 by asking the wiki about the same titles: File:WIN_\d{8},
+	 * File:WhatsApp[_\-]?Image, File:LRM_EXPORT and File:WhatsApp[_\-]Video
+	 * were all refused by Commons and all waved through here, which is a
+	 * Windows camera roll, a WhatsApp export and a Lightroom mobile export
+	 * transferred in full before the server refused them.
+	 *
+	 * Inside a character class the space joins the underscore rather than
+	 * replacing it, so [_\-] becomes [ _\-] and not [[ _]\-].
+	 *
+	 * @param {string} pattern
+	 * @return {string}
+	 */
+	function underscoreMeansSpace( pattern ) {
+		var out = '',
+			inClass = false,
+			i = 0;
+		while ( i < pattern.length ) {
+			var ch = pattern.charAt( i );
+			if ( ch === '\\' ) {
+				out += pattern.slice( i, i + 2 );
+				i += 2;
+				continue;
+			}
+			if ( ch === '[' ) {
+				inClass = true;
+			} else if ( ch === ']' ) {
+				inClass = false;
+			}
+			out += ch === '_' ? ( inClass ? ' _' : '[ _]' ) : ch;
+			i++;
+		}
+		return out;
+	}
+
 	function blacklistRegex( pattern, flags ) {
-		var unicode = pattern.replace( /\\x\{([0-9A-Fa-f]{1,6})\}/g, '\\u{$1}' );
+		var unicode = underscoreMeansSpace( pattern )
+			.replace( /\\x\{([0-9A-Fa-f]{1,6})\}/g, '\\u{$1}' );
 		try {
 			return new RegExp( '^(?:' + unicode + ')$', flags + 'u' );
 		} catch ( e ) {}
 		try {
-			return new RegExp( '^(?:' + pattern + ')$', flags );
+			return new RegExp( '^(?:' + underscoreMeansSpace( pattern ) + ')$', flags );
 		} catch ( e2 ) {}
 		return null;                         // PCRE this engine cannot read
 	}
@@ -13020,6 +13064,7 @@
 			parseTitleBlacklist: parseTitleBlacklist,
 			normalisedTitle: normalisedTitle,
 			blacklistedName: blacklistedName,
+			underscoreMeansSpace: underscoreMeansSpace,
 			genericName: genericName,
 			deletedVersions: deletedVersions,
 			seriesBase: seriesBase,

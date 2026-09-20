@@ -4323,6 +4323,57 @@ t( 'the rename panel promises what it will actually do', function () {
 		'no second loop that can drift from it' );
 } );
 
+t( 'an underscore in a blacklist rule means a space too', function () {
+	// Measured against the live blacklist on 2026-09-20 by asking Commons
+	// about the same titles with action=titleblacklist. Four rules were
+	// refused by the wiki and waved through here, and the API named them:
+	// File:WIN_\d{8}, File:WhatsApp[_\-]?Image, File:LRM_EXPORT and
+	// File:WhatsApp[_\-]Video. That is a Windows camera roll, a WhatsApp
+	// export and a Lightroom mobile export transferred in full before the
+	// server refused them, which is the exact thing this check exists to stop.
+	//
+	// A title holds no real difference between an underscore and a space, so
+	// the blacklist is written with whichever the reported file used, and
+	// MediaWiki matches both. This code compared against the title normalised
+	// to spaces and left the rule's underscore alone.
+	assert.strictEqual( lib.underscoreMeansSpace( 'File:WIN_\\d{8}\\b.*\\.JPG' ),
+		'File:WIN[ _]\\d{8}\\b.*\\.JPG' );
+	// Inside a character class the space JOINS the underscore rather than
+	// replacing it, or [_\-] would become [[ _]\-] and stop compiling.
+	assert.strictEqual( lib.underscoreMeansSpace( 'File:WhatsApp[_\\-]?Image\\b.+' ),
+		'File:WhatsApp[ _\\-]?Image\\b.+' );
+	assert.strictEqual( lib.underscoreMeansSpace( '[_\\-]' ), '[ _\\-]' );
+	// An escaped character is carried across whole, so \\_ is not rewritten.
+	assert.strictEqual( lib.underscoreMeansSpace( 'a\\_b' ), 'a\\_b' );
+	assert.strictEqual( lib.underscoreMeansSpace( 'no underscores here' ),
+		'no underscores here' );
+
+	// End to end, through the real compiler and matcher.
+	var rules = lib.parseTitleBlacklist( [
+		' File:WIN_\\d{8}\\b.*\\.JPG <reupload|errmsg=titleblacklist-custom-filename>',
+		' File:WhatsApp[_\\-]?Image\\b.+ <reupload|errmsg=titleblacklist-custom-filename>',
+		' File:LRM_EXPORT\\b.+ <reupload|errmsg=titleblacklist-custom-filename>'
+	].join( '\n' ) );
+	[ 'WIN_20150406_172511.JPG', 'WIN 20150406 172511.JPG',
+		'WhatsApp_Image_2016-09-28_at_10.00.00.jpeg',
+		'WhatsApp Image 2016-09-28 at 10.00.00.jpeg',
+		'WhatsApp-Image-2016-09-28.jpeg',
+		'LRM_EXPORT_20180501_230145.jpg', 'LRM EXPORT 20180501 230145.jpg'
+	].forEach( function ( name ) {
+		assert.ok( lib.blacklistedName( name, rules ),
+			'Commons refuses this one: ' + name );
+	} );
+	// And nothing else starts being refused. These are real titles, his own
+	// and the community's, checked against the wiki the same day.
+	[ 'CT scan of the paranasal sinuses 080.jpg',
+		'Musee des Ursulines de Quebec.jpg', 'Foto de la plaza mayor.jpg',
+		'New York skyline at dusk.jpg', 'Chateau Frontenac in winter 2026.jpg'
+	].forEach( function ( name ) {
+		assert.ok( !lib.blacklistedName( name, rules ),
+			'Commons accepts this one: ' + name );
+	} );
+} );
+
 t( 'a rename forgets every verdict about the old name', function () {
 	// Reported 2026-09-20 with a batch of CT scans. The files were added as
 	// 0041.jpg and friends, renamed from a pattern to "CT scan of the
