@@ -4287,6 +4287,42 @@ t( 'a photograph edited while it is going up is sent again', function () {
 		'sending it again is not an error to show on the row' );
 } );
 
+t( 'the rename panel promises what it will actually do', function () {
+	// The selection was captured when the panel opened, while the panel sits
+	// above the list and leaves every checkbox usable, and only the apply
+	// handler re-read it. Ticking three more files while the pattern was being
+	// typed left a heading and a button saying four when seven were renamed.
+	// The preview was worse than the count: the number of files is also the
+	// width of the zero padding, so it promised Quebec 01.jpg and delivered
+	// Quebec 001.jpg.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var panel = source.slice( source.indexOf( "dlg.renameButton.on( 'click'" ),
+		source.indexOf( 'dlg.onlyProblems = new' ) );
+	assert.ok( panel.length > 800, 'the slice must still hold the panel' );
+	assert.ok( !/var picked = selectedJobs\(\);\s*\n\s*dlg\.\$rename/.test( panel ),
+		'nothing is captured when the panel opens' );
+	assert.ok( /function refresh\(\) \{\s*\n\s*var picked = selectedJobs\(\)/.test( panel ),
+		'the heading, the label and the preview all read it as it stands' );
+	assert.ok( /heading\.text\(/.test( panel ) && /apply\.setLabel\(/.test( panel ) &&
+		/sample\.setLabel\(/.test( panel ),
+	'and refresh drives all three' );
+	assert.ok( /dlg\.refreshRename = refresh/.test( panel ),
+		'a tick has to reach it, and updateSummary is where every tick lands' );
+	var sum = source.slice( source.indexOf( 'if ( dialog.renameButton )' ),
+		source.indexOf( 'if ( dialog.renameButton )' ) + 500 );
+	assert.ok( /dialog\.refreshRename && dialog\.\$rename\.is\( ':visible' \)/.test( sum ) );
+
+	// And it renames through numberNames(), which is where a rename forgets
+	// what Commons said about the OLD name. This panel had a loop of its own
+	// and quietly skipped that, so a file renamed from here kept "Name already
+	// taken on Commons" about a title it no longer had.
+	assert.ok( /numberNames\( picked, pattern \)/.test( panel ),
+		'one renaming path, not two' );
+	assert.ok( !/job\.meta\.filename = nameFromPattern/.test( panel ),
+		'no second loop that can drift from it' );
+} );
+
 t( 'a rename forgets every verdict about the old name', function () {
 	// Reported 2026-09-20 with a batch of CT scans. The files were added as
 	// 0041.jpg and friends, renamed from a pattern to "CT scan of the

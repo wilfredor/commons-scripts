@@ -10131,6 +10131,11 @@
 			dialog.renameButton.setDisabled( !selected );
 			dialog.renameButton.setTitle( '' );
 		}
+		// The rename panel is open above the list with every checkbox still
+		// live, so a tick changes what it is promising.
+		if ( dialog.refreshRename && dialog.$rename.is( ':visible' ) ) {
+			dialog.refreshRename();
+		}
 		if ( dialog.publishSelectedButton ) {
 			dialog.publishSelectedButton.setDisabled( !selected );
 			dialog.publishSelectedButton.setTitle( selected ?
@@ -11000,7 +11005,8 @@
 			$into.data( 'cbu-editing', true ).empty().append( new OO.ui.FieldsetLayout( {
 				label: preset ?
 					'Editing "' + preset.name + '"' +
-						( preset.isDefault ? 'what every new file starts from' : '' ) :
+						( preset.isDefault ?
+							', what every new file starts from' : '' ) :
 					'New preset',
 				classes: [ 'cbu-fields' ],
 				items: [
@@ -11416,64 +11422,79 @@
 
 		dlg.renameButton = new OO.ui.ButtonWidget( { label: 'Name the selected…' } );
 		dlg.renameButton.on( 'click', function () {
-			var picked = selectedJobs();
 			dlg.$rename.empty().show();
 			var input = new OO.ui.TextInputWidget( {
 				placeholder: 'e.g. Musée des Ursulines, or Quebec #  to place the number'
 			} );
 			var sample = new OO.ui.LabelWidget( { label: '' } );
+			var heading = $( '<div>' ).addClass( 'cbu-nearby-head' );
+			var apply = new OO.ui.ButtonWidget( {
+				label: 'Name the ticked files',
+				flags: [ 'primary', 'progressive' ]
+			} );
+			/*
+			 * Everything on this panel reads the selection AS IT STANDS.
+			 *
+			 * It used to be captured when the panel opened, while the panel
+			 * itself sits above the list and leaves every checkbox usable. So
+			 * ticking three more files while the pattern was being typed left
+			 * a heading and a button saying four when seven were renamed, and
+			 * the preview was worse than the count: the number of files is
+			 * also the width of the zero padding, so it promised Quebec 01.jpg
+			 * and delivered Quebec 001.jpg. Only run() re-read it, which is
+			 * what made the two disagree.
+			 */
 			function refresh() {
-				sample.setLabel( input.getValue().trim() ?
-					'First: ' + nameFromPattern( input.getValue(), 0, picked.length,
+				var picked = selectedJobs(),
+					pattern = input.getValue().trim();
+				heading.text( 'Name ' + plural( picked.length, 'ticked file' ) +
+					' from one pattern, numbered in the order they are listed:' );
+				apply.setLabel( picked.length ?
+					'Name ' + plural( picked.length, 'file' ) :
+					'Name the ticked files' );
+				apply.setDisabled( !picked.length || !pattern );
+				sample.setLabel( pattern && picked.length ?
+					'First: ' + nameFromPattern( pattern, 0, picked.length,
 						extensionOf( picked[ 0 ].meta.filename ) ) +
-					' · last: ' + nameFromPattern( input.getValue(), picked.length - 1,
-						picked.length, extensionOf( picked[ picked.length - 1 ].meta.filename ) ) :
+					' · last: ' + nameFromPattern( pattern, picked.length - 1,
+						picked.length,
+						extensionOf( picked[ picked.length - 1 ].meta.filename ) ) :
 					'' );
 			}
 			input.on( 'change', refresh );
-			var apply = new OO.ui.ButtonWidget( {
-				label: 'Rename ' + plural( picked.length, 'file' ),
-				flags: [ 'primary', 'progressive' ]
-			} );
+			// Ticking a file redraws the toolbar, and this panel is part of
+			// what the toolbar is saying while it is open.
+			dlg.refreshRename = refresh;
 			apply.on( 'click', function () {
-				var pattern = input.getValue().trim();
-				if ( !pattern ) {
+				var pattern = input.getValue().trim(),
+					picked = selectedJobs();
+				if ( !pattern || !picked.length ) {
 					return;
 				}
-				// Read the selection NOW, not the one captured when the panel
-				// opened. The panel sits above the list and leaves every
-				// checkbox usable, so files ticked while the pattern was being
-				// typed kept their camera names, and the count also sets the
-				// width of the zero padding, so the numbering was wrong too.
-				picked = selectedJobs();
-				if ( !picked.length ) {
-					return;
-				}
-				picked.forEach( function ( job, i ) {
-					job.meta.filename = nameFromPattern( pattern, i, picked.length,
-						extensionOf( job.meta.filename ) );
-					saveJob( job );
-					if ( rows[ job.id ] ) {
-						rows[ job.id ].syncForm();
-					}
-				} );
-				checkTitles( picked );
+				// Through numberNames(), not a loop of its own. That function
+				// is where a rename also forgets what Commons said about the
+				// OLD name, and this panel was quietly skipping it: a file
+				// renamed from here kept "Name already taken on Commons" about
+				// a title it no longer had. Reported 2026-09-20 through the
+				// other door, the copy panel, which did go through it.
+				numberNames( picked, pattern );
 				dlg.$rename.hide();
-				mw.notify( 'Renamed ' + plural( picked.length, 'file' ) + '.' );
+				dlg.refreshRename = null;
+				mw.notify( 'Named ' + plural( picked.length, 'file' ) + '.' );
 			} );
 			var cancel = new OO.ui.ButtonWidget( { label: 'Cancel' } );
 			cancel.on( 'click', function () {
 				dlg.$rename.hide();
+				dlg.refreshRename = null;
 			} );
 			dlg.$rename.append(
-				$( '<div>' ).addClass( 'cbu-nearby-head' ).text(
-					'Name ' + plural( picked.length, 'ticked file' ) +
-					' from one pattern, numbered in the order they are listed:' ),
+				heading,
 				new OO.ui.FieldLayout( input, { label: 'Pattern', align: 'top' } ).$element,
 				$( '<div>' ).addClass( 'cbu-nearby-dist' ).append( sample.$element ),
 				$( '<div>' ).addClass( 'cbu-copy-actions' )
 					.append( apply.$element, cancel.$element )
 			);
+			refresh();                       // fill the heading, label and preview
 		} );
 
 		dlg.onlyProblems = new OO.ui.ToggleButtonWidget( { label: '' } );
@@ -12033,10 +12054,10 @@
 				new OO.ui.FieldLayout( settingsSaved, { label: ' ', align: 'top' } )
 			]
 		} ).$element, new OO.ui.FieldsetLayout( {
-			// One checkbox is not a section. It is joined by the one other thing
-			// on this screen that is about storage rather than about files: the
-			// page these settings themselves live on.
-			label: 'What is kept, and where',
+			// The card began as one storage checkbox, and the name it kept
+			// disowned the two settings in it that are about SENDING bytes
+			// rather than keeping them, the request size and the head start.
+			label: 'What is sent, what is kept, and where',
 			items: [
 				new OO.ui.FieldLayout( chunkInput, {
 					label: 'How much to send in one request',
@@ -12053,11 +12074,12 @@
 					label: 'Take files off this list once they are published',
 					align: 'inline',
 					classes: [ 'cbu-opt' ],
-					help: 'The rows go when the queue has nothing left to do, ' +
-						'not one by one, so you can watch them finish. Nothing ' +
-						'is deleted on Commons. To describe a new batch from a ' +
-						'file you already uploaded, name it in the copy panel ' +
-						'instead of keeping its row here for ever.'
+					help: 'A row goes a few seconds after its own file lands, ' +
+						'long enough to see it finish, rather than waiting for ' +
+						'the whole queue to drain. Nothing is deleted on ' +
+						'Commons. To describe a new batch from a file you have ' +
+						'already uploaded, name it in the copy panel instead ' +
+						'of keeping its row here for ever.'
 				} ),
 				new OO.ui.FieldLayout( prestashBox, {
 					label: 'Send the files as soon as they are added',
