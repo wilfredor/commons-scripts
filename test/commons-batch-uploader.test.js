@@ -4122,6 +4122,19 @@ t( 'a rename forgets every verdict about the old name', function () {
 		'the titles are remembered as they were asked' );
 	assert.ok( /if \( 'File:' \+ job\.meta\.filename !== asked \)[\s\S]{0,80}return;/
 		.test( check ), 'and an answer about another name is dropped' );
+	// The courtesy question about a deleted past is asked once per TITLE, not
+	// once per opening of the queue. One request per file, in a queue of its
+	// own, is minutes of traffic for a restored batch and a redrawn row every
+	// time one lands.
+	assert.ok( /job\.deletedFor !== job\.meta\.filename/.test( check ),
+		'an answer already held about this very name is not asked for again' );
+	assert.ok( /job\.deletedFor = asked/.test( check ),
+		'and the answer records which name it is about' );
+	assert.ok( /if \( asked !== job\.meta\.filename \)[\s\S]{0,60}return;/.test( check ),
+		'a late answer about an old name is dropped here too' );
+	assert.ok( /job\.deletedFor = ''/.test( forget ),
+		'and a rename makes it ask about the new name' );
+
 	// And one failed chunk must not take the rest of the batch with it.
 	assert.ok( /could not ask about these names/.test( check ),
 		'a failure is reported and the chain carries on' );
@@ -4134,9 +4147,14 @@ t( 'a rename forgets every verdict about the old name', function () {
 	// attachToUploadWizard is defined above it, not below.
 	var boot = source.slice( source.indexOf( 'jobs = stored;' ) );
 	assert.ok( boot.length > 1000, 'the slice must still hold the boot' );
-	assert.ok( /restored\.forEach\( forgetNameVerdicts \)/.test( boot ) &&
-		/checkTitles\( restored \)/.test( boot ),
-	'every restored file is asked about again' );
+	assert.ok( /checkTitles\( restored \)/.test( boot ),
+		'every restored file is asked about again' );
+	// But NOT by forgetting first. Nothing about these names has changed and
+	// checkTitles overwrites the answer anyway, while clearing them made a
+	// hundred and fifty rows redraw one at a time as the answers trickled in,
+	// which drags everything below down the screen for a minute.
+	assert.ok( !/restored\.forEach\( forgetNameVerdicts \)/.test( boot ),
+		'a reload is not a rename' );
 	assert.ok( /job\.state !== STATES\.DONE && !job\.cancelled && job\.meta\.filename/
 		.test( boot ),
 	'except the ones there is nothing left to ask about' );

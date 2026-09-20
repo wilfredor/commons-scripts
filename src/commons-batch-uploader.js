@@ -6313,6 +6313,7 @@
 		job.nameClash = false;
 		job.nameProblem = null;
 		job.deletedBefore = 0;
+		job.deletedFor = '';                 // so the past of the NEW name is asked
 		job.nameChecked = false;             // nothing may be sent on an unchecked name
 	}
 
@@ -6352,20 +6353,31 @@
 		// One request per title, so they go in a queue of their own rather than
 		// all at once: this is a courtesy question, not the upload.
 		( list || [] ).filter( function ( job ) {
-			return job.state !== STATES.DONE && job.meta.filename;
+			// Only when the answer we hold is not about the name the file has
+			// now. It is one request per file, in a queue of its own, so
+			// asking it again for a restored batch of a hundred and fifty is
+			// minutes of traffic for an answer that has not changed, and it
+			// redraws a row every time one lands.
+			return job.state !== STATES.DONE && job.meta.filename &&
+				job.deletedFor !== job.meta.filename;
 		} ).reduce( function ( chain, job ) {
 			return chain.then( function () {
-				return deletedVersions( job.meta.filename ).then( function ( found ) {
+				var asked = job.meta.filename;
+				return deletedVersions( asked ).then( function ( found ) {
+					if ( asked !== job.meta.filename ) {
+						return;              // renamed while we were asking
+					}
+					job.deletedFor = asked;
 					if ( job.deletedBefore !== found ) {
 						if ( found ) {
 							logEvent( 'title has a past', { deletedVersions: found },
-								job.meta.filename );
+								asked );
 						}
 						job.deletedBefore = found;
-						saveJob( job );
-						if ( rows[ job.id ] ) {
-							rows[ job.id ].refreshStatus();
-						}
+					}
+					saveJob( job );
+					if ( rows[ job.id ] ) {
+						rows[ job.id ].refreshStatus();
 					}
 				} );
 			} );
@@ -12785,10 +12797,16 @@
 		// sit in this browser for days, and a name that was free when it was
 		// prepared may be taken by now, or the other way round. The answer is
 		// one request per fifty files.
+		//
+		// NOT forgetNameVerdicts() here. Nothing about these names has
+		// changed, and checkTitles overwrites the answer anyway. Clearing
+		// them made every file look newly unknown, which set a hundred and
+		// fifty rows redrawing one at a time as the answers trickled in, and
+		// a list that grows a row at a time for a minute drags everything
+		// below it down the screen, including an open autocomplete menu.
 		var restored = jobs.filter( function ( job ) {
 			return job.state !== STATES.DONE && !job.cancelled && job.meta.filename;
 		} );
-		restored.forEach( forgetNameVerdicts );
 		if ( restored.length ) {
 			logEvent( 'asking about the names again', { files: restored.length } );
 			checkTitles( restored );
