@@ -1630,7 +1630,15 @@
 	 * @return {Object}
 	 */
 	function templateSpec( name ) {
-		var key = String( name || '' ).trim();
+		var key = String( name || '' ).trim(),
+			// The user's own, from their settings page. parseSettings has
+			// always validated these and nothing ever read them, so a template
+			// written there did exactly nothing. They win over the built-in
+			// four, which is the only reading that makes writing one useful.
+			mine = ( settings && settings.templates ) || {};
+		if ( mine[ key ] ) {
+			return mine[ key ];
+		}
 		if ( TEMPLATES[ key ] ) {
 			return TEMPLATES[ key ];
 		}
@@ -6801,7 +6809,17 @@
 			}
 		}
 		if ( dialog.dupButton ) {
+			// The button lives in the hidden container that keeps the menu
+			// items' behaviour alive, so hiding it hid nothing. What the user
+			// meets is the entry in the Check menu.
 			dialog.dupButton.toggle( settings.showDuplicates !== false );
+			if ( dialog.checkMenu ) {
+				dialog.checkMenu.getMenu().getItems().forEach( function ( item ) {
+					if ( item.getData() === 'dupes' ) {
+						item.toggle( settings.showDuplicates !== false );
+					}
+				} );
+			}
 		}
 		Object.keys( rows ).forEach( function ( id ) {
 			rows[ id ].applyVisibility();
@@ -7630,6 +7648,22 @@
 		this.progress.setProgress( Math.max( 0, Math.min( 100, percent ) ) );
 	};
 
+	/**
+	 * Take the bar away once the transfer it was about is over.
+	 *
+	 * Nothing ever hid it. Sending files ahead of time fills it for every file
+	 * in the batch, so a queue that had been open for a while was a list of
+	 * rows each carrying a full bar about a transfer that finished minutes
+	 * ago, under a chip that already says where the file is.
+	 */
+	Row.prototype.hideProgressWhenIdle = function () {
+		var live = this.job.state === STATES.UPLOADING ||
+			this.job.state === STATES.PUBLISHING;
+		if ( !live ) {
+			this.progress.$element.hide();
+		}
+	};
+
 	/** The coloured chip naming the preset this file carries. */
 	/** Hide the sections the settings say this user does not want. */
 	Row.prototype.applyVisibility = function () {
@@ -7692,6 +7726,10 @@
 			bound = !!blobs[ job.id ],
 			notes = [];
 
+		// Here rather than in applyVisibility, which gives up on a row whose
+		// form has never been opened. Those are the rows a long queue is made
+		// of, and they are exactly where the stale bar was being seen.
+		this.hideProgressWhenIdle();
 		this.status.setLabel( job.state );
 		this.panel.$element
 			.removeClass( 'cbu-new cbu-uploading cbu-stashed cbu-publishing cbu-done cbu-error' )
@@ -9966,13 +10004,22 @@
 				return blobs[ j.id ] && j.state !== STATES.DONE;
 			} ).length;
 		if ( dialog.startButton ) {
+			// `blocked` was exactly !jobs.length, so the first branch of the
+			// ternary below was always the one taken and the other three could
+			// never appear. The ordinary state of a fresh batch, files added
+			// and none described yet, therefore showed a blue Publish with no
+			// explanation at all, and pressing it ran the batch check instead,
+			// which is the handler's deliberate fallback. The button announced
+			// one thing and did another, with the sentence that would have
+			// said so switched off.
 			var blocked = !jobs.length;
 			dialog.startButton.setDisabled( blocked );
-			dialog.startButton.setTitle( blocked ?
+			dialog.startButton.setTitle( !paused || readyToStart ? '' :
 				( !jobs.length ? 'Choose some files first' :
 					undescribed ? 'A file needs a description before it can be sent' :
 						unbound ? 'Select the files again first' :
-							'Nothing is ready to upload' ) : '' );
+							'Nothing is ready yet. Pressing this says what is ' +
+								'holding each file back' ) );
 		}
 		if ( dialog.reconnectButton ) {
 			// It was created hidden and NOTHING ever showed it again, so the one
@@ -11228,7 +11275,8 @@
 			if ( !presets.length ) {
 				$into.append( $( '<div>' ).addClass( 'cbu-nearby-dist' ).text(
 					'You have none yet. Describe one file the way you like it, ' +
-					'tick it, and press "New from this file".' ) );
+					'tick it, and choose "Save the first one\'s fields as a ' +
+					'preset" from the With selected menu.' ) );
 			}
 			var $bar = $( '<div>' ).addClass( 'cbu-preset-bar' );
 			presets.forEach( function ( preset ) {
@@ -11551,7 +11599,7 @@
 		} );
 
 		dlg.clearButton = new OO.ui.ButtonWidget( {
-			label: 'Remove published from this list'
+			label: 'Remove the published files from this list'
 		} );
 		dlg.clearButton.on( 'click', function () {
 			jobs.filter( function ( j ) {
@@ -11645,23 +11693,25 @@
 				new OO.ui.MenuOptionWidget( { data: 'dupes', label: 'Whether they are already on Commons' } ),
 				new OO.ui.MenuOptionWidget( { data: 'session',
 					label: 'Which were taken in one sitting' } ),
-				new OO.ui.MenuOptionWidget( { data: 'clear', label: 'Remove the published ones from this list' } )
+				new OO.ui.MenuOptionWidget( { data: 'clear',
+					label: 'Remove the published files from this list' } )
 			] }
 		} );
 		dlg.checkMenu.getMenu().on( 'choose', function ( item ) {
 			var action = item.getData();
 			dlg.checkMenu.getMenu().selectItem( null );
-			if ( action === 'clear' ) {
-				dlg.clearButton.emit( 'click' );
-				return;
-			}
-			if ( action === 'session' ) {
-				dlg.sessionButton.emit( 'click' );
-				return;
-			}
-			var target = action === 'batch' ? dlg.checkButton : dlg.dupButton;
+			var target = action === 'batch' ? dlg.checkButton :
+				action === 'dupes' ? dlg.dupButton :
+					action === 'session' ? dlg.sessionButton : dlg.clearButton;
+			// Every entry goes through the same door. Two of them used to
+			// return in silence when their button could not work, and the
+			// button knew why: updateSummary writes a sentence onto it. But
+			// those buttons live in a hidden container, so the sentence was a
+			// tooltip nobody could ever hover. It is said out loud now.
 			if ( target.isDisabled() ) {
-				return;                      // do not start a second hashing pass
+				mw.notify( target.getTitle() || 'That cannot be done yet.',
+					{ type: 'warn' } );
+				return;
 			}
 			target.emit( 'click' );
 		} );
@@ -12137,8 +12187,9 @@
 			// as if the bin had missed them.
 			var kept = ticked.length - doomed.length;
 			if ( kept ) {
-				mw.notify( plural( kept, 'published file' ) + ' stayed: use ' +
-					'"Remove published from this list" for those.' );
+				mw.notify( plural( kept, 'published file' ) + ' stayed. They go ' +
+					'on their own a few seconds after they land, or with ' +
+					'"Remove the published files from this list" in the Check menu.' );
 			}
 		} );
 

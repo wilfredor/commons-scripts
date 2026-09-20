@@ -3278,6 +3278,84 @@ t( 'a removal that is taken back comes back whole', function () {
 		'the definition and exactly three callers' );
 } );
 
+t( 'a template written on the settings page is actually used', function () {
+	// parseSettings has always validated these, with a whole block checking
+	// the shape of each one, and nothing ever read them. A template written
+	// there did precisely nothing.
+	lib.setSettings( { templates: { 'Photo book': { label: 'Photo book',
+		map: { description: 'Description', date: 'Date', source: 'Source',
+			author: 'Author' },
+		labels: { author: 'Compiler', date: 'Year' }, tail: [] } } } );
+	var spec = lib.templateSpec( 'Photo book' );
+	assert.strictEqual( spec.label, 'Photo book' );
+	assert.strictEqual( spec.labels.author, 'Compiler',
+		'and it decides what the fields are called' );
+	// The built-in four are still there, and a user may override one.
+	assert.ok( /own photographs/.test( lib.templateSpec( 'Information' ).label ) );
+	lib.setSettings( { templates: { Information: { label: 'Mine',
+		map: { description: 'description' }, labels: {}, tail: [] } } } );
+	assert.strictEqual( lib.templateSpec( 'Information' ).label, 'Mine',
+		'the user\'s own wins, which is the only reading that makes it useful' );
+	lib.setSettings( null );
+	assert.ok( /own photographs/.test( lib.templateSpec( 'Information' ).label ),
+		'and with no settings at all nothing throws' );
+} );
+
+t( 'the Publish button explains itself when it cannot publish', function () {
+	// `blocked` was exactly !jobs.length, so the first branch of the ternary
+	// was always taken and the other three could never appear. The ordinary
+	// state of a fresh batch showed a blue Publish with no explanation, and
+	// pressing it ran the batch check, which is the handler's fallback. The
+	// button announced one thing and did another.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var block = source.slice( source.indexOf( 'var blocked = !jobs.length;' ),
+		source.indexOf( 'if ( dialog.reconnectButton )' ) );
+	assert.ok( /setTitle\( !paused \|\| readyToStart \? '' :/.test( block ),
+		'the sentence is chosen by what is actually true, not by `blocked`' );
+	assert.ok( /A file needs a description before it can be sent/.test( block ) &&
+		/Select the files again first/.test( block ) &&
+		/Nothing is ready yet/.test( block ),
+	'all three reachable branches are still there' );
+} );
+
+t( 'every entry of the Check menu answers when it cannot work', function () {
+	// Two of the four returned in silence when their button was disabled, and
+	// the button knew why: updateSummary writes a sentence onto it. Those
+	// buttons live in a hidden container, so it was a tooltip nobody could
+	// hover.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var menu = source.slice( source.indexOf( "dlg.checkMenu.getMenu().on( 'choose'" ),
+		source.indexOf( 'var bar = new OO.ui.HorizontalLayout' ) );
+	assert.ok( menu.length > 200, 'the slice must still hold the handler' );
+	assert.ok( /mw\.notify\( target\.getTitle\(\)/.test( menu ),
+		'the reason the button already holds is said out loud' );
+	// One door for all four, or the guard only covers the ones that use it.
+	assert.strictEqual( ( menu.match( /\.emit\( 'click' \)/g ) || [] ).length, 1,
+		'every entry goes through the same door' );
+	assert.ok( /dlg\.clearButton/.test( menu ) && /dlg\.sessionButton/.test( menu ),
+		'including the two that used to bypass it' );
+} );
+
+t( 'the progress bar does not outlive the transfer it was about', function () {
+	// Nothing ever hid it. Sending files ahead of time fills it for every file
+	// in the batch, so a queue open for a while was a list of rows each
+	// carrying a full bar about a transfer that ended minutes ago, under a
+	// chip that already says where the file is.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var hide = source.slice( source.indexOf( 'Row.prototype.hideProgressWhenIdle' ),
+		source.indexOf( 'Row.prototype.hideProgressWhenIdle' ) + 500 );
+	assert.ok( /STATES\.UPLOADING[\s\S]{0,80}STATES\.PUBLISHING/.test( hide ) &&
+		/progress\.\$element\.hide\(\)/.test( hide ),
+	'shown only while something is actually moving' );
+	var refresh = source.slice( source.indexOf( 'Row.prototype.refreshStatus' ),
+		source.indexOf( 'Row.prototype.refreshTitle' ) );
+	assert.ok( /hideProgressWhenIdle\(\)/.test( refresh ),
+		'and asked on every redraw, which is where every state change lands' );
+} );
+
 t( 'the files that will not go are marked without being asked for', function () {
 	// His question, 2026-09-20: does the Check button not lose most of its
 	// point, since the checking happens all the time anyway? It does. Ten of
