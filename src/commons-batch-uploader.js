@@ -46,6 +46,10 @@
  *                                    in the picker, before they are sent
  *   UploadWizard                     reading EXIF in the browser with
  *                                    mediawiki.libs.jpegmeta
+ *   User:RoyZuo/WizardCat.js         offering the categories already used
+ *                                    nearby as buttons, because a category box
+ *                                    cannot be pasted into and the same names
+ *                                    recur all through a shoot
  *
  * Install: import from your common.js, e.g.
  *   importScript( 'User:Wilfredor/commons-batch-uploader.js' );
@@ -98,6 +102,10 @@
 		// will send it. Long enough to finish a sentence, short enough not to
 		// feel stuck.
 		SETTLE_MS = 6000,
+		// How many of the batch's own categories are offered back for reuse.
+		// A shoot at one event repeats a small set; a queue with fifty
+		// different ones is a queue where the strip is not the answer anyway.
+		CATS_USED_MAX = 12,
 		LICENSES = [
 			{ data: 'self|cc-by-sa-4.0', label: 'CC BY-SA 4.0 (own work)' },
 			{ data: 'self|cc-by-4.0', label: 'CC BY 4.0 (own work)' },
@@ -390,6 +398,13 @@
 	}
 
 	function getBytes( id ) {
+		if ( !dbLive || !db.objectStoreNames.contains( BYTES ) ) {
+			// Its neighbours all check this. Without it, asking for the bytes
+			// after another tab upgraded the database threw from inside the
+			// Promise, and the caller got a DOMException where it expected a
+			// plain "there is no copy".
+			return Promise.resolve( null );
+		}
 		return new Promise( function ( resolve ) {
 			var request = db.transaction( BYTES, 'readonly' )
 				.objectStore( BYTES ).get( id );
@@ -411,6 +426,246 @@
 		} catch ( e ) {
 			mw.log.warn( '[commons-batch-uploader] could not drop bytes', e );
 		}
+	}
+
+	/*
+	 * Bytes that changed under the transfer.
+	 *
+	 * The browser does not send a file, it sends a REFERENCE to one: a path,
+	 * plus the size and the modification time the file had when it was picked.
+	 * Every read checks that pair against the disk, so a file re-exported over
+	 * itself, touched by a sync client or rewritten by another tool while the
+	 * queue was working makes the request fail before it leaves the machine,
+	 * with net::ERR_UPLOAD_FILE_CHANGED. api.php never sees it. mediawiki.api
+	 * only knows the request got no answer, and reports 'http', the same code
+	 * a dropped connection gets, which is retryable. So the file went round the
+	 * whole backoff ladder failing in exactly the same way, nine requests for
+	 * nothing, and the row ended up saying "http". Reported 2026-09-16.
+	 *
+	 * A chunked transfer is the exposed case: file.slice() is checked again for
+	 * every chunk, so a 700 MB file has hundreds of moments in which to catch
+	 * the change, and the ones it catches are the ones halfway through.
+	 */
+	function stillReadable( file ) {
+		if ( !file ) {
+			return Promise.resolve( false );
+		}
+		// Reading any part of it makes the browser check the whole snapshot,
+		// so one byte answers the question and costs nothing on a 60 MP file.
+		return file.slice( 0, 1 ).arrayBuffer().then( function () {
+			return true;
+		}, function () {
+			return false;
+		} );
+	}
+
+	/**
+	 * The handle remembered for this job, if the permission still holds.
+	 *
+	 * queryPermission only, never requestPermission: this runs in the middle of
+	 * a transfer, where there is no user gesture left to spend, and a prompt
+	 * raised without one is refused by the browser anyway.
+	 *
+	 * @param {Object} job
+	 * @return {Promise} resolves with a FileSystemFileHandle or null
+	 */
+	function handleFor( job ) {
+		if ( !job.identity || !filePickingSupported() ) {
+			return Promise.resolve( null );
+		}
+		return getFileHandles().then( function ( list ) {
+			var entry = list.filter( function ( item ) {
+				return item && item.handle && item.identity === job.identity;
+			} )[ 0 ];
+			if ( !entry ) {
+				return null;
+			}
+			return entry.handle.queryPermission( { mode: 'read' } ).then(
+				function ( state ) {
+					return state === 'granted' ? entry.handle : null;
+				},
+				function () {
+					return null;
+				}
+			);
+		} ).catch( function () {
+			return null;
+		} );
+	}
+
+	/**
+	 * Take fresh bytes for a job and throw away everything that described the
+	 * old ones.
+	 *
+	 * The checkpoint goes even when the size is identical. A filekey and an
+	 * offset name bytes that are already on the server, and carrying on into
+	 * them with a file that has been rewritten assembles the front of one
+	 * photograph and the back of another. That is the same shape as the failure
+	 * that published a 15 MB photograph as its first 5 MB chunk on 2026-08-24,
+	 * and it is not worth saving a restart over.
+	 *
+	 * @param {Object} job
+	 * @param {File} file
+	 * @return {string} 'repaired'
+	 */
+	function adoptBytes( job, file, fromStorage ) {
+		job.identity = identity( file );
+		job.size = file.size;
+		job.bytesLost = false;
+		job.bytesChanged = false;
+		job.filekey = null;
+		job.offset = 0;
+		job.stashedSize = 0;
+		if ( !fromStorage ) {
+			// keepBytes() keeps nothing for a job that is already stored, so
+			// without this the old bytes are the ones a reload would bring
+			// back. Not done for bytes that CAME from storage: dropping the
+			// copy to write the same copy back risks losing it to a full quota
+			// between the two, and it is the only copy left.
+			job.stored = false;
+			deleteBytes( job.id );
+		}
+		blobs[ job.id ] = file;
+		if ( !fromStorage ) {
+			keepBytes( job );
+		}
+		// These are not the bytes the EXIF was read from, and that read happens
+		// once per job id. Without clearing both marks, a photograph exported
+		// again over itself kept the date, the camera and the coordinates of
+		// the version it replaced. applyExif() only fills fields the user has
+		// not touched, so re-reading costs nothing typed.
+		delete exifAsked[ job.id ];
+		delete job.exifNow;
+		ensureExif( [ job ] );
+		saveJob( job );
+		if ( rows[ job.id ] ) {
+			rows[ job.id ].refreshStatus();
+		}
+		return 'repaired';
+	}
+
+	/**
+	 * Say that the bytes are gone, and stop the queue pretending otherwise.
+	 *
+	 * The copy kept in the browser goes with them: it was made from the same
+	 * reference and cannot be read either, so leaving it there would have a
+	 * reload restore bytes that fail again. Dropping the file from `blobs` is
+	 * also what makes the job ineligible, which is how the retry ladder stops,
+	 * and what puts the magnifier in the row.
+	 *
+	 * @param {Object} job
+	 */
+	function noteBytesChanged( job ) {
+		delete blobs[ job.id ];
+		job.bytesChanged = true;
+		job.bytesLost = false;
+		job.stored = false;
+		job.filekey = null;
+		job.offset = 0;
+		job.stashedSize = 0;
+		deleteBytes( job.id );
+		saveJob( job );
+		if ( rows[ job.id ] ) {
+			rows[ job.id ].refreshStatus();
+		}
+	}
+
+	/**
+	 * Make sure the bytes of a job can still be read, and mend them if not.
+	 *
+	 * Three ways back, cheapest first: the file in hand, the same path read
+	 * again through its remembered handle, and the copy kept in the browser.
+	 * The middle one is the one that matters, because the usual reason a file
+	 * changes is that its author exported a better version over it, and that
+	 * version is the one they want on Commons.
+	 *
+	 * @param {Object} job
+	 * @return {Promise} resolves 'ok' or 'repaired', rejects 'filechanged'
+	 */
+	function usableBytes( job ) {
+		return stillReadable( blobs[ job.id ] ).then( function ( ok ) {
+			if ( ok ) {
+				return 'ok';
+			}
+			return handleFor( job ).then( function ( handle ) {
+				if ( !handle ) {
+					return null;
+				}
+				return handle.getFile().then( function ( file ) {
+					return stillReadable( file ).then( function ( fresh ) {
+						return fresh ? { file: file, handle: handle } : null;
+					} );
+				}, function () {
+					return null;
+				} );
+			} ).then( function ( found ) {
+				if ( found ) {
+					return found;
+				}
+				// The only way back for a file chosen through <input>, which
+				// hands out no handle at all.
+				return getBytes( job.id ).then( function ( kept ) {
+					if ( !kept ) {
+						return null;
+					}
+					return stillReadable( kept ).then( function ( fresh ) {
+						return fresh ? { file: kept, fromStorage: true } : null;
+					} );
+				} );
+			} ).then( function ( found ) {
+				if ( !found ) {
+					return Promise.reject( 'filechanged' );
+				}
+				if ( found.handle ) {
+					// The handle is remembered under the identity the file USED
+					// to have, and adoptBytes is about to change that identity.
+					// Without this the automatic repair works once and never
+					// again for that file, and Reconnect stops finding it too.
+					rememberFileHandles( [ {
+						identity: identity( found.file ), handle: found.handle
+					} ] );
+				}
+				return adoptBytes( job, found.file, found.fromStorage );
+			} );
+		} );
+	}
+
+	/**
+	 * Tell a dropped connection apart from a file that changed under the
+	 * transfer.
+	 *
+	 * From here the two look the same: a request that never got an answer,
+	 * which mediawiki.api reports as 'http' either way. The disk is what tells
+	 * them apart, so the disk is what gets asked, once, and only when something
+	 * has already failed.
+	 *
+	 * @param {Object} job
+	 * @param {File} sent What was actually handed to the transfer
+	 * @param {string} code
+	 * @param {Object} result
+	 * @param {jQuery.Deferred} deferred
+	 */
+	function classifyStashFailure( job, sent, code, result, deferred ) {
+		if ( String( code ) !== 'http' && String( code ) !== '0' ) {
+			deferred.reject( code, result );
+			return;
+		}
+		stillReadable( sent ).then( function ( ok ) {
+			if ( ok ) {
+				deferred.reject( code, result );
+				return;
+			}
+			usableBytes( job ).then( function () {
+				logEvent( 'changed on disk while it was being sent, ' +
+					'reading it again', null, job.meta.filename );
+				deferred.reject( 'filerefreshed', result );
+			}, function () {
+				logEvent( 'changed on disk, nothing was sent', null,
+					job.meta.filename );
+				noteBytesChanged( job );
+				deferred.reject( 'filechanged', result );
+			} );
+		} );
 	}
 
 	/**
@@ -795,6 +1050,77 @@
 			autocomplete: 'off', placeholder: 'en'
 		} );
 		input.lastGood = languageProblem( input.getValue(), null ) ? '' : input.getValue();
+		// Emptying the box on the way in and filling it back in on the way out
+		// are this widget moving its own value about, not the language being
+		// changed. Everything below reads these three to tell the two apart.
+		input.moving = false;        // our own doing, not the user's
+		input.editing = false;       // the box has the caret in it
+		input.touched = false;       // something was typed since it got the caret
+		input.restoreTo = '';        // what to put back if nothing is
+
+		function move( value ) {
+			input.moving = true;
+			input.setValue( value );
+			input.moving = false;
+		}
+
+		/**
+		 * Listen for changes the USER made.
+		 *
+		 * Every listener on this widget acts: one writes the metadata of a file
+		 * and restarts its publish timer, another schedules an edit to a
+		 * settings page on Commons. None of that should happen because somebody
+		 * clicked the box and changed their mind, so the clearing and the
+		 * putting back are not reported as changes.
+		 *
+		 * @param {Function} fn
+		 */
+		input.onRealChange = function ( fn ) {
+			input.on( 'change', function () {
+				if ( !input.moving ) {
+					fn();
+				}
+			} );
+		};
+
+		/**
+		 * What the box MEANS right now.
+		 *
+		 * An empty box with the caret in it still means the code it held: it
+		 * was emptied by the click, not by the user. Reading it literally wrote
+		 * "en" into the metadata of every file whose language box was merely
+		 * touched, and in Settings an empty box means "follow the interface
+		 * language", which would have been saved to a page on Commons.
+		 *
+		 * @return {string}
+		 */
+		input.settledValue = function () {
+			return ( input.editing && !input.touched ) ?
+				( input.restoreTo || input.getValue() ) : input.getValue();
+		};
+
+		/**
+		 * The complaint to show right now, if any.
+		 *
+		 * While the box is being typed in, a value that could still grow into a
+		 * real code is not wrong yet: "e" on its way to "es" does not deserve a
+		 * red box. Anything no code begins with is wrong the moment it is
+		 * typed, which is the part actually worth saying.
+		 *
+		 * @return {string|null}
+		 */
+		input.problemNow = function () {
+			var value = input.getValue();
+			if ( input.editing ) {
+				if ( !value ) {
+					return null;
+				}
+				if ( languageOnItsWay( value, knownLanguages ) ) {
+					return null;
+				}
+			}
+			return languageProblem( value, knownLanguages );
+		};
 
 		function suggest() {
 			var typed = input.getValue().toLowerCase(),
@@ -819,6 +1145,12 @@
 		}
 
 		input.on( 'change', function ( value ) {
+			if ( !input.moving ) {
+				// Whatever else this is, the box is no longer holding the value
+				// it was given, so leaving it is a decision rather than a
+				// change of mind and nothing is put back.
+				input.touched = true;
+			}
 			// Typed, not chosen: a code has no spaces, no capitals and no
 			// punctuation beyond the hyphen, so none of that gets in.
 			var clean = String( value || '' ).toLowerCase().replace( /[^a-z0-9-]/g, '' );
@@ -830,24 +1162,69 @@
 			if ( !languageProblem( clean, knownLanguages ) ) {
 				input.lastGood = clean;
 			}
-			input.setValidityFlag( !languageProblem( clean, knownLanguages ) );
+			input.setValidityFlag( !input.problemNow() );
 		} );
 		// The list arrives from the wiki, so a code typed before it is here is
 		// checked again once it is.
 		loadLanguages().then( function () {
 			suggest();
-			input.setValidityFlag( !languageProblem( input.getValue(), knownLanguages ) );
+			input.setValidityFlag( !input.problemNow() );
+		} );
+		input.$input.on( 'focus', function () {
+			// Clicking the box to change "es" put the caret inside it, so the
+			// next keystroke made "ens" or "esn": a code that is not a language,
+			// typed by accident, in a field where every value looks plausible.
+			// Emptying it turns the box back into a choice rather than an edit,
+			// and the menu under it lists what there is to choose. Nothing is
+			// lost. Leaving without typing puts the code straight back, and it
+			// waits in the placeholder meanwhile so an empty box is not alarming.
+			input.editing = true;
+			input.touched = false;
+			input.restoreTo = input.getValue();
+			if ( input.restoreTo ) {
+				input.wasPlaceholder = input.$input.attr( 'placeholder' );
+				move( '' );
+				input.$input.attr( 'placeholder', input.restoreTo );
+			}
+			suggest();
+		} );
+		// 8 and 46 are backspace and delete. On a box this has just emptied
+		// they change no value, so the change handler never hears them, and
+		// without this the box in Settings could not be emptied at all: empty
+		// there means "follow the interface language", and every attempt to go
+		// back to it was put back on the way out as a change of mind.
+		input.$input.on( 'keydown', function ( e ) {
+			if ( e.which === 8 || e.which === 46 ) {
+				input.touched = true;
+			}
 		} );
 		input.$input.on( 'blur', function () {
-			var problem = languageProblem( input.getValue(), knownLanguages );
-			// Only once the wiki has answered: with no list, the shape is all
-			// that can honestly be checked, and taking a value away on a failed
-			// request would be the tool losing the user's work over its own
-			// network problem.
-			if ( problem && knownLanguages ) {
-				mw.notify( problem, { type: 'warn' } );
-				input.setValue( input.lastGood );
+			input.editing = false;
+			if ( input.wasPlaceholder !== undefined ) {
+				input.$input.attr( 'placeholder', input.wasPlaceholder );
+				input.wasPlaceholder = undefined;
 			}
+			var value = input.getValue();
+			if ( !value && !input.touched ) {
+				// Entered and left again without typing. Nothing was decided,
+				// so nothing changes and there is nothing to explain. This is
+				// also the only way a box that means something when empty, the
+				// one in Settings, is not emptied by being looked at.
+				move( input.restoreTo );
+			} else {
+				var problem = languageProblem( value, knownLanguages );
+				// Only once the wiki has answered: with no list, the shape is
+				// all that can honestly be checked, and taking a value away on
+				// a failed request would be the tool losing the user's work
+				// over its own network problem. An empty box is left empty:
+				// the user emptied it on purpose, and the message under it
+				// already says what that means.
+				if ( problem && knownLanguages && value ) {
+					mw.notify( problem, { type: 'warn' } );
+					input.setValue( input.lastGood );
+				}
+			}
+			input.restoreTo = '';
 			if ( onSettle ) {
 				onSettle( input.getValue() );
 			}
@@ -860,6 +1237,28 @@
 	// Counted against siteinfo on 2026-08-27. Of its 636 languages exactly one
 	// is neither, and the shape check below was refusing it as not a code.
 	var ONE_WORD_LANGUAGES = { simple: true };
+
+	/**
+	 * Whether what has been typed so far could still become a real code.
+	 *
+	 * "e" on its way to "es" is not a wrong answer, it is half an answer, and
+	 * turning the box red at the first keystroke of every language taught the
+	 * red to mean nothing. "esx" is wrong the moment the x lands, because no
+	 * code Commons has begins with it, and that is worth saying at once.
+	 *
+	 * @param {string} typed
+	 * @param {Object} known Map of code to name, or null while the list is away
+	 * @return {boolean} true when there is nothing to say against it yet
+	 */
+	function languageOnItsWay( typed, known ) {
+		var value = String( typed || '' ).toLowerCase();
+		if ( !value || !known ) {
+			return true;
+		}
+		return Object.keys( known ).some( function ( code ) {
+			return code.indexOf( value ) === 0;
+		} );
+	}
 
 	/**
 	 * @param {string} code
@@ -1027,10 +1426,15 @@
 		if ( written.length === 1 && /^\{\{[\s\S]*\}\}$/.test( written[ 0 ].text.trim() ) ) {
 			return written[ 0 ].text.trim();
 		}
+		// One language per line. Asked for by RoyZuo on 2026-09-19: a page whose
+		// languages run together in a single line is read by counting braces,
+		// and the file pages people write by hand put each one on its own line.
+		// Checked against the Commons parser: the rendered page is the same
+		// either way, the newline only separates the two description divs.
 		return written.map( function ( item ) {
 			return '{{' + ( item.lang || 'en' ) + '|1=' +
 				escapeTemplateValue( item.text.trim() ) + '}}';
-		} ).join( '' );
+		} ).join( '\n' );
 	}
 
 	/** The licence list: the built-in shortcuts, the user's own, then the escape. */
@@ -2260,6 +2664,55 @@
 	}
 
 	/**
+	 * The categories already used somewhere in this batch, most recent first.
+	 *
+	 * The idea is [[User:RoyZuo/WizardCat.js]], which he wrote for
+	 * UploadWizard and described here on 2026-09-19: a category input cannot be
+	 * pasted into, so naming the same three people across a shoot means typing
+	 * each name again for every photograph. Clicking is faster.
+	 *
+	 * The list is taken from the queue rather than from a stored tally, because
+	 * the thing he asked to reuse is "categories i just entered". It also makes
+	 * his own method work backwards: after describing one file and copying it
+	 * down, the files below carry those categories, so they are offered back
+	 * when he goes up to describe the ones above.
+	 *
+	 * Recency comes from job.editedAt, which every edit already writes and
+	 * which survives a reload with the job.
+	 *
+	 * @param {Object[]} list The jobs
+	 * @param {number} [limit] How many to return
+	 * @return {string[]} bare category names, no "Category:" prefix
+	 */
+	function batchCategories( list, limit ) {
+		var recent = ( list || [] ).slice().sort( function ( a, b ) {
+				return ( b.editedAt || 0 ) - ( a.editedAt || 0 );
+			} ),
+			seen = {},
+			out = [];
+		recent.forEach( function ( job ) {
+			var own = ( job.meta || {} ).categories;
+			// Not assumed to be an array. A preset page is edited by hand, and
+			// one that says "categories": "Rivers" would otherwise throw here,
+			// which is inside the row being drawn.
+			if ( !Array.isArray( own ) ) {
+				return;
+			}
+			own.forEach( function ( name ) {
+				// The same rule MediaWiki uses for a title, so the strip does
+				// not offer "Flowers by X" and "Flowers_by_x" as two answers.
+				var key = templateKey( name );
+				if ( !key || seen[ key ] ) {
+					return;
+				}
+				seen[ key ] = true;
+				out.push( String( name ).replace( /_/g, ' ' ).trim() );
+			} );
+		} );
+		return limit ? out.slice( 0, limit ) : out;
+	}
+
+	/**
 	 * Copy the chosen fields from one file's metadata onto another's.
 	 * Arrays are cloned, so editing the categories of one file afterwards does
 	 * not silently edit them for every file it was copied to.
@@ -2613,11 +3066,25 @@
 		copyFields( job.meta, meta, fields );
 		syncDescriptionFields( job.meta, fields );
 		job.editedAt = Date.now();
+		// Location is one of the fields that can travel, and the stash holds
+		// the bytes as they were when they were sent. Sending ahead of time is
+		// on by default, so by the time a location is copied onto a batch the
+		// files are usually already up there, and publishing then works from
+		// the filekey and never opens the file again. The preset panel and the
+		// Location field both called this; the copy panel, which is how a batch
+		// actually gets one shared location, did not. Fifty rows said
+		// "Coordinates will be written into the file" and fifty files were
+		// published without them.
+		syncExifCoords( job );
 		saveJob( job );
 		if ( rows[ job.id ] ) {
 			rows[ job.id ].syncForm();
 			rows[ job.id ].refreshStatus();
 		}
+		// syncForm writes the widgets under the syncing guard, so a copy never
+		// goes through onChange and the reuse strip would otherwise go stale on
+		// the one operation that spreads categories across a batch.
+		refreshCategoriesUsed();
 	}
 
 	/**
@@ -2696,10 +3163,18 @@
 	 * @param {Function} [onStage] Called with 'queued' | 'assembling' | 'publishing'
 	 * @return {jQuery.Promise} the final answer, or a rejection to retry on
 	 */
-	function pollUpload( filekey, onStage ) {
+	function pollUpload( filekey, onStage, job ) {
 		var deferred = $.Deferred(),
 			until = Date.now() + POLL_LIMIT_MS;
 		function ask() {
+			if ( job && job.cancelled ) {
+				// Binning a row aborts the transfer, but the abort handle
+				// points at the chunk request, and this poll is not one. It
+				// went on asking every three seconds for twenty minutes about a
+				// file the user had just removed.
+				deferred.reject( 'cancelled' );
+				return;
+			}
 			api.postWithEditToken( {
 				action: 'upload', checkstatus: 1, filekey: filekey, formatversion: 2
 			} ).then( function ( result ) {
@@ -2843,7 +3318,7 @@
 					// finished until it says so.
 					pollUpload( up.filekey || filekey, function ( stage ) {
 						logEvent( job.meta.filename + ': server is ' + stage );
-					} ).then( landed, function ( code, result2 ) {
+					}, job ).then( landed, function ( code, result2 ) {
 						deferred.reject( code, result2 );
 					} );
 					return;
@@ -2886,15 +3361,37 @@
 		var deferred = $.Deferred(),
 			aborted = false,
 			inner = null;
-		fileForUpload( job ).then( function ( file ) {
+		// Asked BEFORE anything is sent. A file that changed while its metadata
+		// was being typed would otherwise be found out one chunk at a time,
+		// after the bytes it no longer holds had already crossed the wire.
+		usableBytes( job ).then( function ( state ) {
 			if ( aborted ) {
 				deferred.reject( 'aborted' );
 				return;
 			}
-			inner = stashFile( job, file );
-			inner.then( deferred.resolve, deferred.reject, deferred.notify );
-		}, function ( reason ) {
-			deferred.reject( reason );
+			if ( state === 'repaired' ) {
+				logEvent( 'changed on disk, read again before sending', {
+					size: blobs[ job.id ] ?
+						humanBytes( blobs[ job.id ].size ) : undefined
+				}, job.meta.filename );
+			}
+			fileForUpload( job ).then( function ( file ) {
+				if ( aborted ) {
+					deferred.reject( 'aborted' );
+					return;
+				}
+				inner = stashFile( job, file );
+				inner.then( deferred.resolve, function ( code, result ) {
+					classifyStashFailure( job, file, code, result, deferred );
+				}, deferred.notify );
+			}, function ( reason ) {
+				deferred.reject( reason );
+			} );
+		}, function () {
+			logEvent( 'changed on disk, nothing was sent', null,
+				job.meta.filename );
+			noteBytesChanged( job );
+			deferred.reject( 'filechanged' );
 		} );
 		return deferred.promise( { abort: function () {
 			aborted = true;
@@ -3092,7 +3589,7 @@
 			}
 			return pollUpload( job.filekey, function ( stage ) {
 				logEvent( job.meta.filename + ': server is ' + stage );
-			} ).then( function ( polled ) {
+			}, job ).then( function ( polled ) {
 				var done = ( polled && polled.upload ) || {};
 				// Warnings arrive with the poll instead of with the request,
 				// and they mean the same thing. A decision is needed.
@@ -3198,7 +3695,15 @@
 			// Not an error from the wiki. Our own check, refusing to publish a
 			// stash that does not hold the whole file. The bytes are on this
 			// disk, so sending them again is exactly what should happen.
-			code === 'stashtruncated';
+			code === 'stashtruncated' ||
+			// The file changed on disk and the new version has been read back
+			// from the same path. There ARE bytes to send; they are simply not
+			// the ones the half-finished stash holds, which adoptBytes() has
+			// already dropped. 'filechanged', its opposite, is deliberately not
+			// here: nothing about the disk changes by waiting five seconds, and
+			// the whole ladder spent failing identically is what this error
+			// looked like the first time.
+			code === 'filerefreshed';
 		return stashGone || backendRetryable( code ) ||
 			code === 'ratelimited' || code === 'http' ||
 			code === 'internal_api_error' || code === 'maxlag' || code === 'readonly' ||
@@ -3243,6 +3748,13 @@
 		running++;
 		// One file, once: the flag got this job past a paused queue and must
 		// not keep doing it after this attempt.
+		//
+		// Remembered, though. A refusal this code calls recoverable, a rate
+		// limit or a 5xx, puts the job back to NEW with a backoff and expects
+		// the queue to pick it up again, and a waiting queue picks up nothing
+		// that is not asked for. Without this, one flaky answer quietly drops
+		// a file out of a ticked group and it never goes at all.
+		var asked = !!job.publishNow;
 		if ( job.publishNow ) {
 			job.publishNow = false;
 			saveJob( job );
@@ -3340,6 +3852,18 @@
 				// is, and let the user log back in and carry on.
 				sessionLost = true;
 				paused = true;
+				// Pausing is not enough any more. A file carrying publishNow
+				// goes past the pause by design, so with a ticked group of
+				// twenty the other nineteen would each spend a refusal on a
+				// session that is gone. The request is withdrawn, not the
+				// selection: the files stay ticked, so one click asks again
+				// after logging back in.
+				jobs.forEach( function ( other ) {
+					if ( other.publishNow && other !== job ) {
+						other.publishNow = false;
+						saveJob( other );
+					}
+				} );
 				job.error = 'Paused, you are no longer logged in';
 				setState( job, fullyStashed( job ) ? STATES.STASHED : STATES.NEW );
 				updateSummary();
@@ -3369,6 +3893,7 @@
 					} else {
 						job.retryAt = Date.now() +
 							BACKOFF[ Math.min( job.attempts, BACKOFF.length ) - 1 ];
+						job.publishNow = asked;
 						setState( job, fullyStashed( job ) ? STATES.STASHED : STATES.NEW );
 					}
 					pump();
@@ -3377,6 +3902,7 @@
 			}
 			if ( retryable( code ) && job.attempts <= BACKOFF.length ) {
 				job.retryAt = Date.now() + BACKOFF[ job.attempts - 1 ];
+				job.publishNow = asked;
 				setState( job, STATES.NEW );
 			} else {
 				setState( job, STATES.ERROR );
@@ -3403,6 +3929,21 @@
 	 */
 	function uploadErrorText( code, result ) {
 		var info = ( result && result.error && result.error.info ) || '';
+		// Neither of these comes from Commons. They are what the browser does
+		// when the file on disk stops matching the one it was handed, and the
+		// old wording for them was the single word "http".
+		if ( code === 'filechanged' ) {
+			return 'This file changed on disk after it was picked, so the ' +
+				'browser refused to send it and nothing reached Commons. It ' +
+				'happens when a file is exported over itself, edited, or ' +
+				'rewritten by a sync client while the queue is working. ' +
+				'Press the magnifier in this row to pick it up again.';
+		}
+		if ( code === 'filerefreshed' ) {
+			return 'This file changed on disk while it was being sent. The new ' +
+				'version has been read from the same place, and it will be sent ' +
+				'again from the first byte.';
+		}
 		if ( code === 'titleblacklist-forbidden' || /⧼|titleblacklist/.test( info ) ) {
 			return 'Commons refuses this file name: it is one the wiki blacklists ' +
 				'as too generic, such as a camera default (DSC_0042.jpg, ' +
@@ -3477,6 +4018,17 @@
 		if ( job.state !== STATES.NEW || fullyStashed( job ) ) {
 			return false;                    // done, in flight, or already there
 		}
+		if ( job.prestashFailed ) {
+			// Sending ahead of time failed for a reason that sending it again
+			// will not fix, and prestashJob() puts the job back to NEW when
+			// that happens, with no backoff to hold it. So pump(), called from
+			// the very failure, found it eligible again and started the same
+			// transfer at once: an unbounded loop that pushed the whole file at
+			// Commons on every turn, for a file Commons had just refused. The
+			// file is not stuck, it goes up the ordinary way when Publish is
+			// pressed; only the courtesy of sending it early is withdrawn.
+			return false;
+		}
 		if ( !blobs[ job.id ] ) {
 			return false;                    // nothing to send yet
 		}
@@ -3536,6 +4088,16 @@
 			if ( job.cancelled || code === 'aborted' || code === 'cancelled' ) {
 				return;
 			}
+			if ( job.state === STATES.ERROR && job.error ) {
+				// Something closer to the file has already stopped it and said
+				// why in words: fileForUpload() refusing a photograph whose
+				// EXIF could not be rewritten is the one that happens. Carrying
+				// on here replaced that explanation with the bare code and
+				// dragged the row back to waiting, where it was picked up and
+				// refused again.
+				job.prestashFailed = true;
+				return;
+			}
 			job.attempts = ( job.attempts || 0 ) + 1;
 			if ( code === 'stashfailed' || code === 'stashnosuchfilekey' ||
 				code === 'stasherror' || code === 'stashtruncated' ||
@@ -3572,7 +4134,48 @@
 	}
 
 	/** Everything except the paused flag. What makes a job eligible at all. */
+	/**
+	 * Why this file cannot start, in the words the batch report cannot give.
+	 *
+	 * eligible() and validateBatch() were written separately and drifted. A
+	 * file stopped by an error stays stopped across a reload, is ineligible,
+	 * and appears in none of the report's lists, so "Check batch" answered
+	 * "Everything is ready to upload" about a queue in which nothing could
+	 * start, and Publish, which falls back to that very check when nothing is
+	 * eligible, then did nothing at all and explained nothing. Reported
+	 * 2026-09-16, on files left over from a batch that had failed the day
+	 * before. Every silent reason lives HERE, and eligible() asks it first, so
+	 * the two cannot drift again.
+	 *
+	 * @param {Object} job
+	 * @return {string|null} said as "N files <reason>"
+	 */
+	function notReadyReason( job ) {
+		if ( job.cancelled || job.state === STATES.DONE ) {
+			return null;                     // not waiting to be uploaded at all
+		}
+		if ( job.state === STATES.ERROR ) {
+			// The one that survives a reload, and the reason this was written.
+			return 'stopped with an error, and can be sent again with Retry';
+		}
+		if ( job.state !== STATES.NEW && job.state !== STATES.STASHED ) {
+			return 'already on the way up';
+		}
+		// A name that was emptied is NOT here: checkTitles() turns it into a
+		// nameProblem, which the report already gives in its own words.
+		if ( job.retryAt && job.retryAt > Date.now() ) {
+			return 'waiting a moment before trying again';
+		}
+		if ( job.editedAt && ( Date.now() - job.editedAt ) < SETTLE_MS ) {
+			return 'still being edited';
+		}
+		return null;
+	}
+
 	function eligible( job ) {
+		if ( notReadyReason( job ) ) {
+			return false;
+		}
 		if ( job.cancelled || job.nameProblem ) {
 			return false;                    // Commons would refuse it anyway
 		}
@@ -3602,19 +4205,17 @@
 		if ( !blobs[ job.id ] && !fullyStashed( job ) ) {
 			return false;
 		}
-		// Typing fires a change per keystroke, and the queue used to take the
-		// first one as "described": a file could be published with a one-letter
-		// description while its author was still typing the second letter.
-		// Let the metadata settle first.
-		if ( job.editedAt && ( Date.now() - job.editedAt ) < SETTLE_MS ) {
-			return false;
-		}
-		if ( job.retryAt && job.retryAt > Date.now() ) {
-			return false;
-		}
+		// The backstop for a name that arrived empty by some route checkTitles()
+		// has not reached yet. Nothing can be published without one.
 		if ( !job.meta.filename ) {
 			return false;
 		}
+		// The settle window (typing fires a change per keystroke, and the queue
+		// used to take the first one as "described", so a file could be
+		// published with a one-letter description while its author was still
+		// typing the second letter) and the backoff are both in
+		// notReadyReason() above, which is asked first.
+		//
 		// A page written by hand carries its own description, so demanding the
 		// field as well made those files permanently ineligible.
 		if ( !hasDescription( job.meta ) && !( job.meta.raw || '' ).trim() ) {
@@ -3623,24 +4224,98 @@
 		return job.state === STATES.NEW || job.state === STATES.STASHED;
 	}
 
+	/**
+	 * A file that can be asked for now, even if it has to wait a moment first.
+	 *
+	 * eligible() refuses a file for two quite different kinds of reason. Some
+	 * are decisions nobody has made yet: no description, a name Commons
+	 * refuses, a name already taken. Others are only the clock, the settle
+	 * window after an edit and the backoff after a failure, and those pass by
+	 * themselves.
+	 *
+	 * "Publish the ticked files" is pressed straight after copying a
+	 * description down a group, and that copy stamps editedAt on every file it
+	 * wrote to. Asking eligible() at that instant answers no about precisely
+	 * the files just described, so the action would have refused RoyZuo's own
+	 * workflow and said nothing could go. Those files are marked and go a
+	 * second or two later; pump() already wakes itself for them.
+	 *
+	 * @param {Object} job
+	 * @return {boolean}
+	 */
+	function eligibleSoon( job ) {
+		if ( eligible( job ) ) {
+			return true;
+		}
+		// Asked on a copy, with the two clocks discounted, so that asking the
+		// question cannot answer it by editing the file.
+		var asked = {};
+		Object.keys( job ).forEach( function ( key ) {
+			asked[ key ] = job[ key ];
+		} );
+		asked.retryAt = 0;
+		asked.editedAt = 0;
+		return eligible( asked );
+	}
+
+	/**
+	 * What "Publish the ticked files" would actually do, split three ways.
+	 *
+	 * Pure, and exported, because every decision this action makes used to
+	 * live inside a click handler that no test can reach.
+	 *
+	 * `going`    marked now, and sent as soon as their own clock allows.
+	 * `already`  on their way up or finished, so there is nothing to ask for.
+	 *            A file being sent ahead of time sits in UPLOADING for minutes
+	 *            at a time, and simply leaving it out of both lists meant a
+	 *            ticked file quietly never went and nothing said why.
+	 * `held`     waiting for a decision nobody has made, so they stay and are
+	 *            marked.
+	 *
+	 * @param {Object[]} picked The ticked files
+	 * @param {Function} soon eligibleSoon, passed in so this stays pure
+	 * @param {Object} states STATES
+	 * @return {Object} { going, already, held }
+	 */
+	function publishPlan( picked, soon, states ) {
+		var plan = { going: [], already: [], held: [] };
+		( picked || [] ).forEach( function ( job ) {
+			if ( soon( job ) ) {
+				plan.going.push( job );
+			} else if ( job.state === states.DONE || job.state === states.UPLOADING ||
+				job.state === states.PUBLISHING ) {
+				plan.already.push( job );
+			} else {
+				plan.held.push( job );
+			}
+		} );
+		return plan;
+	}
+
 	function ready( job ) {
 		// `publishNow` is one file the user has just asked for by name, with
-		// Retry or with "Publish anyway". Those buttons said what they would
-		// do, and then did nothing until the whole queue was started as well:
-		// two steps for one decision. A file asked for goes, paused or not,
-		// and nothing else moves with it.
+		// Retry, with "Publish anyway" or among the files ticked for "Publish
+		// the ticked files". Those buttons said what they would do, and then
+		// did nothing until the whole queue was started as well: two steps for
+		// one decision. A file asked for goes, paused or not, and nothing that
+		// was not asked for moves with it.
 		return ( !paused || job.publishNow ) && eligible( job );
 	}
 
 	function pump() {
-		if ( !paused ) {
-			while ( running < CONCURRENCY ) {
-				var next = jobs.filter( ready )[ 0 ];
-				if ( !next ) {
-					break;
-				}
-				processJob( next );
+		// NOT wrapped in a check on `paused`. ready() already holds that check,
+		// and it holds the exception to it: a file asked for by name with
+		// Retry, with "Publish anyway" or from "Publish the ticked files" goes
+		// while the rest of the queue waits. Wrapping the loop as well meant
+		// those buttons said what they would do and then did nothing until the
+		// whole queue was started too, which is the second press this file has
+		// twice been fixed to remove.
+		while ( running < CONCURRENCY ) {
+			var next = jobs.filter( ready )[ 0 ];
+			if ( !next ) {
+				break;
 			}
+			processJob( next );
 		}
 		// Publishing first, always: a file that can be finished should not wait
 		// behind one that is only being sent ahead of time. What is left of the
@@ -3815,6 +4490,34 @@
 	function logProgressEnd( job ) {
 		delete logLive[ job.id ];
 		renderLog();
+	}
+
+	/**
+	 * Start the record again from here.
+	 *
+	 * Nothing but the record goes: the queue, the files and the checkpoints are
+	 * untouched, which is why this asks nothing before doing it. What it is for
+	 * is the long session, where the run being watched is two hundred lines
+	 * below the three runs before it.
+	 *
+	 * The live transfer lines are left alone. They are not a record, they are
+	 * what is happening right now, and taking them away would be the log lying
+	 * about an upload still on the wire.
+	 */
+	function clearLog() {
+		logLines = [];
+		// The +12.4s on every line is measured from the start of the record, so
+		// a record starting here has to start its clock here, or the first line
+		// of a fresh log says +2h.
+		logStarted = Date.now();
+		// And the next thing that happens writes the session header again:
+		// script version, user, chunk size, connection. A log with no header is
+		// the half of a bug report that cannot be answered.
+		logHeaderWritten = false;
+		// One line rather than none. The panel hides itself when the record is
+		// empty, so clearing it took the log and the button that cleared it off
+		// the screen together, which reads as a fault and not as an empty log.
+		logEvent( 'log cleared' );
 	}
 
 	/** Bytes as a person reads them, and as small as stays exact. */
@@ -4248,7 +4951,40 @@
 		saveJob( job );
 	}
 
-	var nearbyCache = {};
+	var nearbyCache = {},
+		// Items a file in this batch has already been given to.
+		imagedItems = {};
+
+	/**
+	 * One item, one image, across the whole batch.
+	 *
+	 * The nearby query asks Wikidata for items with NO image, and the answer is
+	 * cached by position so that twenty photographs of one building share one
+	 * query. Nothing ever invalidated that answer. So after giving item X the
+	 * first photograph, the nineteen other rows went on offering X, and a
+	 * second click added a second P18 claim to an item that now had an image,
+	 * which is a constraint violation somebody else has to clean up. A batch of
+	 * one place is the ordinary case for this tool, which is what made it easy
+	 * to hit.
+	 *
+	 * @param {string} qid
+	 */
+	function markItemImaged( qid ) {
+		imagedItems[ qid ] = true;
+		Object.keys( rows ).forEach( function ( id ) {
+			( rows[ id ].nearbyButtons || [] ).forEach( function ( button ) {
+				// The label is how refreshStatus() tells an untouched button
+				// from a spent one, so it is read the same way here.
+				if ( button.cbuQid === qid &&
+					button.getLabel() === 'Use this file as its image' ) {
+					button.setDisabled( true )
+						.setLabel( 'Already has an image' )
+						.setTitle( 'Another file in this batch was just set as ' +
+							'its image on Wikidata' );
+				}
+			} );
+		} );
+	}
 
 	function findNearby( job ) {
 		var at = jobCoords( job );
@@ -4825,21 +5561,75 @@
 		} );
 	}
 
+	/**
+	 * Redraw the "used in this batch" category strip on every open row.
+	 *
+	 * Debounced, because it is called from inside loops that touch every file
+	 * in a selection: copying metadata down a hundred rows must redraw the
+	 * strip once, not a hundred times. It also keeps the buttons still while
+	 * somebody is clicking them, which is the failure this feature would
+	 * otherwise invent.
+	 */
+	var catsUsedTimer = null,
+		// Worked out once per burst and handed to every row, including a row
+		// being built. buildForm asking for itself meant one press of "Expand
+		// selected" over three hundred files made three hundred full passes
+		// over the whole queue for one answer that does not change.
+		catsUsedList = [];
+
+	function refreshCategoriesUsed() {
+		clearTimeout( catsUsedTimer );
+		catsUsedTimer = setTimeout( function () {
+			catsUsedList = batchCategories( jobs, CATS_USED_MAX );
+			Object.keys( rows ).forEach( function ( id ) {
+				if ( rows[ id ].built ) {
+					rows[ id ].renderCategoriesUsed( catsUsedList );
+				}
+			} );
+		}, 200 );
+	}
+
 	/** Attach bytes to jobs that are waiting for them, without adding new ones. */
 	function bindFiles( files, announce ) {
-		var waiting = {};
+		var waiting = {},
+			// Only the files that were caught changing on disk. The size and
+			// the date are IN the identity, so the very change that lost the
+			// bytes is also what stops the file being recognised when it is
+			// offered again, and the name is all that is left to match on.
+			// Matching on a name anywhere else would bind the DSC_0042.jpg from
+			// one memory card to the job holding the DSC_0042.jpg from another.
+			changed = {};
 		jobs.forEach( function ( job ) {
 			if ( !blobs[ job.id ] && job.state !== STATES.DONE ) {
 				waiting[ job.identity ] = job;
+				if ( job.bytesChanged && !changed[ job.name ] ) {
+					changed[ job.name ] = job;
+				}
 			}
 		} );
 		var bound = 0;
 		files.forEach( function ( file ) {
-			var job = waiting[ identity( file ) ];
-			if ( job ) {
-				blobs[ job.id ] = file;
-				job.bytesLost = false;
-				ensureExif( [ job ] );
+			var here = identity( file ),
+				job = waiting[ here ] || changed[ file.name ];
+			if ( job && !blobs[ job.id ] ) {
+				if ( job.identity === here ) {
+					blobs[ job.id ] = file;
+					keepBytes( job );    // a no-op unless the copy was dropped
+					ensureExif( [ job ] );
+					job.bytesLost = false;
+					if ( job.bytesChanged ) {
+						// Put back exactly as it was picked, which does happen:
+						// a file restored from a backup, or a copy overwritten
+						// and then written back.
+						job.bytesChanged = false;
+						saveJob( job );
+					}
+				} else {
+					// Bound to a file that is not byte for byte the one that was
+					// picked. Everything recorded about the old bytes goes with
+					// them, the half-finished stash included.
+					adoptBytes( job, file );
+				}
 				bound++;
 				if ( rows[ job.id ] ) {
 					rows[ job.id ].refreshStatus();
@@ -5075,12 +5865,19 @@
 		var report = {
 			noDescription: [], nameTaken: [], noCategories: [],
 			notLoaded: [], duplicate: [], clashing: [], unacceptable: [],
-			noLicense: [], missingTemplate: [], deletedName: []
+			noLicense: [], missingTemplate: [], deletedName: [], notReady: []
 		};
 		markNameClashes( list );
 		( list || [] ).forEach( function ( job ) {
 			if ( job.state === STATES.DONE ) {
 				return;
+			}
+			// The reasons no field of this file is wrong about. Without them
+			// the report described a perfectly formed queue in which nothing
+			// could actually start.
+			var why = notReadyReason( job );
+			if ( why ) {
+				report.notReady.push( { job: job, why: why } );
 			}
 			if ( !hasDescription( job.meta ) && !( job.meta.raw || '' ).trim() ) {
 				report.noDescription.push( job );
@@ -5155,6 +5952,18 @@
 			'files have no categories' );
 		add( report.notLoaded.length, 'file is waiting for its contents',
 			'files are waiting for their contents' );
+		// Counted by reason rather than listed, because "3 files stopped with
+		// an error" is the whole answer and the rows carry the rest. These come
+		// last: a file that has no licence has something to fix, and a file
+		// that is merely stopped has something to press.
+		var tally = {};
+		( report.notReady || [] ).forEach( function ( entry ) {
+			tally[ entry.why ] = ( tally[ entry.why ] || 0 ) + 1;
+		} );
+		Object.keys( tally ).forEach( function ( why ) {
+			parts.push( tally[ why ] + ' ' +
+				( tally[ why ] === 1 ? 'file is ' : 'files are ' ) + why );
+		} );
 		return parts.length ? parts.join( ', ' ) : 'Everything is ready to upload.';
 	}
 
@@ -5360,6 +6169,13 @@
 			showLog: false,
 			showNearby: true,
 			showDuplicates: true,
+			// Whether a row opens with source, author, licence, location and
+			// "Other information" already on screen. Remembered, because the
+			// people who need one of those fields need it on every file.
+			showAllFields: false,
+			// The strip of categories this batch already uses, offered back as
+			// buttons under the Categories field.
+			reuseCategories: true,
 			keepBytes: true,                 // copy the files into the browser
 			prestash: true,                  // send the bytes before they are needed
 			tidyPublished: true,             // finished work leaves the list
@@ -5405,9 +6221,9 @@
 		if ( !stored || typeof stored !== 'object' || Array.isArray( stored ) ) {
 			return out;
 		}
-		[ 'showLog', 'showNearby', 'showDuplicates', 'keepBytes',
-			'licensesSeeded', 'folderHintSeen', 'prestash',
-			'tidyPublished' ].forEach( function ( key ) {
+		[ 'showLog', 'showNearby', 'showDuplicates', 'showAllFields',
+			'reuseCategories', 'keepBytes', 'licensesSeeded', 'folderHintSeen',
+			'prestash', 'tidyPublished' ].forEach( function ( key ) {
 				if ( typeof stored[ key ] === 'boolean' ) {
 					out[ key ] = stored[ key ];
 				}
@@ -5493,6 +6309,24 @@
 		} );
 	}
 
+	/**
+	 * Write the settings page a moment after the last change.
+	 *
+	 * The settings panel has its own debounce, because one edit per keystroke
+	 * was being posted to Commons. A setting changed from OUTSIDE that panel,
+	 * which is what the row's own "Fields that come from the batch settings"
+	 * toggle does, needs the same courtesy and the same silence when the page
+	 * cannot be written: a display preference is not worth a red message.
+	 */
+	var settingsSaveTimer = null;
+
+	function saveSettingsSoon() {
+		clearTimeout( settingsSaveTimer );
+		settingsSaveTimer = setTimeout( function () {
+			saveSettings().then( null, function () {} );
+		}, 2000 );
+	}
+
 	/** Everything the settings decide about what is on screen. */
 	function applySettings() {
 		var wanted = !settings || settings.keepBytes !== false;
@@ -5532,6 +6366,8 @@
 		Object.keys( rows ).forEach( function ( id ) {
 			rows[ id ].applyVisibility();
 		} );
+		// A strip switched back on has to be filled, not merely shown.
+		refreshCategoriesUsed();
 	}
 
 	/* -------------------------------------------------------------- presets */
@@ -5747,6 +6583,7 @@
 					rows[ snapshot.job.id ].refreshStatus();
 				}
 			} );
+			refreshCategoriesUsed();
 			updateSummary();
 			mw.notify( 'Put back as they were.' );
 		} );
@@ -5755,6 +6592,9 @@
 			') to ' + plural( targets.length, 'file' ) + '. ' ),
 		undoApply.$element ) );
 		updateSummary();
+		// A preset carries categories, and rebuildForm writes them straight
+		// into the widget, so nothing here goes through onChange either.
+		refreshCategoriesUsed();
 		pump();
 		return targets.length;
 	}
@@ -5917,6 +6757,16 @@
 
 		this.check = new OO.ui.CheckboxInputWidget( { selected: false } );
 		this.check.on( 'change', function () {
+			// Unticking a file takes back the request to publish it. Pressing
+			// "Publish the ticked files" straight after copying a description
+			// down leaves the whole group waiting out its settle window, and
+			// noticing a mistake in that moment and unticking the file is the
+			// clearest way there is of saying no. Without this the file went
+			// up a few seconds later anyway.
+			if ( !row.check.isSelected() && row.job.publishNow ) {
+				row.job.publishNow = false;
+				saveJob( row.job );
+			}
 			updateSummary();                 // the toolbar depends on the selection
 		} );
 		// Shift-click ticks everything between the last click and this one.
@@ -6015,6 +6865,10 @@
 			job.attempts = 0;
 			job.retryAt = 0;
 			job.error = null;
+			// Asked for by hand, so the file gets its courtesy back too. The
+			// flag is what stops a hard prestash failure being tried for ever,
+			// and leaving it on would have silently withdrawn it for good.
+			job.prestashFailed = false;
 			job.publishNow = true;
 			setState( job, fullyStashed( job ) ? STATES.STASHED : STATES.NEW );
 			pump();
@@ -6252,6 +7106,10 @@
 		// save. saveJob() refuses to write a cancelled job, so nothing still in
 		// flight can resurrect it either.
 		doomed.forEach( function ( job ) {
+			// A binned file is not one the user is still asking to publish.
+			// Undo puts the row back and pumps, and a standing request would
+			// have published it on the spot, out of a waiting queue.
+			job.publishNow = false;
 			deleteJob( job.id );
 		} );
 		// The offer itself still runs out, so the memory is not held for ever.
@@ -6273,6 +7131,8 @@
 		mw.notify( $( '<span>' ).append(
 			document.createTextNode( 'Removed ' + label + '. ' ), undo.$element
 		) );
+		// A file that has left the queue stops lending it its categories.
+		refreshCategoriesUsed();
 	}
 
 	Row.prototype.removeJob = function () {
@@ -6308,6 +7168,25 @@
 			this.nearbyToggle.toggle( settings.showNearby !== false &&
 				!!jobCoords( this.job ) );
 		}
+		// The advanced half of the form is a preference, not a property of this
+		// file, so every row agrees about it and the answer is remembered.
+		// RoyZuo, 2026-09-19: he puts {{Personality rights}} on files that show
+		// someone who is not a public figure, which lives in "Other
+		// information", and kept reaching the middle of a batch before
+		// remembering that the field was behind a toggle he had to press again
+		// on every row.
+		if ( this.$moreBox ) {
+			this.$moreBox.toggle( !!settings.showAllFields );
+		}
+		if ( this.$catsUsed ) {
+			// Only the visibility here. Working out WHICH categories the batch
+			// uses is one pass over every file, and applyVisibility runs on
+			// every status refresh of every row; refreshCategoriesUsed is the
+			// debounced path that fills it, and applySettings calls it.
+			this.$catsUsed.toggle( settings.reuseCategories !== false &&
+				this.$catsUsed.children().length > 0 );
+
+		}
 	};
 
 	Row.prototype.refreshPresetTag = function () {
@@ -6339,19 +7218,30 @@
 		// for something that will never be read: publishing works from the
 		// filekey alone, which is what processJob() does.
 		if ( !bound && job.state !== STATES.DONE && !fullyStashed( job ) ) {
-			// Which of the three reasons it is decides what can be done about
-			// it, so it is said rather than left to be guessed at.
+			// Which of the reasons it is decides what can be done about it, so
+			// it is said rather than left to be guessed at.
 			var why = job.bytesLost ?
 				'The browser dropped its copy of this file. ' :
 				( !job.stored && storageFull ?
 					'No copy was kept: the browser storage was full. ' : '' );
-			// The way out is a button in THIS row, so the note names it rather
-			// than sending the reader back up the page to look for one.
-			notes.push( why + ( folderResumeAvailable ?
-				'Press Reconnect above, or the magnifier in this row to find it ' +
-					'in a folder' :
-				'Not on this computer any more: press the magnifier in this row ' +
-					'to find it in a folder' ) );
+			if ( job.bytesChanged ) {
+				// Neither lost nor missing: the file is still where it was, and
+				// it is no longer the one the browser was handed. Saying "not
+				// on this computer any more" about it would send the user
+				// looking for something that is right there.
+				notes.push( 'This file changed on disk after it was picked, so ' +
+					'the browser would not send it. Press the magnifier in this ' +
+					'row' + ( folderResumeAvailable ? ', or Reconnect above,' : '' ) +
+					' to take the version that is there now' );
+			} else {
+				// The way out is a button in THIS row, so the note names it
+				// rather than sending the reader back up the page to look for one.
+				notes.push( why + ( folderResumeAvailable ?
+					'Press Reconnect above, or the magnifier in this row to find it ' +
+						'in a folder' :
+					'Not on this computer any more: press the magnifier in this row ' +
+						'to find it in a folder' ) );
+			}
 		}
 		if ( !bound && fullyStashed( job ) && job.state !== STATES.DONE ) {
 			// Commons keeps a stashed file for about six hours. Saying so is the
@@ -6382,10 +7272,12 @@
 				'until you press Publish' );
 		}
 		if ( job.prestashFailed && job.state === STATES.NEW ) {
-			// Sending ahead of time does not wait for Publish, so neither does
-			// trying again. Saying "when the queue starts" sent the reader to
-			// press a button that had nothing to do with it.
-			notes.push( 'It will be sent again by itself in a moment' );
+			// It used to say "it will be sent again by itself in a moment",
+			// which was true of the retryable failures and false of these: the
+			// flag is set only when sending it again cannot help, and the
+			// promise was what kept it being sent again.
+			notes.push( 'It could not be sent ahead of time. It will go with ' +
+				'the rest when you press Publish' );
 		}
 		if ( job.duplicateOf ) {
 			notes.push( 'Already on Commons as ' + job.duplicateOf +
@@ -6585,7 +7477,14 @@
 					// the job stuck in ERROR no matter what it was renamed to.
 					job.warnings = null;
 					job.ignorewarnings = false;
+					// And the refusal to send it ahead of time was about the
+					// old name as well, when it was the name Commons refused.
+					job.prestashFailed = false;
 					checkTitles( [ job ] );
+				}
+				if ( key === 'categories' ) {
+					// A name typed on one file is offered to the rest.
+					refreshCategoriesUsed();
 				}
 				pump();
 			};
@@ -6608,7 +7507,10 @@
 				return !entry.removed;
 			} ).map( function ( entry ) {
 				return {
-					lang: entry.lang.getValue().trim().toLowerCase() || 'en',
+					// settledValue(), not getValue(): a box that has just been
+					// clicked into is empty on purpose and still means the code
+					// it held, and this writes straight into the file.
+					lang: entry.lang.settledValue().trim().toLowerCase() || 'en',
 					text: entry.text.getValue()
 				};
 			} );
@@ -6636,11 +7538,18 @@
 		 */
 		function watchLanguage( input, show ) {
 			function check() {
-				var problem = languageProblem( input.getValue(), knownLanguages );
+				var problem = input.problemNow ?
+					input.problemNow() :
+					languageProblem( input.getValue(), knownLanguages );
 				input.setValidityFlag( !problem );
 				show( problem );
 			}
 			input.on( 'change', check );
+			// problemNow() means one thing with the caret in the box and
+			// another with it outside, so both moments are worth asking again.
+			// Bound after makeLanguageInput's own handlers, which is what makes
+			// this run once they have decided what the box now holds.
+			input.$input.on( 'focus blur', check );
 			// The list of languages arrives from the wiki, so the same value is
 			// checked again once it is here. Until then only its shape is known.
 			loadLanguages().then( check );
@@ -6665,7 +7574,7 @@
 				entry.$element.remove();
 				readDescriptions();
 			} );
-			entry.lang.on( 'change', readDescriptions );
+			entry.lang.onRealChange( readDescriptions );
 			entry.text.on( 'change', readDescriptions );
 			entry.lang.$element.addClass( 'cbu-desc-lang' );
 			entry.$problem = $( '<div>' ).addClass( 'cbu-field-problem' ).hide();
@@ -6925,6 +7834,19 @@
 		this.fCats.on( 'change', onChange( 'categories', function () {
 			return row.fCats.getValue();
 		} ) );
+		// The strip of categories this batch already uses, hung off the field
+		// itself: a FieldsetLayout only takes FieldLayouts, and this belongs
+		// under Categories rather than beside it.
+		this.$catsUsed = $( '<div>' ).addClass( 'cbu-cats-used' ).hide();
+		// Reset with it. rebuildForm() runs buildForm again on the same Row, so
+		// a map kept from the previous build would hold buttons that are no
+		// longer in the document, and every one of them would be treated as
+		// already drawn and never appear again.
+		this.catsDrawn = {};
+		this.catsField = new OO.ui.FieldLayout( this.fCats, {
+			label: 'Categories', align: 'top'
+		} );
+		this.catsField.$element.append( this.$catsUsed );
 
 		this.fLocation = new OO.ui.TextInputWidget( {
 			value: m.location || '', placeholder: 'lat lon, e.g. 10.5 -66.9'
@@ -7082,7 +8004,7 @@
 					label: 'Description', align: 'top', classes: [ 'cbu-wide' ],
 					help: 'The small box is the language code. Add a line for ' +
 						'each language this file is described in.' } ),
-				new OO.ui.FieldLayout( this.fCats, { label: 'Categories', align: 'top' } ),
+				this.catsField,
 				this.dateField
 			]
 		} );
@@ -7239,16 +8161,41 @@
 		} );
 
 		// The advanced half of the form is one thing, shown or hidden together.
-		this.$moreBox = $( '<div>' ).addClass( 'cbu-more-box' ).append(
-			this.moreFields.$element, this.paramFields.$element
-		).hide();
+		this.$moreBox = $( '<div>' ).addClass( 'cbu-more-box' )
+			.append( this.moreFields.$element, this.paramFields.$element )
+			.toggle( !!( settings && settings.showAllFields ) );
 
 		var moreToggle = new OO.ui.ButtonWidget( {
 			label: 'Fields that come from the batch settings',
-			framed: false, icon: 'ellipsis'
+			framed: false, icon: 'ellipsis',
+			title: 'Source, author, licence, location and other information. ' +
+				'This opens them on every row and is remembered, so a field ' +
+				'you need on one file is there for the rest of the batch and ' +
+				'for the next one.'
 		} );
 		moreToggle.on( 'click', function () {
-			row.$moreBox.toggle();
+			if ( !settings ) {
+				row.$moreBox.toggle();       // the page has not answered yet
+				return;
+			}
+			settings.showAllFields = !settings.showAllFields;
+			applySettings();                 // every row, not only this one
+			// The same choice has a checkbox in Settings, and that panel is
+			// filled once at start-up, so it has to be told. ONE box, not
+			// fillSettingsForm(), which also redraws the licence list and
+			// would throw away a licence the user was in the middle of
+			// editing on the other screen.
+			if ( dialog && dialog.syncFieldsBox ) {
+				dialog.syncFieldsBox();
+			}
+			// Through the panel's own timer when there is one, so a toggle and
+			// a settings edit inside the same two seconds are one write to
+			// Commons rather than two racing each other.
+			if ( dialog && dialog.scheduleSettingsSave ) {
+				dialog.scheduleSettingsSave();
+			} else {
+				saveSettingsSoon();
+			}
 		} );
 		this.moreToggle = moreToggle;
 
@@ -7373,7 +8320,104 @@
 		this.built = true;
 		this.applyMode();
 		this.updateNearbyVisibility();
+		this.renderCategoriesUsed( catsUsedList );
+		refreshCategoriesUsed();             // in case this row is the first
+
 		this.applyVisibility();
+	};
+
+	/**
+	 * Offer the categories this batch already uses, as buttons.
+	 *
+	 * Updated IN PLACE: a name already drawn only has its state flipped, a new
+	 * one is appended at the end, and nothing is reordered or taken away while
+	 * the row lives. A button that moves out from under the pointer while
+	 * somebody is clicking down a small batch is worse than no button, and
+	 * stable positions are the thing this tool was thanked for.
+	 *
+	 * @param {string[]} list From batchCategories()
+	 */
+	Row.prototype.renderCategoriesUsed = function ( list ) {
+		if ( !this.built || !this.$catsUsed ) {
+			return;
+		}
+		var row = this,
+			wanted = list || [],
+			drawn = this.catsDrawn || ( this.catsDrawn = {} ),
+			mine = {};
+		this.fCats.getValue().forEach( function ( name ) {
+			mine[ templateKey( name ) ] = true;
+		} );
+		var live = {};
+		wanted.forEach( function ( name ) {
+			var key = templateKey( name ),
+				$button = drawn[ key ];
+			live[ key ] = true;
+			if ( !$button ) {
+				$button = $( '<button>' ).attr( 'type', 'button' )
+					.addClass( 'cbu-cat-chip' ).text( name )
+					.on( 'click', function () {
+						row.addCategory( name );
+					} );
+				drawn[ key ] = $button;
+				row.$catsUsed.append( $button );
+			}
+			// A chip already on this file stays on screen and goes quiet,
+			// rather than being taken away, so the strip does not reflow under
+			// the pointer as it is used.
+			$button.prop( 'disabled', !!mine[ key ] ).attr( 'title', mine[ key ] ?
+				'Already on this file' : 'Add this category to this file' );
+		} );
+		// A name no file in the queue carries any more is taken out, which is
+		// also what keeps the strip to CATS_USED_MAX. Appending only would
+		// have grown it to every category the batch ever used, each with the
+		// disabled state and the tooltip it happened to have when it left.
+		Object.keys( drawn ).forEach( function ( key ) {
+			if ( !live[ key ] ) {
+				drawn[ key ].remove();
+				delete drawn[ key ];
+			}
+		} );
+		this.$catsUsed.toggle( wanted.length > 0 &&
+			( !settings || settings.reuseCategories !== false ) );
+	};
+
+	/**
+	 * Put one category on this file, from the reuse strip.
+	 *
+	 * The write is done by hand under the syncing guard instead of being left
+	 * to the widget's own 'change' event. setValue() on a TagMultiselectWidget
+	 * clears its items before adding them back, and each step emits 'change',
+	 * so the handler would first store an EMPTY category list on the job and
+	 * save it, with the real list arriving only afterwards. A reload inside
+	 * that window would have published the file with no categories at all.
+	 *
+	 * @param {string} name
+	 */
+	Row.prototype.addCategory = function ( name ) {
+		var job = this.job,
+			key = templateKey( name ),
+			already = this.fCats.getValue().some( function ( have ) {
+				return templateKey( have ) === key;
+			} );
+		if ( already ) {
+			return;
+		}
+		var next = this.fCats.getValue().concat( [ name ] );
+		this.syncing = true;
+		try {
+			this.fCats.setValue( next );
+		} finally {
+			this.syncing = false;
+		}
+		job.meta.categories = this.fCats.getValue();
+		clearError( job );
+		job.editedAt = Date.now();
+		saveJob( job );
+		this.refreshPreview();
+		this.refreshStatus();
+		refreshCategoriesUsed();
+		pump();
 	};
 
 	/**
@@ -7402,6 +8446,11 @@
 		var row = this,
 			job = this.job;
 		this.$nearby.empty();
+		// An item a file in this batch has just been given to is no longer an
+		// item without an image, whatever the cached answer still says.
+		items = ( items || [] ).filter( function ( item ) {
+			return !imagedItems[ item.qid ];
+		} );
 		if ( !items.length ) {
 			this.$nearby.text( jobCoords( job ) ?
 				'Every Wikidata item within ' + ( NEARBY_RADIUS_KM * 1000 ) +
@@ -7424,10 +8473,16 @@
 			// The list is usually opened BEFORE the file is published, so the
 			// button has to come alive when that happens rather than staying
 			// frozen at the state it was rendered in.
+			// Which item this button writes to, so that every OTHER row offering
+			// the same item can be put out of action the moment it is taken.
+			use.cbuQid = item.qid;
 			row.nearbyButtons.push( use );
 			use.on( 'click', function () {
 				use.setDisabled( true ).setLabel( 'Writing…' );
 				setP18( item.qid, job.pageTitle || job.meta.filename ).then( function () {
+					// First, so that this button's own label is still 'Writing…'
+					// and it is left for the line below to finish.
+					markItemImaged( item.qid );
 					use.setLabel( 'Done, P18 set' );
 					mw.notify( item.label + ' now points at this file.' );
 				}, function ( code ) {
@@ -7464,16 +8519,16 @@
 		if ( !this.built ) {
 			return;
 		}
+		// The extra fields are NOT snapshotted here any more. They are a
+		// preference now, buildForm opens them from it and applyVisibility
+		// keeps every row agreeing about it, and restoring a remembered state
+		// on top of that made two authorities for one div.
 		var openSections = {
-			more: this.$moreBox && this.$moreBox.is( ':visible' ),
 			preview: this.$preview && this.$preview.is( ':visible' )
 		};
 		this.built = false;
 		this.body.$element.empty();
 		this.buildForm();
-		if ( openSections.more ) {
-			this.$moreBox.show();
-		}
 		if ( openSections.preview ) {
 			this.$preview.text( buildWikitext( this.job ) ).show();
 		}
@@ -7649,6 +8704,52 @@
 				} ) };
 		} );
 
+		// Eleven of the fourteen boxes start ticked, and the common reason to
+		// open this panel part way through a batch is to carry ONE field
+		// across. RoyZuo reported on 2026-09-19 that he adds
+		// {{Personality rights}} to the first file and then has to untick nine
+		// or ten boxes one at a time before he can copy it. The set that is
+		// left stands until it is changed, because the panel does not re-tick
+		// the boxes when it reopens, so his loop becomes clear once, tick the
+		// one field, and after that only the copying.
+		//
+		// The way back is "the usual fields" rather than "all of them". Three
+		// of the fourteen are shipped unticked because copying them is
+		// normally wrong, the date and the location because they are about the
+		// individual photograph, and the whole hand written page because it
+		// makes every file below say what this one says. A button that arms
+		// all three at once, next to a Copy that acts on a hundred files,
+		// buys nothing that ticking three boxes does not.
+		function tickEvery( state ) {
+			self.checks.forEach( function ( c ) {
+				// Only the field boxes. `nameSeries` wears the same kind of
+				// box and RENAMES files, and toggle() ticks it deliberately
+				// when the selection holds names Commons refuses.
+				c.box.setSelected( state === null ? !c.field.off : state );
+			} );
+		}
+		this.tickUsual = new OO.ui.ButtonWidget( {
+			label: 'the usual fields', framed: false,
+			title: 'Tick the fields that are ticked when this panel is new. ' +
+				'The date, the location and the hand written page stay out, ' +
+				'because those belong to one photograph rather than to a batch.'
+		} );
+		this.tickNone = new OO.ui.ButtonWidget( {
+			label: 'none', framed: false,
+			title: 'Clear every field box, then tick the one field you came ' +
+				'to copy. This does not touch "Name, numbered" below.'
+		} );
+		this.tickUsual.on( 'click', function () {
+			tickEvery( null );
+		} );
+		this.tickNone.on( 'click', function () {
+			tickEvery( false );
+		} );
+		this.$tick = $( '<div>' ).addClass( 'cbu-tick-row' ).append(
+			$( '<span>' ).addClass( 'cbu-tick-label' ).text( 'Fields to copy, tick' ),
+			this.tickUsual.$element, this.tickNone.$element
+		);
+
 		// The destination name is the one thing that CANNOT be copied as it
 		// stands: two files may not share a title. What people actually want,
 		// and what UploadWizard's own copy does not offer, is the name plus a
@@ -7722,6 +8823,7 @@
 		this.panel.$element.append(
 			this.heading.$element,
 			this.fromCommonsField.$element,
+			this.$tick,
 			this.fieldset.$element,
 			$( '<div>' ).addClass( 'cbu-copy-actions' )
 				.append( this.apply.$element, this.cancel.$element )
@@ -8050,9 +9152,19 @@
 
 	function addFiles( fileList ) {
 		var byIdentity = {},
+			// Same rule as bindFiles(): a job whose file was caught changing on
+			// disk cannot be recognised by identity any more, so it is matched
+			// by name, and nothing else is. Without it, choosing the folder
+			// again to rescue one changed photograph listed it a second time
+			// and left the stuck row exactly as stuck.
+			changed = {},
 			fresh = [];
 		jobs.forEach( function ( j ) {
 			byIdentity[ j.identity ] = j;
+			if ( j.bytesChanged && !blobs[ j.id ] && j.state !== STATES.DONE &&
+				!changed[ j.name ] ) {
+				changed[ j.name ] = j;
+			}
 		} );
 
 		// A file removed a moment ago and dragged straight back in is the SAME
@@ -8071,12 +9183,24 @@
 		// BEFORE this call is a different thing, and is nearly always the same
 		// folder being chosen a second time.
 		var seenNow = {},
-			already = 0;
+			already = 0,
+			mended = 0;
 
 		Array.prototype.forEach.call( fileList, function ( file ) {
 			var id = identity( file ), job = byIdentity[ id ],
 				firstHere = !seenNow[ id ];
 			seenNow[ id ] = true;
+			if ( !job && changed[ file.name ] ) {
+				// The one case where a name is enough: this job's file was
+				// caught changing on disk, and the new size and date are what
+				// it is being offered under now. Taken once, so a folder
+				// holding two files of that name still adds the second.
+				var mend = changed[ file.name ];
+				delete changed[ file.name ];
+				adoptBytes( mend, file );
+				mended++;
+				return;
+			}
 			if ( !job && byPending[ id ] && restoreRemoved( byPending[ id ] ) ) {
 				var back = jobs.filter( function ( j ) {
 					return j.identity === id;
@@ -8147,6 +9271,15 @@
 				( fresh.length ?
 					plural( fresh.length, 'new file was', 'new files were' ) + ' added.' :
 					'Nothing new was added.' ) );
+		}
+		if ( mended ) {
+			// It is not a new file and it is not one already in the list, so
+			// neither of the counts above would have mentioned it, and a row
+			// silently coming back to life is the kind of thing a user checks
+			// twice.
+			mw.notify( plural( mended, 'file that had changed on disk was',
+				'files that had changed on disk were' ) +
+				' taken again in the version that is there now.' );
 		}
 		updateSummary();
 		pump();                              // rebound files may be ready to go
@@ -8357,7 +9490,23 @@
 				( jobs.length ? 'Tick some files first' : 'Add some files first' ) );
 			dialog.selectionMenu.setLabel( selected ?
 				'With ' + plural( selected, 'selected file' ) : 'With selected' );
+			// How many of the ticked files would actually go, which is the
+			// number worth knowing before pressing it and the one that differs
+			// from "the ones I ticked".
+			var goNow = selectedJobs().filter( eligibleSoon ).length;
 			dialog.selectionMenu.getMenu().getItems().forEach( function ( item ) {
+				if ( item.getData() === 'publish' ) {
+					// Not disabled when nothing can go. OOUI will not choose a
+					// disabled item, so greying it out here made the handler's
+					// "none of these can go yet, and here is why" unreachable,
+					// which is the one moment the user needs it.
+					item.setDisabled( !selected );
+					item.setLabel( goNow ?
+						'Publish ' + plural( goNow, 'file' ) +
+							' now, and nothing else' :
+						'Publish these files now, and nothing else' );
+					return;
+				}
 				item.setDisabled( item.getData() === 'copy' ?
 					selected < 2 : !selected );
 			} );
@@ -8390,6 +9539,13 @@
 		if ( dialog.renameButton ) {
 			dialog.renameButton.setDisabled( !selected );
 			dialog.renameButton.setTitle( '' );
+		}
+		if ( dialog.publishSelectedButton ) {
+			dialog.publishSelectedButton.setDisabled( !selected );
+			dialog.publishSelectedButton.setTitle( selected ?
+				'Only these go. The queue stays where it is, so the files you ' +
+					'have not described yet are still safe to work on.' :
+				'Tick the files to publish first' );
 		}
 		if ( dialog.dupButton ) {
 			dialog.dupButton.setDisabled( hashing || !withBytes );
@@ -8856,6 +10012,63 @@
 			pump();
 		} );
 
+		/*
+		 * Publish the ticked files, and only those.
+		 *
+		 * RoyZuo, 2026-09-19: he uploads "a big batch of small batches", a
+		 * dozen people photographed at one event. He describes the first file
+		 * of a small batch and copies it down, which also writes over the files
+		 * below that belong to another small batch, and he means to. What he
+		 * could not do was publish only the ones the description actually fits
+		 * before correcting the rest: "i cannot only upload CD when i've
+		 * described CDE".
+		 *
+		 * No second queue and no per-file flag of its own. `publishNow` is the
+		 * mechanism Retry and "Publish anyway" already use for one file asked
+		 * for by name; this asks for several at once. The queue itself stays
+		 * where it was, waiting, so describing the rest is still safe.
+		 */
+		dlg.publishSelectedButton = new OO.ui.ButtonWidget( {
+			label: 'Publish the ticked files'
+		} );
+		dlg.publishSelectedButton.on( 'click', function () {
+			var plan = publishPlan( selectedJobs(), eligibleSoon, STATES ),
+				going = plan.going,
+				held = plan.held;
+			// Whatever cannot go is marked either way. Flagging only when
+			// NOTHING could go meant that "2 other ticked files stayed" named
+			// a number and pointed at nothing.
+			markOffenders( held );
+			if ( !going.length ) {
+				if ( held.length ) {
+					focusJob( held[ 0 ] );
+				}
+				mw.notify( held.length ?
+					'None of the ticked files can go yet. ' +
+						plural( held.length, 'file is', 'files are' ) +
+						' marked below, with the reason on the row.' :
+					'Those files are on their way up or published already.',
+				{ type: 'warn' } );
+				return;
+			}
+			going.forEach( function ( job ) {
+				job.publishNow = true;
+			} );
+			// The user is asking for work again, so the banner about a dead
+			// session is answered by the asking, exactly as Publish answers it.
+			sessionLost = false;
+			logEvent( 'publishing the ticked files', { files: going.length,
+				already: plan.already.length, held: held.length,
+				queuePaused: paused } );
+			pump();
+			mw.notify( 'Publishing ' + plural( going.length, 'ticked file' ) +
+				'. ' + ( plan.already.length ? plural( plan.already.length,
+					'other ticked file' ) + ' already on the way. ' : '' ) +
+				( held.length ? plural( held.length, 'ticked file' ) +
+					' cannot go yet and is marked below. ' : '' ) +
+				'The rest of the queue is untouched.' );
+		} );
+
 		dlg.selectAll = new OO.ui.ButtonWidget( { label: 'Select all' } );
 		dlg.selectAll.on( 'click', function () {
 			var target = selectedJobs().length !== jobs.length;
@@ -9074,8 +10287,8 @@
 			function checkPresetLanguage() {
 				// A preset may deliberately leave the language alone, and an
 				// empty box is how it says so, that is not a problem to report.
-				var problem = fLang.getValue().trim() ?
-					languageProblem( fLang.getValue(), knownLanguages ) : null;
+				var problem = fLang.settledValue().trim() ?
+					fLang.problemNow() : null;
 				fLang.setValidityFlag( !problem );
 				fLangField.setNotices( problem ? [ problem ] : [] );
 			}
@@ -9125,7 +10338,7 @@
 						author: fAuthor.getValue().trim(),
 						license: fLicense.getValue(),
 						licenseCustom: fLicenseCustom.getValue().trim(),
-						lang: fLang.getValue().trim(),
+						lang: fLang.settledValue().trim(),
 						categories: fCats.getValue(),
 						location: fLocation.getValue().trim(),
 						extra: fExtra.getValue().trim()
@@ -9676,15 +10889,28 @@
 			// the next press of Check has it.
 			checkTemplates( jobs );
 			var report = validateBatch( jobs, blobs );
+			// Only the files with something to press. A file uploading right
+			// now is also "not ready", and treating that as a problem would
+			// flag half the batch in the middle of a healthy run.
+			var stopped = ( report.notReady || [] ).filter( function ( entry ) {
+				return entry.job.state === STATES.ERROR;
+			} ).map( function ( entry ) {
+				return entry.job;
+			} );
 			mw.notify( describeReport( report ), {
-				type: report.noDescription.length || report.duplicate.length ?
-					'warn' : 'success'
+				type: report.noDescription.length || report.duplicate.length ||
+					stopped.length ? 'warn' : 'success'
 			} );
 			// "See the rows" is useless advice in a list of three hundred. Mark
 			// them, take the user to the first one, and offer to hide the rest.
 			var offenders = [].concat( report.unacceptable || [], report.noLicense || [],
 				report.noDescription, report.duplicate, report.nameTaken,
-				report.clashing || [], report.missingTemplate || [] );
+				report.clashing || [], report.missingTemplate || [],
+				// A file stopped by an error has nothing wrong with its fields,
+				// so it was in none of these lists and the user was told to
+				// "see the rows" without being told which. Its row is where the
+				// Retry button is.
+				stopped );
 			markOffenders( offenders );
 			offenders.forEach( function ( job ) {
 				if ( rows[ job.id ] ) {
@@ -9787,6 +11013,8 @@
 			icon: 'menu',
 			label: 'With selected',
 			menu: { items: [
+				new OO.ui.MenuOptionWidget( { data: 'publish',
+					label: 'Publish these files now, and nothing else' } ),
 				new OO.ui.MenuOptionWidget( { data: 'expand', label: 'Open the details' } ),
 				new OO.ui.MenuOptionWidget( { data: 'copy',
 					label: 'Copy metadata from the first ticked file' } ),
@@ -9800,7 +11028,9 @@
 		dlg.selectionMenu.getMenu().on( 'choose', function ( item ) {
 			var action = item.getData();
 			dlg.selectionMenu.getMenu().selectItem( null );
-			if ( action === 'expand' ) {
+			if ( action === 'publish' ) {
+				dlg.publishSelectedButton.emit( 'click' );
+			} else if ( action === 'expand' ) {
 				dlg.expandButton.emit( 'click' );
 			} else if ( action === 'copy' ) {
 				dlg.copyButton.emit( 'click' );
@@ -9870,7 +11100,7 @@
 			dlg.copyButton.$element, dlg.copyCommonsButton.$element,
 			dlg.renameButton.$element, dlg.selectAll.$element,
 			dlg.checkButton.$element, dlg.dupButton.$element,
-			dlg.clearButton.$element
+			dlg.clearButton.$element, dlg.publishSelectedButton.$element
 		);
 		dlg.folderBar = new OO.ui.HorizontalLayout( {
 			items: [ dlg.folderButton ]
@@ -9898,6 +11128,8 @@
 				]
 			} ),
 			showLog = new OO.ui.CheckboxInputWidget(),
+			showAllFields = new OO.ui.CheckboxInputWidget(),
+			reuseCats = new OO.ui.CheckboxInputWidget(),
 			showNearby = new OO.ui.CheckboxInputWidget(),
 			showDuplicates = new OO.ui.CheckboxInputWidget(),
 			keepBytesBox = new OO.ui.CheckboxInputWidget(),
@@ -9931,6 +11163,8 @@
 			try {
 			themeInput.setValue( settings.theme );
 			showLog.setSelected( !!settings.showLog );
+			showAllFields.setSelected( !!settings.showAllFields );
+			reuseCats.setSelected( settings.reuseCategories !== false );
 			showNearby.setSelected( settings.showNearby !== false );
 			showDuplicates.setSelected( settings.showDuplicates !== false );
 			keepBytesBox.setSelected( settings.keepBytes !== false );
@@ -9961,6 +11195,8 @@
 			}
 			settings.theme = themeInput.getValue();
 			settings.showLog = showLog.isSelected();
+			settings.showAllFields = showAllFields.isSelected();
+			settings.reuseCategories = reuseCats.isSelected();
 			settings.showNearby = showNearby.isSelected();
 			settings.showDuplicates = showDuplicates.isSelected();
 			settings.keepBytes = keepBytesBox.isSelected();
@@ -9969,7 +11205,10 @@
 			settings.chunkSize = chunkInput.getValue();
 			// An empty box hands the choice back to the interface language; a
 			// half-typed code is not a choice at all and must not be stored.
-			var wantedLang = String( langInput.getValue() || '' ).trim().toLowerCase();
+			// settledValue(), so that a box merely clicked into does not read
+			// as "follow the interface" and save that over a chosen language.
+			var wantedLang = String( langInput.settledValue() || '' )
+				.trim().toLowerCase();
 			if ( !wantedLang ) {
 				settings.lang = '';
 				defaults.lang = uiLanguage();
@@ -9982,6 +11221,17 @@
 			applySettings();
 			// One edit per keystroke was being posted to Commons. Wait for the
 			// typing to stop before writing a wiki page.
+			scheduleSave();
+		}
+
+		/**
+		 * Write the settings page once the changes stop.
+		 *
+		 * One edit per keystroke was being posted to Commons. Shared with the
+		 * row toggle through dlg.scheduleSettingsSave, so there is one timer
+		 * and one write however the preference was changed.
+		 */
+		function scheduleSave() {
 			settingsSaved.setLabel( 'Not saved yet…' );
 			clearTimeout( settingsTimer );
 			settingsTimer = setTimeout( function () {
@@ -9993,12 +11243,17 @@
 			}, 2000 );
 		}
 
-		[ themeInput, showLog, showNearby, showDuplicates, keepBytesBox,
-			prestashBox, tidyBox, chunkInput, langInput
+		[ themeInput, showLog, showAllFields, reuseCats, showNearby,
+			showDuplicates, keepBytesBox, prestashBox, tidyBox, chunkInput
 			]
 			.forEach( function ( widget ) {
 				widget.on( 'change', readSettingsForm );
 			} );
+		// Not in the list above: the language box empties itself when it is
+		// entered and fills itself back in when it is left, and every change
+		// here schedules an edit to a page on Commons. Clicking a box and
+		// changing your mind is not a setting being changed.
+		langInput.onRealChange( readSettingsForm );
 		// The theme is applied on its own as well. It is the one setting whose
 		// effect must be instant, and it should not depend on the save path.
 		themeInput.on( 'change', function () {
@@ -10009,6 +11264,19 @@
 			applySettings();
 		} );
 		dlg.fillSettingsForm = fillSettingsForm;
+		// The row's own "Fields that come from the batch settings" button sets
+		// the same preference, so the box here has to follow it. Under the
+		// same guard as the rest of the filling, because setting a widget
+		// fires 'change' and every one of those writes the whole form back.
+		dlg.syncFieldsBox = function () {
+			filling = true;
+			try {
+				showAllFields.setSelected( !!settings.showAllFields );
+			} finally {
+				filling = false;
+			}
+		};
+		dlg.scheduleSettingsSave = scheduleSave;
 
 		var settingsDone = new OO.ui.ButtonWidget( {
 			icon: 'previous', framed: false, flags: [ 'progressive' ],
@@ -10080,6 +11348,26 @@
 						'and describe their photographs in another. Every row ' +
 						'can still be changed one at a time, and a file can ' +
 						'carry descriptions in several languages at once.'
+				} ),
+				new OO.ui.FieldLayout( showAllFields, {
+					label: 'Every field on every row', align: 'inline',
+					classes: [ 'cbu-opt' ],
+					help: 'Source, author, licence, location and other ' +
+						'information are behind one toggle on each row, ' +
+						'because a batch usually answers them once for all ' +
+						'its files. Tick this if you need one of them file by ' +
+						'file, such as {{Personality rights}} on pictures of ' +
+						'people who are not public figures. The toggle on any ' +
+						'row does the same thing and is remembered here.'
+				} ),
+				new OO.ui.FieldLayout( reuseCats, {
+					label: 'Categories already used in this batch', align: 'inline',
+					classes: [ 'cbu-opt' ],
+					help: 'Under the Categories box, the categories the other ' +
+						'files in this queue already carry, as buttons. A ' +
+						'category input cannot be pasted into, so naming the ' +
+						'same three people across a shoot otherwise means ' +
+						'typing each name again for every photograph.'
 				} ),
 				new OO.ui.FieldLayout( showNearby, {
 					label: 'Nearby subjects with no image', align: 'inline',
@@ -10178,9 +11466,25 @@
 			mw.notify( 'This browser has no clipboard for scripts. Select the ' +
 				'text and copy it by hand.', { type: 'warn' } );
 		} );
+		// After Copy, and in that order on purpose: the record cannot be got
+		// back, and the button that hands it over is the one to meet first.
+		dlg.logClear = new OO.ui.ButtonWidget( {
+			label: 'Clear the log', icon: 'trash', framed: false,
+			title: 'Start the record again from here. The queue and the files ' +
+				'are untouched; the lines are not kept, so copy them first if ' +
+				'you need them.'
+		} );
+		dlg.logClear.on( 'click', clearLog );
 		dlg.$log = $( '<div>' ).addClass( 'cbu-log-wrap' ).append(
-			dlg.logCopy.$element,
-			$( '<div>' ).addClass( 'cbu-nearby-head' ).text( 'Log' ),
+			// The heading and its two actions on one line, the actions on the
+			// right, where the eye is already going when it has finished
+			// reading the heading.
+			$( '<div>' ).addClass( 'cbu-log-head' ).append(
+				$( '<div>' ).addClass( 'cbu-nearby-head' ).text( 'Log' ),
+				$( '<div>' ).addClass( 'cbu-log-actions' ).append(
+					dlg.logCopy.$element, dlg.logClear.$element
+				)
+			),
 			dlg.$logText
 		).hide();
 
@@ -10443,6 +11747,12 @@
 		'.cbu-date-group .oo-ui-textInputWidget{flex:1 1 auto;max-width:22em}',
 		'.cbu-date-group .oo-ui-popupButtonWidget{flex:0 0 auto}',
 		'.cbu-log-wrap{margin:1em 0}',
+		'.cbu-log-head{display:flex;align-items:center;justify-content:space-between;' +
+			'gap:.5em;flex-wrap:wrap}',
+		'.cbu-log-actions{display:flex;gap:.2em;flex-wrap:wrap}',
+		// The heading carries a bottom margin for when it sits above something.
+		// On this row it sits beside something, and the margin tips it off centre.
+		'.cbu-log-head .cbu-nearby-head{margin-bottom:0}',
 		'.cbu-folders{margin:0;display:flex;flex-wrap:wrap;align-items:center;' +
 			'gap:.4em;font-size:.9em;justify-content:center}',
 		'.cbu-folders-label{color:#54595d}',
@@ -10537,8 +11847,8 @@
 			[ '.cbu-panel-head', 'border-bottom-color:#54595d' ],
 			[ '.cbu-row.cbu-drop-onto', 'background:#1b2733' ],
 			[ '.cbu-manager .cbu-nearby-item', 'border-bottom-color:#3c4043' ],
-			[ '.cbu-preset-chip', 'background:#27292d;border-color:#54595d;' +
-				'color:#eaecf0' ],
+			[ '.cbu-preset-chip,.cbu-cat-chip', 'background:#27292d;' +
+				'border-color:#54595d;color:#eaecf0' ],
 			[ '.cbu-drop-hint,.cbu-folders-label', 'color:#a2a9b1' ],
 			[ '.oo-ui-messageWidget',
 				'background:#1b1f23;border-color:#54595d;color:#eaecf0' ],
@@ -10599,6 +11909,20 @@
 		'.cbu-row.cbu-drop-onto{outline:2px solid #36c;outline-offset:-2px;' +
 			'background:#eaf3ff}',
 		'.cbu-copy-actions{margin-top:.5em}',
+		// Above the field boxes, so the way to clear them is met before the
+		// fourteen of them rather than after.
+		'.cbu-tick-row{display:flex;align-items:center;gap:.4em;margin:.4em 0 .2em}',
+		// The reuse strip under Categories. Quieter and smaller than a preset
+		// chip: these are shortcuts beside a field, not objects to pick up.
+		'.cbu-cats-used{display:flex;flex-wrap:wrap;gap:.3em;margin:.3em 0 0}',
+		'.cbu-cat-chip{font:inherit;font-size:.85em;padding:.15em .6em;' +
+			'border-radius:2px;cursor:pointer;' +
+			'border:1px solid var(--border-color-base,#c8ccd1);' +
+			'background:var(--background-color-interactive-subtle,#f8f9fa);' +
+			'color:inherit}',
+		'.cbu-cat-chip:hover:enabled{background:var(--background-color-interactive,#eaecf0)}',
+		'.cbu-cat-chip:disabled{opacity:.45;cursor:default}',
+		'.cbu-tick-label{color:var(--color-subtle,#54595d);font-size:.9em}',
 		'.cbu-preview{background:var(--background-color-neutral-subtle,#f8f9fa);' +
 			'border:1px solid var(--border-color-base,#c8ccd1);padding:.6em;' +
 			'font-size:.85em;overflow-x:auto}',
@@ -10932,6 +12256,7 @@
 			descriptionList: descriptionList,
 			hasDescription: hasDescription,
 			languageProblem: languageProblem,
+			languageOnItsWay: languageOnItsWay,
 			CUSTOM_LICENSE: CUSTOM_LICENSE,
 			parsePresets: parsePresets,
 			presetFromMeta: presetFromMeta,
@@ -10946,6 +12271,7 @@
 			metaFromJpeg: metaFromJpeg,
 			validateBatch: validateBatch,
 			describeReport: describeReport,
+			notReadyReason: notReadyReason,
 			warningText: warningText,
 			retryable: retryable,
 			CHUNK_CHOICES: CHUNK_CHOICES,
@@ -10972,6 +12298,8 @@
 			descriptionsFromWikitext: descriptionsFromWikitext,
 			fieldsFromWikitext: fieldsFromWikitext,
 			hasCopyableMeta: hasCopyableMeta,
+			batchCategories: batchCategories,
+			publishPlan: publishPlan,
 			onWorkspacePage: onWorkspacePage,
 			WORKSPACE_PAGE: WORKSPACE_PAGE
 		};
@@ -11017,6 +12345,15 @@
 			}
 			if ( job.prestashing !== undefined ) {
 				delete job.prestashing;      // written by a version that saved it
+				saveJob( job );
+			}
+			// "Publish this one now" is an answer to a question asked a moment
+			// ago, not a standing order. It is written to storage only because
+			// setState saves the whole job, and it must not survive a reload:
+			// publishing is always asked for, and a tab opened tomorrow would
+			// otherwise put files on Commons with nobody watching.
+			if ( job.publishNow ) {
+				delete job.publishNow;
 				saveJob( job );
 			}
 			// A file left stopped with no reason recorded, by a version that

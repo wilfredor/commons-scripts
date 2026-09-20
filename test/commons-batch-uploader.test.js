@@ -182,6 +182,113 @@ t( 'a storage failure is not blamed on the photograph', function () {
 		'a file that is simply too large is not going to be retried' );
 } );
 
+/* --------------------------------------------------- a file changed on disk */
+
+t( 'a file that changed under the transfer is not sent again and again', function () {
+	// Wilfredor, 2026-09-16: nine identical lines of
+	// net::ERR_UPLOAD_FILE_CHANGED against /w/api.php?action=upload. The
+	// browser sends a reference to a file rather than its bytes, and checks the
+	// size and the modification date on every read, so a photograph exported
+	// over itself while its metadata was being typed fails before the request
+	// leaves the machine. mediawiki.api sees a request that got no answer and
+	// calls it 'http', which is retryable, so the file went round the whole
+	// backoff ladder failing in exactly the same way, and the row ended up
+	// saying "http".
+	assert.ok( !lib.retryable( 'filechanged' ),
+		'nothing about the disk changes by waiting, so there is nothing to retry' );
+	assert.ok( lib.retryable( 'filerefreshed' ),
+		'the new version HAS been read back, and those bytes are worth sending' );
+} );
+
+t( 'a file that was never sent says so in words, not as a code', function () {
+	var text = lib.uploadErrorText( 'filechanged' );
+	assert.ok( /changed on disk/.test( text ), 'it has to say what happened' );
+	assert.ok( /nothing reached Commons/.test( text ),
+		'and that the file was not half published' );
+	assert.ok( /magnifier/.test( text ),
+		'and name the button in the row that undoes it' );
+	assert.strictEqual( text.indexOf( 'filechanged' ), -1,
+		'the code itself is not an explanation' );
+
+	var again = lib.uploadErrorText( 'filerefreshed' );
+	assert.ok( /from the first byte/.test( again ),
+		'a restart is not a failure, but it is worth saying it is a restart' );
+} );
+
+t( 'fresh bytes never resume into a stash made from the old ones', function () {
+	// The half-file failure of 2026-08-24, from the other end. A filekey and an
+	// offset name bytes that are already on the server; carrying on into them
+	// with a file that has been rewritten assembles the front of one photograph
+	// and the back of another, and Commons accepts it.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var fn = source.slice( source.indexOf( 'function adoptBytes( job, file' ),
+		source.indexOf( 'function noteBytesChanged( job )' ) );
+	assert.ok( /job\.filekey = null/.test( fn ) && /job\.offset = 0/.test( fn ) &&
+		/job\.stashedSize = 0/.test( fn ),
+		'the checkpoint has to go with the bytes it described' );
+	assert.ok( /job\.stored = false/.test( fn ) && /deleteBytes\( job\.id \)/.test( fn ),
+		'and so does the copy kept for the next reload, or a reload restores ' +
+		'the very bytes that could not be read' );
+	assert.ok( fn.indexOf( 'job.identity = identity( file )' ) !== -1,
+		'the file is known by name, size and date, and two of those just changed' );
+
+	// Found reviewing the fix rather than in use, which is the point of
+	// reviewing it. Three ways the repair quietly kept something of the old file.
+	assert.ok( /if \( !fromStorage \) \{[\s\S]{0,400}deleteBytes\( job\.id \)/.test( fn ),
+		'bytes that CAME from the kept copy must not have that copy dropped ' +
+		'and rewritten: a full quota between the two loses the only copy left' );
+	assert.ok( /delete exifAsked\[ job\.id \]/.test( fn ) &&
+		/delete job\.exifNow/.test( fn ),
+		'the EXIF is read once per job id, so a photograph exported again over ' +
+		'itself kept the date and the coordinates of the version it replaced' );
+	var mend = source.slice( source.indexOf( 'function usableBytes( job )' ),
+		source.indexOf( 'function classifyStashFailure' ) );
+	assert.ok( /rememberFileHandles\(/.test( mend ),
+		'the handle is remembered under the identity the file USED to have, so ' +
+		'without re-registering it the repair works once and never again' );
+} );
+
+t( 'the disk is asked before a dead connection is blamed', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var stash = source.slice( source.indexOf( 'function stash( job ) {' ),
+		source.indexOf( 'function stashFile( job, file )' ) );
+	assert.ok( stash.indexOf( 'usableBytes( job )' ) <
+		stash.indexOf( 'fileForUpload( job )' ),
+		'a file that cannot be read has to be found out before anything is sent' );
+	assert.ok( /classifyStashFailure\( job, file, code, result, deferred \)/.test( stash ),
+		'and a failed transfer has to be told apart from a lost connection' );
+	var fn = source.slice( source.indexOf( 'function classifyStashFailure' ),
+		source.indexOf( 'function stash( job ) {' ) );
+	assert.ok( /String\( code \) !== 'http'/.test( fn ),
+		'only an answerless request is worth a disk read' );
+	assert.ok( /stillReadable\( sent \)/.test( fn ),
+		'and the file actually handed to the transfer is the one to ask about' );
+} );
+
+t( 'a file whose size changed can still be picked up again', function () {
+	// The trap underneath the first one: identity is name|size|lastModified, so
+	// the change that lost the bytes also stops the queue recognising the file
+	// when it is offered back. Choosing the folder again listed the photograph
+	// a second time and left the stuck row exactly as stuck.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	[ [ 'function bindFiles( files, announce )', 'sessions */' ],
+		[ 'function addFiles( fileList )', 'function appendRow(' ]
+	].forEach( function ( pair ) {
+		var fn = source.slice( source.indexOf( pair[ 0 ] ),
+			source.indexOf( pair[ 1 ], source.indexOf( pair[ 0 ] ) ) );
+		assert.ok( /changed\[ (job|j)\.name \] = /.test( fn ),
+			pair[ 0 ] + ' has to remember the changed files by name' );
+		assert.ok( /\.bytesChanged &&/.test( fn ),
+			pair[ 0 ] + ' must match by name ONLY for a file caught changing, ' +
+			'or a second DSC_0042.jpg binds to the first one' );
+		assert.ok( /adoptBytes\( /.test( fn ),
+			pair[ 0 ] + ' has to take the new bytes properly, checkpoint and all' );
+	} );
+} );
+
 /* --------------------------------------------------------------- copyFields */
 
 t( 'copies only the requested fields', function () {
@@ -1115,6 +1222,104 @@ t( 'only values of the right shape are taken from the page', function () {
 		'a template with no description mapping would break buildWikitext' );
 } );
 
+t( 'the two display switches this feedback added are read and defaulted',
+	function () {
+		// Both added on 2026-09-19 from RoyZuo's report. A key with a default
+		// but no entry in the parse list is dropped from a stored page, so
+		// both halves are asserted, and a hand-broken value must not win.
+		var fresh = lib.parseSettings( '{}' );
+		assert.strictEqual( fresh.showAllFields, false,
+			'a row still folds the batch-wide fields away by default' );
+		assert.strictEqual( fresh.reuseCategories, true,
+			'and the categories of the batch are offered back by default' );
+		var stored = lib.parseSettings( JSON.stringify( {
+			showAllFields: true, reuseCategories: false } ) );
+		assert.strictEqual( stored.showAllFields, true );
+		assert.strictEqual( stored.reuseCategories, false );
+		var rubbish = lib.parseSettings( JSON.stringify( {
+			showAllFields: 'yes', reuseCategories: 0 } ) );
+		assert.strictEqual( rubbish.showAllFields, false );
+		assert.strictEqual( rubbish.reuseCategories, true );
+	} );
+
+t( 'both new display switches reach the Settings panel and come back',
+	function () {
+		// A checkbox that is built, laid out and never read is a setting that
+		// silently does nothing, which is how settings.lang was broken for
+		// weeks. Fill, read and bind, for each of the two.
+		var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+		var fill = source.slice( source.indexOf( 'function fillSettingsForm' ),
+			source.indexOf( 'function readSettingsForm' ) );
+		var read = source.slice( source.indexOf( 'function readSettingsForm' ),
+			source.indexOf( 'function scheduleSave' ) );
+		var bind = source.slice( source.indexOf( '[ themeInput, showLog' ),
+			source.indexOf( '[ themeInput, showLog' ) + 400 );
+		[ [ 'showAllFields', 'settings.showAllFields' ],
+			[ 'reuseCats', 'settings.reuseCategories' ]
+		].forEach( function ( pair ) {
+			assert.ok( new RegExp( pair[ 0 ] + '\\.setSelected\\(' ).test( fill ),
+				pair[ 0 ] + ' is filled from the stored settings' );
+			assert.ok( new RegExp( pair[ 1 ].replace( '.', '\\.' ) +
+				' = ' + pair[ 0 ] + '\\.isSelected\\(\\)' ).test( read ),
+			pair[ 0 ] + ' is read back out of the form' );
+			assert.ok( bind.indexOf( pair[ 0 ] ) !== -1,
+				pair[ 0 ] + ' is bound to change, or nothing would save it' );
+			assert.ok( source.indexOf( 'new OO.ui.FieldLayout( ' + pair[ 0 ] ) !== -1,
+				pair[ 0 ] + ' is actually on the screen' );
+		} );
+		// The fill happens inside the guard that exists because setting a
+		// widget fires change and every handler writes the whole form back.
+		assert.ok( fill.indexOf( 'filling = true' ) < fill.indexOf( 'showAllFields.setSelected' ),
+			'filled inside the guard, not before it' );
+	} );
+
+t( 'the extra fields are a preference, shared by every row and remembered',
+	function () {
+		// RoyZuo kept reaching the middle of a batch before remembering that
+		// "Other information", where {{Personality rights}} goes, was behind a
+		// toggle he had to press again on every row.
+		var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+		var vis = source.slice( source.indexOf( 'Row.prototype.applyVisibility' ),
+			source.indexOf( 'Row.prototype.refreshPresetTag' ) );
+		assert.ok( /this\.\$moreBox\.toggle\( !!settings\.showAllFields \)/.test( vis ),
+			'every open row reads the one answer' );
+		var toggleAt = source.indexOf( "label: 'Fields that come from the batch settings'" ),
+			toggle = source.slice( toggleAt,
+				source.indexOf( 'this.moreToggle = moreToggle', toggleAt ) );
+		assert.ok( toggle.length > 400, 'the slice must still hold the handler' );
+		assert.ok( /settings\.showAllFields = !settings\.showAllFields/.test( toggle ),
+			'the row toggle sets the preference rather than one div' );
+		assert.ok( /scheduleSettingsSave\(\)/.test( toggle ) &&
+			/saveSettingsSoon\(\)/.test( toggle ),
+			'and it is written down a moment later, through the panel\'s own ' +
+			'timer when there is one, so a toggle and a settings edit in the ' +
+			'same two seconds are one write and not two racing' );
+		assert.ok( /syncFieldsBox\(\)/.test( toggle ),
+			'the checkbox in Settings is filled once, so it has to be told' );
+		// Comments stripped: the reason the whole panel is NOT refilled is
+		// written in this handler and would satisfy a plain grep for it.
+		var toggleCode = toggle.split( '\n' ).map( function ( line ) {
+			return line.replace( /\/\/.*$/, '' );
+		} ).join( '\n' );
+		assert.ok( !/fillSettingsForm\(\)/.test( toggleCode ),
+			'but ONE box, not the whole panel, which redraws the licence ' +
+			'list and throws away a licence being edited' );
+		// And that narrow refresh has to be under the same guard as the rest
+		// of the filling, or setting the box writes the whole form back.
+		var sync = source.slice( source.indexOf( 'dlg.syncFieldsBox = function' ),
+			source.indexOf( 'dlg.syncFieldsBox = function' ) + 320 );
+		assert.ok( /filling = true;[\s\S]{0,160}showAllFields\.setSelected/.test( sync ) &&
+			/finally \{[\s\S]{0,60}filling = false/.test( sync ),
+			'guarded, and released even if setting the box throws' );
+		// rebuildForm must not restore a remembered state over the preference.
+		var rebuild = source.slice( source.indexOf( 'Row.prototype.rebuildForm' ),
+			source.indexOf( 'Row.prototype.rebuildForm' ) + 900 );
+		assert.ok( !/openSections\.more/.test( rebuild ),
+			'one authority for the extra fields, not two' );
+	} );
+
 t( 'a licence with no label is labelled by its own name', function () {
 	var out = lib.parseSettings( '{"licenses":[{"data":"PD-Japan"}]}' );
 	assert.deepStrictEqual( out.licenses, [ { data: 'PD-Japan', label: 'PD-Japan' } ] );
@@ -1176,10 +1381,12 @@ t( 'a file with no licence is refused rather than published', function () {
 /* ----------------------------------------------------------- descriptions */
 
 t( 'a description can be written in several languages', function () {
+	// One per line since 2026-09-19, asked for by RoyZuo: a page is read by
+	// people as well as by this parser. The rendered file page is the same.
 	assert.strictEqual( lib.descriptionWikitext( { descriptions: [
 		{ lang: 'en', text: 'QZSS satellite' },
 		{ lang: 'ja', text: 'みちびき' }
-	] } ), '{{en|1=QZSS satellite}}{{ja|1=みちびき}}' );
+	] } ), '{{en|1=QZSS satellite}}\n{{ja|1=みちびき}}' );
 } );
 
 t( 'a language left empty is not published', function () {
@@ -1205,7 +1412,7 @@ t( 'a single entry that is already wikitext is not wrapped again', function () {
 t( 'each language is escaped on its own', function () {
 	assert.strictEqual( lib.descriptionWikitext( { descriptions: [
 		{ lang: 'en', text: 'a | b' }, { lang: 'es', text: 'c | d' } ] } ),
-	'{{en|1=a &#124; b}}{{es|1=c &#124; d}}' );
+	'{{en|1=a &#124; b}}\n{{es|1=c &#124; d}}' );
 } );
 
 t( 'a file counts as described when any language has text', function () {
@@ -1288,6 +1495,145 @@ t( 'an unverifiable code is accepted rather than invented', function () {
 	assert.strictEqual( lib.languageProblem( 'xy', null ), null,
 		'if siteinfo could not be read we must not block a real language' );
 	assert.ok( lib.languageProblem( 'not a code', null ), 'the shape is still checked' );
+} );
+
+t( 'half a language code is not yet a wrong one', function () {
+	// Wilfredor, 2026-09-16: "deja meter caracteres de idiomas que no existen".
+	// Clicking the box put the caret inside "es", so the next keystroke made
+	// "ens" or "esn", and the red box that was meant to catch exactly that had
+	// been flashing on every first letter of every code, so it had stopped
+	// meaning anything.
+	var known = { en: 'English', es: 'Spanish', eo: 'Esperanto',
+		'pt-br': 'Brazilian Portuguese' };
+	assert.ok( lib.languageOnItsWay( 'e', known ),
+		'e is on its way to en, es and eo' );
+	assert.ok( lib.languageOnItsWay( 'pt-', known ), 'so is half a variant' );
+	assert.ok( lib.languageOnItsWay( 'es', known ), 'and a finished code' );
+	assert.ok( !lib.languageOnItsWay( 'esn', known ),
+		'no code begins with esn, so the box can say so at the n' );
+	assert.ok( !lib.languageOnItsWay( 'x', known ) );
+	assert.ok( lib.languageOnItsWay( 'esn', null ),
+		'with no list from the wiki there is nothing to say it against' );
+	assert.ok( lib.languageOnItsWay( '', known ), 'an empty box is not wrong yet' );
+	assert.ok( lib.languageOnItsWay( 'PT-BR', known ), 'case is not the point' );
+} );
+
+t( 'the language box empties on the way in and fills back in on the way out',
+	function () {
+		var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+		var box = source.slice( source.indexOf( 'function makeLanguageInput' ),
+			source.indexOf( 'function languageOnItsWay' ) );
+		var focus = box.slice( box.indexOf( '$input.on( \'focus\'' ),
+				box.indexOf( '$input.on( \'blur\'' ) ),
+			blur = box.slice( box.indexOf( '$input.on( \'blur\'' ) );
+		assert.ok( /move\( '' \)/.test( focus ),
+			'clicking the box has to clear it, or the caret lands inside the code' );
+		assert.ok( /input\.restoreTo = input\.getValue\(\)/.test( focus ),
+			'and what it held has to be remembered before it goes' );
+		assert.ok( /placeholder', input\.restoreTo/.test( focus ),
+			'the code waits in the placeholder, or an empty box looks like a loss' );
+		assert.ok( /!value && !input\.touched[\s\S]{0,500}move\( input\.restoreTo \)/
+			.test( blur ),
+			'leaving without typing has to put it straight back' );
+		assert.ok( /problem && knownLanguages && value/.test( blur ),
+			'and a box that was NOT typed in must not be told off for being empty' );
+		assert.ok( /e\.which === 8 \|\| e\.which === 46[\s\S]{0,80}touched = true/
+			.test( box ),
+			'backspace on the emptied box changes no value, so nothing else ' +
+			'hears it, and Settings could then never be put back to "follow ' +
+			'the interface language"' );
+	} );
+
+t( 'clearing the box to type in it is not the language changing', function () {
+	// The trap underneath the fix. Every listener on that widget acts: one
+	// writes the metadata of the file and restarts its publish timer, another
+	// schedules an edit to a settings page on Commons, where an empty box means
+	// "follow the interface language". Clicking the box and changing your mind
+	// would have saved that.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var box = source.slice( source.indexOf( 'function makeLanguageInput' ),
+		source.indexOf( 'function languageOnItsWay' ) );
+	assert.ok( /function move\( value \) \{\s*input\.moving = true;/.test( box ),
+		'the clearing and the putting back go through one place that flags them' );
+	assert.ok( /input\.onRealChange = function/.test( box ) &&
+		/if \( !input\.moving \) \{\s*fn\(\);/.test( box ),
+		'and listeners that ACT have to be able to skip them' );
+
+	assert.ok( /entry\.lang\.onRealChange\( readDescriptions \)/.test( source ),
+		'the description rows write into the file, so they use it' );
+	assert.ok( /langInput\.onRealChange\( readSettingsForm \)/.test( source ),
+		'and so does Settings, which posts an edit to Commons' );
+	assert.ok( !/langInput\s*\n?\s*\]\s*\n?\s*\.forEach/.test( source ),
+		'langInput must not also be in the list that binds change blindly' );
+
+	// The value the rest of the tool reads has to be the settled one.
+	assert.ok( /lang: entry\.lang\.settledValue\(\)/.test( source ),
+		'a file must not be given "en" because its language box was clicked' );
+	assert.ok( /String\( langInput\.settledValue\(\) \|\| '' \)/.test( source ),
+		'and a chosen default must not be saved away as "follow the interface"' );
+	assert.ok( /lang: fLang\.settledValue\(\)\.trim\(\)/.test( source ),
+		'nor a preset lose the language it was given' );
+} );
+
+/* ------------------------------------------------------------------ log */
+
+t( 'the log can be started again without losing what is happening', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var fn = source.slice( source.indexOf( 'function clearLog()' ),
+		source.indexOf( 'function humanBytes' ) );
+	assert.ok( /logLines = \[\]/.test( fn ), 'the record goes' );
+	assert.ok( /logStarted = Date\.now\(\)/.test( fn ),
+		'and its clock with it, or the first line of a fresh log says +2h' );
+	assert.ok( /logHeaderWritten = false/.test( fn ),
+		'so the next event writes the session header again: a log with no ' +
+		'header is the half of a bug report that cannot be answered' );
+	assert.ok( !/logLive/.test( fn ),
+		'a transfer on the wire is not a record and stays on screen' );
+	assert.ok( /logEvent\( 'log cleared' \)/.test( fn ),
+		'one line rather than none: the panel hides itself when the record is ' +
+		'empty, and took the button that had just cleared it off screen too' );
+	assert.ok( /dlg\.logClear\.on\( 'click', clearLog \)/.test( source ),
+		'and a button has to reach it' );
+	assert.ok( source.indexOf( 'dlg.logCopy.$element, dlg.logClear.$element' ) !== -1,
+		'copy before clear, because the record cannot be got back' );
+} );
+
+t( 'coordinates copied onto a batch still reach the files themselves', function () {
+	// The stash holds the bytes as they were when they were sent, and sending
+	// ahead of time is on by default, so by the time a location is typed the
+	// file is usually already on the server. Publishing then works from the
+	// filekey and never opens the file again, which is why syncExifCoords()
+	// drops the stash whenever the coordinates change. The preset panel called
+	// it and the Location field called it. The copy panel, which is how a batch
+	// actually gets one shared location, did not: every row promised
+	// "Coordinates will be written into the file" and every file was published
+	// without them.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.ok( lib.COPYABLE.some( function ( f ) {
+		return f.key === 'location';
+	} ), 'location is a field that travels, which is what makes this reachable' );
+
+	var fn = source.slice( source.indexOf( 'function applyCopiedMeta' ),
+		source.indexOf( 'function copyDownFrom' ) );
+	assert.ok( /syncExifCoords\( job \)/.test( fn ),
+		'THE BUG: the copy panel changed the coordinates and left the stash' );
+	assert.ok( fn.indexOf( 'syncExifCoords( job )' ) < fn.indexOf( 'saveJob( job )' ),
+		'and it has to happen before the record is written, as everywhere else' );
+
+	// All three ways a location can change, held together. A fourth would be
+	// the same bug again.
+	var sync = source.slice( source.indexOf( 'function syncExifCoords' ) );
+	assert.ok( /job\.filekey = null/.test( sync ) && /job\.offset = 0/.test( sync ),
+		'and what it does is put the bytes back in the queue' );
+	assert.strictEqual(
+		( source.match( /syncExifCoords\( (job|snapshot\.job) \);/g ) || [] ).length, 6,
+		'the Location field, the preset apply and its undo, the copy and its ' +
+		'undo, and the drop of a coordinate: change this number only with a ' +
+		'reason, because a path that forgets it fails silently' );
 } );
 
 /* -------------------------------------------- what Commons will refuse */
@@ -1794,8 +2140,12 @@ t( 'a hand-written page is never judged on a template it does not use', function
 t( 'a template parameter is a field only when it carries a value', function () {
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	// The end anchor names the LINE that builds the box, not the identifier:
+	// "this.$moreBox" also appears in applyVisibility, which sits earlier in
+	// the file, so the slice silently became empty when that was added.
 	var form = source.slice( source.indexOf( 'this.addParamField = function' ),
-		source.indexOf( 'this.$moreBox' ) );
+		source.indexOf( "this.$moreBox = $( '<div>' )" ) );
+	assert.ok( form.length > 200, 'the slice must still hold the form' );
 	assert.ok( /Object\.keys\( m\.params \|\| \{\} \)\.forEach/.test( form ),
 		'the fields shown are the parameters the file has' );
 	assert.ok( !/spec\.tail \|\| \[\] \)\.forEach\( function \( param \) \{\s*row\.addParamField/
@@ -1986,6 +2336,25 @@ t( 'a page this tool wrote reads back into exactly the same page', function () {
 	assert.strictEqual( lib.buildWikitext( { meta: Object.assign( {}, meta, back.meta ) } ),
 		page, 'the round trip must not rewrite the page' );
 	assert.deepStrictEqual( back.lost, [] );
+} );
+
+t( 'each language sits on its own line in the page', function () {
+	// RoyZuo, 2026-09-19: "i find it easier to read wikitext if each lang
+	// template is on its own new line". The page is read by people too.
+	var page = lib.buildWikitext( { meta: { filename: 'A.jpg',
+		descriptions: [ { lang: 'en', text: 'A river' },
+			{ lang: 'fr', text: 'Une riviere' } ],
+		license: 'self|cc-by-sa-4.0' } } );
+	assert.ok( page.indexOf( '|description={{en|1=A river}}\n{{fr|1=Une riviere}}\n' ) !== -1,
+		page );
+	assert.ok( page.indexOf( '}}{{fr' ) === -1, 'nothing runs the two together' );
+	// And the parameter after it is still a parameter, not part of the
+	// description: a newline inside a value is where a round trip goes wrong.
+	var back = lib.fieldsFromWikitext( page, {} );
+	assert.deepStrictEqual( back.meta.descriptions,
+		[ { lang: 'en', text: 'A river' }, { lang: 'fr', text: 'Une riviere' } ] );
+	assert.strictEqual( lib.buildWikitext( { meta: back.meta } ), page,
+		'and writing it out again changes nothing' );
 } );
 
 t( 'a template the form never heard of survives the round trip whole', function () {
@@ -2452,8 +2821,9 @@ t( 'a settings page that could not be read is never written over', function () {
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	assert.ok( /settingsUnread = true/.test( source ),
 		'the failure path has to mark itself' );
-	var save = source.slice( source.indexOf( 'function saveSettings' ),
-		source.indexOf( 'function saveSettings' ) + 500 );
+	// Named in full: saveSettingsSoon() carries the same prefix.
+	var save = source.slice( source.indexOf( 'function saveSettings() {' ),
+		source.indexOf( 'function saveSettings() {' ) + 500 );
 	assert.ok( /if \( settingsUnread \)[\s\S]{0,200}reject/.test( save ),
 		'and saving must refuse, or one dropped request loses the real page' );
 	// Seeding must not write either: it runs while drawing the panel.
@@ -2622,9 +2992,13 @@ t( 'presets are managed where the files are', function () {
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	var menu = source.slice( source.indexOf( "if ( action === 'expand' )" ),
 		source.indexOf( "dlg.checkMenu = new" ) );
-	var presetBranch = menu.slice( menu.indexOf( "action === 'preset'" ) );
-	assert.ok( presetBranch.indexOf( "showScreen( 'settings' )" ) === -1,
-		'applying a preset must not change screen' );
+	// There is no 'preset' branch any anymore, which the test above pins. What
+	// has to stay true is that NOTHING the selection menu does sends the user
+	// to another screen. Slicing from an anchor that no longer exists left
+	// indexOf at -1, so this assertion was reading one tab character.
+	assert.ok( menu.length > 200, 'the slice must still hold the handler' );
+	assert.ok( menu.indexOf( "showScreen( 'settings' )" ) === -1,
+		'acting on the ticked files must not change screen' );
 	var ws = source.slice( source.indexOf( 'function buildWorkspace()' ),
 		source.indexOf( 'function mountWorkspace()' ) );
 	var queue = ws.slice( ws.indexOf( "addClass( 'cbu-screen-queue' )" ) );
@@ -2651,10 +3025,13 @@ t( 'a removal that is taken back comes back whole', function () {
 		'the bytes went with the record, so they have to come back with it' );
 	var remove = source.slice( source.indexOf( 'function removeJobs' ),
 		source.indexOf( 'Row.prototype.removeJob' ) );
-	assert.ok( /doomed\.forEach\( function \( job \) \{\s*deleteJob\( job\.id \)/
+	assert.ok( /doomed\.forEach\( function \( job \) \{[\s\S]{0,400}deleteJob\( job\.id \)/
 		.test( remove ),
 		'a removal reaches the database at once: reloading during the Undo ' +
 		'offer used to bring every removed file back' );
+	assert.ok( /job\.publishNow = false;[\s\S]{0,120}deleteJob\( job\.id \)/.test( remove ),
+		'and a binned file stops being one the user is asking to publish, or ' +
+		'Undo would put it back and send it out of a waiting queue' );
 	var timer = remove.slice( remove.indexOf( 'setTimeout' ) );
 	assert.ok( !/deleteJob/.test( timer ),
 		'by the time the offer runs out there is nothing left to delete' );
@@ -2993,7 +3370,9 @@ function runPump( state ) {
 	}
 	var body = [
 		cut( '\tfunction stashEligible( job ) {', '\t/**\n\t * Send one file to the stash' ),
-		cut( '\tfunction eligible( job ) {', '\tfunction ready( job ) {' ),
+		// From notReadyReason(), not from eligible(): eligible() asks it first,
+		// and it holds the reasons that used to block a queue silently.
+		cut( '\tfunction notReadyReason( job ) {', '\tfunction ready( job ) {' ),
 		cut( '\tfunction ready( job ) {', '\tfunction pump() {' ),
 		cut( '\tfunction pump() {', '\t/**\n\t * Show the batch progress in the tab title.' )
 	].join( '\n' );
@@ -3005,15 +3384,19 @@ function runPump( state ) {
 		'var jobs = state.jobs, paused = state.paused, running = state.running,',
 		'    CONCURRENCY = 3, SETTLE_MS = 1500, STATES = state.STATES,',
 		'    blobs = state.blobs, settings = {}, dialog = null, pumpTimer = null;',
-		'function fullyStashed( job ) { return !!job.filekey; }',
+		// The real one refuses a filekey with an offset behind it, because
+		// that is a PARTIAL stash and publishing it truncates the file.
+		'function fullyStashed( job ) { return !!job.filekey && !job.offset; }',
 		'function exifCoordEdits() { return false; }',
 		'function licenseWikitext( meta ) { return meta.licence || meta.raw; }',
 		'function hasDescription( meta ) { return !!meta.description; }',
-		'function prestashWanted() { return false; }',
+		'function prestashWanted() { return !!state.prestash; }',
 		// the real ones take a transport and move the job on, which is what
 		// stops pump() finding the same job for ever
 		'function processJob( job ) { state.published.push( job.id ); running++;',
-		'    job.state = STATES.PUBLISHING; }',
+		// The real one clears the flag as it picks the job up, so one file
+		// asked for by name goes once and not on every pump.
+		'    job.publishNow = false; job.state = STATES.PUBLISHING; }',
 		'function prestashJob( job ) { running++; job.state = STATES.UPLOADING; }',
 		'function updateSummary() { state.summaries++; }',
 		'function logEvent( t ) { state.log.push( t ); }',
@@ -3022,6 +3405,7 @@ function runPump( state ) {
 		body,
 		'pump();',
 		'state.paused = paused;',
+		'state.eligibleSoon = eligibleSoon;',
 		'return state;'
 	].join( '\n' ) )( state );
 }
@@ -3102,6 +3486,129 @@ t( 'the queue is not pushed back to waiting for the wrong reasons', function () 
 	assert.deepStrictEqual( s.notices, [], 'it is announced once, not on every pump' );
 } );
 
+t( 'a batch that came back stopped says so, instead of saying it is ready',
+	function () {
+		// Wilfredor, 2026-09-16: "aparece el boton de publish activo pero
+		// cuando clico dice Everything is ready to upload pero nada es subido".
+		// Files left in error by a batch that failed come back in error after a
+		// reload. validateBatch() looked at no state at all, so Check batch
+		// reported a flawless queue, and Publish, which falls back to that very
+		// check when nothing is eligible, then did nothing and explained
+		// nothing. The two tests had drifted apart; notReadyReason() is now the
+		// one place the silent reasons live, and both ask it.
+		var stopped = pumpFile( 'one',
+			{ state: PUMP_STATES.ERROR, error: 'http' } );
+		var live = runPump( pumpState( [ stopped ] ) );
+		assert.deepStrictEqual( live.published, [],
+			'a file that stopped must not be sent again by itself' );
+
+		var why = lib.notReadyReason( stopped );
+		assert.ok( /stopped with an error/.test( why || '' ), why );
+		assert.ok( /Retry/.test( why || '' ),
+			'and the reason has to name the button that fixes it' );
+
+		var report = lib.validateBatch(
+			[ job( { id: 'a', state: 'error', error: 'http' } ) ], { a: 1 } );
+		assert.strictEqual( report.notReady.length, 1 );
+		assert.strictEqual( lib.describeReport( report ),
+			'1 file is stopped with an error, and can be sent again with Retry',
+			'THE BUG: this used to be "Everything is ready to upload."' );
+	} );
+
+t( 'a queue held up by the clock is not a queue with a problem', function () {
+	// These two pass by themselves, so they are reported as what they are
+	// rather than as something to go and fix. They still have to be reported:
+	// "nothing is happening" with no reason given is the whole complaint.
+	var waiting = job( { id: 'a', retryAt: Date.now() + 60000 } ),
+		typing = job( { id: 'b', editedAt: Date.now() } );
+	assert.ok( /trying again/.test( lib.notReadyReason( waiting ) || '' ) );
+	assert.ok( /being edited/.test( lib.notReadyReason( typing ) || '' ) );
+
+	assert.strictEqual( lib.notReadyReason( job( { id: 'c' } ) ), null,
+		'a file waiting to be published is not a reason' );
+	assert.strictEqual(
+		lib.notReadyReason( job( { id: 'd', state: 'done' } ) ), null,
+		'nor is one already published' );
+	assert.strictEqual(
+		lib.notReadyReason( job( { id: 'e', state: 'stashed' } ) ), null,
+		'nor one whose bytes are already on the server' );
+	assert.ok( /on the way up/
+		.test( lib.notReadyReason( job( { id: 'f', state: 'uploading' } ) ) || '' ),
+		'a transfer in flight is not stuck, and saying nothing looked stuck' );
+} );
+
+t( 'the two readiness tests cannot drift apart again', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var fn = source.slice( source.indexOf( 'function eligible( job ) {' ),
+		source.indexOf( 'function ready( job ) {' ) );
+	assert.ok( /^\s*function eligible\( job \) \{\s*if \( notReadyReason\( job \) \)/
+		.test( fn ),
+		'eligible() has to ask it FIRST, or a reason can block with no words' );
+	assert.ok( source.indexOf( 'var why = notReadyReason( job );' ) !== -1,
+		'and the batch report has to ask the same question' );
+	assert.ok( /report\.notReady/.test( source.slice(
+		source.indexOf( 'function describeReport' ) ) ),
+		'and then actually say the answer out loud' );
+} );
+
+t( 'a file Commons refused ahead of time is not offered again for ever',
+	function () {
+		// Found by reading, not in use, and the worst of the batch. Sending the
+		// bytes ahead of time is on by default. When it failed for a reason
+		// sending it again cannot fix, prestashJob() put the job back to NEW
+		// with no backoff to hold it, and then called pump() from the very
+		// failure. stashEligible() said yes again at once, so the whole file
+		// went at Commons again, and again, for a file Commons had just
+		// refused. Nothing bounded it but the wiki's own rate limit.
+		var held = pumpFile( 'one',
+			{ prestashFailed: true, nameChecked: true } );
+		// Paused on purpose: sending ahead of time does not wait for Publish,
+		// so this is the loop on its own, with the publisher out of the way.
+		var s = pumpState( [ held ], true );
+		s.prestash = true;
+		s = runPump( s );
+		assert.strictEqual( s.jobs[ 0 ].state, PUMP_STATES.NEW,
+			'THE BUG: the refused file was started again the moment it failed' );
+		assert.strictEqual( s.running, 0, 'and it took a transport with it' );
+
+		var fresh = pumpState( [ pumpFile( 'two', { nameChecked: true } ) ], true );
+		fresh.prestash = true;
+		fresh = runPump( fresh );
+		assert.strictEqual( fresh.jobs[ 0 ].state, PUMP_STATES.UPLOADING,
+			'a file that has NOT been refused still goes ahead of time, which ' +
+			'is the whole point of the setting' );
+
+		// The way back. Retry is a person saying "try this one", and it gives
+		// the courtesy back rather than leaving it withdrawn for good.
+		var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+		var retry = source.slice( source.indexOf( "this.retry.on( 'click'" ),
+			source.indexOf( 'this.force = new OO.ui.ButtonWidget' ) );
+		assert.ok( /job\.prestashFailed = false/.test( retry ),
+			'Retry has to clear it, or the file is never sent early again' );
+		assert.ok( /job\.prestashFailed = false/.test(
+			source.slice( source.indexOf( 'job.ignorewarnings = false;' ) ) ),
+			'and so does a rename, when the name was what Commons refused' );
+	} );
+
+t( 'a refusal already explained is not overwritten by its own code', function () {
+	// fileForUpload() stops a photograph whose EXIF could not be rewritten and
+	// says so in a sentence. The pre-stash failure handler then wrote
+	// "exif-failed" over that sentence and put the row back to waiting, where
+	// it was picked up and refused again.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var fn = source.slice( source.indexOf( 'function prestashJob( job )' ),
+		source.indexOf( 'function eligible( job ) {' ) );
+	var guard = fn.indexOf( 'job.state === STATES.ERROR && job.error' ),
+		clobber = fn.indexOf( 'job.error = uploadErrorText( code, result )' );
+	assert.ok( guard !== -1 && guard < clobber,
+		'the words already on the job win over the bare code' );
+	assert.ok( /job\.prestashFailed = true;\s*return;/.test( fn ),
+		'and the file is not offered for sending ahead of time again' );
+} );
+
 t( 'a finished batch leaves the queue waiting again', function () {
 	// Reported from real use on 2026-09-04. A second batch on the same page,
 	// without a reload, published each file the moment its description was
@@ -3137,13 +3644,348 @@ t( 'a button that says publish, publishes', function () {
 		source.indexOf( 'function ready( job )' ) + 700 );
 	assert.ok( /\( !paused \|\| job\.publishNow \) && eligible\( job \)/.test( ready ),
 		'a file asked for by name goes, paused or not' );
-	assert.ok( ( source.match( /job\.publishNow = true/g ) || [] ).length === 2,
-		'both row buttons ask for it, and only those two' );
 	var proc = source.slice( source.indexOf( 'function processJob' ),
-		source.indexOf( 'function processJob' ) + 500 );
-	assert.ok( /job\.publishNow = false/.test( proc ),
+		source.indexOf( 'function uploadErrorText' ) );
+	assert.ok( proc.length > 2000, 'the slice must still hold processJob' );
+	assert.ok( /var asked = !!job\.publishNow;[\s\S]{0,120}job\.publishNow = false/.test( proc ),
 		'one file, once: the flag must not keep letting it past a paused queue' );
+	// But a refusal this code calls recoverable puts the job back to NEW and
+	// expects the queue to pick it up again, and a waiting queue picks up
+	// nothing that was not asked for. One flaky answer must not drop a file
+	// out of a ticked group for good.
+	assert.strictEqual( ( proc.match( /job\.publishNow = asked;/g ) || [] ).length, 2,
+		'both recoverable paths give the request back' );
+	assert.ok( ( source.match( /job\.publishNow = true/g ) || [] ).length === 3,
+		'Retry, Publish anyway and the ticked group ask for it, and nothing else' );
 } );
+
+t( 'the copy panel can be cleared in one press, without arming the renaming',
+	function () {
+		// RoyZuo, 2026-09-19: carrying ONE field across meant unticking nine
+		// boxes one at a time. "Tick none" answers that, but it must walk the
+		// field boxes only: nameSeries wears the same kind of box and renames
+		// files, and toggle() deliberately ticks it when the selection holds
+		// names Commons refuses.
+		var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+		var panel = source.slice( source.indexOf( 'function CopyPanel()' ),
+			source.indexOf( 'function seriesBase' ) );
+		assert.ok( /function tickEvery\( state \)[\s\S]{0,200}self\.checks\.forEach/
+			.test( panel ), 'it walks the field boxes' );
+		// Comments stripped, because the reason nameSeries is left alone is
+		// written inside this very function and would satisfy a plain grep.
+		var tick = panel.slice( panel.indexOf( 'function tickEvery' ) )
+			.split( '\n' ).slice( 0, 12 ).map( function ( line ) {
+				return line.replace( /\/\/.*$/, '' );
+			} ).join( '\n' );
+		assert.ok( !/nameSeries/.test( tick ),
+			'and never the box that renames three hundred files' );
+		// The way back is the shipped set, not every box: three of the
+		// fourteen are off on purpose and one of them copies the whole page.
+		assert.ok( /state === null \? !c\.field\.off : state/.test( tick ),
+			'"the usual fields" restores what COPYABLE ships, nothing more' );
+		assert.ok( !/tickAll/.test( panel ), 'and there is no tick everything' );
+		assert.ok( /this\.tickUsual\.on\( 'click'/.test( panel ) &&
+			/this\.tickNone\.on\( 'click'/.test( panel ),
+			'both buttons are wired to it, not merely built' );
+		assert.ok( /tickEvery\( null \)/.test( panel ) &&
+			/tickEvery\( false \)/.test( panel ),
+			'and wired to the two different answers' );
+		assert.ok( panel.indexOf( 'this.$tick' ) !== -1 &&
+			panel.indexOf( 'this.$tick,' ) !== -1,
+			'the control is built and actually placed in the panel' );
+		// The set that is left has to stand: his workflow is clear, tick one,
+		// copy, and repeat it for the next small batch.
+		var toggle = source.slice( source.indexOf( 'CopyPanel.prototype.toggle' ),
+			source.indexOf( 'CopyPanel.prototype.loadExternal' ) );
+		assert.ok( !/this\.checks/.test( toggle ),
+			'reopening the panel must not tick the boxes again' );
+	} );
+
+t( 'the categories this batch already uses are offered back', function () {
+	// The idea is User:RoyZuo/WizardCat.js, described on 2026-09-19: a category
+	// input cannot be pasted into, so naming the same three people across a
+	// shoot means typing each name again for every photograph.
+	var list = [
+		{ editedAt: 10, meta: { categories: [ 'Quebec City', 'Winter' ] } },
+		{ editedAt: 30, meta: { categories: [ 'Maria Perez', 'Quebec City' ] } },
+		{ editedAt: 20, meta: { categories: [ 'winter', 'Ice_sculptures' ] } },
+		{ meta: { categories: [ 'Never edited' ] } },
+		{ meta: {} }
+	];
+	assert.deepStrictEqual( lib.batchCategories( list ),
+		[ 'Maria Perez', 'Quebec City', 'winter', 'Ice sculptures', 'Never edited' ],
+		'most recently edited file first, each name once, undated last' );
+	assert.deepStrictEqual( lib.batchCategories( list, 2 ),
+		[ 'Maria Perez', 'Quebec City' ], 'and no more than asked for' );
+	assert.deepStrictEqual( lib.batchCategories( [] ), [] );
+	assert.deepStrictEqual( lib.batchCategories( null ), [] );
+	// A preset page is edited by hand, and this runs inside the row being
+	// drawn, so a categories value that is not a list must not throw.
+	assert.deepStrictEqual( lib.batchCategories( [
+		{ editedAt: 1, meta: { categories: 'Rivers' } },
+		{ editedAt: 2, meta: null },
+		{ editedAt: 3 },
+		{ editedAt: 4, meta: { categories: [ 'Ok' ] } }
+	] ), [ 'Ok' ] );
+	// Underscores and a lower-case first letter are the same title to
+	// MediaWiki, so they must not be two buttons.
+	assert.deepStrictEqual( lib.batchCategories( [
+		{ editedAt: 2, meta: { categories: [ 'Flowers by X' ] } },
+		{ editedAt: 1, meta: { categories: [ 'flowers_by_X', '  ' ] } }
+	] ), [ 'Flowers by X' ] );
+} );
+
+t( 'the reuse strip is drawn, kept current and switchable off', function () {
+	// The pure helper is tested above. Everything that puts it on screen was
+	// not, so the whole feature could be turned into a no-op with the suite
+	// green: the render, the debounced refresh, and the setting.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var render = source.slice( source.indexOf( 'Row.prototype.renderCategoriesUsed' ),
+		source.indexOf( 'Row.prototype.addCategory' ) );
+	assert.ok( render.length > 500, 'the slice must still hold the method' );
+	assert.ok( /\$\( '<button>' \)[\s\S]{0,200}cbu-cat-chip/.test( render ),
+		'a chip per category' );
+	assert.ok( /row\.addCategory\( name \)/.test( render ),
+		'and pressing one puts it on this file' );
+	// Bounded. Appending only would have grown the strip to every category the
+	// batch ever used, each stuck with the tooltip it had when it left.
+	assert.ok( /if \( !live\[ key \] \)[\s\S]{0,120}\.remove\(\)[\s\S]{0,60}delete drawn\[ key \]/
+		.test( render ),
+		'a name no file carries any more is taken out, which is what holds ' +
+		'the strip to CATS_USED_MAX' );
+	assert.ok( /settings\.reuseCategories !== false/.test( render ),
+		'and the setting decides whether it is shown at all' );
+
+	// The refresh has to be debounced AND has to be the only thing that works
+	// the list out, or one press of "Expand selected" over three hundred rows
+	// runs three hundred full passes over the queue for one unchanging answer.
+	var refresh = source.slice( source.indexOf( 'function refreshCategoriesUsed' ),
+		source.indexOf( 'function refreshCategoriesUsed' ) + 700 );
+	assert.ok( /clearTimeout\( catsUsedTimer \)[\s\S]{0,120}setTimeout/.test( refresh ),
+		'debounced' );
+	assert.ok( /catsUsedList = batchCategories\( jobs, CATS_USED_MAX \)/.test( refresh ),
+		'worked out once per burst' );
+	assert.strictEqual(
+		( source.match( /batchCategories\( jobs, CATS_USED_MAX \)/g ) || [] ).length, 1,
+		'and worked out in exactly one place' );
+
+	// Every path that changes a file's categories without going through the
+	// row's own change handler has to say so, or the strip goes stale on the
+	// operations that spread categories across a batch.
+	[ 'function applyCopiedMeta', 'function applyPresetTo', 'function removeJobs' ]
+		.forEach( function ( name ) {
+			var fn = source.slice( source.indexOf( name ),
+				source.indexOf( name ) + 4000 );
+			assert.ok( /refreshCategoriesUsed\(\)/.test( fn ),
+				name + ' has to refresh the strip: syncForm and rebuildForm ' +
+				'write the widget under the syncing guard, so onChange never ' +
+				'fires for them' );
+		} );
+	var change = source.slice( source.indexOf( "if ( key === 'categories' )" ),
+		source.indexOf( "if ( key === 'categories' )" ) + 200 );
+	assert.ok( /refreshCategoriesUsed\(\)/.test( change ),
+		'and so does typing one in' );
+} );
+
+t( 'a category put in by clicking is written once, not through the widget',
+	function () {
+		// setValue on a TagMultiselectWidget CLEARS its items before adding
+		// them back, and every step emits 'change'. Letting the ordinary
+		// handler do the writing would therefore store an empty category list
+		// on the file and save it, with the real one arriving a tick later: a
+		// reload inside that window publishes a file with no categories at all.
+		var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+		var add = source.slice( source.indexOf( 'Row.prototype.addCategory = function' ),
+			source.indexOf( 'Row.prototype.addCategory = function' ) + 1200 );
+		assert.ok( add.length > 200, 'the method must still be there to read' );
+		assert.ok( /this\.syncing = true;[\s\S]{0,200}this\.fCats\.setValue/.test( add ),
+			'the programmatic write is guarded' );
+		assert.ok( /finally \{[\s\S]{0,60}this\.syncing = false/.test( add ),
+			'and the guard is released even if the widget throws' );
+		assert.ok( /job\.meta\.categories = this\.fCats\.getValue\(\)/.test( add ),
+			'the model is written by hand, once' );
+		assert.ok( /if \( already \) \{[\s\S]{0,40}return;/.test( add ),
+			'and a category already there is not added twice' );
+		assert.ok( /templateKey\( have \) === key/.test( add ),
+			'compared the way MediaWiki compares a title, not by string' );
+	} );
+
+t( 'the ticked files go together, and only them', function () {
+	// RoyZuo, 2026-09-19: queue A B C D E, small batch C D. He describes C,
+	// copies it down over C D E on purpose, and wants C and D published before
+	// he corrects E. "it seems i cannot choose which files in the queue to
+	// upload. i cannot only upload CD when i've described CDE."
+	var live = pumpState( [ pumpFile( 'a' ), pumpFile( 'b' ), pumpFile( 'c' ),
+		pumpFile( 'd' ), pumpFile( 'e' ) ], true );
+	live.jobs[ 2 ].publishNow = true;
+	live.jobs[ 3 ].publishNow = true;
+	live = runPump( live );
+	assert.deepStrictEqual( live.published, [ 'c', 'd' ],
+		'the ticked ones, in queue order' );
+	assert.strictEqual( live.paused, true, 'and the queue is still waiting' );
+
+	// And nothing carries on afterwards. The two that went are left exactly as
+	// processJob leaves them, still NEW, so only the spent flag can stop them
+	// going again; setting them DONE here would have proved nothing.
+	live.running = 0;
+	live = runPump( live );
+	assert.deepStrictEqual( live.published, [],
+		'the flag is spent on the way in, and A, B and E were never asked for' );
+} );
+
+t( 'what the ticked files action would do, file by file', function () {
+	// Every decision this action makes used to live inside a click handler no
+	// test could reach, so the handler could have been changed to publish the
+	// whole queue with the suite green.
+	var S = { DONE: 'done', UPLOADING: 'uploading', PUBLISHING: 'publishing' };
+	function soon( job ) {
+		return !!job.ok;
+	}
+	var going = { id: 'a', ok: true },
+		// Pre-stash is on by default and runs three transports while the batch
+		// is being described, so at any moment a ticked file may be in
+		// UPLOADING. Leaving it out of both lists meant it quietly never went
+		// and nothing said why.
+		sending = { id: 'b', state: S.UPLOADING },
+		publishing = { id: 'c', state: S.PUBLISHING },
+		done = { id: 'd', state: S.DONE },
+		stuck = { id: 'e', state: 'new' };
+	var plan = lib.publishPlan( [ going, sending, publishing, done, stuck ], soon, S );
+	assert.deepStrictEqual( plan.going, [ going ] );
+	assert.deepStrictEqual( plan.already, [ sending, publishing, done ],
+		'on their way up or finished, so there is nothing to ask for' );
+	assert.deepStrictEqual( plan.held, [ stuck ],
+		'and only what is waiting for a decision is held and marked' );
+	// A file that CAN go is going, whatever state it is in.
+	assert.deepStrictEqual(
+		lib.publishPlan( [ { id: 'f', ok: true, state: S.UPLOADING } ], soon, S ).going.length,
+		1, 'eligibility wins over the state' );
+	assert.deepStrictEqual( lib.publishPlan( [], soon, S ),
+		{ going: [], already: [], held: [] } );
+	assert.deepStrictEqual( lib.publishPlan( null, soon, S ),
+		{ going: [], already: [], held: [] } );
+} );
+
+t( 'the ticked files action is wired to that plan and to nothing else',
+	function () {
+		var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+		var handler = source.slice(
+			source.indexOf( "dlg.publishSelectedButton.on( 'click'" ),
+			source.indexOf( 'dlg.selectAll = new OO.ui.ButtonWidget' ) );
+		assert.ok( handler.length > 400, 'the slice must still hold the handler' );
+		assert.ok( /publishPlan\( selectedJobs\(\), eligibleSoon, STATES \)/.test( handler ),
+			'it acts on the ticked files, worked out by the tested plan' );
+		assert.ok( /going = plan\.going/.test( handler ) &&
+			/going\.forEach\( function \( job \) \{[\s\S]{0,40}job\.publishNow = true/
+				.test( handler ),
+			'and marks only what the plan says can go' );
+		assert.ok( !/paused = /.test( handler ),
+			'the queue is left where it is, which is the whole point' );
+		assert.ok( /markOffenders\( held \);[\s\S]{0,200}if \( !going\.length \)/.test( handler ),
+			'what cannot go is marked whether or not something else went' );
+		assert.ok( /sessionLost = false/.test( handler ),
+			'asking for work again answers the banner about a dead session' );
+	} );
+
+t( 'a file just copied onto is waited for, not left behind', function () {
+	// The action is pressed straight after copying a description down a group,
+	// and that copy stamps editedAt on every file it wrote to. Asking
+	// eligible() at that instant answers no about precisely the files just
+	// described, so the button would have refused the workflow it exists for.
+	var fresh = pumpFile( 'd', { editedAt: Date.now() } ),
+		bare = pumpFile( 'e', { meta: { filename: 'e.jpg', licence: 'cc' } } ),
+		s = runPump( pumpState( [ fresh, bare ], true ) );
+	assert.strictEqual( s.eligibleSoon( fresh ), true,
+		'the settle window is a wait, and it passes by itself' );
+	assert.strictEqual( s.eligibleSoon( bare ), false,
+		'a file with no description is a decision nobody has made' );
+	// The clock is the ONLY thing discounted. Everything else eligible()
+	// refuses for is a decision nobody has made, and widening the copy would
+	// send files Commons is going to refuse. The probes go through pumpState
+	// so that each one has its bytes, or they would all be refused for that.
+	var probes = [
+		[ 'p1', { nameProblem: 'blacklisted' }, false ],
+		[ 'p2', { nameClash: true }, false ],
+		[ 'p3', { nameTaken: true }, false ],
+		[ 'p4', { cancelled: true }, false ],
+		[ 'p5', { state: PUMP_STATES.ERROR, error: 'stopped' }, false ],
+		// A backoff is a clock, so it is waited for like the settle window.
+		[ 'p6', { retryAt: Date.now() + 60000 }, true ],
+		[ 'p7', {}, true ]
+	].map( function ( spec ) {
+		return { job: pumpFile( spec[ 0 ], spec[ 1 ] ), want: spec[ 2 ], over: spec[ 1 ] };
+	} );
+	var probed = runPump( pumpState( probes.map( function ( x ) {
+		return x.job;
+	} ), true ) );
+	probes.forEach( function ( x ) {
+		assert.strictEqual( probed.eligibleSoon( x.job ), x.want,
+			JSON.stringify( x.over ) + ' should be ' + x.want );
+	} );
+	assert.strictEqual( fresh.editedAt > 0, true,
+		'and asking the question must not edit the file' );
+
+	// It really does go, once the clock has moved, with the queue still waiting.
+	fresh.publishNow = true;
+	s = runPump( pumpState( [ fresh ], true ) );
+	assert.deepStrictEqual( s.published, [], 'not while it is still being typed' );
+	fresh.editedAt = Date.now() - 5000;
+	fresh.publishNow = true;
+	s = runPump( pumpState( [ fresh ], true ) );
+	assert.deepStrictEqual( s.published, [ 'd' ] );
+	assert.strictEqual( s.paused, true );
+} );
+
+t( 'a standing request to publish does not survive a reload', function () {
+	// publishNow is an answer to a question asked a moment ago. setState saves
+	// the whole job, so it reaches storage whether or not anyone meant it to,
+	// and a tab opened tomorrow would otherwise put files on Commons with
+	// nobody watching. The queue's own rule is that publishing is always asked
+	// for.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var boot = source.slice( source.indexOf( 'jobs = stored;' ),
+		source.indexOf( 'jobs = stored;' ) + 3000 );
+	assert.ok( /if \( job\.publishNow \) \{[\s\S]{0,120}delete job\.publishNow/.test( boot ),
+		'the flag is dropped when the queue comes back' );
+} );
+
+t( 'a dead session withdraws the whole ticked group', function () {
+	// Pausing used to be enough, because only one file at a time could carry
+	// the flag. With twenty ticked, the other nineteen go straight past the
+	// pause and spend a refusal each on a session that is gone.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var branch = source.slice( source.indexOf( "code === 'assertuserfailed'" ),
+		source.indexOf( "code === 'assertuserfailed'" ) + 1400 );
+	assert.ok( /other\.publishNow = false/.test( branch ),
+		'every standing request is withdrawn with the pause' );
+	assert.ok( !/rows\[ other\.id \]\.check/.test( branch ),
+		'the selection is not touched, so one click asks again' );
+} );
+
+t( 'and it publishes while the queue is waiting, which is the whole point',
+	function () {
+		// The test above only read the source, and the source said the right
+		// thing. pump() then wrapped its publish loop in "if ( !paused )", so
+		// ready() was never asked about a paused queue at all and Retry,
+		// "Publish anyway" and publishing a ticked group all did nothing until
+		// Publish was pressed as well. Run the real queue instead of reading it.
+		var live = pumpState( [ pumpFile( 'one' ), pumpFile( 'two' ) ], true );
+		live = runPump( live );
+		assert.deepStrictEqual( live.published, [],
+			'a paused queue still publishes nothing on its own' );
+
+		live.jobs[ 1 ].publishNow = true;
+		live = runPump( live );
+		assert.deepStrictEqual( live.published, [ 'two' ],
+			'THE BUG: the one file asked for goes, and it goes now' );
+		assert.strictEqual( live.paused, true, 'and the rest keeps waiting' );
+	} );
 
 t( 'the main action is named after what it does to the files', function () {
 	// "Start queue" named the machinery. With the bytes going up on their own,

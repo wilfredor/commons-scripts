@@ -187,8 +187,31 @@ found again by themselves, because the browser remembers the permission for that
 folder; files dropped one at a time have to be picked again, and are matched back \
 to their metadata by name, size and modification date.
 
+== Describing a batch of small batches ==
+
+A shoot is rarely one subject. The tool is built for a queue that is several small \
+batches at once, several people photographed at one event, and it offers three \
+things for that shape:
+
+* '''Copy the fields of one file''' onto the files you tick, or onto every file \
+below it, choosing which fields travel. "Tick none" clears the boxes in one press \
+when only one field should move, and the set you leave stands the next time the \
+panel opens.
+* '''The categories this queue already uses''' appear as buttons under the \
+'''Categories''' box, most recently used first. A category box cannot be pasted \
+into, so naming the same three people across a shoot otherwise means typing each \
+name again for every photograph. The idea is \
+[[User:RoyZuo/WizardCat.js|WizardCat]], by [[User:RoyZuo|RoyZuo]].
+* '''Publish only the files you ticked''', from the "With N selected" menu. Only \
+those go, the queue stays waiting, and the files you have not corrected yet are \
+still safe to work on.
+
 == Notes and limitations ==
 
+* Every row asks for the four things that change from one file to the next. The \
+rest, source, author, licence, location and other information, is behind one \
+toggle, and that toggle is remembered for every row and every batch, so a field \
+you need once is there from then on.
 * The tab must stay open while the queue runs. A user script cannot register a \
 service worker, so there is no way to keep uploading in the background.
 * Warnings are ''not'' suppressed when a file is stashed. A duplicate or a taken \
