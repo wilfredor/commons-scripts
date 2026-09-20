@@ -2311,7 +2311,11 @@
 			return -1;
 		}
 		if ( open[ 2 ] === '/' ) {
-			return i + open[ 0 ].length;     // <ref name="x"/>, nothing inside
+			// A self closing tag has nothing inside it. Not written out here:
+			// MediaWiki parses this page too, comments included, and a literal
+			// self closing reference tag put the script into
+			// Category:Pages with reference errors.
+			return i + open[ 0 ].length;
 		}
 		var close = s.toLowerCase().indexOf( '</' + open[ 1 ].toLowerCase() + '>',
 			i + open[ 0 ].length );

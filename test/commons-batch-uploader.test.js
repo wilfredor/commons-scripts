@@ -2365,8 +2365,10 @@ t( 'a gallery inside a description survives being read and written', function ()
 		'{{Information|description=<nowiki>{{not a template|x}}</nowiki>|date=2019}}',
 		{} ).meta.params, {} );
 	// A self closing tag has nothing inside it and must not eat the rest.
-	assert.deepStrictEqual(
-		lib.splitTemplateParts( 'Information|a=<ref name="x"/>|b=2' ).length, 3 );
+	// Built rather than written, because this file is read by people who copy
+	// snippets out of it, and the .js page on Commons is parsed as wikitext.
+	var selfClosing = 'Information|a=<' + 'ref name="x"/>|b=2';
+	assert.deepStrictEqual( lib.splitTemplateParts( selfClosing ).length, 3 );
 	// An unclosed tag runs to the end, which is what MediaWiki does with it.
 	assert.strictEqual( lib.skipExtensionTag( '<gallery>A|B', 0 ), 12 );
 	assert.strictEqual( lib.skipExtensionTag( 'not a tag', 0 ), -1 );
