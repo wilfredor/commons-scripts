@@ -15,6 +15,77 @@ function t( name, fn ) {
 	console.log( '  ok  ' + name );
 }
 
+/* ------------------------------------------------------------ the anchors */
+
+t( 'every anchor this file slices on still exists', function () {
+	// Most tests here read the script as text and cut a region out of it by
+	// name. When a rename or a deletion kills an anchor, indexOf returns -1,
+	// and neither slice( -1, end ) nor slice( start, -1 ) throws: the first
+	// reads the last character, the second reads to the end of the file. The
+	// assertions then run against a tab, or against all 500 KB, and pass. Two
+	// tests had been dead this way for weeks, one of them proved dead by
+	// mutation: the menu could be left enabled over an empty list and the
+	// suite stayed green.
+	//
+	// So the anchors are checked mechanically, here, once, for all of them.
+	var self = fs.readFileSync( __filename, 'utf8' ),
+		source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+		missing = [],
+		backwards = [],
+		at = 0;
+	function literalsIn( text ) {
+		var found = [],
+			re = /indexOf\(\s*(['"])((?:\\.|(?!\1)[^\\])*)\1\s*\)/g,
+			m;
+		while ( ( m = re.exec( text ) ) ) {
+			// The needle as JavaScript will see it, not as it is typed, so
+			// that a \\n in an anchor is a newline here too. Through JSON
+			// rather than by hand, because doing it by hand is how the last
+			// version of this check reported a false alarm.
+			var json = m[ 1 ] === "'" ?
+				m[ 2 ].replace( /\\'/g, "'" ).replace( /"/g, '\\"' ) : m[ 2 ];
+			try {
+				found.push( JSON.parse( '"' + json + '"' ) );
+			} catch ( e ) {
+				// An anchor this check cannot read is not an anchor it may
+				// declare broken.
+				continue;
+			}
+		}
+		return found;
+	}
+	while ( ( at = self.indexOf( '.slice(', at ) ) !== -1 ) {
+		// Up to the end of the statement, which is enough to hold both
+		// arguments and not enough to reach the next call.
+		var call = self.slice( at, at + 400 ),
+			stop = call.indexOf( ');' ),
+			args = literalsIn( stop === -1 ? call : call.slice( 0, stop ) ),
+			line = self.slice( 0, at ).split( '\n' ).length,
+			where = [];
+		args.forEach( function ( needle ) {
+			var found = source.indexOf( needle );
+			if ( found === -1 ) {
+				missing.push( 'line ' + line + ': ' + JSON.stringify( needle ) );
+			}
+			where.push( found );
+		} );
+		if ( where.length === 2 && where[ 0 ] !== -1 && where[ 1 ] !== -1 &&
+			where[ 1 ] < where[ 0 ] ) {
+			// The end anchor matched something before the start, which is how
+			// a longer name beginning with a shorter one goes wrong:
+			// indexOf( 'prototype.describe' ) finds describeTargets first.
+			backwards.push( 'line ' + line + ': ' + JSON.stringify( args[ 0 ] ) +
+				' .. ' + JSON.stringify( args[ 1 ] ) );
+		}
+		at += 7;
+	}
+	assert.deepStrictEqual( missing, [],
+		'these anchors no longer exist in the script, so their slices are dead' );
+	assert.deepStrictEqual( backwards, [],
+		'these slices end before they begin, so they read nothing' );
+} );
+
 /* ------------------------------------------------------------ sanitizeTitle */
 
 t( 'strips characters MediaWiki rejects in titles', function () {
@@ -363,41 +434,144 @@ t( 'the numbering checkbox is actually wired to the renaming', function () {
 		'a file already on Commons is not in the queue and cannot be renamed' );
 } );
 
-t( 'copying within the queue and copying from Commons are two actions', function () {
-	// One panel, two doors: a field for a Commons file sitting inside the
-	// queue-to-queue copy is noise there, and the rule "the first ticked file
-	// is the source" is meaningless when the source is not in the queue.
+t( 'copying is one door, and its two questions are asked inside', function () {
+	// It was three doors, and which files got written to depended on which one
+	// you came through: the row button meant downwards, one menu entry meant
+	// "the first ticked file onto the rest", and a third meant "a file on
+	// Commons onto the ticked ones". The middle rule needed a notification to
+	// explain itself, which is how you know it was not a rule anybody held in
+	// their head. One door now, and both questions are fields in the panel.
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
-	var within = source.slice( source.indexOf( "dlg.copyButton.on( 'click'" ),
-		source.indexOf( 'dlg.copyCommonsButton = ' ) );
-	assert.ok( /selectedJobs\(\)\.length < 2/.test( within ),
-		'a source in the queue means a second file to copy onto' );
-	var fromCommons = source.slice(
-		source.indexOf( "dlg.copyCommonsButton.on( 'click'" ),
-		source.indexOf( 'dlg.expandButton = ' ) );
-	assert.ok( /toggle\( true, null, true \)/.test( fromCommons ),
-		'it opens the panel already asking for the file' );
-	assert.ok( /!selectedJobs\(\)\.length/.test( fromCommons ),
-		'and one ticked file is enough, because the source is elsewhere' );
-	assert.ok( /this\.fromCommonsField\.toggle\( this\.asking \)/.test( source ),
-		'the field shows only in the mode that uses it' );
-	assert.ok( /data: 'copyCommons'/.test( source ), 'and it has its own entry' );
+	assert.ok( !/data: 'copyCommons'/.test( source ) && !/data: 'copy'/.test( source ),
+		'neither copy lives in the selection menu any more' );
+	assert.ok( source.indexOf( 'copyCommonsButton' ) === -1 &&
+		source.indexOf( 'dlg.copyButton' ) === -1,
+		'and the buttons they stood for are gone, not just hidden' );
+	var opens = source.match( /copyPanel\.toggle\( true/g ) || [];
+	assert.strictEqual( opens.length, 1, 'exactly one thing opens the copy panel' );
+	assert.ok( /function copyDownFrom[\s\S]{0,700}copyPanel\.toggle\( true, source \)/
+		.test( source ), 'and it is the button on the row' );
+	var ctor = source.slice( source.indexOf( 'function CopyPanel()' ),
+		source.indexOf( 'function seriesBase' ) );
+	assert.ok( /data: 'below'/.test( ctor ) && /data: 'ticked'/.test( ctor ),
+		'the destination is a question in the panel, not a choice of door' );
+	assert.ok( !/fromCommonsField\.toggle\(/.test( source ),
+		'the Commons field is always there, because it is the other source' );
+} );
+
+t( 'the copy panel refuses nothing at the door', function () {
+	// Both old refusals stopped the panel from opening at all. An empty row is
+	// still the way in to copying from a file already on Commons, and the last
+	// row in the list can still copy onto the ticked files, so neither is a
+	// reason to refuse. What is missing is said inside, where it can be fixed.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var door = source.slice( source.indexOf( 'function copyDownFrom(' ),
+		source.indexOf( 'function copyDownFrom(' ) + 900 );
+	assert.ok( !/hasCopyableMeta/.test( door ) && !/copyDownTargets/.test( door ),
+		'the door does not judge the file or the list' );
+	var plan = source.slice( source.indexOf( 'CopyPanel.prototype.plan =' ),
+		source.indexOf( 'CopyPanel.prototype.describe =' ) );
+	assert.ok( /this\.down && hasCopyableMeta\( this\.down\.meta \)/.test( plan ),
+		'an empty row is still not a source, it just fails later and says so' );
+	var run = source.slice( source.indexOf( 'CopyPanel.prototype.run = function' ),
+		source.indexOf( 'function selectedJobs' ) );
+	assert.ok( /if \( !source \)[\s\S]{0,200}nothing on this file to copy/.test( run ),
+		'and pressing Copy on an empty row says which of the two is missing' );
+} );
+
+t( 'the row stops being excluded the moment it stops being the source', function () {
+	// Copying onto the ticked files is new, and the file the panel was opened
+	// on may well be ticked itself. While it is the source, writing its own
+	// metadata back over it is a no-op that makes the count above the panel a
+	// lie, so it is left out. Name a file on Commons and that reason is gone:
+	// the row is then an ordinary file the user ticked, and leaving it out
+	// loses one of the files they asked for. With a one file batch it lost
+	// every route at once, both destinations greyed out and Copy answering
+	// "Tick the files to copy onto." over a ticked file.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	// Anchored on the next method by name, not on a later one that begins
+	// with the same word: labelTargets used to carry a byte-identical copy of
+	// this filter, so a slice that ran over it passed whatever targetsNow did.
+	var writable = source.slice( source.indexOf( 'CopyPanel.prototype.writable' ),
+		source.indexOf( 'CopyPanel.prototype.belowHere' ) );
+	assert.ok( /\( !!this\.external \|\| job !== this\.down \)/.test( writable ),
+		'the row is excluded only while it is the source' );
+	assert.ok( /STATES\.DONE/.test( writable ) && /STATES\.PUBLISHING/.test( writable ),
+		'and a file already sent cannot be written to, as when copying down' );
+
+	// One test of the rule, not one per caller: both destinations and both
+	// labels have to go through it, or the count and the copy disagree.
+	var targets = source.slice( source.indexOf( 'CopyPanel.prototype.targetsNow' ),
+		source.indexOf( 'CopyPanel.prototype.writable' ) );
+	assert.ok( /self\.writable\( job \)/.test( targets ) &&
+		!/job !== self\.down/.test( targets ),
+		'targetsNow asks the rule rather than repeating it' );
+	var labels = source.slice( source.indexOf( 'CopyPanel.prototype.labelTargets' ),
+		source.indexOf( 'CopyPanel.prototype.plan =' ) );
+	assert.ok( /self\.writable\( job \)/.test( labels ) &&
+		!/job !== self\.down/.test( labels ),
+		'and so does the label that counts them' );
+
+	// Downwards has the same hole: with a source on Commons the row below
+	// which everything sits is itself a file to write to.
+	var below = source.slice( source.indexOf( 'CopyPanel.prototype.belowHere' ),
+		source.indexOf( 'CopyPanel.prototype.destinationText' ) );
+	assert.ok( /this\.external && this\.writable\( this\.down \)/.test( below ) &&
+		/\[ this\.down \]\.concat\( rest \)/.test( below ),
+		'so it joins the files below it, and the button says "this file and"' );
+} );
+
+t( 'the numbering sentence and the numbering box say the same thing', function () {
+	// The heading says '... so "Name, numbered" is ticked below', and the box
+	// was only ever ticked when the panel opened. Choosing the other
+	// destination re-counted the refused names and rewrote that sentence
+	// without touching the box, so a batch could go up under the very names
+	// Commons had refused, with a sentence on screen saying it would not.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var choose = source.slice( source.indexOf( "this.ontoWhat.on( 'choose'" ),
+		source.indexOf( 'this.ontoField = new' ) );
+	assert.ok( /self\.labelTargets\(\)/.test( choose ) &&
+		/if \( self\.refusedNames \) \{\s*self\.nameSeries\.setSelected\( true \)/
+			.test( choose ),
+		'changing the destination re-counts, then arms the box the sentence ' +
+			'promises' );
+	var counts = source.slice( source.indexOf( 'CopyPanel.prototype.labelTargets' ),
+		source.indexOf( 'CopyPanel.prototype.plan =' ) );
+	assert.ok( /this\.refusedNames =/.test( counts ),
+		'and the count lives in the one method that runs on every move' );
+	assert.strictEqual(
+		( source.match( /refusedNames = this\.targetsNow\(\)|refusedNames = self\.targetsNow\(\)/g ) || [] ).length,
+		1, 'counted once, not in three places that each go stale differently' );
+	assert.ok( !/setSelected\( false \)/.test( choose ),
+		'and never takes away a tick the user put there' );
+	var describe = source.slice( source.indexOf( 'CopyPanel.prototype.describe =' ),
+		source.indexOf( 'CopyPanel.prototype.run =' ) );
+	assert.ok( /this\.nameSeries\.isSelected\(\)/.test( describe ),
+		'the sentence reads the box instead of assuming it' );
+	assert.ok( /worth ticking/.test( describe ),
+		'and has something true to say when the box is empty' );
 } );
 
 t( 'a file already on Commons can be the thing copied from', function () {
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	var load = source.slice( source.indexOf( 'CopyPanel.prototype.loadExternal' ),
-		source.indexOf( 'CopyPanel.prototype.plan' ) );
+		source.indexOf( 'CopyPanel.prototype.plan =' ) );
 	assert.ok( /fieldsFromWikitext\(/.test( load ),
 		'the page is read with the same parser the code tab uses' );
 	assert.ok( /delete parsed\.meta\.filename/.test( load ),
 		'the name belongs to the file it was read from and must not travel' );
-	var plan = source.slice( source.indexOf( 'CopyPanel.prototype.plan' ),
-		source.indexOf( 'CopyPanel.prototype.describe' ) );
-	assert.ok( /targets: down \|\| picked/.test( plan ),
-		'with an outside source no row has to be given up to be the source' );
+	var plan = source.slice( source.indexOf( 'CopyPanel.prototype.plan =' ),
+		source.indexOf( 'CopyPanel.prototype.describe =' ) );
+	assert.ok( !/picked\.slice\( 1 \)/.test( plan ) && !/picked\[ 0 \]/.test( plan ),
+		'no row is given up to be the source: the rule that the first ticked ' +
+			'file was the source is what the one door got rid of' );
+	assert.ok( ( plan.match( /targets: targets/g ) || [] ).length === 3,
+		'every branch writes to the same list, whatever the source is' );
 } );
 
 t( 'copying down asks which fields, in the same panel as copying to selected', function () {
@@ -409,7 +583,7 @@ t( 'copying down asks which fields, in the same panel as copying to selected', f
 		'the row button opens the field picker instead of copying everything' );
 	assert.ok( !/applyCopiedMeta/.test( fn ),
 		'nothing is written before the fields have been chosen' );
-	assert.ok( /CopyPanel\.prototype\.plan =[\s\S]{0,400}copyDownTargets\( jobs, this\.down \)/
+	assert.ok( /CopyPanel\.prototype\.belowHere =[\s\S]{0,400}copyDownTargets\( jobs, this\.down \)/
 		.test( source ), 'the panel decides its targets from the row it was opened on' );
 } );
 
@@ -2036,12 +2210,25 @@ t( 'the numbering is ticked from the selection, not from a plan made too early',
 	// unticked: the copy went through and the names never changed.
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var counting = source.slice( source.indexOf( 'CopyPanel.prototype.labelTargets' ),
+		source.indexOf( 'CopyPanel.prototype.plan =' ) );
+	assert.ok( /this\.targetsNow\(\)\.filter/.test( counting ) );
+	assert.ok( !/this\.plan\(\)\.targets\.filter/.test( counting ) );
 	var toggle = source.slice( source.indexOf( 'CopyPanel.prototype.toggle' ),
+		source.indexOf( 'CopyPanel.prototype.loadExternal' ) );
+	assert.ok( /setSelected\( this\.refusedNames > 0 \)/.test( toggle ),
+		'names Commons refuses are the reason to number them' );
+	// And the count has to be made before it is read, or opening the panel
+	// reads whatever the previous copy left behind.
+	assert.ok( toggle.indexOf( 'this.labelTargets()' ) !== -1 &&
+		toggle.indexOf( 'this.labelTargets()' ) <
+			toggle.indexOf( 'setSelected( this.refusedNames > 0 )' ),
+		'counted before it is read' );
+	var load = source.slice( source.indexOf( 'CopyPanel.prototype.loadExternal' ),
 		source.indexOf( 'CopyPanel.prototype.targetsNow' ) );
-	assert.ok( /this\.targetsNow\(\)\.filter/.test( toggle ) );
-	assert.ok( !/this\.plan\(\)\.targets\.filter/.test( toggle ) );
-	assert.ok( /setSelected\( this\.asking \|\| this\.refusedNames > 0 \)/.test( toggle ),
-		'copying from an uploaded file is about its title too' );
+	assert.ok( /nameSeries\.setSelected\( true \)/.test( load ),
+		'copying from an uploaded file is about its title too, and there is no ' +
+			'door left to tick it at' );
 } );
 
 t( 'no camera folder is transferred before its names have been checked', function () {
@@ -3235,18 +3422,24 @@ t( 'undoing a preset gives the description back where it is read', function () {
 } );
 
 t( 'a preset made from a file can actually be saved', function () {
-	// "Save the first one's fields as a preset" hands the editor a preset
-	// object it has just built from that file. The editor took
-	// presets.indexOf( it ) === -1 as proof the preset had been deleted while
-	// the form was open, so that door refused every single time, with a
-	// message about something that had not happened.
+	// The button on a row hands the editor a preset object it has just built
+	// from that file. The editor took presets.indexOf( it ) === -1 as proof
+	// the preset had been deleted while the form was open, so that door
+	// refused every single time, with a message about something that had not
+	// happened. It was "save the first ticked one's fields" from a menu then,
+	// which is how the door stayed broken: nobody goes through a door that
+	// asks them to tick the right file first.
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	assert.ok( /function openPresetEditor\( preset, \$into, seeded \)/.test( source ),
 		'the editor is told when it was handed a draft' );
-	assert.ok( /openPresetEditor\( presetFromMeta\( '', first\.meta \),\s*dlg\.\$presets, true \)/
+	assert.ok( /openPresetEditor\( presetFromMeta\( '', job\.meta \), dlg\.\$presets, true \)/
 		.test( source ),
-	'and the menu entry says so' );
+	'and the row hands it one, seeded' );
+	assert.ok( !/data: 'newpreset'/.test( source ),
+		'making a preset is not a thing done to a selection' );
+	assert.ok( /presetFromThis\.on\( 'click'[\s\S]{0,160}presetFromFile\( row\.job \)/
+		.test( source ), 'the button is on the file whose fields it saves' );
 	var save = source.slice( source.indexOf( 'var at = preset && !seeded' ),
 		source.indexOf( 'var at = preset && !seeded' ) + 600 );
 	assert.ok( /if \( preset && !seeded && at === -1 \)/.test( save ),
@@ -3351,12 +3544,17 @@ t( 'presets are applied beside the files and managed in Settings', function () {
 	assert.strictEqual( ( bar.match( /new OO\.ui\.ButtonWidget/g ) || [] ).length, 1,
 		'the only widget in the bar is the one that closes it' );
 	assert.ok( /New preset…/.test( list ), 'making one from scratch is in Settings' );
-	// ...and making one out of a file is asked for from the selection menu,
-	// which is where every other action on the ticked files lives.
+	// ...and making one out of a file is asked for on that file. It was an
+	// entry in the selection menu, which meant ticking the right file and
+	// knowing that only the first tick counted, for fields that are on the
+	// screen in front of you when the row is open.
 	var menu = source.slice( source.indexOf( 'dlg.selectionMenu = new' ),
 		source.indexOf( 'dlg.checkMenu = new' ) );
-	assert.ok( /data: 'newpreset'/.test( menu ) );
-	assert.ok( /openPresetEditor\( presetFromMeta\( '', first\.meta \)/.test( menu ) );
+	assert.ok( !/newpreset/.test( menu ), 'not a thing done to a selection' );
+	var tools = source.slice( source.indexOf( 'var presetFromThis = new' ),
+		source.indexOf( "classes: [ 'cbu-row-tools' ]" ) );
+	assert.ok( /presetFromFile\( row\.job \)/.test( tools ),
+		'the button saves the fields of the file it sits on' );
 
 	// Deleting reads the position now, not when the row was drawn.
 	assert.ok( /var at = presets\.indexOf\( preset \)/.test( list ),
@@ -3423,7 +3621,9 @@ t( 'nothing offers work that cannot be done', function () {
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	var block = source.slice( source.indexOf( 'if ( dialog.selectionMenu ) {' ),
-		source.indexOf( 'if ( dialog.expandButton ) {' ) );
+		source.indexOf( 'if ( dialog.presetButton ) {' ) );
+	assert.ok( block.length > 200 && block.length < 4000,
+		'the slice must hold that block and only that block' );
 	assert.ok( /selectionMenu\.setDisabled\( !selected \)/.test( block ),
 		'the menu must be disabled without a selection' );
 	assert.ok( /Add some files first/.test( block ),
@@ -3446,11 +3646,14 @@ t( 'presets are managed where the files are', function () {
 	// screen. Sending the user to Settings to apply one was backwards.
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
-	var menu = source.slice( source.indexOf( "if ( action === 'expand' )" ),
+	var menu = source.slice(
+		source.indexOf( "dlg.selectionMenu.getMenu().on( 'choose'" ),
 		source.indexOf( "dlg.checkMenu = new" ) );
 	// There is no 'preset' branch any anymore, which the test above pins. What
 	// has to stay true is that NOTHING the selection menu does sends the user
-	// to another screen. Slicing from an anchor that no longer exists left
+	// to another screen. Anchored on the handler itself rather than on one of
+	// its branches: every branch anchor used here so far has been deleted by a
+	// later change, and slicing from an anchor that no longer exists left
 	// indexOf at -1, so this assertion was reading one tab character.
 	assert.ok( menu.length > 200, 'the slice must still hold the handler' );
 	assert.ok( menu.indexOf( "showScreen( 'settings' )" ) === -1,
@@ -4828,8 +5031,9 @@ t( 'the ticked files action is wired to that plan and to nothing else',
 			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 		var handler = source.slice(
 			source.indexOf( "dlg.publishSelectedButton.on( 'click'" ),
-			source.indexOf( 'dlg.selectAll = new OO.ui.ButtonWidget' ) );
-		assert.ok( handler.length > 400, 'the slice must still hold the handler' );
+			source.indexOf( 'dlg.copyPanel = new CopyPanel' ) );
+		assert.ok( handler.length > 400 && handler.length < 4000,
+			'the slice must hold the handler and stop after it' );
 		assert.ok( /publishPlan\( selectedJobs\(\), eligibleSoon, STATES \)/.test( handler ),
 			'it acts on the ticked files, worked out by the tested plan' );
 		assert.ok( /going = plan\.going/.test( handler ) &&
@@ -5094,6 +5298,29 @@ t( 'a shift-click ticks a range and leaves no text selected behind it', function
 		'a range is a range whichever end was clicked first' );
 	assert.ok( /removeAllRanges/.test( handler ),
 		'shift-clicking across a list also selects the text in it' );
+} );
+
+t( 'nothing opens the whole batch at once', function () {
+	// A mass-expand only ever existed because something else opened every
+	// offending row: first "Check batch", then the report that replaced it.
+	// One press of Publish on a batch with no licences meant a hundred and
+	// fifty open forms and a second control whose only job was shutting them.
+	// The report opens the one row it takes you to; the filter shows the rest.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.ok( source.indexOf( 'expandButton' ) === -1,
+		'no control exists whose job is closing rows the tool opened' );
+	var opens = source.match( /\.setExpanded\(/g ) || [];
+	assert.strictEqual( opens.length, 2,
+		'one row toggling itself, and the report opening the row it focuses' );
+	var report = source.slice( source.indexOf( 'function reportWhyNothingGoes' ),
+		source.indexOf( 'dlg.dupButton = new' ) );
+	assert.ok( report.indexOf( 'offenders.forEach' ) === -1,
+		'the report must not open a row per offender' );
+	assert.ok( /rows\[ offenders\[ 0 \]\.id \]\.setExpanded\( true \)/.test( report ),
+		'it opens the row it focuses, so the advice and the screen agree' );
+	assert.ok( report.indexOf( 'focusJob( offenders[ 0 ] )' ) !== -1,
+		'and it still takes the user there' );
 } );
 
 console.log( '\n' + pass + ' assertions groups passed' );

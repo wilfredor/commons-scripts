@@ -3388,15 +3388,11 @@
 	 * @param {Object} source
 	 */
 	function copyDownFrom( source ) {
-		if ( !hasCopyableMeta( source.meta ) ) {
-			mw.notify( 'Describe this file first, there is nothing to copy down yet.',
-				{ type: 'warn' } );
-			return;
-		}
-		if ( !copyDownTargets( jobs, source ).length ) {
-			mw.notify( 'No file below this one can be copied to.', { type: 'warn' } );
-			return;
-		}
+		// Both refusals that used to live here have moved inside. An empty row
+		// can still be the way in to copying from a file already on Commons,
+		// and the last row in the list can still copy onto the ticked files,
+		// so neither is a reason to refuse to open. The panel says which of
+		// the two is missing, and it says it where it can be fixed.
 		if ( !dialog || !dialog.copyPanel ) {
 			return;
 		}
@@ -7427,14 +7423,19 @@
 		} );
 		this.copyDown.$element.on( 'mouseenter focusin', function () {
 			var below = copyDownTargets( jobs, row.job ).length;
+			// "Nothing below this file to copy to" was true of the old button
+			// and is not true of this one. It is the only way into copying
+			// now, so the last row in the list still opens it, to copy onto
+			// the ticked files or from a file already on Commons.
 			row.copyDown.setTitle( below ?
 				'Copy metadata from this file down to the ' +
 					plural( below, 'file below it', 'files below it' ) +
 					', choosing which fields' :
-				'Nothing below this file to copy to' );
+				'Copy metadata from this file, choosing which fields and ' +
+					'which files' );
 		} );
 		this.copyDown.$element.attr( 'aria-label',
-			'Copy metadata down to the files below' );
+			'Copy metadata from this file to others' );
 
 		// The same rescue, offered in the row that is complaining. Reading
 		// "select this file again" and having to hunt for the control that does
@@ -9012,9 +9013,25 @@
 		} );
 		this.moreToggle = moreToggle;
 
+		// Making a preset out of a file used to be "save the first one's fields
+		// as a preset", from a menu, which meant ticking the right file first
+		// and knowing that only the first tick counted. The fields it saves
+		// are on this screen, under this button, on the file being looked at.
+		var presetFromThis = new OO.ui.ButtonWidget( {
+			label: 'Save these fields as a preset', framed: false, icon: 'bookmark',
+			title: 'Open a new preset filled in from this file. Nothing is ' +
+				'saved until you name it and press Save, and the file itself ' +
+				'is not changed.'
+		} );
+		presetFromThis.on( 'click', function () {
+			if ( dialog && dialog.presetFromFile ) {
+				dialog.presetFromFile( row.job );
+			}
+		} );
+
 		var tools = new OO.ui.HorizontalLayout( {
 			classes: [ 'cbu-row-tools' ],
-			items: [ moreToggle, nearbyToggle ]
+			items: [ moreToggle, nearbyToggle, presetFromThis ]
 		} );
 		this.rowTools = tools;
 
@@ -9614,8 +9631,46 @@
 			self.external = null;
 			self.fromCommons.setValue( '' );
 			self.fromCommonsClear.toggle( false );
+			// And the row goes back to being the source, so it leaves both
+			// destinations again.
+			self.labelTargets();
+			self.pickDestination();
 			self.heading.setLabel( self.describe() );
 		} );
+		// Where it writes. Copying used to be three doors, and which files were
+		// written to was decided by which door you came through: the row button
+		// meant "downwards", one menu entry meant "the first ticked file onto
+		// the rest", and a third meant "a file on Commons onto the ticked
+		// ones". Three rules to remember, and the middle one needed a warning
+		// notice to explain itself. There is one door now, the button on the
+		// row, and the two questions it used to answer at the threshold are
+		// asked here where they can be changed without closing anything.
+		this.onto = 'below';
+		this.ontoBelow = new OO.ui.RadioOptionWidget( { data: 'below', label: '' } );
+		this.ontoTicked = new OO.ui.RadioOptionWidget( { data: 'ticked', label: '' } );
+		this.ontoWhat = new OO.ui.RadioSelectWidget( {
+			classes: [ 'cbu-copy-onto' ],
+			items: [ this.ontoBelow, this.ontoTicked ]
+		} );
+		this.ontoWhat.on( 'choose', function ( item ) {
+			self.onto = item.getData();
+			self.labelTargets();
+			// Changing the destination changes which names Commons refuses,
+			// and the sentence above says the numbering box is ticked because
+			// of them. It was only ever ticked at opening, so choosing the
+			// other destination left the sentence describing a box that was
+			// not ticked, and the files went up under the names that had been
+			// refused. It arms the box and never disarms it: a tick that was
+			// put there on purpose is not ours to take away.
+			if ( self.refusedNames ) {
+				self.nameSeries.setSelected( true );
+			}
+			self.heading.setLabel( self.describe() );
+		} );
+		this.ontoField = new OO.ui.FieldLayout( this.ontoWhat, {
+			label: 'Copy onto', align: 'top'
+		} );
+
 		var fromGroup = new OO.ui.Widget( { classes: [ 'cbu-from-commons' ] } );
 		fromGroup.$element.append( this.fromCommons.$element,
 			this.fromCommonsLoad.$element, this.fromCommonsClear.$element );
@@ -9636,6 +9691,7 @@
 		this.panel.$element.append(
 			this.heading.$element,
 			this.fromCommonsField.$element,
+			this.ontoField.$element,
 			this.$tick,
 			this.fieldset.$element,
 			$( '<div>' ).addClass( 'cbu-copy-actions' )
@@ -9692,48 +9748,31 @@
 	}
 
 	/**
-	 * Open the panel for one of the two ways of copying.
+	 * Open the panel on one file.
 	 *
-	 * `down` is the row button. One file, everything under it. Without it the
-	 * panel is the toolbar's "copy to selected", which reads the ticked files.
-	 * Which fields to copy is asked either way, a batch shot in one place on
-	 * two days wants the categories and not the date, and guessing which is
-	 * which is not something a button can do.
+	 * That file is the source unless one on Commons is named inside, and the
+	 * files it writes to are the ones below it unless the ticked files are
+	 * chosen instead. Which fields travel is asked either way: a batch shot in
+	 * one place on two days wants the categories and not the date, and
+	 * guessing which is which is not something a button can do.
 	 *
 	 * @param {boolean} show
-	 * @param {Object} [down] The file to copy downwards from
+	 * @param {Object} [down] The file the panel is opened on
 	 */
-	/**
-	 * @param {boolean} show
-	 * @param {Object} [down] The file to copy downwards from
-	 * @param {boolean} [askExternal] Open it for a file that is already on Commons
-	 */
-	CopyPanel.prototype.toggle = function ( show, down, askExternal ) {
+	CopyPanel.prototype.toggle = function ( show, down ) {
 		if ( show ) {
 			this.down = down || null;
-			// Two different jobs, told apart at the door rather than by a field
-			// standing in the way of the other one. Copying from a file in the
-			// queue has no business being asked about Commons, and copying from
-			// Commons has no business with a rule about which ticked file comes
-			// first.
-			this.asking = !!askExternal;
-			this.fromCommonsField.toggle( this.asking );
+			// Downwards unless there is nothing below, in which case the ticked
+			// files are the only thing this press could have meant.
+			this.onto = 'below';
+			this.ontoWhat.selectItemByData( 'below' );
+			this.labelTargets();
+			this.pickDestination();
 			// Files whose name Commons will refuse are the reason most people
 			// come here from a file they already uploaded: they want its title
 			// as well as its description. Ticking it for them is the difference
 			// between copying the metadata and still not being able to publish.
-			//
-			// Counted from the SELECTION, not from plan(). At this moment no
-			// file has been read from Commons yet, so plan() would still be
-			// answering for the other mode and the count would be taken from
-			// the wrong list, which is why the box was not being ticked.
-			this.refusedNames = this.targetsNow().filter( function ( job ) {
-				return job.nameProblem;
-			} ).length;
-			// Copying FROM a file already on Commons is normally about its
-			// title as much as its description, so the numbering starts ticked
-			// there whether or not the names are refused.
-			this.nameSeries.setSelected( this.asking || this.refusedNames > 0 );
+			this.nameSeries.setSelected( this.refusedNames > 0 );
 			this.heading.setLabel( this.describe() );
 			// The panel lives at the top of the queue; opened from a row three
 			// hundred files down it would otherwise appear off screen and the
@@ -9741,12 +9780,8 @@
 			if ( this.panel.$element[ 0 ].scrollIntoView ) {
 				this.panel.$element[ 0 ].scrollIntoView( { block: 'nearest' } );
 			}
-			if ( this.asking ) {
-				this.fromCommons.focus();
-			}
 		} else {
 			this.down = null;
-			this.asking = false;
 			// A source read from Commons belongs to the copy that was being set
 			// up, not to the next one.
 			this.external = null;
@@ -9803,9 +9838,15 @@
 			delete parsed.meta.filename;
 			self.external = { title: page.title, meta: parsed.meta };
 			self.fromCommonsClear.toggle( true );
-			self.refusedNames = self.targetsNow().filter( function ( job ) {
-				return job.nameProblem;
-			} ).length;
+			// Coming from a file already on Commons is normally about its title
+			// as much as its description, and this used to be ticked by the
+			// door that no longer exists.
+			self.nameSeries.setSelected( true );
+			// The row the panel was opened on has just stopped being the source
+			// and become one of the files written to, so both destinations hold
+			// one more file than they did a moment ago.
+			self.labelTargets();
+			self.pickDestination();
 			self.heading.setLabel( self.describe() );
 			mw.notify( 'Read from ' + page.title + ': ' + parsed.read.join( ', ' ) +
 				'. Tick the fields to copy, then press Copy.' );
@@ -9823,26 +9864,144 @@
 	 * @return {Object[]}
 	 */
 	CopyPanel.prototype.targetsNow = function () {
-		return this.down ? copyDownTargets( jobs, this.down ) : selectedJobs();
+		var self = this;
+		if ( this.onto === 'ticked' ) {
+			return selectedJobs().filter( function ( job ) {
+				return self.writable( job );
+			} );
+		}
+		return this.belowHere();
+	};
+
+	/**
+	 * Whether this copy may write onto one file.
+	 *
+	 * The row the panel was opened on is left out because it is the source,
+	 * and writing its own metadata back over it would make the count above
+	 * the panel a lie. That reason disappears the moment the source is a file
+	 * already on Commons: then the row is an ordinary file the user ticked,
+	 * and skipping it silently loses one of the files they asked for. With a
+	 * one file batch it was worse than losing one, it was every route
+	 * refusing at once and no way to pull a description off Commons at all.
+	 *
+	 * @param {Object} job
+	 * @return {boolean}
+	 */
+	CopyPanel.prototype.writable = function ( job ) {
+		return ( !!this.external || job !== this.down ) &&
+			job.state !== STATES.DONE && job.state !== STATES.PUBLISHING;
+	};
+
+	/**
+	 * The downward destination, which includes the row itself when the source
+	 * is not the row. "The files below this one" then becomes "this file and
+	 * the ones below it", said in those words on the button.
+	 *
+	 * @return {Object[]}
+	 */
+	CopyPanel.prototype.belowHere = function () {
+		if ( !this.down ) {
+			return [];
+		}
+		var rest = copyDownTargets( jobs, this.down );
+		return this.external && this.writable( this.down ) ?
+			[ this.down ].concat( rest ) : rest;
+	};
+
+	/**
+	 * Say how many files each destination holds, counted now.
+	 *
+	 * Not called describeTargets: describe() is sliced out of this file by
+	 * name in the tests, and a longer name starting with the shorter one puts
+	 * the anchor in the wrong place silently.
+	 */
+	/**
+	 * Name a destination and how many files are in it.
+	 *
+	 * Downwards reads differently once the source is on Commons, because the
+	 * row this was opened on is then one of the files written to rather than
+	 * the one written from.
+	 *
+	 * @param {string} which 'below' or 'ticked'
+	 * @param {number} n How many files it holds
+	 * @return {string}
+	 */
+	CopyPanel.prototype.destinationText = function ( which, n ) {
+		if ( which === 'ticked' ) {
+			return plural( n, 'ticked file' );
+		}
+		if ( !this.external ) {
+			return plural( n, 'file below it', 'files below it' );
+		}
+		return n > 1 ?
+			'this file and the ' + plural( n - 1, 'one below it', 'ones below it' ) :
+			'this file';
+	};
+
+	/**
+	 * Fall back to the destination that actually holds files.
+	 *
+	 * Downwards is the default because the button is on a row and that is
+	 * what pressing it means. On the last row it holds nothing, so the ticked
+	 * files are what the press must have meant instead. Reading a file from
+	 * Commons moves the line again: the row stops being the source, so a
+	 * destination that was empty now holds one file, itself.
+	 */
+	CopyPanel.prototype.pickDestination = function () {
+		if ( this.targetsNow().length ) {
+			return;
+		}
+		var other = this.onto === 'ticked' ? 'below' : 'ticked';
+		if ( this.onto !== other ) {
+			this.onto = other;
+			this.ontoWhat.selectItemByData( other );
+		}
+	};
+
+	CopyPanel.prototype.labelTargets = function () {
+		var self = this,
+			below = this.belowHere().length,
+			ticked = selectedJobs().filter( function ( job ) {
+				return self.writable( job );
+			} ).length;
+		// Counted here because this is the one thing that runs on every move:
+		// opening, choosing the other destination, reading a file from
+		// Commons, and every tick in the list while the panel stays open. It
+		// was counted in three places and each of them went stale in a
+		// different way.
+		this.refusedNames = this.targetsNow().filter( function ( job ) {
+			return job.nameProblem;
+		} ).length;
+		function capital( text ) {
+			return text.charAt( 0 ).toUpperCase() + text.slice( 1 );
+		}
+		this.ontoBelow.setLabel( below ?
+			capital( this.destinationText( 'below', below ) ) :
+			'The files below this one (there are none)' );
+		this.ontoTicked.setLabel( ticked ?
+			capital( this.destinationText( 'ticked', ticked ) ) :
+			'The ticked files (none are ticked)' );
+		this.ontoBelow.setDisabled( !below );
+		this.ontoTicked.setDisabled( !ticked );
 	};
 
 	/** The files this copy would write to, decided now rather than at opening. */
 	CopyPanel.prototype.plan = function () {
-		var down = this.down ? copyDownTargets( jobs, this.down ) : null,
-			picked = selectedJobs();
+		var targets = this.targetsNow();
 		if ( this.external ) {
-			// The source is not in the queue, so no row has to be given up to
-			// be it: every file picked is a target.
 			return {
 				source: { meta: this.external.meta, name: this.external.title,
 					external: true },
-				targets: down || picked
+				targets: targets
 			};
 		}
-		if ( this.down ) {
-			return { source: this.down, targets: down };
+		// An empty row is not a source. Copying nothing over three hundred
+		// described files is the one way this panel can do real damage, and
+		// the row it opens from may well be one nobody has filled in yet.
+		if ( this.down && hasCopyableMeta( this.down.meta ) ) {
+			return { source: this.down, targets: targets };
 		}
-		return { source: picked[ 0 ] || null, targets: picked.slice( 1 ) };
+		return { source: null, targets: targets };
 	};
 
 	CopyPanel.prototype.describe = function () {
@@ -9852,25 +10011,27 @@
 		this.nameSeriesField.setLabel( this.external ?
 			'Name them after this file, numbered 1, 2, 3…' :
 			'Name, numbered: this file becomes 1 and the rest follow' );
+		// Read from the box rather than assumed: it can be unticked by hand
+		// after it was armed, and a sentence that says "is ticked below" over
+		// an empty box is worse than no sentence.
 		var refusedNote = this.refusedNames ?
 			' ' + plural( this.refusedNames, 'of them has a name Commons refuses',
 				'of them have names Commons refuses' ) +
-			', so "Name, numbered" is ticked below.' : '';
-		if ( this.asking && !this.external ) {
-			return 'Name the file on Commons to copy from and press "Read it". ' +
-				'What it carries will be copied onto ' +
-				plural( plan.targets.length, 'ticked file' ) + '.' + refusedNote;
-		}
+			( this.nameSeries.isSelected() ?
+				', so "Name, numbered" is ticked below.' :
+				', so "Name, numbered" below is worth ticking.' ) : '';
 		if ( !plan.source ) {
-			return 'Nothing to copy from.';
+			// Which of the two is missing decides what to do about it, and the
+			// panel stays open either way so it can be done from here.
+			return this.down && !hasCopyableMeta( this.down.meta ) ?
+				'There is nothing on this file to copy yet. Describe it, or ' +
+					'name a file already on Commons above.' :
+				'Nothing to copy from.';
 		}
+		var where = this.destinationText( this.onto, plan.targets.length );
 		return 'Copy from "' + ( plan.source.meta.filename || plan.source.name ) +
-			'"' + ( plan.source.external ? ' (already on Commons)' : '' ) + ' to ' +
-			( this.down ?
-				plural( plan.targets.length, 'file below it', 'files below it' ) :
-				plural( plan.targets.length,
-					plan.source.external ? 'selected file' : 'other selected file' ) ) +
-			':' + refusedNote;
+			'"' + ( plan.source.external ? ' (already on Commons)' : '' ) +
+			' to ' + where + ':' + refusedNote;
 	};
 
 	CopyPanel.prototype.run = function () {
@@ -9880,18 +10041,16 @@
 		var plan = this.plan(),
 			source = plan.source,
 			targets = plan.targets;
-		if ( this.asking && !this.external ) {
-			mw.notify( 'Name a file on Commons and press "Read it" first.',
+		if ( !source ) {
+			mw.notify( 'There is nothing on this file to copy yet. Describe it, ' +
+				'or name a file already on Commons above and press "Read it".',
 				{ type: 'warn' } );
 			return;
 		}
-		if ( !source || !targets.length ) {
-			mw.notify( this.down ?
-				'No file below this one can be copied to.' :
-				( this.external ?
-					'Tick the files to copy onto.' :
-					'Select at least two files: the one to copy from, then the ' +
-						'ones to copy to.' ),
+		if ( !targets.length ) {
+			mw.notify( this.onto === 'ticked' ?
+				'Tick the files to copy onto.' :
+				'No file below this one can be copied to.',
 				{ type: 'warn' } );
 			return;
 		}
@@ -10365,16 +10524,6 @@
 				'file in it that this list is waiting for is attached again, and ' +
 				'nothing new is added.' );
 		}
-		if ( dialog.copyButton ) {
-			dialog.copyButton.setDisabled( selected < 2 );
-			dialog.copyButton.setTitle( selected < 2 ?
-				'Tick the file to copy from, then the ones to copy onto' : '' );
-		}
-		if ( dialog.copyCommonsButton ) {
-			dialog.copyCommonsButton.setDisabled( !selected );
-			dialog.copyCommonsButton.setTitle( selected ? '' :
-				'Tick the files to describe first' );
-		}
 		if ( dialog.selectionMenu ) {
 			// A menu called "With selected" that opens with nothing selected,
 			// and worse, with nothing in the list at all, offers work that
@@ -10405,8 +10554,7 @@
 						'Publish these files now, and nothing else' );
 					return;
 				}
-				item.setDisabled( item.getData() === 'copy' ?
-					selected < 2 : !selected );
+				item.setDisabled( !selected );
 			} );
 		}
 		if ( dialog.presetButton ) {
@@ -10426,14 +10574,6 @@
 				}
 			} );
 		}
-		if ( dialog.expandButton ) {
-			dialog.expandButton.setDisabled( !selected );
-			dialog.expandButton.setTitle( '' );
-			dialog.expandButton.setLabel( selected && jobs.filter( function ( j ) {
-				return rows[ j.id ] && rows[ j.id ].expanded &&
-					rows[ j.id ].isSelected();
-			} ).length === selected ? 'Collapse selected' : 'Expand selected' );
-		}
 		if ( dialog.renameButton ) {
 			dialog.renameButton.setDisabled( !selected );
 			dialog.renameButton.setTitle( '' );
@@ -10442,6 +10582,13 @@
 		// live, so a tick changes what it is promising.
 		if ( dialog.refreshRename && dialog.$rename.is( ':visible' ) ) {
 			dialog.refreshRename();
+		}
+		// And so is the copy panel, which now offers the ticked files as a
+		// destination and says how many there are. A count written when it
+		// opened would be a lie by the time anybody pressed Copy.
+		if ( dialog.copyPanel && dialog.copyPanel.panel.$element.is( ':visible' ) ) {
+			dialog.copyPanel.labelTargets();
+			dialog.copyPanel.heading.setLabel( dialog.copyPanel.describe() );
 		}
 		if ( dialog.publishSelectedButton ) {
 			dialog.publishSelectedButton.setDisabled( !selected );
@@ -11068,50 +11215,7 @@
 				'The rest of the queue is untouched.' );
 		} );
 
-		dlg.copyButton = new OO.ui.ButtonWidget( {
-			label: 'Copy metadata to selected…', icon: 'copy'
-		} );
 		dlg.copyPanel = new CopyPanel();
-		dlg.copyButton.on( 'click', function () {
-			// Copying WITHIN the queue: the first ticked file is the source, so
-			// there has to be a second one to copy onto.
-			if ( selectedJobs().length < 2 ) {
-				mw.notify( 'Tick the file to copy from first, then the files that ' +
-					'should receive its metadata. To copy from a file that is ' +
-					'already on Commons, use the entry below this one.',
-					{ type: 'warn' } );
-				return;
-			}
-			dlg.copyPanel.toggle( true );
-		} );
-
-		// The other job, and its own way in. Copying from something already on
-		// Commons needs no source in the queue, so one ticked file is enough.
-		dlg.copyCommonsButton = new OO.ui.ButtonWidget( {
-			label: 'Copy metadata from a file already on Commons…', icon: 'download'
-		} );
-		dlg.copyCommonsButton.on( 'click', function () {
-			if ( !selectedJobs().length ) {
-				mw.notify( 'Tick the files that should receive the metadata first.',
-					{ type: 'warn' } );
-				return;
-			}
-			dlg.copyPanel.toggle( true, null, true );
-		} );
-
-		dlg.expandButton = new OO.ui.ButtonWidget( { label: 'Expand selected' } );
-		dlg.expandButton.on( 'click', function () {
-			var picked = selectedJobs(),
-				allOpen = picked.length && picked.every( function ( j ) {
-					return rows[ j.id ] && rows[ j.id ].expanded;
-				} );
-			// One press of Check batch can open eighty forms; there has to be
-			// one press that closes them again.
-			picked.forEach( function ( j ) {
-				rows[ j.id ].setExpanded( !allOpen );
-			} );
-			updateSummary();
-		} );
 
 		dlg.setupButton = new OO.ui.ButtonWidget( {
 			label: 'Settings', icon: 'settings'
@@ -11623,6 +11727,22 @@
 		} );
 
 		dlg.refreshPresetPanels = refreshPresetPanels;
+		/**
+		 * Open a new, unsaved preset filled in from one file.
+		 *
+		 * The rows are built outside this closure, so the button on a row
+		 * reaches the editor through here rather than through the toolbar.
+		 *
+		 * @param {Object} job The file whose fields the preset starts from
+		 */
+		dlg.presetFromFile = function ( job ) {
+			if ( !job ) {
+				return;
+			}
+			dlg.$presets.show();
+			openPresetEditor( presetFromMeta( '', job.meta ), dlg.$presets, true );
+			dlg.$presets[ 0 ].scrollIntoView( { block: 'nearest' } );
+		};
 
 		function renderPresets( $into, canApply ) {
 			$into.data( 'cbu-editing', false ).empty();
@@ -11972,12 +12092,16 @@
 				// Retry button is.
 				stopped );
 			markOffenders( offenders );
-			offenders.forEach( function ( job ) {
-				if ( rows[ job.id ] ) {
-					rows[ job.id ].setExpanded( true );
-				}
-			} );
+			// Only the row it takes you to. Opening all of them meant that a
+			// batch where every file lacked a licence answered one press of
+			// Publish with a hundred and fifty open forms, and the only way
+			// back was a second control whose whole job was closing them
+			// again. The filter below shows the rest, still shut, and each
+			// one opens when it is looked at.
 			if ( offenders.length ) {
+				if ( rows[ offenders[ 0 ].id ] ) {
+					rows[ offenders[ 0 ].id ].setExpanded( true );
+				}
 				focusJob( offenders[ 0 ] );
 			}
 			// Switch the filter OFF before hiding it. ToggleButtonWidget#toggle
@@ -12091,14 +12215,8 @@
 			menu: { items: [
 				new OO.ui.MenuOptionWidget( { data: 'publish',
 					label: 'Publish these files now, and nothing else' } ),
-				new OO.ui.MenuOptionWidget( { data: 'expand', label: 'Open the details' } ),
-				new OO.ui.MenuOptionWidget( { data: 'copy',
-					label: 'Copy metadata from the first ticked file' } ),
-				new OO.ui.MenuOptionWidget( { data: 'copyCommons',
-					label: 'Copy metadata from a file already on Commons…' } ),
-				new OO.ui.MenuOptionWidget( { data: 'rename', label: 'Name them from one pattern' } ),
-				new OO.ui.MenuOptionWidget( { data: 'newpreset',
-					label: 'Save the first one\u2019s fields as a preset' } )
+				new OO.ui.MenuOptionWidget( { data: 'rename',
+					label: 'Name them from one pattern' } )
 			] }
 		} );
 		dlg.selectionMenu.getMenu().on( 'choose', function ( item ) {
@@ -12106,22 +12224,8 @@
 			dlg.selectionMenu.getMenu().selectItem( null );
 			if ( action === 'publish' ) {
 				dlg.publishSelectedButton.emit( 'click' );
-			} else if ( action === 'expand' ) {
-				dlg.expandButton.emit( 'click' );
-			} else if ( action === 'copy' ) {
-				dlg.copyButton.emit( 'click' );
-			} else if ( action === 'copyCommons' ) {
-				dlg.copyCommonsButton.emit( 'click' );
 			} else if ( action === 'rename' ) {
 				dlg.renameButton.emit( 'click' );
-			} else if ( action === 'newpreset' ) {
-				var first = selectedJobs()[ 0 ];
-				if ( first ) {
-					dlg.$presets.show();
-					openPresetEditor( presetFromMeta( '', first.meta ),
-						dlg.$presets, true );
-					dlg.$presets[ 0 ].scrollIntoView( { block: 'nearest' } );
-				}
 			}
 		} );
 
@@ -12173,8 +12277,7 @@
 		// Kept alive off screen: the menu items above are their only trigger now,
 		// but every one of them owns real behaviour and its own disabled state.
 		dlg.$hidden = $( '<div>' ).css( 'display', 'none' ).append(
-			dlg.sessionButton.$element, dlg.expandButton.$element,
-			dlg.copyButton.$element, dlg.copyCommonsButton.$element,
+			dlg.sessionButton.$element,
 			dlg.renameButton.$element,
 			dlg.dupButton.$element,
 			dlg.clearButton.$element, dlg.publishSelectedButton.$element
@@ -12882,6 +12985,9 @@
 		'.cbu-sealed{opacity:.55;pointer-events:none}',
 		'.cbu-from-commons{display:flex;gap:.4em;align-items:center;flex-wrap:wrap}',
 		'.cbu-from-commons .oo-ui-textInputWidget{flex:1 1 22em}',
+		// Two lines, not a tall stack: the destination is one small question
+		// between the source above it and the fourteen field boxes below.
+		'.cbu-copy-onto .oo-ui-radioOptionWidget{padding:.1em 0}',
 		'.cbu-local-name{font-weight:normal;font-size:.85em;opacity:.65;' +
 			'margin-left:.5em}',
 		'.cbu-copy-down .oo-ui-labelElement-label{margin-left:-.4em;' +
