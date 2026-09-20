@@ -7,12 +7,12 @@
  *   - On category pages (namespace 14): "🎵 Play this category" and
  *     "➕ Add to playlist" buttons next to the page title.
  *   - In Webamp's playlist ADD menu (and right-click context menu):
- *       • ADD URL    — paste any audio URL.
- *       • ADD FILE   — type a Commons file name (with or without "File:").
- *       • ADD CAT    — type a Commons category name (with or without
+ *       • ADD URL   , paste any audio URL.
+ *       • ADD FILE  , type a Commons file name (with or without "File:").
+ *       • ADD CAT   , type a Commons category name (with or without
  *                      "Category:") and append every audio file in it.
- *       • This category   — quick-append the current category page.
- *       • <playlist name> — load any playlist from your manifest.
+ *       • This category  , quick-append the current category page.
+ *       • <playlist name>, load any playlist from your manifest.
  *   - The active playlist is persisted to localStorage and restored next
  *     time you open Webamp (no expiration).
  *   - Optional manifest of playlists at
@@ -950,7 +950,7 @@
 							close( getResult() );
 						}
 						// En multi-select, Enter añade la sugerencia
-						// destacada como tag — no debemos interceptarlo.
+						// destacada como tag, no debemos interceptarlo.
 					} );
 				}
 				overlay.addEventListener( 'click', function ( e ) {
@@ -1223,7 +1223,7 @@
 					handleTrackChange( track );
 				} );
 			}
-			// Note: we do NOT clear state on close — the last playlist is
+			// Note: we do NOT clear state on close, the last playlist is
 			// remembered between sessions.
 
 			if ( !saveTimer ) {
