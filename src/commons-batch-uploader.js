@@ -13304,11 +13304,35 @@
 		// it belongs where someone already goes to upload.
 		// A real link to a real address. Middle-click it, bookmark it, reload
 		// into it after a crash. That is the point of moving off the modal.
-		var uploadLink = document.getElementById( 't-upload' );
+		// Wherever "Upload file" actually is, which is NOT the toolbox here.
+		// This anchored on #t-upload, the toolbox entry MediaWiki ships by
+		// default, and Commons does not use it: its sidebar puts
+		// upload-url|uploadbtn in the "participate" block, so the link is
+		// #n-uploadbtn inside #p-participate and #t-upload does not exist at
+		// all. The link was therefore appended to the end of the Tools box,
+		// nowhere near the thing it was meant to sit beside, which is what he
+		// noticed on 2026-09-20.
+		//
+		// The box is found from the link rather than named, so this keeps
+		// working if Commons moves the entry again, if another wiki puts it
+		// somewhere else, or in a skin that arranges the sidebar differently.
+		function portletOf( node ) {
+			var at = node;
+			while ( at && at !== document.body ) {
+				if ( at.id && at.id.indexOf( 'p-' ) === 0 ) {
+					return at.id;
+				}
+				at = at.parentNode;
+			}
+			return null;
+		}
+		var uploadLink = document.getElementById( 'n-uploadbtn' ) ||
+				document.getElementById( 't-upload' ),
+			where = ( uploadLink && portletOf( uploadLink ) ) || 'p-tb';
 		mw.util.addPortletLink(
-			'p-tb', workspaceUrl(), 'Batch upload', 't-cbu',
+			where, workspaceUrl(), 'Batch upload', 't-cbu',
 			'Describe a batch of files first, upload them in the background',
-			null, uploadLink ? uploadLink.nextSibling : null
+			null, uploadLink ? uploadLink.nextElementSibling : null
 		);
 
 		// And offer the handoff exactly where the waiting happens. Directly under

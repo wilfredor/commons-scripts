@@ -2332,6 +2332,49 @@ t( 'a parameter with no name gets the number MediaWiki would give it', function 
 	assert.deepStrictEqual( params, [ { name: '1', value: 'cc-by-sa-4.0', positional: true } ] );
 } );
 
+t( 'the entry point sits beside the upload link, wherever that is', function () {
+	// It anchored on #t-upload, the toolbox entry MediaWiki ships by default,
+	// and Commons does not use it: its sidebar puts upload-url|uploadbtn in
+	// the "participate" block, so the link is #n-uploadbtn inside
+	// #p-participate and #t-upload does not exist at all. Checked against the
+	// live HTML of Commons on 2026-09-20. The link was therefore appended to
+	// the end of the Tools box, nowhere near the thing it was meant to sit
+	// beside, which is what he noticed.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var boot = source.slice( source.indexOf( 'function portletOf' ),
+		source.indexOf( "'Describe a batch of files first" ) );
+	assert.ok( boot.length > 300, 'the slice must still hold it' );
+	assert.ok( /getElementById\( 'n-uploadbtn' \)/.test( boot ),
+		'the link Commons actually has' );
+	assert.ok( /getElementById\( 't-upload' \)/.test( boot ),
+		'and the one MediaWiki ships, for a wiki that does use it' );
+	// The BOX is found from the link rather than named, so this keeps working
+	// if Commons moves the entry again or a skin arranges things differently.
+	assert.ok( /at\.id\.indexOf\( 'p-' \) === 0/.test( boot ),
+		'the box is whichever one the link is in' );
+	assert.ok( /\|\| 'p-tb'/.test( boot ),
+		'and the toolbox is the fallback when there is no link to follow' );
+	assert.ok( /nextElementSibling/.test( source ) &&
+		!/uploadLink \? uploadLink\.nextSibling/.test( source ),
+	'inserted after the element, not after whatever whitespace follows it' );
+
+	// Exercised, not just read: the finder walks up to the first box with an
+	// id that names a portlet, and gives up rather than guessing.
+	var portletOf = new Function( 'node', 'doc', source.slice(
+		source.indexOf( 'function portletOf' ),
+		source.indexOf( 'var uploadLink =' ) ) + '\nreturn portletOf( node );' );
+	var body = {},
+		box = { id: 'p-participate', parentNode: body },
+		list = { id: '', parentNode: box },
+		li = { id: 'n-uploadbtn', parentNode: list };
+	global.document = { body: body };
+	assert.strictEqual( portletOf( li ), 'p-participate', 'the Commons shape' );
+	assert.strictEqual( portletOf( { id: 'x', parentNode: body } ), null,
+		'and nothing is invented when there is no portlet above it' );
+	delete global.document;
+} );
+
 t( 'one problem holding up many files says itself once', function () {
 	// Reported 2026-09-20: "sometimes the same error message is shown on a ton
 	// of files, which creates visual noise". Nineteen of the twenty one places
