@@ -3272,9 +3272,43 @@ t( 'a removal that is taken back comes back whole', function () {
 		'by the time the offer runs out there is nothing left to delete' );
 	assert.ok( /delete pendingUndo\[ id \]/.test( timer ),
 		'the offer running out is what frees the memory it held' );
-	// Both bins, one path.
-	assert.strictEqual( ( source.match( /removeJobs\(/g ) || [] ).length, 3,
-		'the definition and exactly two callers' );
+	// Every bin, one path: the row's own, the one for the ticked files, and
+	// the one that empties the list.
+	assert.strictEqual( ( source.match( /removeJobs\(/g ) || [] ).length, 4,
+		'the definition and exactly three callers' );
+} );
+
+t( 'emptying the list is its own action, and it says so', function () {
+	// Reported 2026-09-20. With a bin on every row, a second bin at the top
+	// reads as the bin for the whole list, and what it actually did, remove
+	// the ticked files, was hidden in a tooltip on an icon that was grey most
+	// of the time. The two are told apart by where they sit now.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var head = source.slice( source.indexOf( 'dlg.headRemoveList = new' ),
+		source.indexOf( "dlg.$listHead = $( '<div>' )" ) );
+	assert.ok( head.length > 300, 'the slice must still hold it' );
+	assert.ok( /flags: \[ 'destructive' \]/.test( head ) && /label: 'Remove all'/.test( head ),
+		'a sentence, not an icon with the meaning in its tooltip' );
+	// Two presses. A hundred and fifty rows is not something to lose to one
+	// stray click, and a toast you have to catch is not being asked.
+	assert.ok( /if \( !dlg\.headRemoveList\.confirming \)[\s\S]{0,200}return;/.test( head ),
+		'the first press asks' );
+	assert.ok( /setTimeout\( unaskRemoveList/.test( head ),
+		'and the question expires rather than waiting for ever' );
+	assert.ok( /job\.state !== STATES\.DONE/.test( head ),
+		'the published rows are receipts and are not part of it' );
+	// It lives with the count, where a statement about the whole list belongs,
+	// and the bin stays in the column of the per-row bins.
+	assert.ok( /cbu-head-main'[\s\S]{0,120}headRemoveList\.\$element/.test( source ),
+		'on the left, with the count' );
+	assert.ok( /cbu-actions-col'[\s\S]{0,160}headRemoveAll\.\$element/.test( source ),
+		'and the ticked-files bin in the column that means the ticked files' );
+	// The label carries the number, so nothing has to be hovered to be read.
+	var sum = source.slice( source.indexOf( 'dialog.headRemoveList.toggle' ),
+		source.indexOf( 'dialog.headRemoveList.toggle' ) + 700 );
+	assert.ok( /'Press again to remove all ' \+ inList/.test( sum ) &&
+		/'Remove all ' \+ inList/.test( sum ) );
 } );
 
 t( 'a row is named by what the file will be called on Commons', function () {

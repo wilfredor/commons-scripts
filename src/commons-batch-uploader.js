@@ -10079,6 +10079,21 @@
 			dialog.headRemoveAll.setTitle( removable ?
 				'Remove ' + plural( removable, 'ticked file' ) :
 				'Tick files to remove them' );
+			// The list-level action, said as a sentence rather than hidden in
+			// a tooltip on an icon. Hidden when there is nothing to empty.
+			var inList = jobs.filter( function ( j ) {
+				return j.state !== STATES.DONE;
+			} ).length;
+			dialog.headRemoveList.toggle( inList > 0 );
+			dialog.headRemoveList.setLabel(
+				dialog.headRemoveList.confirming ?
+					'Press again to remove all ' + inList :
+					'Remove all ' + inList );
+			dialog.headRemoveList.setTitle( dialog.headRemoveList.confirming ?
+				'This takes the whole list out of the queue. Nothing is ' +
+					'deleted on Commons and Undo is offered afterwards.' :
+				'Take every file out of this list. The ones already published ' +
+					'stay, and nothing is deleted on Commons.' );
 		}
 		if ( dialog.selectAll ) {
 			dialog.selectAll.setDisabled( !jobs.length )
@@ -12021,6 +12036,9 @@
 		dlg.headCount = new OO.ui.LabelWidget( { label: '' } );
 		dlg.headSelectAll = new OO.ui.CheckboxInputWidget();
 		dlg.headSelectAll.on( 'change', function () {
+			if ( dlg.unaskRemoveList ) {
+				dlg.unaskRemoveList();       // a question nobody is answering
+			}
 			var on = dlg.headSelectAll.isSelected();
 			jobs.forEach( function ( job ) {
 				// Only what is on screen: with the filter on, this box means
@@ -12041,6 +12059,9 @@
 			title: 'Remove the ticked files'
 		} );
 		dlg.headRemoveAll.on( 'click', function () {
+			if ( dlg.unaskRemoveList ) {
+				dlg.unaskRemoveList();
+			}
 			var ticked = selectedJobs(),
 				doomed = ticked.filter( function ( job ) {
 					return job.state !== STATES.DONE;
@@ -12059,8 +12080,60 @@
 			}
 		} );
 
+		/*
+		 * Emptying the LIST is its own action, and it says so.
+		 *
+		 * It used to be "tick the select-all box, then press the bin", which
+		 * the comment above defended as the rule every list with checkboxes
+		 * follows. It is, and it was still wrong here. Reported 2026-09-20:
+		 * with a bin on every row, a second bin at the top reads as the bin
+		 * for the whole list, and what it actually did was hidden in a
+		 * tooltip on an icon that was grey most of the time.
+		 *
+		 * So the two are separated by where they sit rather than by hovering.
+		 * This one lives with the count, on the left, where a statement about
+		 * the whole list belongs, and it is a sentence with a number in it.
+		 * The bin stays in the column of the per-row bins and goes on meaning
+		 * the ticked files, which is what that column means everywhere else.
+		 *
+		 * Two presses, because a hundred and fifty rows is not something to
+		 * lose to one stray click. Undo is offered afterwards as well, but a
+		 * toast you have to catch is not a substitute for being asked.
+		 */
+		dlg.headRemoveList = new OO.ui.ButtonWidget( {
+			label: 'Remove all', framed: false, flags: [ 'destructive' ]
+		} );
+		dlg.headRemoveList.confirming = false;
+		function unaskRemoveList() {
+			dlg.headRemoveList.confirming = false;
+			clearTimeout( dlg.headRemoveList.timer );
+			updateSummary();
+		}
+		dlg.unaskRemoveList = unaskRemoveList;
+		dlg.headRemoveList.on( 'click', function () {
+			var doomed = jobs.filter( function ( job ) {
+				return job.state !== STATES.DONE;
+			} );
+			if ( !doomed.length ) {
+				return;
+			}
+			if ( !dlg.headRemoveList.confirming ) {
+				dlg.headRemoveList.confirming = true;
+				dlg.headRemoveList.timer = setTimeout( unaskRemoveList, 6000 );
+				updateSummary();
+				return;
+			}
+			unaskRemoveList();
+			removeJobs( doomed, 'the whole list, ' +
+				plural( doomed.length, 'file' ) );
+			// Published rows are not part of this. They leave on their own a
+			// few seconds after they land, and the one thing worse than a
+			// list that will not empty is one that empties the receipts too.
+		} );
+
 		dlg.$listHead = $( '<div>' ).addClass( 'cbu-list-head' ).append(
-			$( '<div>' ).addClass( 'cbu-head-main' ).append( dlg.headCount.$element ),
+			$( '<div>' ).addClass( 'cbu-head-main' ).append( dlg.headCount.$element,
+				dlg.headRemoveList.$element ),
 			$( '<div>' ).addClass( 'cbu-actions-col' ).append(
 				dlg.headSelectAll.$element, dlg.headRemoveAll.$element
 			)
