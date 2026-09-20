@@ -4125,6 +4125,24 @@ t( 'a rename forgets every verdict about the old name', function () {
 	// And one failed chunk must not take the rest of the batch with it.
 	assert.ok( /could not ask about these names/.test( check ),
 		'a failure is reported and the chain carries on' );
+
+	// The queue that comes back after a reload has to be asked again, or a
+	// verdict written before a rename survives the rename AND the reload.
+	// Nothing re-checked a restored queue at all, which is why a refresh did
+	// not clear the five rows in the report.
+	// To the end of the file: everything after this point IS the boot, and
+	// attachToUploadWizard is defined above it, not below.
+	var boot = source.slice( source.indexOf( 'jobs = stored;' ) );
+	assert.ok( boot.length > 1000, 'the slice must still hold the boot' );
+	assert.ok( /restored\.forEach\( forgetNameVerdicts \)/.test( boot ) &&
+		/checkTitles\( restored \)/.test( boot ),
+	'every restored file is asked about again' );
+	assert.ok( /job\.state !== STATES\.DONE && !job\.cancelled && job\.meta\.filename/
+		.test( boot ),
+	'except the ones there is nothing left to ask about' );
+	assert.ok( boot.indexOf( 'checkTitles( restored )' ) <
+		boot.indexOf( 'return restoreBytes()' ),
+	'and asked before the bytes come back, since it gates the pre-stash' );
 } );
 
 t( 'a pattern keeps its number, and does not keep its extension', function () {

@@ -12772,6 +12772,27 @@
 		if ( !onWorkspacePage() ) {
 			return null;
 		}
+		// Ask Commons about the names again, every time the queue comes back.
+		//
+		// Reported 2026-09-20 with a batch of CT scans. Nothing re-checked a
+		// restored queue, so a verdict written when the files still carried
+		// their camera names, 0041.jpg and friends, survived the rename AND
+		// the reload, and five rows said "Name already taken on Commons"
+		// about titles that did not exist. Five of a hundred and fifty, which
+		// is exactly how many of the ORIGINAL names are on Commons.
+		//
+		// It is the right thing to do quite apart from that bug. A batch can
+		// sit in this browser for days, and a name that was free when it was
+		// prepared may be taken by now, or the other way round. The answer is
+		// one request per fifty files.
+		var restored = jobs.filter( function ( job ) {
+			return job.state !== STATES.DONE && !job.cancelled && job.meta.filename;
+		} );
+		restored.forEach( forgetNameVerdicts );
+		if ( restored.length ) {
+			logEvent( 'asking about the names again', { files: restored.length } );
+			checkTitles( restored );
+		}
 		// The bytes we kept come back first, and silently. No folder, no
 		// permission, no picker. Only what is still missing after that is worth
 		// bothering the user about.
