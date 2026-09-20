@@ -4088,6 +4088,45 @@ t( 'a photograph edited while it is going up is sent again', function () {
 		'sending it again is not an error to show on the row' );
 } );
 
+t( 'a rename forgets every verdict about the old name', function () {
+	// Reported 2026-09-20 with a batch of CT scans. The files were added as
+	// 0041.jpg and friends, renamed from a pattern to "CT scan of the
+	// paranasal sinuses 080.jpg", and two rows went on saying "Name already
+	// taken on Commons". No such title existed. What existed was File:0041.jpg
+	// and File:0459.jpg, the names those two files had BEFORE the rename.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var forget = source.slice( source.indexOf( 'function forgetNameVerdicts' ),
+		source.indexOf( 'function checkTitles' ) );
+	[ 'nameTaken', 'takenVersion', 'nameClash', 'nameProblem', 'deletedBefore',
+		'nameChecked' ].forEach( function ( key ) {
+		assert.ok( new RegExp( 'job\\.' + key + ' = ' ).test( forget ),
+			key + ' is a statement about a title, so it goes with the title' );
+	} );
+	// Both ways of changing a name have to call it.
+	var number = source.slice( source.indexOf( 'function numberNames' ),
+		source.indexOf( 'function numberNames' ) + 900 );
+	assert.ok( /forgetNameVerdicts\( job \)/.test( number ),
+		'renaming a group from a pattern' );
+	var typed = source.slice( source.indexOf( "if ( key === 'filename' )" ),
+		source.indexOf( "if ( key === 'filename' )" ) + 700 );
+	assert.ok( /forgetNameVerdicts\( job \)/.test( typed ),
+		'and typing one by hand' );
+
+	// A late answer may not be filed against a name the job no longer has,
+	// which is the other half of the same report: the check is asynchronous
+	// and a batch is usually renamed while one is still in flight.
+	var check = source.slice( source.indexOf( 'function checkTitles' ),
+		source.indexOf( 'function settingsPage' ) );
+	assert.ok( /var asking = chunk\.map/.test( check ),
+		'the titles are remembered as they were asked' );
+	assert.ok( /if \( 'File:' \+ job\.meta\.filename !== asked \)[\s\S]{0,80}return;/
+		.test( check ), 'and an answer about another name is dropped' );
+	// And one failed chunk must not take the rest of the batch with it.
+	assert.ok( /could not ask about these names/.test( check ),
+		'a failure is reported and the chain carries on' );
+} );
+
 t( 'a pattern keeps its number, and does not keep its extension', function () {
 	// Typing the extension into the pattern is the obvious thing to do, and it
 	// published "Musee 01.jpg.jpg", or "Musee.JPG 005.jpg" when the number

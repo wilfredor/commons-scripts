@@ -6290,6 +6290,32 @@
 	 * @param {Object[]} list Jobs to check
 	 * @return {jQuery.Promise}
 	 */
+	/**
+	 * Forget everything that was decided about this file's OLD name.
+	 *
+	 * Reported 2026-09-20 with a batch of CT scans. The files were added as
+	 * 0041.jpg and friends, renamed from a pattern to
+	 * "CT scan of the paranasal sinuses 080.jpg", and two rows went on saying
+	 * "Name already taken on Commons". No such title existed. What existed was
+	 * File:0041.jpg and File:0459.jpg, the names those two files had BEFORE
+	 * the rename, and the verdict about them outlived the name it was about.
+	 *
+	 * checkTitles is asynchronous and it has no failure path, so a verdict
+	 * that is not cleared here survives for ever whenever the re-check does
+	 * not land. Every one of these is a statement about a title, so every one
+	 * of them goes when the title does.
+	 *
+	 * @param {Object} job Modified in place, NOT saved
+	 */
+	function forgetNameVerdicts( job ) {
+		job.nameTaken = false;
+		job.takenVersion = '';
+		job.nameClash = false;
+		job.nameProblem = null;
+		job.deletedBefore = 0;
+		job.nameChecked = false;             // nothing may be sent on an unchecked name
+	}
+
 	function checkTitles( list ) {
 		// Over every job, not over `list`. This is called with the one file
 		// that was renamed, and renaming it changes whether some OTHER file is
@@ -6351,11 +6377,16 @@
 		}
 		return chunks.reduce( function ( acc, chunk ) {
 			return acc.then( function () {
+				// The titles as they were when the question was asked. A batch
+				// is often renamed from a pattern while a check is still in
+				// flight, and an answer about the old names must not be filed
+				// against the new ones.
+				var asking = chunk.map( function ( j ) {
+					return 'File:' + j.meta.filename;
+				} );
 				return api.get( {
 					action: 'query',
-					titles: chunk.map( function ( j ) {
-						return 'File:' + j.meta.filename;
-					} ).join( '|' ),
+					titles: asking.join( '|' ),
 					// The timestamp of the version that is there ALREADY, in
 					// the same request that asks whether anything is. It is
 					// what alreadyPublished() compares against, so that a file
@@ -6387,8 +6418,11 @@
 								( ( p.imageinfo || [] )[ 0 ] || {} ).timestamp || '';
 						}
 					} );
-					chunk.forEach( function ( job ) {
-						var asked = 'File:' + job.meta.filename;
+					chunk.forEach( function ( job, k ) {
+						var asked = asking[ k ];
+						if ( 'File:' + job.meta.filename !== asked ) {
+							return;          // renamed since; its own check is coming
+						}
 						var title = canonical[ asked ] || asked;
 						job.nameTaken = !!taken[ title ];
 						job.takenVersion = job.nameTaken ? version[ title ] : '';
@@ -6404,6 +6438,14 @@
 					// files at all, so a name that came back free has to set
 					// them going rather than wait for the next thing to happen.
 					pump();
+				}, function ( code ) {
+					// One chunk failing must not take the rest of the batch
+					// with it. Without this the rejection travelled down the
+					// chain and every later chunk was skipped, so a hundred
+					// files kept whatever verdict they happened to hold.
+					logEvent( 'could not ask about these names', {
+						code: code, files: chunk.length
+					} );
 				} );
 			} );
 		}, $.Deferred().resolve().promise() );
@@ -7778,6 +7820,7 @@
 					// And the refusal to send it ahead of time was about the
 					// old name as well, when it was the name Commons refused.
 					job.prestashFailed = false;
+					forgetNameVerdicts( job );
 					checkTitles( [ job ] );
 				}
 				if ( key === 'categories' ) {
@@ -9162,6 +9205,7 @@
 			// must not keep the file out of the queue once it has changed.
 			job.warnings = null;
 			job.ignorewarnings = false;
+			forgetNameVerdicts( job );
 			// A file stopped BECAUSE of its name is not stopped any more once
 			// the name has changed.
 			clearError( job );
