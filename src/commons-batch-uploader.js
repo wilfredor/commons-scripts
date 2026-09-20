@@ -1426,6 +1426,18 @@
 		if ( written.length === 1 && /^\{\{[\s\S]*\}\}$/.test( written[ 0 ].text.trim() ) ) {
 			return written[ 0 ].text.trim();
 		}
+		// Alphabetical when it is asked for, and only then. RoyZuo asked for it
+		// on 2026-09-19 and said in the same breath that he did not know how
+		// other people felt about it, which is exactly what a setting is for:
+		// plenty of uploaders put the language of the place first on purpose,
+		// and reordering that silently would be taking a decision away.
+		if ( settings && settings.sortLanguages ) {
+			written = written.slice().sort( function ( a, b ) {
+				var x = ( a.lang || 'en' ).toLowerCase(),
+					y = ( b.lang || 'en' ).toLowerCase();
+				return x < y ? -1 : ( x > y ? 1 : 0 );
+			} );
+		}
 		// One language per line. Asked for by RoyZuo on 2026-09-19: a page whose
 		// languages run together in a single line is read by counting braces,
 		// and the file pages people write by hand put each one on its own line.
@@ -2441,18 +2453,66 @@
 	}
 
 	/** The {{Location}} among these templates, if one of them is a usable one. */
+	/**
+	 * The coordinates a {{Location}} carries, in decimal degrees.
+	 *
+	 * The template takes TWO shapes and they cannot be told apart by counting.
+	 * Decimal is "48.8582|2.2945". Degrees, minutes and seconds is
+	 * "48|51|29.6|N|2|17|40.2|E", and the six parameter form leaves the
+	 * seconds out. Reading the first two numbers of the second shape gave
+	 * latitude 48, longitude 51, which is Notre Dame published in Kazakhstan,
+	 * nineteen hundred kilometres away, with nothing reported as lost.
+	 *
+	 * @param {Object[]} params The positional parameters, in order
+	 * @return {string|null} "lat lon", or null when it is neither shape
+	 */
+	function locationFromParams( params ) {
+		var values = ( params || [] ).map( function ( p ) {
+			return String( p.value ).trim();
+		} );
+		function dms( deg, min, sec, hemi ) {
+			if ( !isFinite( deg ) || !isFinite( min ) || !isFinite( sec ) ) {
+				return null;
+			}
+			var value = Math.abs( Number( deg ) ) + Number( min ) / 60 +
+					Number( sec ) / 3600,
+				sign = /^[SW]$/i.test( hemi ) ? -1 : 1;
+			// Six decimals is about a tenth of a metre, which is finer than
+			// any camera reports and finer than the template's own form.
+			return Math.round( value * sign * 1000000 ) / 1000000;
+		}
+		// The hemisphere letters are what say which shape this is.
+		if ( values.length >= 8 && /^[NS]$/i.test( values[ 3 ] ) &&
+			/^[EW]$/i.test( values[ 7 ] ) ) {
+			var lat8 = dms( values[ 0 ], values[ 1 ], values[ 2 ], values[ 3 ] ),
+				lon8 = dms( values[ 4 ], values[ 5 ], values[ 6 ], values[ 7 ] );
+			return lat8 === null || lon8 === null ? null : lat8 + ' ' + lon8;
+		}
+		if ( values.length >= 6 && /^[NS]$/i.test( values[ 2 ] ) &&
+			/^[EW]$/i.test( values[ 5 ] ) ) {
+			var lat6 = dms( values[ 0 ], values[ 1 ], 0, values[ 2 ] ),
+				lon6 = dms( values[ 3 ], values[ 4 ], 0, values[ 5 ] );
+			return lat6 === null || lon6 === null ? null : lat6 + ' ' + lon6;
+		}
+		if ( values.length >= 2 && values[ 0 ] !== '' && values[ 1 ] !== '' &&
+			isFinite( values[ 0 ] ) && isFinite( values[ 1 ] ) ) {
+			return values[ 0 ] + ' ' + values[ 1 ];
+		}
+		return null;
+	}
+
 	function locationTemplate( list ) {
 		var found = null;
 		( list || [] ).forEach( function ( t ) {
 			if ( found || !/^location(\s+dec)?$/i.test( t.name ) ) {
 				return;
 			}
-			var params = templateParams( t.parts ).filter( function ( p ) {
-				return p.positional;
-			} );
-			if ( params.length >= 2 && isFinite( params[ 0 ].value ) &&
-				isFinite( params[ 1 ].value ) ) {
-				found = { at: params[ 0 ].value + ' ' + params[ 1 ].value, template: t };
+			var at = locationFromParams( templateParams( t.parts )
+				.filter( function ( p ) {
+					return p.positional;
+				} ) );
+			if ( at ) {
+				found = { at: at, template: t };
 			}
 		} );
 		return found;
@@ -3527,6 +3587,18 @@
 			if ( !info || info.user !== mw.config.get( 'wgUserName' ) ) {
 				return false;
 			}
+			// A file of your own that you are deliberately uploading a NEW
+			// version of cannot be recognised by its existence, because it
+			// existed before this publish started. Without this, a publish
+			// that failed on the way out was answered with the version that
+			// was already there, the row went green, and the new file was
+			// never sent. The name check recorded which version that was, in
+			// the request it was already making.
+			if ( job.takenVersion && info.timestamp === job.takenVersion ) {
+				logEvent( 'the version on Commons is the one that was already there',
+					{ timestamp: info.timestamp }, job.meta.filename );
+				return false;
+			}
 			if ( !info.url ) {
 				return true;                 // nothing to check it against
 			}
@@ -3578,11 +3650,29 @@
 			// it was asked in.
 			params.async = 1;
 		}
-		var request = api.uploadFromStash( job.filekey, params );
+		// NOT api.uploadFromStash(). It is four lines over postWithEditToken,
+		// and the last of them is a .then(), which makes a fresh jQuery
+		// promise with no abort on it. So the handle processJob registers for
+		// this request was always undefined, the guard that reads it never
+		// fired, and binning a row while it published aborted nothing: the
+		// file appeared on Commons seconds after the user was told it was
+		// gone. Those four lines are reproduced here instead of lost.
+		params.filekey = job.filekey;
+		params.action = 'upload';
+		params.format = 'json';
+		var request = api.postWithEditToken( params ),
+			guarded = request.then( function ( result ) {
+				if ( result.upload && result.upload.warnings ) {
+					return $.Deferred().reject(
+						Object.keys( result.upload.warnings )[ 0 ], result ).promise();
+				}
+				return result;
+			} );
+		guarded.abort = request.abort;
 		if ( !big ) {
-			return request;
+			return guarded;
 		}
-		var chain = request.then( function ( result ) {
+		var chain = guarded.then( function ( result ) {
 			var up = ( result && result.upload ) || {};
 			if ( up.result !== 'Poll' ) {
 				return result;
@@ -6112,10 +6202,17 @@
 					titles: chunk.map( function ( j ) {
 						return 'File:' + j.meta.filename;
 					} ).join( '|' ),
-					prop: 'info',
+					// The timestamp of the version that is there ALREADY, in
+					// the same request that asks whether anything is. It is
+					// what alreadyPublished() compares against, so that a file
+					// of your own that you are uploading a new version of is
+					// not mistaken for this upload having landed.
+					prop: 'info|imageinfo',
+					iiprop: 'timestamp',
 					formatversion: 2
 				} ).then( function ( data ) {
 					var taken = {},
+						version = {},
 						canonical = {};
 					// MediaWiki answers under the NORMALISED title (underscores
 					// become spaces, the first letter is capitalised), so
@@ -6132,11 +6229,15 @@
 								'MediaWiki will not accept this title.';
 						} else if ( !p.missing ) {
 							taken[ p.title ] = true;
+							version[ p.title ] =
+								( ( p.imageinfo || [] )[ 0 ] || {} ).timestamp || '';
 						}
 					} );
 					chunk.forEach( function ( job ) {
 						var asked = 'File:' + job.meta.filename;
-						job.nameTaken = !!taken[ canonical[ asked ] || asked ];
+						var title = canonical[ asked ] || asked;
+						job.nameTaken = !!taken[ title ];
+						job.takenVersion = job.nameTaken ? version[ title ] : '';
 						if ( invalid[ asked ] ) {
 							job.nameProblem = String( invalid[ asked ] ).replace( /^.*?:\s*/, '' );
 						}
@@ -6173,6 +6274,9 @@
 			// "Other information" already on screen. Remembered, because the
 			// people who need one of those fields need it on every file.
 			showAllFields: false,
+			// Whether the language templates of a description are published in
+			// alphabetical order rather than in the order they were written.
+			sortLanguages: false,
 			// The strip of categories this batch already uses, offered back as
 			// buttons under the Categories field.
 			reuseCategories: true,
@@ -6222,8 +6326,8 @@
 			return out;
 		}
 		[ 'showLog', 'showNearby', 'showDuplicates', 'showAllFields',
-			'reuseCategories', 'keepBytes', 'licensesSeeded', 'folderHintSeen',
-			'prestash', 'tidyPublished' ].forEach( function ( key ) {
+			'reuseCategories', 'sortLanguages', 'keepBytes', 'licensesSeeded',
+			'folderHintSeen', 'prestash', 'tidyPublished' ].forEach( function ( key ) {
 				if ( typeof stored[ key ] === 'boolean' ) {
 					out[ key ] = stored[ key ];
 				}
@@ -6386,7 +6490,13 @@
 	 * file contents and belongs to one browser, while this is just text.
 	 */
 	var presets = [],
-		presetsLoaded = false;
+		presetsLoaded = false,
+		// The page failed to load: never write over it. Without this, one
+		// failed request at start-up left `presets` empty and the first save
+		// after it replaced a page of hand-built presets with that emptiness.
+		// The settings page has had this guard since the same thing nearly
+		// happened to it; the presets page never did, and it holds more.
+		presetsUnread = false;
 
 	/*
 	 * A preset gets a colour so a batch can be read at a glance. Which files
@@ -6542,11 +6652,27 @@
 		if ( !preset || !targets.length ) {
 			return 0;
 		}
+		// The snapshot has to cover what applying WRITES, not only what the
+		// preset carries. applyPreset runs syncDescriptionFields, so a preset
+		// holding `description` also rewrites `descriptions`, and
+		// descriptionList() prefers that list. Undoing only the key the preset
+		// named put the old text back where nothing reads it and published the
+		// preset's text anyway.
+		var keys = Object.keys( preset.meta );
+		if ( keys.indexOf( 'description' ) !== -1 ||
+			keys.indexOf( 'descriptions' ) !== -1 ||
+			keys.indexOf( 'lang' ) !== -1 ) {
+			[ 'description', 'descriptions', 'lang' ].forEach( function ( key ) {
+				if ( keys.indexOf( key ) === -1 ) {
+					keys.push( key );
+				}
+			} );
+		}
 		var written = [],
 			previous = targets.map( function ( job ) {
 				var before = {};
-				Object.keys( preset.meta ).forEach( function ( key ) {
-					before[ key ] = job.meta[ key ];
+				keys.forEach( function ( key ) {
+					before[ key ] = cloneValue( job.meta[ key ] );
 				} );
 				return { job: job, meta: before, presetName: job.presetName };
 			} );
@@ -6572,7 +6698,7 @@
 					if ( snapshot.meta[ key ] === undefined ) {
 						delete snapshot.job.meta[ key ];
 					} else {
-						snapshot.job.meta[ key ] = snapshot.meta[ key ];
+						snapshot.job.meta[ key ] = cloneValue( snapshot.meta[ key ] );
 					}
 				} );
 				snapshot.job.presetName = snapshot.presetName;
@@ -6626,6 +6752,7 @@
 			return ensureDefault();
 		}, function () {
 			presetsLoaded = true;            // do not hammer the API on failure
+			presetsUnread = true;            // and never write over what we could not read
 			return [];
 		} );
 	}
@@ -6663,6 +6790,10 @@
 	}
 
 	function savePresets() {
+		if ( presetsUnread ) {
+			return $.Deferred().reject( 'the presets page could not be read, ' +
+				'so nothing is written over it' ).promise();
+		}
 		return api.postWithEditToken( {
 			action: 'edit',
 			title: presetPage(),
@@ -9262,7 +9393,17 @@
 			keepStorage();
 		} );
 
-		fresh.forEach( appendRow );
+		// The callback is wrapped on purpose, rather than appendRow being handed
+		// to forEach. forEach gives its callback the index within the array it
+		// is walking, and appendRow reads that as an index into `jobs` to
+		// find the row to insert before, so adding ten files to a batch of
+		// three hundred inserted them before jobs 1 to 10 instead of at the
+		// end. The list then no longer matched the order anything else works
+		// in: a shift-click range, "copy to the files below" and numbering
+		// from a pattern all go by position.
+		fresh.forEach( function ( job ) {
+			appendRow( job );
+		} );
 		// Saying nothing looked like the button had failed, which is the other
 		// half of this: adding a folder twice should be uneventful, not silent.
 		if ( already ) {
@@ -10228,7 +10369,14 @@
 			refreshPresetPanels();
 		}
 
-		function openPresetEditor( preset, $into ) {
+		/**
+		 * @param {Object|null} preset The preset being edited, or a draft
+		 * @param {jQuery} $into
+		 * @param {boolean} [seeded] The preset is a DRAFT built from a file and
+		 *  has never been in the list, so saving it adds it rather than
+		 *  writing one back
+		 */
+		function openPresetEditor( preset, $into, seeded ) {
 			var meta = ( preset && preset.meta ) || {},
 				leave = { data: '', label: 'leave as it is' },
 				fName = new OO.ui.TextInputWidget( {
@@ -10318,8 +10466,14 @@
 				}
 				// Built through presetFromMeta so the "only what is filled in"
 				// rule lives in one place and stays tested.
-				var at = preset ? presets.indexOf( preset ) : -1;
-				if ( preset && at === -1 ) {
+				// A draft built from a file is not in the list and is not
+				// supposed to be: "Save the first one's fields as a preset"
+				// hands this editor a preset object it has just made, and
+				// taking indexOf( it ) === -1 as proof that it had been
+				// deleted meant that door refused every single time, with a
+				// message about something that had not happened.
+				var at = preset && !seeded ? presets.indexOf( preset ) : -1;
+				if ( preset && !seeded && at === -1 ) {
 					mw.notify( 'That preset was deleted while this was open, ' +
 						'so it was not saved back.', { type: 'warn' } );
 					closePresetEditor( $into );
@@ -11042,7 +11196,8 @@
 				var first = selectedJobs()[ 0 ];
 				if ( first ) {
 					dlg.$presets.show();
-					openPresetEditor( presetFromMeta( '', first.meta ), dlg.$presets );
+					openPresetEditor( presetFromMeta( '', first.meta ),
+						dlg.$presets, true );
 					dlg.$presets[ 0 ].scrollIntoView( { block: 'nearest' } );
 				}
 			}
@@ -11130,6 +11285,7 @@
 			showLog = new OO.ui.CheckboxInputWidget(),
 			showAllFields = new OO.ui.CheckboxInputWidget(),
 			reuseCats = new OO.ui.CheckboxInputWidget(),
+			sortLangs = new OO.ui.CheckboxInputWidget(),
 			showNearby = new OO.ui.CheckboxInputWidget(),
 			showDuplicates = new OO.ui.CheckboxInputWidget(),
 			keepBytesBox = new OO.ui.CheckboxInputWidget(),
@@ -11165,6 +11321,7 @@
 			showLog.setSelected( !!settings.showLog );
 			showAllFields.setSelected( !!settings.showAllFields );
 			reuseCats.setSelected( settings.reuseCategories !== false );
+			sortLangs.setSelected( !!settings.sortLanguages );
 			showNearby.setSelected( settings.showNearby !== false );
 			showDuplicates.setSelected( settings.showDuplicates !== false );
 			keepBytesBox.setSelected( settings.keepBytes !== false );
@@ -11197,6 +11354,7 @@
 			settings.showLog = showLog.isSelected();
 			settings.showAllFields = showAllFields.isSelected();
 			settings.reuseCategories = reuseCats.isSelected();
+			settings.sortLanguages = sortLangs.isSelected();
 			settings.showNearby = showNearby.isSelected();
 			settings.showDuplicates = showDuplicates.isSelected();
 			settings.keepBytes = keepBytesBox.isSelected();
@@ -11243,7 +11401,7 @@
 			}, 2000 );
 		}
 
-		[ themeInput, showLog, showAllFields, reuseCats, showNearby,
+		[ themeInput, showLog, showAllFields, reuseCats, sortLangs, showNearby,
 			showDuplicates, keepBytesBox, prestashBox, tidyBox, chunkInput
 			]
 			.forEach( function ( widget ) {
@@ -11368,6 +11526,16 @@
 						'category input cannot be pasted into, so naming the ' +
 						'same three people across a shoot otherwise means ' +
 						'typing each name again for every photograph.'
+				} ),
+				new OO.ui.FieldLayout( sortLangs, {
+					label: 'Descriptions in alphabetical order of language',
+					align: 'inline', classes: [ 'cbu-opt' ],
+					help: 'A file described in several languages publishes ' +
+						'them in the order you typed them. Tick this to ' +
+						'publish them ordered by language code instead, so ' +
+						'the page reads the same way every time. Left off ' +
+						'because the first language is often chosen on ' +
+						'purpose, usually the language of the place.'
 				} ),
 				new OO.ui.FieldLayout( showNearby, {
 					label: 'Nearby subjects with no image', align: 'inline',
@@ -12300,6 +12468,7 @@
 			hasCopyableMeta: hasCopyableMeta,
 			batchCategories: batchCategories,
 			publishPlan: publishPlan,
+			locationFromParams: locationFromParams,
 			onWorkspacePage: onWorkspacePage,
 			WORKSPACE_PAGE: WORKSPACE_PAGE
 		};

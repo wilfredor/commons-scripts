@@ -998,9 +998,29 @@ t( 'a file too big to assemble in one request goes through the job queue', funct
 		'polling has to end: a status that never updates is a known bug, and ' +
 		'the answer to it is to send the file again' );
 	var pubAt = source.indexOf( 'function publish( job )' );
-	var pub = source.slice( pubAt, pubAt + 2000 );
-	assert.ok( /params\.async = 1/.test( pub ) && /chain\.abort = request\.abort/.test( pub ),
-		'publishing a huge file is queued too, and must still be abortable' );
+	var pub = source.slice( pubAt, source.indexOf( 'function overridable' ) );
+	assert.ok( pub.length > 800, 'the slice must still hold publish()' );
+	assert.ok( /params\.async = 1/.test( pub ),
+		'publishing a huge file is queued on the server too' );
+	// And both sizes must stay abortable. api.uploadFromStash() ends in a
+	// .then(), which makes a fresh promise with no abort, so the handle the
+	// queue registers was undefined and binning a row mid publish aborted
+	// nothing: the file landed on Commons after the user was told it was gone.
+	// Comments stripped: the reason that call is not used is written in this
+	// very function and would satisfy a plain grep for it.
+	var pubCode = pub.split( '\n' ).map( function ( line ) {
+		return line.replace( /\/\/.*$/, '' );
+	} ).join( '\n' );
+	assert.ok( !/api\.uploadFromStash/.test( pubCode ),
+		'that call cannot be used here, it throws the abort away' );
+	assert.ok( /guarded\.abort = request\.abort/.test( pub ) &&
+		/chain\.abort = request\.abort/.test( pub ),
+		'the abort is carried across every promise this builds' );
+	// The four lines uploadFromStash adds have to be here instead of lost.
+	assert.ok( /params\.filekey = job\.filekey/.test( pub ) &&
+		/params\.action = 'upload'/.test( pub ) &&
+		/result\.upload\.warnings[\s\S]{0,160}reject/.test( pub ),
+	'including turning a warning into a rejection, which the queue reads' );
 } );
 
 t( 'one request carries as much as Commons will take', function () {
@@ -1222,7 +1242,7 @@ t( 'only values of the right shape are taken from the page', function () {
 		'a template with no description mapping would break buildWikitext' );
 } );
 
-t( 'the two display switches this feedback added are read and defaulted',
+t( 'the display switches this feedback added are read and defaulted',
 	function () {
 		// Both added on 2026-09-19 from RoyZuo's report. A key with a default
 		// but no entry in the parse list is dropped from a stored page, so
@@ -1232,14 +1252,18 @@ t( 'the two display switches this feedback added are read and defaulted',
 			'a row still folds the batch-wide fields away by default' );
 		assert.strictEqual( fresh.reuseCategories, true,
 			'and the categories of the batch are offered back by default' );
+		assert.strictEqual( fresh.sortLanguages, false,
+			'and the languages are published in the order they were typed' );
 		var stored = lib.parseSettings( JSON.stringify( {
-			showAllFields: true, reuseCategories: false } ) );
+			showAllFields: true, reuseCategories: false, sortLanguages: true } ) );
 		assert.strictEqual( stored.showAllFields, true );
 		assert.strictEqual( stored.reuseCategories, false );
+		assert.strictEqual( stored.sortLanguages, true );
 		var rubbish = lib.parseSettings( JSON.stringify( {
-			showAllFields: 'yes', reuseCategories: 0 } ) );
+			showAllFields: 'yes', reuseCategories: 0, sortLanguages: 'please' } ) );
 		assert.strictEqual( rubbish.showAllFields, false );
 		assert.strictEqual( rubbish.reuseCategories, true );
+		assert.strictEqual( rubbish.sortLanguages, false );
 	} );
 
 t( 'both new display switches reach the Settings panel and come back',
@@ -1256,7 +1280,8 @@ t( 'both new display switches reach the Settings panel and come back',
 		var bind = source.slice( source.indexOf( '[ themeInput, showLog' ),
 			source.indexOf( '[ themeInput, showLog' ) + 400 );
 		[ [ 'showAllFields', 'settings.showAllFields' ],
-			[ 'reuseCats', 'settings.reuseCategories' ]
+			[ 'reuseCats', 'settings.reuseCategories' ],
+			[ 'sortLangs', 'settings.sortLanguages' ]
 		].forEach( function ( pair ) {
 			assert.ok( new RegExp( pair[ 0 ] + '\\.setSelected\\(' ).test( fill ),
 				pair[ 0 ] + ' is filled from the stored settings' );
@@ -2304,6 +2329,47 @@ t( 'a parameter with no name gets the number MediaWiki would give it', function 
 	assert.deepStrictEqual( params, [ { name: '1', value: 'cc-by-sa-4.0', positional: true } ] );
 } );
 
+t( 'a location in degrees and minutes is read as the place it names', function () {
+	// {{Location}} takes two shapes that cannot be told apart by counting.
+	// Reading the first two numbers of the degrees form gave latitude 48,
+	// longitude 51 for Notre Dame, which is Kazakhstan, nineteen hundred
+	// kilometres away, and nothing was reported as lost. It matters twice
+	// over: copying a file already on Commons brings its location onto a
+	// whole batch, and a location is also written into the JPEG itself.
+	function params( values ) {
+		return values.map( function ( value ) {
+			return { value: value, positional: true };
+		} );
+	}
+	assert.strictEqual(
+		lib.locationFromParams( params( [ '48', '51', '29.6', 'N', '2', '17', '40.2', 'E' ] ) ),
+		'48.858222 2.2945', 'Notre Dame, not Kazakhstan' );
+	assert.strictEqual(
+		lib.locationFromParams( params( [ '22', '54', '30', 'S', '43', '12', '36', 'W' ] ) ),
+		'-22.908333 -43.21', 'south and west are negative' );
+	assert.strictEqual(
+		lib.locationFromParams( params( [ '48', '51', 'N', '2', '17', 'E' ] ) ),
+		'48.85 2.283333', 'and the form without seconds' );
+	// Decimal still reads as decimal, with or without the options parameter.
+	assert.strictEqual(
+		lib.locationFromParams( params( [ '48.8582', '2.2945' ] ) ), '48.8582 2.2945' );
+	assert.strictEqual(
+		lib.locationFromParams( params( [ '48.8582', '2.2945', 'region:FR' ] ) ),
+		'48.8582 2.2945' );
+	assert.strictEqual( lib.locationFromParams( params( [ 'x', 'y' ] ) ), null,
+		'and something that is neither shape is not guessed at' );
+	assert.strictEqual( lib.locationFromParams( [] ), null );
+	assert.strictEqual( lib.locationFromParams( null ), null );
+	// Through the real page reader, which is how it reaches a file.
+	var page = [ '=={{int:filedesc}}==', '{{Information',
+		'|description={{en|1=Notre Dame}}', '|date=2019-07-04',
+		'|source={{own}}', '|author=W', '}}',
+		'{{Location|48|51|29.6|N|2|17|40.2|E}}', '',
+		'=={{int:license-header}}==', '{{self|cc-by-sa-4.0}}', '' ].join( '\n' );
+	assert.strictEqual( lib.fieldsFromWikitext( page, {} ).meta.location,
+		'48.858222 2.2945' );
+} );
+
 t( 'a description in several languages comes back as several languages', function () {
 	assert.deepStrictEqual(
 		lib.descriptionsFromWikitext( '{{es|1=Río}}{{en|1=River}}' ),
@@ -2336,6 +2402,33 @@ t( 'a page this tool wrote reads back into exactly the same page', function () {
 	assert.strictEqual( lib.buildWikitext( { meta: Object.assign( {}, meta, back.meta ) } ),
 		page, 'the round trip must not rewrite the page' );
 	assert.deepStrictEqual( back.lost, [] );
+} );
+
+t( 'the languages can be published in alphabetical order, if asked', function () {
+	// RoyZuo, 2026-09-19: "i prefer lang templates sorted alphabetically ...
+	// instead of whatever order i happen to write descriptions in", and in the
+	// same breath "not sure how other users think about this". So it is a
+	// setting, and it is off: the first language is often chosen on purpose.
+	var meta = { descriptions: [
+		{ lang: 'ga', text: 'C' }, { lang: 'en', text: 'A' }, { lang: 'fr', text: 'B' }
+	] };
+	lib.setSettings( {} );
+	assert.strictEqual( lib.descriptionWikitext( meta ),
+		'{{ga|1=C}}\n{{en|1=A}}\n{{fr|1=B}}', 'as written, by default' );
+	lib.setSettings( { sortLanguages: true } );
+	assert.strictEqual( lib.descriptionWikitext( meta ),
+		'{{en|1=A}}\n{{fr|1=B}}\n{{ga|1=C}}', 'and ordered when it is asked for' );
+	// The order in the file itself is untouched, so turning the setting off
+	// gives the typed order back rather than a list that has been re-sorted.
+	assert.deepStrictEqual( meta.descriptions.map( function ( d ) {
+		return d.lang;
+	} ), [ 'ga', 'en', 'fr' ], 'sorted for the page, not in the file' );
+	// Codes are compared lower case, and a missing one counts as English.
+	lib.setSettings( { sortLanguages: true } );
+	assert.strictEqual( lib.descriptionWikitext( { descriptions: [
+		{ lang: 'PT', text: 'p' }, { lang: 'de', text: 'd' }
+	] } ), '{{de|1=d}}\n{{pt|1=p}}' );
+	lib.setSettings( null );
 } );
 
 t( 'each language sits on its own line in the page', function () {
@@ -2814,6 +2907,97 @@ t( 'files dropped anywhere in the workspace are taken, not opened', function () 
 	assert.ok( /addFiles\( dropped \)/.test( fn ) );
 	assert.ok( /dropEffect = 'copy'/.test( source ),
 		'and the drag must say so while it is happening' );
+} );
+
+t( 'a new version of your own file is not mistaken for this upload landing',
+	function () {
+		// alreadyPublished() exists so that a publish which may have gone
+		// through before the connection died is not sent twice. It took "the
+		// newest version is by me" as proof. For a file you are deliberately
+		// uploading a NEW version of, pressed through with "Publish anyway",
+		// that was true before the upload started: the row went green and the
+		// new file was never sent.
+		var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+		var fn = source.slice( source.indexOf( 'function alreadyPublished' ),
+			source.indexOf( 'function publish( job )' ) );
+		assert.ok( /job\.takenVersion && info\.timestamp === job\.takenVersion[\s\S]{0,300}return false/
+			.test( fn ),
+		'the version that was already there is not evidence of anything' );
+		// And it has to be recorded, in the request the name check already makes.
+		var check = source.slice( source.indexOf( 'function checkTitles' ),
+			source.indexOf( 'function settingsPage' ) );
+		assert.ok( /prop: 'info\|imageinfo'/.test( check ) &&
+			/iiprop: 'timestamp'/.test( check ),
+		'asked for alongside whether the name is taken, at no extra cost' );
+		assert.ok( /job\.takenVersion = job\.nameTaken \?/.test( check ),
+			'and cleared again when the name is free, or a rename keeps it' );
+	} );
+
+t( 'undoing a preset gives the description back where it is read', function () {
+	// applyPreset runs syncDescriptionFields, so a preset carrying
+	// `description` also rewrites `descriptions`, and descriptionList()
+	// prefers that list. Snapshotting only the keys the preset named put the
+	// old text back somewhere nothing reads, and the file published the
+	// preset's text after the undo said it had been put back.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var apply = source.slice( source.indexOf( 'function applyPresetTo' ),
+		source.indexOf( 'function presetNamed' ) );
+	assert.ok( /\[ 'description', 'descriptions', 'lang' \]\.forEach/.test( apply ),
+		'the snapshot covers what applying WRITES, not what the preset holds' );
+	assert.ok( /before\[ key \] = cloneValue\( job\.meta\[ key \] \)/.test( apply ),
+		'and the arrays are cloned, or the snapshot is the live list' );
+	assert.ok( /snapshot\.job\.meta\[ key \] = cloneValue\( snapshot\.meta\[ key \] \)/
+		.test( apply ), 'on the way back too, so a second undo is not a no-op' );
+	// The behaviour the whole thing exists for, through the real helpers.
+	var meta = { description: 'Mine', lang: 'en',
+		descriptions: [ { lang: 'en', text: 'Mine' } ] };
+	var preset = lib.presetFromMeta( 'P', { description: 'Theirs', lang: 'en' } );
+	lib.applyPreset( meta, preset );
+	assert.strictEqual( lib.descriptionWikitext( meta ), '{{en|1=Theirs}}' );
+	meta.description = 'Mine';
+	meta.descriptions = [ { lang: 'en', text: 'Mine' } ];
+	assert.strictEqual( lib.descriptionWikitext( meta ), '{{en|1=Mine}}',
+		'and putting both back is what makes the file say it again' );
+} );
+
+t( 'a preset made from a file can actually be saved', function () {
+	// "Save the first one's fields as a preset" hands the editor a preset
+	// object it has just built from that file. The editor took
+	// presets.indexOf( it ) === -1 as proof the preset had been deleted while
+	// the form was open, so that door refused every single time, with a
+	// message about something that had not happened.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.ok( /function openPresetEditor\( preset, \$into, seeded \)/.test( source ),
+		'the editor is told when it was handed a draft' );
+	assert.ok( /openPresetEditor\( presetFromMeta\( '', first\.meta \),\s*dlg\.\$presets, true \)/
+		.test( source ),
+	'and the menu entry says so' );
+	var save = source.slice( source.indexOf( 'var at = preset && !seeded' ),
+		source.indexOf( 'var at = preset && !seeded' ) + 600 );
+	assert.ok( /if \( preset && !seeded && at === -1 \)/.test( save ),
+		'a draft is not mistaken for a preset that has gone' );
+	assert.ok( /That preset was deleted while this was open/.test( save ),
+		'and a preset that really has gone is still reported' );
+} );
+
+t( 'a presets page that could not be read is never written over', function () {
+	// The settings page has had this guard since the same thing nearly
+	// happened to it. The presets page never did, and it holds more: one
+	// failed request at start-up left the list empty, and the first save
+	// after that replaced a page of hand-built presets with that emptiness.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var load = source.slice( source.indexOf( 'function loadPresets' ),
+		source.indexOf( 'function ensureDefault' ) );
+	assert.ok( /presetsUnread = true/.test( load ),
+		'the failure path has to mark itself' );
+	var save = source.slice( source.indexOf( 'function savePresets' ),
+		source.indexOf( 'function savePresets' ) + 400 );
+	assert.ok( /if \( presetsUnread \)[\s\S]{0,200}reject/.test( save ),
+		'and saving must refuse, or one dropped request destroys the page' );
 } );
 
 t( 'a settings page that could not be read is never written over', function () {
@@ -3812,6 +3996,28 @@ t( 'a category put in by clicking is written once, not through the widget',
 		assert.ok( /templateKey\( have \) === key/.test( add ),
 			'compared the way MediaWiki compares a title, not by string' );
 	} );
+
+t( 'files added to a batch land at the end of it', function () {
+	// appendRow takes an index INTO jobs and inserts the new row before the
+	// one after it, which is how restoring a removed file puts it back where
+	// it was. Passing it straight to fresh.forEach handed it the index within
+	// `fresh` instead, so adding ten files to a batch of three hundred
+	// inserted them before jobs 1 to 10. Everything else works by position: a
+	// shift-click range, copying to the files below, and numbering from a
+	// pattern.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.ok( !/fresh\.forEach\( appendRow \)/.test( source ),
+		'the index of a new file in `fresh` is not its index in `jobs`' );
+	assert.ok( /fresh\.forEach\( function \( job \) \{\s*appendRow\( job \);/.test( source ),
+		'a new file is appended, with no index at all' );
+	// And the one place that DOES pass an index still does, because putting a
+	// restored file back where it was is the reason the parameter exists.
+	var restore = source.slice( source.indexOf( 'function restoreRemoved' ),
+		source.indexOf( 'function removeJobs' ) );
+	assert.ok( /appendRow\( job, at \)/.test( restore ),
+		'an undo still puts the file back in its own place' );
+} );
 
 t( 'the ticked files go together, and only them', function () {
 	// RoyZuo, 2026-09-19: queue A B C D E, small batch C D. He describes C,
