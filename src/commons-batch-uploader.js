@@ -5753,18 +5753,6 @@
 	 *
 	 * @param {number} count How many files were just added
 	 */
-	function suggestFolderPick( count ) {
-		if ( filePickingSupported() || !folderPickingSupported() || count < 10 ||
-			!settings || settings.folderHintSeen ) {
-			return;
-		}
-		settings.folderHintSeen = true;
-		saveSettings();
-		mw.notify( 'Tip: for a batch this size, use "Add a folder" or drag the ' +
-			'folder in. Files picked one by one cannot be handed back to this ' +
-			'tool after a reload, but a folder can, with one click.',
-			{ type: 'info', autoHide: false } );
-	}
 
 
 	/*
@@ -6754,7 +6742,7 @@
 		}
 		[ 'showLog', 'showNearby', 'showDuplicates', 'showAllFields',
 			'reuseCategories', 'sortLanguages', 'keepBytes', 'licensesSeeded',
-			'folderHintSeen', 'prestash', 'tidyPublished' ].forEach( function ( key ) {
+			'prestash', 'tidyPublished' ].forEach( function ( key ) {
 				if ( typeof stored[ key ] === 'boolean' ) {
 					out[ key ] = stored[ key ];
 				}
@@ -8985,7 +8973,13 @@
 			.toggle( !!( settings && settings.showAllFields ) );
 
 		var moreToggle = new OO.ui.ButtonWidget( {
-			label: 'Fields that come from the batch settings',
+			// Named after what it opens. It used to be called "Fields that come
+			// from the batch settings", and that screen was merged into the
+			// presets months ago, so the label pointed at nothing. It is also
+			// the control RoyZuo could not find "other information" behind on
+			// 2026-09-19: he was looking for a field and the label offered him
+			// a place he had never been.
+			label: 'Source, author, licence, location, other information',
 			framed: false, icon: 'ellipsis',
 			title: 'Source, author, licence, location and other information. ' +
 				'This opens them on every row and is remembered, so a field ' +
@@ -10205,7 +10199,13 @@
 		var held = publishPlan( jobs, eligibleSoon, STATES ).held;
 		markOffenders( held );
 		if ( dialog && dialog.onlyProblems ) {
-			dialog.onlyProblems.toggle( held.length > 0 );
+			// Only when it would actually hide something. On a fresh batch every
+			// file is held, because nothing has been described yet, so this
+			// appeared in the first second saying "Show only the 150 files
+			// that will not go" and filtered to all 150. A filter whose result
+			// is the whole list is not a filter, it is an accusation, and the
+			// ordinary state of a new batch is not a fault.
+			dialog.onlyProblems.toggle( held.length > 0 && held.length < jobs.length );
 			dialog.onlyProblems.setLabel( 'Show only the ' +
 				plural( held.length, 'file that will not go',
 					'files that will not go' ) );
@@ -10500,10 +10500,6 @@
 				'Take every file out of this list. The ones already published ' +
 					'stay, and nothing is deleted on Commons.' );
 		}
-		if ( dialog.selectAll ) {
-			dialog.selectAll.setDisabled( !jobs.length )
-				.setLabel( selected === jobs.length && jobs.length ? 'Select none' : 'Select all' );
-		}
 		// ONE notice, showing the most urgent thing there is to say. Three
 		// stacked message boxes, each repeating a clause the summary line
 		// already carries, is how a screen teaches people to ignore it.
@@ -10731,7 +10727,6 @@
 			if ( files && files.length ) {
 				addFiles( files );
 				dlg.picker.setValue( [] );
-				suggestFolderPick( files.length );
 			}
 		} );
 
@@ -11073,16 +11068,6 @@
 				( held.length ? plural( held.length, 'ticked file' ) +
 					' cannot go yet and is marked below. ' : '' ) +
 				'The rest of the queue is untouched.' );
-		} );
-
-		dlg.selectAll = new OO.ui.ButtonWidget( { label: 'Select all' } );
-		dlg.selectAll.on( 'click', function () {
-			var target = selectedJobs().length !== jobs.length;
-			jobs.forEach( function ( j ) {
-				if ( rows[ j.id ] ) {
-					rows[ j.id ].check.setSelected( target );
-				}
-			} );
 		} );
 
 		dlg.copyButton = new OO.ui.ButtonWidget( {
@@ -12181,7 +12166,7 @@
 		dlg.$hidden = $( '<div>' ).css( 'display', 'none' ).append(
 			dlg.sessionButton.$element, dlg.expandButton.$element,
 			dlg.copyButton.$element, dlg.copyCommonsButton.$element,
-			dlg.renameButton.$element, dlg.selectAll.$element,
+			dlg.renameButton.$element,
 			dlg.checkButton.$element, dlg.dupButton.$element,
 			dlg.clearButton.$element, dlg.publishSelectedButton.$element
 		);
@@ -12436,7 +12421,8 @@
 						'carry descriptions in several languages at once.'
 				} ),
 				new OO.ui.FieldLayout( showAllFields, {
-					label: 'Every field on every row', align: 'inline',
+					label: 'Always show source, author, licence and the rest',
+					align: 'inline',
 					classes: [ 'cbu-opt' ],
 					help: 'Source, author, licence, location and other ' +
 						'information are behind one toggle on each row, ' +

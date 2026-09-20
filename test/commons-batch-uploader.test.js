@@ -1310,7 +1310,10 @@ t( 'the extra fields are a preference, shared by every row and remembered',
 			source.indexOf( 'Row.prototype.refreshPresetTag' ) );
 		assert.ok( /this\.\$moreBox\.toggle\( !!settings\.showAllFields \)/.test( vis ),
 			'every open row reads the one answer' );
-		var toggleAt = source.indexOf( "label: 'Fields that come from the batch settings'" ),
+		// Anchored on the widget, not on its label. The label named a screen
+		// that had been merged into the presets, which is the reported failure
+		// this test grew out of, so it was never a safe thing to anchor on.
+		var toggleAt = source.indexOf( 'var moreToggle = new OO.ui.ButtonWidget' ),
 			toggle = source.slice( toggleAt,
 				source.indexOf( 'this.moreToggle = moreToggle', toggleAt ) );
 		assert.ok( toggle.length > 400, 'the slice must still hold the handler' );
@@ -3556,9 +3559,12 @@ t( 'the files that will not go are marked without being asked for', function () 
 		'the same rule the ticked-files action uses' );
 	assert.ok( /eligibleSoon/.test( mark ) && !/, eligible,/.test( mark ),
 		'a file being typed into is not called a problem while it settles' );
-	assert.ok( /onlyProblems\.toggle\( held\.length > 0 \)/.test( mark ) &&
-		/'file that will not go'/.test( mark ),
-	'and the filter appears by itself, saying how many' );
+	// Shown only when it would actually hide something: on a fresh batch every
+	// file is held, because nothing has been described yet, so it used to
+	// appear in the first second and filter to the whole list.
+	assert.ok( /onlyProblems\.toggle\( held\.length > 0 && held\.length < jobs\.length \)/
+		.test( mark ) && /'file that will not go'/.test( mark ),
+	'the filter appears by itself, saying how many, and only when it filters' );
 	// Run from updateSummary, which already runs on everything worth noticing.
 	var sum = source.slice( source.indexOf( 'function updateSummary' ),
 		source.indexOf( 'function onWorkspacePage' ) );
