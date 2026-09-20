@@ -2181,7 +2181,16 @@
 				'Replace them with the characters they stand for.';
 		}
 		if ( /&(#[0-9]+|#[xX][0-9A-Fa-f]+|[A-Za-z0-9\u0080-\uFFFF]+);/.test( value ) ) {
-			return 'MediaWiki rejects HTML entities in a title (&amp; and the like).';
+			// Not "rejects", which is false for half of them and was measured
+			// as false on 2026-09-20. MediaWiki DECODES an entity that leaves
+			// a legal character behind, so "Tom &amp; Jerry poster.jpg" is
+			// accepted and published as "Tom & Jerry poster.jpg", a different
+			// name from the one typed. One that decodes to another entity,
+			// "Caf&amp;eacute;", really is refused. Both are worth stopping
+			// and neither is worth lying about.
+			return 'HTML entities do not belong in a file name. Commons ' +
+				'either refuses the title or publishes it under a different ' +
+				'one, so type the characters themselves.';
 		}
 		// The set MediaWiki calls illegal in $wgLegalTitleChars. sanitizeTitle()
 		// takes these out of a name as it is typed, which is why they had not
@@ -9977,12 +9986,24 @@
 		offenders.forEach( function ( job ) {
 			flagged[ job.id ] = true;
 		} );
+		var moved = false;
 		jobs.forEach( function ( job ) {
+			var was = !!job.flagged;
 			job.flagged = !!flagged[ job.id ];
+			if ( was !== job.flagged ) {
+				moved = true;
+			}
 			if ( rows[ job.id ] ) {
 				rows[ job.id ].panel.$element.toggleClass( 'cbu-flagged', job.flagged );
 			}
 		} );
+		// The filter shows the flagged rows, so changing which rows are
+		// flagged has to change which rows are shown. Only when something
+		// actually moved, because this runs on every redraw.
+		if ( moved && dialog && dialog.applyProblemFilter &&
+			dialog.onlyProblems.getValue() ) {
+			dialog.applyProblemFilter();
+		}
 	}
 
 	/** Scroll a row into view and let it catch the eye for a moment. */
@@ -11545,25 +11566,40 @@
 		dlg.onlyProblems.toggle( false );
 		dlg.onlyProblems.setTitle( 'The files that will not go if you press ' +
 			'Publish now, with the reason on each row.' );
+		/*
+		 * Show the rows the filter lets through, whenever the flags change.
+		 *
+		 * It used to run only when the button was pressed, so the visibility
+		 * was a photograph of the flags at that instant. Pressing Check a
+		 * second time with the filter on re-flagged a different set and moved
+		 * nothing, which hid exactly the rows it had just flagged. Since the
+		 * marking became continuous this morning the flags change on every
+		 * redraw, so the photograph was stale almost at once.
+		 */
+		dlg.applyProblemFilter = function () {
+			var on = dlg.onlyProblems.getValue();
+			jobs.forEach( function ( job ) {
+				if ( !rows[ job.id ] ) {
+					return;
+				}
+				var shown = !on || !!job.flagged;
+				rows[ job.id ].panel.$element.toggle( shown );
+				// A tick you cannot see is a tick you cannot take back. With
+				// the filter on, the select-all box sat directly above three
+				// visible rows and the bin beside it removed all three
+				// hundred.
+				if ( !shown ) {
+					rows[ job.id ].check.setSelected( false );
+				}
+			} );
+		};
 		dlg.onlyProblems.on( 'change', function ( on ) {
 			if ( !on ) {
 				// Switched off, so whatever a check was showing is finished
 				// with and the ordinary rule takes the flags back.
 				flagsFromCheck = false;
 			}
-			jobs.forEach( function ( job ) {
-				if ( rows[ job.id ] ) {
-					var shown = !on || !!job.flagged;
-					rows[ job.id ].panel.$element.toggle( shown );
-					// A tick you cannot see is a tick you cannot take back. With
-					// the filter on, the select-all box sat directly above three
-					// visible rows and the bin beside it removed all three
-					// hundred.
-					if ( !shown ) {
-						rows[ job.id ].check.setSelected( false );
-					}
-				}
-			} );
+			dlg.applyProblemFilter();
 			dlg.headSelectAll.setSelected( false );
 			if ( on ) {
 				var first = jobs.filter( function ( job ) {

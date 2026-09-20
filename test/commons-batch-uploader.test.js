@@ -3505,10 +3505,24 @@ t( 'published files are never quietly written back', function () {
 t( 'the filter never hides a ticked file from the user who ticks it', function () {
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
-	var filter = source.slice( source.indexOf( "dlg.onlyProblems.on( 'change'" ),
-		source.indexOf( "dlg.onlyProblems.on( 'change'" ) + 900 );
+	// The showing lives in applyProblemFilter now, which the change handler
+	// calls and so does markOffenders, because the flags change on every
+	// redraw since the marking became continuous. Pressing Check a second
+	// time used to re-flag a different set and move nothing, which hid
+	// exactly the rows it had just flagged.
+	var filter = source.slice( source.indexOf( 'dlg.applyProblemFilter = function' ),
+		source.indexOf( "dlg.onlyProblems.on( 'change'" ) );
+	assert.ok( filter.length > 200, 'the slice must still hold it' );
 	assert.ok( /!shown[\s\S]{0,120}check\.setSelected\( false \)/.test( filter ),
 		'hiding a row must untick it: an invisible tick cannot be taken back' );
+	assert.ok( /dlg\.applyProblemFilter\(\);/.test( source ),
+		'the change handler goes through it too' );
+	var mark = source.slice( source.indexOf( 'function markOffenders' ),
+		source.indexOf( 'function focusJob' ) );
+	assert.ok( /moved && dialog && dialog\.applyProblemFilter/.test( mark ),
+		'and changing which rows are flagged changes which rows are shown' );
+	assert.ok( /var was = !!job\.flagged/.test( mark ),
+		'only when something actually moved, since this runs on every redraw' );
 	var all = source.slice( source.indexOf( "dlg.headSelectAll.on( 'change'" ),
 		source.indexOf( "dlg.headSelectAll.on( 'change'" ) + 700 );
 	assert.ok( /is\( ':visible' \)/.test( all ),
