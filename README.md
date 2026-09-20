@@ -18,6 +18,7 @@ else can pick the work up.
 | `fpc-archiver` | Close and archive featured picture candidacies, which is eleven edits across seven pages done by hand otherwise. | [doc](https://commons.wikimedia.org/wiki/User:Wilfredor/fpc-archiver) |
 | `commons-nominator` | Nominate a file for featured picture, quality image or valued image from its own file page. | [doc](https://commons.wikimedia.org/wiki/User:Wilfredor/commons-nominator) |
 | `fpc-voter` | Read a candidacy properly before voting on it, with the camera and quality facts on screen. | [doc](https://commons.wikimedia.org/wiki/User:Wilfredor/fpc-voter) |
+| `commons-social` | The community side of Commons drawn the way people read a feed: discussions as posts with comments under them, thanks as likes, subscription as Follow, Echo as an inbox, the watchlist and the people you follow as one panel, and a profile with a cover and a photo grid. | [doc](https://commons.wikimedia.org/wiki/User:Wilfredor/commons-social) |
 | `exif-surgery` | Rewrite the EXIF of a JPEG in the browser before it is uploaded. | used by the batch uploader |
 
 ## Installing
@@ -30,6 +31,7 @@ reload with Ctrl Shift R.
 importScript( 'User:Wilfredor/commons-batch-uploader.js' );
 importScript( 'User:Wilfredor/commons-listfiles-editor.js' );
 importScript( 'User:Wilfredor/commons-nominator.js' );
+importScript( 'User:Wilfredor/commons-social.js' );
 importScript( 'User:Wilfredor/commons-subcat-overlap.js' );
 importScript( 'User:Wilfredor/fpc-archiver.js' );
 importScript( 'User:Wilfredor/fpc-voter.js' );
@@ -63,7 +65,7 @@ No dependencies and no build step. Node 18 or newer.
 npm test
 ```
 
-399 assertion groups across six suites. Every one is plain `node:assert`.
+461 assertion groups across eight suites. Every one is plain `node:assert`.
 
 Some of them read the source of the script they cover and assert on its shape.
 That is deliberate: an invariant that only shows up at runtime, in a browser,
@@ -90,7 +92,7 @@ run.
 The scripts are deployed to Commons from `tools/`.
 
 ```sh
-python3 tools/upload_fpc_scripts.py "<edit summary>" batch listfiles subcat
+python3 tools/upload_fpc_scripts.py "<edit summary>" batch listfiles subcat social
 python3 tools/deploy_script_docs.py --dry
 ```
 
