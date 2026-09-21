@@ -9597,7 +9597,10 @@
 		this.nameSeries = new OO.ui.CheckboxInputWidget( { selected: false } );
 		this.nameSeriesField = new OO.ui.FieldLayout( this.nameSeries, {
 			label: 'Name, numbered: this file becomes 1 and the rest follow',
-			align: 'inline'
+			align: 'inline',
+			// Across both columns. It is not one of the fourteen fields: it
+			// renames files, and its label is a sentence rather than a name.
+			classes: [ 'cbu-span' ]
 		} );
 
 		this.apply = new OO.ui.ButtonWidget( {
@@ -9700,7 +9703,14 @@
 		} );
 
 		this.heading = new OO.ui.LabelWidget( { label: '' } );
+		// Two columns. The argument against multi-column forms is about fields
+		// competing for the reading path, one answer leading to the next, and
+		// fourteen tick boxes are not that: they are a list to scan, and in one
+		// column the list was longer than the screen while half the panel sat
+		// empty beside it. The panel is at the top of the queue with the file
+		// it is about below it, so its height is what costs.
 		this.fieldset = new OO.ui.FieldsetLayout( {
+			classes: [ 'cbu-two-col' ],
 			items: this.checks.map( function ( c ) {
 				return c.layout;
 			} ).concat( [ this.nameSeriesField ] )
@@ -11557,14 +11567,21 @@
 						( preset.isDefault ?
 							', what every new file starts from' : '' ) :
 					'New preset',
-				classes: [ 'cbu-fields' ],
+				// Two columns, with the three that need the room crossing both.
+				// The nine that are left are short and independent of each
+				// other, a name, a source, an author, a licence, so pairing
+				// them costs no reading and halves a form that otherwise runs
+				// past the bottom of the screen.
+				classes: [ 'cbu-fields', 'cbu-two-col' ],
 				items: [
 					new OO.ui.FieldLayout( fName, { label: 'Name', align: 'top' } ),
 					new OO.ui.FieldLayout( fTemplate, {
 						label: 'Description template', align: 'top' } ),
 					new OO.ui.FieldLayout( fDescription, {
-						label: 'Description', align: 'top', classes: [ 'cbu-wide' ] } ),
-					new OO.ui.FieldLayout( fCats, { label: 'Categories', align: 'top' } ),
+						label: 'Description', align: 'top',
+						classes: [ 'cbu-wide', 'cbu-span' ] } ),
+					new OO.ui.FieldLayout( fCats, {
+						label: 'Categories', align: 'top', classes: [ 'cbu-span' ] } ),
 					new OO.ui.FieldLayout( fSource, { label: 'Source', align: 'top' } ),
 					new OO.ui.FieldLayout( fAuthor, { label: 'Author', align: 'top' } ),
 					new OO.ui.FieldLayout( fLicense, { label: 'Licence', align: 'top' } ),
@@ -11574,7 +11591,8 @@
 						label: 'Location', align: 'top', classes: [ 'cbu-narrow' ] } ),
 					fDateField,
 					new OO.ui.FieldLayout( fExtra, {
-						label: 'Other information', align: 'top' } )
+						label: 'Other information', align: 'top',
+						classes: [ 'cbu-span' ] } )
 				]
 			} ).$element, $( '<div>' ).addClass( 'cbu-copy-actions' )
 				.append( save.$element, cancel.$element ) );
@@ -13337,6 +13355,26 @@
 		'.cbu-list .oo-ui-fieldsetLayout{max-width:none}',
 		'.cbu-copy-panel .oo-ui-fieldLayout{display:block;margin:0 0 16px 0}',
 		'.cbu-copy-panel .oo-ui-inputWidget{max-width:34em}',
+		// Two columns, by the width there is rather than by a breakpoint.
+		// auto-fit drops to one column on its own when the panel is narrow,
+		// which is what a phone gets.
+		//
+		// The floor is a length OR 45%, whichever is larger, and that second
+		// half is what holds it to two. With a plain 18em floor the count
+		// followed the panel width, so the only thing stopping a third column
+		// was the 44em cap on the panel: measured in Chrome, raising that cap
+		// to 80em gave four columns, which chops a list of fourteen into
+		// pieces of four and three. At 45% a third column cannot fit at any
+		// width at all.
+		'.cbu-two-col > .oo-ui-fieldsetLayout-group{display:grid;' +
+			'grid-template-columns:repeat(auto-fit,minmax(max(18em,45%),1fr));' +
+			'column-gap:1.8em;align-items:start}',
+		// The ones that are a sentence, a paragraph or a bag of category
+		// names, rather than one short answer.
+		'.cbu-two-col > .oo-ui-fieldsetLayout-group > .cbu-span{grid-column:1/-1}',
+		// A grid item is a block, so a field that measured itself against the
+		// old full width would otherwise overflow its column.
+		'.cbu-two-col .oo-ui-fieldLayout .oo-ui-inputWidget{max-width:100%}',
 		// Pinned, so a long batch keeps its controls and its count in view.
 		//
 		// The background follows the PAGE, not the operating system. Keying this

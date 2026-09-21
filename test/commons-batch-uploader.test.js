@@ -5374,4 +5374,47 @@ t( 'the fields ticked to copy are also the fields a preset keeps', function () {
 		.test( keep ), 'an empty preset is refused rather than saved' );
 } );
 
+t( 'the two column lists are two columns and never three', function () {
+	// Fourteen tick boxes and twelve preset fields ran past the bottom of the
+	// screen in one column while half the panel sat empty beside them. The
+	// count follows the width there is, with no breakpoint, so a phone gets
+	// one column without anything being written down about phones.
+	//
+	// Measured in Chrome against the real OOUI markup: at a 24em and a 36em
+	// panel it is one column, at 44em, 80em and 200em it is two. The 45% half
+	// of the floor is what holds it to two. With a plain 18em floor an 80em
+	// panel gave four columns, which cuts a list of fourteen into pieces of
+	// four and three, and the only thing preventing it was the max-width on
+	// the panel, which is not where that rule belongs.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.ok( /minmax\( ?max\( ?18em, ?45% ?\), ?1fr ?\)|minmax\(max\(18em,45%\),1fr\)/
+		.test( source ), 'the floor is a length or 45%, whichever is larger' );
+	assert.ok( !/@media/.test( source ),
+		'and no breakpoint, because the panel width is what decides, not the screen' );
+	// The rule reaches the group OOUI actually builds. FieldsetLayout puts
+	// config.classes on its own element and the items in a child div with
+	// this class, so the selector has to cross exactly one level.
+	assert.ok( /\.cbu-two-col > \.oo-ui-fieldsetLayout-group\{display:grid/.test( source ),
+		'it targets the item container, not the fieldset' );
+	assert.ok( /\.cbu-two-col > \.oo-ui-fieldsetLayout-group > \.cbu-span\{grid-column:1\/-1\}/
+		.test( source ), 'and the wide ones cross both columns' );
+
+	// The three that need the room, and the one in the copy panel that is a
+	// sentence rather than a field name.
+	var editor = source.slice( source.indexOf( 'function openPresetEditor' ),
+		source.indexOf( 'function renderLicenses' ) );
+	[ 'Description', 'Categories', 'Other information' ].forEach( function ( label ) {
+		assert.ok( new RegExp( "label: '" + label +
+			"', align: 'top',?[\\s\\S]{0,90}cbu-span" ).test( editor ),
+		label + ' crosses both columns' );
+	} );
+	var nameField = source.slice(
+		source.indexOf( 'this.nameSeriesField = new OO.ui.FieldLayout' ),
+		source.indexOf( 'this.apply = new OO.ui.ButtonWidget' ) );
+	assert.ok( /cbu-span/.test( nameField ),
+		'and so does the one that renames files, which is a sentence and not ' +
+			'one of the fourteen' );
+} );
+
 console.log( '\n' + pass + ' assertions groups passed' );
