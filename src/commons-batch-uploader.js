@@ -9908,6 +9908,44 @@
 	};
 
 	/**
+	 * Step out of the way without forgetting anything.
+	 *
+	 * toggle( false ) is how the panel is CLOSED, and it drops the file it
+	 * was opened on, the page read from Commons and which source was chosen,
+	 * because next time those have to be asked again. Going to the preset
+	 * editor and coming back is not closing: the ticked fields, the source
+	 * and the destination are the answers that were being given when the
+	 * detour started, and they are what is wanted back.
+	 */
+	CopyPanel.prototype.suspend = function () {
+		this.panel.$element.hide();
+	};
+
+	/**
+	 * Come back to where the detour started.
+	 *
+	 * The counts are made again rather than trusted: a preset saved in the
+	 * meantime changes nothing here, but the list is live and files can be
+	 * ticked, published or removed while the editor is open.
+	 */
+	CopyPanel.prototype.resume = function () {
+		// A file taken out of the queue during the detour is not a file to
+		// come back to, and the panel has nothing left to be about.
+		if ( this.down && jobs.indexOf( this.down ) === -1 ) {
+			this.toggle( false );
+			return;
+		}
+		this.labelTargets();
+		this.pickDestination();
+		this.heading.setLabel( this.describe() );
+		this.panel.$element.show();
+		this.panel.$element.trigger( 'focus' );
+		if ( this.panel.$element[ 0 ].scrollIntoView ) {
+			this.panel.$element[ 0 ].scrollIntoView( { block: 'nearest' } );
+		}
+	};
+
+	/**
 	 * Read a file page on Commons and hold it as the thing to copy FROM.
 	 *
 	 * The page is parsed by fieldsFromWikitext, the same reader the code tab
@@ -10188,8 +10226,15 @@
 		// The editor takes this panel's place, so the answer stays where the
 		// question was asked. Told BEFORE the panel is hidden, because the
 		// place is this panel's own position in the list.
-		dialog.presetFromFields( meta, this.panel.$element );
-		this.toggle( false );
+		//
+		// And this is a detour, not an exit: leaving the editor, saved or
+		// cancelled, comes back to this panel with the source, the
+		// destination and the ticked fields still as they were.
+		var self = this;
+		dialog.presetFromFields( meta, this.panel.$element, function () {
+			self.resume();
+		} );
+		this.suspend();
 	};
 
 	CopyPanel.prototype.run = function () {
@@ -11482,7 +11527,19 @@
 		 */
 		function closePresetEditor( $into ) {
 			$into.data( 'cbu-editing', false );
+			// Set by whoever sent the user here from somewhere that is still
+			// open behind this. Read and cleared before the redraw, so a
+			// second visit to the editor does not inherit the first one's way
+			// back.
+			var back = $into.data( 'cbu-after-editor' );
+			$into.removeData( 'cbu-after-editor' );
+			// Still redrawn, because saving or deleting a preset changes the
+			// bar, the Settings list and the tag on every row.
 			refreshPresetPanels();
+			if ( back ) {
+				$into.hide();
+				back();
+			}
 		}
 
 		/**
@@ -11941,8 +11998,10 @@
 		 * @param {Object} meta The fields the preset starts from
 		 * @param {jQuery} [$after] Open it under this element rather than at
 		 *  the top of the queue
+		 * @param {Function} [back] Run instead of leaving the preset bar
+		 *  behind, when the editor is left by either door
 		 */
-		dlg.presetFromFields = function ( meta, $after ) {
+		dlg.presetFromFields = function ( meta, $after, back ) {
 			if ( !meta ) {
 				return;
 			}
@@ -11958,13 +12017,27 @@
 			// A bar left aimed at a row would apply to that row when this
 			// editor closes and the bar is drawn again in its place.
 			dlg.$presets.removeData( 'cbu-preset-target' );
+			if ( back ) {
+				dlg.$presets.data( 'cbu-after-editor', back );
+			} else {
+				dlg.$presets.removeData( 'cbu-after-editor' );
+			}
 			dlg.$presets.show();
 			openPresetEditor( presetFromMeta( '', meta ), dlg.$presets, true );
 			dlg.$presets[ 0 ].scrollIntoView( { block: 'nearest' } );
 		};
 
 		function renderPresets( $into, canApply ) {
-			$into.data( 'cbu-editing', false ).empty();
+			// The way back out belongs to one visit to the editor. Drawing
+			// anything else in this panel ends that visit, whether the editor
+			// was closed or simply written over, as the toolbar button does,
+			// and a way back that outlived it would fire on some later close
+			// and reopen a panel the user had long since left.
+			//
+			// closePresetEditor has already taken its copy by the time this
+			// runs, so clearing here does not rob it.
+			$into.data( 'cbu-editing', false )
+				.removeData( 'cbu-after-editor' ).empty();
 			return canApply ? renderPresetBar( $into ) : renderPresetList( $into );
 		}
 

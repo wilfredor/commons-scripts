@@ -3517,8 +3517,22 @@ t( 'an open editor survives a redraw of the panel around it', function () {
 	// has to be cleared before the redraw that takes the user back to the list.
 	var close = source.slice( source.indexOf( 'function closePresetEditor' ),
 		source.indexOf( 'function openPresetEditor' ) );
-	assert.ok( /cbu-editing', false \);[\s\S]{0,60}refreshPresetPanels\(\)/
+	assert.ok( /cbu-editing', false \);[\s\S]{0,500}refreshPresetPanels\(\)/
 		.test( close ), 'clear the flag, then redraw' );
+	// The way back out, when the editor was a detour from something still
+	// open behind it. Read and cleared BEFORE the redraw, or a second visit
+	// inherits the first one's way back and returns to a panel nobody opened.
+	assert.ok( /removeData\( 'cbu-after-editor' \);[\s\S]{0,200}refreshPresetPanels\(\)/
+		.test( close ), 'the continuation is taken before the redraw' );
+	assert.ok( /if \( back \) \{\s*\$into\.hide\(\);\s*back\(\);/.test( close ),
+		'and it replaces the bar rather than being drawn on top of it' );
+	// A way back belongs to one visit to the editor. The toolbar button draws
+	// over the panel without closing the editor in it, so the clearing sits
+	// where every non-editor draw passes.
+	var render = source.slice( source.indexOf( 'function renderPresets(' ),
+		source.indexOf( 'function presetTargetOf' ) );
+	assert.ok( /removeData\( 'cbu-after-editor' \)/.test( render ),
+		'drawing anything else in that panel ends the visit' );
 	var editor = source.slice( source.indexOf( 'function openPresetEditor' ),
 		source.indexOf( 'dlg.presetButton = new' ) );
 	assert.strictEqual( ( editor.match( /closePresetEditor\( \$into \)/g ) || [] ).length,
@@ -5385,11 +5399,18 @@ t( 'the fields ticked to copy are also the fields a preset keeps', function () {
 	assert.ok( /delete meta\.filename/.test( keep ),
 		'a preset that renamed every file it touched would be a worse thing' );
 	// The editor takes this panel's place rather than jumping to the top of
-	// the queue, and it has to be told the place BEFORE the panel is hidden,
-	// because the place is this panel's own position in the list.
-	assert.ok( /presetFromFields\( meta, this\.panel\.\$element \)[\s\S]{0,80}this\.toggle\( false \)/
+	// the queue, and it has to be told the place BEFORE the panel steps
+	// aside, because the place is this panel's own position in the list.
+	assert.ok( /presetFromFields\( meta, this\.panel\.\$element, function \(\) \{[\s\S]{0,140}this\.suspend\(\)/
 		.test( keep ),
-	'the editor takes this panel\'s place, and is told before it closes' );
+	'the editor takes this panel\'s place, and is told before it steps aside' );
+	// A detour, not an exit. Cancel or Save both land back here with the
+	// source, the destination and the ticked fields as they were left.
+	assert.ok( /self\.resume\(\)/.test( keep ),
+		'leaving the editor by either door comes back here' );
+	assert.ok( !/this\.toggle\( false \)/.test( keep ),
+		'closing would drop the file it was opened on and the page read from ' +
+			'Commons, which are the answers being given when the detour began' );
 	assert.ok( /if \( !fields\.length \)[\s\S]{0,160}Tick at least one field to keep/
 		.test( keep ), 'an empty preset is refused rather than saved' );
 } );
@@ -5572,6 +5593,37 @@ t( 'everything that opens the preset panel says where', function () {
 	assert.strictEqual( silent.length, 0,
 		silent.length + ' of ' + shows.length + ' openers show the preset ' +
 			'panel without putting it anywhere first' );
+} );
+
+t( 'stepping aside is not the same as closing', function () {
+	// toggle( false ) is how the copy panel is CLOSED, and it drops the file
+	// it was opened on, the page read from Commons and which source was
+	// chosen, because next time those are asked again. Going to the preset
+	// editor and coming back is not closing: those are the answers that were
+	// being given when the detour started.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var suspend = source.slice( source.indexOf( 'CopyPanel.prototype.suspend' ),
+		source.indexOf( 'CopyPanel.prototype.resume' ) );
+	assert.ok( /this\.panel\.\$element\.hide\(\)/.test( suspend ),
+		'stepping aside only hides' );
+	[ 'this.down = null', 'this.external = null', "this.from = 'here'" ].forEach(
+		function ( forgotten ) {
+			assert.ok( suspend.indexOf( forgotten ) === -1,
+				'it must not forget: ' + forgotten );
+		} );
+
+	var resume = source.slice( source.indexOf( 'CopyPanel.prototype.resume' ),
+		source.indexOf( 'CopyPanel.prototype.loadExternal' ) );
+	// The list is live while the editor is open: files can be ticked,
+	// published or taken out, so the counts are made again, not trusted.
+	assert.ok( /this\.labelTargets\(\)/.test( resume ) &&
+		/this\.pickDestination\(\)/.test( resume ) &&
+		/this\.describe\(\)/.test( resume ),
+	'coming back re-reads the list rather than trusting what it left' );
+	assert.ok( /jobs\.indexOf\( this\.down \) === -1[\s\S]{0,120}this\.toggle\( false \)/
+		.test( resume ),
+	'and a file removed during the detour leaves nothing to come back to' );
 } );
 
 console.log( '\n' + pass + ' assertions groups passed' );
