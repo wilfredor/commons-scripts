@@ -9688,7 +9688,7 @@
 			// destinations again.
 			self.labelTargets();
 			self.pickDestination();
-			self.heading.setLabel( self.describe() );
+			self.refreshLabels();
 		} );
 		// Where it writes. Copying used to be three doors, and which files were
 		// written to was decided by which door you came through: the row button
@@ -9718,7 +9718,7 @@
 			if ( self.refusedNames ) {
 				self.nameSeries.setSelected( true );
 			}
-			self.heading.setLabel( self.describe() );
+			self.refreshLabels();
 		} );
 		this.ontoField = new OO.ui.FieldLayout( this.ontoWhat, {
 			label: 'Copy onto', align: 'top'
@@ -9764,7 +9764,7 @@
 			}
 			self.labelTargets();
 			self.pickDestination();
-			self.heading.setLabel( self.describe() );
+			self.refreshLabels();
 			if ( self.from === 'commons' ) {
 				self.fromCommons.focus();
 			}
@@ -9773,7 +9773,6 @@
 			label: 'Copy from', align: 'top'
 		} );
 
-		this.heading = new OO.ui.LabelWidget( { label: '' } );
 		// Two columns. The argument against multi-column forms is about fields
 		// competing for the reading path, one answer leading to the next, and
 		// fourteen tick boxes are not that: they are a list to scan, and in one
@@ -9795,7 +9794,6 @@
 		// a screen reader reads it out.
 		this.panel.$element.attr( 'tabindex', '-1' );
 		this.panel.$element.append(
-			this.heading.$element,
 			this.fromField.$element,
 			this.fromCommonsField.$element,
 			this.ontoField.$element,
@@ -9884,7 +9882,7 @@
 			// as well as its description. Ticking it for them is the difference
 			// between copying the metadata and still not being able to publish.
 			this.nameSeries.setSelected( this.refusedNames > 0 );
-			this.heading.setLabel( this.describe() );
+			this.refreshLabels();
 		} else {
 			this.down = null;
 			// A source read from Commons belongs to the copy that was being set
@@ -9937,7 +9935,7 @@
 		}
 		this.labelTargets();
 		this.pickDestination();
-		this.heading.setLabel( this.describe() );
+		this.refreshLabels();
 		this.panel.$element.show();
 		this.panel.$element.trigger( 'focus' );
 		if ( this.panel.$element[ 0 ].scrollIntoView ) {
@@ -10001,7 +9999,7 @@
 			// one more file than they did a moment ago.
 			self.labelTargets();
 			self.pickDestination();
-			self.heading.setLabel( self.describe() );
+			self.refreshLabels();
 			mw.notify( 'Read from ' + page.title + ': ' + parsed.read.join( ', ' ) +
 				'. Tick the fields to copy, then press Copy.' );
 		}, function ( code ) {
@@ -10062,13 +10060,7 @@
 			[ this.down ].concat( rest ) : rest;
 	};
 
-	/**
-	 * Say how many files each destination holds, counted now.
-	 *
-	 * Not called describeTargets: describe() is sliced out of this file by
-	 * name in the tests, and a longer name starting with the shorter one puts
-	 * the anchor in the wrong place silently.
-	 */
+	/** Say how many files each destination holds, counted now. */
 	/**
 	 * Name a destination and how many files are in it.
 	 *
@@ -10158,38 +10150,62 @@
 		return { source: null, targets: targets };
 	};
 
-	CopyPanel.prototype.describe = function () {
-		var plan = this.plan();
+	/**
+	 * Put every piece of what this copy will do next to the control it is
+	 * about, instead of in one sentence above them all.
+	 *
+	 * There used to be a line reading 'Copy from "0001.jpg" to 79 files below
+	 * it. 79 of them have names Commons refuses, so "Name, numbered" is
+	 * ticked below.' Reported 2026-09-20 as confusing, with the suggestion
+	 * that it might go entirely, and it can: by then it was mostly a
+	 * restatement of the controls under it. The destination and its count had
+	 * moved into the radio labels, and the source file's name is on the row
+	 * the panel opens beneath. What it alone carried was the note about
+	 * refused names.
+	 *
+	 * So the name goes on the answer it names, the note goes on the box it is
+	 * about as a FieldLayout notice, and what pressing Copy will do goes on
+	 * Copy, which is where the reading says an outcome belongs: a button
+	 * label should say what the button does. W3C WAI puts overall
+	 * instructions before the form and field guidance beside the field, which
+	 * is the same split.
+	 */
+	CopyPanel.prototype.refreshLabels = function () {
+		var plan = this.plan(),
+			here = this.down && this.down.meta,
+			named = here && ( this.down.meta.filename || this.down.name );
+		// The answer names the file it means. "This file" alone is true but
+		// makes you look up to check which file that is.
+		this.fromRow.setLabel( named ?
+			'This file, "' + named + '"' : 'This file' );
+		this.fromElsewhere.setLabel( this.external ?
+			'"' + String( this.external.title ).replace( /^File:/i, '' ) +
+				'", already on Commons' :
+			'A file already on Commons' );
 		// The source of a name is not always renamed by it. A file already on
 		// Commons keeps its own name and only lends it.
 		this.nameSeriesField.setLabel( this.external ?
-			'Name them after this file, numbered 1, 2, 3…' :
+			'Name them after this file, numbered 1, 2, 3\u2026' :
 			'Name, numbered: this file becomes 1 and the rest follow' );
-		// Read from the box rather than assumed: it can be unticked by hand
-		// after it was armed, and a sentence that says "is ticked below" over
-		// an empty box is worse than no sentence.
-		// "Copy from X to 79 files below it: 79 of them have names Commons
-		// refuses" put the note after the colon that introduces the field
-		// list, so the sentence ran past its own end. The note is a second
-		// sentence and is punctuated as one.
-		var refusedNote = this.refusedNames ?
-			' ' + plural( this.refusedNames, 'of them has a name Commons refuses',
+		// Beside the box it is about, and only while it is true. Read from the
+		// box rather than assumed, because it can be unticked by hand.
+		this.nameSeriesField.setNotices( this.refusedNames ? [
+			plural( this.refusedNames, 'of them has a name Commons refuses',
 				'of them have names Commons refuses' ) +
-			( this.nameSeries.isSelected() ?
-				', so "Name, numbered" is ticked below.' :
-				', so "Name, numbered" below is worth ticking.' ) : '';
-		if ( !plan.source ) {
-			// Which of the two is missing decides what to do about it, and the
-			// panel stays open either way so it can be done from here.
-			return this.down && !hasCopyableMeta( this.down.meta ) ?
+			( this.nameSeries.isSelected() ? ', which this fixes.' :
+				', so this is worth ticking.' )
+		] : [] );
+		// Why Copy cannot work yet, said where the missing answer is given.
+		this.fromField.setNotices( plan.source ? [] : [
+			this.down && !hasCopyableMeta( this.down.meta ) ?
 				'There is nothing on this file to copy yet. Describe it, or ' +
-					'name a file already on Commons above.' :
-				'Nothing to copy from.';
-		}
-		var where = this.destinationText( this.onto, plan.targets.length );
-		return 'Copy from "' + ( plan.source.meta.filename || plan.source.name ) +
-			'"' + ( plan.source.external ? ' (already on Commons)' : '' ) +
-			' to ' + where + '.' + refusedNote;
+					'take the other answer and name a file on Commons.' :
+				'Nothing to copy from.'
+		] );
+		// What pressing it will do, on the thing that will do it.
+		this.apply.setLabel( plan.source && plan.targets.length ?
+			'Copy onto ' + this.destinationText( this.onto, plan.targets.length ) :
+			'Copy' );
 	};
 
 	/**
@@ -10791,7 +10807,7 @@
 		// opened would be a lie by the time anybody pressed Copy.
 		if ( dialog.copyPanel && dialog.copyPanel.panel.$element.is( ':visible' ) ) {
 			dialog.copyPanel.labelTargets();
-			dialog.copyPanel.heading.setLabel( dialog.copyPanel.describe() );
+			dialog.copyPanel.refreshLabels();
 		}
 		if ( dialog.publishSelectedButton ) {
 			dialog.publishSelectedButton.setDisabled( !selected );
@@ -11448,6 +11464,7 @@
 				return;
 			}
 			var groups = groupBySession( jobs );
+			dlg.$stickyPanels.append( dlg.$sessions );
 			dlg.$sessions.empty().show();
 			if ( groups.length < 2 ) {
 				dlg.$sessions.text( groups.length === 1 ?
@@ -11950,11 +11967,12 @@
 			// bar that still said "apply it to DSC_0412.jpg" after being
 			// opened from the toolbar would be lying about what it would do.
 			dlg.$presets.removeData( 'cbu-preset-target' );
-			dlg.$rename.after( dlg.$presets );
+			// Under the bar that was pressed, wherever that bar currently is,
+			// so there is nothing to scroll to.
+			dlg.$stickyPanels.append( dlg.$presets );
 			dlg.$presets.empty().show().text( 'Reading your presets…' );
 			loadPresets().then( function () {
 				renderPresets( dlg.$presets, true );
-				dlg.$presets[ 0 ].scrollIntoView( { block: 'nearest' } );
 			}, function ( code ) {
 				dlg.$presets.empty().text( 'Your presets could not be read: ' +
 					( code || 'unknown error' ) + '.' );
@@ -12236,6 +12254,7 @@
 
 		dlg.renameButton = new OO.ui.ButtonWidget( { label: 'Name the selected…' } );
 		dlg.renameButton.on( 'click', function () {
+			dlg.$stickyPanels.append( dlg.$rename );
 			dlg.$rename.empty().show();
 			var input = new OO.ui.TextInputWidget( {
 				placeholder: 'e.g. Musée des Ursulines, or Quebec #  to place the number'
@@ -13122,13 +13141,21 @@
 		// stays on screen, not in the panel at the top that scrolls away with
 		// the first ten files: a message telling you to press something you
 		// cannot see is not an instruction, it is a dead end.
+		// What the pinned bar opens is pinned under it. Reported 2026-09-20:
+		// the bar follows you down the list, so pressing Presets at file two
+		// hundred asked a question at the top of the screen and put the answer
+		// at the top of the DOCUMENT, and the tool scrolled the whole way up to
+		// show it. These three act on the ticked files, which can be anywhere,
+		// so there is no row to hang them off: the bar is what they belong to.
+		dlg.$stickyPanels = $( '<div>' ).addClass( 'cbu-sticky-panels' );
 		var $sticky = $( '<div>' ).addClass( 'cbu-sticky' ).append(
 			bar.$element,
 			$( '<div>' ).addClass( 'cbu-rescue' ).append(
 				dlg.reconnectButton.$element, dlg.findButton.$element,
 				dlg.badNamesButton.$element, dlg.tidyButton.$element
 			),
-			$( '<div>' ).addClass( 'cbu-summary' ).append( dlg.summary.$element )
+			$( '<div>' ).addClass( 'cbu-summary' ).append( dlg.summary.$element ),
+			dlg.$stickyPanels
 		);
 		// Two screens, not one page with a panel wedged into it. While the
 		// settings are open there is no queue to drive, so choosing files,
@@ -13622,6 +13649,10 @@
 		// in the evening. MediaWiki's own night mode is a class on <html>, and
 		// the Codex token resolves with it; the literal is only the fallback for
 		// a wiki that ships neither.
+		// Bounded, because everything in the pinned bar covers the list while
+		// you scroll. Past this it scrolls inside itself instead of growing.
+		'.cbu-sticky-panels{max-height:42vh;overflow:auto}',
+		'.cbu-sticky-panels .cbu-copy-panel{margin:.6em 0 .2em}',
 		'.cbu-sticky{position:sticky;top:0;z-index:2;' +
 			'background:var(--background-color-base,#fff);' +
 			'border-bottom:1px solid var(--border-color-base,#c8ccd1);' +

@@ -484,7 +484,7 @@ t( 'the copy panel refuses nothing at the door', function () {
 	assert.ok( !/hasCopyableMeta/.test( door ) && !/copyDownTargets/.test( door ),
 		'the door does not judge the file or the list' );
 	var plan = source.slice( source.indexOf( 'CopyPanel.prototype.plan =' ),
-		source.indexOf( 'CopyPanel.prototype.describe =' ) );
+		source.indexOf( 'CopyPanel.prototype.refreshLabels' ) );
 	assert.ok( /this\.down && hasCopyableMeta\( this\.down\.meta \)/.test( plan ),
 		'an empty row is still not a source, it just fails later and says so' );
 	var run = source.slice( source.indexOf( 'CopyPanel.prototype.run = function' ),
@@ -560,12 +560,15 @@ t( 'the numbering sentence and the numbering box say the same thing', function (
 		1, 'counted once, not in three places that each go stale differently' );
 	assert.ok( !/setSelected\( false \)/.test( choose ),
 		'and never takes away a tick the user put there' );
-	var describe = source.slice( source.indexOf( 'CopyPanel.prototype.describe =' ),
-		source.indexOf( 'CopyPanel.prototype.run =' ) );
-	assert.ok( /this\.nameSeries\.isSelected\(\)/.test( describe ),
-		'the sentence reads the box instead of assuming it' );
-	assert.ok( /worth ticking/.test( describe ),
+	var labels = source.slice( source.indexOf( 'CopyPanel.prototype.refreshLabels' ),
+		source.indexOf( 'CopyPanel.prototype.savePreset' ) );
+	assert.ok( /this\.nameSeries\.isSelected\(\)/.test( labels ),
+		'the note reads the box instead of assuming it' );
+	assert.ok( /worth ticking/.test( labels ),
 		'and has something true to say when the box is empty' );
+	assert.ok( /nameSeriesField\.setNotices\(/.test( labels ),
+		'and it hangs off that box rather than trailing a sentence about ' +
+			'something else' );
 } );
 
 t( 'a file already on Commons can be the thing copied from', function () {
@@ -578,7 +581,7 @@ t( 'a file already on Commons can be the thing copied from', function () {
 	assert.ok( /delete parsed\.meta\.filename/.test( load ),
 		'the name belongs to the file it was read from and must not travel' );
 	var plan = source.slice( source.indexOf( 'CopyPanel.prototype.plan =' ),
-		source.indexOf( 'CopyPanel.prototype.describe =' ) );
+		source.indexOf( 'CopyPanel.prototype.refreshLabels' ) );
 	assert.ok( !/picked\.slice\( 1 \)/.test( plan ) && !/picked\[ 0 \]/.test( plan ),
 		'no row is given up to be the source: the rule that the first ticked ' +
 			'file was the source is what the one door got rid of' );
@@ -5484,8 +5487,10 @@ t( 'a preset is applied from the row, not only by dragging onto it', function ()
 		source.indexOf( 'dlg.refreshPresetPanels = ' ) );
 	assert.ok( /removeData\( 'cbu-preset-target' \)/.test( button ),
 		'the toolbar clears the aim' );
-	assert.ok( /dlg\.\$rename\.after\( dlg\.\$presets \)/.test( button ),
-		'and puts the panel back where it belongs' );
+	assert.ok( /dlg\.\$stickyPanels\.append\( dlg\.\$presets \)/.test( button ),
+		'and puts the panel under the bar that was pressed' );
+	assert.ok( !/scrollIntoView/.test( button ),
+		'with nothing to scroll to, because that bar is already on screen' );
 
 	// A file taken out of the queue while the bar stood open is not a file to
 	// write to.
@@ -5530,12 +5535,12 @@ t( 'the copy panel asks two questions and both look like questions', function ()
 	assert.ok( /label: 'Copy from', align: 'top'/.test( ctor ) &&
 		/label: 'Copy onto', align: 'top'/.test( ctor ),
 		'two questions, asked the same way' );
-	// Order on screen: what it will do, then from where, then onto what.
+	// Order on screen: from where, then onto what, then which fields.
 	var fromAt = ctor.indexOf( 'this.fromField.$element' ),
 		ontoAt = ctor.indexOf( 'this.ontoField.$element' ),
-		headAt = ctor.indexOf( 'this.heading.$element,' );
-	assert.ok( headAt !== -1 && fromAt > headAt && ontoAt > fromAt,
-		'the summary, then the source, then the destination' );
+		fieldsAt = ctor.indexOf( 'this.fieldset.$element' );
+	assert.ok( fromAt !== -1 && ontoAt > fromAt && fieldsAt > ontoAt,
+		'the source, then the destination, then the fields' );
 	assert.ok( ctor.indexOf( 'this.fromCommonsField.$element' ) > fromAt &&
 		ctor.indexOf( 'this.fromCommonsField.$element' ) < ontoAt,
 		'and the name box sits with the answer it belongs to' );
@@ -5547,18 +5552,31 @@ t( 'the copy panel asks two questions and both look like questions', function ()
 		'a fresh press of the row button means that row' );
 } );
 
-t( 'the sentence above the copy panel ends where it stops', function () {
-	// The colon introduced the field list, and the note about refused names
-	// was appended after it: "to 79 files below it: 79 of them have names
-	// Commons refuses". One sentence running past its own end.
+t( 'nothing restates the controls in a sentence above them', function () {
+	// The line read 'Copy from "0001.jpg" to 79 files below it. 79 of them
+	// have names Commons refuses, so "Name, numbered" is ticked below.'
+	// Reported 2026-09-20 as confusing, with the suggestion that it might go
+	// entirely. By then it was mostly a restatement: the destination and its
+	// count had moved into the radio labels below it, and the file it names
+	// is the row the panel now opens beneath. What it alone carried was the
+	// note about refused names.
+	//
+	// So each piece went to the control it is about. A button label should
+	// say what the button does, and field guidance belongs beside the field.
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
-	var describe = source.slice( source.indexOf( 'CopyPanel.prototype.describe =' ),
+	var ctor = source.slice( source.indexOf( 'function CopyPanel()' ),
+		source.indexOf( 'function seriesBase' ) );
+	assert.ok( !/this\.heading/.test( ctor ),
+		'the panel has no sentence above its controls any more' );
+	var labels = source.slice( source.indexOf( 'CopyPanel.prototype.refreshLabels' ),
 		source.indexOf( 'CopyPanel.prototype.savePreset' ) );
-	assert.ok( /' to ' \+ where \+ '\.' \+ refusedNote/.test( describe ),
-		'the plan is a sentence and the note is another' );
-	assert.ok( !/where \+ ':'/.test( describe ),
-		'no colon introducing something that is not a list' );
+	assert.ok( /this\.apply\.setLabel\( plan\.source && plan\.targets\.length \?\s*'Copy onto ' \+ this\.destinationText/
+		.test( labels ), 'what Copy will do is written on Copy' );
+	assert.ok( /this\.fromRow\.setLabel\([\s\S]{0,120}named/.test( labels ),
+		'the source names the file it means, on the answer that means it' );
+	assert.ok( /this\.fromField\.setNotices\(/.test( labels ),
+		'and why it cannot work yet is said where the answer is given' );
 } );
 
 t( 'everything that opens the preset panel says where', function () {
@@ -5587,8 +5605,9 @@ t( 'everything that opens the preset panel says where', function () {
 		'the openers are still found by this test: ' + shows.length );
 	var silent = shows.filter( function ( where ) {
 		// The placement has to be in the same handler, just above.
-		return !/\.after\( dlg\.\$presets \)/
-			.test( source.slice( Math.max( 0, where - 900 ), where ) );
+		var before = source.slice( Math.max( 0, where - 900 ), where );
+		return !/\.after\( dlg\.\$presets \)/.test( before ) &&
+			!/\$stickyPanels\.append\( dlg\.\$presets \)/.test( before );
 	} );
 	assert.strictEqual( silent.length, 0,
 		silent.length + ' of ' + shows.length + ' openers show the preset ' +
@@ -5619,7 +5638,7 @@ t( 'stepping aside is not the same as closing', function () {
 	// published or taken out, so the counts are made again, not trusted.
 	assert.ok( /this\.labelTargets\(\)/.test( resume ) &&
 		/this\.pickDestination\(\)/.test( resume ) &&
-		/this\.describe\(\)/.test( resume ),
+		/this\.refreshLabels\(\)/.test( resume ),
 	'coming back re-reads the list rather than trusting what it left' );
 	assert.ok( /jobs\.indexOf\( this\.down \) === -1[\s\S]{0,120}this\.toggle\( false \)/
 		.test( resume ),
