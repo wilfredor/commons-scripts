@@ -9728,7 +9728,49 @@
 		fromGroup.$element.append( this.fromCommons.$element,
 			this.fromCommonsLoad.$element, this.fromCommonsClear.$element );
 		this.fromCommonsField = new OO.ui.FieldLayout( fromGroup, {
-			label: 'Or copy from a file already on Commons', align: 'top'
+			label: 'Its name on Commons', align: 'top'
+		} );
+		this.fromCommonsField.toggle( false );
+
+		// Where it reads. The sentence at the top of the panel says "Copy from
+		// 0001.jpg", and underneath it sat a field headed "Or copy from a file
+		// already on Commons", so the panel named its source and then offered
+		// a different one in the next line. Reported 2026-09-20.
+		//
+		// The destination below is a question with two answers and the source
+		// was a question with one answer and a loose alternative hanging off
+		// it. It is the same shape as the destination now, and the box for the
+		// name appears only once that is what you asked for.
+		this.from = 'here';
+		this.fromRow = new OO.ui.RadioOptionWidget( {
+			data: 'here', label: 'This file'
+		} );
+		this.fromElsewhere = new OO.ui.RadioOptionWidget( {
+			data: 'commons', label: 'A file already on Commons'
+		} );
+		this.fromWhat = new OO.ui.RadioSelectWidget( {
+			classes: [ 'cbu-copy-onto' ],
+			items: [ this.fromRow, this.fromElsewhere ]
+		} );
+		this.fromWhat.on( 'choose', function ( item ) {
+			self.from = item.getData();
+			self.fromCommonsField.toggle( self.from === 'commons' );
+			if ( self.from === 'here' ) {
+				// Going back to this file means this file, not this file with
+				// a page read from Commons still standing behind it.
+				self.external = null;
+				self.fromCommons.setValue( '' );
+				self.fromCommonsClear.toggle( false );
+			}
+			self.labelTargets();
+			self.pickDestination();
+			self.heading.setLabel( self.describe() );
+			if ( self.from === 'commons' ) {
+				self.fromCommons.focus();
+			}
+		} );
+		this.fromField = new OO.ui.FieldLayout( this.fromWhat, {
+			label: 'Copy from', align: 'top'
 		} );
 
 		this.heading = new OO.ui.LabelWidget( { label: '' } );
@@ -9754,6 +9796,7 @@
 		this.panel.$element.attr( 'tabindex', '-1' );
 		this.panel.$element.append(
 			this.heading.$element,
+			this.fromField.$element,
 			this.fromCommonsField.$element,
 			this.ontoField.$element,
 			this.$tick,
@@ -9829,6 +9872,9 @@
 			this.down = down || null;
 			// Downwards unless there is nothing below, in which case the ticked
 			// files are the only thing this press could have meant.
+			this.from = 'here';
+			this.fromWhat.selectItemByData( 'here' );
+			this.fromCommonsField.toggle( false );
 			this.onto = 'below';
 			this.ontoWhat.selectItemByData( 'below' );
 			this.labelTargets();
@@ -10084,6 +10130,10 @@
 		// Read from the box rather than assumed: it can be unticked by hand
 		// after it was armed, and a sentence that says "is ticked below" over
 		// an empty box is worse than no sentence.
+		// "Copy from X to 79 files below it: 79 of them have names Commons
+		// refuses" put the note after the colon that introduces the field
+		// list, so the sentence ran past its own end. The note is a second
+		// sentence and is punctuated as one.
 		var refusedNote = this.refusedNames ?
 			' ' + plural( this.refusedNames, 'of them has a name Commons refuses',
 				'of them have names Commons refuses' ) +
@@ -10101,7 +10151,7 @@
 		var where = this.destinationText( this.onto, plan.targets.length );
 		return 'Copy from "' + ( plan.source.meta.filename || plan.source.name ) +
 			'"' + ( plan.source.external ? ' (already on Commons)' : '' ) +
-			' to ' + where + ':' + refusedNote;
+			' to ' + where + '.' + refusedNote;
 	};
 
 	/**

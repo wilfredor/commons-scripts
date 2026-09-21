@@ -456,8 +456,20 @@ t( 'copying is one door, and its two questions are asked inside', function () {
 		source.indexOf( 'function seriesBase' ) );
 	assert.ok( /data: 'below'/.test( ctor ) && /data: 'ticked'/.test( ctor ),
 		'the destination is a question in the panel, not a choice of door' );
-	assert.ok( !/fromCommonsField\.toggle\(/.test( source ),
-		'the Commons field is always there, because it is the other source' );
+	assert.ok( /data: 'here'/.test( ctor ) && /data: 'commons'/.test( ctor ),
+		'the source is a question with two answers, like the destination' );
+	// It used to be a field headed "Or copy from a file already on Commons"
+	// standing under a sentence that had just named the source, so the panel
+	// named one source and offered another in the next line. The box for the
+	// name belongs to the answer that needs it.
+	assert.ok( !/Or copy from a file already on Commons/.test( source ),
+		'nothing dangles an alternative off a source already chosen' );
+	var chooseFrom = source.slice( source.indexOf( "this.fromWhat.on( 'choose'" ),
+		source.indexOf( 'this.fromField = new' ) );
+	assert.ok( /fromCommonsField\.toggle\( self\.from === 'commons' \)/.test( chooseFrom ),
+		'the name box appears only once that is what was asked for' );
+	assert.ok( /self\.external = null/.test( chooseFrom ),
+		'and going back to this file drops the page read from Commons' );
 } );
 
 t( 'the copy panel refuses nothing at the door', function () {
@@ -5475,6 +5487,51 @@ t( 'the empty preset tag appears only when it offers something', function () {
 		source.indexOf( 'function closePresetEditor' ) );
 	assert.ok( /rows\[ id \]\.refreshPresetTag\(\)/.test( refresh ),
 		'so the rows are told when the preset list changes' );
+} );
+
+t( 'the copy panel asks two questions and both look like questions', function () {
+	// Reported 2026-09-20: the sentence at the top said 'Copy from "0001.jpg"
+	// to 79 files below it' and directly under it sat a field headed "Or copy
+	// from a file already on Commons". The panel named its source and offered
+	// a different one in the next line. The destination underneath was
+	// already a question with two answers; the source was a question with one
+	// answer and a loose alternative hanging off it.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var ctor = source.slice( source.indexOf( 'function CopyPanel()' ),
+		source.indexOf( 'function seriesBase' ) );
+	assert.ok( /label: 'Copy from', align: 'top'/.test( ctor ) &&
+		/label: 'Copy onto', align: 'top'/.test( ctor ),
+		'two questions, asked the same way' );
+	// Order on screen: what it will do, then from where, then onto what.
+	var fromAt = ctor.indexOf( 'this.fromField.$element' ),
+		ontoAt = ctor.indexOf( 'this.ontoField.$element' ),
+		headAt = ctor.indexOf( 'this.heading.$element,' );
+	assert.ok( headAt !== -1 && fromAt > headAt && ontoAt > fromAt,
+		'the summary, then the source, then the destination' );
+	assert.ok( ctor.indexOf( 'this.fromCommonsField.$element' ) > fromAt &&
+		ctor.indexOf( 'this.fromCommonsField.$element' ) < ontoAt,
+		'and the name box sits with the answer it belongs to' );
+	// Opening it is always about the row it was opened on.
+	var toggle = source.slice( source.indexOf( 'CopyPanel.prototype.toggle' ),
+		source.indexOf( 'CopyPanel.prototype.loadExternal' ) );
+	assert.ok( /this\.from = 'here'/.test( toggle ) &&
+		/fromCommonsField\.toggle\( false \)/.test( toggle ),
+		'a fresh press of the row button means that row' );
+} );
+
+t( 'the sentence above the copy panel ends where it stops', function () {
+	// The colon introduced the field list, and the note about refused names
+	// was appended after it: "to 79 files below it: 79 of them have names
+	// Commons refuses". One sentence running past its own end.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var describe = source.slice( source.indexOf( 'CopyPanel.prototype.describe =' ),
+		source.indexOf( 'CopyPanel.prototype.savePreset' ) );
+	assert.ok( /' to ' \+ where \+ '\.' \+ refusedNote/.test( describe ),
+		'the plan is a sentence and the note is another' );
+	assert.ok( !/where \+ ':'/.test( describe ),
+		'no colon introducing something that is not a list' );
 } );
 
 console.log( '\n' + pass + ' assertions groups passed' );
