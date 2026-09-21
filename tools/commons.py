@@ -41,8 +41,22 @@ class Commons:
             raise RuntimeError(f"login failed: {res}")
         # whoami
         who = self._get(action="query", meta="userinfo")
+        me = who["query"]["userinfo"]
+        # A deploy writes User:<name>/*.js pages, and MediaWiki refuses those
+        # to anyone else with "customjsprotected: it contains another user's
+        # personal settings". Seen once on 2026-09-20, succeeding on the
+        # retry. Whatever caused it, the session identity is worth asserting
+        # here rather than letting the edit be attempted and reading the
+        # refusal off the wiki, where it looks like a permissions problem
+        # with the page instead of a login problem with the run.
+        bare = self.user.split("@")[0].replace("_", " ")
+        if "anon" in me or me.get("name", "").replace("_", " ") != bare:
+            raise RuntimeError(
+                "logged in as %r, expected %r: refusing to edit anyone's "
+                "personal .js pages as the wrong user" % (me.get("name"), bare)
+            )
         self.csrf = self._get(action="query", meta="tokens")["query"]["tokens"]["csrftoken"]
-        return who["query"]["userinfo"]
+        return me
 
     def category_members(self, cat, types=("file", "subcat"), limit=500):
         """Yield members of a category. types: file|subcat|page."""
