@@ -3538,8 +3538,10 @@ t( 'presets are applied beside the files and managed in Settings', function () {
 		'a chip is never greyed out' );
 	assert.ok( /if \( !now\.length \)[\s\S]{0,200}mw\.notify/.test( bar ),
 		'pressing one with nothing ticked has to explain itself' );
-	assert.ok( /var now = selectedJobs\(\)/.test( bar ),
-		'the selection is read when pressed, not when the bar was drawn' );
+	assert.ok( /now = aimed \? \[ aimed \] : selectedJobs\(\)/.test( bar ),
+		'the target is read when pressed, not when the bar was drawn' );
+	assert.ok( /aimed = presetTargetOf\( \$into \)/.test( bar ),
+		'and the bar opened from a row aims at that row, not at the ticks' );
 
 	// The bar is two gestures and nothing else: drag, or press. Every button
 	// that merely stood there was one more thing to read past.
@@ -5415,6 +5417,64 @@ t( 'the two column lists are two columns and never three', function () {
 	assert.ok( /cbu-span/.test( nameField ),
 		'and so does the one that renames files, which is a sentence and not ' +
 			'one of the fourteen' );
+} );
+
+t( 'a preset is applied from the row, not only by dragging onto it', function () {
+	// Reported 2026-09-20: applying a preset meant dragging a chip from a bar
+	// at the top of the queue onto the row, which past three hundred files is
+	// a drag with the list scrolling under the pointer, or ticking the file
+	// first and then pressing the chip, which is three steps for one file.
+	// Which preset a file carries and which preset to give it are the same
+	// question, so the tag that answered the first one now asks the second.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.ok( /\$presetTag = \$\( '<button>' \)\.attr\( 'type', 'button' \)/.test( source ),
+		'a button, so it is reachable by keyboard and announced as one' );
+	assert.ok( /dialog\.pickPresetFor\( row \)/.test( source ),
+		'pressing it asks for a preset for that row' );
+	var pick = source.slice( source.indexOf( 'dlg.pickPresetFor = function' ),
+		source.indexOf( 'function renderPresets(' ) );
+	assert.ok( /row\.panel\.\$element\.after\( dlg\.\$presets \)/.test( pick ),
+		'and the bar opens under that row, as the copy panel does' );
+	assert.ok( /data\( 'cbu-preset-target', row\.job \)/.test( pick ),
+		'aimed at that one file' );
+
+	// Opening it from the toolbar means the ticked files again. A bar still
+	// aimed at a row, reached from the top, would say one thing and do another.
+	var button = source.slice( source.indexOf( "dlg.presetButton.on( 'click'" ),
+		source.indexOf( 'dlg.refreshPresetPanels = ' ) );
+	assert.ok( /removeData\( 'cbu-preset-target' \)/.test( button ),
+		'the toolbar clears the aim' );
+	assert.ok( /dlg\.\$rename\.after\( dlg\.\$presets \)/.test( button ),
+		'and puts the panel back where it belongs' );
+
+	// A file taken out of the queue while the bar stood open is not a file to
+	// write to.
+	var target = source.slice( source.indexOf( 'function presetTargetOf' ),
+		source.indexOf( 'function renderPresetBar' ) );
+	assert.ok( /jobs\.indexOf\( job \) !== -1/.test( target ),
+		'a removed file stops being the target' );
+} );
+
+t( 'the empty preset tag appears only when it offers something', function () {
+	// The same word on three hundred rows, opening a panel that says "you
+	// have none yet", is noise with nothing behind it. And a file already on
+	// Commons has nothing left to apply a preset to.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var tag = source.slice( source.indexOf( 'Row.prototype.refreshPresetTag' ),
+		source.indexOf( 'Row.prototype.refreshPresetTag' ) + 1600 );
+	assert.ok( /presets\.length > 0 &&\s*this\.job\.state !== STATES\.DONE/.test( tag ),
+		'shown only with a preset to offer and a file to offer it to' );
+	assert.ok( /cbu-preset-tag-empty/.test( tag ) &&
+		/removeClass\( 'cbu-preset-tag-empty' \)/.test( tag ),
+		'and the two states are one control, not two' );
+	// Saving the first preset has to light them up, deleting the last has to
+	// put them away, and neither goes through the row.
+	var refresh = source.slice( source.indexOf( 'function refreshPresetPanels' ),
+		source.indexOf( 'function closePresetEditor' ) );
+	assert.ok( /rows\[ id \]\.refreshPresetTag\(\)/.test( refresh ),
+		'so the rows are told when the preset list changes' );
 } );
 
 console.log( '\n' + pass + ' assertions groups passed' );

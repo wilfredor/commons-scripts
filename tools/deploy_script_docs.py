@@ -209,6 +209,11 @@ name again for every photograph. The idea is \
 * '''Publish only the files you ticked''', from the "With N selected" menu. Only \
 those go, the queue stays waiting, and the files you have not corrected yet are \
 still safe to work on.
+* '''A preset per file''', from the tag beside its name. The tag says which preset \
+that file carries and pressing it offers the others, under that row, so giving one \
+file a preset in a queue of three hundred is not a drag across the whole list. A \
+preset can still be dragged onto a file, and pressing one in the bar applies it to \
+everything ticked.
 
 == Notes and limitations ==
 

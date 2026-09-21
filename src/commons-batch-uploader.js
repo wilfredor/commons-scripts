@@ -7509,7 +7509,21 @@
 			this.locate.$element, this.retry.$element, this.force.$element,
 			this.remove.$element
 		);
-		this.$presetTag = $( '<span>' ).addClass( 'cbu-preset-tag' ).hide();
+		// The tag says which preset this file carries, and pressing it is how
+		// you give it one. Reported 2026-09-20: a preset was applied either by
+		// dragging a chip onto the row, which is a long drag past three
+		// hundred files with the list scrolling under the pointer, or by
+		// ticking the file first and pressing the chip, which is three steps
+		// for one file. Reading which preset a file has and changing it are
+		// the same question, so they are the same control.
+		this.$presetTag = $( '<button>' ).attr( 'type', 'button' )
+			.addClass( 'cbu-preset-tag' )
+			.on( 'click', function ( event ) {
+				event.preventDefault();
+				if ( dialog && dialog.pickPresetFor ) {
+					dialog.pickPresetFor( row );
+				}
+			} );
 		this.$head = $( '<div>' ).addClass( 'cbu-head-row' ).append(
 			this.$thumb,
 			$( '<div>' ).addClass( 'cbu-head-main' ).append(
@@ -7830,13 +7844,28 @@
 	Row.prototype.refreshPresetTag = function () {
 		var name = this.job.presetName;
 		if ( !name ) {
-			this.$presetTag.hide();
+			// Quiet, but there. A file with no preset still has to offer the
+			// way to give it one, and this is also the only place the feature
+			// says it exists: before, it was discoverable only by opening the
+			// Presets panel and reading the word "drag".
+			//
+			// Only when there is something to offer, though. On a queue with
+			// no presets saved it would be the same word on three hundred
+			// rows opening a panel that says "you have none yet", and on a
+			// file already on Commons there is nothing left to apply one to.
+			this.$presetTag.toggle( presets.length > 0 &&
+				this.job.state !== STATES.DONE );
+			this.$presetTag.text( 'preset' )
+				.addClass( 'cbu-preset-tag-empty' )
+				.css( { background: '', color: '' } )
+				.attr( 'title', 'Apply a preset to this file' );
 			return;
 		}
-		this.$presetTag.text( name ).css( {
-			background: presetColour( name ),
-			color: '#fff'
-		} ).attr( 'title', 'Metadata from the preset "' + name + '"' ).show();
+		this.$presetTag.text( name )
+			.removeClass( 'cbu-preset-tag-empty' )
+			.css( { background: presetColour( name ), color: '#fff' } )
+			.attr( 'title', 'Metadata from the preset "' + name +
+				'". Press to apply another.' ).show();
 	};
 
 	/*
@@ -11372,6 +11401,12 @@
 		 * what happened on every keystroke in the settings form next to it.
 		 */
 		function refreshPresetPanels() {
+			// The tag on a row with no preset is shown only when there is a
+			// preset to offer, so saving the first one has to light them up
+			// and deleting the last one has to put them away.
+			Object.keys( rows ).forEach( function ( id ) {
+				rows[ id ].refreshPresetTag();
+			} );
 			if ( !dlg.$presets.data( 'cbu-editing' ) ) {
 				renderPresets( dlg.$presets, true );
 			}
@@ -11802,6 +11837,12 @@
 				dlg.$presets.hide();
 				return;
 			}
+			// From the toolbar it means the ticked files, and it belongs back
+			// at the top. The panel keeps the row it was last aimed at, and a
+			// bar that still said "apply it to DSC_0412.jpg" after being
+			// opened from the toolbar would be lying about what it would do.
+			dlg.$presets.removeData( 'cbu-preset-target' );
+			dlg.$rename.after( dlg.$presets );
 			dlg.$presets.empty().show().text( 'Reading your presets…' );
 			loadPresets().then( function () {
 				renderPresets( dlg.$presets, true );
@@ -11813,6 +11854,31 @@
 		} );
 
 		dlg.refreshPresetPanels = refreshPresetPanels;
+		/**
+		 * Open the preset bar under one row, aimed at that one file.
+		 *
+		 * Under the row for the same reason the copy panel is: the answer has
+		 * to be where the question was asked, or choosing a preset for file
+		 * three hundred means reading a bar at the top and scrolling back
+		 * down to see whether it landed.
+		 *
+		 * @param {Row} row
+		 */
+		dlg.pickPresetFor = function ( row ) {
+			if ( !row || !row.panel.$element.parent().length ) {
+				return;
+			}
+			row.panel.$element.after( dlg.$presets );
+			dlg.$presets.data( 'cbu-preset-target', row.job );
+			dlg.$presets.empty().show().text( 'Reading your presets\u2026' );
+			loadPresets().then( function () {
+				renderPresets( dlg.$presets, true );
+				dlg.$presets[ 0 ].scrollIntoView( { block: 'nearest' } );
+			}, function ( code ) {
+				dlg.$presets.empty().text( 'Your presets could not be read: ' +
+					( code || 'unknown error' ) + '.' );
+			} );
+		};
 		/**
 		 * Open a new, unsaved preset filled in from a set of fields.
 		 *
@@ -11837,6 +11903,23 @@
 			return canApply ? renderPresetBar( $into ) : renderPresetList( $into );
 		}
 
+		/**
+		 * The one file the bar is aimed at, if it was opened from a row.
+		 *
+		 * Read from the panel rather than held in a variable, because the
+		 * panel is redrawn by refreshPresetPanels whenever a preset is saved
+		 * or deleted and the aim has to survive that.
+		 *
+		 * @param {jQuery} $into
+		 * @return {Object|null}
+		 */
+		function presetTargetOf( $into ) {
+			var job = $into.data( 'cbu-preset-target' );
+			// A file removed from the queue while the bar stood open is not a
+			// file to write to.
+			return ( job && jobs.indexOf( job ) !== -1 ) ? job : null;
+		}
+
 		/*
 		 * Beside the files: a bar of presets to drag or press.
 		 *
@@ -11854,20 +11937,25 @@
 			close.on( 'click', function () {
 				$into.hide();
 			} );
-			var picked = selectedJobs();
+			var one = presetTargetOf( $into ),
+				picked = selectedJobs();
 			$into.append( $( '<div>' ).addClass( 'cbu-panel-head' ).append(
-				$( '<span>' ).addClass( 'cbu-panel-title' ).text( picked.length ?
-					'Presets, press one to apply it to ' +
-						plural( picked.length, 'ticked file' ) :
-					'Presets, drag one onto a file, or tick files first' ),
+				$( '<span>' ).addClass( 'cbu-panel-title' ).text( one ?
+					'Presets, press one to apply it to "' +
+						( one.meta.filename || one.name ) + '"' :
+					( picked.length ?
+						'Presets, press one to apply it to ' +
+							plural( picked.length, 'ticked file' ) :
+						'Presets, press one to apply it to the ticked files, ' +
+							'or drag it onto a file' ) ),
 				close.$element
 			) );
 
 			if ( !presets.length ) {
 				$into.append( $( '<div>' ).addClass( 'cbu-nearby-dist' ).text(
 					'You have none yet. Describe one file the way you like it, ' +
-					'tick it, and choose "Save the first one\'s fields as a ' +
-					'preset" from the With selected menu.' ) );
+					'open it, and press "Save these fields as a preset" under ' +
+					'its fields.' ) );
 			}
 			var $bar = $( '<div>' ).addClass( 'cbu-preset-bar' );
 			presets.forEach( function ( preset ) {
@@ -11890,12 +11978,15 @@
 					event.dataTransfer.effectAllowed = 'copy';
 				} );
 				$chip.on( 'click', function () {
-					// Read the selection NOW: the bar sits above the list and
-					// leaves every checkbox usable while it is open.
-					var now = selectedJobs();
+					// Aimed at one file when the bar was opened from its tag,
+					// and otherwise at the selection, read NOW: the bar leaves
+					// every checkbox usable while it is open.
+					var aimed = presetTargetOf( $into ),
+						now = aimed ? [ aimed ] : selectedJobs();
 					if ( !now.length ) {
-						mw.notify( 'Tick the files to apply it to, or drag ' +
-							preset.name + ' onto one.', { type: 'warn' } );
+						mw.notify( 'Tick the files to apply it to, or press ' +
+							'the preset tag beside one of them.',
+							{ type: 'warn' } );
 						return;
 					}
 					applyPresetTo( preset, now );
@@ -13052,7 +13143,17 @@
 		'.cbu-row:hover{background:var(--background-color-interactive-subtle,#f8f9fa)}',
 		'.cbu-preset-tag{display:inline-block;font-size:.75em;border-radius:2px;' +
 			'padding:.1em .5em;margin-left:.4em;vertical-align:middle;' +
-			'white-space:nowrap}',
+			'white-space:nowrap;border:1px solid transparent;cursor:pointer;' +
+			'font-family:inherit;line-height:1.5}',
+		// The state that says a file has no preset yet. Quiet enough to sit on
+		// three hundred rows without reading as three hundred things to do,
+		// and solid enough to find when it is what you are looking for.
+		'.cbu-preset-tag-empty{background:transparent;' +
+			'color:var(--color-subtle,#72777d);' +
+			'border:1px dashed var(--border-color-base,#c8ccd1)}',
+		'.cbu-preset-tag:hover{filter:brightness(.92)}',
+		'.cbu-preset-tag-empty:hover{filter:none;' +
+			'background:var(--background-color-neutral,#eaecf0)}',
 		'.cbu-raw textarea{font-family:monospace;font-size:.85em}',
 		'.cbu-new-param{display:flex;gap:.5em;align-items:center}',
 		'.cbu-location-group{display:flex;gap:.3em;align-items:center;flex-wrap:wrap}',
