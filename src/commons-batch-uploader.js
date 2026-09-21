@@ -9062,7 +9062,7 @@
 		} );
 		presetFromThis.on( 'click', function () {
 			if ( dialog && dialog.presetFromFields ) {
-				dialog.presetFromFields( row.job.meta );
+				dialog.presetFromFields( row.job.meta, row.panel.$element );
 			}
 		} );
 
@@ -10185,10 +10185,11 @@
 		var meta = copyFields( {}, source.meta, fields );
 		// "Name, numbered" is about renaming files and has no meaning here.
 		delete meta.filename;
-		// The editor opens above the list, so the panel standing open beside a
-		// row three hundred files down would be left behind and forgotten.
+		// The editor takes this panel's place, so the answer stays where the
+		// question was asked. Told BEFORE the panel is hidden, because the
+		// place is this panel's own position in the list.
+		dialog.presetFromFields( meta, this.panel.$element );
 		this.toggle( false );
-		dialog.presetFromFields( meta );
 	};
 
 	CopyPanel.prototype.run = function () {
@@ -11938,11 +11939,25 @@
 		 * outside this closure, so both reach the editor through here.
 		 *
 		 * @param {Object} meta The fields the preset starts from
+		 * @param {jQuery} [$after] Open it under this element rather than at
+		 *  the top of the queue
 		 */
-		dlg.presetFromFields = function ( meta ) {
+		dlg.presetFromFields = function ( meta, $after ) {
 			if ( !meta ) {
 				return;
 			}
+			// Where it was asked for. Reported 2026-09-20: pressing "Save
+			// these fields as a preset" in the copy panel, which by then was
+			// open beside file three hundred, threw the editor to the top of
+			// the queue. The panel is one element that gets moved about, so
+			// whoever opens it says where, exactly as the copy panel and the
+			// preset bar do.
+			if ( $after && $after.parent().length ) {
+				$after.after( dlg.$presets );
+			}
+			// A bar left aimed at a row would apply to that row when this
+			// editor closes and the bar is drawn again in its place.
+			dlg.$presets.removeData( 'cbu-preset-target' );
 			dlg.$presets.show();
 			openPresetEditor( presetFromMeta( '', meta ), dlg.$presets, true );
 			dlg.$presets[ 0 ].scrollIntoView( { block: 'nearest' } );

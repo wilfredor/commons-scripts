@@ -3450,8 +3450,9 @@ t( 'a preset made from a file can actually be saved', function () {
 	'and it is handed one, seeded' );
 	assert.ok( !/data: 'newpreset'/.test( source ),
 		'making a preset is not a thing done to a selection' );
-	assert.ok( /presetFromThis\.on\( 'click'[\s\S]{0,180}presetFromFields\( row\.job\.meta \)/
-		.test( source ), 'the button is on the file whose fields it saves' );
+	assert.ok( /presetFromThis\.on\( 'click'[\s\S]{0,200}presetFromFields\( row\.job\.meta, row\.panel\.\$element \)/
+		.test( source ), 'the button is on the file whose fields it saves, and ' +
+			'the editor opens under that file' );
 	// The copy panel offers the same thing over the fields ticked there, so
 	// both routes have to end in the same editor rather than two.
 	assert.strictEqual( ( source.match( /openPresetEditor\( presetFromMeta/g ) || [] ).length,
@@ -3571,8 +3572,9 @@ t( 'presets are applied beside the files and managed in Settings', function () {
 	assert.ok( !/newpreset/.test( menu ), 'not a thing done to a selection' );
 	var tools = source.slice( source.indexOf( 'var presetFromThis = new' ),
 		source.indexOf( "classes: [ 'cbu-row-tools' ]" ) );
-	assert.ok( /presetFromFields\( row\.job\.meta \)/.test( tools ),
-		'the button saves the fields of the file it sits on' );
+	assert.ok( /presetFromFields\( row\.job\.meta, row\.panel\.\$element \)/.test( tools ),
+		'the button saves the fields of the file it sits on, into an editor ' +
+			'that opens under it' );
 
 	// Deleting reads the position now, not when the row was drawn.
 	assert.ok( /var at = presets\.indexOf\( preset \)/.test( list ),
@@ -5382,8 +5384,12 @@ t( 'the fields ticked to copy are also the fields a preset keeps', function () {
 		'from whichever source the panel is set to, including one on Commons' );
 	assert.ok( /delete meta\.filename/.test( keep ),
 		'a preset that renamed every file it touched would be a worse thing' );
-	assert.ok( /this\.toggle\( false \)/.test( keep ),
-		'and the panel closes, because the editor opens somewhere else' );
+	// The editor takes this panel's place rather than jumping to the top of
+	// the queue, and it has to be told the place BEFORE the panel is hidden,
+	// because the place is this panel's own position in the list.
+	assert.ok( /presetFromFields\( meta, this\.panel\.\$element \)[\s\S]{0,80}this\.toggle\( false \)/
+		.test( keep ),
+	'the editor takes this panel\'s place, and is told before it closes' );
 	assert.ok( /if \( !fields\.length \)[\s\S]{0,160}Tick at least one field to keep/
 		.test( keep ), 'an empty preset is refused rather than saved' );
 } );
@@ -5532,6 +5538,40 @@ t( 'the sentence above the copy panel ends where it stops', function () {
 		'the plan is a sentence and the note is another' );
 	assert.ok( !/where \+ ':'/.test( describe ),
 		'no colon introducing something that is not a list' );
+} );
+
+t( 'everything that opens the preset panel says where', function () {
+	// There is ONE preset panel element and it gets moved about, so whoever
+	// shows it decides where it lands and whoever forgets leaves it wherever
+	// the last opener put it. Reported 2026-09-20: "Save these fields as a
+	// preset", pressed in the copy panel while that panel was open beside
+	// file three hundred, threw the editor to the top of the queue.
+	//
+	// Checked mechanically rather than one opener at a time, because the bug
+	// is the omission and a test per opener cannot fail for the one nobody
+	// wrote.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var shows = [],
+		at = 0,
+		needle = '$presets';
+	while ( ( at = source.indexOf( needle, at ) ) !== -1 ) {
+		var line = source.slice( at, source.indexOf( '\n', at ) );
+		if ( /^\$presets(\.empty\(\))?\.show\(\)/.test( line ) ) {
+			shows.push( at );
+		}
+		at += needle.length;
+	}
+	assert.ok( shows.length >= 3,
+		'the openers are still found by this test: ' + shows.length );
+	var silent = shows.filter( function ( where ) {
+		// The placement has to be in the same handler, just above.
+		return !/\.after\( dlg\.\$presets \)/
+			.test( source.slice( Math.max( 0, where - 900 ), where ) );
+	} );
+	assert.strictEqual( silent.length, 0,
+		silent.length + ' of ' + shows.length + ' openers show the preset ' +
+			'panel without putting it anywhere first' );
 } );
 
 console.log( '\n' + pass + ' assertions groups passed' );
