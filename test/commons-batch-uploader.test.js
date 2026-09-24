@@ -15,6 +15,19 @@ function t( name, fn ) {
 	console.log( '  ok  ' + name );
 }
 
+/*
+ * A group that has to wait for something.
+ *
+ * The storage layer is the one part of this file that cannot be read as text
+ * and believed: it is IndexedDB requests, a promise chain and a queue that
+ * runs a file at a time. Those groups are collected here and run after the
+ * synchronous ones, in order, so the output still reads as one list.
+ */
+var later = [];
+function ta( name, fn ) {
+	later.push( { name: name, fn: fn } );
+}
+
 /* ------------------------------------------------------------ the anchors */
 
 t( 'every anchor this file slices on still exists', function () {
@@ -5704,4 +5717,454 @@ t( 'stepping aside is not the same as closing', function () {
 	'and a file removed during the detour leaves nothing to come back to' );
 } );
 
-console.log( '\n' + pass + ' assertions groups passed' );
+
+/* ------------------------------------------------- the storage, running */
+
+/*
+ * A very small IndexedDB.
+ *
+ * Enough of it for this file's storage layer, with the real asynchrony (every
+ * request answers in a later turn), the real structured clone, so a record
+ * holding something the browser cannot store fails here as it would there, and
+ * the real "another tab closed this connection" failure.
+ */
+function fakeIndexedDB( seed ) {
+	var data = seed || { version: 0, stores: {} },
+		idb = { opens: 0, blocked: false, data: data };
+
+	function request( run ) {
+		var req = { result: undefined, error: null, onsuccess: null, onerror: null };
+		setTimeout( function () {
+			try {
+				req.result = run();
+				if ( req.onsuccess ) {
+					req.onsuccess();
+				}
+			} catch ( e ) {
+				req.error = e;
+				if ( req.onerror ) {
+					req.onerror();
+				}
+			}
+		}, 0 );
+		return req;
+	}
+
+	function storeApi( store, mode, isOpen ) {
+		function guard( write ) {
+			if ( !isOpen() ) {
+				throw new Error( 'InvalidStateError' );
+			}
+			if ( write && mode !== 'readwrite' ) {
+				throw new Error( 'ReadOnlyError' );
+			}
+		}
+		return {
+			put: function ( value, key ) {
+				// Synchronously, as the browser does: a value it cannot clone
+				// throws from the call, not from the request.
+				var copy = structuredClone( value );
+				return request( function () {
+					guard( true );
+					var at = store.keyPath ? copy[ store.keyPath ] : key;
+					store.rows[ at ] = copy;
+					return at;
+				} );
+			},
+			get: function ( key ) {
+				return request( function () {
+					guard( false );
+					return store.rows[ key ];
+				} );
+			},
+			getAll: function () {
+				return request( function () {
+					guard( false );
+					return Object.keys( store.rows ).map( function ( k ) {
+						return store.rows[ k ];
+					} );
+				} );
+			},
+			delete: function ( key ) {
+				return request( function () {
+					guard( true );
+					delete store.rows[ key ];
+				} );
+			}
+		};
+	}
+
+	function connection() {
+		var closed = false;
+		return {
+			objectStoreNames: {
+				contains: function ( name ) {
+					return !!data.stores[ name ];
+				}
+			},
+			createObjectStore: function ( name, opts ) {
+				data.stores[ name ] = {
+					keyPath: ( opts || {} ).keyPath || null, rows: {}
+				};
+				return {};
+			},
+			transaction: function ( name, mode ) {
+				if ( closed ) {
+					throw new Error( 'InvalidStateError: the database is closed' );
+				}
+				if ( !data.stores[ name ] ) {
+					throw new Error( 'NotFoundError: ' + name );
+				}
+				var store = data.stores[ name ];
+				return {
+					objectStore: function () {
+						return storeApi( store, mode || 'readonly', function () {
+							return !closed;
+						} );
+					}
+				};
+			},
+			close: function () {
+				closed = true;
+			},
+			onversionchange: null
+		};
+	}
+
+	idb.open = function ( name, version ) {
+		idb.opens++;
+		var req = { result: connection(), error: null, onsuccess: null,
+			onerror: null, onupgradeneeded: null, onblocked: null };
+		setTimeout( function () {
+			if ( idb.blocked ) {
+				if ( req.onblocked ) {
+					req.onblocked();
+				}
+				return;
+			}
+			if ( data.version < version ) {
+				data.version = version;
+				if ( req.onupgradeneeded ) {
+					req.onupgradeneeded();
+				}
+			}
+			if ( req.onsuccess ) {
+				req.onsuccess();
+			}
+		}, 0 );
+		return req;
+	};
+	return idb;
+}
+
+/** A stand in for a File: what this file ever asks of one. */
+function fakeFile( name, size ) {
+	return { name: name, size: size, lastModified: 1, type: 'image/jpeg' };
+}
+
+/*
+ * The storage layer itself, cut out of the source and run.
+ *
+ * Reading it as text is how the bytes of a published file were left in the
+ * browser for ever without anybody noticing: nothing about that is visible in
+ * the words, it is a race between a queue that copies one file at a time and a
+ * transfer that finishes while a copy is in flight.
+ */
+function storageHarness( state ) {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	var body = [
+		cut( '\tfunction openDb() {',
+			'\t/*\n\t * Bytes that changed under the transfer.' ),
+		cut( '\tfunction restoreBytes() {',
+			'\t/**\n\t * How many more bytes this tool may store' ),
+		cut( '\tfunction byteRoom() {', '\tfunction putHandle(' )
+	].join( '\n' );
+	state.log = [];
+	state.notices = [];
+	state.warnings = [];
+	state.exif = [];
+	return new Function( 'state', [
+		"var DB_NAME = 'commons-batch-uploader', DB_VERSION = 3,",
+		"	STORE = 'jobs', HANDLES = 'handles', BYTES = 'bytes',",
+		'	BYTE_BUDGET = 0.5,',
+		'	indexedDB = state.idb, db = null, dbLive = false,',
+		'	jobs = state.jobs, blobs = state.blobs, rows = state.rows,',
+		'	STATES = state.STATES, storageFull = false,',
+		'	keepBytesWanted = state.keepBytesWanted !== false,',
+		'	navigator = state.navigator;',
+		'function ensureExif( list ) { state.exif = state.exif.concat( list ); }',
+		'function updateSummary() { state.summaries = ( state.summaries || 0 ) + 1; }',
+		'function pump() { state.pumps = ( state.pumps || 0 ) + 1; }',
+		'function logEvent( text ) { state.log.push( text ); }',
+		'var mw = { notify: function ( text ) { state.notices.push( text ); },',
+		'	log: { warn: function ( text ) { state.warnings.push( String( text ) ); } } };',
+		body,
+		'return {',
+		'	open: function () { return openDb().then( function ( database ) {',
+		'		db = database; dbLive = true; return database; } ); },',
+		'	loadJobs: loadJobs, saveJob: saveJob, deleteJob: deleteJob,',
+		'	putBytes: putBytes, getBytes: getBytes, deleteBytes: deleteBytes,',
+		'	restoreBytes: restoreBytes, keepBytes: keepBytes, byteRoom: byteRoom,',
+		'	settled: function () { return byteChain; },',
+		'	full: function () { return storageFull; },',
+		'	closedByAnotherTab: function () { db.close(); dbLive = false; }',
+		'};'
+	].join( '\n' ) )( state );
+}
+
+function storageState( jobs, room ) {
+	var blobs = {};
+	( jobs || [] ).forEach( function ( job ) {
+		blobs[ job.id ] = fakeFile( job.name, job.size || 10 );
+	} );
+	var given = room === undefined ? 1e9 : room;
+	return {
+		idb: fakeIndexedDB(),
+		jobs: jobs || [],
+		blobs: blobs,
+		rows: {},
+		STATES: PUMP_STATES,
+		navigator: { storage: {
+			estimate: function () {
+				return Promise.resolve( { quota: given * 2, usage: 0 } );
+			}
+		} }
+	};
+}
+
+ta( 'the database comes up with the three stores it needs', function () {
+	var state = storageState( [] ),
+		store = storageHarness( state );
+	return store.open().then( function () {
+		assert.deepStrictEqual( Object.keys( state.idb.data.stores ).sort(),
+			[ 'bytes', 'handles', 'jobs' ],
+			'the records, the folder handles and the bytes, each apart' );
+		assert.strictEqual( state.idb.data.stores.jobs.keyPath, 'id',
+			'a record is keyed by the job it belongs to' );
+		assert.strictEqual( state.idb.data.stores.bytes.keyPath, null,
+			'and the bytes by a key given at the call, not held inside a File' );
+	} );
+} );
+
+ta( 'a job record is something the browser can actually store', function () {
+	// IndexedDB copies by structured clone, which throws on the spot for
+	// anything holding a function or a DOM node. `prestashing` used to be
+	// written onto the job and was moved off it for another reason; this is
+	// the mechanical guard, run against a record with everything the queue
+	// puts on one.
+	var job = { id: 'a', name: 'a.jpg', state: 'stashed', filekey: 'k',
+		offset: 0, stashedSize: 10, warnings: { exists: {} }, error: null,
+		editedAt: 1, stored: true, presetName: 'Otero',
+		meta: { filename: 'A.jpg', categories: [ 'Cat' ],
+			descriptions: [ { lang: 'en', text: 'x' } ], params: { permission: '' } } };
+	var state = storageState( [ job ] ),
+		store = storageHarness( state );
+	return store.open().then( function () {
+		store.saveJob( job );
+		return store.loadJobs();
+	} ).then( function ( back ) {
+		assert.strictEqual( back.length, 1 );
+		assert.deepStrictEqual( back[ 0 ].meta.categories, [ 'Cat' ] );
+		assert.deepStrictEqual( back[ 0 ].meta.descriptions,
+			[ { lang: 'en', text: 'x' } ] );
+	} );
+} );
+
+ta( 'the bytes of a published file do not stay in the browser', function () {
+	// The copies are made one file at a time, so a file can wait its turn for
+	// minutes, and pre stash means it may well be published before its turn
+	// comes round. The queue checks that at the START of the turn; what it did
+	// not check was the END. A file that landed while its copy was in flight
+	// came back marked `stored`, with the whole file sitting in the browser
+	// and nothing that would ever read it again: restoreBytes skips published
+	// jobs, and with the published rows left on the list nothing removes them
+	// either. A long batch ends on a full disk, which is the one thing the
+	// dropping of bytes at publication exists to prevent.
+	var job = { id: 'a', name: 'a.jpg', state: PUMP_STATES.NEW, size: 100 },
+		state = storageState( [ job ] );
+	// It lands while the copy is in flight, that is, after the turn began.
+	// Measuring the room left is the first thing the turn does, so this is
+	// that moment: the guards at the top of the turn have all passed.
+	state.navigator.storage.estimate = function () {
+		job.state = PUMP_STATES.DONE;
+		return Promise.resolve( { quota: 1e9, usage: 0 } );
+	};
+	var store = storageHarness( state );
+	return store.open().then( function () {
+		store.keepBytes( job );
+		return store.settled();
+	} ).then( function () {
+		return store.getBytes( 'a' );
+	} ).then( function ( kept ) {
+		assert.strictEqual( kept, null,
+			'nothing is left behind for a file that is already on Commons' );
+		assert.ok( !job.stored,
+			'and the record does not claim there is a copy to come back to' );
+	} );
+} );
+
+ta( 'the bytes of a file still going up are kept', function () {
+	var job = { id: 'a', name: 'a.jpg', state: PUMP_STATES.UPLOADING, size: 100 },
+		state = storageState( [ job ] ),
+		store = storageHarness( state );
+	return store.open().then( function () {
+		store.keepBytes( job );
+		return store.settled();
+	} ).then( function () {
+		return store.getBytes( 'a' );
+	} ).then( function ( kept ) {
+		assert.ok( kept && kept.size === 100, 'the copy is there' );
+		assert.ok( job.stored, 'and the record says so, which is what a reload reads' );
+	} );
+} );
+
+ta( 'a file removed while its copy waited its turn is not copied', function () {
+	var job = { id: 'a', name: 'a.jpg', state: PUMP_STATES.NEW, size: 100 },
+		state = storageState( [ job ] ),
+		store = storageHarness( state );
+	return store.open().then( function () {
+		job.cancelled = true;
+		store.keepBytes( job );
+		return store.settled();
+	} ).then( function () {
+		return store.getBytes( 'a' );
+	} ).then( function ( kept ) {
+		assert.strictEqual( kept, null );
+	} );
+} );
+
+ta( 'no room means no copy, and it is said once rather than thrown', function () {
+	var job = { id: 'a', name: 'a.jpg', state: PUMP_STATES.NEW, size: 100 },
+		state = storageState( [ job ], 10 ),
+		store = storageHarness( state );
+	return store.open().then( function () {
+		store.keepBytes( job );
+		return store.settled();
+	} ).then( function () {
+		assert.ok( store.full(), 'the tool knows it could not keep them' );
+		assert.ok( !job.stored, 'and does not say it did' );
+		assert.strictEqual( state.warnings.length, 0,
+			'a full disk costs the resume, not an error in the console' );
+	} );
+} );
+
+ta( 'what was kept comes back, and what was evicted says so', function () {
+	var here = { id: 'a', name: 'a.jpg', state: PUMP_STATES.NEW, stored: true },
+		gone = { id: 'b', name: 'b.jpg', state: PUMP_STATES.NEW, stored: true },
+		state = storageState( [ here, gone ] ),
+		refreshed = [];
+	// Drawn before the bytes are read back, exactly as the real start-up does.
+	state.rows = { a: { refreshStatus: function () { refreshed.push( 'a' ); } },
+		b: { refreshStatus: function () { refreshed.push( 'b' ); } } };
+	var store = storageHarness( state );
+	return store.open().then( function () {
+		return store.putBytes( 'a', fakeFile( 'a.jpg', 10 ) );
+	} ).then( function () {
+		delete state.blobs.a;
+		delete state.blobs.b;
+		return store.restoreBytes();
+	} ).then( function () {
+		assert.ok( state.blobs.a, 'the one that was kept is bound again' );
+		assert.ok( !here.bytesLost );
+		assert.ok( !state.blobs.b );
+		assert.ok( gone.bytesLost, 'the one that was evicted is marked, not silent' );
+		assert.ok( !gone.stored, 'and stops claiming there is a copy' );
+		assert.deepStrictEqual( refreshed.sort(), [ 'a', 'b' ],
+			'every row is told, or it goes on asking for a file that is in memory' );
+		assert.ok( /restored 1 of 2/.test( state.log.join( ' ' ) ) );
+		assert.ok( state.pumps > 0, 'a restored file may be ready to go' );
+	} );
+} );
+
+ta( 'removing a file takes its bytes with it', function () {
+	var job = { id: 'a', name: 'a.jpg', state: PUMP_STATES.NEW, size: 100 },
+		state = storageState( [ job ] ),
+		store = storageHarness( state );
+	return store.open().then( function () {
+		store.saveJob( job );
+		return store.putBytes( 'a', fakeFile( 'a.jpg', 10 ) );
+	} ).then( function () {
+		store.deleteJob( 'a' );
+		return new Promise( function ( done ) {
+			setTimeout( done, 0 );
+		} );
+	} ).then( function () {
+		return store.getBytes( 'a' );
+	} ).then( function ( kept ) {
+		assert.strictEqual( kept, null, 'the bytes go with the record' );
+		return store.loadJobs();
+	} ).then( function ( back ) {
+		assert.strictEqual( back.length, 0 );
+	} );
+} );
+
+ta( 'a request still in flight cannot put a removed file back', function () {
+	// A title check, a hash or the tail of an upload answers after the row is
+	// gone, and saveJob would write the record straight back: the file
+	// reappears in the queue on the next reload, with no bytes behind it.
+	var job = { id: 'a', name: 'a.jpg', state: PUMP_STATES.NEW },
+		state = storageState( [ job ] ),
+		store = storageHarness( state );
+	return store.open().then( function () {
+		store.saveJob( job );
+		store.deleteJob( 'a' );
+		job.cancelled = true;
+		store.saveJob( job );
+		return new Promise( function ( done ) {
+			setTimeout( done, 0 );
+		} );
+	} ).then( function () {
+		return store.loadJobs();
+	} ).then( function ( back ) {
+		assert.strictEqual( back.length, 0, 'it stays gone' );
+	} );
+} );
+
+ta( 'after another tab upgrades the database nothing throws', function () {
+	// The connection is closed under us. Every call on it would throw from a
+	// click handler, which is a broken screen rather than a message.
+	var job = { id: 'a', name: 'a.jpg', state: PUMP_STATES.NEW, stored: true },
+		state = storageState( [ job ] ),
+		store = storageHarness( state );
+	return store.open().then( function () {
+		return store.putBytes( 'a', fakeFile( 'a.jpg', 10 ) );
+	} ).then( function () {
+		store.closedByAnotherTab();
+		store.saveJob( job );
+		store.deleteJob( 'a' );
+		store.deleteBytes( 'a' );
+		store.keepBytes( job );
+		return store.getBytes( 'a' );
+	} ).then( function ( kept ) {
+		assert.strictEqual( kept, null, 'asking for the bytes answers, plainly' );
+		return store.restoreBytes();
+	} ).then( function () {
+		return store.settled();
+	} ).then( function () {
+		assert.strictEqual( state.notices.length, 0 );
+	} );
+} );
+
+( function runLater() {
+	var next = later.shift();
+	if ( !next ) {
+		console.log( '\n' + pass + ' assertions groups passed' );
+		return;
+	}
+	Promise.resolve().then( next.fn ).then( function () {
+		pass++;
+		console.log( '  ok  ' + next.name );
+		runLater();
+	}, function ( error ) {
+		console.error( '  FAIL  ' + next.name );
+		console.error( error );
+		process.exitCode = 1;
+	} );
+}() );

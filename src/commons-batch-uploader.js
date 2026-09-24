@@ -792,6 +792,19 @@
 					return null;
 				}
 				return putBytes( job.id, current ).then( function () {
+					// Asked again, because the copy takes time and the file
+					// can land inside it. The guards above run at the START of
+					// the turn, and copies are made one file at a time, so a
+					// file published between them and here was left with its
+					// whole copy in the browser, marked `stored`, and nothing
+					// would ever read it again: restoreBytes skips published
+					// jobs, and only taking the row off the list drops the
+					// bytes. A long batch then ends on a full disk, which is
+					// the one thing dropping them at publication is for.
+					if ( job.cancelled || job.state === STATES.DONE ) {
+						deleteBytes( job.id );
+						return null;
+					}
 					job.stored = true;
 					saveJob( job );
 					updateSummary();
