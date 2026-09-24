@@ -7271,6 +7271,32 @@
 		} );
 	}
 
+	/**
+	 * Save the list, and put it back as it was if the page refuses the edit.
+	 *
+	 * Every button that changes the presets writes the array first, because
+	 * the panel is drawn from it, and then saves. When the save failed nothing
+	 * said so and nothing undid it: the preset was gone from the screen and
+	 * still on the page, so it came back at the next reload, and a default
+	 * moved in one tab was the old one again the next morning. The edit is the
+	 * thing that counts, so what the screen shows follows it.
+	 *
+	 * @param {Function} undo Put the list back the way it was
+	 * @param {Function} [done] Ran when the edit really did go through
+	 * @return {jQuery.Promise}
+	 */
+	function savePresetsOr( undo, done ) {
+		return savePresets().then( done || function () {}, function ( code ) {
+			undo();
+			if ( dialog && dialog.refreshPresetPanels ) {
+				dialog.refreshPresetPanels();
+			}
+			mw.notify( 'Your presets could not be saved (' +
+				( code || 'no answer from Commons' ) + '), so the list is as ' +
+				'it was.', { type: 'error' } );
+		} );
+	}
+
 	function savePresets() {
 		if ( presetsUnread ) {
 			return $.Deferred().reject( 'the presets page could not be read, ' +
@@ -11742,7 +11768,8 @@
 					typed.lang !== ( meta.lang || '' ) ) {
 					syncDescriptionFields( base, [ 'description' ] );
 				}
-				var made = presetFromMeta( name, base );
+				var made = presetFromMeta( name, base ),
+					before = at === -1 ? null : presets[ at ];
 				if ( at === -1 ) {
 					presets.push( made );
 				} else {
@@ -11752,13 +11779,25 @@
 					made.isDefault = presets[ at ].isDefault;
 					presets[ at ] = made;
 				}
-				savePresets().then( function () {
+				// The form stays open when the save fails, because it holds
+				// the only copy of what was typed, and the list goes back to
+				// what the page says: pressing Save again after a failed
+				// attempt would otherwise add a second copy of the same
+				// preset, which the name guard would then refuse as a clash
+				// with the ghost the first attempt left behind.
+				savePresetsOr( function () {
+					var now = presets.indexOf( made );
+					if ( now === -1 ) {
+						return;
+					}
+					if ( before ) {
+						presets[ now ] = before;
+					} else {
+						presets.splice( now, 1 );
+					}
+				}, function () {
 					mw.notify( 'Saved.' );
 					closePresetEditor( $into );
-				}, function ( code ) {
-					// The form stays open on purpose. It holds the only copy of
-					// what was typed.
-					mw.notify( 'Could not save: ' + code, { type: 'error' } );
 				} );
 			} );
 			cancel.on( 'click', function () {
@@ -11875,9 +11914,17 @@
 						if ( !preset ) {
 							return;
 						}
+						var wasLicense = preset.meta.license,
+							wasCustom = preset.meta.licenseCustom;
 						preset.meta.license = item.data;
 						delete preset.meta.licenseCustom;
-						savePresets().then( function () {
+						savePresetsOr( function () {
+							preset.meta.license = wasLicense;
+							if ( wasCustom !== undefined ) {
+								preset.meta.licenseCustom = wasCustom;
+							}
+							renderLicenses();
+						}, function () {
 							renderLicenses();
 							refreshPresetPanels();
 							mw.notify( 'New files will be given ' + item.label + '.' );
@@ -11967,8 +12014,11 @@
 					// template has to carry the default with it.
 					var preset = defaultPreset();
 					if ( preset && preset.meta.license === settings.licenses[ index ].data ) {
+						var wasLicense = preset.meta.license;
 						preset.meta.license = made.data;
-						savePresets();
+						savePresetsOr( function () {
+							preset.meta.license = wasLicense;
+						} );
 					}
 					settings.licenses[ index ] = made;
 				}
@@ -12240,8 +12290,13 @@
 					} );
 				if ( star ) {
 					star.on( 'click', function () {
+						var was = defaultPreset();
 						makeDefault( preset );
-						savePresets().then( function () {
+						savePresetsOr( function () {
+							if ( was ) {
+								makeDefault( was );
+							}
+						}, function () {
 							refreshPresetPanels();
 							mw.notify( 'New files will start from ' +
 								preset.name + '.' );
@@ -12267,9 +12322,16 @@
 						}
 						undo.setDisabled( true );
 						presets.splice( Math.min( at, presets.length ), 0, removed );
-						savePresets().then( refreshPresetPanels );
+						savePresetsOr( function () {
+							var back = presets.indexOf( removed );
+							if ( back !== -1 ) {
+								presets.splice( back, 1 );
+							}
+						}, refreshPresetPanels );
 					} );
-					savePresets().then( function () {
+					savePresetsOr( function () {
+						presets.splice( Math.min( at, presets.length ), 0, removed );
+					}, function () {
 						refreshPresetPanels();
 						mw.notify( $( '<span>' ).append(
 							document.createTextNode( 'Deleted ' + removed.name + '. ' ),

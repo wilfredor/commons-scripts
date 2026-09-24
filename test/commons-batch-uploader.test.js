@@ -3513,6 +3513,18 @@ t( 'two presets cannot be given one name', function () {
 	assert.ok( /You already have a preset called/.test( save ),
 		'and says so rather than making a second one' );
 
+	// And the guard must not make a failed save unretryable. The editor
+	// writes the list before it saves, so a failed attempt used to leave the
+	// preset in the array with the form still open, and the second press
+	// would then clash with the ghost the first one left.
+	var write = source.slice( source.indexOf( 'var made = presetFromMeta( name, base )' ),
+		source.indexOf( "$into.data( 'cbu-editing', true ).empty()" ) );
+	assert.ok( /savePresetsOr\(/.test( write ),
+		'the editor puts the list back when the page refuses the edit' );
+	assert.ok( /presets\.splice\( now, 1 \)/.test( write ) &&
+		/presets\[ now \] = before/.test( write ),
+	'a new one is taken out again, an edited one is put back as it was' );
+
 	// The rule it protects, through the real helper: the name is the only
 	// handle anything has on a preset.
 	var presets = [ lib.presetFromMeta( 'Otero', { author: 'Me' } ),
@@ -3535,10 +3547,28 @@ t( 'a presets page that could not be read is never written over', function () {
 		source.indexOf( 'function ensureDefault' ) );
 	assert.ok( /presetsUnread = true/.test( load ),
 		'the failure path has to mark itself' );
-	var save = source.slice( source.indexOf( 'function savePresets' ),
-		source.indexOf( 'function savePresets' ) + 400 );
+	// Named in full: savePresetsOr() carries the same prefix, and anchoring on
+	// the shorter name read that one instead.
+	var save = source.slice( source.indexOf( 'function savePresets() {' ),
+		source.indexOf( 'function savePresets() {' ) + 400 );
 	assert.ok( /if \( presetsUnread \)[\s\S]{0,200}reject/.test( save ),
 		'and saving must refuse, or one dropped request destroys the page' );
+
+	// And a save that fails leaves the screen agreeing with the page. Every
+	// button here writes the array first, because the panel is drawn from it;
+	// when the edit then failed, nothing said so and nothing undid it, so a
+	// deleted preset was back at the next reload and a default moved in one
+	// tab was the old one again the next morning.
+	var or = source.slice( source.indexOf( 'function savePresetsOr' ),
+		source.indexOf( 'function savePresets() {' ) );
+	assert.ok( /savePresets\(\)\.then\( done \|\| function \(\) \{\}, function \( code \)/
+		.test( or ), 'the failure branch is the one that puts the list back' );
+	assert.ok( /undo\(\)/.test( or ) && /refreshPresetPanels\(\)/.test( or ) &&
+		/could not be saved/.test( or ),
+	'it undoes, redraws and says so' );
+	assert.strictEqual( ( source.match( /savePresets\(\)/g ) || [] ).length, 3,
+		'the definition, the guard inside savePresetsOr and ensureDefault; ' +
+		'every button goes through savePresetsOr' );
 } );
 
 t( 'a settings page that could not be read is never written over', function () {
