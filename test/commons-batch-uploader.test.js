@@ -511,8 +511,17 @@ t( 'the row stops being excluded the moment it stops being the source', function
 		source.indexOf( 'CopyPanel.prototype.belowHere' ) );
 	assert.ok( /\( !!this\.external \|\| job !== this\.down \)/.test( writable ),
 		'the row is excluded only while it is the source' );
-	assert.ok( /STATES\.DONE/.test( writable ) && /STATES\.PUBLISHING/.test( writable ),
-		'and a file already sent cannot be written to, as when copying down' );
+	// The rule about a file that has already been sent is one function now,
+	// because three other doors had their own version of it: the preset bar
+	// applied to published files without a word while dragging the same
+	// preset onto one refused, and the rename panel spent numbers on files
+	// that keep the title they went up with.
+	assert.ok( /metaWritable\( job \)/.test( writable ),
+		'and a file already sent cannot be written to, through the shared rule' );
+	var rule = source.slice( source.indexOf( '\tfunction metaWritable( job ) {' ),
+		source.indexOf( '\tfunction writableSelection() {' ) );
+	assert.ok( /STATES\.DONE/.test( rule ) && /STATES\.PUBLISHING/.test( rule ),
+		'which is what that rule says' );
 
 	// One test of the rule, not one per caller: both destinations and both
 	// labels have to go through it, or the count and the copy disagree.
@@ -3468,6 +3477,40 @@ t( 'a preset made from a file can actually be saved', function () {
 		'and a preset that really has gone is still reported' );
 } );
 
+t( 'two presets cannot be given one name', function () {
+	// Nothing tells them apart afterwards. The bar shows the same word twice,
+	// presetNamed() answers with the first of them, so a file dragged onto the
+	// second is given the first, and deleting one leaves the other looking
+	// exactly like it.
+	//
+	// The guard asked `!preset`, that is, only when the editor had been opened
+	// blank from Settings. Both of the doors that hand it a preset went round
+	// it: the draft built out of a described file, which is the usual way one
+	// is made, and renaming an existing preset onto another's name.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var save = source.slice( source.indexOf( 'var at = preset && !seeded' ),
+		source.indexOf( 'var made = presetFromMeta( name, base )' ) );
+	assert.ok( save.length > 200, 'the slice must still hold the save handler' );
+	assert.ok( !/if \( !preset && presetNamed\( name \) \)/.test( save ),
+		'the guard must not be reachable only from the blank form' );
+	assert.ok( /var clash = presetNamed\( name \);[\s\S]{0,120}clash !== presets\[ at \]/
+		.test( save ),
+	'it asks whether the name is taken by a DIFFERENT preset' );
+	assert.ok( /You already have a preset called/.test( save ),
+		'and says so rather than making a second one' );
+
+	// The rule it protects, through the real helper: the name is the only
+	// handle anything has on a preset.
+	var presets = [ lib.presetFromMeta( 'Otero', { author: 'Me' } ),
+		lib.presetFromMeta( 'Otero', { author: 'Someone else' } ) ];
+	assert.strictEqual( presets[ 0 ].name, presets[ 1 ].name );
+	var meta = {};
+	lib.applyPreset( meta, presets[ 0 ] );
+	assert.strictEqual( meta.author, 'Me',
+		'a name that means two presets is a name that means nothing' );
+} );
+
 t( 'a presets page that could not be read is never written over', function () {
 	// The settings page has had this guard since the same thing nearly
 	// happened to it. The presets page never did, and it holds more: one
@@ -3568,8 +3611,15 @@ t( 'presets are applied beside the files and managed in Settings', function () {
 		'a chip is never greyed out' );
 	assert.ok( /if \( !now\.length \)[\s\S]{0,200}mw\.notify/.test( bar ),
 		'pressing one with nothing ticked has to explain itself' );
-	assert.ok( /now = aimed \? \[ aimed \] : selectedJobs\(\)/.test( bar ),
+	assert.ok( /picked = aimed \? \[ aimed \] : selectedJobs\(\)/.test( bar ),
 		'the target is read when pressed, not when the bar was drawn' );
+	// And a published file is left alone here too. Dragging a preset onto one
+	// refuses and says why; pressing the same preset in this bar used to write
+	// over it without a word.
+	assert.ok( /now = picked\.filter\( metaWritable \)/.test( bar ),
+		'a file already sent is not written to from the bar either' );
+	assert.ok( /picked\.length \?[\s\S]{0,120}already been published/.test( bar ),
+		'and pressing one over nothing but published files says so' );
 	assert.ok( /aimed = presetTargetOf\( \$into \)/.test( bar ),
 		'and the bar opened from a row aims at that row, not at the ticks' );
 
@@ -3610,8 +3660,9 @@ t( 'a preset can be dragged onto a file', function () {
 		'the folder handler must only claim drags that carry files' );
 	var accept = source.slice( source.indexOf( 'Row.prototype.acceptPresetDrops' ),
 		source.indexOf( 'Row.prototype.acceptPresetDrops' ) + 2200 );
-	assert.ok( /STATES\.DONE/.test( accept ),
-		'a published file must not be rewritten by a drop' );
+	assert.ok( /!metaWritable\( row\.job \)/.test( accept ) &&
+		/picked\.filter\( metaWritable \)/.test( accept ),
+	'a file already sent must not be rewritten by a drop, alone or in a selection' );
 	assert.ok( /row\.isSelected\(\) && picked\.length > 1/.test( accept ),
 		'dropping on a selected file acts on the selection' );
 	assert.ok( /applyPresetTo\( preset, targets \)/.test( accept ) );
@@ -4784,10 +4835,18 @@ t( 'the rename panel promises what it will actually do', function () {
 	var panel = source.slice( source.indexOf( "dlg.renameButton.on( 'click'" ),
 		source.indexOf( 'dlg.onlyProblems = new' ) );
 	assert.ok( panel.length > 800, 'the slice must still hold the panel' );
-	assert.ok( !/var picked = selectedJobs\(\);\s*\n\s*dlg\.\$rename/.test( panel ),
+	assert.ok( !/var picked = writableSelection\(\);\s*\n\s*dlg\.\$rename/.test( panel ),
 		'nothing is captured when the panel opens' );
-	assert.ok( /function refresh\(\) \{\s*\n\s*var picked = selectedJobs\(\)/.test( panel ),
-		'the heading, the label and the preview all read it as it stands' );
+	assert.ok( /function refresh\(\) \{[\s\S]{0,400}var picked = writableSelection\(\)/
+		.test( panel ),
+	'the heading, the label and the preview all read it as it stands' );
+	// A published file keeps the title it went up with, so counting it in
+	// spent one of the numbers on a file that never took it.
+	assert.ok( /picked = writableSelection\(\)/.test(
+		panel.slice( panel.indexOf( "apply.on( 'click'" ) ) ),
+	'and the rename itself leaves the published ones out' );
+	assert.ok( /Published files keep the name they went up/.test( panel ),
+		'saying so when any are left out' );
 	assert.ok( /heading\.text\(/.test( panel ) && /apply\.setLabel\(/.test( panel ) &&
 		/sample\.setLabel\(/.test( panel ),
 	'and refresh drives all three' );

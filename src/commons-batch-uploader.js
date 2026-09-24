@@ -7573,7 +7573,7 @@
 			// the preset's name into whatever field the pointer was over.
 			event.preventDefault();
 			event.stopPropagation();
-			var refuses = row.job.state === STATES.DONE;
+			var refuses = !metaWritable( row.job );
 			event.dataTransfer.dropEffect = refuses ? 'none' : 'copy';
 			row.panel.$element.toggleClass( 'cbu-drop-onto', !refuses );
 		} );
@@ -7592,7 +7592,7 @@
 			event.preventDefault();
 			event.stopPropagation();
 			row.panel.$element.removeClass( 'cbu-drop-onto' );
-			if ( row.job.state === STATES.DONE ) {
+			if ( !metaWritable( row.job ) ) {
 				mw.notify( 'That file is already published, so its description ' +
 					'is not rewritten here.', { type: 'warn' } );
 				return;
@@ -7603,9 +7603,7 @@
 			}
 			var picked = selectedJobs(),
 				targets = row.isSelected() && picked.length > 1 ?
-					picked.filter( function ( job ) {
-						return job.state !== STATES.DONE;
-					} ) : [ row.job ];
+					picked.filter( metaWritable ) : [ row.job ];
 			applyPresetTo( preset, targets );
 		} );
 	};
@@ -7864,8 +7862,9 @@
 		this.$presetTag.text( name )
 			.removeClass( 'cbu-preset-tag-empty' )
 			.css( { background: presetColour( name ), color: '#fff' } )
-			.attr( 'title', 'Metadata from the preset "' + name +
-				'". Press to apply another.' ).show();
+			.attr( 'title', 'Metadata from the preset "' + name + '".' +
+				( metaWritable( this.job ) ? ' Press to apply another.' : '' ) )
+			.show();
 	};
 
 	/*
@@ -10040,8 +10039,7 @@
 	 * @return {boolean}
 	 */
 	CopyPanel.prototype.writable = function ( job ) {
-		return ( !!this.external || job !== this.down ) &&
-			job.state !== STATES.DONE && job.state !== STATES.PUBLISHING;
+		return ( !!this.external || job !== this.down ) && metaWritable( job );
 	};
 
 	/**
@@ -10340,6 +10338,29 @@
 		return jobs.filter( function ( j ) {
 			return rows[ j.id ] && rows[ j.id ].isSelected();
 		} );
+	}
+
+	/**
+	 * Whether this file's description can still be rewritten.
+	 *
+	 * Published means the page text has already been sent, and so does
+	 * PUBLISHING: writing the metadata after that only makes the row disagree
+	 * with what went to Commons. The copy panel has always known this and
+	 * refused those files; the preset bar and the rename panel each had their
+	 * own idea of it, so the same preset applied through two doors did two
+	 * different things, and dragging one onto a published row said no while
+	 * pressing it in the bar said nothing and wrote anyway.
+	 *
+	 * @param {Object} job
+	 * @return {boolean}
+	 */
+	function metaWritable( job ) {
+		return job.state !== STATES.DONE && job.state !== STATES.PUBLISHING;
+	}
+
+	/** The ticked files that can still be written to. */
+	function writableSelection() {
+		return selectedJobs().filter( metaWritable );
 	}
 
 	function addFiles( fileList ) {
@@ -11669,7 +11690,17 @@
 					closePresetEditor( $into );
 					return;
 				}
-				if ( !preset && presetNamed( name ) ) {
+				// Two presets with one name are told apart by nothing. The bar
+				// shows the same word twice, presetNamed() answers with the
+				// first of them, so dragging the second onto a file applies the
+				// first, and deleting one leaves the other behind looking
+				// exactly like it. The check used to ask `!preset`, that is,
+				// only when the editor had been opened blank, so both of the
+				// doors that hand it a preset went round it: the draft built
+				// out of a file, which is the usual way one is made, and
+				// renaming an existing preset onto another's name.
+				var clash = presetNamed( name );
+				if ( clash && clash !== presets[ at ] ) {
 					mw.notify( 'You already have a preset called ' + name + '.',
 						{ type: 'warn' } );
 					return;
@@ -12094,7 +12125,9 @@
 				$into.hide();
 			} );
 			var one = presetTargetOf( $into ),
-				picked = selectedJobs();
+				// What pressing a preset will actually write to, so the count
+				// in the heading is the count in the notice afterwards.
+				picked = writableSelection();
 			$into.append( $( '<div>' ).addClass( 'cbu-panel-head' ).append(
 				$( '<span>' ).addClass( 'cbu-panel-title' ).text( one ?
 					'Presets, press one to apply it to "' +
@@ -12138,11 +12171,19 @@
 					// and otherwise at the selection, read NOW: the bar leaves
 					// every checkbox usable while it is open.
 					var aimed = presetTargetOf( $into ),
-						now = aimed ? [ aimed ] : selectedJobs();
+						picked = aimed ? [ aimed ] : selectedJobs(),
+						// Dropping a preset onto a published row refuses and
+						// says why. Pressing the same preset in this bar wrote
+						// over it without a word, which is the same action
+						// through the other door.
+						now = picked.filter( metaWritable );
 					if ( !now.length ) {
-						mw.notify( 'Tick the files to apply it to, or press ' +
-							'the preset tag beside one of them.',
-							{ type: 'warn' } );
+						mw.notify( picked.length ?
+							'Those files have already been published, so ' +
+								'their description is not rewritten here.' :
+							'Tick the files to apply it to, or press ' +
+								'the preset tag beside one of them.',
+						{ type: 'warn' } );
 						return;
 					}
 					applyPresetTo( preset, now );
@@ -12278,10 +12319,17 @@
 			 * what made the two disagree.
 			 */
 			function refresh() {
-				var picked = selectedJobs(),
+				// The ticked files that can still be renamed. A published file
+				// keeps the title it went up with whatever is typed here, and
+				// counting it in was how a run of ten names came out with three
+				// of its numbers spent on files that never took them.
+				var picked = writableSelection(),
+					skipped = selectedJobs().length - picked.length,
 					pattern = input.getValue().trim();
 				heading.text( 'Name ' + plural( picked.length, 'ticked file' ) +
-					' from one pattern, numbered in the order they are listed:' );
+					' from one pattern, numbered in the order they are listed:' +
+					( skipped ? ' Published files keep the name they went up ' +
+						'with.' : '' ) );
 				apply.setLabel( picked.length ?
 					'Name ' + plural( picked.length, 'file' ) :
 					'Name the ticked files' );
@@ -12300,7 +12348,7 @@
 			dlg.refreshRename = refresh;
 			apply.on( 'click', function () {
 				var pattern = input.getValue().trim(),
-					picked = selectedJobs();
+					picked = writableSelection();
 				if ( !pattern || !picked.length ) {
 					return;
 				}
