@@ -11740,8 +11740,8 @@
 				// renaming an existing preset onto another's name.
 				var clash = presetNamed( name );
 				if ( clash && clash !== presets[ at ] ) {
-					mw.notify( 'You already have a preset called ' + name + '.',
-						{ type: 'warn' } );
+					mw.notify( 'You already have a preset called ' + name +
+						'. Give this one a different name.', { type: 'warn' } );
 					return;
 				}
 				var typed = {
@@ -12204,10 +12204,20 @@
 			) );
 
 			if ( !presets.length ) {
+				// An empty list and a list that could not be read look the
+				// same and mean opposite things. loadPresets() answers with an
+				// empty array either way, on purpose, so that a failed request
+				// does not break the screen; what it must not do is invite the
+				// user to write a preset that savePresets will then refuse to
+				// save over a page it never read.
 				$into.append( $( '<div>' ).addClass( 'cbu-nearby-dist' ).text(
-					'You have none yet. Describe one file the way you like it, ' +
-					'open it, and press "Save these fields as a preset" under ' +
-					'its fields.' ) );
+					presetsUnread ?
+						'Your presets could not be read this time, so none are ' +
+							'shown and nothing will be written over them. ' +
+							'Reload the page to try again.' :
+						'You have none yet. Describe one file the way you like ' +
+							'it, open it, and press "Save these fields as a ' +
+							'preset" under its fields.' ) );
 			}
 			var $bar = $( '<div>' ).addClass( 'cbu-preset-bar' );
 			presets.forEach( function ( preset ) {
@@ -12269,8 +12279,12 @@
 				'have already been applied to.' ) );
 			if ( !presets.length ) {
 				$into.append( $( '<div>' ).addClass( 'cbu-nearby-dist' ).text(
-					'You have none yet. They are made beside the file list, ' +
-					'out of a file you have already described.' ) );
+					presetsUnread ?
+						'Your presets could not be read this time, so none are ' +
+							'shown and nothing will be written over them. ' +
+							'Reload the page to try again.' :
+						'You have none yet. They are made beside the file list, ' +
+							'out of a file you have already described.' ) );
 			}
 			presets.forEach( function ( preset ) {
 				var fields = Object.keys( preset.meta ).join( ', ' ),
@@ -12401,10 +12415,13 @@
 				var picked = writableSelection(),
 					skipped = selectedJobs().length - picked.length,
 					pattern = input.getValue().trim();
-				heading.text( 'Name ' + plural( picked.length, 'ticked file' ) +
-					' from one pattern, numbered in the order they are listed:' +
-					( skipped ? ' Published files keep the name they went up ' +
-						'with.' : '' ) );
+				heading.text( !picked.length && skipped ?
+					'Every ticked file is already published, and a published ' +
+						'file keeps the name it went up with.' :
+					'Name ' + plural( picked.length, 'ticked file' ) +
+						' from one pattern, numbered in the order they are ' +
+						'listed:' + ( skipped ? ' Published files keep the ' +
+							'name they went up with.' : '' ) );
 				apply.setLabel( picked.length ?
 					'Name ' + plural( picked.length, 'file' ) :
 					'Name the ticked files' );

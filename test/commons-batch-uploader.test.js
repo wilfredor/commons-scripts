@@ -3569,6 +3569,15 @@ t( 'a presets page that could not be read is never written over', function () {
 	assert.strictEqual( ( source.match( /savePresets\(\)/g ) || [] ).length, 3,
 		'the definition, the guard inside savePresetsOr and ensureDefault; ' +
 		'every button goes through savePresetsOr' );
+
+	// And the panels have to tell an empty list from one that could not be
+	// read. loadPresets() answers with an empty array either way, on purpose,
+	// so the screen invited the user to write a preset that savePresets would
+	// then refuse to write over a page it had never read.
+	assert.strictEqual( ( source.match( /Your presets could not be read this time/g )
+		|| [] ).length, 2, 'said in the bar and in the Settings list' );
+	assert.strictEqual( ( source.match( /presetsUnread \?/g ) || [] ).length, 2,
+		'from the flag the failed read sets, not from the empty array' );
 } );
 
 t( 'a settings page that could not be read is never written over', function () {
@@ -4888,8 +4897,9 @@ t( 'the rename panel promises what it will actually do', function () {
 	assert.ok( /picked = writableSelection\(\)/.test(
 		panel.slice( panel.indexOf( "apply.on( 'click'" ) ) ),
 	'and the rename itself leaves the published ones out' );
-	assert.ok( /Published files keep the name they went up/.test( panel ),
-		'saying so when any are left out' );
+	assert.ok( /Published files keep the /.test( panel ) &&
+		/Every ticked file is already published/.test( panel ),
+	'saying so when any are left out, and when all of them are' );
 	assert.ok( /heading\.text\(/.test( panel ) && /apply\.setLabel\(/.test( panel ) &&
 		/sample\.setLabel\(/.test( panel ),
 	'and refresh drives all three' );
