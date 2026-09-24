@@ -6933,10 +6933,10 @@
 		if ( dialog.dupButton ) {
 			// The button lives in the hidden container that keeps the menu
 			// items' behaviour alive, so hiding it hid nothing. What the user
-			// meets is the entry in the Check menu.
+			// meets is the entry in the Find menu.
 			dialog.dupButton.toggle( settings.showDuplicates !== false );
-			if ( dialog.checkMenu ) {
-				dialog.checkMenu.getMenu().getItems().forEach( function ( item ) {
+			if ( dialog.findMenu ) {
+				dialog.findMenu.getMenu().getItems().forEach( function ( item ) {
 					if ( item.getData() === 'dupes' ) {
 						item.toggle( settings.showDuplicates !== false );
 					}
@@ -7058,6 +7058,22 @@
 			}
 		} );
 		return found;
+	}
+
+	/**
+	 * The presets there is any point in applying to a file.
+	 *
+	 * Not the default one. That is what every new file already starts from,
+	 * so offering to apply it is offering nothing, and a bar holding one chip
+	 * marked "Default" is a panel that cannot do anything. It is managed in
+	 * Settings, where it is marked, and it reaches the files by itself.
+	 *
+	 * @return {Object[]}
+	 */
+	function applicablePresets() {
+		return presets.filter( function ( preset ) {
+			return !preset.isDefault;
+		} );
 	}
 
 	/**
@@ -7890,7 +7906,8 @@
 			// no presets saved it would be the same word on three hundred
 			// rows opening a panel that says "you have none yet", and on a
 			// file already on Commons there is nothing left to apply one to.
-			this.$presetTag.toggle( presets.length > 0 &&
+			// The default preset does not count: this file was made from it.
+			this.$presetTag.toggle( applicablePresets().length > 0 &&
 				this.job.state !== STATES.DONE );
 			this.$presetTag.text( 'preset' )
 				.addClass( 'cbu-preset-tag-empty' )
@@ -10841,18 +10858,6 @@
 			// applying one needs files, and those buttons say so themselves.
 			dialog.presetButton.setDisabled( false );
 		}
-		if ( dialog.checkMenu ) {
-			dialog.checkMenu.setDisabled( !jobs.length );
-			dialog.checkMenu.setTitle( jobs.length ? '' : 'Add some files first' );
-			dialog.checkMenu.getMenu().getItems().forEach( function ( item ) {
-				if ( item.getData() === 'session' ) {
-					// Two timestamps are the least that can make a group.
-					item.setDisabled( jobs.filter( function ( j ) {
-						return ( j.exifNow || {} ).timestamp;
-					} ).length < 2 );
-				}
-			} );
-		}
 		if ( dialog.renameButton ) {
 			dialog.renameButton.setDisabled( !selected );
 			dialog.renameButton.setTitle( '' );
@@ -10893,6 +10898,33 @@
 			dialog.clearButton.setDisabled( !count.done );
 			dialog.clearButton.setTitle( count.done ? '' :
 				'Nothing has been published yet' );
+		}
+		if ( dialog.findMenu ) {
+			// Read from the buttons that own the work, after they have been
+			// given their state, rather than kept as a second copy of their
+			// rules: the session rule was written out twice and only the
+			// button's copy carried the sentence saying why.
+			//
+			// The entries stay pressable even when the work cannot be done,
+			// because the handler says the reason out loud and a greyed line
+			// in a menu cannot. What the menu must not do is exist when every
+			// entry in it is in that state, which is a control that means
+			// nothing: on an empty queue, and on a batch of scans with no
+			// timestamps and duplicate checking switched off, it opened onto
+			// two lines that both answered with an apology.
+			var doors = { dupes: dialog.dupButton, session: dialog.sessionButton },
+				usable = dialog.findMenu.getMenu().getItems().filter( function ( item ) {
+					var target = doors[ item.getData() ];
+					return item.isVisible() && target && !target.isDisabled();
+				} ).length;
+			if ( !usable ) {
+				// Shut before hiding. A menu left open while the control that
+				// owns it goes away is the shape of the filter bug of
+				// 2026-08-14, where hiding a widget left what it governed on
+				// screen with nothing to put it back.
+				dialog.findMenu.getMenu().toggle( false );
+			}
+			dialog.findMenu.toggle( usable > 0 );
 		}
 		if ( dialog.headCount ) {
 			dialog.headCount.setLabel( selected ?
@@ -12190,20 +12222,23 @@
 			var one = presetTargetOf( $into ),
 				// What pressing a preset will actually write to, so the count
 				// in the heading is the count in the notice afterwards.
-				picked = writableSelection();
+				picked = writableSelection(),
+				offered = applicablePresets();
 			$into.append( $( '<div>' ).addClass( 'cbu-panel-head' ).append(
-				$( '<span>' ).addClass( 'cbu-panel-title' ).text( one ?
-					'Presets, press one to apply it to "' +
-						( one.meta.filename || one.name ) + '"' :
-					( picked.length ?
-						'Presets, press one to apply it to ' +
-							plural( picked.length, 'ticked file' ) :
-						'Presets, press one to apply it to the ticked files, ' +
-							'or drag it onto a file' ) ),
+				$( '<span>' ).addClass( 'cbu-panel-title' ).text( !offered.length ?
+					'Presets' :
+					one ?
+						'Presets, press one to apply it to "' +
+							( one.meta.filename || one.name ) + '"' :
+						( picked.length ?
+							'Presets, press one to apply it to ' +
+								plural( picked.length, 'ticked file' ) :
+							'Presets, press one to apply it to the ticked ' +
+								'files, or drag it onto a file' ) ),
 				close.$element
 			) );
 
-			if ( !presets.length ) {
+			if ( !offered.length ) {
 				// An empty list and a list that could not be read look the
 				// same and mean opposite things. loadPresets() answers with an
 				// empty array either way, on purpose, so that a failed request
@@ -12215,12 +12250,14 @@
 						'Your presets could not be read this time, so none are ' +
 							'shown and nothing will be written over them. ' +
 							'Reload the page to try again.' :
-						'You have none yet. Describe one file the way you like ' +
-							'it, open it, and press "Save these fields as a ' +
-							'preset" under its fields.' ) );
+						'You have none to apply yet. Describe one file the way ' +
+							'you like it, open it, and press "Save these fields ' +
+							'as a preset" under its fields. The default one is ' +
+							'not here because every new file already starts ' +
+							'from it.' ) );
 			}
 			var $bar = $( '<div>' ).addClass( 'cbu-preset-bar' );
-			presets.forEach( function ( preset ) {
+			offered.forEach( function ( preset ) {
 				var $chip = $( '<button>' )
 					.attr( 'type', 'button' )
 					.addClass( 'cbu-preset-chip' )
@@ -12231,10 +12268,6 @@
 						'everything ticked.' )
 					.css( 'border-left', '4px solid ' + presetColour( preset.name ) )
 					.text( preset.name );
-				if ( preset.isDefault ) {
-					$chip.append( $( '<span>' ).addClass( 'cbu-preset-default' )
-						.text( 'Default' ) );
-				}
 				$chip[ 0 ].addEventListener( 'dragstart', function ( event ) {
 					event.dataTransfer.setData( PRESET_MIME, preset.name );
 					event.dataTransfer.effectAllowed = 'copy';
@@ -12705,22 +12738,34 @@
 			}
 		} );
 
-		dlg.checkMenu = new OO.ui.ButtonMenuSelectWidget( {
-			icon: 'check',
-			label: 'Check',
+		/*
+		 * The two ways of looking through the batch, and nothing else.
+		 *
+		 * It was called "Check", and by the time the batch check itself had
+		 * gone, what stood under that name was one real check, one way of
+		 * picking a group, and "Remove the published files from this list",
+		 * which is not a check at all and already had two other doors: the
+		 * button in the sticky bar that counts them, and the setting that
+		 * sweeps them a few seconds after each one lands. Reported as a
+		 * control that still did not mean much, which it was.
+		 *
+		 * What is left are two questions about the files in front of you, so
+		 * that is the name.
+		 */
+		dlg.findMenu = new OO.ui.ButtonMenuSelectWidget( {
+			icon: 'search',
+			label: 'Find',
 			menu: { items: [
-				new OO.ui.MenuOptionWidget( { data: 'dupes', label: 'Whether they are already on Commons' } ),
+				new OO.ui.MenuOptionWidget( { data: 'dupes',
+					label: 'Which are already on Commons' } ),
 				new OO.ui.MenuOptionWidget( { data: 'session',
-					label: 'Which were taken in one sitting' } ),
-				new OO.ui.MenuOptionWidget( { data: 'clear',
-					label: 'Remove the published files from this list' } )
+					label: 'Which were taken in one sitting' } )
 			] }
 		} );
-		dlg.checkMenu.getMenu().on( 'choose', function ( item ) {
+		dlg.findMenu.getMenu().on( 'choose', function ( item ) {
 			var action = item.getData();
-			dlg.checkMenu.getMenu().selectItem( null );
-			var target = action === 'dupes' ? dlg.dupButton :
-					action === 'session' ? dlg.sessionButton : dlg.clearButton;
+			dlg.findMenu.getMenu().selectItem( null );
+			var target = action === 'dupes' ? dlg.dupButton : dlg.sessionButton;
 			// Every entry goes through the same door. Two of them used to
 			// return in silence when their button could not work, and the
 			// button knew why: updateSummary writes a sentence onto it. But
@@ -12744,7 +12789,7 @@
 				dlg.startButton,
 				dlg.selectionMenu,
 				dlg.presetButton,
-				dlg.checkMenu,
+				dlg.findMenu,
 				dlg.onlyProblems,
 				new OO.ui.Widget( { classes: [ 'cbu-toolbar-gap' ] } ),
 				dlg.setupButton

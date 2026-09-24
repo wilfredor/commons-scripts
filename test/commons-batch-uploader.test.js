@@ -3687,7 +3687,7 @@ t( 'presets are applied beside the files and managed in Settings', function () {
 	// knowing that only the first tick counted, for fields that are on the
 	// screen in front of you when the row is open.
 	var menu = source.slice( source.indexOf( 'dlg.selectionMenu = new' ),
-		source.indexOf( 'dlg.checkMenu = new' ) );
+		source.indexOf( 'dlg.findMenu = new' ) );
 	assert.ok( !/newpreset/.test( menu ), 'not a thing done to a selection' );
 	var tools = source.slice( source.indexOf( 'var presetFromThis = new' ),
 		source.indexOf( "classes: [ 'cbu-row-tools' ]" ) );
@@ -3770,12 +3770,12 @@ t( 'nothing offers work that cannot be done', function () {
 		'and say which of the two things is missing' );
 	// The entries that work without a selection must have left the menu.
 	var menu = source.slice( source.indexOf( 'dlg.selectionMenu = new' ),
-		source.indexOf( 'dlg.checkMenu = new' ) );
+		source.indexOf( 'dlg.findMenu = new' ) );
 	assert.ok( menu.indexOf( "data: 'session'" ) === -1,
 		'picking a group by time MAKES a selection; it cannot need one' );
 	assert.ok( menu.indexOf( "data: 'preset'" ) === -1,
 		'two doors to the same panel is one too many: the toolbar button owns it' );
-	var check = source.slice( source.indexOf( 'dlg.checkMenu = new' ),
+	var check = source.slice( source.indexOf( 'dlg.findMenu = new' ),
 		source.indexOf( 'var bar = new OO.ui.HorizontalLayout' ) );
 	assert.ok( check.indexOf( "data: 'session'" ) !== -1,
 		'it belongs with the other ways of looking the batch over' );
@@ -3788,7 +3788,7 @@ t( 'presets are managed where the files are', function () {
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	var menu = source.slice(
 		source.indexOf( "dlg.selectionMenu.getMenu().on( 'choose'" ),
-		source.indexOf( "dlg.checkMenu = new" ) );
+		source.indexOf( "dlg.findMenu = new" ) );
 	// There is no 'preset' branch any anymore, which the test above pins. What
 	// has to stay true is that NOTHING the selection menu does sends the user
 	// to another screen. Anchored on the handler itself rather than on one of
@@ -3896,16 +3896,39 @@ t( 'every entry of the Check menu answers when it cannot work', function () {
 	// hover.
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
-	var menu = source.slice( source.indexOf( "dlg.checkMenu.getMenu().on( 'choose'" ),
+	var menu = source.slice( source.indexOf( "dlg.findMenu.getMenu().on( 'choose'" ),
 		source.indexOf( 'var bar = new OO.ui.HorizontalLayout' ) );
 	assert.ok( menu.length > 200, 'the slice must still hold the handler' );
 	assert.ok( /mw\.notify\( target\.getTitle\(\)/.test( menu ),
 		'the reason the button already holds is said out loud' );
-	// One door for all four, or the guard only covers the ones that use it.
+	// One door for both, or the guard only covers the one that uses it.
 	assert.strictEqual( ( menu.match( /\.emit\( 'click' \)/g ) || [] ).length, 1,
 		'every entry goes through the same door' );
-	assert.ok( /dlg\.clearButton/.test( menu ) && /dlg\.sessionButton/.test( menu ),
-		'including the two that used to bypass it' );
+	assert.ok( /dlg\.dupButton/.test( menu ) && /dlg\.sessionButton/.test( menu ),
+		'including the one that used to bypass it' );
+	// And "Remove the published files from this list" is not a thing to find.
+	// It had two other doors already: the button in the sticky bar that counts
+	// them, and the setting that sweeps them after each one lands.
+	assert.ok( !/clearButton/.test( menu ),
+		'clearing the list is not one of the ways of looking through it' );
+
+	// A menu whose every entry would answer with an apology is a control that
+	// means nothing. On an empty queue both entries are in that state, and so
+	// they are on a batch of scans with no timestamps and duplicate checking
+	// switched off.
+	var state = source.slice( source.indexOf( 'var doors = { dupes:' ),
+		source.indexOf( 'if ( dialog.headCount ) {' ) );
+	assert.ok( state.length > 200, 'the slice must still hold the block' );
+	assert.ok( /dialog\.findMenu\.toggle\( usable > 0 \)/.test( state ),
+		'the menu goes away when nothing in it can work' );
+	assert.ok( /!target\.isDisabled\(\)/.test( state ),
+		'read from the buttons that own the work, not from a second copy ' +
+		'of their rules' );
+	// Which means the block has to run AFTER those buttons have been given
+	// their state, or it reads the state of the pass before this one.
+	assert.ok( source.indexOf( 'if ( dialog.sessionButton ) {' ) <
+		source.indexOf( 'var doors = { dupes:' ),
+	'and after they have been given it' );
 } );
 
 t( 'the progress bar does not outlive the transfer it was about', function () {
@@ -5620,8 +5643,16 @@ t( 'the empty preset tag appears only when it offers something', function () {
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	var tag = source.slice( source.indexOf( 'Row.prototype.refreshPresetTag' ),
 		source.indexOf( 'Row.prototype.refreshPresetTag' ) + 1600 );
-	assert.ok( /presets\.length > 0 &&\s*this\.job\.state !== STATES\.DONE/.test( tag ),
-		'shown only with a preset to offer and a file to offer it to' );
+	assert.ok( /applicablePresets\(\)\.length > 0 &&\s*this\.job\.state !== STATES\.DONE/
+		.test( tag ),
+	'shown only with a preset to offer and a file to offer it to' );
+	// And the default one is not something to offer: every new file is already
+	// made from it, so a tag whose whole panel is that one chip opens onto
+	// nothing that can change the file.
+	var which = source.slice( source.indexOf( 'function applicablePresets()' ),
+		source.indexOf( 'function makeDefault' ) );
+	assert.ok( /return !preset\.isDefault/.test( which ),
+		'the default is what a file starts from, not something to apply' );
 	assert.ok( /cbu-preset-tag-empty/.test( tag ) &&
 		/removeClass\( 'cbu-preset-tag-empty' \)/.test( tag ),
 		'and the two states are one control, not two' );
