@@ -6192,6 +6192,70 @@ ta( 'after another tab upgrades the database nothing throws', function () {
 	} );
 } );
 
+
+/*
+ * savePresetsOr(), run rather than read.
+ *
+ * It is the one thing in this file that decides what the preset list looks
+ * like after Commons has said no, and every button in both panels now goes
+ * through it, so a mistake in it is a mistake in all of them at once.
+ */
+function saveOrHarness( answer ) {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var a = source.indexOf( '\tfunction savePresetsOr( undo, done ) {' ),
+		b = source.indexOf( '\tfunction savePresets() {' );
+	assert.ok( a !== -1 && b > a, 'could not cut savePresetsOr' );
+	var state = { undone: 0, done: 0, redrawn: 0, notices: [] };
+	state.run = new Function( 'state', 'answer', [
+		'function savePresets() { return answer; }',
+		'var dialog = { refreshPresetPanels: function () { state.redrawn++; } };',
+		'var mw = { notify: function ( text, opts ) {',
+		'	state.notices.push( { text: String( text ), type: opts && opts.type } ); } };',
+		source.slice( a, b ),
+		'return savePresetsOr( function () { state.undone++; },',
+		'	function () { state.done++; } );'
+	].join( '\n' ) )( state, answer );
+	return state;
+}
+
+ta( 'a preset save that goes through changes nothing back', function () {
+	var state = saveOrHarness( Promise.resolve() );
+	return state.run.then( function () {
+		assert.strictEqual( state.done, 1, 'the caller finishes its own work' );
+		assert.strictEqual( state.undone, 0 );
+		assert.strictEqual( state.notices.length, 0,
+			'and nothing is said, because nothing went wrong' );
+	} );
+} );
+
+ta( 'a preset save that Commons refuses puts the list back and says so',
+	function () {
+		var state = saveOrHarness( Promise.reject( 'protectedpage' ) );
+		return state.run.then( function () {
+			assert.strictEqual( state.undone, 1, 'the way back is taken' );
+			assert.strictEqual( state.done, 0, 'and the success work is not' );
+			assert.strictEqual( state.redrawn, 1,
+				'the panels are drawn from the array, so they are drawn again' );
+			assert.strictEqual( state.notices.length, 1 );
+			assert.strictEqual( state.notices[ 0 ].type, 'error' );
+			assert.ok( /protectedpage/.test( state.notices[ 0 ].text ),
+				'quoting what Commons said, which is the only clue there is' );
+			assert.ok( /as it was/.test( state.notices[ 0 ].text ),
+				'and saying what the list is now' );
+		} );
+	} );
+
+ta( 'a refusal with no code still reads as a sentence', function () {
+	// A dropped request rejects with nothing at all, and 'undefined' in the
+	// middle of a sentence is how a message stops being read.
+	var state = saveOrHarness( Promise.reject() );
+	return state.run.then( function () {
+		assert.ok( !/undefined/.test( state.notices[ 0 ].text ),
+			state.notices[ 0 ].text );
+	} );
+} );
+
 ( function runLater() {
 	var next = later.shift();
 	if ( !next ) {
