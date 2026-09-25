@@ -3615,8 +3615,13 @@ t( 'an open editor survives a redraw of the panel around it', function () {
 	// has to be cleared before the redraw that takes the user back to the list.
 	var close = source.slice( source.indexOf( 'function closePresetEditor' ),
 		source.indexOf( 'function openPresetEditor' ) );
-	assert.ok( /cbu-editing', false \);[\s\S]{0,500}refreshPresetPanels\(\)/
-		.test( close ), 'clear the flag, then redraw' );
+	// By position rather than by a bounded pattern: what sits between the two
+	// grew, and a window of so many characters is a test that breaks for a
+	// reason that has nothing to do with what it is about.
+	assert.ok( close.indexOf( "cbu-editing', false )" ) !== -1 &&
+		close.indexOf( "cbu-editing', false )" ) <
+			close.indexOf( 'refreshPresetPanels()' ),
+	'clear the flag, then redraw' );
 	// The way back out, when the editor was a detour from something still
 	// open behind it. Read and cleared BEFORE the redraw, or a second visit
 	// inherits the first one's way back and returns to a panel nobody opened.
@@ -3920,18 +3925,42 @@ t( 'every entry of the Check menu answers when it cannot work', function () {
 	assert.ok( !/clearButton/.test( menu ),
 		'clearing the list is not one of the ways of looking through it' );
 
-	// A menu whose every entry would answer with an apology is a control that
-	// means nothing. On an empty queue both entries are in that state, and so
-	// they are on a batch of scans with no timestamps and duplicate checking
-	// switched off.
+	// An entry that cannot do its work says so on itself. Saying it out loud
+	// on being chosen was worse than useless: "Groups are worked out from the
+	// EXIF timestamps" appeared in the corner for five seconds and went away,
+	// and the report was that Find did nothing at all.
 	var state = source.slice( source.indexOf( 'var doors = { dupes:' ),
 		source.indexOf( 'if ( dialog.headCount ) {' ) );
 	assert.ok( state.length > 200, 'the slice must still hold the block' );
-	assert.ok( /dialog\.findMenu\.toggle\( usable > 0 \)/.test( state ),
-		'the menu goes away when nothing in it can work' );
-	assert.ok( /!target\.isDisabled\(\)/.test( state ),
+	assert.ok( /item\.setDisabled\( !!why \)/.test( state ) &&
+		/item\.setLabel\( why \? base \+ ' \(' \+ why \+ '\)' : base \)/.test( state ),
+	'the reason is written onto the entry, which is where it is read' );
+	assert.ok( /why = target\.isDisabled\(\) \? target\.getTitle\(\) : ''/.test( state ),
 		'read from the buttons that own the work, not from a second copy ' +
 		'of their rules' );
+	// And the menu stays put. A control that vanishes is a control the user
+	// goes looking for, so with no files it is disabled and says why.
+	assert.ok( !/findMenu\.toggle\(/.test( state ),
+		'the menu is not hidden out from under the pointer' );
+	assert.ok( /dialog\.findMenu\.setDisabled\( !jobs\.length \)/.test( state ) &&
+		/Add some files first/.test( state ),
+	'with nothing in the queue it says what it needs' );
+	// The labels live in one place, because they are rebuilt with a reason
+	// appended and rebuilding one means knowing what it said before.
+	assert.ok( /FIND_LABELS = \{[\s\S]{0,200}dupes: 'Which are already on Commons'/
+		.test( source ), 'one place for the two labels' );
+	// Hashing thirty files takes half a minute, and the only sign of it was
+	// on the button in the hidden container. The count goes where the press
+	// went.
+	assert.ok( /Comparing ' \+ hashedDone \+ ' of '/.test( state ),
+		'the menu counts the work started from it' );
+	var dup = source.slice( source.indexOf( 'function checkDuplicates' ),
+		source.indexOf( '/* --------------------------------------------------------- title check */' ) );
+	assert.ok( /hashedTotal = list\.length/.test( dup ) &&
+		/hashedDone\+\+;[\s\S]{0,80}updateSummary\(\)/.test( dup ),
+	'counted per file, and each one redraws, or the count never moves' );
+	assert.ok( /hashing \?\s*\n?\s*'Comparing them with Commons now'/.test( source ),
+		'and the entry greys out while it runs, saying that it is running' );
 	// Which means the block has to run AFTER those buttons have been given
 	// their state, or it reads the state of the pass before this one.
 	assert.ok( source.indexOf( 'if ( dialog.sessionButton ) {' ) <

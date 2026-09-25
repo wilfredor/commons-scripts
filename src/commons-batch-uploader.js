@@ -152,6 +152,13 @@
 					'Copying it makes every file below say what this one says, ' +
 					'and the fields stop being used for them.' }
 		],
+		// The two entries of the Find menu. Named here because updateSummary
+		// writes the reason a thing cannot be done onto the entry itself, and
+		// rebuilding a label means knowing what it said before the reason.
+		FIND_LABELS = {
+			dupes: 'Which are already on Commons',
+			session: 'Which were taken in one sitting'
+		},
 		STATE_LABEL = {
 			'new': 'not sent yet',
 			uploading: 'uploading',
@@ -318,6 +325,8 @@
 		storageFull = false,                // said once, in the notice bar
 		pumpTimer = null,
 		hashing = false,
+		hashedDone = 0,
+		hashedTotal = 0,
 		sessionLost = false,
 		jpegmeta = null,
 		lastRemoved = null;
@@ -6530,6 +6539,14 @@
 	 */
 	function checkDuplicates( list ) {
 		var found = 0;
+		// Hashing reads every byte of every file and asks Commons about each
+		// one in turn, so a batch of thirty takes a while. The only sign it
+		// was happening was on the button that owns the work, which lives in
+		// the hidden container: what the user meets is the menu entry, and
+		// that said nothing at all from the press to the answer. Reported
+		// 2026-09-25 as Find doing nothing.
+		hashedDone = 0;
+		hashedTotal = list.length;
 		return list.reduce( function ( chain, job ) {
 			return chain.then( function () {
 				if ( !blobs[ job.id ] || job.state === STATES.DONE ) {
@@ -6561,6 +6578,9 @@
 				} );
 			} ).catch( function () {
 				return null;                 // one bad file must not stop the rest
+			} ).then( function () {
+				hashedDone++;
+				updateSummary();             // which is what draws the count
 			} );
 		}, Promise.resolve() ).then( function () {
 			return found;
@@ -10960,8 +10980,10 @@
 		}
 		if ( dialog.dupButton ) {
 			dialog.dupButton.setDisabled( hashing || !withBytes );
-			dialog.dupButton.setTitle( withBytes ? '' :
-				'The files have to be loaded before they can be hashed' );
+			dialog.dupButton.setTitle( hashing ?
+				'Comparing them with Commons now' :
+				withBytes ? '' :
+					'The files have to be loaded before they can be hashed' );
 		}
 		if ( dialog.sessionButton ) {
 			var datable = jobs.filter( function ( j ) {
@@ -10982,26 +11004,37 @@
 			// rules: the session rule was written out twice and only the
 			// button's copy carried the sentence saying why.
 			//
-			// The entries stay pressable even when the work cannot be done,
-			// because the handler says the reason out loud and a greyed line
-			// in a menu cannot. What the menu must not do is exist when every
-			// entry in it is in that state, which is a control that means
-			// nothing: on an empty queue, and on a batch of scans with no
-			// timestamps and duplicate checking switched off, it opened onto
-			// two lines that both answered with an apology.
-			var doors = { dupes: dialog.dupButton, session: dialog.sessionButton },
-				usable = dialog.findMenu.getMenu().getItems().filter( function ( item ) {
-					var target = doors[ item.getData() ];
-					return item.isVisible() && target && !target.isDisabled();
-				} ).length;
-			if ( !usable ) {
-				// Shut before hiding. A menu left open while the control that
-				// owns it goes away is the shape of the filter bug of
-				// 2026-08-14, where hiding a widget left what it governed on
-				// screen with nothing to put it back.
-				dialog.findMenu.getMenu().toggle( false );
-			}
-			dialog.findMenu.toggle( usable > 0 );
+			// And the reason goes INTO the entry. It used to be said out loud
+			// on being chosen, on the grounds that a greyed line cannot
+			// explain itself, but an mw.notify reading "Groups are worked out
+			// from the EXIF timestamps" is a fragment that appears in the
+			// corner and goes away again: reported 2026-09-25 as Find doing
+			// nothing at all. A greyed line CAN explain itself if the reason
+			// is written on it, and then it explains itself before it is
+			// pressed rather than after.
+			var doors = { dupes: dialog.dupButton, session: dialog.sessionButton };
+			dialog.findMenu.getMenu().getItems().forEach( function ( item ) {
+				var target = doors[ item.getData() ],
+					base = FIND_LABELS[ item.getData() ];
+				if ( !target || !base ) {
+					return;
+				}
+				var why = target.isDisabled() ? target.getTitle() : '';
+				item.setDisabled( !!why );
+				item.setLabel( why ? base + ' (' + why + ')' : base );
+			} );
+			// Work started from this menu is counted on the menu. It is the
+			// one thing on screen the user pressed, and the alternative was
+			// half a minute of nothing.
+			dialog.findMenu.setLabel( hashing ?
+				'Comparing ' + hashedDone + ' of ' +
+					plural( hashedTotal, 'file' ) + '\u2026' :
+				'Find' );
+			// The whole menu is about the files, so with no files it is about
+			// nothing. Disabled rather than hidden: a control that vanishes is
+			// a control the user goes looking for.
+			dialog.findMenu.setDisabled( !jobs.length );
+			dialog.findMenu.setTitle( jobs.length ? '' : 'Add some files first' );
 		}
 		if ( dialog.headCount ) {
 			dialog.headCount.setLabel( selected ?
@@ -11735,6 +11768,12 @@
 		 */
 		function closePresetEditor( $into ) {
 			$into.data( 'cbu-editing', false );
+			// Back to the strip it was taken out of, so the bar of presets
+			// stays where the toolbar put it.
+			if ( $into.data( 'cbu-from-sticky' ) ) {
+				$into.removeData( 'cbu-from-sticky' );
+				dlg.$stickyPanels.append( $into );
+			}
 			// Set by whoever sent the user here from somewhere that is still
 			// open behind this. Read and cleared before the redraw, so a
 			// second visit to the editor does not inherit the first one's way
@@ -11758,6 +11797,18 @@
 		 *  writing one back
 		 */
 		function openPresetEditor( preset, $into, seeded ) {
+			// A twelve field form does not belong in the strip under the
+			// toolbar. That strip is capped at 42vh and scrolls, so pressing +
+			// in the presets bar produced a cramped box with a scrollbar of
+			// its own, inside a sticky header, with the form in it. Reported
+			// 2026-09-25. The panel moves into the page for as long as the
+			// form is open, where it takes the height it needs and the PAGE
+			// scrolls, and goes back to the strip when the form closes.
+			if ( $into.parent().hasClass( 'cbu-sticky-panels' ) ) {
+				$into.data( 'cbu-from-sticky', true );
+				dlg.$listHead.before( $into );
+				$into[ 0 ].scrollIntoView( { block: 'nearest' } );
+			}
 			var meta = ( preset && preset.meta ) || {},
 				leave = { data: '', label: 'leave as it is' },
 				fName = new OO.ui.TextInputWidget( {
@@ -12875,9 +12926,9 @@
 			label: 'Find',
 			menu: { items: [
 				new OO.ui.MenuOptionWidget( { data: 'dupes',
-					label: 'Which are already on Commons' } ),
+					label: FIND_LABELS.dupes } ),
 				new OO.ui.MenuOptionWidget( { data: 'session',
-					label: 'Which were taken in one sitting' } )
+					label: FIND_LABELS.session } )
 			] }
 		} );
 		dlg.findMenu.getMenu().on( 'choose', function ( item ) {
