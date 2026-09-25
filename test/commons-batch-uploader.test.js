@@ -1078,10 +1078,9 @@ t( 'lists every kind of problem in the batch', function () {
 		job( { id: 'a', meta: { description: '' } } ),
 		job( { id: 'b', nameTaken: true } ),
 		job( { id: 'c', meta: { categories: [] } } ),
-		job( { id: 'd', duplicateOf: 'File:Old.jpg' } ),
 		job( { id: 'e' } )
 	];
-	var report = lib.validateBatch( list, { a: 1, b: 1, c: 1, d: 1 } );
+	var report = lib.validateBatch( list, { a: 1, b: 1, c: 1 } );
 	assert.deepStrictEqual( report.noDescription.map( function ( j ) {
 		return j.id;
 	} ), [ 'a' ] );
@@ -1091,9 +1090,6 @@ t( 'lists every kind of problem in the batch', function () {
 	assert.deepStrictEqual( report.noCategories.map( function ( j ) {
 		return j.id;
 	} ), [ 'c' ] );
-	assert.deepStrictEqual( report.duplicate.map( function ( j ) {
-		return j.id;
-	} ), [ 'd' ] );
 	assert.deepStrictEqual( report.notLoaded.map( function ( j ) {
 		return j.id;
 	} ), [ 'e' ], 'the file with no bytes bound' );
@@ -3137,85 +3133,6 @@ function shot( id, stamp, coords ) {
 		meta: { description: 'd', categories: [], location: coords || '' } };
 }
 
-t( 'cuts the batch where the photographer stopped shooting', function () {
-	var groups = lib.groupBySession( [
-		shot( 'a', '2024:04:21 18:00:00' ),
-		shot( 'b', '2024:04:21 18:05:00' ),
-		shot( 'c', '2024:04:21 18:10:00' ),
-		// two hours later, a different place in the day
-		shot( 'd', '2024:04:21 20:10:00' ),
-		shot( 'e', '2024:04:21 20:12:00' )
-	] );
-	assert.strictEqual( groups.length, 2 );
-	assert.deepStrictEqual( groups[ 0 ].jobs.map( function ( j ) {
-		return j.id;
-	} ), [ 'a', 'b', 'c' ] );
-	assert.deepStrictEqual( groups[ 1 ].jobs.map( function ( j ) {
-		return j.id;
-	} ), [ 'd', 'e' ] );
-} );
-
-t( 'splits on distance even when the shots are minutes apart', function () {
-	var groups = lib.groupBySession( [
-		shot( 'a', '2024:04:21 18:00:00', '46.8117 -71.2047' ),
-		// five minutes later but two kilometres away: a different subject
-		shot( 'b', '2024:04:21 18:05:00', '46.8300 -71.2200' )
-	] );
-	assert.strictEqual( groups.length, 2, 'distance must break a session too' );
-} );
-
-t( 'keeps a session together when the walk is short', function () {
-	var groups = lib.groupBySession( [
-		shot( 'a', '2024:04:21 18:00:00', '46.81170 -71.20470' ),
-		shot( 'b', '2024:04:21 18:05:00', '46.81200 -71.20500' )
-	] );
-	assert.strictEqual( groups.length, 1 );
-} );
-
-t( 'sorts by time, whatever order the files were added in', function () {
-	var groups = lib.groupBySession( [
-		shot( 'late', '2024:04:21 18:10:00' ),
-		shot( 'early', '2024:04:21 18:00:00' )
-	] );
-	assert.deepStrictEqual( groups[ 0 ].jobs.map( function ( j ) {
-		return j.id;
-	} ), [ 'early', 'late' ] );
-} );
-
-t( 'gathers the files with no timestamp instead of scattering them', function () {
-	var groups = lib.groupBySession( [
-		shot( 'a', '2024:04:21 18:00:00' ),
-		shot( 'x', null ),
-		shot( 'y', null )
-	] );
-	assert.strictEqual( groups.length, 2 );
-	var last = groups[ groups.length - 1 ];
-	assert.strictEqual( last.from, null );
-	assert.deepStrictEqual( last.jobs.map( function ( j ) {
-		return j.id;
-	} ), [ 'x', 'y' ] );
-	assert.ok( /no timestamp/.test( lib.sessionLabel( last ) ) );
-} );
-
-t( 'labels a session by its day and its clock times', function () {
-	var groups = lib.groupBySession( [
-		shot( 'a', '2024:04:21 18:00:00' ),
-		shot( 'b', '2024:04:21 18:52:00' )
-	], { gapMinutes: 120 } );
-	assert.strictEqual( lib.sessionLabel( groups[ 0 ] ),
-		'2 files · 2024-04-21 18:00 to 18:52' );
-} );
-
-t( 'measures distance on the ground, not in degrees', function () {
-	var oneDegreeOfLatitude = lib.metresBetween( { lat: 0, lon: 0 }, { lat: 1, lon: 0 } );
-	assert.ok( Math.abs( oneDegreeOfLatitude - 111195 ) < 500,
-		'got ' + Math.round( oneDegreeOfLatitude ) );
-	assert.strictEqual( lib.metresBetween( null, { lat: 1, lon: 1 } ), 0,
-		'a missing position cannot split a session' );
-} );
-
-/* --------------------------------------------------------------- naming */
-
 t( 'numbers a group so the files sort correctly', function () {
 	assert.strictEqual( lib.nameFromPattern( 'Musée des Ursulines', 0, 5, 'jpg' ),
 		'Musée des Ursulines 1.jpg' );
@@ -3397,7 +3314,7 @@ t( 'files dropped anywhere in the workspace are taken, not opened', function () 
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	var fn = source.slice( source.indexOf( 'function onFolderDrop' ),
-		source.indexOf( 'dlg.folderButton = new OO.ui.ButtonWidget' ) );
+		source.indexOf( '// The way back that needs nothing to have been remembered' ) );
 	assert.ok( /insidePicker[\s\S]{0,400}event\.preventDefault\(\)/.test( fn ),
 		'a plain-file drop outside the picker must be claimed' );
 	assert.ok( /addFiles\( dropped \)/.test( fn ) );
@@ -3699,9 +3616,7 @@ t( 'presets are applied beside the files and managed in Settings', function () {
 	// entry in the selection menu, which meant ticking the right file and
 	// knowing that only the first tick counted, for fields that are on the
 	// screen in front of you when the row is open.
-	var menu = source.slice( source.indexOf( 'dlg.selectionMenu = new' ),
-		source.indexOf( 'dlg.findMenu = new' ) );
-	assert.ok( !/newpreset/.test( menu ), 'not a thing done to a selection' );
+	assert.ok( !/newpreset/.test( source ), 'not a thing done to a selection' );
 	var tools = source.slice( source.indexOf( 'var presetFromThis = new' ),
 		source.indexOf( "classes: [ 'cbu-row-tools' ]" ) );
 	assert.ok( /presetFromFields\( row\.job\.meta, row\.panel\.\$element \)/.test( tools ),
@@ -3767,41 +3682,14 @@ t( 'there is one mechanism for what a file starts with', function () {
 	assert.ok( /key: 'lang'/.test( source ), 'a preset can carry the language' );
 } );
 
-t( 'nothing offers work that cannot be done', function () {
-	// A menu called "With selected" was enabled with nothing selected, and even
-	// with an empty list, because two of its entries did not need a selection.
-	// Those two were not "with selected" actions at all.
-	var source = fs.readFileSync(
-		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
-	var block = source.slice( source.indexOf( 'if ( dialog.selectionMenu ) {' ),
-		source.indexOf( 'if ( dialog.presetButton ) {' ) );
-	assert.ok( block.length > 200 && block.length < 4000,
-		'the slice must hold that block and only that block' );
-	assert.ok( /selectionMenu\.setDisabled\( !selected \)/.test( block ),
-		'the menu must be disabled without a selection' );
-	assert.ok( /Add some files first/.test( block ),
-		'and say which of the two things is missing' );
-	// The entries that work without a selection must have left the menu.
-	var menu = source.slice( source.indexOf( 'dlg.selectionMenu = new' ),
-		source.indexOf( 'dlg.findMenu = new' ) );
-	assert.ok( menu.indexOf( "data: 'session'" ) === -1,
-		'picking a group by time MAKES a selection; it cannot need one' );
-	assert.ok( menu.indexOf( "data: 'preset'" ) === -1,
-		'two doors to the same panel is one too many: the toolbar button owns it' );
-	var check = source.slice( source.indexOf( 'dlg.findMenu = new' ),
-		source.indexOf( 'var bar = new OO.ui.HorizontalLayout' ) );
-	assert.ok( check.indexOf( "data: 'session'" ) !== -1,
-		'it belongs with the other ways of looking the batch over' );
-} );
 
 t( 'presets are managed where the files are', function () {
 	// Applying a preset needs a selection, and the selection lives on the queue
 	// screen. Sending the user to Settings to apply one was backwards.
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
-	var menu = source.slice(
-		source.indexOf( "dlg.selectionMenu.getMenu().on( 'choose'" ),
-		source.indexOf( "dlg.findMenu = new" ) );
+	var menu = source.slice( source.indexOf( 'dlg.renameButton.on( ' ),
+		source.indexOf( 'dlg.onlyProblems = new' ) );
 	// There is no 'preset' branch any anymore, which the test above pins. What
 	// has to stay true is that NOTHING the selection menu does sends the user
 	// to another screen. Anchored on the handler itself rather than on one of
@@ -3902,71 +3790,6 @@ t( 'the Publish button explains itself when it cannot publish', function () {
 	'all three reachable branches are still there' );
 } );
 
-t( 'every entry of the Check menu answers when it cannot work', function () {
-	// Two of the four returned in silence when their button was disabled, and
-	// the button knew why: updateSummary writes a sentence onto it. Those
-	// buttons live in a hidden container, so it was a tooltip nobody could
-	// hover.
-	var source = fs.readFileSync(
-		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
-	var menu = source.slice( source.indexOf( "dlg.findMenu.getMenu().on( 'choose'" ),
-		source.indexOf( 'var bar = new OO.ui.HorizontalLayout' ) );
-	assert.ok( menu.length > 200, 'the slice must still hold the handler' );
-	assert.ok( /mw\.notify\( target\.getTitle\(\)/.test( menu ),
-		'the reason the button already holds is said out loud' );
-	// One door for both, or the guard only covers the one that uses it.
-	assert.strictEqual( ( menu.match( /\.emit\( 'click' \)/g ) || [] ).length, 1,
-		'every entry goes through the same door' );
-	assert.ok( /dlg\.dupButton/.test( menu ) && /dlg\.sessionButton/.test( menu ),
-		'including the one that used to bypass it' );
-	// And "Remove the published files from this list" is not a thing to find.
-	// It had two other doors already: the button in the sticky bar that counts
-	// them, and the setting that sweeps them after each one lands.
-	assert.ok( !/clearButton/.test( menu ),
-		'clearing the list is not one of the ways of looking through it' );
-
-	// An entry that cannot do its work says so on itself. Saying it out loud
-	// on being chosen was worse than useless: "Groups are worked out from the
-	// EXIF timestamps" appeared in the corner for five seconds and went away,
-	// and the report was that Find did nothing at all.
-	var state = source.slice( source.indexOf( 'var doors = { dupes:' ),
-		source.indexOf( 'if ( dialog.headCount ) {' ) );
-	assert.ok( state.length > 200, 'the slice must still hold the block' );
-	assert.ok( /item\.setDisabled\( !!why \)/.test( state ) &&
-		/item\.setLabel\( why \? base \+ ' \(' \+ why \+ '\)' : base \)/.test( state ),
-	'the reason is written onto the entry, which is where it is read' );
-	assert.ok( /why = target\.isDisabled\(\) \? target\.getTitle\(\) : ''/.test( state ),
-		'read from the buttons that own the work, not from a second copy ' +
-		'of their rules' );
-	// And the menu stays put. A control that vanishes is a control the user
-	// goes looking for, so with no files it is disabled and says why.
-	assert.ok( !/findMenu\.toggle\(/.test( state ),
-		'the menu is not hidden out from under the pointer' );
-	assert.ok( /dialog\.findMenu\.setDisabled\( !jobs\.length \)/.test( state ) &&
-		/Add some files first/.test( state ),
-	'with nothing in the queue it says what it needs' );
-	// The labels live in one place, because they are rebuilt with a reason
-	// appended and rebuilding one means knowing what it said before.
-	assert.ok( /FIND_LABELS = \{[\s\S]{0,200}dupes: 'Which are already on Commons'/
-		.test( source ), 'one place for the two labels' );
-	// Hashing thirty files takes half a minute, and the only sign of it was
-	// on the button in the hidden container. The count goes where the press
-	// went.
-	assert.ok( /Comparing ' \+ hashedDone \+ ' of '/.test( state ),
-		'the menu counts the work started from it' );
-	var dup = source.slice( source.indexOf( 'function checkDuplicates' ),
-		source.indexOf( '/* --------------------------------------------------------- title check */' ) );
-	assert.ok( /hashedTotal = list\.length/.test( dup ) &&
-		/hashedDone\+\+;[\s\S]{0,80}updateSummary\(\)/.test( dup ),
-	'counted per file, and each one redraws, or the count never moves' );
-	assert.ok( /hashing \?\s*\n?\s*'Comparing them with Commons now'/.test( source ),
-		'and the entry greys out while it runs, saying that it is running' );
-	// Which means the block has to run AFTER those buttons have been given
-	// their state, or it reads the state of the pass before this one.
-	assert.ok( source.indexOf( 'if ( dialog.sessionButton ) {' ) <
-		source.indexOf( 'var doors = { dupes:' ),
-	'and after they have been given it' );
-} );
 
 t( 'the progress bar does not outlive the transfer it was about', function () {
 	// Nothing ever hid it. Sending files ahead of time fills it for every file
@@ -4015,48 +3838,107 @@ t( 'the files that will not go are marked without being asked for', function () 
 	var sum = source.slice( source.indexOf( 'function updateSummary' ),
 		source.indexOf( 'function onWorkspacePage' ) );
 	assert.ok( /markHeldBack\(\);/.test( sum ) );
-	// A check may take the flags over, because a duplicate is something the
-	// ordinary rule cannot know and that file WILL publish. It gives them
-	// back when the filter is switched off or the batch changes.
-	assert.strictEqual( ( source.match( /flagsFromCheck = true;/g ) || [] ).length, 2,
-		'the batch check and the duplicate check' );
+	// The report Publish runs when nothing can go may take the flags over,
+	// because it marks cautions the continuous rule does not, such as a file
+	// with no categories at all. It gives them back when the filter is
+	// switched off or the batch changes. The duplicate check was the other
+	// one, and it went with the Find menu on 2026-09-25.
+	assert.strictEqual( ( source.match( /flagsFromCheck = true;/g ) || [] ).length, 1,
+		'the report Publish runs, and nothing else' );
 	assert.ok( /if \( !on \)[\s\S]{0,200}flagsFromCheck = false/.test( source ),
 		'switching the filter off gives them back' );
 	assert.ok( /flagsFromCheck = false;\s*\/\/ a check's answer is about the old list/
 		.test( source ), 'and so does adding files' );
 } );
 
-t( 'emptying the list is its own action, and it says so', function () {
-	// Reported 2026-09-20. With a bin on every row, a second bin at the top
-	// reads as the bin for the whole list, and what it actually did, remove
-	// the ticked files, was hidden in a tooltip on an icon that was grey most
-	// of the time. The two are told apart by where they sit now.
+t( 'the toolbar says the four things it can do, and nothing twice', function () {
+	// Reported 2026-09-25, all of it the same complaint: a control that says
+	// what another control beside it already says. "With 3 selected" opened a
+	// menu whose first entry was the word on the button next to it and whose
+	// second was a button in its own right; Find offered a check the server
+	// makes by itself when the bytes arrive.
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
-	var head = source.slice( source.indexOf( 'dlg.headRemoveList = new' ),
+	[ 'selectionMenu', 'findMenu', 'dupButton', 'sessionButton', 'folderButton',
+		'checkDuplicates', 'sha1Hex', 'groupBySession' ].forEach( function ( gone ) {
+		assert.strictEqual( source.indexOf( gone ), -1,
+			gone + ' was removed, and so was everything only it reached' );
+	} );
+	var bar = source.slice( source.indexOf( "classes: [ 'cbu-toolbar' ]" ),
+		source.indexOf( "classes: [ 'cbu-toolbar' ]" ) + 700 );
+	[ 'dlg.startButton', 'dlg.renameButton', 'dlg.presetButton',
+		'dlg.onlyProblems', 'dlg.setupButton' ].forEach( function ( kept ) {
+		assert.ok( bar.indexOf( kept ) !== -1, 'the toolbar holds ' + kept );
+	} );
+
+	// Publish reads the ticks, which is what the menu entry did.
+	var click = source.slice( source.indexOf( "dlg.startButton.on( 'click'" ),
+		source.indexOf( "dlg.startButton.on( 'click'" ) + 900 );
+	assert.ok( /paused && selectedJobs\(\)\.length[\s\S]{0,120}publishSelectedButton\.emit/
+		.test( click ), 'with files ticked, Publish publishes those' );
+	assert.ok( /'Publish ' \+ plural\( tickedGo, 'ticked file' \)/.test( source ) &&
+		/'Publish the ticked files'/.test( source ),
+	'and says so before it is pressed, with the number that will actually go' );
+	// Only while the queue is waiting: running, that button is Pause.
+	assert.ok( /!paused \? 'Pause'/.test( source ) );
+} );
+
+t( 'an empty workspace says what it is for', function () {
+	// Asked for on 2026-09-25: a header saying what this does that
+	// UploadWizard does not. It is on screen while the list is empty and goes
+	// away by itself once there are files, which is what cbu-has-files
+	// already tracks.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.ok( /\.cbu-has-files \.cbu-intro\{display:none\}/.test( source ),
+		'it leaves as soon as there is work on the screen' );
+	var points = source.slice( source.indexOf( 'INTRO_POINTS = [' ),
+		source.indexOf( 'STATE_LABEL = {' ) );
+	assert.ok( ( points.match( /\n\t\t\t\[ '/g ) || [] ).length === 4,
+		'four differences, not a page of them' );
+	// Each one is a fact that can be checked against UploadWizard, and the
+	// comment above says where.
+	assert.ok( /maxUploads, 50 without/.test( source ) &&
+		/wgUploadStashMaxAge/.test( source ) &&
+		/showNext/.test( source ),
+	'and the comment cites what each of them is read from' );
+	assert.ok( /Describe first, publish when you choose\./.test( points ) &&
+		/survives the tab closing/.test( points ) &&
+		/No limit of fifty files\./.test( points ) );
+} );
+
+t( 'one bin, and what it removes follows the ticks', function () {
+	// It was a bin for the ticked files in the actions column AND a
+	// "Remove all 18" beside the count. Reported 2026-09-25 as the same offer
+	// made twice: "el link de Remove all 18 tambien es redundante con el otro
+	// boton a la derecha de borrado de la lista". So there is one, and it
+	// reads the ticks the way Publish beside it does.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.strictEqual( source.indexOf( 'headRemoveList' ), -1,
+		'the second control is gone, not merely hidden' );
+	var head = source.slice( source.indexOf( "dlg.headRemoveAll.on( 'click'" ),
 		source.indexOf( "dlg.$listHead = $( '<div>' )" ) );
-	assert.ok( head.length > 300, 'the slice must still hold it' );
-	assert.ok( /flags: \[ 'destructive' \]/.test( head ) && /label: 'Remove all'/.test( head ),
-		'a sentence, not an icon with the meaning in its tooltip' );
-	// Two presses. A hundred and fifty rows is not something to lose to one
-	// stray click, and a toast you have to catch is not being asked.
-	assert.ok( /if \( !dlg\.headRemoveList\.confirming \)[\s\S]{0,200}return;/.test( head ),
-		'the first press asks' );
+	assert.ok( head.length > 400, 'the slice must still hold the handler' );
+	assert.ok( /var ticked = selectedJobs\(\);\s*\n\s*if \( !ticked\.length \)/.test( head ),
+		'ticked files if there are any' );
+	// Two presses for the whole list. A hundred and fifty rows is not
+	// something to lose to one stray click, and a toast you have to catch is
+	// not being asked.
+	assert.ok( /if \( !dlg\.headRemoveAll\.confirming \)[\s\S]{0,200}return;/.test( head ),
+		'and the whole list asks first' );
 	assert.ok( /setTimeout\( unaskRemoveList/.test( head ),
-		'and the question expires rather than waiting for ever' );
-	assert.ok( /job\.state !== STATES\.DONE/.test( head ),
-		'the published rows are receipts and are not part of it' );
-	// It lives with the count, where a statement about the whole list belongs,
-	// and the bin stays in the column of the per-row bins.
-	assert.ok( /cbu-head-main'[\s\S]{0,120}headRemoveList\.\$element/.test( source ),
-		'on the left, with the count' );
-	assert.ok( /cbu-actions-col'[\s\S]{0,160}headRemoveAll\.\$element/.test( source ),
-		'and the ticked-files bin in the column that means the ticked files' );
-	// The label carries the number, so nothing has to be hovered to be read.
-	var sum = source.slice( source.indexOf( 'dialog.headRemoveList.toggle' ),
-		source.indexOf( 'dialog.headRemoveList.toggle' ) + 700 );
-	assert.ok( /'Press again to remove all ' \+ inList/.test( sum ) &&
-		/'Remove all ' \+ inList/.test( sum ) );
+		'the question expires rather than waiting for ever' );
+	assert.ok( ( head.match( /job\.state !== STATES\.DONE/g ) || [] ).length === 2,
+		'the published rows are receipts, in both branches' );
+	// The tooltip says which of the two it is about to do, and the count is
+	// in it, because an icon carries no words of its own.
+	var sum = source.slice( source.indexOf( 'dialog.headRemoveAll.setDisabled' ),
+		source.indexOf( 'dialog.headRemoveAll.setFlags' ) );
+	assert.ok( /Press again to take all ' \+ inList/.test( sum ) &&
+		/'Remove ' \+ plural\( removable, 'ticked file' \)/.test( sum ) &&
+		/Take all ' \+ inList/.test( sum ),
+	'three states, three sentences' );
 } );
 
 t( 'a row is named by what the file will be called on Commons', function () {
@@ -4346,7 +4228,7 @@ t( 'a file picked or dropped is remembered, not just its bytes', function () {
 	assert.ok( /rememberFileHandles\(/.test( pick ),
 		'a handle is the only thing that survives the reload' );
 	var drop = source.slice( source.indexOf( 'function onFolderDrop' ),
-		source.indexOf( 'dlg.folderButton = new OO.ui.ButtonWidget' ) );
+		source.indexOf( '// The way back that needs nothing to have been remembered' ) );
 	assert.ok( /getAsFileSystemHandle\(\)/.test( drop ) &&
 		drop.indexOf( 'getAsFileSystemHandle()' ) < drop.indexOf( 'Promise.all' ),
 		'the items are emptied when the drop handler returns, so the handles ' +
@@ -4396,7 +4278,7 @@ t( 'a dropped folder never reaches the file widget', function () {
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	var fn = source.slice( source.indexOf( 'function onFolderDrop' ),
-		source.indexOf( 'dlg.folderButton = new OO.ui.ButtonWidget' ) );
+		source.indexOf( '// The way back that needs nothing to have been remembered' ) );
 	assert.ok( /event\.preventDefault\(\);\s*\n\s*event\.stopPropagation\(\);/.test( fn ),
 		'a folder drop must be stopped, not merely defaulted away' );
 	assert.ok( fn.indexOf( 'onDragLeave' ) !== -1,
@@ -5523,7 +5405,7 @@ t( 'nothing opens the whole batch at once', function () {
 	assert.strictEqual( opens.length, 2,
 		'one row toggling itself, and the report opening the row it focuses' );
 	var report = source.slice( source.indexOf( 'function reportWhyNothingGoes' ),
-		source.indexOf( 'dlg.dupButton = new' ) );
+		source.indexOf( 'dlg.clearButton = new' ) );
 	assert.ok( report.indexOf( 'offenders.forEach' ) === -1,
 		'the report must not open a row per offender' );
 	assert.ok( /rows\[ offenders\[ 0 \]\.id \]\.setExpanded\( true \)/.test( report ),

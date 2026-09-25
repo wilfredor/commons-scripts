@@ -159,6 +159,38 @@
 			dupes: 'Which are already on Commons',
 			session: 'Which were taken in one sitting'
 		},
+		/*
+		 * Why this exists, said where somebody arriving would ask.
+		 *
+		 * Asked for on 2026-09-25. It is on screen while the list is EMPTY and
+		 * goes away by itself the moment there are files, which is what the
+		 * cbu-has-files class on the panel already tracks: an explanation is
+		 * worth a screen when there is nothing else on it and is in the way
+		 * once there is work.
+		 *
+		 * Every line is a difference that can be checked, not a boast. The
+		 * fifty file cap is UploadWizard's own config (maxUploads, 50 without
+		 * the mass-upload right); the six hours is $wgUploadStashMaxAge; the
+		 * waiting is uw.controller.Step.showNext, which reveals the Next
+		 * button only once every file has finished transporting.
+		 */
+		INTRO_POINTS = [
+			[ 'Describe first, publish when you choose.',
+				'UploadWizard only lets you type once every file has finished ' +
+				'transporting. Here the form is there from the moment you pick ' +
+				'them, and nothing reaches Commons until you press Publish.' ],
+			[ 'The batch survives the tab closing.',
+				'The list, the descriptions and the half sent files are kept in ' +
+				'this browser. UploadWizard keeps them on the server for six ' +
+				'hours and loses the session with them.' ],
+			[ 'No limit of fifty files.',
+				'That is UploadWizard\'s cap for anyone without the mass-upload ' +
+				'right. A batch here is as long as you like.' ],
+			[ 'Describe one file and copy it down the batch,',
+				'or save it as a preset for the next one. Names, dates and ' +
+				'coordinates can be fixed for a whole group at once, before ' +
+				'anything is sent.' ]
+		],
 		STATE_LABEL = {
 			'new': 'not sent yet',
 			uploading: 'uploading',
@@ -324,9 +356,6 @@
 		keepBytesWanted = true,             // a setting, read from the user's page
 		storageFull = false,                // said once, in the notice bar
 		pumpTimer = null,
-		hashing = false,
-		hashedDone = 0,
-		hashedTotal = 0,
 		sessionLost = false,
 		jpegmeta = null,
 		lastRemoved = null;
@@ -6192,100 +6221,6 @@
 		return Date.UTC( +m[ 1 ], +m[ 2 ] - 1, +m[ 3 ], +m[ 4 ], +m[ 5 ], +m[ 6 ] );
 	}
 
-	/** Metres between two coordinate pairs. */
-	function metresBetween( a, b ) {
-		if ( !a || !b ) {
-			return 0;
-		}
-		var toRad = Math.PI / 180,
-			dLat = ( b.lat - a.lat ) * toRad,
-			dLon = ( b.lon - a.lon ) * toRad,
-			lat1 = a.lat * toRad,
-			lat2 = b.lat * toRad,
-			h = Math.sin( dLat / 2 ) * Math.sin( dLat / 2 ) +
-				Math.sin( dLon / 2 ) * Math.sin( dLon / 2 ) * Math.cos( lat1 ) * Math.cos( lat2 );
-		return 2 * 6371000 * Math.asin( Math.min( 1, Math.sqrt( h ) ) );
-	}
-
-	/**
-	 * Cut a batch into shooting sessions.
-	 *
-	 * Files with no timestamp cannot be placed in time, so they are kept in one
-	 * group of their own rather than scattered through the others.
-	 *
-	 * @param {Object[]} list
-	 * @param {Object} [options] { gapMinutes, metres }
-	 * @return {Object[]} { jobs, from, to, label }
-	 */
-	function groupBySession( list, options ) {
-		options = options || {};
-		var gap = ( options.gapMinutes || SESSION_GAP_MINUTES ) * 60000,
-			far = options.metres || SESSION_METRES,
-			timed = [],
-			undated = [];
-
-		( list || [] ).forEach( function ( job ) {
-			var at = exifStamp( job );
-			if ( at === null ) {
-				undated.push( job );
-			} else {
-				timed.push( { job: job, at: at, where: jobCoords( job ) } );
-			}
-		} );
-		timed.sort( function ( a, b ) {
-			return a.at - b.at;
-		} );
-
-		var groups = [],
-			current = null;
-		timed.forEach( function ( item ) {
-			var last = current && current.items[ current.items.length - 1 ],
-				split = !current ||
-					( item.at - last.at ) > gap ||
-					metresBetween( last.where, item.where ) > far;
-			if ( split ) {
-				current = { items: [] };
-				groups.push( current );
-			}
-			current.items.push( item );
-		} );
-
-		var out = groups.map( function ( group ) {
-			return {
-				jobs: group.items.map( function ( i ) {
-					return i.job;
-				} ),
-				from: group.items[ 0 ].at,
-				to: group.items[ group.items.length - 1 ].at
-			};
-		} );
-		if ( undated.length ) {
-			out.push( { jobs: undated, from: null, to: null } );
-		}
-		return out;
-	}
-
-	/**
-	 * A human label for a session.
-	 *
-	 * @param {Object} group
-	 * @return {string}
-	 */
-	function sessionLabel( group ) {
-		var count = plural( group.jobs.length, 'file' );
-		if ( group.from === null ) {
-			return count + ' with no timestamp';
-		}
-		var from = new Date( group.from ),
-			to = new Date( group.to ),
-			day = from.toISOString().slice( 0, 10 ),
-			clock = function ( d ) {
-				return d.toISOString().slice( 11, 16 );
-			};
-		return count + ' · ' + day + ' ' + clock( from ) +
-			( group.to !== group.from ? ' to ' + clock( to ) : '' );
-	}
-
 	/* -------------------------------------------------------------- naming */
 
 	/**
@@ -6403,7 +6338,7 @@
 	function validateBatch( list, bound ) {
 		var report = {
 			noDescription: [], nameTaken: [], noCategories: [],
-			notLoaded: [], duplicate: [], clashing: [], unacceptable: [],
+			notLoaded: [], clashing: [], unacceptable: [],
 			noLicense: [], missingTemplate: [], deletedName: [], notReady: []
 		};
 		markNameClashes( list );
@@ -6435,9 +6370,6 @@
 			}
 			if ( !bound[ job.id ] && !fullyStashed( job ) ) {
 				report.notLoaded.push( job );
-			}
-			if ( job.duplicateOf ) {
-				report.duplicate.push( job );
 			}
 			if ( job.nameClash ) {
 				report.clashing.push( job );
@@ -6475,8 +6407,6 @@
 			'files have no licence' );
 		add( report.noDescription.length, 'file has no description',
 			'files have no description' );
-		add( report.duplicate.length, 'file is already on Commons',
-			'files are already on Commons' );
 		add( report.nameTaken.length, 'name is already taken',
 			'names are already taken' );
 		add( ( report.clashing || [] ).length, 'file clashes with another in this batch',
@@ -6504,87 +6434,6 @@
 				( tally[ why ] === 1 ? 'file is ' : 'files are ' ) + why );
 		} );
 		return parts.length ? parts.join( ', ' ) : 'Everything is ready to upload.';
-	}
-
-	/* --------------------------------------------------------- duplicates */
-
-	// Hashing means reading the whole file, so keep it off the very large ones.
-	var MAX_HASH_BYTES = 120 * 1024 * 1024;
-
-	function sha1Hex( file ) {
-		if ( !window.crypto || !window.crypto.subtle || file.size > MAX_HASH_BYTES ) {
-			return Promise.resolve( null );
-		}
-		return file.arrayBuffer().then( function ( buffer ) {
-			return window.crypto.subtle.digest( 'SHA-1', buffer );
-		} ).then( function ( digest ) {
-			return Array.prototype.map.call( new Uint8Array( digest ), function ( b ) {
-				return ( '0' + b.toString( 16 ) ).slice( -2 );
-			} ).join( '' );
-		} ).catch( function () {
-			return null;
-		} );
-	}
-
-	/**
-	 * Ask Commons whether these exact bytes are already there.
-	 *
-	 * The Commons Android app marks pictures already uploaded in its own file
-	 * picker; this is that idea, done before a single byte is transported
-	 * rather than after. The API takes one hash per query, so this is a
-	 * deliberate, explicit action and not something that runs on its own.
-	 *
-	 * @param {Object[]} list
-	 * @return {Promise<number>} how many duplicates were found
-	 */
-	function checkDuplicates( list ) {
-		var found = 0;
-		// Hashing reads every byte of every file and asks Commons about each
-		// one in turn, so a batch of thirty takes a while. The only sign it
-		// was happening was on the button that owns the work, which lives in
-		// the hidden container: what the user meets is the menu entry, and
-		// that said nothing at all from the press to the answer. Reported
-		// 2026-09-25 as Find doing nothing.
-		hashedDone = 0;
-		hashedTotal = list.length;
-		return list.reduce( function ( chain, job ) {
-			return chain.then( function () {
-				if ( !blobs[ job.id ] || job.state === STATES.DONE ) {
-					return null;
-				}
-				// Hash what will actually be sent. With an EXIF edit pending,
-				// the bytes on their way to Commons are not the bytes on disk,
-				// and the server compares the ones it receives.
-				return $.when( fileForUpload( job ) ).then( function ( file ) {
-					return sha1Hex( file );
-				} ).then( function ( hash ) {
-					if ( !hash ) {
-						return null;
-					}
-					return api.get( {
-						action: 'query', list: 'allimages', aisha1: hash,
-						ailimit: 1, formatversion: 2
-					} ).then( function ( data ) {
-						var hit = ( data.query.allimages || [] )[ 0 ];
-						job.duplicateOf = hit ? hit.title : null;
-						saveJob( job );
-						if ( hit ) {
-							found++;
-						}
-						if ( rows[ job.id ] ) {
-							rows[ job.id ].refreshStatus();
-						}
-					} );
-				} );
-			} ).catch( function () {
-				return null;                 // one bad file must not stop the rest
-			} ).then( function () {
-				hashedDone++;
-				updateSummary();             // which is what draws the count
-			} );
-		}, Promise.resolve() ).then( function () {
-			return found;
-		} );
 	}
 
 	/* --------------------------------------------------------- title check */
@@ -6783,7 +6632,6 @@
 			lang: '',                        // description language; '' follows the interface
 			showLog: false,
 			showNearby: true,
-			showDuplicates: true,
 			// Whether a row opens with source, author, licence, location and
 			// "Other information" already on screen. Remembered, because the
 			// people who need one of those fields need it on every file.
@@ -6839,7 +6687,7 @@
 		if ( !stored || typeof stored !== 'object' || Array.isArray( stored ) ) {
 			return out;
 		}
-		[ 'showLog', 'showNearby', 'showDuplicates', 'showAllFields',
+		[ 'showLog', 'showNearby', 'showAllFields',
 			'reuseCategories', 'sortLanguages', 'keepBytes', 'licensesSeeded',
 			'prestash', 'tidyPublished' ].forEach( function ( key ) {
 				if ( typeof stored[ key ] === 'boolean' ) {
@@ -7010,19 +6858,6 @@
 				!dialog.$setup.is( ':visible' ) );
 			if ( settings.showLog && dialog.$logText ) {
 				renderLog();
-			}
-		}
-		if ( dialog.dupButton ) {
-			// The button lives in the hidden container that keeps the menu
-			// items' behaviour alive, so hiding it hid nothing. What the user
-			// meets is the entry in the Find menu.
-			dialog.dupButton.toggle( settings.showDuplicates !== false );
-			if ( dialog.findMenu ) {
-				dialog.findMenu.getMenu().getItems().forEach( function ( item ) {
-					if ( item.getData() === 'dupes' ) {
-						item.toggle( settings.showDuplicates !== false );
-					}
-				} );
 			}
 		}
 		Object.keys( rows ).forEach( function ( id ) {
@@ -8235,10 +8070,6 @@
 			// promise was what kept it being sent again.
 			notes.push( 'It could not be sent ahead of time. It will go with ' +
 				'the rest when you press Publish' );
-		}
-		if ( job.duplicateOf ) {
-			notes.push( 'Already on Commons as ' + job.duplicateOf +
-				'. Publish it anyway with the button on this row, or remove it' );
 		}
 		if ( job.nameProblem ) {
 			notes.push( job.nameProblem );
@@ -10917,39 +10748,6 @@
 				'file in it that this list is waiting for is attached again, and ' +
 				'nothing new is added.' );
 		}
-		if ( dialog.selectionMenu ) {
-			// A menu called "With selected" that opens with nothing selected,
-			// and worse, with nothing in the list at all, offers work that
-			// cannot be done and says nothing about why. It is disabled unless
-			// there is a selection to act on. The two entries that used to keep
-			// it alive without one were never "with selected" actions. Managing
-			// presets is now its own button, and picking a group by time is a
-			// way of MAKING a selection, so it sits with the other checks.
-			dialog.selectionMenu.setDisabled( !selected );
-			dialog.selectionMenu.setTitle( selected ? '' :
-				( jobs.length ? 'Tick some files first' : 'Add some files first' ) );
-			dialog.selectionMenu.setLabel( selected ?
-				'With ' + plural( selected, 'selected file' ) : 'With selected' );
-			// How many of the ticked files would actually go, which is the
-			// number worth knowing before pressing it and the one that differs
-			// from "the ones I ticked".
-			var goNow = selectedJobs().filter( eligibleSoon ).length;
-			dialog.selectionMenu.getMenu().getItems().forEach( function ( item ) {
-				if ( item.getData() === 'publish' ) {
-					// Not disabled when nothing can go. OOUI will not choose a
-					// disabled item, so greying it out here made the handler's
-					// "none of these can go yet, and here is why" unreachable,
-					// which is the one moment the user needs it.
-					item.setDisabled( !selected );
-					item.setLabel( goNow ?
-						'Publish ' + plural( goNow, 'file' ) +
-							' now, and nothing else' :
-						'Publish these files now, and nothing else' );
-					return;
-				}
-				item.setDisabled( !selected );
-			} );
-		}
 		if ( dialog.presetButton ) {
 			// Presets can be written and edited with an empty list; only
 			// applying one needs files, and those buttons say so themselves.
@@ -10957,7 +10755,9 @@
 		}
 		if ( dialog.renameButton ) {
 			dialog.renameButton.setDisabled( !selected );
-			dialog.renameButton.setTitle( '' );
+			dialog.renameButton.setTitle( selected ? '' :
+				( jobs.length ? 'Tick the files to name first' :
+					'Add some files first' ) );
 		}
 		// The rename panel is open above the list with every checkbox still
 		// live, so a tick changes what it is promising.
@@ -10978,63 +10778,10 @@
 					'have not described yet are still safe to work on.' :
 				'Tick the files to publish first' );
 		}
-		if ( dialog.dupButton ) {
-			dialog.dupButton.setDisabled( hashing || !withBytes );
-			dialog.dupButton.setTitle( hashing ?
-				'Comparing them with Commons now' :
-				withBytes ? '' :
-					'The files have to be loaded before they can be hashed' );
-		}
-		if ( dialog.sessionButton ) {
-			var datable = jobs.filter( function ( j ) {
-				return ( j.exifNow || {} ).timestamp;
-			} ).length;
-			dialog.sessionButton.setDisabled( datable < 2 );
-			dialog.sessionButton.setTitle( datable < 2 ?
-				'Groups are worked out from the EXIF timestamps' : '' );
-		}
 		if ( dialog.clearButton ) {
 			dialog.clearButton.setDisabled( !count.done );
 			dialog.clearButton.setTitle( count.done ? '' :
 				'Nothing has been published yet' );
-		}
-		if ( dialog.findMenu ) {
-			// Read from the buttons that own the work, after they have been
-			// given their state, rather than kept as a second copy of their
-			// rules: the session rule was written out twice and only the
-			// button's copy carried the sentence saying why.
-			//
-			// And the reason goes INTO the entry. It used to be said out loud
-			// on being chosen, on the grounds that a greyed line cannot
-			// explain itself, but an mw.notify reading "Groups are worked out
-			// from the EXIF timestamps" is a fragment that appears in the
-			// corner and goes away again: reported 2026-09-25 as Find doing
-			// nothing at all. A greyed line CAN explain itself if the reason
-			// is written on it, and then it explains itself before it is
-			// pressed rather than after.
-			var doors = { dupes: dialog.dupButton, session: dialog.sessionButton };
-			dialog.findMenu.getMenu().getItems().forEach( function ( item ) {
-				var target = doors[ item.getData() ],
-					base = FIND_LABELS[ item.getData() ];
-				if ( !target || !base ) {
-					return;
-				}
-				var why = target.isDisabled() ? target.getTitle() : '';
-				item.setDisabled( !!why );
-				item.setLabel( why ? base + ' (' + why + ')' : base );
-			} );
-			// Work started from this menu is counted on the menu. It is the
-			// one thing on screen the user pressed, and the alternative was
-			// half a minute of nothing.
-			dialog.findMenu.setLabel( hashing ?
-				'Comparing ' + hashedDone + ' of ' +
-					plural( hashedTotal, 'file' ) + '\u2026' :
-				'Find' );
-			// The whole menu is about the files, so with no files it is about
-			// nothing. Disabled rather than hidden: a control that vanishes is
-			// a control the user goes looking for.
-			dialog.findMenu.setDisabled( !jobs.length );
-			dialog.findMenu.setTitle( jobs.length ? '' : 'Add some files first' );
 		}
 		if ( dialog.headCount ) {
 			dialog.headCount.setLabel( selected ?
@@ -11042,28 +10789,30 @@
 				plural( jobs.length, 'file' ) );
 			dialog.$listHead.toggle( jobs.length > 0 &&
 				!dialog.$setup.is( ':visible' ) );
+			// One bin, and what it removes follows the ticks, which is how
+			// Publish beside it reads them too. It was a bin for the ticked
+			// files AND a "Remove all 18" beside the count, and the two read
+			// as the same offer twice: "el link de Remove all 18 tambien es
+			// redundante con el otro boton a la derecha" (2026-09-25).
 			var removable = selectedJobs().filter( function ( j ) {
-				return j.state !== STATES.DONE;
-			} ).length;
-			dialog.headRemoveAll.setDisabled( !removable );
-			dialog.headRemoveAll.setTitle( removable ?
-				'Remove ' + plural( removable, 'ticked file' ) :
-				'Tick files to remove them' );
-			// The list-level action, said as a sentence rather than hidden in
-			// a tooltip on an icon. Hidden when there is nothing to empty.
-			var inList = jobs.filter( function ( j ) {
-				return j.state !== STATES.DONE;
-			} ).length;
-			dialog.headRemoveList.toggle( inList > 0 );
-			dialog.headRemoveList.setLabel(
-				dialog.headRemoveList.confirming ?
-					'Press again to remove all ' + inList :
-					'Remove all ' + inList );
-			dialog.headRemoveList.setTitle( dialog.headRemoveList.confirming ?
-				'This takes the whole list out of the queue. Nothing is ' +
-					'deleted on Commons and Undo is offered afterwards.' :
-				'Take every file out of this list. The ones already published ' +
-					'stay, and nothing is deleted on Commons.' );
+					return j.state !== STATES.DONE;
+				} ).length,
+				inList = jobs.filter( function ( j ) {
+					return j.state !== STATES.DONE;
+				} ).length;
+			dialog.headRemoveAll.setDisabled( !inList );
+			dialog.headRemoveAll.setTitle( !inList ?
+				'Nothing here to remove' :
+				dialog.headRemoveAll.confirming ?
+					'Press again to take all ' + inList + ' out of the list' :
+					removable ?
+						'Remove ' + plural( removable, 'ticked file' ) :
+						'Take all ' + inList + ' out of this list. The ones ' +
+							'already published stay, and nothing is deleted ' +
+							'on Commons.' );
+			dialog.headRemoveAll.setFlags( {
+				destructive: true, primary: !!dialog.headRemoveAll.confirming
+			} );
 		}
 		// ONE notice, showing the most urgent thing there is to say. Three
 		// stacked message boxes, each repeating a clause the summary line
@@ -11243,10 +10992,15 @@
 		// button IS the publish step. The count says how many are ready, which
 		// is the number that differs from "all of them" and the one people are
 		// surprised by afterwards.
+		var tickedGo = paused && selected ?
+			selectedJobs().filter( eligibleSoon ).length : 0;
 		dialog.startButton
 			.setLabel( !paused ? 'Pause' :
-				( readyToStart ? 'Publish ' + plural( readyToStart, 'file' ) :
-					'Publish' ) )
+				selected ?
+					( tickedGo ? 'Publish ' + plural( tickedGo, 'ticked file' ) :
+						'Publish the ticked files' ) :
+					( readyToStart ? 'Publish ' + plural( readyToStart, 'file' ) :
+						'Publish' ) )
 			// The array form of setFlags only adds; passing [] left the button
 			// blue and shouting "Pause" as the call to action.
 			.setFlags( { primary: paused, progressive: paused } );
@@ -11452,33 +11206,6 @@
 			} );
 		}
 
-		dlg.folderButton = new OO.ui.ButtonWidget( {
-			icon: 'folderPlaceholder',
-			label: folderPickingSupported() ?
-				'Add a folder (remembered for next time)' : 'Add a folder',
-			// Browsers without the File System Access API can only do this
-			// through the directory upload control, and that control makes the
-			// browser ask "Upload N files to this site?", its own wording, not
-			// ours, and not suppressible. Saying what it means beforehand is
-			// the only honest thing available. The files are read into the list
-			// here, and nothing leaves the machine until Publish.
-			title: folderPickingSupported() ? '' :
-				'Your browser will ask to confirm the folder. Nothing is sent ' +
-				'to Commons until you press Publish.'
-		} );
-		loadSiteLimits();                    // so the folder filter has its list
-		dlg.folderButton.on( 'click', function () {
-			// Adding, not replacing: a batch that came off three cards is one
-			// batch, and no browser lets you pick more than one folder in a
-			// single dialog, so pressing this again is how you say "and that one
-			// too". Dropping several at once is the other way.
-			var picked = folderPickingSupported() ? pickFolder() : pickFolderByInput();
-			picked.then( function ( files ) {
-				addFiles( files );
-				updateFolderBar();
-			} ).catch( function () {} );      // the user cancelled the picker
-		} );
-
 		// The way back that needs nothing to have been remembered at all.
 		//
 		// Pointing at the folder a batch came from rebinds every file in it by
@@ -11586,6 +11313,16 @@
 			label: 'Publish', flags: [ 'primary', 'progressive' ]
 		} );
 		dlg.startButton.on( 'click', function () {
+			// Ticked files are what Publish means while there are any. It used
+			// to be an entry in a menu called "With 3 selected" saying the same
+			// word as the button beside it, which is two controls for one idea:
+			// "ya para eso existe el boton publish" (2026-09-25). The button
+			// says which of the two it will do, and the bin beside the list
+			// reads the ticks the same way.
+			if ( paused && selectedJobs().length ) {
+				dlg.publishSelectedButton.emit( 'click' );
+				return;
+			}
 			// A disabled primary action at the end of a long form tells the user
 			// nothing. If nothing can start, say why and open the offending
 			// rows. This is what the "Check batch" button used to be for, and
@@ -11681,40 +11418,6 @@
 
 		// "Session" already means the login session in this dialog, and both
 		// meanings can be on screen at once.
-		dlg.sessionButton = new OO.ui.ButtonWidget( { label: 'Group by time taken…' } );
-		dlg.sessionButton.on( 'click', function () {
-			if ( dlg.$sessions.is( ':visible' ) ) {
-				dlg.$sessions.hide();
-				return;
-			}
-			var groups = groupBySession( jobs );
-			dlg.$stickyPanels.append( dlg.$sessions );
-			dlg.$sessions.empty().show();
-			if ( groups.length < 2 ) {
-				dlg.$sessions.text( groups.length === 1 ?
-					'The whole batch was taken in one go.' :
-					'Nothing to group yet.' );
-				return;
-			}
-			dlg.$sessions.append( $( '<div>' ).addClass( 'cbu-nearby-head' ).text(
-				'The timestamps split this batch into ' +
-				plural( groups.length, 'group' ) + '. Pick one to select its files:' ) );
-			groups.forEach( function ( group ) {
-				var pick = new OO.ui.ButtonWidget( { label: sessionLabel( group ) } );
-				pick.on( 'click', function () {
-					jobs.forEach( function ( j ) {
-						if ( rows[ j.id ] ) {
-							rows[ j.id ].check.setSelected( group.jobs.indexOf( j ) !== -1 );
-						}
-					} );
-					dlg.$sessions.hide();
-					mw.notify( plural( group.jobs.length, 'file' ) + ' selected.' );
-				} );
-				dlg.$sessions.append( $( '<div>' ).addClass( 'cbu-nearby-item' )
-					.append( pick.$element ) );
-			} );
-		} );
-
 		/**
 		 * The editor for one preset, used for a new one and for an existing one.
 		 *
@@ -12582,7 +12285,12 @@
 				.append( blank.$element, asJson.$element ) );
 		}
 
-		dlg.renameButton = new OO.ui.ButtonWidget( { label: 'Name the selected…' } );
+		// On the toolbar in its own right since 2026-09-25. It was the second
+		// of two entries in a menu, and the first of those was the button
+		// beside it, so the menu was a lid over one thing.
+		dlg.renameButton = new OO.ui.ButtonWidget( {
+			label: 'Name the ticked files\u2026', icon: 'edit'
+		} );
 		dlg.renameButton.on( 'click', function () {
 			dlg.$stickyPanels.append( dlg.$rename );
 			dlg.$rename.empty().show();
@@ -12754,13 +12462,13 @@
 				return entry.job;
 			} );
 			mw.notify( describeReport( report ), {
-				type: report.noDescription.length || report.duplicate.length ||
+				type: report.noDescription.length ||
 					stopped.length ? 'warn' : 'success'
 			} );
 			// "See the rows" is useless advice in a list of three hundred. Mark
 			// them, take the user to the first one, and offer to hide the rest.
 			var offenders = [].concat( report.unacceptable || [], report.noLicense || [],
-				report.noDescription, report.duplicate, report.nameTaken,
+				report.noDescription, report.nameTaken,
 				report.clashing || [], report.missingTemplate || [],
 				// A file stopped by an error has nothing wrong with its fields,
 				// so it was in none of these lists and the user was told to
@@ -12792,43 +12500,6 @@
 				plural( offenders.length, 'file needing attention',
 					'files needing attention' ) );
 		}
-
-		dlg.dupButton = new OO.ui.ButtonWidget( { label: 'Check for duplicates' } );
-		dlg.dupButton.on( 'click', function () {
-			hashing = true;
-			dlg.dupButton.setDisabled( true ).setLabel( 'Comparing with Commons…' );
-			checkDuplicates( jobs ).catch( function () {
-				return 0;
-			} ).then( function ( found ) {
-				hashing = false;
-				dlg.dupButton.setDisabled( false ).setLabel( 'Check for duplicates' );
-				var dupes = jobs.filter( function ( job ) {
-					return job.duplicateOf;
-				} );
-				markOffenders( dupes );
-				if ( dupes.length <= 1 ) {
-					dlg.onlyProblems.setValue( false );
-				}
-				// Outside the "found some" branch on purpose. markOffenders()
-				// has just cleared the flag on every file, so a check that
-				// found nothing used to leave the filter on screen with its
-				// old count, and pressing it then hid all three hundred rows
-				// and showed an empty list. The batch check already does this
-				// unconditionally; only this path was asymmetric.
-				flagsFromCheck = true;
-			dlg.onlyProblems.toggle( dupes.length > 1 );
-				if ( dupes.length ) {
-					focusJob( dupes[ 0 ] );
-					dlg.onlyProblems.setLabel( 'Show only the ' +
-						plural( dupes.length, 'file already on Commons',
-							'files already on Commons' ) );
-				}
-				mw.notify( found ?
-					plural( found, 'file' ) + ' already on Commons.' :
-					'None of these files is on Commons yet.' );
-				updateSummary();
-			} );
-		} );
 
 		dlg.clearButton = new OO.ui.ButtonWidget( {
 			label: 'Remove the published files from this list'
@@ -12880,74 +12551,6 @@
 		dlg.notice.$element.attr( 'id', 'cbu-shared-problem' );
 		dlg.notice.toggle( false );
 
-		// Three jobs, three groups: run the queue, act on what is ticked, look
-		// the batch over. Seven buttons in one undifferentiated row made them
-		// all look equally important, which none of them are.
-		// Eleven buttons in a row is a wall, and nine of them are greyed out most
-		// of the time. What is always useful stays a button; everything that
-		// acts on a selection goes behind one menu, which also gives those
-		// actions room for a plain sentence instead of a clipped label.
-		dlg.selectionMenu = new OO.ui.ButtonMenuSelectWidget( {
-			icon: 'menu',
-			label: 'With selected',
-			menu: { items: [
-				new OO.ui.MenuOptionWidget( { data: 'publish',
-					label: 'Publish these files now, and nothing else' } ),
-				new OO.ui.MenuOptionWidget( { data: 'rename',
-					label: 'Name them from one pattern' } )
-			] }
-		} );
-		dlg.selectionMenu.getMenu().on( 'choose', function ( item ) {
-			var action = item.getData();
-			dlg.selectionMenu.getMenu().selectItem( null );
-			if ( action === 'publish' ) {
-				dlg.publishSelectedButton.emit( 'click' );
-			} else if ( action === 'rename' ) {
-				dlg.renameButton.emit( 'click' );
-			}
-		} );
-
-		/*
-		 * The two ways of looking through the batch, and nothing else.
-		 *
-		 * It was called "Check", and by the time the batch check itself had
-		 * gone, what stood under that name was one real check, one way of
-		 * picking a group, and "Remove the published files from this list",
-		 * which is not a check at all and already had two other doors: the
-		 * button in the sticky bar that counts them, and the setting that
-		 * sweeps them a few seconds after each one lands. Reported as a
-		 * control that still did not mean much, which it was.
-		 *
-		 * What is left are two questions about the files in front of you, so
-		 * that is the name.
-		 */
-		dlg.findMenu = new OO.ui.ButtonMenuSelectWidget( {
-			icon: 'search',
-			label: 'Find',
-			menu: { items: [
-				new OO.ui.MenuOptionWidget( { data: 'dupes',
-					label: FIND_LABELS.dupes } ),
-				new OO.ui.MenuOptionWidget( { data: 'session',
-					label: FIND_LABELS.session } )
-			] }
-		} );
-		dlg.findMenu.getMenu().on( 'choose', function ( item ) {
-			var action = item.getData();
-			dlg.findMenu.getMenu().selectItem( null );
-			var target = action === 'dupes' ? dlg.dupButton : dlg.sessionButton;
-			// Every entry goes through the same door. Two of them used to
-			// return in silence when their button could not work, and the
-			// button knew why: updateSummary writes a sentence onto it. But
-			// those buttons live in a hidden container, so the sentence was a
-			// tooltip nobody could ever hover. It is said out loud now.
-			if ( target.isDisabled() ) {
-				mw.notify( target.getTitle() || 'That cannot be done yet.',
-					{ type: 'warn' } );
-				return;
-			}
-			target.emit( 'click' );
-		} );
-
 		var bar = new OO.ui.HorizontalLayout( {
 			classes: [ 'cbu-toolbar' ],
 			// Start on the left where the eye lands, the two menus next, the
@@ -12956,30 +12559,28 @@
 			// list header, beside the boxes it ticks.
 			items: [
 				dlg.startButton,
-				dlg.selectionMenu,
+				dlg.renameButton,
 				dlg.presetButton,
-				dlg.findMenu,
 				dlg.onlyProblems,
 				new OO.ui.Widget( { classes: [ 'cbu-toolbar-gap' ] } ),
 				dlg.setupButton
 			]
 		} );
-		// Kept alive off screen: the menu items above are their only trigger now,
-		// but every one of them owns real behaviour and its own disabled state.
+		// Kept alive off screen. Nothing on the toolbar triggers these, and
+		// both own real behaviour and their own disabled state: clearButton is
+		// what the sticky bar and the automatic sweep press, and
+		// publishSelectedButton is what Publish does when files are ticked.
 		dlg.$hidden = $( '<div>' ).css( 'display', 'none' ).append(
-			dlg.sessionButton.$element,
-			dlg.renameButton.$element,
-			dlg.dupButton.$element,
 			dlg.clearButton.$element, dlg.publishSelectedButton.$element
 		);
-		dlg.folderBar = new OO.ui.HorizontalLayout( {
-			items: [ dlg.folderButton ]
-		} );
-		// Dragging folders in is the route that asks nothing at all, and it is
-		// the only way to choose several at once, so it is worth a line.
+		// "Add a folder" used to sit here as a third way of doing what the
+		// picker and a drop already do, and it was the one that made the panel
+		// read as a choice to be made: "creo que agrega un nivel de complejidad
+		// y confusion" (2026-09-25). A folder still comes in whole by being
+		// dragged onto this panel, which asks nothing and takes several at
+		// once, so that is what the line under the button says.
 		dlg.$dropHint = $( '<div>' ).addClass( 'cbu-drop-hint' ).text(
-			'You can also drag files and folders straight in, several folders ' +
-			'at once if you like.' );
+			'Or drag them in, whole folders included, several at a time.' );
 
 		dlg.$setup = $( '<div>' ).addClass( 'cbu-settings' ).hide();
 		// The batch fields that used to sit here, template, licence, source,
@@ -13002,7 +12603,6 @@
 			reuseCats = new OO.ui.CheckboxInputWidget(),
 			sortLangs = new OO.ui.CheckboxInputWidget(),
 			showNearby = new OO.ui.CheckboxInputWidget(),
-			showDuplicates = new OO.ui.CheckboxInputWidget(),
 			keepBytesBox = new OO.ui.CheckboxInputWidget(),
 			prestashBox = new OO.ui.CheckboxInputWidget(),
 			tidyBox = new OO.ui.CheckboxInputWidget(),
@@ -13038,7 +12638,6 @@
 			reuseCats.setSelected( settings.reuseCategories !== false );
 			sortLangs.setSelected( !!settings.sortLanguages );
 			showNearby.setSelected( settings.showNearby !== false );
-			showDuplicates.setSelected( settings.showDuplicates !== false );
 			keepBytesBox.setSelected( settings.keepBytes !== false );
 			prestashBox.setSelected( settings.prestash !== false );
 			tidyBox.setSelected( settings.tidyPublished !== false );
@@ -13071,7 +12670,6 @@
 			settings.reuseCategories = reuseCats.isSelected();
 			settings.sortLanguages = sortLangs.isSelected();
 			settings.showNearby = showNearby.isSelected();
-			settings.showDuplicates = showDuplicates.isSelected();
 			settings.keepBytes = keepBytesBox.isSelected();
 			settings.prestash = prestashBox.isSelected();
 			settings.tidyPublished = tidyBox.isSelected();
@@ -13117,7 +12715,7 @@
 		}
 
 		[ themeInput, showLog, showAllFields, reuseCats, sortLangs, showNearby,
-			showDuplicates, keepBytesBox, prestashBox, tidyBox, chunkInput
+			keepBytesBox, prestashBox, tidyBox, chunkInput
 			]
 			.forEach( function ( widget ) {
 				widget.on( 'change', readSettingsForm );
@@ -13255,9 +12853,6 @@
 				} ),
 				new OO.ui.FieldLayout( showNearby, {
 					label: 'Nearby subjects with no image', align: 'inline',
-					classes: [ 'cbu-opt' ] } ),
-				new OO.ui.FieldLayout( showDuplicates, {
-					label: 'The duplicate check', align: 'inline',
 					classes: [ 'cbu-opt' ] } ),
 				new OO.ui.FieldLayout( showLog, {
 					label: 'A running log of everything the tool does',
@@ -13403,14 +12998,43 @@
 			icon: 'trash', framed: false, flags: [ 'destructive' ],
 			title: 'Remove the ticked files'
 		} );
+		dlg.headRemoveAll.confirming = false;
+		function unaskRemoveList() {
+			dlg.headRemoveAll.confirming = false;
+			clearTimeout( dlg.headRemoveAll.timer );
+			updateSummary();
+		}
+		dlg.unaskRemoveList = unaskRemoveList;
 		dlg.headRemoveAll.on( 'click', function () {
-			if ( dlg.unaskRemoveList ) {
-				dlg.unaskRemoveList();
-			}
-			var ticked = selectedJobs(),
-				doomed = ticked.filter( function ( job ) {
+			var ticked = selectedJobs();
+			if ( !ticked.length ) {
+				// Nothing ticked means the list itself, and a hundred and
+				// fifty rows is not something to lose to one stray click, so
+				// it asks twice. Undo is offered afterwards as well, but a
+				// toast you have to catch is not a substitute for being asked.
+				var whole = jobs.filter( function ( job ) {
 					return job.state !== STATES.DONE;
 				} );
+				if ( !whole.length ) {
+					return;
+				}
+				if ( !dlg.headRemoveAll.confirming ) {
+					dlg.headRemoveAll.confirming = true;
+					dlg.headRemoveAll.timer = setTimeout( unaskRemoveList, 6000 );
+					updateSummary();
+					return;
+				}
+				unaskRemoveList();
+				removeJobs( whole, 'the whole list, ' + plural( whole.length, 'file' ) );
+				// Published rows are not part of this. They leave on their own
+				// a few seconds after they land, and the one thing worse than
+				// a list that will not empty is one that empties the receipts.
+				return;
+			}
+			unaskRemoveList();
+			var doomed = ticked.filter( function ( job ) {
+				return job.state !== STATES.DONE;
+			} );
 			if ( !doomed.length ) {
 				return;
 			}
@@ -13421,65 +13045,13 @@
 			var kept = ticked.length - doomed.length;
 			if ( kept ) {
 				mw.notify( plural( kept, 'published file' ) + ' stayed. They go ' +
-					'on their own a few seconds after they land, or with ' +
-					'"Remove the published files from this list" in the Check menu.' );
+					'on their own a few seconds after they land, or with the ' +
+					'button in the bar above that counts them.' );
 			}
-		} );
-
-		/*
-		 * Emptying the LIST is its own action, and it says so.
-		 *
-		 * It used to be "tick the select-all box, then press the bin", which
-		 * the comment above defended as the rule every list with checkboxes
-		 * follows. It is, and it was still wrong here. Reported 2026-09-20:
-		 * with a bin on every row, a second bin at the top reads as the bin
-		 * for the whole list, and what it actually did was hidden in a
-		 * tooltip on an icon that was grey most of the time.
-		 *
-		 * So the two are separated by where they sit rather than by hovering.
-		 * This one lives with the count, on the left, where a statement about
-		 * the whole list belongs, and it is a sentence with a number in it.
-		 * The bin stays in the column of the per-row bins and goes on meaning
-		 * the ticked files, which is what that column means everywhere else.
-		 *
-		 * Two presses, because a hundred and fifty rows is not something to
-		 * lose to one stray click. Undo is offered afterwards as well, but a
-		 * toast you have to catch is not a substitute for being asked.
-		 */
-		dlg.headRemoveList = new OO.ui.ButtonWidget( {
-			label: 'Remove all', framed: false, flags: [ 'destructive' ]
-		} );
-		dlg.headRemoveList.confirming = false;
-		function unaskRemoveList() {
-			dlg.headRemoveList.confirming = false;
-			clearTimeout( dlg.headRemoveList.timer );
-			updateSummary();
-		}
-		dlg.unaskRemoveList = unaskRemoveList;
-		dlg.headRemoveList.on( 'click', function () {
-			var doomed = jobs.filter( function ( job ) {
-				return job.state !== STATES.DONE;
-			} );
-			if ( !doomed.length ) {
-				return;
-			}
-			if ( !dlg.headRemoveList.confirming ) {
-				dlg.headRemoveList.confirming = true;
-				dlg.headRemoveList.timer = setTimeout( unaskRemoveList, 6000 );
-				updateSummary();
-				return;
-			}
-			unaskRemoveList();
-			removeJobs( doomed, 'the whole list, ' +
-				plural( doomed.length, 'file' ) );
-			// Published rows are not part of this. They leave on their own a
-			// few seconds after they land, and the one thing worse than a
-			// list that will not empty is one that empties the receipts too.
 		} );
 
 		dlg.$listHead = $( '<div>' ).addClass( 'cbu-list-head' ).append(
-			$( '<div>' ).addClass( 'cbu-head-main' ).append( dlg.headCount.$element,
-				dlg.headRemoveList.$element ),
+			$( '<div>' ).addClass( 'cbu-head-main' ).append( dlg.headCount.$element ),
 			$( '<div>' ).addClass( 'cbu-actions-col' ).append(
 				dlg.headSelectAll.$element, dlg.headRemoveAll.$element
 			)
@@ -13517,11 +13089,21 @@
 		// they are misleading: the tool would be inviting work in a place that
 		// is not about the work.
 		dlg.$queue = $( '<div>' ).addClass( 'cbu-screen-queue' ).append(
+			$( '<div>' ).addClass( 'cbu-intro' ).append(
+				$( '<div>' ).addClass( 'cbu-intro-title' ).text(
+					'Batch upload, and what it does that UploadWizard does not' ),
+				$( '<ul>' ).addClass( 'cbu-intro-list' ).append(
+					INTRO_POINTS.map( function ( point ) {
+						return $( '<li>' ).append(
+							$( '<b>' ).text( point[ 0 ] + ' ' ),
+							document.createTextNode( point[ 1 ] )
+						)[ 0 ];
+					} )
+				)
+			),
 			$( '<div>' ).addClass( 'cbu-top' ).append(
 				dlg.picker.$element,
-				$( '<div>' ).addClass( 'cbu-top-more' ).append(
-					dlg.folderBar.$element, dlg.$folders
-				),
+				$( '<div>' ).addClass( 'cbu-top-more' ).append( dlg.$folders ),
 				dlg.$dropHint
 			),
 			dlg.notice.$element,
@@ -13807,6 +13389,7 @@
 			[ '.oo-ui-selectFileInputWidget-dropTarget,.oo-ui-selectFileInputWidget-info',
 				'background:#1b1f23;border-color:#54595d;color:#c8ccd1' ],
 			[ '.cbu-top', 'border-color:#54595d' ],
+			[ '.cbu-intro', 'background:#1b1f23;color:#eaecf0' ],
 			[ '.cbu-copy-panel,.cbu-sessions',
 				'background:#1b1f23;border-color:#54595d' ],
 			[ '.cbu-panel-head', 'border-bottom-color:#54595d' ],
@@ -14051,6 +13634,15 @@
 		// control belonging to something else, so the whole panel is centred
 		// on the same axis instead.
 		'.cbu-top .oo-ui-selectFileInputWidget-selectButton{margin:1.2em 0 .6em}',
+		// The introduction is for an empty screen. The moment there are files
+		// the panel carries cbu-has-files and this is in the way of the work.
+		'.cbu-intro{max-width:52em;margin:0 0 1.2em;padding:.9em 1.1em;' +
+			'border-left:4px solid #36c;border-radius:2px;' +
+			'background:var(--background-color-neutral-subtle,#f8f9fa)}',
+		'.cbu-has-files .cbu-intro{display:none}',
+		'.cbu-intro-title{font-weight:bold;margin-bottom:.4em}',
+		'.cbu-intro-list{margin:0;padding-left:1.2em;line-height:1.5}',
+		'.cbu-intro-list li{margin:.25em 0}',
 		'.cbu-top-more{display:flex;gap:1em;align-items:center;flex-wrap:wrap;' +
 			'justify-content:center}',
 		'.cbu-drop-hint{font-size:.9em;color:#54595d;text-align:center}',
@@ -14293,11 +13885,8 @@
 			applyPreset: applyPreset,
 			presetColour: presetColour,
 			TEMPLATES: TEMPLATES,
-			groupBySession: groupBySession,
 			nameFromPattern: nameFromPattern,
 			extensionOf: extensionOf,
-			sessionLabel: sessionLabel,
-			metresBetween: metresBetween,
 			metaFromJpeg: metaFromJpeg,
 			validateBatch: validateBatch,
 			describeReport: describeReport,
