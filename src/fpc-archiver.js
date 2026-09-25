@@ -1390,6 +1390,9 @@
         entry.lastEditDate = entry.lastRevTime ? new Date( entry.lastRevTime ) : entry.startDate;
         entry.cancelled = detectCancellation( wt, entry.tally.support );
         entry.imageCount = estimateImageCount( wt );
+        // Thumbnails included, which estimateImageCount leaves out and which
+        // is how most alternatives are posted.
+        entry.hasAlternatives = !entry.isSet && detectAlternativeFiles( wt ).length > 1;
         entry.gallery = detectGallery( wt );
         // Distinguish bot-added "unreviewed" (awaiting human confirm) from finalized "reviewed".
         entry.unreviewed = findResultTemplate( wt, 'FPC-results-unreviewed' );
@@ -1798,15 +1801,18 @@
      * shows these numbers for the closer to correct and never writes them
      * unseen.
      *
-     * Pictures shown above the first vote belong to the nomination itself, a
-     * crop or a diagram in the nominator's text, and are not versions voted
-     * on apart. One such diagram in an astronomy nomination took every vote
-     * away from the picture that won.
+     * Pictures shown above the first signature belong to the nomination
+     * itself, a crop or a diagram in the nominator's text, and are not
+     * versions voted on apart. One such diagram in an astronomy nomination
+     * took every vote away from the picture that won. The first signature
+     * and not the first vote, because a vote the voter struck is no record,
+     * and an original left with only struck votes and comments would then
+     * lose its alternative.
      *
      * @param {Object[]} records Vote records that count ({kind, lineIndex})
      * @param {Object[]} images alternativeImageLines() output
-     * @param {number} [firstVoteLine] Line of the first vote on the page,
-     *   struck ones included. Taken from `records` when not given.
+     * @param {number} [firstVoteLine] Where the discussion starts, the
+     *   firstSignedLineOf() the page. The first vote in `records` when not given.
      * @return {Object} file -> {support, oppose, neutral}
      */
     function tallyByVersion( records, images, firstVoteLine ) {
@@ -1843,6 +1849,22 @@
     }
 
     /**
+     * The first line of a nomination that carries a signature, where the
+     * discussion starts, or Infinity when there is none.
+     *
+     * @param {string} wt
+     * @return {number}
+     */
+    function firstSignedLineOf( wt ) {
+        var TS = /\d{1,2}:\d{2}, \d{1,2} \w+ \d{4} \(UTC\)/,
+            lines = ( wt || '' ).split( /\n/ );
+        for ( var i = 0; i < lines.length; i++ ) {
+            if ( TS.test( lines[ i ] ) ) return i;
+        }
+        return Infinity;
+    }
+
+    /**
      * The line of the first support, oppose or neutral among `records`, or
      * Infinity when there is none.
      *
@@ -1873,7 +1895,9 @@
         var t = entry.tally;
         var age = entry.ageDays;
         var done = age !== null && age >= VOTING_DAYS;
-        var single = entry.imageCount <= 1;
+        // The rules of the fifth day are for a single picture. FPCBot does
+        // not apply them with alternatives either, whose votes are split.
+        var single = entry.imageCount <= 1 && !entry.hasAlternatives;
         // If bot already wrote an unreviewed result, trust its featured= flag
         // (the bot has its own counter that may include votes my regex misses).
         if ( entry.unreviewed ) {
@@ -2465,7 +2489,7 @@
                 ( entry.wikitext ? extractVoteRecords( entry.wikitext, entry.startDate ).records : [] );
             versionTally = tallyByVersion( allRecords.filter( function ( r ) {
                 return r.kind !== 'comment' && !r.late && r.signer && !r.invalid;
-            } ), images, firstVoteLineOf( allRecords ) );
+            } ), images, firstSignedLineOf( entry.wikitext ) );
         }
         var votesLine = '<b>My tally' + ( hasAlts ? ' (whole page, every version)' : '' ) + ':</b> ' +
             t.support + 'S · ' + t.oppose + 'O · ' + t.neutral + 'N';
@@ -2733,6 +2757,7 @@
                 // again for the chosen version after striking invalid votes.
                 manualTally: hasAlts && anyEdited() ? votesTyped() : null,
                 fieldsTally: hasAlts ? votesFromFields() : null,
+                resultAuto: hasAlts && !resultTouched && !entry.cancelled,
                 date: dateStr
             } );
         } );
@@ -2863,12 +2888,20 @@
                 alternativeImageLines( entry.wikitext ) : [];
             var perVersion = images.length > 1;
             if ( perVersion ) {
-                var own = tallyByVersion( kept, images, firstVoteLineOf( voteRecords ) )[ opts.selectedAlternative ] ||
+                var own = tallyByVersion( kept, images, firstSignedLineOf( entry.wikitext ) )[ opts.selectedAlternative ] ||
                     opts.fieldsTally || counted;
                 T = { support: own.support, oppose: own.oppose, neutral: own.neutral };
                 Object.keys( opts.manualTally || {} ).forEach( function ( k ) {
                     T[ k ] = opts.manualTally[ k ];
                 } );
+                // A Result the panel set itself was judged on counts taken
+                // before the voters were checked, and could promote a picture
+                // left short of seven valid supports once one was struck. It is
+                // judged again on the count that is written. A closer's own
+                // choice stands.
+                if ( opts.resultAuto ) {
+                    result = votesPass( T ) ? 'featured' : 'not featured';
+                }
             }
             var pass = T.support >= 7 && T.support >= 2 * T.oppose;
             // For 5th-day rule on still-active noms only, but at this point we are closing.
@@ -5360,6 +5393,7 @@
                 alternativeImageLines: alternativeImageLines,
                 tallyByVersion: tallyByVersion,
                 firstVoteLineOf: firstVoteLineOf,
+                firstSignedLineOf: firstSignedLineOf,
                 votesPass: votesPass,
                 readyForAutoClose: readyForAutoClose,
                 chosenAlternative: chosenAlternative,

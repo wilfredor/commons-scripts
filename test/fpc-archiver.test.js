@@ -230,6 +230,16 @@ test( 'before any early-close rule applies, the nomination stays open', function
     assert.strictEqual( verdict( 5, 0, 5 ), 'leave open' );
 } );
 
+test( 'no fifth-day rule with alternatives, whose votes are split', function () {
+    // A thumbnail alternative is invisible to imageCount, so the clear-winner
+    // rule offered a close on day 6 that no rule allows.
+    var e = { tally: { support: 10, oppose: 0, neutral: 0 }, ageDays: 6.4, imageCount: 1,
+        hasAlternatives: true, cancelled: null, unreviewed: null };
+    assert.strictEqual( V.computeVerdict( e ).result, 'leave open' );
+    e.ageDays = 9.5;
+    assert.strictEqual( V.computeVerdict( e ).result, 'featured' );
+} );
+
 test( 'fifth-day rules: speedy promote at S>=10 with no opposes, speedy decline at S<=1', function () {
     assert.strictEqual( verdict( 10, 0, 5 ), 'featured' );
     assert.strictEqual( verdict( 12, 0, 5 ), 'featured' );
@@ -564,6 +574,28 @@ test( 'a picture above the first vote is part of the nomination, not a version',
         'File:Burst edit.jpg': { support: 1, oppose: 0, neutral: 0 } } );
     assert.strictEqual( A.firstVoteLineOf( records ), 5 );
     assert.strictEqual( A.firstVoteLineOf( [] ), Infinity );
+} );
+
+test( 'the discussion starts at the first signature, struck votes included', function () {
+    // The original drew only a vote its voter struck and a comment. Counting
+    // from the first live vote made the alternative look like part of the
+    // nomination and handed its eight supports to the original.
+    var wt = [
+        '=== [[:File:T.jpg]] ===',
+        '[[File:T.jpg|frameless]]',
+        '*{{Info}} c/u/n -- [[User:Nom|Nom]] 10:00, 2 September 2026 (UTC)',
+        '*<s>{{Support}}</s> I prefer the alternative below. -- [[User:Nom|Nom]] 10:05, 2 September 2026 (UTC)',
+        '',
+        '==== Alternative ====',
+        '[[File:T brighter.jpg|thumb|x300px]]',
+        '*{{Support}} -- [[User:A|A]] 11:00, 2 September 2026 (UTC)'
+    ].join( '\n' );
+    assert.strictEqual( A.firstSignedLineOf( wt ), 2 );
+    assert.strictEqual( A.firstSignedLineOf( 'no signature' ), Infinity );
+    var images = A.alternativeImageLines( wt );
+    var records = V.extractVoteRecords( wt, START ).records.filter( function ( r ) { return r.kind !== 'comment'; } );
+    assert.deepStrictEqual( A.tallyByVersion( records, images, A.firstSignedLineOf( wt ) )[ 'File:T brighter.jpg' ],
+        { support: 1, oppose: 0, neutral: 0 } );
 } );
 
 test( 'the pass rule is seven supports and twice the opposes', function () {
