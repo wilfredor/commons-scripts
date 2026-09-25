@@ -5797,6 +5797,108 @@ t( 'stepping aside is not the same as closing', function () {
 } );
 
 
+t( 'what the wiki says is shown as a sentence, not as wikitext', function () {
+	// The API does not answer with prose. It answers with the wikitext of a
+	// MediaWiki message, and every place this tool shows an error shows it as
+	// a label, so the user read the apostrophes and the brackets. Reported
+	// 2026-09-24 with the real thing: a global block, which is the longest
+	// and most marked-up message the upload path can produce.
+	var real = "'''Your IP address is in a range that has been " +
+		'[[m:Special:MyLanguage/Global blocks|blocked on all Wikimedia ' +
+		"Foundation wikis]].''' The block was made by " +
+		'[[User:XXBlackburnXx|XXBlackburnXx]]. The reason given is: ' +
+		'[[m:Special:MyLanguage/NOP|Open proxy/Webhost]]: See the ' +
+		'[[m:Special:MyLanguage/WM:OP/H|help page]] if you are affected ' +
+		'* Start of block: 19:15, 28 June 2026 ' +
+		'* Expiration of block: 19:15, 28 June 2031';
+	var said = lib.plainWikitext( real );
+	assert.ok( !/'''|\[\[|\]\]/.test( said ), said );
+	assert.ok( said.indexOf( 'blocked on all Wikimedia Foundation wikis' ) !== -1,
+		'the label of a link is the part that carries the meaning' );
+	assert.ok( said.indexOf( 'Open proxy/Webhost' ) !== -1 );
+	assert.ok( said.indexOf( '. Start of block: 19:15, 28 June 2026' ) !== -1,
+		'a bulleted list inside a one line label reads as sentences' );
+
+	assert.strictEqual( lib.plainWikitext( "''italic'' and '''bold'''" ),
+		'italic and bold' );
+	assert.strictEqual( lib.plainWikitext( '[[Commons:Licensing]]' ),
+		'Commons:Licensing', 'a link with no label keeps its target' );
+	assert.strictEqual( lib.plainWikitext( '[https://example.org/x the page]' ),
+		'the page' );
+	assert.strictEqual( lib.plainWikitext( '[https://example.org/x]' ),
+		'https://example.org/x', 'a bare external link is its address' );
+	assert.strictEqual( lib.plainWikitext( '<div class="x">Careful</div>' ),
+		'Careful' );
+	assert.strictEqual( lib.plainWikitext( '' ), '' );
+	assert.strictEqual( lib.plainWikitext( undefined ), '' );
+	// Left alone: this one is a missing message key, and the blacklist branch
+	// of uploadErrorText recognises it by those very brackets.
+	assert.ok( /⧼/.test( lib.plainWikitext( '⧼titleblacklist-custom-filename⧽' ) ) );
+} );
+
+t( 'a block is explained by its facts, not by its notice', function () {
+	// The wiki explains a block at length: who, why, from when, until when,
+	// which range, where to appeal. None of it is about the file, and all of
+	// it came through as one label. The same answer carries the structured
+	// blockinfo, which is where the sentence is built from.
+	var result = { error: { code: 'blocked',
+		info: "'''Your IP address is in a range that has been blocked.'''",
+		blockinfo: {
+			blockreason: '[[m:Special:MyLanguage/NOP|Open proxy/Webhost]]',
+			blockexpiryformatted: '19:15, 28 June 2031',
+			blockedby: 'XXBlackburnXx'
+		} } };
+	var said = lib.uploadErrorText( 'blocked', result );
+	assert.ok( !/'''|\[\[/.test( said ), said );
+	assert.ok( /not because of the file/.test( said ),
+		'a blocked connection says nothing about the photograph' );
+	assert.ok( said.indexOf( 'Open proxy/Webhost' ) !== -1, 'the reason survives' );
+	assert.ok( said.indexOf( '19:15, 28 June 2031' ) !== -1, 'and so does the end' );
+	assert.ok( /VPN/.test( said ),
+		'and the usual cause of a range block is the usual way out of one' );
+
+	// Recognised by the blockinfo as well as by the code, because a global
+	// block answers with codes of its own.
+	assert.ok( /not because of the file/.test(
+		lib.uploadErrorText( 'globalblocking-blockedtext-range', result ) ) );
+	assert.ok( /not because of the file/.test(
+		lib.uploadErrorText( 'autoblocked', { error: { blockinfo: {} } } ) ) );
+	// And an ordinary error still reads as itself, minus the markup.
+	assert.strictEqual(
+		lib.uploadErrorText( 'abusefilter-warning', { error: {
+			info: "Flagged: see [[Special:AbuseFilter/123|filter 123]]." } } ),
+		'abusefilter-warning: Flagged: see filter 123.' );
+} );
+
+t( 'the shared message can be put away, and comes back for a new one', function () {
+	// It is the only place a problem shared by a hundred and forty files is
+	// stated, so it appears by itself and stays while the problem does. That
+	// is right for a problem being worked on and wrong for one that has been
+	// read, such as a block on the connection, which no amount of looking at
+	// the queue will change. Reported 2026-09-24.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.ok( /classes: \[ 'cbu-notice-close' \]/.test( source ),
+		'there is a way to put it away' );
+	assert.ok( /noticeDismissed = noticeText/.test( source ),
+		'and what is put away is the MESSAGE, not the bar' );
+	assert.ok( /if \( noticeText !== noticeDismissed \)[\s\S]{0,200}noticeDismissed = null/
+		.test( source ),
+	'so a different problem is still said, and the same words later, after ' +
+		'the bar has been empty in between, are said again' );
+	// The rows must go on saying it. Closing a summary is only safe because
+	// the thing it summarises is still written where it applies.
+	assert.ok( /cbu-shared-problem/.test( source ),
+		'the rows still point at what is wrong with them' );
+	// Out of the reading path and with the room made for it, rather than
+	// dropped on top of the sentence.
+	assert.ok( /\.oo-ui-messageWidget\.cbu-notice\{position:relative;padding-right/
+		.test( source ) &&
+		/\.oo-ui-buttonWidget\.cbu-notice-close\{position:absolute/.test( source ),
+	'the corner it sits in is made by the bar, and both rules name the OOUI ' +
+		'class too, because OOUI\'s stylesheet loads after this one' );
+} );
+
 /* ------------------------------------------------- the storage, running */
 
 /*

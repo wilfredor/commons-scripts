@@ -4256,8 +4256,50 @@
 	 * @param {Object} [result] The API answer
 	 * @return {string}
 	 */
+	/**
+	 * What the wiki said, as a sentence rather than as wikitext.
+	 *
+	 * The API does not answer with prose. It answers with the WIKITEXT of a
+	 * MediaWiki message, and every place this tool shows an error shows it as
+	 * a label: the row note, the shared banner, the log. A global block comes
+	 * back as bold markers, interwiki links to meta and a bulleted list of
+	 * dates, all of it read by the user exactly as it is typed on the wiki.
+	 *
+	 * Nothing here renders a page. It takes the words out of the markup and
+	 * leaves everything else alone, which is all a one line label can carry.
+	 *
+	 * @param {string} text
+	 * @return {string}
+	 */
+	function plainWikitext( text ) {
+		return String( text || '' )
+			// The links first: their label is what the sentence is made of.
+			.replace( /\[\[[^\]|]*\|([^\]]*)\]\]/g, '$1' )
+			.replace( /\[\[([^\]]*)\]\]/g, '$1' )
+			.replace( /\[(?:https?:)?\/\/[^\s\]]+[ \t]+([^\]]*)\]/g, '$1' )
+			.replace( /\[((?:https?:)?\/\/[^\s\]]+)\]/g, '$1' )
+			// Bold and italics, the longest marker first or its remains are
+			// read as a shorter one.
+			.replace( /'''''/g, '' )
+			.replace( /'''/g, '' )
+			.replace( /''/g, '' )
+			// The HTML a message carries, such as the div around a block
+			// notice. Bounded, so an apostrophe and a less-than sign in real
+			// prose cannot eat the rest of the sentence. A line break is worth
+			// a space; every other tag is worth nothing, or "Careful</div>."
+			// comes out as "Careful ." with the full stop adrift.
+			.replace( /<br\s*\/?>/gi, ' ' )
+			.replace( /<\/?[a-zA-Z][^<>]{0,200}>/g, '' )
+			// A list inside a one line label reads as a sentence when its
+			// bullets become full stops.
+			.replace( /\s+\*\s+/g, '. ' )
+			.replace( /\s+/g, ' ' )
+			.replace( /^[\s.]+|\s+$/g, '' );
+	}
+
 	function uploadErrorText( code, result ) {
-		var info = ( result && result.error && result.error.info ) || '';
+		var info = plainWikitext( ( result && result.error && result.error.info ) || '' ),
+			block = result && result.error && result.error.blockinfo;
 		// Neither of these comes from Commons. They are what the browser does
 		// when the file on disk stops matching the one it was handed, and the
 		// old wording for them was the single word "http".
@@ -4272,6 +4314,26 @@
 			return 'This file changed on disk while it was being sent. The new ' +
 				'version has been read from the same place, and it will be sent ' +
 				'again from the first byte.';
+		}
+		// A block is never about the file, and the whole message is the wiki
+		// explaining itself at length: who blocked, why, when it started, when
+		// it ends, which range, where to appeal. The facts are in the
+		// structured blockinfo beside it, so the sentence is built from those
+		// and the page of wikitext is not shown at all.
+		if ( block || code === 'blocked' || code === 'autoblocked' ||
+			/^globalblocking-/.test( String( code ) ) ) {
+			var why = plainWikitext( ( block && block.blockreason ) || '' ),
+				until = ( block && ( block.blockexpiryformatted ||
+					block.blockexpiry ) ) || '';
+			return 'Commons refused this, and not because of the file: the ' +
+				'connection or the account is blocked' +
+				( why ? ' (' + why + ')' : '' ) +
+				( !until ? '' :
+					/^(infinit|indefinite|never)/i.test( until ) ?
+						', with no end date' : ', until ' + until ) +
+				'. A block that covers a ' +
+				'whole range of addresses usually means a VPN or a hosting ' +
+				'network, so leaving it and pressing Retry is often all it takes.';
 		}
 		if ( code === 'titleblacklist-forbidden' || /⧼|titleblacklist/.test( info ) ) {
 			return 'Commons refuses this file name: it is one the wiki blacklists ' +
@@ -10677,6 +10739,21 @@
 	 */
 	var flagsFromCheck = false;
 
+	/*
+	 * The one message the user has read and put away.
+	 *
+	 * The bar above the list is the only place a problem shared by a hundred
+	 * and forty files is stated, so it appears by itself and stays while the
+	 * problem does. That is right for a problem being worked on and wrong for
+	 * one that has been read: a block on the connection, say, which no amount
+	 * of looking at the queue will change. It closes now, by the text it was
+	 * showing, so a DIFFERENT problem still speaks, and the same words later,
+	 * after the bar has been empty in between, speak again. Nothing is lost by
+	 * closing it: every row it counts still says what is wrong with it, which
+	 * is why the rows were never allowed to go silent.
+	 */
+	var noticeDismissed = null;
+
 	function markOffenders( offenders ) {
 		var flagged = {};
 		offenders.forEach( function ( job ) {
@@ -11040,8 +11117,16 @@
 				' in a folder takes the whole batch back in one dialog.' };
 		}
 		if ( dialog.notice ) {
+			var noticeText = ( notice && notice.text ) || '';
+			if ( noticeText !== noticeDismissed ) {
+				// Either there is nothing to say, and the next thing said is
+				// said afresh, or what there is to say is not what was put
+				// away.
+				noticeDismissed = null;
+			}
 			// An empty bar is still a bar. It was showing as a blank grey strip.
-			dialog.notice.toggle( !!( notice && notice.text ) );
+			var showNotice = !!noticeText && noticeText !== noticeDismissed;
+			dialog.notice.toggle( showNotice );
 			if ( notice ) {
 				// setType does not return the widget, so this cannot be chained.
 				dialog.notice.setType( notice.type );
@@ -11055,6 +11140,20 @@
 				role: 'status',
 				'aria-live': 'polite'
 			} );
+			// The way to put it away, built fresh beside the groups below for
+			// the same reason: the message it is about changes under it.
+			dialog.notice.$element.find( '.cbu-notice-close' ).remove();
+			if ( showNotice ) {
+				var dismiss = new OO.ui.ButtonWidget( {
+					icon: 'close', framed: false, title: 'Hide this message',
+					classes: [ 'cbu-notice-close' ]
+				} );
+				dismiss.on( 'click', function () {
+					noticeDismissed = noticeText;
+					dialog.notice.toggle( false );
+				} );
+				dialog.notice.$element.append( dismiss.$element );
+			}
 			// One button per group, so the number can be walked rather than
 			// believed. Built fresh each time, because the groups are.
 			dialog.notice.$element.find( '.cbu-group-jump' ).remove();
@@ -12717,7 +12816,9 @@
 		// Closing the tab is a supported way to stop. The metadata and the
 		// filekeys are in IndexedDB, only the bytes are not. Say plainly what
 		// to do to pick the batch back up.
-		dlg.notice = new OO.ui.MessageWidget( { type: 'notice', label: '' } );
+		dlg.notice = new OO.ui.MessageWidget( {
+			type: 'notice', label: '', classes: [ 'cbu-notice' ]
+		} );
 		// A name the rows can point at. Collapsing the sentence off a hundred
 		// and forty rows is only safe for somebody using a screen reader if
 		// each of those rows still SAYS what is wrong with it, and the way to
@@ -13694,6 +13795,18 @@
 			'space-between;gap:1em;margin-bottom:.6em;padding-bottom:.5em;' +
 			'border-bottom:1px solid var(--border-color-base,#c8ccd1)}',
 		'.cbu-panel-title{font-weight:bold}',
+		// The close button sits in the corner of the bar, out of the reading
+		// path, and the room for it is made by the bar rather than taken from
+		// the sentence. Absolute, because whether the widget itself lays its
+		// children out in a row is OOUI's business and changes between
+		// versions.
+		// Both selectors name the OOUI class as well as ours, which is two
+		// classes against one: OOUI's stylesheet loads after this one, so a
+		// rule of equal weight would lose on order alone, and both of these
+		// are on elements OOUI also styles.
+		'.oo-ui-messageWidget.cbu-notice{position:relative;padding-right:2.4em}',
+		'.oo-ui-buttonWidget.cbu-notice-close{position:absolute;top:.2em;' +
+			'right:.2em}',
 		'.cbu-preset-default{background:#36c;color:#fff;border-radius:2px;' +
 			'padding:.1em .5em;font-size:.85em}',
 		'.cbu-settings-body .cbu-panel-head{display:none}',
@@ -14143,6 +14256,7 @@
 			CHUNK_CHOICES: CHUNK_CHOICES,
 			partialStash: partialStash,
 			uploadErrorText: uploadErrorText,
+			plainWikitext: plainWikitext,
 			STATES: STATES,
 			stashEligible: stashEligible,
 			COPYABLE: COPYABLE,
