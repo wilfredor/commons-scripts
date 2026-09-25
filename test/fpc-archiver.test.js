@@ -541,6 +541,37 @@ test( 'each version of a nomination with alternatives gets its own votes', funct
         'File:Lake Louise edit.jpg': { support: 1, oppose: 0, neutral: 0 } } );
 } );
 
+test( 'an image name is read the way the wiki reads the link', function () {
+    // "&amp;" stayed in the name and came back from the dropdown as "&", so
+    // the version's count was never found and the close wrote the page sum.
+    var images = A.alternativeImageLines( '[[File:Pico de Fogo &amp; summit.jpg|500px]]\n' +
+        '*{{Support}} -- [[User:A|A]] 10:00, 2 September 2026 (UTC)\n' +
+        '[[File:Pico_de_Fogo_%26_summit_-_2.jpg|thumb|x300px]]' );
+    assert.deepStrictEqual( images.map( function ( im ) { return im.file; } ),
+        [ 'File:Pico de Fogo & summit.jpg', 'File:Pico de Fogo & summit - 2.jpg' ] );
+} );
+
+test( 'a picture above the first vote is part of the nomination, not a version', function () {
+    // A diagram in the nominator's text took every vote from the picture
+    // that won, an astronomy nomination closed as 0 support.
+    var images = [ { file: 'File:Burst.jpg', line: 1 }, { file: 'File:Diagram.jpg', line: 3 },
+        { file: 'File:Burst edit.jpg', line: 9 } ];
+    var records = [ { kind: 'support', lineIndex: 5, signer: 'A' }, { kind: 'support', lineIndex: 6, signer: 'B' },
+        { kind: 'support', lineIndex: 10, signer: 'C' } ];
+    assert.deepStrictEqual( A.tallyByVersion( records, images ), {
+        'File:Burst.jpg': { support: 2, oppose: 0, neutral: 0 },
+        'File:Diagram.jpg': { support: 0, oppose: 0, neutral: 0 },
+        'File:Burst edit.jpg': { support: 1, oppose: 0, neutral: 0 } } );
+    assert.strictEqual( A.firstVoteLineOf( records ), 5 );
+    assert.strictEqual( A.firstVoteLineOf( [] ), Infinity );
+} );
+
+test( 'the pass rule is seven supports and twice the opposes', function () {
+    assert.strictEqual( A.votesPass( { support: 7, oppose: 3 } ), true );
+    assert.strictEqual( A.votesPass( { support: 7, oppose: 4 } ), false );
+    assert.strictEqual( A.votesPass( { support: 6, oppose: 0 } ), false );
+} );
+
 test( 'a nomination with alternatives is never closed in bulk on its votes', function () {
     function nom( alts, result ) {
         return { status: 'loaded', alreadyClosed: false, isSet: false, verdict: { result: result },
@@ -552,6 +583,11 @@ test( 'a nomination with alternatives is never closed in bulk on its votes', fun
     assert.strictEqual( A.readyForAutoClose( nom( true, 'not featured' ) ), false );
     // A withdrawal does not depend on the votes, so it can still go in bulk.
     assert.strictEqual( A.readyForAutoClose( nom( true, 'withdrawn' ) ), true );
+    // The same file shown twice full size makes parking stop on its image
+    // count, so it cannot go in bulk either.
+    var twice = nom( false, 'featured' );
+    twice.wikitext = '[[File:A.jpg|500x320px]]\n[[File:A.jpg|500x320px]]\n';
+    assert.strictEqual( A.readyForAutoClose( twice ), false );
 } );
 
 test( 'the creator is read from the {{Info}} paragraph and nowhere else', function () {

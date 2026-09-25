@@ -1112,7 +1112,10 @@
     }
 
     function escapeAttr( s ) {
-        return String( s || '' ).replace( /"/g, '&quot;' ).replace( /</g, '&lt;' ).replace( />/g, '&gt;' );
+        // The ampersand first. Left alone, a file name holding "&amp;" came
+        // back from an option's value as "&", so it no longer matched itself.
+        return String( s || '' ).replace( /&/g, '&amp;' ).replace( /"/g, '&quot;' )
+            .replace( /</g, '&lt;' ).replace( />/g, '&gt;' );
     }
 
     function checkQuotaLimits() {
@@ -1770,7 +1773,9 @@
                 var inner = link.slice( 2, -2 );
                 var pxMatch = inner.match( /\|\s*(\d+)\s*px\b/i );
                 if ( pxMatch && parseInt( pxMatch[ 1 ], 10 ) < 100 ) return;
-                var name = inner.split( '|' )[ 0 ].trim().replace( /_/g, ' ' );
+                // Read as MediaWiki reads a link, so "&amp;" or "%27" in the
+                // wikitext gives the file's real name.
+                var name = titleFromWikitext( inner.split( '|' )[ 0 ] );
                 name = name.replace( /^Image:/i, 'File:' );
                 if ( !/^File:/i.test( name ) ) name = 'File:' + name;
                 if ( !MEDIA_RE.test( name ) ) return;
@@ -1793,11 +1798,18 @@
      * shows these numbers for the closer to correct and never writes them
      * unseen.
      *
+     * Pictures shown above the first vote belong to the nomination itself, a
+     * crop or a diagram in the nominator's text, and are not versions voted
+     * on apart. One such diagram in an astronomy nomination took every vote
+     * away from the picture that won.
+     *
      * @param {Object[]} records Vote records that count ({kind, lineIndex})
      * @param {Object[]} images alternativeImageLines() output
+     * @param {number} [firstVoteLine] Line of the first vote on the page,
+     *   struck ones included. Taken from `records` when not given.
      * @return {Object} file -> {support, oppose, neutral}
      */
-    function tallyByVersion( records, images ) {
+    function tallyByVersion( records, images, firstVoteLine ) {
         var out = {};
         images.forEach( function ( im ) {
             out[ im.file ] = { support: 0, oppose: 0, neutral: 0 };
@@ -1805,13 +1817,19 @@
         if ( !images.length ) {
             return out;
         }
+        if ( firstVoteLine === undefined ) {
+            firstVoteLine = firstVoteLineOf( records );
+        }
+        var versions = images.filter( function ( im, i ) {
+            return i === 0 || im.line > firstVoteLine;
+        } );
         // One vote per person and version, the last one, as in tallyVotes().
         // Someone may vote on both versions, and counts once in each.
         var seen = {};
         ( records || [] ).slice().reverse().forEach( function ( r ) {
             if ( r.kind !== 'support' && r.kind !== 'oppose' && r.kind !== 'neutral' ) return;
-            var owner = images[ 0 ].file;
-            images.forEach( function ( im ) {
+            var owner = versions[ 0 ].file;
+            versions.forEach( function ( im ) {
                 if ( im.line <= r.lineIndex ) owner = im.file;
             } );
             if ( r.signer ) {
@@ -1822,6 +1840,32 @@
             out[ owner ][ r.kind ]++;
         } );
         return out;
+    }
+
+    /**
+     * The line of the first support, oppose or neutral among `records`, or
+     * Infinity when there is none.
+     *
+     * @param {Object[]} records
+     * @return {number}
+     */
+    function firstVoteLineOf( records ) {
+        var first = Infinity;
+        ( records || [] ).forEach( function ( r ) {
+            if ( ( r.kind === 'support' || r.kind === 'oppose' || r.kind === 'neutral' ) &&
+                 r.lineIndex < first ) first = r.lineIndex;
+        } );
+        return first;
+    }
+
+    /**
+     * FPC's pass rule, at least seven supports and twice as many as opposes.
+     *
+     * @param {Object} t {support, oppose}
+     * @return {boolean}
+     */
+    function votesPass( t ) {
+        return t.support >= 7 && t.support >= 2 * t.oppose;
     }
 
     function computeVerdict( entry ) {
@@ -2027,8 +2071,11 @@
         // closer's call, and FPCBot leaves it to a person as well. Closing one
         // in bulk wrote the whole-page sum into the result, and the parking
         // that followed then stopped for want of alternative=.
-        if ( ( n.verdict.result === 'featured' || n.verdict.result === 'not featured' ) &&
-             !n.isSet && detectAlternativeFiles( n.wikitext || '' ).length > 1 ) return false;
+        // Both counts, because parking stops on either: the same file shown
+        // twice counts as two images there.
+        if ( ( n.verdict.result === 'featured' || n.verdict.result === 'not featured' ) && !n.isSet &&
+             ( detectAlternativeFiles( n.wikitext || '' ).length > 1 ||
+               ( n.imageCount || estimateImageCount( n.wikitext || '' ) ) > 1 ) ) return false;
         // Cancelled noms require >1 day since last edit (give nominator chance to recant).
         if ( /^(withdrawn|FPXed|FPDed)$/.test( n.verdict.result ) ) {
             var sinceLast = n.lastEditDate ? ( Date.now() - n.lastEditDate.getTime() ) / 86400000 : 0;
@@ -2418,7 +2465,7 @@
                 ( entry.wikitext ? extractVoteRecords( entry.wikitext, entry.startDate ).records : [] );
             versionTally = tallyByVersion( allRecords.filter( function ( r ) {
                 return r.kind !== 'comment' && !r.late && r.signer && !r.invalid;
-            } ), images );
+            } ), images, firstVoteLineOf( allRecords ) );
         }
         var votesLine = '<b>My tally' + ( hasAlts ? ' (whole page, every version)' : '' ) + ':</b> ' +
             t.support + 'S · ' + t.oppose + 'O · ' + t.neutral + 'N';
@@ -2550,9 +2597,14 @@
         preview.className = 'fpc-archiver-info fpc-archiver-preview';
         panel.appendChild( preview );
 
-        // True once the closer types in the vote fields. Picking another
-        // version puts that version's own count back and clears it.
-        var votesEdited = false;
+        // The fields the closer has typed in, one flag per kind, so a
+        // corrected neutral does not freeze the supports at a count taken
+        // before the voters were checked. Picking another version puts that
+        // version's own count back and forgets them.
+        var editedKinds = {};
+        function anyEdited() {
+            return Object.keys( editedKinds ).length > 0;
+        }
         function votesFromFields() {
             var out = { support: 0, oppose: 0, neutral: 0 };
             panel.querySelectorAll( '.fpc-archiver-votes' ).forEach( function ( el ) {
@@ -2560,6 +2612,20 @@
                 out[ el.getAttribute( 'data-kind' ) ] = n > 0 ? n : 0;
             } );
             return out;
+        }
+        function votesTyped() {
+            var all = votesFromFields(), out = {};
+            Object.keys( editedKinds ).forEach( function ( k ) { out[ k ] = all[ k ]; } );
+            return out;
+        }
+        // The Result was suggested from the whole page, where the versions
+        // are added together. Until the closer picks one themselves it
+        // follows the selected version's votes.
+        var resultTouched = false;
+        function syncResult() {
+            if ( !hasAlts || resultTouched || entry.cancelled ) return;
+            var sel = panel.querySelector( '.fpc-archiver-result' );
+            if ( sel ) sel.value = votesPass( votesFromFields() ) ? 'featured' : 'not featured';
         }
 
         function snapshotOpts() {
@@ -2603,7 +2669,7 @@
                 '<br><b>Result:</b> <code>' + snap.manualResult + '</code>' +
                 '<br><b>Gallery:</b> ' + ( gallery ? '<code>' + escapeAttr( gallery ) + '</code>' : '<i>(none)</i>' ) +
                 '<br><b>Votes:</b> ' + tallyForPreview.support + 'S · ' + tallyForPreview.oppose + 'O · ' + tallyForPreview.neutral + 'N' +
-                ( hasAlts ? ( votesEdited ? ' <i>(as you corrected them)</i>' : ' <i>(under the selected image)</i>' ) : '' ) +
+                ( hasAlts ? ( anyEdited() ? ' <i>(as you corrected them)</i>' : ' <i>(under the selected image)</i>' ) : '' ) +
                 ( ( !entry.isSet && altFiles.length > 1 ) ? '<br><b>Selected alternative:</b> ' + altText : '' ) +
                 '<br><b>Template:</b> <code style="word-break:break-all; font-size:0.85em;">' + escapeAttr( tpl ) + '</code>';
         }
@@ -2615,14 +2681,20 @@
                 panel.querySelectorAll( '.fpc-archiver-votes' ).forEach( function ( el ) {
                     el.value = c[ el.getAttribute( 'data-kind' ) ];
                 } );
-                votesEdited = false;
+                editedKinds = {};
+                syncResult();
             } );
             panel.querySelectorAll( '.fpc-archiver-votes' ).forEach( function ( el ) {
                 el.addEventListener( 'input', function () {
-                    votesEdited = true;
+                    editedKinds[ el.getAttribute( 'data-kind' ) ] = true;
+                    syncResult();
                     renderPreview();
                 } );
             } );
+            panel.querySelector( '.fpc-archiver-result' ).addEventListener( 'change', function () {
+                resultTouched = true;
+            } );
+            syncResult();
         }
         renderPreview();
         panel.querySelectorAll( '.fpc-archiver-result, .fpc-archiver-alt, .fpc-archiver-gallery-input' )
@@ -2657,9 +2729,10 @@
                 manualResult: result,
                 galleryOverride: galleryInput ? galleryInput.value.trim() : '',
                 selectedAlternative: altSelect ? altSelect.value : '',
-                // Only numbers the closer typed. Otherwise doClose counts the
-                // chosen version again after it has struck invalid votes.
-                manualTally: hasAlts && votesEdited ? votesFromFields() : null,
+                // Only the numbers the closer typed. The rest doClose counts
+                // again for the chosen version after striking invalid votes.
+                manualTally: hasAlts && anyEdited() ? votesTyped() : null,
+                fieldsTally: hasAlts ? votesFromFields() : null,
                 date: dateStr
             } );
         } );
@@ -2790,7 +2863,12 @@
                 alternativeImageLines( entry.wikitext ) : [];
             var perVersion = images.length > 1;
             if ( perVersion ) {
-                T = opts.manualTally || tallyByVersion( kept, images )[ opts.selectedAlternative ] || counted;
+                var own = tallyByVersion( kept, images, firstVoteLineOf( voteRecords ) )[ opts.selectedAlternative ] ||
+                    opts.fieldsTally || counted;
+                T = { support: own.support, oppose: own.oppose, neutral: own.neutral };
+                Object.keys( opts.manualTally || {} ).forEach( function ( k ) {
+                    T[ k ] = opts.manualTally[ k ];
+                } );
             }
             var pass = T.support >= 7 && T.support >= 2 * T.oppose;
             // For 5th-day rule on still-active noms only, but at this point we are closing.
@@ -2824,9 +2902,14 @@
 
             // 6. Assemble new text.
             var newText;
-            if ( entry.unreviewed ) {
-                newText = strikedText.slice( 0, entry.unreviewed.start ) +
-                    tpl + strikedText.slice( entry.unreviewed.end );
+            // entry.unreviewed's offsets were measured before any vote was
+            // struck, and a struck line is longer, so splicing at them glued
+            // the new result onto a vote line and left the tail of FPCBot's
+            // template behind. The template is found again in the text that
+            // is saved.
+            var botTpl = entry.unreviewed && findResultTemplate( strikedText, 'FPC-results-unreviewed' );
+            if ( botTpl ) {
+                newText = strikedText.slice( 0, botTpl.start ) + tpl + strikedText.slice( botTpl.end );
             } else {
                 // Concatenate, `tpl` embeds the gallery link, which is free
                 // text from the close panel, and a replacement string would
@@ -5276,6 +5359,8 @@
                 galleryLink: galleryLink,
                 alternativeImageLines: alternativeImageLines,
                 tallyByVersion: tallyByVersion,
+                firstVoteLineOf: firstVoteLineOf,
+                votesPass: votesPass,
                 readyForAutoClose: readyForAutoClose,
                 chosenAlternative: chosenAlternative,
                 currentResultParams: currentResultParams,
