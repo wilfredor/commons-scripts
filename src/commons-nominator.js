@@ -2886,10 +2886,10 @@
     //
     // Everything below the entry point was already written against a file name
     // rather than against wgPageName, so the only thing tying a nomination to
-    // the current page was the link that started it. Lifting it out lets a
-    // second tool ask for the same nomination without carrying its own copy of
-    // the five-per-day cap, the duplicate check or the own-work rule. There is
-    // one owner of those rules and now there can be more than one caller.
+    // the current page was the link that started it. This is the ONE FILE
+    // path, the link on a File: page; picking several on a category page goes
+    // through insertQicLines, which writes them in a single edit and owns the
+    // same rules for a list rather than for one.
     //
     // Every precondition is re-read from the live candidate list at the moment
     // of the click, so a caller that has been showing a stale worklist for an
@@ -3325,7 +3325,7 @@
             qi.title = 'You have already used all ' + QIC_DAILY_CAP +
                 ' Quality Image nominations for today (UTC). The count resets at 00:00 UTC.';
             // A tick that cannot be acted on is a lie. Clearing it also takes
-            // the batch bar away, since picked() skips disabled buttons.
+            // the batch bar away, since picked() skips the spent ones.
             if ( qi._cnTick ) {
                 qi._cnTick.checked = false;
                 qi._cnTick.disabled = true;
@@ -3334,17 +3334,26 @@
         }
 
         chain.then( function () {
-            // Every file on the page that is not already a Quality Image gets a
-            // nominate button on its own thumbnail. A featured picture without
-            // the quality assessment is the strong case, so that button is drawn
-            // differently rather than being the only one offered: on this user's
-            // own featured pictures the gap was 84 of 212.
+            // Every file on the page that is not already a Quality Image gets
+            // one control on its own thumbnail: a box to tick. A featured
+            // picture without the quality assessment is the strong case, so it
+            // is drawn differently rather than being the only one offered: on
+            // this user's own featured pictures the gap was 84 of 212.
             //
-            // Whether a file is the current user's own work is NOT checked here.
-            // It costs one wikitext read per file and a category page can hold
-            // hundreds, so the check stays where it already is, inside
-            // qicNominateFile at the moment of the click, which refuses with a
-            // reason rather than guessing beforehand.
+            // It used to be a box AND a button that nominated that one file on
+            // the spot, through a dialog where the caption could be edited.
+            // Two controls per thumbnail on a page that holds hundreds, for
+            // one gesture: "no me interesa este paso intermedio de editar una
+            // descripcion, me gusta la funcionalidad actual de nominacion con
+            // los checkboxes" (2026-09-25). So the pill is a LABEL for the box
+            // now. Pressing either the box or the words ticks it, which makes
+            // the target bigger than the box was, and the batch bar at the
+            // bottom right does the nominating for however many are ticked.
+            //
+            // Whether a file is the current user's own work is NOT checked
+            // here. It costs one wikitext read per file and a category page
+            // can hold hundreds, so the check stays at the moment of writing,
+            // which refuses with a reason rather than guessing beforehand.
             var qiButtons = [];
 
             titles.forEach( function ( title ) {
@@ -3353,44 +3362,12 @@
                 if ( !box || box._cnQi ) return;
                 box._cnQi = true;
                 var isFp = fpFiles.indexOf( title ) !== -1;
-                var qi = document.createElement( 'a' );
-                qi.href = '#';
+                var qi = document.createElement( 'label' );
                 qi.className = 'cn-cat-link cn-cat-qi' + ( isFp ? ' cn-cat-qi-fp' : '' );
-                qi.textContent = isFp ? '\uD83C\uDD70 QI \u2605' : '\uD83C\uDD70 QI';
                 qi.title = isFp ?
-                    'This is a Featured Picture and not yet a Quality Image. Nominate it for QI.' :
-                    'Nominate this file for Quality Image';
+                    'A Featured Picture that is not a Quality Image yet. ' + TICK_PICK :
+                    TICK_PICK;
                 qi.setAttribute( 'data-cn-title', qi.title );
-                qi.addEventListener( 'click', function ( e ) {
-                    e.preventDefault();
-                    if ( qi.classList.contains( 'cn-cat-qi-off' ) ) {
-                        return;
-                    }
-                    qicNominateFile( title, user, api, function ( busy ) {
-                        qi.style.pointerEvents = busy ? 'none' : '';
-                        qi.style.opacity = busy ? '.5' : '';
-                    }, function ( why ) {
-                        // A refusal about this file rather than about the network
-                        // takes the button away, so the same wrong click is not
-                        // offered a second time.
-                        if ( why === 'already-qi' || why === 'already-nominated' ||
-                            why === 'not-own-work' ) {
-                            qi.parentNode.removeChild( qi );
-                        }
-                    }, function () {
-                        // Nominated. One slot fewer, and if that was the last
-                        // one every other button on the page says so now rather
-                        // than when it is clicked.
-                        qi.parentNode.removeChild( qi );
-                        capUsed++;
-                        applyCap();
-                    } );
-                } );
-                qiButtons.push( qi );
-                var bar = qiBar( box );
-                // The tick sits beside the button, not instead of it. One file
-                // is still one click; the tick is for the case where you are
-                // going to pick several anyway.
                 // A disabled input gets no tooltip, so the reason for being
                 // unavailable would never be read. Checked in Chrome 152:
                 // elementFromPoint over a disabled checkbox returns the input
@@ -3412,11 +3389,15 @@
                     // refused at the end.
                     recheckCap();
                 } );
+                var words = document.createElement( 'span' );
+                words.textContent = isFp ? '\uD83C\uDD70 QI \u2605' : '\uD83C\uDD70 QI';
+                qi.appendChild( cbWrap );
+                qi.appendChild( words );
                 qi._cnTick = cb;
                 qi._cnTitle = title;
-                setTickState( cb, false, TICK_PICK );
-                bar.appendChild( cbWrap );
-                bar.appendChild( qi );
+                qiButtons.push( qi );
+                setTickState( cb, false, qi.title );
+                qiBar( box ).appendChild( qi );
             } );
 
             // One read and one write for however many are ticked. See
@@ -3436,12 +3417,6 @@
                 qiButtons.slice().forEach( function ( b ) {
                     if ( !b.parentNode || !qicAlreadyNominated( wt, b._cnTitle ) ) {
                         return;
-                    }
-                    if ( b._cnTick ) {
-                        b._cnTick.checked = false;
-                        if ( b._cnTick.parentNode ) {
-                            b._cnTick.parentNode.removeChild( b._cnTick );
-                        }
                     }
                     var note = document.createElement( 'span' );
                     note.className = 'cn-cat-pending';
@@ -3601,9 +3576,7 @@
                         r.done.forEach( function ( t ) {
                             var b = byTitleBtn[ t ];
                             if ( b && b.parentNode ) {
-                                if ( b._cnTick && b._cnTick.parentNode ) {
-                                    b._cnTick.parentNode.removeChild( b._cnTick );
-                                }
+                                // The tick is inside it, so this takes both.
                                 b.parentNode.removeChild( b );
                             }
                         } );
@@ -4947,7 +4920,10 @@
             // picture that is still not a quality image gets a filled green one,
             // because that is the case worth acting on and it has to read as
             // different from a beat away rather than on hover.
-            '.cn-cat-link.cn-cat-qi { background:#6b7280; }',
+            // The QI pill is the LABEL of its own tick box, so the two sit on
+            // one line and the whole pill is the target.
+            '.cn-cat-link.cn-cat-qi { background:#6b7280; display:inline-flex; align-items:center; }',
+            '.cn-cat-link.cn-cat-qi .cn-cat-tick { width:12px; height:12px; }',
             '.cn-cat-link.cn-cat-qi:hover { background:#4b5563; }',
             '.cn-cat-link.cn-cat-qi-fp { background:#15803d; box-shadow:0 0 0 2px #bbf7d0; }',
             '.cn-cat-link.cn-cat-qi-fp:hover { background:#166534; }',

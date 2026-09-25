@@ -380,5 +380,28 @@ console.log( 'QIC: a file already waiting at QIC is not offered' );
     /its idea of today's count/.test( src ) );
 }
 
+{
+    // One control per thumbnail, not two. The pill used to be a link that
+    // nominated that one file through a dialog, next to a box that picked it
+    // for the batch; asked for on 2026-09-25, the pill is the box's label now.
+    const src = fs.readFileSync( path.join( SRC, 'commons-nominator.js' ), 'utf8' );
+    const scan = src.slice( src.indexOf( 'titles.forEach( function ( title ) {' ),
+        src.indexOf( 'var pickBar = null' ) );
+    ok( 'the pill on a thumbnail is a label',
+        /createElement\( 'label' \)/.test( scan ) );
+    ok( 'the tick lives inside it, so one press does one thing',
+        /qi\.appendChild\( cbWrap \)[\s\S]{0,120}qi\.appendChild\( words \)/.test( scan ) );
+    ok( 'and nothing on a thumbnail nominates on its own any more',
+        !/qicNominateFile/.test( scan ) );
+    // The file page keeps its link: there are no boxes there to tick.
+    ok( 'the File: page still has one way to nominate',
+        /function setupQicNominateLink/.test( src ) &&
+        /qicNominateFile\( pageName, user, api/.test( src ) );
+    ok( 'the pill says what the box is for',
+        /qi\.title = isFp \?[\s\S]{0,160}TICK_PICK/.test( scan ) );
+    ok( 'and it lays the box and the words on one line',
+        /cn-cat-qi \{ background:#6b7280; display:inline-flex/.test( src ) );
+}
+
 console.log( '\n' + ( fail === 0 ? '✅ ALL PASS' : '❌ FAIL' ) + ', ' + pass + ' passed, ' + fail + ' failed' );
 process.exit( fail ? 1 : 0 );
