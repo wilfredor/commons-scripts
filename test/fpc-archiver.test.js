@@ -659,6 +659,42 @@ test( 'REGRESSION: a reviewer who changes their mind counts once, not twice', fu
     assert.deepStrictEqual( t.repeatVoters, [ 'Bob' ] );
 } );
 
+test( 'REGRESSION: the close counts one vote per person, the last one', function () {
+    // Godrevy Lighthouse July 2026 02: one reviewer supported twice without
+    // striking the first support, and the close wrote both.
+    assert.deepStrictEqual( V.countOnePerPerson( [
+        { kind: 'support', signer: 'Famberhorst' }, { kind: 'support', signer: 'Ann' },
+        { kind: 'support', signer: 'famberhorst' } ] ), { support: 2, oppose: 0, neutral: 0 } );
+    // A change of mind counts as the last vote only.
+    assert.deepStrictEqual( V.countOnePerPerson( [
+        { kind: 'oppose', signer: 'Bob' }, { kind: 'support', signer: 'Bob' } ] ),
+        { support: 1, oppose: 0, neutral: 0 } );
+    // Unsigned votes cannot be attributed, so each counts.
+    assert.deepStrictEqual( V.countOnePerPerson( [ { kind: 'support' }, { kind: 'support' } ] ),
+        { support: 2, oppose: 0, neutral: 0 } );
+    assert.deepStrictEqual( V.countOnePerPerson( [ { kind: 'comment', signer: 'Bob' } ] ),
+        { support: 0, oppose: 0, neutral: 0 } );
+} );
+
+test( 'the close writes the tally the panel shows', function () {
+    // The panel's tally and the written result used to part company on
+    // exactly these pages.
+    var wt = [
+        '* {{Oppose}} noisy. --[[User:Bob|Bob]] 09:00, 2 January 2026 (UTC)',
+        ':{{Comment}} new version up. --[[User:Ann|Ann]] 10:00, 2 January 2026 (UTC)',
+        '::{{Support}} better now. --[[User:Bob|Bob]] 11:00, 2 January 2026 (UTC)',
+        '* {{Support}} --[[User:Cy|Cy]] 12:00, 2 January 2026 (UTC)',
+        '* {{Support}} again. --[[User:Cy|Cy]] 13:00, 2 January 2026 (UTC)'
+    ].join( '\n' );
+    var records = V.extractVoteRecords( wt, START ).records.filter( function ( r ) {
+        return r.kind !== 'comment' && !r.late && r.signer;
+    } );
+    var t = V.tallyVotes( wt, START );
+    assert.deepStrictEqual( V.countOnePerPerson( records ),
+        { support: t.support, oppose: t.oppose, neutral: t.neutral } );
+    assert.deepStrictEqual( V.countOnePerPerson( records ), { support: 2, oppose: 0, neutral: 0 } );
+} );
+
 test( 'the LAST vote is the one that stands', function () {
     var t = tally( [
         '* {{Support}} fine. --[[User:Bob|Bob]] 09:00, 2 January 2026 (UTC)',

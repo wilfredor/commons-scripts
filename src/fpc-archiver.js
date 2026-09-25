@@ -1316,7 +1316,7 @@
                 if ( !entry.voteRecords ) return;
                 var nominator = entry.uploader;
                 var invalids = [];
-                var filtered = { support: 0, oppose: 0, neutral: 0 };
+                var valid = [];
                 entry.voteRecords.forEach( function ( r ) {
                     if ( r.kind === 'comment' ) return;
                     var reason = null;
@@ -1335,11 +1335,11 @@
                     if ( reason ) {
                         invalids.push( { signer: r.signer || '(anon)', reason: reason, kind: r.kind } );
                     } else {
-                        filtered[ r.kind ]++;
+                        valid.push( r );
                     }
                 } );
                 entry.invalidVotes = invalids;
-                entry.filteredTally = filtered;
+                entry.filteredTally = countOnePerPerson( valid );
                 renderBadge( entry );
             } );
             updateBulkSummary();
@@ -1658,6 +1658,35 @@
             }
         } );
         return t;
+    }
+
+    /**
+     * Support, oppose and neutral from the votes that count, one per person,
+     * the last one. tallyVotes() has always done this for the badge and the
+     * panel's own tally, but the close counted every record, so a reviewer
+     * who supported twice without striking the first support was written
+     * into the result twice (the Godrevy Lighthouse July 2026 nomination,
+     * closed with this script). A person's invalid late vote cannot cancel an
+     * earlier valid one here, since only the votes that count come in.
+     * An unsigned record has nobody to match and counts on its own, though
+     * the close strikes those before they get here.
+     *
+     * @param {Object[]} records Vote records that count ({kind, signer})
+     * @return {Object} {support, oppose, neutral}
+     */
+    function countOnePerPerson( records ) {
+        var out = { support: 0, oppose: 0, neutral: 0 },
+            seen = {};
+        ( records || [] ).slice().reverse().forEach( function ( r ) {
+            if ( r.kind !== 'support' && r.kind !== 'oppose' && r.kind !== 'neutral' ) return;
+            if ( r.signer ) {
+                var k = canonUser( r.signer );
+                if ( seen[ k ] ) return;
+                seen[ k ] = true;
+            }
+            out[ r.kind ]++;
+        } );
+        return out;
     }
 
     // The LAST timestamp on the line, because that is where the signature is.
@@ -2712,7 +2741,6 @@
         verifyEligibility( voters, opts.api ).then( function ( eligibility ) {
             // 3. Build strike rewrites and recount.
             var nominator = entry.uploader; // detectUploader returns the first [[User:X|X]] in the nom, that's the nominator
-            var counted = { support: 0, oppose: 0, neutral: 0 };
             var kept = [];        // the records that count
             var struckLines = {}; // lineIndex -> { reason }
             voteRecords.forEach( function ( r ) {
@@ -2728,10 +2756,10 @@
                 if ( reason ) {
                     struckLines[ r.lineIndex ] = { reason: reason };
                 } else {
-                    counted[ r.kind ]++;
                     kept.push( r );
                 }
             } );
+            var counted = countOnePerPerson( kept );
 
             // 4. Mutate wikitext: strike invalid lines + add small comment.
             var lines = entry.wikitext.split( /\n/ );
@@ -5226,6 +5254,7 @@
                 lineSignatureTime: lineSignatureTime,
                 extractVoteRecords: extractVoteRecords,
                 tallyVotes: tallyVotes,
+                countOnePerPerson: countOnePerPerson,
                 detectCancellation: detectCancellation,
                 estimateImageCount: estimateImageCount,
                 detectAlternativeFiles: detectAlternativeFiles,
