@@ -12219,6 +12219,19 @@
 			close.on( 'click', function () {
 				$into.hide();
 			} );
+			// The one control in here that is not a preset. Making one was
+			// reachable from a described file and from Settings, and from
+			// neither of them if what you had in front of you was this panel
+			// saying you have none: it explained where presets come from and
+			// offered no way to write one. The editor opens in this panel's
+			// place, as it does when a file's fields are saved, and closing it
+			// draws the bar again.
+			var add = new OO.ui.ButtonWidget( {
+				icon: 'add', framed: false, title: 'Write a new preset from scratch'
+			} );
+			add.on( 'click', function () {
+				openPresetEditor( null, $into );
+			} );
 			var one = presetTargetOf( $into ),
 				// What pressing a preset will actually write to, so the count
 				// in the heading is the count in the notice afterwards.
@@ -12235,7 +12248,11 @@
 								plural( picked.length, 'ticked file' ) :
 							'Presets, press one to apply it to the ticked ' +
 								'files, or drag it onto a file' ) ),
-				close.$element
+				// Together at the end: the head is space-between, so a third
+				// child of its own would sit in the middle of the line.
+				$( '<span>' ).css( {
+					display: 'inline-flex', 'align-items': 'center', gap: '.2em'
+				} ).append( add.$element, close.$element )
 			) );
 
 			if ( !offered.length ) {
@@ -12252,9 +12269,9 @@
 							'Reload the page to try again.' :
 						'You have none to apply yet. Describe one file the way ' +
 							'you like it, open it, and press "Save these fields ' +
-							'as a preset" under its fields. The default one is ' +
-							'not here because every new file already starts ' +
-							'from it.' ) );
+							'as a preset" under its fields, or press + above to ' +
+							'write one from scratch. The default one is not here ' +
+							'because every new file already starts from it.' ) );
 			}
 			var $bar = $( '<div>' ).addClass( 'cbu-preset-bar' );
 			offered.forEach( function ( preset ) {

@@ -3679,8 +3679,16 @@ t( 'presets are applied beside the files and managed in Settings', function () {
 	// that merely stood there was one more thing to read past.
 	// Counted as constructions, not as words: the comment explaining why the
 	// buttons went away names them, and a text search trips over that.
-	assert.strictEqual( ( bar.match( /new OO\.ui\.ButtonWidget/g ) || [] ).length, 1,
-		'the only widget in the bar is the one that closes it' );
+	// Two now. The second is the + that writes a new preset, which is not one
+	// more thing to read past: making a preset was reachable from a described
+	// file and from Settings, and from neither of them when what you had in
+	// front of you was this panel telling you that you have none.
+	assert.strictEqual( ( bar.match( /new OO\.ui\.ButtonWidget/g ) || [] ).length, 2,
+		'the bar holds the one that closes it and the one that adds a preset' );
+	assert.ok( /icon: 'add'[\s\S]{0,200}openPresetEditor\( null, \$into \)/.test( bar ),
+		'and the + opens the blank editor in this panel, as Settings does' );
+	assert.ok( /press \+ above/.test( bar ),
+		'which the empty panel points at, since that is where it is read' );
 	assert.ok( /New preset…/.test( list ), 'making one from scratch is in Settings' );
 	// ...and making one out of a file is asked for on that file. It was an
 	// entry in the selection menu, which meant ticking the right file and
