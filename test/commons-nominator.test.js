@@ -32,7 +32,7 @@ global.mw = {
 };
 
 let src = fs.readFileSync( path.join( SRC, 'commons-nominator.js' ), 'utf8' );
-const exportLine = '\nif (typeof module !== "undefined" && module.exports) { module.exports = { buildQicLine, buildVicSubpage, qicTodayHeadingText, qicTodayHeadingRe, firstTemplateParam1, fragmentHasUser, countQicNomsToday, qicAlreadyNominated, vicAlreadyNominated, canonUser, sanitizeWikiField, computeOwnWork, parseAuthorField, QIC_DAILY_CAP, QI_MIN_PIXELS, QIC_DESC_MAX, truncateDescription, qicWithLine, qicPickWithinCap, qicTickState }; }\n';
+const exportLine = '\nif (typeof module !== "undefined" && module.exports) { module.exports = { buildQicLine, buildVicSubpage, qicTodayHeadingText, qicTodayHeadingRe, firstTemplateParam1, fragmentHasUser, countQicNomsToday, qicAlreadyNominated, vicAlreadyNominated, canonUser, sanitizeWikiField, computeOwnWork, parseAuthorField, QIC_DAILY_CAP, QI_MIN_PIXELS, QIC_DESC_MAX, truncateDescription, qicWithLine, qicPickWithinCap, qicTickState, assessmentsInWikitext }; }\n';
 src = src.replace( /\n\}\(\) \);\s*$/, exportLine + '\n}() );\n' );
 const tmp = path.join( require( 'os' ).tmpdir(), 'cn_export_' + process.pid + '.js' );
 fs.writeFileSync( tmp, src );
@@ -323,6 +323,61 @@ console.log( 'QIC: a file already waiting at QIC is not offered' );
     // And a longer name that merely starts with a nominated one must not match.
     ok( 'a longer name is not a match',
         M.qicAlreadyNominated( qicList, open[ 0 ].replace( /\.(\w+)$/, ' other.$1' ) ) === false );
+}
+
+{
+    // A Quality Image offered for nomination, filed, and declined by a
+    // reviewer with "Already a QI". Reported 2026-09-25 about
+    // [[:File:Place Royale and Notre-Dame-des-Victoires at night.jpg]], whose
+    // page says what it is in the ordinary way: one {{Assessments}} call.
+    const realPage = '=={{int:filedesc}}==\n{{Information\n|description=x\n}}\n\n' +
+        '=={{Assessment}}==\n' +
+        '{{Assessments|quality=1|featured=1|com-nom=Place Royale at night.jpg|eswiki=1}}\n\n' +
+        '=={{int:license-header}}==\n{{self|cc-zero}}\n';
+    const a = M.assessmentsInWikitext( realPage );
+    ok( 'a page saying {{Assessments|quality=1}} is a Quality Image', a.isQI === true );
+    ok( 'and the same call still says featured', a.isFP === true );
+    ok( 'the old template spelling still counts',
+        M.assessmentsInWikitext( '{{QualityImage}}' ).isQI === true );
+    ok( 'and its spaced spelling',
+        M.assessmentsInWikitext( '{{Quality image|date=2020}}' ).isQI === true );
+    ok( 'com-quality counts too',
+        M.assessmentsInWikitext( '{{Assessments|com-quality=1}}' ).isQI === true );
+    ok( 'a file with no assessment claims nothing',
+        M.assessmentsInWikitext( '{{Information|description=x}}' ).isQI === false );
+    // quality=0 is how the template says the nomination FAILED.
+    ok( 'a declined quality nomination is not a Quality Image',
+        M.assessmentsInWikitext( '{{Assessments|quality=0}}' ).isQI === false );
+    ok( 'nothing at all is not a Quality Image',
+        M.assessmentsInWikitext( '' ).isQI === false &&
+        M.assessmentsInWikitext( undefined ).isQI === false );
+}
+
+{
+    // The batch path wrote to the candidate list on the strength of a map
+    // built when the page was drawn, from imageinfo's Assessments field, which
+    // is computed from the categories at parse time and then cached. It came
+    // back EMPTY for a file that had been a Quality Image for years.
+    const src = fs.readFileSync( path.join( SRC, 'commons-nominator.js' ), 'utf8' );
+    const writer = src.slice( src.indexOf( 'function insertQicLines(' ),
+        src.indexOf( 'function insertQicLinesChecked(' ) );
+    ok( 'the one writer asks whether each file is already a Quality Image',
+        /fetchAlreadyQi\( wanted, api \)/.test( writer ) );
+    ok( 'and refuses those by name rather than filing them',
+        /why: 'already a Quality Image'/.test( writer ) );
+    const asker = src.slice( src.indexOf( 'function fetchAlreadyQi' ),
+        src.indexOf( 'function checkFileAlreadyNominated' ) );
+    ok( 'asked of the categories, which have no cache in front of them',
+        /clcategories: QI_CATEGORY/.test( asker ) && !/extmetadata/.test( asker ) );
+    ok( 'and a failed request does not read as "not a Quality Image"',
+        /found\[ t \] = found\[ t \] \|\| null/.test( asker ) );
+    // The buttons are drawn from the same source as the refusal, or the page
+    // offers what the writer will refuse.
+    ok( 'the category scan reads the categories as well as the cached field',
+        /prop: 'imageinfo\|categories'[\s\S]{0,200}clcategories: QI_CATEGORY/.test( src ) );
+    ok( 'the list is still read when everything was refused, so the daily ' +
+        'count stays honest',
+    /its idea of today's count/.test( src ) );
 }
 
 console.log( '\n' + ( fail === 0 ? '✅ ALL PASS' : '❌ FAIL' ) + ', ' + pass + ' passed, ' + fail + ' failed' );

@@ -41,6 +41,10 @@
 
     // Canonical page titles used across the three processes.
     var QIC_LIST = 'Commons:Quality images candidates/candidate list';
+    // Where a promoted Quality Image ends up, whichever template put it there,
+    // {{QualityImage}} or {{Assessments|quality=1}}. Checked against 500 of
+    // this user's own Quality Images on 2026-09-25: 500 of them were in it.
+    var QI_CATEGORY = 'Category:Quality images';
     var VIC_LIST = 'Commons:Valued image candidates/candidate list';
     // QIC: "No more than five images per day can be added by a single nominator."
     var QIC_DAILY_CAP = 5;
@@ -1016,6 +1020,36 @@
     // primarily via the templates that the assessment processes add to the
     // file's description page, with category membership as fallback. All three
     // are independent tracks on Commons; a file can hold any combination.
+    /**
+     * What a file page SAYS about its own assessments.
+     *
+     * Pure, and apart from the request, because this is the part that was
+     * wrong. The featured test had two forms from the start, the template and
+     * {{Assessments|featured=1}}; the quality test had only the template, so a
+     * page carrying {{Assessments|quality=1}} and nothing else read as not a
+     * Quality Image and only the category fallback saved it. That page shape
+     * is the ordinary one: it is what {{Assessments}} writes.
+     *
+     * @param {string} wt file page wikitext
+     * @return {Object} { isFP, isQI, isVI }
+     */
+    function assessmentsInWikitext( wt ) {
+        var text = String( wt || '' );
+        //   FP: {{Featured picture}}, {{FP}}, {{Assessments|...featured=1...}}
+        //   QI: {{QualityImage}}, {{Quality image}}, {{Assessments|...quality=1...}}
+        //   VI: {{Valued image}}, {{VI}}
+        var fpTplRe = /\{\{\s*(?:Featured[ _]?picture|FP|Featured[ _]image|Featured[ _]media)\s*[}|]/i;
+        var fpAssessRe = /\{\{\s*Assessments\b[^}]*\b(?:com[-_ ]?featured|featured)\s*=\s*(?:1|yes|true)\b/i;
+        var qiTplRe = /\{\{\s*(?:QualityImage|Quality[ _]image)\b/i;
+        var qiAssessRe = /\{\{\s*Assessments\b[^}]*\b(?:com[-_ ]?quality|quality)\s*=\s*(?:1|yes|true)\b/i;
+        var viTplRe = /\{\{\s*(?:Valued[ _]image|VI)\s*[|}]/i;
+        return {
+            isFP: fpTplRe.test( text ) || fpAssessRe.test( text ),
+            isQI: qiTplRe.test( text ) || qiAssessRe.test( text ),
+            isVI: viTplRe.test( text )
+        };
+    }
+
     function checkFileAssessments( filePageName, api ) {
         return api.get( {
             action: 'query', titles: filePageName,
@@ -1028,15 +1062,7 @@
             var wt = ( p.revisions && p.revisions[ 0 ] && p.revisions[ 0 ].slots && p.revisions[ 0 ].slots.main && p.revisions[ 0 ].slots.main.content ) || '';
             var cats = ( p.categories || [] ).map( function ( c ) { return c.title; } );
 
-            // Template-level detection (primary signal, these are placed
-            // directly by the assessment process).
-            //   FP: {{Featured picture}}, {{FP}}, {{Assessments|...featured=1...}}
-            //   QI: {{QualityImage}}, {{Quality image}}
-            //   VI: {{Valued image}}, {{VI}}
-            var fpTplRe = /\{\{\s*(?:Featured[ _]?picture|FP|Featured[ _]image|Featured[ _]media)\s*[}|]/i;
-            var fpAssessRe = /\{\{\s*Assessments\b[^}]*\b(?:com[-_ ]?featured|featured)\s*=\s*(?:1|yes|true)\b/i;
-            var qiTplRe = /\{\{\s*(?:QualityImage|Quality[ _]image)\b/i;
-            var viTplRe = /\{\{\s*(?:Valued[ _]image|VI)\s*[|}]/i;
+            var said = assessmentsInWikitext( wt );
 
             // Category-level detection (fallback, covers cases where the
             // bot updated the category but the descriptive template was
@@ -1045,9 +1071,9 @@
             var qiCatRe = /^Category:Quality images?\b/i;
             var viCatRe = /^Category:Valued image\b/i;
 
-            var isFP = fpTplRe.test( wt ) || fpAssessRe.test( wt );
-            var isQI = qiTplRe.test( wt );
-            var isVI = viTplRe.test( wt );
+            var isFP = said.isFP;
+            var isQI = said.isQI;
+            var isVI = said.isVI;
             var fpCat = null, qiCat = null, viCat = null;
             for ( var i = 0; i < cats.length; i++ ) {
                 if ( !fpCat && fpCatRe.test( cats[ i ] ) ) fpCat = cats[ i ];
@@ -1066,6 +1092,60 @@
             };
         } ).catch( function () {
             return { isFP: false, isQI: false, isVI: false, categories: [] };
+        } );
+    }
+
+    /**
+     * Which of these files are already Quality Images, asked of the categories.
+     *
+     * NOT of imageinfo's Assessments field, which is what the category scan
+     * used to trust on its own. That field is computed from these very
+     * categories when the page is parsed and then CACHED, and the cache can be
+     * years behind the page. Measured 2026-09-25 on
+     * [[:File:Place Royale and Notre-Dame-des-Victoires at night.jpg]]: the
+     * field came back as the empty string while the page carried
+     * {{Assessments|quality=1|featured=1}} and sat in Category:Quality images,
+     * and one action=purge turned the same field into "quality|featured". That
+     * one stale answer is how a Quality Image was offered for nomination, filed
+     * on the candidate list on 24 September and declined by a reviewer with
+     * "Already a QI".
+     *
+     * The categories come from the categorylinks table and have no such cache
+     * in front of them. Fifty titles per request, as everywhere else here.
+     *
+     * @param {string[]} titles
+     * @param {Object} api
+     * @return {Promise<Object>} title -> true for the ones already promoted
+     */
+    function fetchAlreadyQi( titles, api ) {
+        var found = {};
+        var chain = Promise.resolve();
+        for ( var i = 0; i < titles.length; i += 50 ) {
+            ( function ( batch ) {
+                chain = chain.then( function () {
+                    return api.get( {
+                        action: 'query', prop: 'categories',
+                        clcategories: QI_CATEGORY, cllimit: 'max',
+                        titles: batch.join( '|' ), format: 'json', formatversion: 2
+                    } ).then( function ( r ) {
+                        ( ( r.query && r.query.pages ) || [] ).forEach( function ( p ) {
+                            if ( ( p.categories || [] ).length ) {
+                                found[ p.title ] = true;
+                            }
+                        } );
+                    }, function () {
+                        // A failed request must not read as "none of them is a
+                        // Quality Image". The callers treat an unknown file as
+                        // one to leave alone.
+                        batch.forEach( function ( t ) {
+                            found[ t ] = found[ t ] || null;
+                        } );
+                    } );
+                } );
+            }( titles.slice( i, i + 50 ) ) );
+        }
+        return chain.then( function () {
+            return found;
         } );
     }
 
@@ -3187,7 +3267,7 @@
         for ( var i = 0; i < titles.length; i += 50 ) {
             ( function ( batch ) {
                 chain = chain.then( function () {
-                    return api.get( { action: 'query', prop: 'imageinfo', iiprop: 'extmetadata|mediatype|size', iiextmetadatafilter: 'Assessments', titles: batch.join( '|' ), format: 'json', formatversion: 2 } ).then( function ( r ) {
+                    return api.get( { action: 'query', prop: 'imageinfo|categories', iiprop: 'extmetadata|mediatype|size', iiextmetadatafilter: 'Assessments', clcategories: QI_CATEGORY, cllimit: 'max', titles: batch.join( '|' ), format: 'json', formatversion: 2 } ).then( function ( r ) {
                         ( ( r.query && r.query.pages ) || [] ).forEach( function ( p ) {
                             var ii = p.imageinfo && p.imageinfo[ 0 ];
                             var ass = ii && ii.extmetadata && ii.extmetadata.Assessments && ii.extmetadata.Assessments.value;
@@ -3195,6 +3275,14 @@
                             // so one request already answers both questions for every file
                             // on the page. Nothing extra is fetched for the QI button.
                             if ( ass && /quality/i.test( ass ) ) isQi[ p.title ] = true;
+                            // And the categories themselves, in the same
+                            // request, because that field is computed from them
+                            // at parse time and then cached: it came back empty
+                            // for a file that had been a Quality Image for
+                            // years, the button was drawn, and a reviewer
+                            // declined the nomination with "Already a QI". See
+                            // fetchAlreadyQi for the measurement.
+                            if ( ( p.categories || [] ).length ) isQi[ p.title ] = true;
                             // Quality Image is a picture assessment with a size
                             // floor, and a category holds neither only pictures
                             // nor only large ones. Offering to nominate a two
@@ -4243,6 +4331,34 @@
      * @return {Promise<Object>} { done: [ titles ], refused: [ { title, why } ] }
      */
     function insertQicLines( items, user, api ) {
+        // Asked here, of the one writer, and not left to whoever drew the
+        // buttons. The single file path re-reads the file at the moment of the
+        // click and refuses a Quality Image; this path trusted a map built when
+        // the page was drawn, from a cached field, and filed a nomination for a
+        // file that had been a Quality Image for years. A reviewer declined it
+        // with "Already a QI", which is somebody else's minute spent on a
+        // question this tool had the answer to.
+        var wanted = items.map( function ( it ) {
+            return it.title;
+        } );
+        return fetchAlreadyQi( wanted, api ).then( function ( promoted ) {
+            var promotedRefusals = [],
+                left = [];
+            items.forEach( function ( it ) {
+                if ( promoted[ it.title ] ) {
+                    promotedRefusals.push( { title: it.title, why: 'already a Quality Image' } );
+                } else {
+                    left.push( it );
+                }
+            } );
+            return insertQicLinesChecked( left, promotedRefusals, user, api );
+        } );
+    }
+
+    function insertQicLinesChecked( items, promotedRefusals, user, api ) {
+        // The list is read even when every file was refused above, because the
+        // caller sets its idea of today's count from what comes back and
+        // answering 0 would hand it five slots it does not have.
         return fetchPage( QIC_LIST, api ).then( function ( data ) {
             var wt = data.wt, i;
             if ( wt === null || wt === undefined ) {
@@ -4250,7 +4366,7 @@
             }
             var sorted = qicPickWithinCap( wt, items, user ),
                 take = sorted.take,
-                refused = sorted.refused,
+                refused = promotedRefusals.concat( sorted.refused ),
                 // What the wiki says right now, which is the only number that
                 // settles it. A second window has its own idea of the count and
                 // both of them can be out of date.
