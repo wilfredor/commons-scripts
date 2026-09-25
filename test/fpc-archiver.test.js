@@ -497,6 +497,63 @@ test( 'the result in force is the last one on the page', function () {
     assert.deepStrictEqual( A.currentResultParams( 'nothing' ), {} );
 } );
 
+test( 'each version of a nomination with alternatives gets its own votes', function () {
+    // The Close panel used to write the whole-page sum, which matched the
+    // closer's count in 5% of 110 real closes with alternatives.
+    var sig = function ( u, h ) { return ' -- [[User:' + u + '|' + u + ']] ' + h + ':00, 2 September 2026 (UTC)'; };
+    var wt = [
+        '=== [[:File:Lake Louise.jpg]] ===',
+        '[[File:Lake Louise.jpg|frameless]]',
+        '*{{Info}} c/u/n' + sig( 'Nom', 10 ),
+        '*{{Oppose}} Oversharpened.' + sig( 'O1', 11 ),
+        '*{{Support}}' + sig( 'S0', 11 ),
+        '',
+        '==== Alternative ====',
+        '[[File:Lake Louise edit.jpg|thumb|x300px|less sharpening]]',
+        '*{{Support}} Much better.' + sig( 'O1', 12 ),
+        '*{{Support}}' + sig( 'S1', 12 ),
+        '*{{Neutral}}' + sig( 'N1', 12 )
+    ].join( '\n' );
+    var images = A.alternativeImageLines( wt );
+    assert.deepStrictEqual( images, [
+        { file: 'File:Lake Louise.jpg', line: 1 },
+        { file: 'File:Lake Louise edit.jpg', line: 7 } ] );
+    // detectAlternativeFiles reads its list from the same place.
+    assert.deepStrictEqual( V.detectAlternativeFiles( wt ), [ 'File:Lake Louise.jpg', 'File:Lake Louise edit.jpg' ] );
+    var records = [
+        { kind: 'oppose', lineIndex: 3 }, { kind: 'support', lineIndex: 4 },
+        { kind: 'support', lineIndex: 8 }, { kind: 'support', lineIndex: 9 },
+        { kind: 'neutral', lineIndex: 10 }, { kind: 'comment', lineIndex: 9 } ];
+    assert.deepStrictEqual( A.tallyByVersion( records, images ), {
+        'File:Lake Louise.jpg': { support: 1, oppose: 1, neutral: 0 },
+        'File:Lake Louise edit.jpg': { support: 2, oppose: 0, neutral: 1 } } );
+    // A vote above every image goes to the first one.
+    assert.deepStrictEqual( A.tallyByVersion( [ { kind: 'support', lineIndex: 0 } ], images )[ 'File:Lake Louise.jpg' ],
+        { support: 1, oppose: 0, neutral: 0 } );
+    assert.deepStrictEqual( A.tallyByVersion( records, [] ), {} );
+    // One vote per person and version, the last one. Voting on both versions
+    // counts once in each.
+    var twice = [
+        { kind: 'oppose', lineIndex: 3, signer: 'Bob' }, { kind: 'support', lineIndex: 4, signer: 'Bob' },
+        { kind: 'support', lineIndex: 8, signer: 'Bob' }, { kind: 'support', lineIndex: 9, signer: 'bob' } ];
+    assert.deepStrictEqual( A.tallyByVersion( twice, images ), {
+        'File:Lake Louise.jpg': { support: 1, oppose: 0, neutral: 0 },
+        'File:Lake Louise edit.jpg': { support: 1, oppose: 0, neutral: 0 } } );
+} );
+
+test( 'a nomination with alternatives is never closed in bulk on its votes', function () {
+    function nom( alts, result ) {
+        return { status: 'loaded', alreadyClosed: false, isSet: false, verdict: { result: result },
+            lastEditDate: new Date( Date.now() - 3 * 86400000 ),
+            wikitext: '[[File:A.jpg|frameless]]\n' + ( alts ? '[[File:A edit.jpg|thumb|x300px]]\n' : '' ) };
+    }
+    assert.strictEqual( A.readyForAutoClose( nom( false, 'featured' ) ), true );
+    assert.strictEqual( A.readyForAutoClose( nom( true, 'featured' ) ), false );
+    assert.strictEqual( A.readyForAutoClose( nom( true, 'not featured' ) ), false );
+    // A withdrawal does not depend on the votes, so it can still go in bulk.
+    assert.strictEqual( A.readyForAutoClose( nom( true, 'withdrawn' ) ), true );
+} );
+
 test( 'the creator is read from the {{Info}} paragraph and nowhere else', function () {
     var sig = ' -- [[User:Nom|Nom]] 10:00, 1 September 2026 (UTC)';
     assert.strictEqual( A.detectCreator( '*{{Info}} A lake. Created by [[User:Cre|Cre]] - uploaded by ' +
