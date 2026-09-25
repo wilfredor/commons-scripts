@@ -32,7 +32,7 @@ global.mw = {
 };
 
 let src = fs.readFileSync( path.join( SRC, 'commons-nominator.js' ), 'utf8' );
-const exportLine = '\nif (typeof module !== "undefined" && module.exports) { module.exports = { buildQicLine, buildVicSubpage, qicTodayHeadingText, qicTodayHeadingRe, firstTemplateParam1, fragmentHasUser, countQicNomsToday, qicAlreadyNominated, vicAlreadyNominated, canonUser, sanitizeWikiField, computeOwnWork, parseAuthorField, QIC_DAILY_CAP, QI_MIN_PIXELS, QIC_DESC_MAX, truncateDescription, qicWithLine, qicPickWithinCap, qicTickState, assessmentsInWikitext }; }\n';
+const exportLine = '\nif (typeof module !== "undefined" && module.exports) { module.exports = { buildQicLine, buildVicSubpage, qicTodayHeadingText, qicTodayHeadingRe, firstTemplateParam1, fragmentHasUser, countQicNomsToday, qicAlreadyNominated, vicAlreadyNominated, canonUser, sanitizeWikiField, computeOwnWork, parseAuthorField, QIC_DAILY_CAP, QI_MIN_PIXELS, QIC_DESC_MAX, truncateDescription, qicWithLine, qicPickWithinCap, qicTickState, assessmentsInWikitext, findNextFreePotdDate, potdDateStr }; }\n';
 src = src.replace( /\n\}\(\) \);\s*$/, exportLine + '\n}() );\n' );
 const tmp = path.join( require( 'os' ).tmpdir(), 'cn_export_' + process.pid + '.js' );
 fs.writeFileSync( tmp, src );
@@ -403,5 +403,107 @@ console.log( 'QIC: a file already waiting at QIC is not offered' );
         /cn-cat-qi \{ background:#6b7280; display:inline-flex/.test( src ) );
 }
 
-console.log( '\n' + ( fail === 0 ? '✅ ALL PASS' : '❌ FAIL' ) + ', ' + pass + ' passed, ' + fail + ' failed' );
-process.exit( fail ? 1 : 0 );
+{
+    // Sending it does not hold the screen, and does not take the user away.
+    // Asked for on 2026-09-25: "al clicar en enviar no se quede esperando sino
+    // que continue en background, y al terminar que no me redireccione a la
+    // pagina de nominacion".
+    const src = fs.readFileSync( path.join( SRC, 'commons-nominator.js' ), 'utf8' );
+    const dlg = src.slice( src.indexOf( 'function showPotdDialog' ),
+        src.indexOf( 'function schedulePotd' ) );
+    ok( 'the dialog closes on the press', /m\.close\(\);/.test( dlg ) );
+    ok( 'and what happens next is said in a notification',
+        /mw\.notify\( 'Scheduling '/.test( dlg ) );
+    ok( 'nothing navigates when it lands',
+        !/window\.location/.test( dlg ) && !/location\.href/.test( dlg ) );
+    ok( 'the template is offered as a link instead',
+        /to\.href = mw\.util\.getUrl\( POTD_PREFIX \+ dateStr \)/.test( dlg ) );
+    ok( 'a failure names the date and stays on screen',
+        /was not set: /.test( dlg ) && /autoHide: false/.test( dlg ) );
+    // And the control that started it stops offering a file that is now
+    // scheduled.
+    ok( 'the link says what it did afterwards',
+        /Picture of the Day: ' \+ booked/.test( src ) );
+}
+
+// ─── POTD: finding the first free date ──────────────────────────────────────
+// Run against a made-up schedule, because the shape that matters is the one
+// the real one has: a solid booked run and then a PATCHY tail. A probe of
+// spread out samples was written first and looked right until it was measured
+// on 2026-09-25: it answered 2029-02-04 where the first free day was
+// 2028-12-15, seven weeks earlier, because the taken days after the run are
+// what the samples landed on.
+function potdApi( freeDates, log ) {
+    return { get: function ( params ) {
+        const titles = String( params.titles ).split( '|' );
+        if ( log ) { log.push( titles.length ); }
+        return Promise.resolve( { query: { pages: titles.map( function ( t ) {
+            const d = t.replace( 'Template:Potd/', '' );
+            return freeDates.indexOf( d ) !== -1 ? { title: t, missing: true } :
+                { title: t, revisions: [ { slots: { main: {
+                    content: '{{Potd filename|1=Taken ' + d + '.jpg|2=x|3=y|4=z}}' } } } ] };
+        } ) } } );
+    } };
+}
+function dayFromToday( n ) {
+    return M.potdDateStr( new Date( Date.now() + n * 86400000 ) );
+}
+
+( async function () {
+    {
+        // The real shape: everything taken for 811 days, then free days with
+        // taken ones between them.
+        const free = [ dayFromToday( 812 ), dayFromToday( 815 ), dayFromToday( 826 ),
+            dayFromToday( 900 ), dayFromToday( 901 ) ];
+        const log = [];
+        const got = await M.findNextFreePotdDate( potdApi( free, log ) );
+        ok( 'the first free date is the FIRST one, not the first easy one',
+            got === dayFromToday( 812 ), got + ' != ' + dayFromToday( 812 ) );
+        ok( 'read fifty days at a time', log.every( ( n ) => n === 50 ), log.join() );
+        // 812 days is four rounds of five lanes. Seventeen requests either
+        // way; what changed is that they are not seventeen waits.
+        ok( 'and in rounds of five, so 812 days is four waits and not seventeen',
+            log.length === 20, 'requests: ' + log.length );
+    }
+    {
+        // A free day early on is not skipped by any cleverness.
+        const log = [];
+        const got = await M.findNextFreePotdDate( potdApi( [ dayFromToday( 3 ) ], log ) );
+        ok( 'a free day next week is found next week', got === dayFromToday( 3 ) );
+        ok( 'and costs one round', log.length === 5, 'requests: ' + log.length );
+    }
+    {
+        // Nothing free at all within the horizon: answers null rather than
+        // guessing, and the caller says so.
+        const got = await M.findNextFreePotdDate( potdApi( [] ) );
+        ok( 'a schedule with no room answers nothing', got === null );
+    }
+    {
+        // The remembered boundary: one request instead of twenty.
+        const store = {};
+        global.localStorage = {
+            getItem: ( k ) => ( k in store ? store[ k ] : null ),
+            setItem: ( k, v ) => { store[ k ] = String( v ); }
+        };
+        const free = [ dayFromToday( 812 ), dayFromToday( 815 ) ];
+        let log = [];
+        const cold = await M.findNextFreePotdDate( potdApi( free, log ) );
+        const coldReqs = log.length;
+        log = [];
+        const warm = await M.findNextFreePotdDate( potdApi( free, log ) );
+        ok( 'the answer is remembered between uses', cold === warm );
+        ok( 'and finding it again is one request, not twenty',
+            log.length === 1 && coldReqs > 1, coldReqs + ' then ' + log.length );
+        // The day gets booked; the next call must move on rather than offer it
+        // again.
+        log = [];
+        const next = await M.findNextFreePotdDate(
+            potdApi( [ dayFromToday( 815 ) ], log ) );
+        ok( 'a booked day is not offered twice', next === dayFromToday( 815 ) );
+        ok( 'still one request, from where it left off', log.length === 1 );
+        delete global.localStorage;
+    }
+    console.log( '\n' + ( fail === 0 ? '✅ ALL PASS' : '❌ FAIL' ) + ', ' + pass + ' passed, ' + fail + ' failed' );
+    process.exit( fail ? 1 : 0 );
+}() );
+

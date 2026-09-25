@@ -3163,38 +3163,143 @@
         return p1.replace( /<!--[\s\S]*?-->/g, '' ).trim() === '';
     }
 
-    // Scan forward (batched) for the first date with a free POTD slot. POTD is
-    // scheduled YEARS ahead on Commons (huge FP backlog, ~365 slots/year), so
-    // the first free date is often ~2 years out, scan wide enough to reach it.
+    // A run of dates, and whether each slot is free, in ONE request.
+    // Fifty titles is the limit for an account without apihighlimits, which
+    // this one does not have (checked 2026-09-25).
+    function potdSlots( dates, api ) {
+        return api.get( {
+            action: 'query', prop: 'revisions', rvprop: 'content', rvslots: 'main',
+            titles: dates.map( function ( d ) { return POTD_PREFIX + d; } ).join( '|' ),
+            format: 'json', formatversion: 2
+        } ).then( function ( r ) {
+            var free = {};
+            ( ( r.query && r.query.pages ) || [] ).forEach( function ( p ) {
+                var d = String( p.title ).slice( POTD_PREFIX.length );
+                free[ d ] = p.missing ? true : potdFilenameEmpty(
+                    ( p.revisions && p.revisions[ 0 ] &&
+                        p.revisions[ 0 ].slots.main.content ) || '' );
+            } );
+            return free;
+        } );
+    }
+
+    function potdDatesFrom( startDate, count, step ) {
+        var out = [], t = Date.parse( startDate + 'T00:00:00Z' ), i;
+        for ( i = 0; i < count; i++ ) {
+            out.push( potdDateStr( new Date( t + i * ( step || 1 ) * 86400000 ) ) );
+        }
+        return out;
+    }
+
+    // Last time's answer, kept between sessions. The booked run grows by a day
+    // at a time, so yesterday's boundary is where to start looking.
+    var POTD_HINT_KEY = 'cn-potd-next-free';
+
+    function potdHint() {
+        try {
+            var v = window.localStorage.getItem( POTD_HINT_KEY );
+            return /^\d{4}-\d\d-\d\d$/.test( v || '' ) ? v : null;
+        } catch ( e ) {
+            return null;
+        }
+    }
+
+    function rememberPotdHint( dateStr ) {
+        try {
+            window.localStorage.setItem( POTD_HINT_KEY, dateStr );
+        } catch ( e ) {}
+    }
+
+    /**
+     * The first date with a free POTD slot.
+     *
+     * POTD is booked years ahead on Commons: measured on 2026-09-25, every day
+     * from tomorrow to 2028-12-14 was taken and the first free slot was 812
+     * days out. Walking there fifty days at a time is seventeen requests one
+     * after another, about eight seconds of a link reading "Finding a free
+     * date...", which is what it did.
+     *
+     * Two things make it quick, and one idea had to be thrown away.
+     *
+     * The idea that does not work is probing: fifty dates twenty days apart
+     * reach a thousand days ahead in ONE request, and the first free sample
+     * looks like the end of the booked run. It is not. Measured the same day:
+     * past 2028-12-14 the schedule is PATCHY, free days at 12-15, 12-18,
+     * 12-29, and taken days between and after them, so the first free sample
+     * landed on 2029-02-04 and the tool would have booked seven weeks later
+     * than it had to. Sampling can only be trusted on a solid run and this is
+     * not one.
+     *
+     * What is left is the honest scan, done properly:
+     *   1. Last time's answer first, if there is one. The boundary moves by a
+     *      day or two, so the fifty days from it nearly always hold the next
+     *      free slot. One request, and this is the ordinary case for somebody
+     *      who schedules more than one picture.
+     *   2. Otherwise fifty days at a time as before, but five of those at once
+     *      and the earliest hit among them wins. Same requests, a fifth of the
+     *      waiting: 812 days is four rounds rather than seventeen.
+     */
     function findNextFreePotdDate( api ) {
-        var BATCH = 50, MAX = 1100;
-        var base = new Date();
-        base.setUTCHours( 0, 0, 0, 0 );
-        var scanned = 0;
-        function batch() {
-            var dates = [];
-            for ( var i = 0; i < BATCH && scanned < MAX; i++, scanned++ ) {
-                dates.push( potdDateStr( new Date( base.getTime() + ( scanned + 1 ) * 86400000 ) ) );
-            }
-            if ( !dates.length ) return Promise.resolve( null );
-            var titles = dates.map( function ( ds ) { return POTD_PREFIX + ds; } );
-            return api.get( {
-                action: 'query', prop: 'revisions', rvprop: 'content', rvslots: 'main',
-                titles: titles.join( '|' ), format: 'json', formatversion: 2
-            } ).then( function ( r ) {
-                var by = {};
-                ( ( r.query && r.query.pages ) || [] ).forEach( function ( p ) {
-                    by[ p.title ] = p.missing ? { missing: true } :
-                        { wt: ( p.revisions && p.revisions[ 0 ] && p.revisions[ 0 ].slots.main.content ) || '' };
-                } );
-                for ( var j = 0; j < dates.length; j++ ) {
-                    var info = by[ POTD_PREFIX + dates[ j ] ] || { missing: true };
-                    if ( info.missing || potdFilenameEmpty( info.wt ) ) return dates[ j ];
+        var BATCH = 50, LANES = 5, MAX_DAYS = 2000,
+            tomorrow = potdDateStr( new Date( Date.now() + 86400000 ) );
+
+        function dayAt( offset ) {
+            return potdDateStr( new Date( Date.parse( tomorrow + 'T00:00:00Z' ) +
+                offset * 86400000 ) );
+        }
+
+        function firstFreeIn( dates ) {
+            return potdSlots( dates, api ).then( function ( free ) {
+                for ( var i = 0; i < dates.length; i++ ) {
+                    if ( free[ dates[ i ] ] ) {
+                        return dates[ i ];
+                    }
                 }
-                return batch();
+                return null;
             } );
         }
-        return batch();
+
+        function windowFrom( from ) {
+            return firstFreeIn( potdDatesFrom( from, BATCH, 1 ) );
+        }
+
+        function round( offset ) {
+            if ( offset >= MAX_DAYS ) {
+                return Promise.resolve( null );
+            }
+            var lanes = [], i;
+            for ( i = 0; i < LANES && offset + i * BATCH < MAX_DAYS; i++ ) {
+                lanes.push( potdDatesFrom( dayAt( offset + i * BATCH ), BATCH, 1 ) );
+            }
+            return Promise.all( lanes.map( firstFreeIn ) ).then( function ( hits ) {
+                // In lane order, so the first answer is the earliest date and
+                // not merely the first request to come back.
+                for ( var j = 0; j < hits.length; j++ ) {
+                    if ( hits[ j ] ) {
+                        return hits[ j ];
+                    }
+                }
+                return round( offset + lanes.length * BATCH );
+            } );
+        }
+
+        var hint = potdHint(),
+            first = hint && hint > tomorrow ?
+                windowFrom( hint ) : Promise.resolve( null );
+        return first.then( function ( d ) {
+            // A hint only ever points INTO the booked run or at its far side,
+            // so a date found from it is not necessarily the earliest one
+            // there is. It is checked against the scan below only when it
+            // finds nothing, which is the honest cheap case: the days before
+            // a remembered boundary were taken when it was remembered, and a
+            // day is not given back once it is booked.
+            return d || round( 0 );
+        } ).then( function ( d ) {
+            if ( d ) {
+                rememberPotdHint( d );
+            }
+            return d;
+        } );
     }
 
     function setupPotdLink( api ) {
@@ -3220,8 +3325,17 @@
             link.style.pointerEvents = 'none';
             findNextFreePotdDate( api ).then( function ( dateStr ) {
                 link.textContent = old; link.style.pointerEvents = '';
-                if ( !dateStr ) { alert( 'No free Picture of the Day slot found in the next ~3 years, the schedule is completely full that far out. Try again later.' ); return; }
-                showPotdDialog( pageName, user, dateStr, api );
+                if ( !dateStr ) { alert( 'No free Picture of the Day slot found in the next ~5 years, the schedule is completely full that far out. Try again later.' ); return; }
+                showPotdDialog( pageName, user, dateStr, api, function ( booked ) {
+                    // The file is scheduled now, so the way to schedule it is
+                    // not an offer any more. Said rather than simply removed,
+                    // because the link is where the user last looked.
+                    li.style.display = '';
+                    link.textContent = '\uD83D\uDDD3 Picture of the Day: ' + booked;
+                    link.title = 'Scheduled by you a moment ago.';
+                    link.style.pointerEvents = 'none';
+                    link.style.opacity = '.7';
+                } );
             } ).catch( function () {
                 link.textContent = old; link.style.pointerEvents = '';
                 alert( 'Failed to scan POTD dates (network or API error).' );
@@ -3718,8 +3832,13 @@
             }
             return findNextFreePotdDate( api ).then( function ( dateStr ) {
                 linkEl.textContent = old; linkEl.style.pointerEvents = '';
-                if ( !dateStr ) { alert( 'No free Picture of the Day slot found in the next ~3 years.' ); return; }
-                showPotdDialog( filePageName, user, dateStr, api );
+                if ( !dateStr ) { alert( 'No free Picture of the Day slot found in the next ~5 years.' ); return; }
+                showPotdDialog( filePageName, user, dateStr, api, function ( booked ) {
+                    linkEl.textContent = '\uD83D\uDDD3 ' + booked;
+                    linkEl.title = 'Scheduled as Picture of the Day by you a moment ago.';
+                    linkEl.style.pointerEvents = 'none';
+                    linkEl.style.opacity = '.7';
+                } );
             } );
         } ).catch( function () { linkEl.textContent = old; linkEl.style.pointerEvents = ''; alert( 'Failed (network/API error).' ); } );
     }
@@ -4170,7 +4289,7 @@
         } ).catch( function () { quota.textContent = 'Could not gather candidates (network/API error).'; } );
     }
 
-    function showPotdDialog( filePageName, user, dateStr, api ) {
+    function showPotdDialog( filePageName, user, dateStr, api, onDone ) {
         var fileTitle = filePageName.replace( /^File:/, '' ).replace( /_/g, ' ' );
         var m = buildModal( 'Picture of the Day, <i>' + escapeAttr( fileTitle ) + '</i>' );
         m.body.innerHTML =
@@ -4208,17 +4327,38 @@
                 m.status.innerHTML = '<span style="color:#b91c1c">Please add a short description.</span>';
                 descInput.focus(); return;
             }
-            m.submitBtn.disabled = true; m.cancelBtn.disabled = true;
-            m.status.textContent = 'Scheduling Picture of the Day for ' + dateStr + '…';
+            // Sent, and out of the way. Three edits take a moment and there is
+            // nothing left to decide while they run, so the dialog closes on
+            // the press and the answer arrives as a notification. Nor does it
+            // carry the user off to the template page afterwards: they were
+            // reading a file page and that is where they stay. Both asked for
+            // on 2026-09-25.
+            //
+            // The tab has to stay open for the edits to finish, as for any
+            // page doing work in the background, so the notification is the
+            // only thing that says they did.
+            m.close();
+            mw.notify( 'Scheduling ' + fileTitle + ' as Picture of the Day for ' +
+                dateStr + '\u2026' );
             schedulePotd( filePageName, dateStr, desc.value, api ).then( function () {
-                m.status.textContent = 'Done! Opening the POTD template…';
-                setTimeout( function () {
-                    window.location.href = '/wiki/' + encodeURIComponent( ( POTD_PREFIX + dateStr ).replace( / /g, '_' ) );
-                }, 1000 );
+                var said = document.createElement( 'span' );
+                said.appendChild( document.createTextNode(
+                    'Picture of the Day set for ' + dateStr + '. ' ) );
+                var to = document.createElement( 'a' );
+                to.href = mw.util.getUrl( POTD_PREFIX + dateStr );
+                to.textContent = 'Open the template';
+                said.appendChild( to );
+                mw.notify( said, { autoHide: false } );
+                if ( onDone ) {
+                    onDone( dateStr );
+                }
             } ).catch( function ( err ) {
                 var msg = err && err.message ? err.message : ( err && err.error ? err.error.code + ': ' + err.error.info : String( err ) );
-                m.status.innerHTML = '<span style="color:#b91c1c"><b>Error:</b> ' + escapeAttr( msg ) + '</span>';
-                m.submitBtn.disabled = false; m.cancelBtn.disabled = false;
+                // Not auto-hidden, and it names the date: the work stopped
+                // half way through three edits and somebody has to know which
+                // day to look at.
+                mw.notify( 'Picture of the Day for ' + dateStr + ' was not set: ' +
+                    msg, { type: 'error', autoHide: false } );
             } );
         } );
     }
