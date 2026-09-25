@@ -3907,13 +3907,19 @@ t( 'a report costs one field, and carries everything else folded',
 		assert.ok( /reportFacts\(\)/.test( panel ) && /consoleErrors\.length/.test( panel ) &&
 			/logLines\.slice\( -REPORT_LOG_LINES \)/.test( panel ),
 		'the build, the errors and the log all travel' );
-		// What is previewed and what is posted are the same string.
-		assert.ok( /\$preview\.text\(/.test( panel ) && /text: text\(\)/.test( panel ),
-			'the preview and the edit call the same builder' );
 		assert.ok( /section: 'new'/.test( panel ) && /title: REPORT_PAGE/.test( panel ),
 			'a new section, not an append to the end of the page' );
-		assert.ok( /carry ' \+\s*'your file names/.test( panel ),
-			'and the panel says that those lines carry file names' );
+		// The paragraph above the field and the preview of the whole wikitext
+		// below it both went, as noise around one question. What could not go
+		// with them is the line somebody who is not the author of this tool
+		// needs before pressing Send: where it goes, and that the log carries
+		// their file names.
+		assert.strictEqual( panel.indexOf( '$preview' ), -1, 'no preview block' );
+		assert.ok( /helpInline: true/.test( panel ),
+			'what is left is one line, where OOUI puts guidance' );
+		assert.ok( /those lines carry your ' \+\s*'file names/.test( panel ) &&
+			/Goes to ' \+ REPORT_PAGE/.test( panel ),
+		'and it says where it goes and what travels with it' );
 		// A refused edit keeps the panel open: it holds the only copy.
 		assert.ok( /Nothing was ' \+\s*'posted, and what you wrote is still here/
 			.test( panel ) );

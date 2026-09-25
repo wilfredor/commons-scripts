@@ -2285,9 +2285,8 @@
 	/**
 	 * The exact wikitext a report will post.
 	 *
-	 * Pure, and separate from the sending, because this is the thing the user
-	 * is shown before pressing send: what is previewed and what is posted have
-	 * to be the same string, not two renderings of one idea.
+	 * Pure, and separate from the sending, so that what a test reads and what
+	 * Commons receives are one string rather than two renderings of one idea.
 	 *
 	 * The technical blocks all travel, and they travel FOLDED. Two checkboxes
 	 * asking whether to attach them were two questions asked of somebody who
@@ -13286,13 +13285,24 @@
 						'were doing at the time. In English, like the rest of ' +
 						'the page.'
 				} ),
-				$preview = $( '<pre>' ).addClass( 'cbu-report-preview' ),
 				send = new OO.ui.ButtonWidget( {
 					label: 'Send it', flags: [ 'primary', 'progressive' ]
 				} ),
 				cancel = new OO.ui.ButtonWidget( { label: 'Cancel' } ),
 				bodyField = new OO.ui.FieldLayout( fBody, {
-					label: 'What happened?', align: 'top'
+					label: 'What happened?', align: 'top',
+					// One line, under the field, in the place OOUI puts
+					// guidance. The panel used to open with a paragraph above
+					// the box and a preview of the whole wikitext below it,
+					// and both went: "me parece innecesario mostrar"
+					// (2026-09-25). What is left is the part somebody who is
+					// not the author of the tool needs before pressing Send,
+					// which is where it goes and what travels with it.
+					help: 'Goes to ' + REPORT_PAGE + ' as a new section with ' +
+						'your signature. The log and anything the browser ' +
+						'reported go with it, folded; those lines carry your ' +
+						'file names.',
+					helpInline: true
 				} );
 
 			function details() {
@@ -13309,12 +13319,6 @@
 			function text() {
 				return buildReportWikitext( fBody.getValue(), details() );
 			}
-			function refresh() {
-				$preview.text( '== ' + reportHeading( fBody.getValue() ) +
-					' ==\n' + text() );
-			}
-			fBody.on( 'change', refresh );
-			refresh();
 
 			send.on( 'click', function () {
 				var bodyBad = reportBodyProblem( fBody.getValue() );
@@ -13360,25 +13364,10 @@
 						.text( 'Report a problem or an idea' ),
 					close.$element
 				),
-				$( '<div>' ).addClass( 'cbu-nearby-head' ).append(
-					document.createTextNode( 'Write what happened and nothing ' +
-						'else. The heading, what this build is, what the tool ' +
-						'was doing and any errors the browser threw go with it, ' +
-						'folded under "Technical details". Those lines carry ' +
-						'your file names. It goes as a new section on ' ),
-					$( '<a>' ).attr( {
-						href: mw.util.getUrl( REPORT_PAGE ), target: '_blank'
-					} ).text( REPORT_PAGE ),
-					document.createTextNode( ', signed by you. Nothing is sent ' +
-						'until you press Send, and what will be posted is ' +
-						'below, word for word.' )
-				),
 				new OO.ui.FieldsetLayout( {
 					classes: [ 'cbu-fields' ],
 					items: [ bodyField ]
 				} ).$element,
-				$( '<div>' ).addClass( 'cbu-nearby-head' ).text( 'What will be posted:' ),
-				$preview,
 				$( '<div>' ).addClass( 'cbu-copy-actions' )
 					.append( send.$element, cancel.$element )
 			);
@@ -13988,10 +13977,6 @@
 			'background:var(--background-color-neutral-subtle,#f8f9fa)}',
 		'.cbu-has-files .cbu-intro{display:none}',
 		'.cbu-intro-title{font-weight:bold;margin-bottom:.4em}',
-		'.cbu-report-preview{max-height:18em;overflow:auto;white-space:pre-wrap;' +
-			'overflow-wrap:anywhere;font-size:.85em;margin:.2em 0 .8em;' +
-			'padding:.6em .8em;border:1px solid var(--border-color-base,#c8ccd1);' +
-			'border-radius:2px;background:var(--background-color-neutral-subtle,#f8f9fa)}',
 		'.cbu-intro-list{margin:0;padding-left:1.2em;line-height:1.5}',
 		'.cbu-intro-list li{margin:.25em 0}',
 		'.cbu-top-more{display:flex;gap:1em;align-items:center;flex-wrap:wrap;' +
