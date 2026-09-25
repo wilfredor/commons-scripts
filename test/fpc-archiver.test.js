@@ -326,17 +326,127 @@ test( 'the nominator is told which section their picture landed in', function ()
     // The complaint that prompted this: a link to the gallery PAGE drops the
     // reader at the top of seventy sections and hundreds of images.
     assert.strictEqual(
-        A.galleryNote( 'Places/Architecture/Exteriors#Netherlands' ),
+        A.promotionNote( null, 'Places/Architecture/Exteriors#Netherlands' ),
         ' It is now listed at [[Commons:Featured pictures/Places/Architecture/' +
-        'Exteriors#Netherlands|Places/Architecture/Exteriors#Netherlands]].' );
+        'Exteriors#Netherlands|Exteriors › Netherlands]].' );
 } );
 
-test( 'no section, no sentence: a page-top link is what it replaces', function () {
-    assert.strictEqual( A.galleryNote( 'Places/Architecture/Exteriors' ), '' );
-    assert.strictEqual( A.galleryNote( 'Places/Architecture/Exteriors#' ), '' );
-    assert.strictEqual( A.galleryNote( '#Netherlands' ), '' );
-    assert.strictEqual( A.galleryNote( '' ), '' );
-    assert.strictEqual( A.galleryNote( null ), '' );
+test( 'no section, no link: a page-top link is what it replaces', function () {
+    [ 'Places/Architecture/Exteriors', 'Places/Architecture/Exteriors#', '#Netherlands', '', null ]
+        .forEach( function ( target ) {
+            assert.strictEqual( A.galleryLink( target ), '', String( target ) );
+            assert.strictEqual( A.promotionNote( null, target ), '', String( target ) );
+        } );
+    // The tally still stands on its own.
+    assert.strictEqual(
+        A.promotionNote( { support: 8, oppose: 1, neutral: 0 }, 'Places/Architecture/Exteriors' ),
+        ' It passed with 8 support votes and 1 against.' );
+} );
+
+test( 'the notice says how the vote went and where the picture is now', function () {
+    // On User talk:Benjism89 (25 September 2026) the notice gave the gallery
+    // as a raw path under the box and never said the picture passed 25 to 0.
+    assert.strictEqual(
+        A.promotionNote( { support: 25, oppose: 0, neutral: 0 },
+            'Places/Architecture/Bridges#United Kingdom' ),
+        ' It passed with 25 support votes and none against, and it is now listed at ' +
+        '[[Commons:Featured pictures/Places/Architecture/Bridges#United Kingdom|' +
+        'Bridges › United Kingdom]].' );
+} );
+
+test( 'the tally names opposes and neutrals only when there are some', function () {
+    assert.strictEqual( A.voteSummary( { support: 12, oppose: 2, neutral: 1 } ),
+        '12 support votes, 2 against and 1 neutral' );
+    assert.strictEqual( A.voteSummary( { support: 9, oppose: 1, neutral: 0 } ),
+        '9 support votes and 1 against' );
+    assert.strictEqual( A.voteSummary( { support: 9, oppose: 0, neutral: 2 } ),
+        '9 support votes, none against and 2 neutral' );
+} );
+
+test( 'no result box, no tally: nothing ever passed with 0 votes', function () {
+    // extractCountsFromResultTemplate() answers 0/0/0 when it finds no box.
+    assert.strictEqual( A.voteSummary( { support: 0, oppose: 0, neutral: 0 } ), '' );
+    assert.strictEqual( A.voteSummary( null ), '' );
+    assert.strictEqual(
+        A.promotionNote( { support: 0, oppose: 0, neutral: 0 },
+            'Places/Architecture/Exteriors#Netherlands' ),
+        ' It is now listed at [[Commons:Featured pictures/Places/Architecture/' +
+        'Exteriors#Netherlands|Exteriors › Netherlands]].' );
+} );
+
+test( 'the gallery link reads as words, whatever the anchor looks like', function () {
+    // Nominations often write the anchor with underscores. The label must not.
+    assert.strictEqual( A.galleryLink( 'Places/Architecture/Bridges#United_Kingdom' ),
+        '[[Commons:Featured pictures/Places/Architecture/Bridges#United_Kingdom|' +
+        'Bridges › United Kingdom]]' );
+    assert.strictEqual( A.galleryLink( 'Animals/Birds/Coraciiformes#Family : Coraciidae (Rollers)' ),
+        '[[Commons:Featured pictures/Animals/Birds/Coraciiformes#Family : Coraciidae (Rollers)|' +
+        'Coraciiformes › Family : Coraciidae (Rollers)]]' );
+    assert.strictEqual( A.galleryLink( 'Sports#Individual sports' ),
+        '[[Commons:Featured pictures/Sports#Individual sports|Sports › Individual sports]]' );
+} );
+
+test( 'a picture already in the gallery is found under its real heading', function () {
+    // A run that stopped after the gallery step leaves the file listed. On the
+    // retry the notices must link the heading it sits under, not the one the
+    // nomination asked for.
+    var page = 'Intro, see File:Other.jpg.\n== Bridges ==\n=== Wales ===\n' +
+        '<gallery>\nFile:A.jpg|a\n</gallery>\n=== Unsorted ===\n' +
+        '<gallery>\nFile:Berwick_bridge.jpg|b\n</gallery>\n';
+    assert.strictEqual( A.sectionHolding( page, 'File:Berwick bridge.jpg' ), 'Unsorted' );
+    assert.strictEqual( A.sectionHolding( page, 'File:A.jpg' ), 'Wales' );
+    assert.strictEqual( A.sectionHolding( page, 'File:Other.jpg' ), '' );
+    assert.strictEqual( A.sectionHolding( page, 'File:Missing.jpg' ), '' );
+    assert.strictEqual( A.sectionHolding( '', 'File:A.jpg' ), '' );
+} );
+
+test( 'the uploader and the creator are told who nominated their picture', function () {
+    assert.strictEqual(
+        A.promotionNote( { support: 25, oppose: 0, neutral: 0 },
+            'Places/Architecture/Bridges#United Kingdom', 'Benjism89' ),
+        ' It was nominated by Benjism89 and passed with 25 support votes and none against. ' +
+        'It is now listed at [[Commons:Featured pictures/Places/Architecture/Bridges#United Kingdom|' +
+        'Bridges › United Kingdom]].' );
+    assert.strictEqual( A.promotionNote( null, '', 'Benjism89' ), ' It was nominated by Benjism89.' );
+    // Unlinked on purpose. A link to the user page would ping the nominator
+    // about a promotion their own notice has already announced.
+    assert.ok( !/\[\[/.test( A.promotionNote( { support: 7 }, '', 'Benjism89' ) ) );
+} );
+
+test( 'every combination of tally, gallery and nominator reads cleanly', function () {
+    // A guard over all the branches at once, because the broken case is
+    // always the one nobody wrote a test for.
+    var tallies = [ null, { support: 0, oppose: 0, neutral: 0 }, { support: 1 },
+            { support: 7, oppose: 3, neutral: 0 }, { support: 25, oppose: 0, neutral: 4 },
+            { support: '11', oppose: '2', neutral: '' } ],
+        targets = [ '', null, 'Sports', 'Sports#', 'Places/Architecture/Bridges#United_Kingdom' ],
+        nominators = [ '', null, 'Poco a poco' ];
+    tallies.forEach( function ( c ) {
+        targets.forEach( function ( t ) {
+            nominators.forEach( function ( n ) {
+                var s = A.promotionNote( c, t, n ),
+                    what = JSON.stringify( [ c, t, n ] ) + ' gave "' + s + '"';
+                if ( s === '' ) {
+                    assert.ok( !n, 'a known nominator is always named: ' + what );
+                    return;
+                }
+                assert.ok( /^ It (passed|was|is) /.test( s ), 'starts a sentence: ' + what );
+                assert.ok( /[^.]\.$/.test( s ), 'ends with one full stop: ' + what );
+                assert.ok( !/ {2}|undefined|null|NaN|\b0 support/.test( s ), 'no junk: ' + what );
+                assert.ok( s.indexOf( '\u2014' ) < 0, 'no em-dash: ' + what );
+                assert.ok( ( s.match( /\. It /g ) || [] ).length <= 1, 'two sentences at most: ' + what );
+            } );
+        } );
+    } );
+} );
+
+test( 'each notice is headed with the name of its picture', function () {
+    // User talk:Giles Laurent carried 84 notices under two headings.
+    assert.strictEqual(
+        A.promotionHeading( N.bareFilename( 'File:Berwick-upon-Tweed - Royal Border Bridge - 2.jpg' ) ),
+        '== FP Promotion: Berwick-upon-Tweed - Royal Border Bridge - 2 ==' );
+    assert.strictEqual( A.promotionHeading( 'Jaguars of the Pantanal', true ),
+        '== Set Promoted to FP: Jaguars of the Pantanal ==' );
 } );
 
 test( 'the result box is repointed at the section the image really went to', function () {

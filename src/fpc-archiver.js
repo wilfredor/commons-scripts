@@ -3594,6 +3594,29 @@
         };
     }
 
+    /**
+     * The heading of the section a file is listed under on a gallery page, or
+     * '' when the file is not on it or sits above the first heading.
+     *
+     * @param {string} text Gallery page wikitext
+     * @param {string} fileTitle
+     * @return {string}
+     */
+    function sectionHolding( text, fileTitle ) {
+        var found = new RegExp( wikipattern( fileTitle ) ).exec( text || '' );
+        if ( !found ) {
+            return '';
+        }
+        var before = text.slice( 0, found.index ),
+            headingRe = /^=+[ \t]*(.+?)[ \t]*=+[ \t]*$/gm,
+            heading = '',
+            h;
+        while ( ( h = headingRe.exec( before ) ) !== null ) {
+            heading = h[ 1 ];
+        }
+        return heading;
+    }
+
     function addToGalleryPage( fileTitles, gallery, api ) {
         var fullPageName = FPC.FP_PREFIX + gallery.pageName;
         return readWikitext( fullPageName, api ).then( function ( page ) {
@@ -3601,7 +3624,13 @@
             var newFiles = fileTitles.filter( function ( f ) {
                 return !( new RegExp( wikipattern( f ) ).test( page.text ) );
             } );
-            if ( !newFiles.length ) return { skipped: true };
+            if ( !newFiles.length ) {
+                // Already listed, by an earlier run that stopped before the
+                // notices or by somebody else. Say under which heading, so the
+                // notices link where the picture is and not where the
+                // nomination guessed it would go.
+                return { skipped: true, listedIn: sectionHolding( page.text, fileTitles[ 0 ] ) };
+            }
             var entries = newFiles.map( function ( f ) {
                 return f + '|' + bareFilename( f ) + '\n';
             } ).join( '' );
@@ -4009,41 +4038,135 @@
 
     // ─── STEP E: notify nominator ──────────────────────────────────────────
     /**
-     * One sentence naming the gallery section the picture now sits in, or
-     * nothing at all when it is not known.
+     * A link to the gallery section the picture now sits in, labelled with
+     * the last part of the page name and the section ("Bridges › United
+     * Kingdom") rather than the raw path with its hash. Empty when there is
+     * no section.
      *
      * @param {string} target "Path/To/Gallery#Section"
      * @return {string}
      */
-    function galleryNote( target ) {
+    function galleryLink( target ) {
         var value = String( target || '' ).trim(),
-            parts = value.split( '#' );
+            cut = value.indexOf( '#' ),
+            page = ( cut < 0 ? value : value.slice( 0, cut ) ).trim(),
+            section = cut < 0 ? '' : value.slice( cut + 1 ).trim();
         // A page-top link is the thing this exists to replace, so no section
-        // means no sentence: better silent than pointing at nothing.
-        if ( !parts[ 0 ] || !( parts[ 1 ] || '' ).trim() ) {
+        // means no link. Better silent than pointing at nothing.
+        if ( !page || !section ) {
             return '';
         }
-        return ' It is now listed at [[' + FPC.FP_PREFIX + value + '|' + value + ']].';
+        var leaf = page.replace( /\/+$/, '' ).split( '/' ).pop().trim() || page;
+        return '[[' + FPC.FP_PREFIX + page + '#' + section + '|' + leaf + ' › ' +
+            section.replace( /_/g, ' ' ) + ']]';
     }
 
     /**
-     * Tell the nominator, and tell them WHERE.
+     * The tally in words, "25 support votes and none against" or "12 support
+     * votes, 2 against and 1 neutral". Empty without a single support.
+     *
+     * @param {Object} counts {support, oppose, neutral}
+     * @return {string}
+     */
+    function voteSummary( counts ) {
+        var c = counts || {},
+            s = Number( c.support ) || 0,
+            o = Number( c.oppose ) || 0,
+            n = Number( c.neutral ) || 0;
+        // extractCountsFromResultTemplate() answers 0/0/0 when it finds no
+        // result box, and somebody's talk page is the wrong place to say a
+        // picture passed with no votes.
+        if ( s < 1 ) {
+            return '';
+        }
+        var parts = [ s + ( s === 1 ? ' support vote' : ' support votes' ),
+            o > 0 ? o + ' against' : 'none against' ];
+        if ( n > 0 ) {
+            parts.push( n + ' neutral' );
+        }
+        return parts.length === 2 ?
+            parts[ 0 ] + ' and ' + parts[ 1 ] :
+            parts[ 0 ] + ', ' + parts[ 1 ] + ' and ' + parts[ 2 ];
+    }
+
+    /**
+     * What a promotion notice says after its template. How the vote went and
+     * where the picture is now listed, and, when the notice goes to the
+     * uploader or the creator, who nominated it.
+     *
+     * The nominator's name goes here, unlinked, and not in the template.
+     * {{FPpromotedUploader|nominator=}} would name them but then leaves a
+     * sentence without a verb ("The image X, which was nominated by Y at Z."),
+     * and a link to their user page would notify the nominator a second time
+     * about a promotion their own notice has just announced. Keeping the
+     * template call exactly as FPCBot writes it also keeps the two duplicate
+     * checks, ours and the bot's, recognising each other's notices.
+     *
+     * @param {Object} counts {support, oppose, neutral}
+     * @param {string} galleryTarget "Path/To/Gallery#Section"
+     * @param {string} [nominator] Only for a notice to somebody else
+     * @return {string} Empty, or text that starts with a space
+     */
+    function promotionNote( counts, galleryTarget, nominator ) {
+        var votes = voteSummary( counts ),
+            link = galleryLink( galleryTarget ),
+            lead = '';
+        if ( nominator ) {
+            lead = 'It was nominated by ' + nominator +
+                ( votes ? ' and passed with ' + votes : '' );
+        } else if ( votes ) {
+            lead = 'It passed with ' + votes;
+        }
+        if ( !lead ) {
+            return link ? ' It is now listed at ' + link + '.' : '';
+        }
+        if ( !link ) {
+            return ' ' + lead + '.';
+        }
+        // After the nominator's name one sentence would run to three "and"s,
+        // so it becomes two.
+        return nominator ?
+            ' ' + lead + '. It is now listed at ' + link + '.' :
+            ' ' + lead + ', and it is now listed at ' + link + '.';
+    }
+
+    /**
+     * The heading of a promotion notice, with the picture's name in it.
+     *
+     * Every notice used to be headed just "FP Promotion", so by September 2026
+     * User talk:Giles Laurent carried 84 of them under two headings. A table
+     * of contents like that cannot find any one picture, and every
+     * new-message notification arrived with the same title.
+     *
+     * @param {string} name File name without "File:" and extension, or the set title
+     * @param {boolean} [isSet]
+     * @return {string}
+     */
+    function promotionHeading( name, isSet ) {
+        return '== ' + ( isSet ? 'Set Promoted to FP' : 'FP Promotion' ) + ': ' +
+            String( name || '' ).trim() + ' ==';
+    }
+
+    /**
+     * Tell the nominator, and tell them WHERE and by how much.
      *
      * {{FPpromotion}} links to the nomination, which is the page they already
      * know; what they actually want to see is their picture standing in the FP
      * gallery. Leaving that out is what sent one nominator hunting through a
      * seventy-section gallery page and then to the closer's talk page to ask
      * (2026-08-24), so the sentence carries the section the image was really
-     * added to, not the one the nomination guessed at.
+     * added to, not the one the nomination guessed at. It also gives the
+     * final tally, which the template never did.
      *
      * @param {string[]} fileTitles
      * @param {Object} entry
      * @param {string} runningUser
      * @param {Object} api
      * @param {string} [galleryTarget] "Path/To/Gallery#Section"
+     * @param {Object} [counts] {support, oppose, neutral}
      * @return {Promise}
      */
-    function notifyNominator( fileTitles, entry, runningUser, api, galleryTarget ) {
+    function notifyNominator( fileTitles, entry, runningUser, api, galleryTarget, counts ) {
         return fetchNominator( entry.nomPage, api ).then( function ( nominator ) {
             if ( !nominator ) return { skipped: true, reason: 'no nominator' };
             var talkTitle = FPC.USER_TALK_NS + nominator;
@@ -4073,10 +4196,11 @@
                     var entries = fileTitles.map( function ( f ) {
                         return '  ' + f + '|' + bareFilename( f );
                     } ).join( '\n' );
-                    body = talk.text.replace( /\s+$/, '' ) + '\n\n== Set Promoted to FP ==\n' +
+                    body = talk.text.replace( /\s+$/, '' ) + '\n\n' +
+                        promotionHeading( setBase, true ) + '\n' +
                         '<gallery mode="packed-hover" heights="120px">\n' +
                         entries + '\n</gallery>\n' +
-                        template + galleryNote( galleryTarget ) + ' /~~~~';
+                        template + promotionNote( counts, galleryTarget ) + ' /~~~~';
                     summary = 'FP promotion of set [[' + fullNomPage + '|' + setBase + ']]';
                 } else {
                     var fn = fileTitles[ 0 ];
@@ -4084,8 +4208,9 @@
                     if ( new RegExp( wikipattern( template ) ).test( talk.text ) ) {
                         return { skipped: true };
                     }
-                    body = talk.text.replace( /\s+$/, '' ) + '\n\n== FP Promotion ==\n' +
-                        template + galleryNote( galleryTarget ) + ' /~~~~';
+                    body = talk.text.replace( /\s+$/, '' ) + '\n\n' +
+                        promotionHeading( bareFilename( fn ) ) + '\n' +
+                        template + promotionNote( counts, galleryTarget ) + ' /~~~~';
                     summary = 'FP promotion of [[' + fn + ']]';
                 }
                 return saveWithRetry( resolved, body, summary, api, {
@@ -4096,7 +4221,9 @@
     }
 
     // ─── STEP F: notify uploader and creator ───────────────────────────────
-    function notifyUploaderOrCreator( filename, role, username, subpageName, ignored, redirects, runningUser, api ) {
+    // `note` is the promotionNote() sentence, the same for every recipient of
+    // one nomination.
+    function notifyUploaderOrCreator( filename, role, username, subpageName, ignored, redirects, runningUser, api, note, nominator ) {
         var tmplName = role === 'uploader' ? 'FPpromotedUploader' : 'FPpromotedCreator';
         var initialTitle = FPC.USER_TALK_NS + username;
         if ( ignored[ initialTitle ] ) return Promise.resolve( { skipped: true } );
@@ -4110,6 +4237,13 @@
                 redirects[ initialTitle ] = talk.resolvedTitle;
                 talkTitle = talk.resolvedTitle;
             }
+            // An upload account whose talk page redirects to the nominator's
+            // belongs to the nominator, who has just had their own notice. A
+            // second one would even name them in the third person.
+            if ( nominator && isSameUser( talkTitle.replace( /^User[ _]talk:/i, '' ), nominator ) ) {
+                ignored[ initialTitle ] = true;
+                return { skipped: true, reason: 'talk page is the nominator\'s' };
+            }
             if ( !talkPageAllowsBot( talk.text, runningUser ) ) {
                 ignored[ initialTitle ] = true;
                 return { skipped: true, reason: 'bots-deny' };
@@ -4118,9 +4252,9 @@
             if ( new RegExp( wikipattern( template ) ).test( talk.text ) ) {
                 return { skipped: true };
             }
-            var newText = talk.text.replace( /\s+$/, '' ) +
-                '\n\n== FP Promotion ==\n' +
-                template + ' /~~~~';
+            var newText = talk.text.replace( /\s+$/, '' ) + '\n\n' +
+                promotionHeading( bareFilename( filename ) ) + '\n' +
+                template + ( note || '' ) + ' /~~~~';
             return saveWithRetry( talkTitle, newText, 'FP promotion of [[' + filename + ']]', api, {
                 basetimestamp: talk.timestamp
             } ).then( function () { return { skipped: false }; } );
@@ -4130,7 +4264,23 @@
         } );
     }
 
-    function notifyUploaderAndCreator( fileTitles, entry, runningUser, api ) {
+    /**
+     * Tell the uploader and the creator, when they are not the nominator.
+     *
+     * They used to get less than the nominator did, not even the gallery
+     * section, although the photographer is usually the one who cares most.
+     * They now get the same sentence, plus the name of whoever nominated their
+     * picture, which their templates do not say.
+     *
+     * @param {string[]} fileTitles
+     * @param {Object} entry
+     * @param {string} runningUser
+     * @param {Object} api
+     * @param {string} [galleryTarget] "Path/To/Gallery#Section"
+     * @param {Object} [counts] {support, oppose, neutral}
+     * @return {Promise}
+     */
+    function notifyUploaderAndCreator( fileTitles, entry, runningUser, api, galleryTarget, counts ) {
         // Same template prefix-doubling concern as notifyNominator. Pass the
         // relative subpage to the {{FPpromotedUploader}} / {{FPpromotedCreator}}
         // templates, which prepend "Commons:Featured picture candidates/".
@@ -4139,6 +4289,7 @@
         var redirects = {};
         return fetchNominator( entry.nomPage, api ).then( function ( nominator ) {
             var creator = detectCreator( entry.wikitext );
+            var note = promotionNote( counts, galleryTarget, nominator );
             var chain = Promise.resolve();
             var any = false;
             fileTitles.forEach( function ( filename ) {
@@ -4149,7 +4300,7 @@
                             any = true;
                             sub = sub.then( function () {
                                 return notifyUploaderOrCreator( filename, 'uploader', uploader,
-                                    subpageName, ignored, redirects, runningUser, api )
+                                    subpageName, ignored, redirects, runningUser, api, note, nominator )
                                     .then( null, function () { /* one failure shouldn't kill the chain */ } );
                             } ).then( function () { return fpcDelay( 200 ); } );
                         }
@@ -4158,7 +4309,7 @@
                             any = true;
                             sub = sub.then( function () {
                                 return notifyUploaderOrCreator( filename, 'creator', creator,
-                                    subpageName, ignored, redirects, runningUser, api )
+                                    subpageName, ignored, redirects, runningUser, api, note, nominator )
                                     .then( null, function () {} );
                             } ).then( function () { return fpcDelay( 200 ); } );
                         }
@@ -4213,8 +4364,24 @@
             // Set/, File:, Image:, removal/ but keeps the /N renom index.
             var comNom = stripNomPrefixes( subpageRel );
             var gallery = parseGalleryLink( galleryLinkRaw );
-            // Filled in by the gallery step, read by the one after it.
+            // Filled in by the gallery step, read by the ones after it.
             var landedInSection = null;
+            // The section the notices may name, one this run has seen the
+            // picture in, because it just put it there or found it already
+            // listed there. Never the one the nomination guessed. A failed
+            // gallery step leaves it empty and the notices then leave the
+            // gallery out, since a retry never rewrites a notice and a dead
+            // link in one would stay for good.
+            var listedInSection = null;
+            function noticeTarget() {
+                return listedInSection ? gallery.pageName + '#' + listedInSection : '';
+            }
+            // A nomination with an alternative has its votes split between
+            // the versions, and the Close panel adds them all together.
+            // FPCBot does not count these at all and leaves support=X for a
+            // human. The notices leave such a tally out rather than print a sum.
+            var noticeCounts = !entry.isSet && detectAlternativeFiles( wt ).length > 1 ?
+                null : counts;
 
             var failures = [];
 
@@ -4319,6 +4486,7 @@
                             return addToGalleryPage( fileTitles, gallery, api )
                                 .then( function ( r ) {
                                     landedInSection = r && r.section;
+                                    listedInSection = ( r && ( r.section || r.listedIn ) ) || null;
                                     return r;
                                 } );
                         } ) )
@@ -4358,11 +4526,11 @@
                         } ) )
                         .then( step( 'Notify nominator', 'notifyNominator', function () {
                             return notifyNominator( fileTitles, entry, runningUser, api,
-                                gallery.pageName + '#' +
-                                ( landedInSection || gallery.section || '' ) );
+                                noticeTarget(), noticeCounts );
                         } ) )
                         .then( step( 'Notify uploader and creator', 'notifyUploaderCreator', function () {
-                            return notifyUploaderAndCreator( fileTitles, entry, runningUser, api );
+                            return notifyUploaderAndCreator( fileTitles, entry, runningUser, api,
+                                noticeTarget(), noticeCounts );
                         } ) );
                 }
                 chain = chain
@@ -4780,7 +4948,11 @@
                 detectSubjectPhrase: detectSubjectPhrase,
                 statusCatNames: statusCatNames,
                 findGalleryInsertionPlace: findGalleryInsertionPlace,
-                galleryNote: galleryNote,
+                galleryLink: galleryLink,
+                sectionHolding: sectionHolding,
+                voteSummary: voteSummary,
+                promotionNote: promotionNote,
+                promotionHeading: promotionHeading,
                 replaceGalleryParam: replaceGalleryParam,
                 findUnsortedInsertionPlace: findUnsortedInsertionPlace,
                 updateAssessmentsTemplate: updateAssessmentsTemplate
