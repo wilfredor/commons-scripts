@@ -3138,6 +3138,10 @@
             var rev = ( p.revisions && p.revisions[ 0 ] ) || {};
             return {
                 exists: true,
+                // Commons answers a title it cannot hold (a %27 copied from a
+                // URL, a stray bracket) with `invalid` and no `missing`, so
+                // `exists` alone says yes to it.
+                invalid: !!p.invalid,
                 text: ( rev.slots && rev.slots.main && rev.slots.main.content ) || '',
                 timestamp: rev.timestamp || null,
                 resolvedTitle: p.title || title
@@ -3250,18 +3254,87 @@
     }
 
     /**
+     * The parameters of the last reviewed result on the page, which is the
+     * one in force when a nomination was closed more than once. Empty when
+     * there is none.
+     *
+     * @param {string} wt Nomination wikitext
+     * @return {Object}
+     */
+    function currentResultParams( wt ) {
+        var text = wt || '',
+            re = /\{\{\s*FPC-results-reviewed\b/gi,
+            last = -1,
+            m;
+        while ( ( m = re.exec( text ) ) !== null ) {
+            last = m.index;
+        }
+        var t = last < 0 ? null : findResultTemplate( text.slice( last ), 'FPC-results-reviewed' );
+        return ( t && t.params ) || {};
+    }
+
+    function charFromCode( n ) {
+        if ( !( n > 0 && n <= 0x10FFFF ) ) {
+            return '';
+        }
+        if ( n <= 0xFFFF ) {
+            return String.fromCharCode( n );
+        }
+        n -= 0x10000;
+        return String.fromCharCode( 0xD800 + ( n >> 10 ), 0xDC00 + ( n & 0x3FF ) );
+    }
+
+    /**
+     * A page title as a closer typed it into a template, read the way a
+     * wikilink would be. Comments go, character references and %XX sequences
+     * are decoded, underscores become spaces. Real alternative= values carry
+     * all of these, a %27 pasted from an address bar among them, and Commons
+     * rejects such a title as invalid rather than finding the file.
+     *
+     * @param {string} raw
+     * @return {string}
+     */
+    function titleFromWikitext( raw ) {
+        var named = { amp: '&', quot: '"', apos: '\'', lt: '<', gt: '>', nbsp: ' ' };
+        return String( raw || '' )
+            .replace( /<!--[\s\S]*?(?:-->|$)/g, '' )
+            .replace( /&#(\d+);/g, function ( all, n ) { return charFromCode( parseInt( n, 10 ) ); } )
+            .replace( /&#x([0-9a-f]+);/gi, function ( all, n ) { return charFromCode( parseInt( n, 16 ) ); } )
+            .replace( /&(amp|quot|apos|lt|gt|nbsp);/g, function ( all, name ) { return named[ name ]; } )
+            .replace( /(?:%[0-9A-Fa-f]{2})+/g, function ( run ) {
+                try {
+                    return decodeURIComponent( run );
+                } catch ( e ) {
+                    return run;
+                }
+            } )
+            .replace( /_/g, ' ' )
+            .replace( /\s+/g, ' ' )
+            .trim()
+            .replace( /^:\s*/, '' );
+    }
+
+    /**
      * The file the reviewed result names in alternative=, as a title, or ''
      * when it names none. That is the file that was promoted, however the
      * nomination was closed, and FPCBot reads it from the same place.
+     *
+     * No case is changed here. JavaScript would turn a leading "ß" into "SS"
+     * and a Georgian letter into its capital, and Commons does neither, so
+     * the canonical spelling is left to the API when the file is looked up.
      *
      * @param {string} wt Nomination wikitext
      * @return {string} "File:Name.jpg" or ''
      */
     function chosenAlternative( wt ) {
-        var t = findResultTemplate( wt || '', 'FPC-results-reviewed' ),
-            raw = String( ( t && t.params.alternative ) || '' ).replace( /_/g, ' ' ).trim(),
-            m = raw.match( /^(?:File|Image)\s*:\s*(\S.*)$/i );
-        return m ? 'File:' + m[ 1 ].charAt( 0 ).toUpperCase() + m[ 1 ].slice( 1 ) : '';
+        var name = titleFromWikitext( currentResultParams( wt ).alternative ),
+            m = name.match( /^(?:File|Image)\s*:\s*(\S.*)$/i );
+        if ( m ) {
+            return 'File:' + m[ 1 ];
+        }
+        // A bare file name, as some closers write it. It still has to exist.
+        return /^[^:]+\.(?:jpe?g|png|gif|tiff?|svg|webp|xcf|pdf|djvu|ogv|webm)$/i.test( name ) ?
+            'File:' + name : '';
     }
 
     function extractSetFiles( wt ) {
@@ -4447,13 +4520,18 @@
             }
 
             // Read before anything is written, like the session check below.
+            // What comes back is the title as Commons spells it, normalised
+            // and with a rename followed, or '' when the page is missing or
+            // the title is not one Commons can hold.
             var winner = status === FPC.SUCCESS_KEYWORD && !entry.isSet ? chosenAlternative( wt ) : '';
             return Promise.all( [
                 preflightAuth( api ),
-                winner ? readWikitext( winner, api ).then( function ( p ) { return p.exists; } ) : true
+                winner ? readWikitext( winner, api ).then( function ( p ) {
+                    return p.exists && !p.invalid ? ( p.resolvedTitle || winner ) : '';
+                } ) : ''
             ] ).then( function ( pre ) {
                 var runningUser = pre[ 0 ],
-                    winnerExists = pre[ 1 ];
+                    winnerTitle = pre[ 1 ];
                 // Critical safety: if featured but no usable gallery, REFUSE to
                 // park the nomination. Skipping promotion-only steps but still
                 // running G/H/I would remove the transclusion from the candidate
@@ -4492,8 +4570,11 @@
                 // don't know which file to promote. FPCBot refuses the same.
                 if ( status === FPC.SUCCESS_KEYWORD && !entry.isSet ) {
                     var imgCount = entry.imageCount || estimateImageCount( wt );
-                    var altResultTpl = findResultTemplate( wt, 'FPC-results-reviewed' );
-                    var altInTpl = altResultTpl && altResultTpl.params && altResultTpl.params.alternative;
+                    // The same result chosenAlternative() reads, with any
+                    // comment taken out, so a value that is only a comment
+                    // counts as no value at all.
+                    var altInTpl = String( currentResultParams( wt ).alternative || '' )
+                        .replace( /<!--[\s\S]*?(?:-->|$)/g, '' ).trim();
                     if ( imgCount > 1 && !altInTpl ) {
                         onProgress( '✗ HALT: this nom has ' + imgCount + ' alternatives but no `alternative=` ' +
                             'in the result template. Set it (e.g., alternative=File:Winner.jpg) and re-run.' );
@@ -4519,14 +4600,19 @@
                         clearPending( subpageName );
                         throw permanentError( 'Halted, alternative= does not name a file; nothing was written.' );
                     }
-                    if ( winner && !winnerExists ) {
-                        onProgress( '✗ HALT: ' + winner + ', named in alternative=, does not exist. ' +
+                    if ( winner && !winnerTitle ) {
+                        onProgress( '✗ HALT: ' + winner + ', named in alternative=, is not a file on Commons. ' +
                             'Correct the name and re-run.' );
-                        logStep( 'preflight', 'HALT', 'alternative= names a missing file' );
-                        mw.notify( 'Post-close halted: the file named in alternative= does not exist.',
+                        logStep( 'preflight', 'HALT', 'alternative= names a missing or invalid file' );
+                        mw.notify( 'Post-close halted: the file named in alternative= is not on Commons.',
                             { type: 'error', autoHide: false } );
                         clearPending( subpageName );
-                        throw permanentError( 'Halted, ' + winner + ' does not exist; nothing was written.' );
+                        throw permanentError( 'Halted, ' + winner + ' is not a file on Commons; nothing was written.' );
+                    }
+                    // Promote it under the title Commons uses, so the gallery,
+                    // the FP list and the notices spell it the way the page does.
+                    if ( winnerTitle ) {
+                        fileTitles[ 0 ] = winnerTitle;
                     }
                 }
                 var chain = Promise.resolve();
@@ -5010,6 +5096,8 @@
                 findGalleryInsertionPlace: findGalleryInsertionPlace,
                 galleryLink: galleryLink,
                 chosenAlternative: chosenAlternative,
+                currentResultParams: currentResultParams,
+                titleFromWikitext: titleFromWikitext,
                 detectCreator: detectCreator,
                 sectionHolding: sectionHolding,
                 voteSummary: voteSummary,

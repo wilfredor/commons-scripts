@@ -449,15 +449,52 @@ test( 'the promoted file is the one alternative= names, as a title', function ()
     }
     assert.strictEqual( A.chosenAlternative( reviewed( 'File:Lake_Louise_edit.jpg' ) ),
         'File:Lake Louise edit.jpg' );
-    assert.strictEqual( A.chosenAlternative( reviewed( 'Image:lake.jpg' ) ), 'File:Lake.jpg' );
+    assert.strictEqual( A.chosenAlternative( reviewed( 'Image:lake.jpg' ) ), 'File:lake.jpg' );
     assert.strictEqual( A.chosenAlternative( reviewed( 'file: Lake.jpg' ) ), 'File:Lake.jpg' );
-    // No namespace, no title. FPCBot cannot find such a page either.
-    assert.strictEqual( A.chosenAlternative( reviewed( 'Lake.jpg' ) ), '' );
+    // A bare file name is read as one. The existence check still applies.
+    assert.strictEqual( A.chosenAlternative( reviewed( 'Lake.jpg' ) ), 'File:Lake.jpg' );
+    assert.strictEqual( A.chosenAlternative( reviewed( 'yes' ) ), '' );
     assert.strictEqual( A.chosenAlternative( reviewed( '' ) ), '' );
     assert.strictEqual( A.chosenAlternative( 'no result box here' ), '' );
     // Only the reviewed result decides. A bot proposal still awaiting review
     // does not.
     assert.strictEqual( A.chosenAlternative( '{{FPC-results-unreviewed|support=X|alternative=File:A.jpg}}' ), '' );
+} );
+
+test( 'alternative= is read the way a wikilink would read it', function () {
+    function reviewed( alt ) {
+        return '{{FPC-results-reviewed|support=10|oppose=0|neutral=0|featured=yes' +
+            '|gallery=Animals/Reptiles|alternative=' + alt + '|sig=x}}';
+    }
+    // Real values from closed nominations. Commons calls the raw forms invalid
+    // titles, so taking them literally put a broken name into the FP list,
+    // the gallery and the notice.
+    assert.strictEqual(
+        A.chosenAlternative( reviewed( 'File:Boyd%27s forest dragon (Lophosaurus boydii) Daintree.jpg' ) ),
+        'File:Boyd\'s forest dragon (Lophosaurus boydii) Daintree.jpg' );
+    assert.strictEqual( A.chosenAlternative( reviewed( 'File:I-35W Collapse %26 Recovery.jpg' ) ),
+        'File:I-35W Collapse & Recovery.jpg' );
+    assert.strictEqual( A.chosenAlternative( reviewed( 'File:Devil&#39;s Bridge.jpg' ) ), 'File:Devil\'s Bridge.jpg' );
+    assert.strictEqual( A.chosenAlternative( reviewed( 'File:A &amp; B.jpg' ) ), 'File:A & B.jpg' );
+    assert.strictEqual( A.chosenAlternative( reviewed( 'File:Lake.jpg <!-- the uncropped one -->' ) ), 'File:Lake.jpg' );
+    assert.strictEqual( A.chosenAlternative( reviewed( ':File:Lake.jpg' ) ), 'File:Lake.jpg' );
+    // A percent sign that is not an escape stays as it is.
+    assert.strictEqual( A.chosenAlternative( reviewed( 'File:100% pure.jpg' ) ), 'File:100% pure.jpg' );
+    assert.strictEqual( A.chosenAlternative( reviewed( 'File:Bad %E0%A4 bytes.jpg' ) ), 'File:Bad %E0%A4 bytes.jpg' );
+    // No case is changed. JavaScript maps a leading ß to SS and a Georgian
+    // letter to its capital, and both real files would then be missing.
+    assert.strictEqual( A.chosenAlternative( reviewed( 'File:ß.png' ) ), 'File:ß.png' );
+    assert.strictEqual( A.chosenAlternative( reviewed( 'File:\u10d0. \u10de\u10e3\u10e8\u10d9\u10d8\u10dc\u10d8\u10e1 1.jpg' ) ),
+        'File:\u10d0. \u10de\u10e3\u10e8\u10d9\u10d8\u10dc\u10d8\u10e1 1.jpg' );
+} );
+
+test( 'the result in force is the last one on the page', function () {
+    // A nomination closed twice keeps the old result above the new one.
+    var wt = '<s>{{FPC-results-reviewed|support=3|oppose=0|featured=no|alternative=File:Old.jpg|sig=a}}</s>\n' +
+        'reopened\n{{FPC-results-reviewed|support=9|oppose=0|featured=yes|alternative=File:New.jpg|sig=b}}';
+    assert.strictEqual( A.chosenAlternative( wt ), 'File:New.jpg' );
+    assert.strictEqual( A.currentResultParams( wt ).support, '9' );
+    assert.deepStrictEqual( A.currentResultParams( 'nothing' ), {} );
 } );
 
 test( 'the creator is read from the {{Info}} paragraph and nowhere else', function () {
