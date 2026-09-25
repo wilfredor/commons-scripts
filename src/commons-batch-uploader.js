@@ -239,6 +239,7 @@
 		// Enough of the log to show what the tool was doing, not so much that
 		// a talk page becomes a transcript.
 		REPORT_LOG_LINES = 40,
+		REPORT_ERROR_LINES = 10,
 		EXIF_TOOL_PAGE = 'User:Wilfredor/commons-batch-uploader-exif.js',
 		// The EXIF block is at the front of a JPEG and can never exceed 64 KB,
 		// so the edits only ever need the head of the file. The rest is passed
@@ -2218,24 +2219,35 @@
 	}
 
 	/**
-	 * Whether this heading can be a section heading, and why not.
+	 * The section heading, written from the report rather than asked for.
 	 *
-	 * @param {string} title
-	 * @return {string|null}
+	 * One field is what a bug report should cost: "solamente necesitaria ser
+	 * preenchido What happened?" (2026-09-25). The first line of what they
+	 * wrote is what the thread is about, which is what a heading is for, and
+	 * the characters a wiki reads as markup are taken out of it here rather
+	 * than refused at the user.
+	 *
+	 * @param {string} body
+	 * @return {string}
 	 */
-	function reportTitleProblem( title ) {
-		var t = String( title || '' ).trim();
-		if ( !t ) {
-			return 'Give it a short heading, so the thread can be found again.';
+	function reportHeading( body ) {
+		var first = String( body || '' ).trim().split( '\n' )[ 0 ]
+			.replace( /[[\]{}|=<>]/g, ' ' )
+			.replace( /\s+/g, ' ' )
+			.trim()
+			.replace( /[.,;:]+$/, '' );
+		// One sentence, when the first line holds more than one. A heading
+		// that runs into a second is a heading nobody reads to the end of.
+		var stop = first.indexOf( '. ' );
+		if ( stop > 15 && stop < 80 ) {
+			first = first.slice( 0, stop );
 		}
-		if ( t.length > 100 ) {
-			return 'A heading of a hundred characters or fewer, please.';
+		if ( first.length > 80 ) {
+			var cut = first.slice( 0, 80 ),
+				space = cut.lastIndexOf( ' ' );
+			first = ( space > 40 ? cut.slice( 0, space ) : cut ) + '\u2026';
 		}
-		if ( /[[\]{}|=]|\n/.test( t ) ) {
-			return 'A heading cannot hold [ ] { } | or =, which are what a ' +
-				'wiki reads as markup.';
-		}
-		return null;
+		return first || 'Report from the batch upload tool';
 	}
 
 	/**
@@ -2277,22 +2289,25 @@
 	 * is shown before pressing send: what is previewed and what is posted have
 	 * to be the same string, not two renderings of one idea.
 	 *
+	 * The technical blocks all travel, and they travel FOLDED. Two checkboxes
+	 * asking whether to attach them were two questions asked of somebody who
+	 * came here to say that something broke, and the answer that helps is
+	 * always yes; what they must not do is bury the sentence they wrote under
+	 * forty lines of log, which is what {{Hidden begin}} is for.
+	 *
 	 * @param {string} body What the user wrote
-	 * @param {string} [facts] One line of diagnostics, or nothing
-	 * @param {string[]} [tail] The last log lines, or nothing
+	 * @param {string[]} [details] Blocks of diagnostics, in the order they read
 	 * @return {string}
 	 */
-	function buildReportWikitext( body, facts, tail ) {
+	function buildReportWikitext( body, details ) {
 		var out = String( body || '' ).trim(),
-			attached = [];
-		if ( facts ) {
-			attached.push( escapeForPre( facts ) );
-		}
-		if ( tail && tail.length ) {
-			attached.push( tail.map( escapeForPre ).join( '\n' ) );
-		}
-		if ( attached.length ) {
-			out += '\n\n<pre>' + attached.join( '\n\n' ) + '</pre>';
+			blocks = ( details || [] ).filter( function ( block ) {
+				return block && String( block ).trim();
+			} );
+		if ( blocks.length ) {
+			out += '\n\n{{Hidden begin|title=Technical details}}\n<pre>' +
+				blocks.map( escapeForPre ).join( '\n\n' ) +
+				'</pre>\n{{Hidden end}}';
 		}
 		// Their signature, not the tool's. The tilde run is turned into one by
 		// the deploy script, because MediaWiki would otherwise sign THIS PAGE
@@ -5245,6 +5260,46 @@
 	 *
 	 * @return {string}
 	 */
+	/*
+	 * The last few errors the browser threw, kept for a report.
+	 *
+	 * An uncaught exception and a rejected promise nobody handled are what
+	 * actually explain "it stopped working", and they are gone the moment the
+	 * console is closed. Ten of them, because a report is not a transcript,
+	 * and from the whole page rather than from this script alone: another
+	 * gadget throwing is a real cause of this one stopping.
+	 */
+	var consoleErrors = [],
+		errorsWatched = false;
+
+	function noteError( text ) {
+		consoleErrors.push( new Date().toISOString().slice( 11, 23 ) + '  ' +
+			String( text ).slice( 0, 300 ) );
+		if ( consoleErrors.length > REPORT_ERROR_LINES ) {
+			consoleErrors.shift();
+		}
+	}
+
+	function watchErrors() {
+		if ( errorsWatched ) {
+			return;
+		}
+		errorsWatched = true;
+		window.addEventListener( 'error', function ( event ) {
+			// A load.php URL is longer than the message it belongs to, so it
+			// is cut to the part that says which module.
+			var where = event.filename ?
+				' at ' + String( event.filename ).replace( /^https?:\/\/[^/]+/, '' )
+					.slice( 0, 120 ) + ':' + event.lineno : '';
+			noteError( ( event.message || 'error' ) + where );
+		} );
+		window.addEventListener( 'unhandledrejection', function ( event ) {
+			var why = event.reason;
+			noteError( 'unhandled rejection: ' + ( why && why.message ?
+				why.message : String( why ) ) );
+		} );
+	}
+
 	function reportFacts() {
 		var conn = navigator.connection || {},
 			states = {},
@@ -13225,55 +13280,46 @@
 			var close = new OO.ui.ButtonWidget( {
 					icon: 'close', framed: false, title: 'Close'
 				} ),
-				fTitle = new OO.ui.TextInputWidget( {
-					placeholder: 'A short heading, e.g. the queue stops after a rename'
-				} ),
 				fBody = new OO.ui.MultilineTextInputWidget( {
 					rows: 6, autosize: true,
 					placeholder: 'What happened, what you expected, and what you ' +
 						'were doing at the time. In English, like the rest of ' +
 						'the page.'
 				} ),
-				fFacts = new OO.ui.CheckboxInputWidget( { selected: true } ),
-				fLog = new OO.ui.CheckboxInputWidget(),
 				$preview = $( '<pre>' ).addClass( 'cbu-report-preview' ),
 				send = new OO.ui.ButtonWidget( {
 					label: 'Send it', flags: [ 'primary', 'progressive' ]
 				} ),
 				cancel = new OO.ui.ButtonWidget( { label: 'Cancel' } ),
-				titleField = new OO.ui.FieldLayout( fTitle, {
-					label: 'What is it about?', align: 'top'
-				} ),
 				bodyField = new OO.ui.FieldLayout( fBody, {
 					label: 'What happened?', align: 'top'
 				} );
 
-			function tail() {
-				return logLines.slice( -REPORT_LOG_LINES ).map( function ( entry ) {
+			function details() {
+				var tail = logLines.slice( -REPORT_LOG_LINES ).map( function ( entry ) {
 					return entry.plain;
 				} );
+				return [
+					reportFacts(),
+					tail.length ? 'What the tool was doing:\n' + tail.join( '\n' ) : '',
+					consoleErrors.length ?
+						'Errors the browser threw:\n' + consoleErrors.join( '\n' ) : ''
+				];
 			}
 			function text() {
-				return buildReportWikitext( fBody.getValue(),
-					fFacts.isSelected() ? reportFacts() : '',
-					fLog.isSelected() ? tail() : [] );
+				return buildReportWikitext( fBody.getValue(), details() );
 			}
 			function refresh() {
-				$preview.text( '== ' + ( fTitle.getValue().trim() ||
-					'(your heading)' ) + ' ==\n' + text() );
+				$preview.text( '== ' + reportHeading( fBody.getValue() ) +
+					' ==\n' + text() );
 			}
-			fTitle.on( 'change', refresh );
 			fBody.on( 'change', refresh );
-			fFacts.on( 'change', refresh );
-			fLog.on( 'change', refresh );
 			refresh();
 
 			send.on( 'click', function () {
-				var titleBad = reportTitleProblem( fTitle.getValue() ),
-					bodyBad = reportBodyProblem( fBody.getValue() );
-				titleField.setErrors( titleBad ? [ titleBad ] : [] );
+				var bodyBad = reportBodyProblem( fBody.getValue() );
 				bodyField.setErrors( bodyBad ? [ bodyBad ] : [] );
-				if ( titleBad || bodyBad ) {
+				if ( bodyBad ) {
 					return;
 				}
 				send.setDisabled( true ).setLabel( 'Sending…' );
@@ -13281,7 +13327,7 @@
 					action: 'edit',
 					title: REPORT_PAGE,
 					section: 'new',
-					sectiontitle: fTitle.getValue().trim(),
+					sectiontitle: reportHeading( fBody.getValue() ),
 					text: text(),
 					summary: 'New section from the batch upload tool',
 					formatversion: 2
@@ -13315,7 +13361,11 @@
 					close.$element
 				),
 				$( '<div>' ).addClass( 'cbu-nearby-head' ).append(
-					document.createTextNode( 'It goes as a new section on ' ),
+					document.createTextNode( 'Write what happened and nothing ' +
+						'else. The heading, what this build is, what the tool ' +
+						'was doing and any errors the browser threw go with it, ' +
+						'folded under "Technical details". Those lines carry ' +
+						'your file names. It goes as a new section on ' ),
 					$( '<a>' ).attr( {
 						href: mw.util.getUrl( REPORT_PAGE ), target: '_blank'
 					} ).text( REPORT_PAGE ),
@@ -13325,20 +13375,7 @@
 				),
 				new OO.ui.FieldsetLayout( {
 					classes: [ 'cbu-fields' ],
-					items: [
-						titleField,
-						bodyField,
-						new OO.ui.FieldLayout( fFacts, {
-							label: 'Attach what this build is: version, browser, ' +
-								'connection, how many files. No file names.',
-							align: 'inline', classes: [ 'cbu-opt' ]
-						} ),
-						new OO.ui.FieldLayout( fLog, {
-							label: 'Attach the last ' + REPORT_LOG_LINES +
-								' lines of the log. These DO carry your file names.',
-							align: 'inline', classes: [ 'cbu-opt' ]
-						} )
-					]
+					items: [ bodyField ]
 				} ).$element,
 				$( '<div>' ).addClass( 'cbu-nearby-head' ).text( 'What will be posted:' ),
 				$preview,
@@ -13349,7 +13386,7 @@
 				dlg.$report.hide();
 			} );
 			dlg.$report[ 0 ].scrollIntoView( { block: 'nearest' } );
-			fTitle.focus();
+			fBody.focus();
 		}
 
 		dlg.$listHead = $( '<div>' ).addClass( 'cbu-list-head' ).append(
@@ -14239,7 +14276,7 @@
 			locationFromParams: locationFromParams,
 			onWorkspacePage: onWorkspacePage,
 			escapeForPre: escapeForPre,
-			reportTitleProblem: reportTitleProblem,
+			reportHeading: reportHeading,
 			reportBodyProblem: reportBodyProblem,
 			buildReportWikitext: buildReportWikitext,
 			WORKSPACE_PAGE: WORKSPACE_PAGE
@@ -14325,6 +14362,10 @@
 				saveJob( job );
 			}
 		} );
+		// Before the interface, so that anything the mount itself throws is
+		// caught and can be reported. An error during boot is the one nobody
+		// can describe afterwards.
+		watchErrors();
 		init();
 		// Everything past this point is the QUEUE, and the queue belongs to the
 		// workspace page. Reading the kept bytes back, sending files ahead of

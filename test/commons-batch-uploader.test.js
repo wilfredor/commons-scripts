@@ -3883,65 +3883,86 @@ t( 'the toolbar says the four things it can do, and nothing twice', function () 
 	assert.ok( /!paused \? 'Pause'/.test( source ) );
 } );
 
-t( 'a report is shown before it is posted, and signed by whoever wrote it',
+t( 'a report costs one field, and carries everything else folded',
 	function () {
-		// His idea, 2026-09-25. The talk page already carries threads from
-		// people who went there by hand; what they could not bring with them
-		// is which build they were on.
+		// His idea and then his correction, both 2026-09-25: "solamente
+		// necesitaria ser preenchido What happened?", with the log, the build,
+		// the browser and the console errors sent automatically and collapsed
+		// under "ver detalles tecnicos". Two checkboxes were two questions
+		// asked of somebody who came to say that something broke, and the
+		// answer that helps is always yes.
 		var source = fs.readFileSync(
 			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 		var panel = source.slice( source.indexOf( 'function openReport()' ),
 			source.indexOf( "dlg.$listHead = $( '<div>' )" ) );
 		assert.ok( panel.length > 800, 'the slice must still hold the panel' );
-		// What is previewed and what is posted are the same string, not two
-		// renderings of one idea.
-		assert.strictEqual( ( panel.match( /text\(\)/g ) || [] ).length >= 2, true );
+		assert.ok( /items: \[ bodyField \]/.test( panel ),
+			'one field, and it is the one only a person can fill' );
+		[ 'fTitle', 'fFacts', 'fLog' ].forEach( function ( gone ) {
+			assert.strictEqual( panel.indexOf( gone ), -1,
+				gone + ' was a question the reporter should not be asked' );
+		} );
+		assert.ok( /sectiontitle: reportHeading\( fBody\.getValue\(\) \)/.test( panel ),
+			'the heading is written from the report' );
+		assert.ok( /reportFacts\(\)/.test( panel ) && /consoleErrors\.length/.test( panel ) &&
+			/logLines\.slice\( -REPORT_LOG_LINES \)/.test( panel ),
+		'the build, the errors and the log all travel' );
+		// What is previewed and what is posted are the same string.
 		assert.ok( /\$preview\.text\(/.test( panel ) && /text: text\(\)/.test( panel ),
 			'the preview and the edit call the same builder' );
-		assert.ok( /section: 'new'/.test( panel ) && /sectiontitle:/.test( panel ),
+		assert.ok( /section: 'new'/.test( panel ) && /title: REPORT_PAGE/.test( panel ),
 			'a new section, not an append to the end of the page' );
-		assert.ok( /title: REPORT_PAGE/.test( panel ) );
-		// The file names live in the log lines and nowhere else, so that box
-		// is off and says so.
-		assert.ok( /fLog = new OO\.ui\.CheckboxInputWidget\(\)/.test( panel ),
-			'the log box starts unticked' );
-		assert.ok( /fFacts = new OO\.ui\.CheckboxInputWidget\( \{ selected: true \} \)/
-			.test( panel ), 'and the build facts, which carry no names, start ticked' );
-		assert.ok( /DO carry your file names/.test( panel ),
-			'said on the box itself' );
+		assert.ok( /carry ' \+\s*'your file names/.test( panel ),
+			'and the panel says that those lines carry file names' );
 		// A refused edit keeps the panel open: it holds the only copy.
 		assert.ok( /Nothing was ' \+\s*'posted, and what you wrote is still here/
 			.test( panel ) );
-		// And the entry point is a link at the foot, not another button on the
-		// toolbar that was just pruned.
 		assert.ok( /cbu-about'[\s\S]{0,600}Report a problem or an idea/.test( source ),
-			'it lives beside the About link' );
+			'the way in is a link at the foot, not another button on the toolbar' );
+
+		// The browser's own errors are the thing a report cannot reconstruct
+		// afterwards, so they are collected from the moment the tool starts.
+		var watch = source.slice( source.indexOf( 'function watchErrors' ),
+			source.indexOf( 'function reportFacts' ) );
+		assert.ok( /addEventListener\( 'error'/.test( watch ) &&
+			/addEventListener\( 'unhandledrejection'/.test( watch ),
+		'an uncaught exception and a promise nobody handled' );
+		assert.ok( /watchErrors\(\);\s*\n\s*init\(\);/.test( source ),
+			'installed before the interface, so a broken boot is reportable' );
 
 		// The builder itself, through the real helpers.
 		var made = lib.buildReportWikitext( 'It stops after a rename.',
-			'script=2026-09-25T16:57Z files=30',
-			[ '00:01.2 +0.4s a~~~b.jpg stash start' ] );
+			[ 'script=2026-09-25T18:14Z files=30', 'a~~~b.jpg start', '' ] );
 		assert.ok( /^It stops after a rename\./.test( made ) );
-		assert.ok( /<pre>script=2026-09-25T16:57Z files=30/.test( made ) );
+		assert.ok( /\{\{Hidden begin\|title=Technical details\}\}/.test( made ) &&
+			/\{\{Hidden end\}\}/.test( made ),
+		'folded, so forty lines of log do not bury the sentence' );
+		assert.ok( made.indexOf( '\n\n\n' ) === -1, 'an empty block is left out' );
 		assert.ok( /\n\n~~~~$/.test( made ),
 			'signed with the writer\'s own signature, at the end' );
 		// A file name holding three tildes would otherwise be expanded into
-		// somebody else's signature INSIDE the attached block, which <pre>
-		// does not stop.
+		// somebody else's signature INSIDE the block, which pre does not stop.
 		assert.ok( made.indexOf( 'a&#126;&#126;&#126;b.jpg' ) !== -1,
 			'the attached text is inert' );
-		// The < is what starts a tag; a lone > inside a pre block is text, and
-		// leaving it alone keeps a log line readable.
 		assert.strictEqual( lib.escapeForPre( '<b>&x~' ), '&lt;b>&amp;x&#126;' );
-		assert.strictEqual( lib.buildReportWikitext( 'Nothing attached.', '', [] ),
-			'Nothing attached.\n\n~~~~', 'and nothing is attached when nothing is asked for' );
+		assert.strictEqual( lib.buildReportWikitext( 'Nothing attached.', [] ),
+			'Nothing attached.\n\n~~~~' );
+
+		// The heading: one sentence, markup taken out, never empty.
+		assert.strictEqual( lib.reportHeading(
+			'The queue stops after a rename. It only starts again if I reload.' ),
+		'The queue stops after a rename' );
+		assert.strictEqual( lib.reportHeading( 'a [[link]] and {{a template}} here' ),
+			'a link and a template here' );
+		assert.strictEqual( lib.reportHeading( '   ' ),
+			'Report from the batch upload tool' );
+		assert.ok( lib.reportHeading( new Array( 40 ).join( 'word ' ) ).length <= 81,
+			'a paragraph is cut, at a space' );
 
 		// The two refusals that stop a page being swallowed.
 		assert.ok( /swallows the/.test( lib.reportBodyProblem( 'a {{ that never closes' ) ) );
 		assert.ok( lib.reportBodyProblem( 'the [[ and ]] balance here fine' ) === null );
 		assert.ok( /never closes with/.test( lib.reportBodyProblem( '{|\nrow\nmore text here' ) ) );
-		assert.ok( lib.reportTitleProblem( 'A fine heading' ) === null );
-		assert.ok( /\[ \] \{ \} \| or =/.test( lib.reportTitleProblem( 'a = b' ) ) );
 	} );
 
 t( 'an empty workspace says what it is for', function () {
