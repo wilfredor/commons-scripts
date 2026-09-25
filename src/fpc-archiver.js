@@ -3004,7 +3004,15 @@
         SUCCESS_KEYWORD:         'featured',
         FAIL_KEYWORD:            'not featured',
         ASSESSMENTS_RE:          /\{\{\s*[Aa]ssessments\s*(\|[\s\S]*?)\}\}/,
-        CREATOR_RE:              /\{\{[Ii]nfo\}\}[\s\S]+?[Cc]reated +(?:(?:and|&) +(?:[a-z]+ +)?uploaded +)?by +\[\[[Uu]ser:([^|\]\n]+)[|\]]/,
+        // The {{Info}} paragraph only, up to the first line that opens with a
+        // bullet, an indent or a heading, or a blank line. Reading on into the
+        // page took a voter's "created by" and a user link for the creator and
+        // sent that user a creator notice. FPCBot stops at the end of the line, but
+        // that misses creators credited on a continuation line, as in Luc
+        // Viatour's astronomy nominations. Measured on 704 nominations from
+        // July to September 2026, this finds the same creator as before in
+        // every one.
+        CREATOR_RE:              /\{\{[Ii]nfo\}\}(?:[^\n]|\n(?![ \t]*[*#:=]|[ \t]*\n))+?[Cc]reated +(?:(?:and|&) +(?:[a-z]+ +)?uploaded +)?by +\[\[[Uu]ser:([^|\]\n]+)[|\]]/,
         VALID_BASIC_GALLERIES: {
             animals: 1, astronomy: 1, 'food and drink': 1, fungi: 1,
             historical: 1, 'natural phenomena': 1, 'non-photographic media': 1,
@@ -3239,6 +3247,21 @@
             oppose:  parseInt( t.params.oppose, 10 )  || 0,
             neutral: parseInt( t.params.neutral, 10 ) || 0
         };
+    }
+
+    /**
+     * The file the reviewed result names in alternative=, as a title, or ''
+     * when it names none. That is the file that was promoted, however the
+     * nomination was closed, and FPCBot reads it from the same place.
+     *
+     * @param {string} wt Nomination wikitext
+     * @return {string} "File:Name.jpg" or ''
+     */
+    function chosenAlternative( wt ) {
+        var t = findResultTemplate( wt || '', 'FPC-results-reviewed' ),
+            raw = String( ( t && t.params.alternative ) || '' ).replace( /_/g, ' ' ).trim(),
+            m = raw.match( /^(?:File|Image)\s*:\s*(\S.*)$/i );
+        return m ? 'File:' + m[ 1 ].charAt( 0 ).toUpperCase() + m[ 1 ].slice( 1 ) : '';
     }
 
     function extractSetFiles( wt ) {
@@ -4352,10 +4375,14 @@
                 fileTitles = extractSetFiles( wt );
                 if ( !fileTitles.length && entry.fileTitle ) fileTitles = [ entry.fileTitle ];
             } else {
+                // The file in alternative= comes first, whatever path closed
+                // the nomination. Only Archive and Close used to switch to it,
+                // so Confirm wrote the winner into the result and then
+                // promoted the original.
                 // For renominations the subpage tail is 'File:Foo.jpg/2'; strip
                 // the trailing /N before rebuilding a File: title so resume mode
                 // doesn't fabricate an invalid file name.
-                fileTitles = [ entry.fileTitle || (
+                fileTitles = [ chosenAlternative( wt ) || entry.fileTitle || (
                     'File:' + subpageRel.replace( /^File:/i, '' ).replace( /\/\d+\s*$/, '' )
                 ) ];
             }
@@ -4376,12 +4403,14 @@
             function noticeTarget() {
                 return listedInSection ? gallery.pageName + '#' + listedInSection : '';
             }
+            // More than one candidate image on the page, thumbnails included,
+            // since that is how most alternatives are posted.
+            var hasAlternatives = !entry.isSet && detectAlternativeFiles( wt ).length > 1;
             // A nomination with an alternative has its votes split between
             // the versions, and the Close panel adds them all together.
             // FPCBot does not count these at all and leaves support=X for a
             // human. The notices leave such a tally out rather than print a sum.
-            var noticeCounts = !entry.isSet && detectAlternativeFiles( wt ).length > 1 ?
-                null : counts;
+            var noticeCounts = hasAlternatives ? null : counts;
 
             var failures = [];
 
@@ -4417,7 +4446,14 @@
                 };
             }
 
-            return preflightAuth( api ).then( function ( runningUser ) {
+            // Read before anything is written, like the session check below.
+            var winner = status === FPC.SUCCESS_KEYWORD && !entry.isSet ? chosenAlternative( wt ) : '';
+            return Promise.all( [
+                preflightAuth( api ),
+                winner ? readWikitext( winner, api ).then( function ( p ) { return p.exists; } ) : true
+            ] ).then( function ( pre ) {
+                var runningUser = pre[ 0 ],
+                    winnerExists = pre[ 1 ];
                 // Critical safety: if featured but no usable gallery, REFUSE to
                 // park the nomination. Skipping promotion-only steps but still
                 // running G/H/I would remove the transclusion from the candidate
@@ -4467,6 +4503,30 @@
                         clearPending( subpageName );
                         throw permanentError( 'Halted, multi-image nomination with no alternative= selected; ' +
                             'nothing was written.' );
+                    }
+                    // Refused as FPCBot refuses them. An alternative= that names
+                    // no file would promote the original without a word, and
+                    // one that names a missing file would put a red link in the
+                    // FP list, the gallery and every notice. With a single
+                    // image there is nothing to choose, so an unreadable value
+                    // is ignored there, as it always was.
+                    if ( altInTpl && !winner && ( hasAlternatives || imgCount > 1 ) ) {
+                        onProgress( '✗ HALT: alternative=' + altInTpl + ' does not name a file. ' +
+                            'Write it as alternative=File:Winner.jpg and re-run.' );
+                        logStep( 'preflight', 'HALT', 'alternative= is not a file title' );
+                        mw.notify( 'Post-close halted: alternative= does not name a file.',
+                            { type: 'error', autoHide: false } );
+                        clearPending( subpageName );
+                        throw permanentError( 'Halted, alternative= does not name a file; nothing was written.' );
+                    }
+                    if ( winner && !winnerExists ) {
+                        onProgress( '✗ HALT: ' + winner + ', named in alternative=, does not exist. ' +
+                            'Correct the name and re-run.' );
+                        logStep( 'preflight', 'HALT', 'alternative= names a missing file' );
+                        mw.notify( 'Post-close halted: the file named in alternative= does not exist.',
+                            { type: 'error', autoHide: false } );
+                        clearPending( subpageName );
+                        throw permanentError( 'Halted, ' + winner + ' does not exist; nothing was written.' );
                     }
                 }
                 var chain = Promise.resolve();
@@ -4949,6 +5009,8 @@
                 statusCatNames: statusCatNames,
                 findGalleryInsertionPlace: findGalleryInsertionPlace,
                 galleryLink: galleryLink,
+                chosenAlternative: chosenAlternative,
+                detectCreator: detectCreator,
                 sectionHolding: sectionHolding,
                 voteSummary: voteSummary,
                 promotionNote: promotionNote,

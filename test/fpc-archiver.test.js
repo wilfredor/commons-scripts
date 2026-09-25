@@ -440,6 +440,43 @@ test( 'every combination of tally, gallery and nominator reads cleanly', functio
     } );
 } );
 
+test( 'the promoted file is the one alternative= names, as a title', function () {
+    // Confirm used to write alternative= into the result and then promote the
+    // original, because only Archive and Close switched to the winner.
+    function reviewed( alt ) {
+        return 'votes\n{{FPC-results-reviewed|support=10|oppose=0|neutral=0|featured=yes' +
+            '|gallery=Places/Natural#Lakes|alternative=' + alt + '|sig=x}}\n';
+    }
+    assert.strictEqual( A.chosenAlternative( reviewed( 'File:Lake_Louise_edit.jpg' ) ),
+        'File:Lake Louise edit.jpg' );
+    assert.strictEqual( A.chosenAlternative( reviewed( 'Image:lake.jpg' ) ), 'File:Lake.jpg' );
+    assert.strictEqual( A.chosenAlternative( reviewed( 'file: Lake.jpg' ) ), 'File:Lake.jpg' );
+    // No namespace, no title. FPCBot cannot find such a page either.
+    assert.strictEqual( A.chosenAlternative( reviewed( 'Lake.jpg' ) ), '' );
+    assert.strictEqual( A.chosenAlternative( reviewed( '' ) ), '' );
+    assert.strictEqual( A.chosenAlternative( 'no result box here' ), '' );
+    // Only the reviewed result decides. A bot proposal still awaiting review
+    // does not.
+    assert.strictEqual( A.chosenAlternative( '{{FPC-results-unreviewed|support=X|alternative=File:A.jpg}}' ), '' );
+} );
+
+test( 'the creator is read from the {{Info}} paragraph and nowhere else', function () {
+    var sig = ' -- [[User:Nom|Nom]] 10:00, 1 September 2026 (UTC)';
+    assert.strictEqual( A.detectCreator( '*{{Info}} A lake. Created by [[User:Cre|Cre]] - uploaded by ' +
+        '[[User:Upl|Upl]] - nominated by [[User:Nom|Nom]]' + sig ), 'Cre' );
+    assert.strictEqual( A.detectCreator( '*{{Info}} created and uploaded by [[User:Cre|Cre]]' + sig ), 'Cre' );
+    // A voter's remark is not a credit. This one used to send User:Famous a
+    // creator notice.
+    assert.strictEqual( A.detectCreator( '*{{Info}} A lake at dawn. c/u/n by [[User:Nom|Nom]]' + sig + '\n' +
+        '*{{Support}} Reminds me of the famous one created by [[User:Famous|Famous]].' + sig ), '' );
+    // Luc Viatour's astronomy nominations credit the creator on a
+    // continuation line of the {{Info}} paragraph, which must still count.
+    assert.strictEqual( A.detectCreator( '*{{Info}} WR 134, a Wolf-Rayet star\nIts winds shape the nebula.\n' +
+        'created by [[User:Lviatour|Luc Viatour]] - uploaded by [[User:Lviatour|Luc Viatour]]' + sig ), 'Lviatour' );
+    // A blank line ends the paragraph.
+    assert.strictEqual( A.detectCreator( '*{{Info}} A lake.\n\ncreated by [[User:Cre|Cre]]' ), '' );
+} );
+
 test( 'each notice is headed with the name of its picture', function () {
     // User talk:Giles Laurent carried 84 notices under two headings.
     assert.strictEqual(

@@ -232,6 +232,13 @@
 		];
 
 	var DOC_PAGE = 'User:Wilfredor/commons-batch-uploader',
+		// Where a report goes. The talk page of the tool's own documentation,
+		// which is where the three threads there already are, and where
+		// DiscussionTools will thread the answer.
+		REPORT_PAGE = 'User talk:Wilfredor/commons-batch-uploader',
+		// Enough of the log to show what the tool was doing, not so much that
+		// a talk page becomes a transcript.
+		REPORT_LOG_LINES = 40,
 		EXIF_TOOL_PAGE = 'User:Wilfredor/commons-batch-uploader-exif.js',
 		// The EXIF block is at the front of a JPEG and can never exceed 64 KB,
 		// so the edits only ever need the head of the file. The rest is passed
@@ -2187,6 +2194,110 @@
 		return 'Commons refuses this name: it is a name the wiki blacklists as ' +
 			'too generic' + ( hit.comment ? ' (' + hit.comment + ')' : '' ) +
 			'. Describe what the picture shows instead.';
+	}
+
+	/* ---------------------------------------------------------- reporting */
+
+	/**
+	 * Machine-written text, made inert inside a <pre> block.
+	 *
+	 * The diagnostics are pasted into a wiki page, so an ampersand has to go
+	 * first or the escapes below become text, and a tilde has to go at all: a
+	 * run of three or more in a FILE NAME would be expanded into somebody's
+	 * signature by the pre-save transform, which <pre> does not stop. Only
+	 * <nowiki> stops it, and a nowiki inside a pre reads as what it is.
+	 *
+	 * @param {string} text
+	 * @return {string}
+	 */
+	function escapeForPre( text ) {
+		return String( text === undefined || text === null ? '' : text )
+			.replace( /&/g, '&amp;' )
+			.replace( /</g, '&lt;' )
+			.replace( /~/g, '&#126;' );
+	}
+
+	/**
+	 * Whether this heading can be a section heading, and why not.
+	 *
+	 * @param {string} title
+	 * @return {string|null}
+	 */
+	function reportTitleProblem( title ) {
+		var t = String( title || '' ).trim();
+		if ( !t ) {
+			return 'Give it a short heading, so the thread can be found again.';
+		}
+		if ( t.length > 100 ) {
+			return 'A heading of a hundred characters or fewer, please.';
+		}
+		if ( /[[\]{}|=]|\n/.test( t ) ) {
+			return 'A heading cannot hold [ ] { } | or =, which are what a ' +
+				'wiki reads as markup.';
+		}
+		return null;
+	}
+
+	/**
+	 * Whether this body can be posted, and why not.
+	 *
+	 * Not an attempt to sanitise wikitext, which is a losing game and would
+	 * also mangle somebody quoting a template on purpose. It refuses the three
+	 * shapes that swallow the rest of a page rather than merely looking wrong:
+	 * an unclosed transclusion, an unclosed link and an unclosed table.
+	 *
+	 * @param {string} text
+	 * @return {string|null}
+	 */
+	function reportBodyProblem( text ) {
+		var body = String( text || '' ).trim();
+		function count( needle ) {
+			return body.split( needle ).length - 1;
+		}
+		if ( body.length < 10 ) {
+			return 'Say a little more than that, so it can be acted on.';
+		}
+		if ( count( '{{' ) !== count( '}}' ) ) {
+			return 'The {{ and }} do not match. An unclosed one swallows the ' +
+				'rest of the page.';
+		}
+		if ( count( '[[' ) !== count( ']]' ) ) {
+			return 'The [[ and ]] do not match.';
+		}
+		if ( /(^|\n)\{\|/.test( body ) && !/(^|\n)\|\}/.test( body ) ) {
+			return 'There is a table that never closes with |}.';
+		}
+		return null;
+	}
+
+	/**
+	 * The exact wikitext a report will post.
+	 *
+	 * Pure, and separate from the sending, because this is the thing the user
+	 * is shown before pressing send: what is previewed and what is posted have
+	 * to be the same string, not two renderings of one idea.
+	 *
+	 * @param {string} body What the user wrote
+	 * @param {string} [facts] One line of diagnostics, or nothing
+	 * @param {string[]} [tail] The last log lines, or nothing
+	 * @return {string}
+	 */
+	function buildReportWikitext( body, facts, tail ) {
+		var out = String( body || '' ).trim(),
+			attached = [];
+		if ( facts ) {
+			attached.push( escapeForPre( facts ) );
+		}
+		if ( tail && tail.length ) {
+			attached.push( tail.map( escapeForPre ).join( '\n' ) );
+		}
+		if ( attached.length ) {
+			out += '\n\n<pre>' + attached.join( '\n\n' ) + '</pre>';
+		}
+		// Their signature, not the tool's. The tilde run is turned into one by
+		// the deploy script, because MediaWiki would otherwise sign THIS PAGE
+		// with it when the script is saved.
+		return out + '\n\n~~~~';
 	}
 
 	/** Bytes, not characters: MediaWiki's title limit is 240 BYTES. */
@@ -5125,6 +5236,43 @@
 	 * for you and not for me". The settings that decide it are not in it. This
 	 * is written once, the first time anything is recorded.
 	 */
+	/**
+	 * What this build is, in one line, with no file names in it.
+	 *
+	 * Built here rather than read out of the log, because the log can be
+	 * switched off and the first thing missing from every report is which
+	 * build it came from.
+	 *
+	 * @return {string}
+	 */
+	function reportFacts() {
+		var conn = navigator.connection || {},
+			states = {},
+			parts = [];
+		jobs.forEach( function ( job ) {
+			states[ job.state ] = ( states[ job.state ] || 0 ) + 1;
+		} );
+		function add( key, value ) {
+			if ( value !== undefined && value !== null && value !== '' ) {
+				parts.push( key + '=' + value );
+			}
+		}
+		add( 'script', SCRIPT_VERSION );
+		add( 'browser', ( navigator.userAgent.match(
+			/(Chrome|Firefox|Safari|Edg)\/[\d.]+/ ) || [ 'unknown' ] )[ 0 ] );
+		add( 'files', jobs.length );
+		Object.keys( states ).forEach( function ( state ) {
+			add( state, states[ state ] );
+		} );
+		add( 'chunk', humanBytes( chunkBytes() ) );
+		add( 'concurrency', CONCURRENCY );
+		add( 'prestash', prestashWanted() ? 'on' : 'off' );
+		add( 'keepBytes', keepBytesWanted ? 'on' : 'off' );
+		add( 'downlink', conn.downlink ? conn.downlink + 'Mbit' : undefined );
+		add( 'effectiveType', conn.effectiveType );
+		return parts.join( ' ' );
+	}
+
 	function logHeader() {
 		if ( logHeaderWritten ) {
 			return;
@@ -13050,6 +13198,160 @@
 			}
 		} );
 
+		/*
+		 * Report a problem, from inside the thing that has it.
+		 *
+		 * His idea, 2026-09-25. The talk page of this tool already carries
+		 * three threads from people who found it and went there by hand; what
+		 * they could not bring with them is which build they were on, which is
+		 * the first thing missing from every report. This posts a new section
+		 * to that page, signed by whoever wrote it, with the diagnostics
+		 * attached if they say so.
+		 *
+		 * Three rules, and they are what separate this from a bot:
+		 * nothing is posted until the exact wikitext has been SHOWN and Send
+		 * pressed; it carries the writer's own signature, so it is their edit
+		 * under their account and this is only the form; and the file names,
+		 * which live in the log lines and nowhere else, are off unless asked
+		 * for, in a box that says so.
+		 */
+		dlg.$report = $( '<div>' ).addClass( 'cbu-copy-panel' ).hide();
+
+		function openReport() {
+			if ( dlg.$report.is( ':visible' ) ) {
+				dlg.$report.hide();
+				return;
+			}
+			var close = new OO.ui.ButtonWidget( {
+					icon: 'close', framed: false, title: 'Close'
+				} ),
+				fTitle = new OO.ui.TextInputWidget( {
+					placeholder: 'A short heading, e.g. the queue stops after a rename'
+				} ),
+				fBody = new OO.ui.MultilineTextInputWidget( {
+					rows: 6, autosize: true,
+					placeholder: 'What happened, what you expected, and what you ' +
+						'were doing at the time. In English, like the rest of ' +
+						'the page.'
+				} ),
+				fFacts = new OO.ui.CheckboxInputWidget( { selected: true } ),
+				fLog = new OO.ui.CheckboxInputWidget(),
+				$preview = $( '<pre>' ).addClass( 'cbu-report-preview' ),
+				send = new OO.ui.ButtonWidget( {
+					label: 'Send it', flags: [ 'primary', 'progressive' ]
+				} ),
+				cancel = new OO.ui.ButtonWidget( { label: 'Cancel' } ),
+				titleField = new OO.ui.FieldLayout( fTitle, {
+					label: 'What is it about?', align: 'top'
+				} ),
+				bodyField = new OO.ui.FieldLayout( fBody, {
+					label: 'What happened?', align: 'top'
+				} );
+
+			function tail() {
+				return logLines.slice( -REPORT_LOG_LINES ).map( function ( entry ) {
+					return entry.plain;
+				} );
+			}
+			function text() {
+				return buildReportWikitext( fBody.getValue(),
+					fFacts.isSelected() ? reportFacts() : '',
+					fLog.isSelected() ? tail() : [] );
+			}
+			function refresh() {
+				$preview.text( '== ' + ( fTitle.getValue().trim() ||
+					'(your heading)' ) + ' ==\n' + text() );
+			}
+			fTitle.on( 'change', refresh );
+			fBody.on( 'change', refresh );
+			fFacts.on( 'change', refresh );
+			fLog.on( 'change', refresh );
+			refresh();
+
+			send.on( 'click', function () {
+				var titleBad = reportTitleProblem( fTitle.getValue() ),
+					bodyBad = reportBodyProblem( fBody.getValue() );
+				titleField.setErrors( titleBad ? [ titleBad ] : [] );
+				bodyField.setErrors( bodyBad ? [ bodyBad ] : [] );
+				if ( titleBad || bodyBad ) {
+					return;
+				}
+				send.setDisabled( true ).setLabel( 'Sending…' );
+				api.postWithEditToken( {
+					action: 'edit',
+					title: REPORT_PAGE,
+					section: 'new',
+					sectiontitle: fTitle.getValue().trim(),
+					text: text(),
+					summary: 'New section from the batch upload tool',
+					formatversion: 2
+				} ).then( function () {
+					dlg.$report.hide();
+					var said = $( '<span>' ).append(
+						document.createTextNode( 'Posted. Thank you. ' ),
+						$( '<a>' ).attr( {
+							href: mw.util.getUrl( REPORT_PAGE ),
+							target: '_blank'
+						} ).text( 'Open the thread' )
+					);
+					mw.notify( said[ 0 ], { autoHide: false } );
+				}, function ( code, result ) {
+					// The panel stays open on purpose. It holds the only copy
+					// of what was written.
+					send.setDisabled( false ).setLabel( 'Send it' );
+					bodyField.setErrors( [ 'Commons refused the edit (' +
+						uploadErrorText( code, result ) + '). Nothing was ' +
+						'posted, and what you wrote is still here.' ] );
+				} );
+			} );
+			cancel.on( 'click', function () {
+				dlg.$report.hide();
+			} );
+
+			dlg.$report.empty().show().append(
+				$( '<div>' ).addClass( 'cbu-panel-head' ).append(
+					$( '<span>' ).addClass( 'cbu-panel-title' )
+						.text( 'Report a problem or an idea' ),
+					close.$element
+				),
+				$( '<div>' ).addClass( 'cbu-nearby-head' ).append(
+					document.createTextNode( 'It goes as a new section on ' ),
+					$( '<a>' ).attr( {
+						href: mw.util.getUrl( REPORT_PAGE ), target: '_blank'
+					} ).text( REPORT_PAGE ),
+					document.createTextNode( ', signed by you. Nothing is sent ' +
+						'until you press Send, and what will be posted is ' +
+						'below, word for word.' )
+				),
+				new OO.ui.FieldsetLayout( {
+					classes: [ 'cbu-fields' ],
+					items: [
+						titleField,
+						bodyField,
+						new OO.ui.FieldLayout( fFacts, {
+							label: 'Attach what this build is: version, browser, ' +
+								'connection, how many files. No file names.',
+							align: 'inline', classes: [ 'cbu-opt' ]
+						} ),
+						new OO.ui.FieldLayout( fLog, {
+							label: 'Attach the last ' + REPORT_LOG_LINES +
+								' lines of the log. These DO carry your file names.',
+							align: 'inline', classes: [ 'cbu-opt' ]
+						} )
+					]
+				} ).$element,
+				$( '<div>' ).addClass( 'cbu-nearby-head' ).text( 'What will be posted:' ),
+				$preview,
+				$( '<div>' ).addClass( 'cbu-copy-actions' )
+					.append( send.$element, cancel.$element )
+			);
+			close.on( 'click', function () {
+				dlg.$report.hide();
+			} );
+			dlg.$report[ 0 ].scrollIntoView( { block: 'nearest' } );
+			fTitle.focus();
+		}
+
 		dlg.$listHead = $( '<div>' ).addClass( 'cbu-list-head' ).append(
 			$( '<div>' ).addClass( 'cbu-head-main' ).append( dlg.headCount.$element ),
 			$( '<div>' ).addClass( 'cbu-actions-col' ).append(
@@ -13137,11 +13439,19 @@
 			dlg.$hidden,
 			dlg.$queue,
 			dlg.$setup,
+			dlg.$report,
 			$( '<div>' ).addClass( 'cbu-about' ).append(
 				$( '<a>' ).attr( {
 					href: mw.util.getUrl( DOC_PAGE ),
 					target: '_blank'
-				} ).text( 'About this tool, and what it borrowed from other upload tools' )
+				} ).text( 'About this tool, and what it borrowed from other upload tools' ),
+				document.createTextNode( ' · ' ),
+				$( '<a>' ).attr( { href: '#' } )
+					.text( 'Report a problem or an idea' )
+					.on( 'click', function ( event ) {
+						event.preventDefault();
+						openReport();
+					} )
 			)
 		);
 		return dlg;
@@ -13641,6 +13951,10 @@
 			'background:var(--background-color-neutral-subtle,#f8f9fa)}',
 		'.cbu-has-files .cbu-intro{display:none}',
 		'.cbu-intro-title{font-weight:bold;margin-bottom:.4em}',
+		'.cbu-report-preview{max-height:18em;overflow:auto;white-space:pre-wrap;' +
+			'overflow-wrap:anywhere;font-size:.85em;margin:.2em 0 .8em;' +
+			'padding:.6em .8em;border:1px solid var(--border-color-base,#c8ccd1);' +
+			'border-radius:2px;background:var(--background-color-neutral-subtle,#f8f9fa)}',
 		'.cbu-intro-list{margin:0;padding-left:1.2em;line-height:1.5}',
 		'.cbu-intro-list li{margin:.25em 0}',
 		'.cbu-top-more{display:flex;gap:1em;align-items:center;flex-wrap:wrap;' +
@@ -13924,6 +14238,10 @@
 			publishPlan: publishPlan,
 			locationFromParams: locationFromParams,
 			onWorkspacePage: onWorkspacePage,
+			escapeForPre: escapeForPre,
+			reportTitleProblem: reportTitleProblem,
+			reportBodyProblem: reportBodyProblem,
+			buildReportWikitext: buildReportWikitext,
 			WORKSPACE_PAGE: WORKSPACE_PAGE
 		};
 		return;
