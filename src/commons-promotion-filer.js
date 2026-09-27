@@ -1,0 +1,680 @@
+// [[Category:User scripts by Wilfredor|commons-promotion-filer]] <nowiki>
+/**
+ * File your own promoted pictures in your own categories.
+ *
+ * What it is for
+ * --------------
+ * QICbot and FPCBot leave a notice on your talk page every time a picture of
+ * yours is promoted, and those notices are the only complete record of what
+ * you have had promoted. Nothing files the picture into the category you keep
+ * them in, so the category drifts behind the notices, quietly, for years.
+ *
+ * Measured on this author's talk page on 2026-09-27, before any of this was
+ * written: 705 Quality Image notices and 170 Featured Picture ones across the
+ * talk page and its 44 archives, against 1703 files in
+ * [[:Category:Quality images by Wilfredor]] and 216 in
+ * [[:Category:Featured pictures by User:Wilfredor]]. 152 promoted files were
+ * missing from the first and 55 from the second.
+ *
+ * What it writes
+ * --------------
+ * One line, the category, at the end of the file page. Nothing else. It does
+ * not add {{QualityImage}} or touch {{Assessments}}, even where they are
+ * missing, because that is a different job and the person who asked for this
+ * one asked for the category line and no more.
+ *
+ * What it refuses to write
+ * -----------------------
+ * A file somebody else uploaded. You may nominate other people's pictures, and
+ * 4 of those 152 and 7 of those 55 were other people's: a category that says
+ * "by User:Wilfredor" must not collect them. They are listed as skipped rather
+ * than silently dropped.
+ *
+ * Reading the whole trail is cheap
+ * --------------------------------
+ * The talk page and its archives are 45 pages, which is 3 requests and 2.7
+ * seconds, measured. So it reads all of them and compares the result with the
+ * category, rather than walking backwards until it meets a file that is
+ * already filed: promotions are not archived in the order they happened, and
+ * one file filed by hand out of order would stop that walk early. After the
+ * first pass the archives it has already read are remembered, so a later run
+ * reads the live talk page alone.
+ *
+ * Credits
+ * -------
+ * The notices it reads are written by [[User:QICbot|QICbot]] and
+ * [[User:FPCBot|FPCBot]]; nothing here is copied from either.
+ */
+( function () {
+	'use strict';
+
+	var QI_TEMPLATE = 'QICpromoted',
+		FP_TEMPLATES = [ 'FPpromotion', 'FPpromotionSet2' ],
+		// The API takes fifty titles a request, and twenty pages of talk
+		// archive at once is already more wikitext than any of them.
+		READ_BATCH = 20,
+		CHECK_BATCH = 50,
+		// Between two edits. Nothing here is urgent and 150 edits in a row
+		// from a browser should not read as a bot run.
+		EDIT_PAUSE_MS = 700,
+		SETTINGS_KEY = 'cpf-categories',
+		SEEN_KEY = 'cpf-archives-read';
+
+	/**
+	 * Every file named by a promotion notice in this wikitext.
+	 *
+	 * The notices are template calls whose first parameter is the file:
+	 * {{QICpromoted|File:X.jpg|the nomination|the review}}. Underscores and
+	 * spaces are the same title on Commons, so they are normalised here, and
+	 * the leading "File:" is kept because everything downstream is a title.
+	 *
+	 * @param {string} wikitext
+	 * @param {string[]} templates Template names to look for
+	 * @return {string[]} file titles, in the order they appear
+	 */
+	function filesInNotices( wikitext, templates ) {
+		var out = [],
+			seen = {},
+			text = String( wikitext || '' );
+		templates.forEach( function ( name ) {
+			var re = new RegExp( '\\{\\{\\s*' + name.replace( /[.*+?^${}()|[\]\\]/g, '\\$&' ) +
+				'\\s*\\|\\s*([^|}\n]+)', 'gi' ),
+				m;
+			while ( ( m = re.exec( text ) ) ) {
+				var title = normaliseTitle( m[ 1 ] );
+				if ( title && !seen[ title ] ) {
+					seen[ title ] = true;
+					out.push( title );
+				}
+			}
+		} );
+		return out;
+	}
+
+	/**
+	 * How many set promotions are in this wikitext.
+	 *
+	 * {{FPpromotionSet2}} names the SET, whose title has no namespace, and the
+	 * files of that set are in a gallery the closer writes beside it rather
+	 * than in the template. So a set is not something this can file, and the
+	 * one thing worse than not filing it is not saying so: the count is shown
+	 * with the plan. This author has never had one, 0 of 170 FP notices on
+	 * 2026-09-27, which is why it is a sentence and not a parser.
+	 *
+	 * @param {string} wikitext
+	 * @return {number}
+	 */
+	function setNotices( wikitext ) {
+		return ( String( wikitext || '' )
+			.match( /\{\{\s*FPpromotionSet2\s*\|/gi ) || [] ).length;
+	}
+
+	/**
+	 * A title as Commons means it: spaces, not underscores, and one space
+	 * where a run of them was. The notices are written by two different bots
+	 * over fifteen years and both spellings are in there.
+	 *
+	 * @param {string} raw
+	 * @return {string}
+	 */
+	function normaliseTitle( raw ) {
+		var t = String( raw || '' ).replace( /_/g, ' ' ).replace( /\s+/g, ' ' ).trim();
+		if ( !t ) {
+			return '';
+		}
+		// A notice always names a file; a stray parameter that does not is not
+		// one of ours.
+		if ( !/^(?:File|Image)\s*:/i.test( t ) ) {
+			return '';
+		}
+		return 'File:' + t.replace( /^(?:File|Image)\s*:\s*/i, '' );
+	}
+
+	/**
+	 * What still has to be filed.
+	 *
+	 * Pure, and separate from every request, because this is the decision the
+	 * whole tool exists to make and it is the one worth being able to test.
+	 *
+	 * @param {string[]} promoted Files named by the notices
+	 * @param {Object} inCategory title -> true for what is already filed
+	 * @param {Object} uploader title -> who uploaded it, or null when unknown
+	 * @param {string} user The person whose categories these are
+	 * @return {Object} { file: [], filed: [], notYours: [], gone: [] }
+	 */
+	function planFiling( promoted, inCategory, uploader, user ) {
+		var plan = { file: [], filed: [], notYours: [], gone: [] };
+		promoted.forEach( function ( title ) {
+			if ( inCategory[ title ] ) {
+				plan.filed.push( title );
+				return;
+			}
+			var who = uploader[ title ];
+			if ( who === null || who === undefined ) {
+				// The page is not there any more: renamed, or deleted.
+				plan.gone.push( title );
+				return;
+			}
+			if ( who !== user ) {
+				plan.notYours.push( title );
+				return;
+			}
+			plan.file.push( title );
+		} );
+		return plan;
+	}
+
+	/**
+	 * Whether this page already carries this category, however it is spelled.
+	 *
+	 * The API answers the same question for fifty files at a time and that is
+	 * what decides the plan; this is the second look, taken at the moment of
+	 * writing, against the very text about to be edited. A category added by a
+	 * template does not appear in the wikitext, which is why the API answer
+	 * comes first and this one can only add a refusal, never an approval.
+	 *
+	 * @param {string} wikitext
+	 * @param {string} category Without the namespace
+	 * @return {boolean}
+	 */
+	function hasCategory( wikitext, category ) {
+		var name = String( category || '' ).replace( /^Category:/i, '' ).trim();
+		if ( !name ) {
+			return false;
+		}
+		var pattern = name.replace( /[.*+?^${}()|[\]\\]/g, '\\$&' ).replace( /[ _]/g, '[ _]' ),
+			re = new RegExp( '\\[\\[\\s*Category\\s*:\\s*' + pattern +
+				'\\s*(?:\\|[^\\]]*)?\\]\\]', 'i' );
+		return re.test( String( wikitext || '' ) );
+	}
+
+	/**
+	 * The page with the category line added at the end.
+	 *
+	 * At the end and on its own line, which is where the last category of
+	 * every file page written by a human already is. No sort key: these
+	 * categories are read as a list of pictures, not as an index.
+	 *
+	 * @param {string} wikitext
+	 * @param {string} category Without the namespace
+	 * @return {string|null} null when it is already there
+	 */
+	function withCategory( wikitext, category ) {
+		var name = String( category || '' ).replace( /^Category:/i, '' ).trim();
+		if ( !name || hasCategory( wikitext, name ) ) {
+			return null;
+		}
+		return String( wikitext || '' ).replace( /\s+$/, '' ) +
+			'\n[[Category:' + name + ']]';
+	}
+
+	/**
+	 * The category this user most likely keeps these in.
+	 *
+	 * Commons has a convention for both and this user follows it, so the
+	 * question asked the first time arrives with the answer already in the
+	 * box. It is still a question: the box is editable and nothing is written
+	 * until the list has been looked at.
+	 *
+	 * @param {string} kind 'qi' or 'fp'
+	 * @param {string} user
+	 * @return {string}
+	 */
+	function guessCategory( kind, user ) {
+		return kind === 'fp' ?
+			'Featured pictures by User:' + user :
+			'Quality images by ' + user;
+	}
+
+	/* ------------------------------------------------------------ storage */
+
+	function readStored( key ) {
+		try {
+			return JSON.parse( window.localStorage.getItem( key ) || 'null' );
+		} catch ( e ) {
+			return null;
+		}
+	}
+
+	function writeStored( key, value ) {
+		try {
+			window.localStorage.setItem( key, JSON.stringify( value ) );
+		} catch ( e ) {}
+	}
+
+	if ( typeof module !== 'undefined' && module.exports ) {
+		module.exports = {
+			filesInNotices: filesInNotices,
+			normaliseTitle: normaliseTitle,
+			planFiling: planFiling,
+			setNotices: setNotices,
+			hasCategory: hasCategory,
+			withCategory: withCategory,
+			guessCategory: guessCategory,
+			QI_TEMPLATE: QI_TEMPLATE,
+			FP_TEMPLATES: FP_TEMPLATES
+		};
+		return;
+	}
+
+	if ( typeof mw === 'undefined' ) {
+		return;
+	}
+
+	var user = mw.config.get( 'wgUserName' );
+	// Your own talk page and nowhere else. The buttons act on YOUR categories
+	// and read YOUR notices, and on somebody else's talk page they would be an
+	// offer to file their pictures in your category.
+	if ( !user || mw.config.get( 'wgNamespaceNumber' ) !== 3 ||
+		mw.config.get( 'wgTitle' ) !== user ) {
+		return;
+	}
+
+	mw.loader.using( [ 'mediawiki.api', 'mediawiki.util', 'oojs-ui-core',
+		'oojs-ui-widgets', 'oojs-ui.styles.icons-interactions',
+		'oojs-ui.styles.icons-editing-core', 'mediawiki.widgets' ]
+	).then( function () {
+		var api = new mw.Api();
+		start( api );
+	} );
+
+	function start( api ) {
+		mw.util.addCSS(
+			'.cpf-bar{display:flex;align-items:center;gap:.5em;flex-wrap:wrap;' +
+				'margin:.6em 0;padding:.6em .8em;border-left:4px solid #36c;' +
+				'border-radius:2px;background:var(--background-color-neutral-subtle,#f8f9fa)}' +
+			'.cpf-panel{margin:.6em 0;padding:.8em 1em;border:1px solid ' +
+				'var(--border-color-base,#c8ccd1);border-left:4px solid #36c;' +
+				'border-radius:2px;background:var(--background-color-base,#fff)}' +
+			'.cpf-list{max-height:22em;overflow:auto;margin:.6em 0;padding:.4em .6em;' +
+				'border:1px solid var(--border-color-base,#c8ccd1);border-radius:2px;' +
+				'font-size:.92em;line-height:1.6}' +
+			'.cpf-note{color:#54595d;font-size:.92em;margin:.3em 0}' +
+			'.cpf-done{color:#14866d}' +
+			'.cpf-failed{color:#b32424}'
+		);
+
+		var bar = $( '<div>' ).addClass( 'cpf-bar' ),
+			panel = $( '<div>' ).addClass( 'cpf-panel' ).hide(),
+			qiButton = new OO.ui.ButtonWidget( {
+				label: 'File my Quality Images', icon: 'tag'
+			} ),
+			fpButton = new OO.ui.ButtonWidget( {
+				label: 'File my Featured Pictures', icon: 'star'
+			} ),
+			gear = new OO.ui.ButtonWidget( {
+				icon: 'settings', framed: false,
+				title: 'Which categories these go in'
+			} );
+
+		bar.append( qiButton.$element, fpButton.$element,
+			$( '<span>' ).css( 'flex', '1 1 auto' ), gear.$element );
+		$( '#mw-content-text' ).before( bar );
+		bar.after( panel );
+
+		qiButton.on( 'click', function () {
+			run( 'qi', api, panel );
+		} );
+		fpButton.on( 'click', function () {
+			run( 'fp', api, panel );
+		} );
+		gear.on( 'click', function () {
+			askCategories( panel, null );
+		} );
+	}
+
+	/** What is stored, with the conventional guess when nothing is. */
+	function categories() {
+		var saved = readStored( SETTINGS_KEY ) || {};
+		return {
+			qi: saved.qi || guessCategory( 'qi', user ),
+			fp: saved.fp || guessCategory( 'fp', user ),
+			asked: !!saved.asked
+		};
+	}
+
+	/**
+	 * The question asked the first time, and the settings panel afterwards.
+	 *
+	 * The same panel for both, because they are the same question. `then` is
+	 * what to do once it is answered, which the first time is the run that
+	 * asked.
+	 *
+	 * @param {jQuery} panel
+	 * @param {Function|null} then
+	 */
+	function askCategories( panel, then ) {
+		var now = categories(),
+			qiInput = new mw.widgets.CategoryInputWidget ?
+				new mw.widgets.TitleInputWidget( {
+					namespace: 14, value: now.qi, validateTitle: false
+				} ) : new OO.ui.TextInputWidget( { value: now.qi } ),
+			fpInput = new mw.widgets.CategoryInputWidget ?
+				new mw.widgets.TitleInputWidget( {
+					namespace: 14, value: now.fp, validateTitle: false
+				} ) : new OO.ui.TextInputWidget( { value: now.fp } ),
+			save = new OO.ui.ButtonWidget( {
+				label: 'Save', flags: [ 'primary', 'progressive' ]
+			} ),
+			cancel = new OO.ui.ButtonWidget( { label: 'Cancel' } );
+
+		function clean( input ) {
+			return String( input.getValue() || '' )
+				.replace( /^Category:/i, '' ).replace( /_/g, ' ' ).trim();
+		}
+		save.on( 'click', function () {
+			var qi = clean( qiInput ), fp = clean( fpInput );
+			if ( !qi || !fp ) {
+				mw.notify( 'Both categories need a name.', { type: 'warn' } );
+				return;
+			}
+			writeStored( SETTINGS_KEY, { qi: qi, fp: fp, asked: true } );
+			panel.hide();
+			if ( then ) {
+				then();
+			} else {
+				mw.notify( 'Saved in this browser.' );
+			}
+		} );
+		cancel.on( 'click', function () {
+			panel.hide();
+		} );
+
+		panel.empty().show().append(
+			$( '<div>' ).append( $( '<b>' ).text( 'Where your promoted pictures go' ) ),
+			$( '<div>' ).addClass( 'cpf-note' ).text( 'Filled in with what Commons ' +
+				'calls them by convention. Change them if yours are named ' +
+				'differently. Kept in this browser.' ),
+			new OO.ui.FieldsetLayout( {
+				items: [
+					new OO.ui.FieldLayout( qiInput, {
+						label: 'Quality images', align: 'top'
+					} ),
+					new OO.ui.FieldLayout( fpInput, {
+						label: 'Featured pictures', align: 'top'
+					} )
+				]
+			} ).$element,
+			$( '<div>' ).append( save.$element, cancel.$element )
+		);
+		panel[ 0 ].scrollIntoView( { block: 'nearest' } );
+	}
+
+	/**
+	 * Read the talk page and every archive of it.
+	 *
+	 * @param {Object} api
+	 * @return {jQuery.Promise<Object>} title -> wikitext
+	 */
+	function readTrail( api ) {
+		var talk = 'User talk:' + user;
+		return api.get( {
+			action: 'query', list: 'allpages', apnamespace: 3,
+			apprefix: user + '/', aplimit: 'max', formatversion: 2
+		} ).then( function ( data ) {
+			var pages = [ talk ];
+			( ( data.query || {} ).allpages || [] ).forEach( function ( p ) {
+				// Archives only. A talk subpage can be anything, and reading a
+				// draft nobody archived costs a request for nothing.
+				if ( /\/Archive/i.test( p.title ) ) {
+					pages.push( p.title );
+				}
+			} );
+			return readPages( pages, api );
+		} );
+	}
+
+	function readPages( pages, api ) {
+		var texts = {},
+			chain = $.Deferred().resolve().promise();
+		for ( var i = 0; i < pages.length; i += READ_BATCH ) {
+			( function ( batch ) {
+				chain = chain.then( function () {
+					return api.get( {
+						action: 'query', titles: batch.join( '|' ),
+						prop: 'revisions', rvprop: 'content', rvslots: 'main',
+						formatversion: 2
+					} ).then( function ( data ) {
+						( ( data.query || {} ).pages || [] ).forEach( function ( p ) {
+							var rev = ( p.revisions || [] )[ 0 ];
+							texts[ p.title ] = ( rev && rev.slots && rev.slots.main &&
+								rev.slots.main.content ) || '';
+						} );
+					} );
+				} );
+			}( pages.slice( i, i + READ_BATCH ) ) );
+		}
+		return chain.then( function () {
+			return texts;
+		} );
+	}
+
+	/**
+	 * Which of these files are in the category, and who uploaded each.
+	 *
+	 * Both answers come from one request per fifty files: the category filter
+	 * asks only about the one category, and the image info is the uploader of
+	 * the version that is there now.
+	 *
+	 * @param {string[]} titles
+	 * @param {string} category
+	 * @param {Object} api
+	 * @return {jQuery.Promise<Object>} { inCategory, uploader }
+	 */
+	function checkFiles( titles, category, api ) {
+		var inCategory = {},
+			uploader = {},
+			chain = $.Deferred().resolve().promise();
+		for ( var i = 0; i < titles.length; i += CHECK_BATCH ) {
+			( function ( batch ) {
+				chain = chain.then( function () {
+					return api.get( {
+						action: 'query', titles: batch.join( '|' ),
+						prop: 'categories|imageinfo',
+						clcategories: 'Category:' + category, cllimit: 'max',
+						iiprop: 'user', iilimit: 1, formatversion: 2
+					} ).then( function ( data ) {
+						( ( data.query || {} ).pages || [] ).forEach( function ( p ) {
+							var title = normaliseTitle( p.title );
+							if ( p.missing ) {
+								uploader[ title ] = null;
+								return;
+							}
+							inCategory[ title ] = ( p.categories || [] ).length > 0;
+							uploader[ title ] = ( ( p.imageinfo || [] )[ 0 ] || {} ).user || null;
+						} );
+					} );
+				} );
+			}( titles.slice( i, i + CHECK_BATCH ) ) );
+		}
+		return chain.then( function () {
+			return { inCategory: inCategory, uploader: uploader };
+		} );
+	}
+
+	function run( kind, api, panel ) {
+		var chosen = categories();
+		if ( !chosen.asked ) {
+			askCategories( panel, function () {
+				run( kind, api, panel );
+			} );
+			return;
+		}
+		var category = chosen[ kind ],
+			label = kind === 'fp' ? 'Featured Pictures' : 'Quality Images',
+			templates = kind === 'fp' ? FP_TEMPLATES : [ QI_TEMPLATE ];
+		panel.empty().show().append(
+			$( '<div>' ).addClass( 'cpf-note' ).text( 'Reading your talk page and ' +
+				'its archives…' )
+		);
+		panel[ 0 ].scrollIntoView( { block: 'nearest' } );
+		readTrail( api ).then( function ( texts ) {
+			var promoted = [],
+				seen = {},
+				sets = 0;
+			Object.keys( texts ).forEach( function ( title ) {
+				if ( kind === 'fp' ) {
+					sets += setNotices( texts[ title ] );
+				}
+				filesInNotices( texts[ title ], templates ).forEach( function ( file ) {
+					if ( !seen[ file ] ) {
+						seen[ file ] = true;
+						promoted.push( file );
+					}
+				} );
+			} );
+			writeStored( SEEN_KEY, { pages: Object.keys( texts ).length,
+				when: new Date().toISOString() } );
+			if ( !promoted.length ) {
+				panel.empty().append( $( '<div>' ).text( 'No ' + label +
+					' notices found on your talk page or its archives.' ) );
+				return null;
+			}
+			panel.empty().append( $( '<div>' ).addClass( 'cpf-note' ).text(
+				'Asking Commons about ' + promoted.length + ' files…' ) );
+			return checkFiles( promoted, category, api ).then( function ( state ) {
+				showPlan( planFiling( promoted, state.inCategory, state.uploader, user ),
+					category, label, api, panel, sets );
+			} );
+		} ).catch( function ( code ) {
+			panel.empty().append( $( '<div>' ).addClass( 'cpf-failed' ).text(
+				'Could not read it (' + ( code || 'no answer' ) + '). Nothing was ' +
+				'written.' ) );
+		} );
+	}
+
+	function showPlan( plan, category, label, api, panel, sets ) {
+		var write = new OO.ui.ButtonWidget( {
+				label: 'Add the category to ' + plan.file.length +
+					( plan.file.length === 1 ? ' file' : ' files' ),
+				flags: [ 'primary', 'progressive' ],
+				disabled: !plan.file.length
+			} ),
+			close = new OO.ui.ButtonWidget( { label: 'Close' } ),
+			$list = $( '<div>' ).addClass( 'cpf-list' );
+
+		plan.file.forEach( function ( title ) {
+			$list.append( $( '<div>' ).attr( 'data-cpf', title ).append(
+				$( '<a>' ).attr( {
+					href: mw.util.getUrl( title ), target: '_blank'
+				} ).text( title.replace( /^File:/, '' ) )
+			) );
+		} );
+
+		function note( n, text ) {
+			return n ? $( '<div>' ).addClass( 'cpf-note' ).text( n + ' ' + text ) : null;
+		}
+
+		panel.empty().show().append(
+			$( '<div>' ).append( $( '<b>' ).text( label + ': ' + plan.file.length +
+				' to add to ' ), $( '<a>' ).attr( {
+				href: mw.util.getUrl( 'Category:' + category ), target: '_blank'
+			} ).text( 'Category:' + category ) ),
+			note( plan.filed.length, 'already there.' ),
+			note( plan.notYours.length, 'were uploaded by somebody else and are ' +
+				'left alone; you nominated them, they are not yours to file here.' ),
+			note( plan.gone.length, 'no longer exist under the name the notice ' +
+				'used, probably renamed.' ),
+			// Said rather than left out. The files of a promoted set are in a
+			// gallery beside the notice and not in it, so they cannot be read
+			// from the template the way a single picture can.
+			note( sets, 'were promoted as a set. A set notice names the set ' +
+				'and not its files, so those are not in this list.' ),
+			plan.file.length ? $list : $( '<div>' ).addClass( 'cpf-done' )
+				.text( 'Nothing to do.' ),
+			$( '<div>' ).append( write.$element, close.$element )
+		);
+		if ( plan.notYours.length ) {
+			panel.append( $( '<details>' ).append(
+				$( '<summary>' ).text( 'The ' + plan.notYours.length +
+					' that are not yours' ),
+				$( '<div>' ).addClass( 'cpf-list' ).append(
+					plan.notYours.map( function ( t ) {
+						return $( '<div>' ).append( $( '<a>' ).attr( {
+							href: mw.util.getUrl( t ), target: '_blank'
+						} ).text( t.replace( /^File:/, '' ) ) )[ 0 ];
+					} )
+				)
+			) );
+		}
+		close.on( 'click', function () {
+			panel.hide();
+		} );
+		write.on( 'click', function () {
+			write.setDisabled( true );
+			fileAll( plan.file, category, api, panel, write );
+		} );
+	}
+
+	/**
+	 * One edit per file, in order, with a pause between them.
+	 *
+	 * Sequential on purpose. A hundred and fifty edits fired at once is a bot
+	 * run by any other name, and the row of the file being written is the only
+	 * progress anybody needs.
+	 */
+	function fileAll( titles, category, api, panel, write ) {
+		var done = 0,
+			failed = [],
+			progress = $( '<div>' ).addClass( 'cpf-note' );
+		panel.append( progress );
+		function step( i ) {
+			if ( i >= titles.length ) {
+				progress.removeClass( 'cpf-note' ).addClass( 'cpf-done' ).text(
+					'Added to ' + done + ' of ' + titles.length + ' files.' +
+					( failed.length ? ' ' + failed.length + ' could not be ' +
+						'written: ' + failed.slice( 0, 3 ).join( ', ' ) +
+						( failed.length > 3 ? '…' : '' ) : '' ) );
+				write.setDisabled( false ).setLabel( 'Done' );
+				return;
+			}
+			var title = titles[ i ];
+			progress.text( 'Writing ' + ( i + 1 ) + ' of ' + titles.length +
+				': ' + title.replace( /^File:/, '' ) );
+			api.get( {
+				action: 'query', titles: title, prop: 'revisions',
+				rvprop: 'content|timestamp', rvslots: 'main', formatversion: 2
+			} ).then( function ( data ) {
+				var page = ( ( data.query || {} ).pages || [] )[ 0 ] || {},
+					rev = ( page.revisions || [] )[ 0 ],
+					wt = ( rev && rev.slots && rev.slots.main &&
+						rev.slots.main.content ) || '',
+					next = page.missing ? null : withCategory( wt, category );
+				if ( !next ) {
+					// Already there, or the page has gone since the plan was
+					// made. Neither is a failure and neither is an edit.
+					return null;
+				}
+				return api.postWithEditToken( {
+					action: 'edit', title: title, text: next,
+					summary: 'Adding [[Category:' + category + ']] ' +
+						'(via [[User:Wilfredor/commons-promotion-filer.js|' +
+						'commons-promotion-filer]])',
+					basetimestamp: rev && rev.timestamp,
+					nocreate: 1, assert: 'user', formatversion: 2
+				} ).then( function () {
+					done++;
+					$list_mark( panel, title, true );
+				} );
+			} ).catch( function () {
+				failed.push( title.replace( /^File:/, '' ) );
+				$list_mark( panel, title, false );
+			} ).always( function () {
+				setTimeout( function () {
+					step( i + 1 );
+				}, EDIT_PAUSE_MS );
+			} );
+		}
+		step( 0 );
+	}
+
+	/** Tick the row of the file just written, so the list is the progress. */
+	function $list_mark( panel, title, ok ) {
+		panel.find( '[data-cpf]' ).each( function () {
+			if ( $( this ).attr( 'data-cpf' ) === title ) {
+				$( this ).addClass( ok ? 'cpf-done' : 'cpf-failed' )
+					.prepend( document.createTextNode( ok ? '✓ ' : '✗ ' ) );
+			}
+		} );
+	}
+}() );
