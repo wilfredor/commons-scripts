@@ -64,17 +64,35 @@ FILES = [
      "capture settings, shooting context, output size against the native "
      "resolution of the camera, authorship and provenance read from the file "
      "metadata."),
+
+    ("promotion-filer.png",
+     "Promotion filer user script on Wikimedia Commons, Quality Images run.png",
+     "Screenshot of the promotion filer user script on Wikimedia Commons. The "
+     "script adds two buttons to a contributor's own talk page, one for "
+     "Quality Images and one for Featured Pictures, which read the promotion "
+     "notices left by QICbot and FPCBot and compare them with the "
+     "contributor's own category. The run shown found 71 promoted files not "
+     "yet in the category, 632 already there, and 2 uploaded by somebody else "
+     "and therefore left alone. The file names listed are the uploader's own "
+     "files."),
 ]
 
 CATS = "[[Category:Commons screenshots]]\n[[Category:User scripts by Wilfredor]]"
 
+# Shots taken after the first batch carry their own date, so that the file page
+# says when the interface looked like that rather than when the batch started.
+DATE_OF = {
+    "Promotion filer user script on Wikimedia Commons, Quality Images run.png":
+        "2026-09-27",
+}
 
-def page_text(description):
+
+def page_text(description, title=None):
     return (
         "=={{int:filedesc}}==\n"
         "{{Information\n"
         "|description={{en|1=" + description + "}}\n"
-        "|date=" + DATE + "\n"
+        "|date=" + DATE_OF.get(title, DATE) + "\n"
         "|source={{own}}\n"
         "|author=[[User:Wilfredor|Wilfredor]]\n"
         "}}\n\n"
@@ -114,7 +132,7 @@ def main():
             print("skip, name taken:", title)
             continue
         res = c.upload(
-            os.path.join(SHOTS, local), title, page_text(desc),
+            os.path.join(SHOTS, local), title, page_text(desc, title),
             "Documentation screenshot of a user script",
         )
         up = res.get("upload", {})

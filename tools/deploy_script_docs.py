@@ -498,6 +498,97 @@ They are written as <code>\\uXXXX</code> escapes instead. In minified JavaScript
 The player is loaded on demand, so nothing is fetched until you open it.
 """)
 
+PAGES['User:Wilfredor/commons-promotion-filer'] = doc(
+    'commons-promotion-filer',
+    infobox('commons-promotion-filer',
+            'File your own promoted pictures in your own categories, from the notices the bots left',
+            '[[User:Wilfredor|Wilfredor]]', 'Maintained', '2026-09-27',
+            SHOT % ('Promotion filer user script on Wikimedia Commons, Quality Images run.png',
+                    'One Quality Images run, listed before anything is written')),
+    """== Overview ==
+
+'''commons-promotion-filer''' adds two buttons to your own talk page, one for Quality Images and one for Featured Pictures, and files the pictures the bots told you about into the category you keep them in.
+
+[[User:QICbot|QICbot]] and [[User:FPCBot|FPCBot]] leave a notice on your talk page every time a picture of yours is promoted, and those notices are the only complete record of what you have had promoted. Nothing files the picture into your category, so the category drifts behind the notices, quietly, for years.
+
+Measured on this author's talk page on 27 September 2026, before any of this was written: 705 Quality Image notices and 170 Featured Picture ones across the talk page and its archives, against 1703 files in [[:Category:Quality images by Wilfredor]] and 216 in [[:Category:Featured pictures by User:Wilfredor]]. 152 promoted files were missing from the first and 55 from the second.
+
+The buttons appear on your own talk page and nowhere else. On somebody else's they would be an offer to file their pictures in your category.
+
+== What a run does ==
+
+# Reads your talk page and the pages of its archive that carry promotion notices of that kind.
+# Collects the files those notices name, resolving the ones that have been renamed since.
+# Asks Commons which of them are already in your category, and who each picture is by.
+# '''Shows you the list''', with the count already filed and the ones it is leaving alone, and stops there. Nothing is written until you press the button under the list.
+# Writes one line per file, one edit at a time, with a pause between them.
+# Offers to take the notices it has just satisfied off your talk page.
+
+== What it writes ==
+
+One line, the category, at the end of the file page. Nothing else.
+
+It does not add {{tl|QualityImage}} or touch {{tl|Assessments}}, even where they are missing, because that is a different job. Of 60 pending Quality Images sampled on this author's files, 40 already carried {{tl|QualityImage}}, 2 carried {{tl|Assessments}} with the quality flag set and 18 carried no mark at all; deciding what to do about those is not the same decision as filing the picture.
+
+Each edit re-reads the page first and is sent with <code>basetimestamp</code>, <code>nocreate</code> and <code>assert=user</code>, so an edit made by somebody else in the meantime stops the write instead of overwriting it. A file that already has the category is skipped rather than written twice, which is what makes a second run after an interrupted one safe.
+
+== Whose picture it is ==
+
+You may nominate other people's pictures, and they get promoted, and the notice lands on your talk page all the same. A category that says ''by User:Wilfredor'' must not collect them: 4 of those 152 Quality Images and 7 of those 55 Featured Pictures were somebody else's.
+
+The judgement is made on the '''Author field''' of the file page, not on who uploaded it. [[:File:El Coco, Coche Island.JPG]] is the case that settled it: this author made it and uploaded it in 2007, and somebody else uploaded a cleaned version in 2012, so the last uploader is not the author. The uploader is consulted only when the page carries no readable author and says {{tl|own}}.
+
+Three further things the field needs:
+
+* '''A name in it is only somebody else if it is a person.''' Of the four that appear in this author's files, two are accounts, one is a Wikidata item for the sculptor whose work was photographed, and one is a template of his own. One request per run to <code>list=users</code> tells them apart.
+* '''A field can name two parties.''' ''Theatrical Artwork by [[:User:Laura Fiorucci]]. Picture by <code><nowiki>{{User:The Photographer/info}}</nowiki></code>'' names the choreographer first and the photographer second. Reading left to right takes the wrong one, so every user page the field points at is followed through its redirects instead.
+* '''A name that could not be checked skips the file.''' Claiming a picture on incomplete information is the one mistake that writes on somebody else's page.
+
+Everything skipped is listed with the author line that caused it, and each has a tick box: if the field names the sculptor rather than the photographer, you can see why in one line and file it anyway.
+
+== Files renamed since the notice ==
+
+A notice names the file as it was called then. 80 of those 705 have been renamed since, and asking about the old name gets you the redirect: not in the category, no author on it, and a category line about to be written on a redirect. Titles are resolved through redirects before anything is decided, and the old name is kept beside the new one so that the tidy can still find the notice. That alone moved this author's real backlog from 152 files to 68: the other 84 were already filed under their current names.
+
+== Tidying the talk page ==
+
+After the writing, the notices whose pictures are now in your category can come off the live talk page. It is offered, said before it happens, and governed by three rules:
+
+# A notice goes only when '''its own picture is in the category''', not because this run touched it.
+# '''Nothing that is not a notice is ever removed.'''
+# A whole section goes only when what is left in it is '''whitespace and signatures'''. One sentence written by anybody and the section stays, with any still pending notices inside it.
+
+Previewed against this author's real talk page: 13.2 kB and 10 sections down to 4.4 kB and 4. The six Quality Image Promotion sections went; an invitation written in Portuguese and three file notices stayed.
+
+A notice is cut by counting braces rather than by lines, because a template is not a line, and the page is re-read immediately before the edit, since a run of 150 files takes minutes and QICbot posts during the night.
+
+== Sets ==
+
+{{tl|FPpromotionSet2}} names the ''set'', whose title has no namespace, and the files of the set are in a gallery beside the notice rather than in the template. They cannot be read from it the way a single picture can, so the run '''counts them and says so on screen''' instead of losing them silently.
+
+== Which pages it reads ==
+
+Which of your talk subpages are archives cannot be read from their names. This author calls them ''/Archive N'', [[User:Poco a poco]] files by month, [[User:Milseburg]] writes ''Archiv'', and over twelve accounts sampled on 27 September 2026 a pattern written for one of them matched none of the 171 archive pages of another.
+
+So the subpages are listed once, and then Commons is asked which of them transclude the notice template this run is about. That is exact, and it reads less: 39 pages instead of 45 for Quality Images here, 36 for Featured Pictures, with the list of files coming out identical. It also finds the pages that are not archives at all, such as the thematic subpages [[User:Basile Morin]] keeps promotion notices on.
+
+The whole trail is read every time rather than walked backwards until a file turns up that is already filed. Promotions are not archived in the order they happened, and one picture filed by hand out of order would stop that walk early.
+
+== Which category ==
+
+Commons has two spellings in use for each of these and no rule about which: [[:Category:Quality images by Ermell]] and [[:Category:Quality images by User:Tournasol7]] are both current. The first time you press a button, the script asks the wiki which of the two your account actually has and offers that one, and four of those twelve sampled accounts keep neither, in which case it says plainly that filing would create the category rather than presenting the name as if it had been found.
+
+It is a question, not a setting written for you: the box is editable, nothing is written until you have looked at the list, and a gear beside the buttons reopens it. The answer is kept in your browser, under your account name, so that a shared machine does not hand the next person your categories.
+
+== What it costs ==
+
+Reading this author's trail is 2 requests to work out which pages to read and 39 pages of wikitext, about two seconds. Asking about the files is 50 titles a request. The writing is one edit per file with a pause of 0.7 seconds between them, which is the part that takes minutes, and it reports progress as it goes.
+
+== What it does not do ==
+
+It has no bot flag, it writes nothing without a click on the button under the list, and it asks nothing of anything outside Commons. It never edits another contributor's talk page, never marks anything as promoted, and never removes a notice about a picture it did not file.
+""")
+
 TAGS = {
 
 
@@ -505,6 +596,7 @@ TAGS = {
     'commons-listfiles-editor.js': 'commons-listfiles-editor',
     'commons-subcat-overlap.js': 'commons-subcat-overlap',
     'commons-sdc-coords.js': 'commons-sdc-coords',
+    'commons-promotion-filer.js': 'commons-promotion-filer',
     'fpc-voter.js': 'fpc-voter',
     'fpc-archiver.js': 'fpc-archiver',
     'commons-nominator.js': 'commons-nominator',
