@@ -54,6 +54,9 @@
 		// archive at once is already more wikitext than any of them.
 		READ_BATCH = 20,
 		CHECK_BATCH = 50,
+		// The pass that reads page text. Fifty file pages of wikitext in one
+		// answer is a bigger reply than any of the others, so it is smaller.
+		TEXT_BATCH = 25,
 		// Between two edits. Nothing here is urgent and 150 edits in a row
 		// from a browser should not read as a bot run.
 		EDIT_PAUSE_MS = 700,

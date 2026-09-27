@@ -440,4 +440,77 @@ t( 'nothing is asked about by calling it', function () {
 	} );
 } );
 
+t( 'every name the script uses is a name the script declares', function () {
+	// "ReferenceError: TEXT_BATCH is not defined", reported from a real run.
+	// A multi-part patch had aborted half way: the function that reads the
+	// constant went in, the line that declares it did not. Under strict mode
+	// that is a crash, and node --check cannot see it because the file parses
+	// perfectly. Nothing in these tests executes the interface either, so this
+	// is the check that stands in for running it.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-promotion-filer.js' ), 'utf8' );
+	var code = source
+		.replace( /\/\*[\s\S]*?\*\//g, ' ' )
+		.replace( /\/\/[^\n]*/g, ' ' )
+		// Strings and regular expressions hold prose and patterns, not names.
+		.replace( /'(?:\\.|[^'\\])*'/g, "''" )
+		.replace( /"(?:\\.|[^"\\])*"/g, '""' )
+		.replace( /\/(?![*/])(?:\\.|\[(?:\\.|[^\]])*\]|[^/\n\\])+\/[gimsuy]*/g, ' RE ' );
+	var known = { JSON: 1, Math: 1, Date: 1, Object: 1, Array: 1, String: 1,
+		Number: 1, Promise: 1, RegExp: 1, OO: 1, RE: 1 };
+	var used = code.match( /(?:^|[^\w.$'"])([A-Z][A-Z0-9_]{2,})(?![\w'"])/g ) || [];
+	var declared = {};
+	( code.match( /([A-Z][A-Z0-9_]{2,})\s*=/g ) || [] ).forEach( function ( m ) {
+		declared[ m.replace( /\s*=$/, '' ).trim() ] = true;
+	} );
+	var missing = [];
+	used.forEach( function ( raw ) {
+		var name = raw.replace( /^[^A-Z]+/, '' );
+		if ( !declared[ name ] && !known[ name ] && missing.indexOf( name ) === -1 ) {
+			missing.push( name );
+		}
+	} );
+	assert.deepStrictEqual( missing, [],
+		'these are read and never declared, which is a ReferenceError the ' +
+		'moment that line runs' );
+
+	// The same for functions, which is the other half of a patch that stops
+	// half way: a call that went in without the thing it calls.
+	var defined = {};
+	( code.match( /function\s+([a-zA-Z_$][\w$]*)/g ) || [] ).forEach( function ( m ) {
+		defined[ m.replace( /^function\s+/, '' ) ] = true;
+	} );
+	// A parameter can hold a function too: `then` is one of these, and so is
+	// every callback this file hands to itself.
+	( code.match( /function\s*[\w$]*\s*\(([^)]*)\)/g ) || [] ).forEach( function ( m ) {
+		m.replace( /^[^(]*\(|\)$/g, '' ).split( ',' ).forEach( function ( arg ) {
+			var name = arg.trim();
+			if ( name ) {
+				defined[ name ] = true;
+			}
+		} );
+	} );
+	// And a variable that holds one.
+	( code.match( /(?:var|,)\s*([a-z][\w$]*)\s*=/g ) || [] ).forEach( function ( m ) {
+		defined[ m.replace( /^[^a-z]*/, '' ).replace( /\s*=$/, '' ).trim() ] = true;
+	} );
+	// Only the names this file owns: anything reached through a dot belongs to
+	// somebody else.
+	var calls = code.match( /(?:^|[^\w.$])([a-z][\w$]*)\s*\(/g ) || [];
+	var external = { if: 1, for: 1, while: 1, switch: 1, catch: 1, return: 1,
+		function: 1, typeof: 1, new: 1, else: 1, do: 1, parseInt: 1,
+		decodeURIComponent: 1, encodeURIComponent: 1, setTimeout: 1,
+		clearTimeout: 1, require: 1 };
+	var undefinedCalls = [];
+	calls.forEach( function ( raw ) {
+		var name = raw.replace( /^[^a-z]+/, '' ).replace( /\s*\($/, '' );
+		if ( !defined[ name ] && !external[ name ] &&
+			undefinedCalls.indexOf( name ) === -1 ) {
+			undefinedCalls.push( name );
+		}
+	} );
+	assert.deepStrictEqual( undefinedCalls, [],
+		'called and never defined in this file' );
+} );
+
 console.log( '\n' + pass + ' assertions groups passed' );
