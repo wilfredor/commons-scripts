@@ -271,8 +271,9 @@
 	}
 
 	mw.loader.using( [ 'mediawiki.api', 'mediawiki.util', 'oojs-ui-core',
-		'oojs-ui-widgets', 'oojs-ui.styles.icons-interactions',
-		'oojs-ui.styles.icons-editing-core', 'mediawiki.widgets' ]
+		'oojs-ui-widgets', 'mediawiki.widgets',
+		'oojs-ui.styles.icons-interactions', 'oojs-ui.styles.icons-editing-core',
+		'oojs-ui.styles.icons-content', 'oojs-ui.styles.icons-moderation' ]
 	).then( function () {
 		var api = new mw.Api();
 		start( api );
@@ -334,6 +335,32 @@
 	}
 
 	/**
+	 * A box that completes category names, or a plain one where it cannot.
+	 *
+	 * The test is `typeof ... === 'function'`, which is the only shape that
+	 * does not CALL the thing it is asking about. Written as
+	 * `new mw.widgets.CategoryInputWidget ? a : b` it read as
+	 * `( new mw.widgets.CategoryInputWidget ) ? a : b`, so the check WAS the
+	 * call, and on a widget that does not exist under that name, which is the
+	 * case, pressing the gear threw before the panel was drawn. Reported from
+	 * the first press of it, 2026-09-27.
+	 *
+	 * The widget that does exist is TitleInputWidget with the category
+	 * namespace, which is what the categories box of UploadWizard is built on.
+	 *
+	 * @param {string} value
+	 * @return {OO.ui.TextInputWidget}
+	 */
+	function categoryInput( value ) {
+		if ( mw.widgets && typeof mw.widgets.TitleInputWidget === 'function' ) {
+			return new mw.widgets.TitleInputWidget( {
+				namespace: 14, relative: true, validateTitle: false, value: value
+			} );
+		}
+		return new OO.ui.TextInputWidget( { value: value } );
+	}
+
+	/**
 	 * The question asked the first time, and the settings panel afterwards.
 	 *
 	 * The same panel for both, because they are the same question. `then` is
@@ -345,14 +372,8 @@
 	 */
 	function askCategories( panel, then ) {
 		var now = categories(),
-			qiInput = new mw.widgets.CategoryInputWidget ?
-				new mw.widgets.TitleInputWidget( {
-					namespace: 14, value: now.qi, validateTitle: false
-				} ) : new OO.ui.TextInputWidget( { value: now.qi } ),
-			fpInput = new mw.widgets.CategoryInputWidget ?
-				new mw.widgets.TitleInputWidget( {
-					namespace: 14, value: now.fp, validateTitle: false
-				} ) : new OO.ui.TextInputWidget( { value: now.fp } ),
+			qiInput = categoryInput( now.qi ),
+			fpInput = categoryInput( now.fp ),
 			save = new OO.ui.ButtonWidget( {
 				label: 'Save', flags: [ 'primary', 'progressive' ]
 			} ),
@@ -654,11 +675,11 @@
 					nocreate: 1, assert: 'user', formatversion: 2
 				} ).then( function () {
 					done++;
-					$list_mark( panel, title, true );
+					markRow( panel, title, true );
 				} );
 			} ).catch( function () {
 				failed.push( title.replace( /^File:/, '' ) );
-				$list_mark( panel, title, false );
+				markRow( panel, title, false );
 			} ).always( function () {
 				setTimeout( function () {
 					step( i + 1 );
@@ -669,7 +690,7 @@
 	}
 
 	/** Tick the row of the file just written, so the list is the progress. */
-	function $list_mark( panel, title, ok ) {
+	function markRow( panel, title, ok ) {
 		panel.find( '[data-cpf]' ).each( function () {
 			if ( $( this ).attr( 'data-cpf' ) === title ) {
 				$( this ).addClass( ok ? 'cpf-done' : 'cpf-failed' )

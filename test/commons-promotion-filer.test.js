@@ -181,4 +181,39 @@ t( 'it writes the category line and nothing else', function () {
 		'the text written is the text just read' );
 } );
 
+t( 'nothing is asked about by calling it', function () {
+	// `new mw.widgets.CategoryInputWidget ? a : b` parses as
+	// `( new mw.widgets.CategoryInputWidget ) ? a : b`, so the check WAS the
+	// call: the gear threw a TypeError before the panel was drawn, on the
+	// first press of it. A feature test that constructs the feature is not a
+	// feature test.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-promotion-filer.js' ), 'utf8' );
+	var code = source.replace( /\/\*[\s\S]*?\*\//g, '' ).replace( /\/\/[^\n]*/g, '' );
+	assert.ok( !/new\s+[\w.]+\s*\?/.test( code ),
+		'a ternary whose condition is a construction is the bug, not a check' );
+	assert.ok( /typeof mw\.widgets\.TitleInputWidget === 'function'/.test( code ),
+		'the existence of a widget is asked with typeof' );
+	// And it is the widget that exists: mw.widgets.CategoryInputWidget is not
+	// a thing, the category box of UploadWizard is a TitleInputWidget with the
+	// category namespace.
+	assert.ok( !/new mw\.widgets\.CategoryInputWidget/.test( code ) );
+	assert.ok( /namespace: 14/.test( code ) && /relative: true/.test( code ),
+		'the box holds a category name without the namespace on it' );
+	// An icon with no pack behind it is an empty gap, not an error, which is
+	// the kind of thing nobody reports and everybody sees.
+	var icons = ( code.match( /icon: '(\w+)'/g ) || [] ).map( function ( m ) {
+		return m.slice( 7, -1 );
+	} );
+	var packs = code.slice( code.indexOf( 'mw.loader.using' ),
+		code.indexOf( 'mw.loader.using' ) + 400 );
+	var have = { tag: 'icons-content', star: 'icons-moderation',
+		settings: 'icons-interactions' };
+	icons.forEach( function ( name ) {
+		assert.ok( have[ name ], 'unknown icon, say which pack has it: ' + name );
+		assert.ok( packs.indexOf( have[ name ] ) !== -1,
+			name + ' needs ' + have[ name ] );
+	} );
+} );
+
 console.log( '\n' + pass + ' assertions groups passed' );
