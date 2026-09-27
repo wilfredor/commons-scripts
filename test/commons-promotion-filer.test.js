@@ -151,6 +151,127 @@ t( 'the first question arrives with the conventional answer in it', function () 
 	// 1703 files in the first and 216 in the second on 2026-09-27.
 } );
 
+// A talk page the shape his really is: sections of bot notices, each closed
+// by the bot's own signature, with unrelated sections among them.
+var TALK = [
+	'Some preamble.',
+	'',
+	'== Quality Image Promotion (21 September 2026) ==',
+	'{{QICpromoted|File:A.jpg|nom|rev}}',
+	'{{QICpromoted|File:B.jpg|nom|rev}}',
+	'--[[User:QICbot|QICbot]] ([[User talk:QICbot|<span class="signature-talk">' +
+		'{{int:Talkpagelinktext}}</span>]]) 05:01, 21 September 2026 (UTC)',
+	'',
+	'== Convite para participar do Wiki Loves Monuments ==',
+	'Olá, Wilfredor! Muito obrigado pela sua participação.',
+	'--[[User:Someone|Someone]] 10:00, 1 January 2026 (UTC)',
+	'',
+	'== Quality Image Promotion (22 September 2026) ==',
+	'{{QICpromoted|File:C.jpg|nom|rev}}',
+	'--[[User:QICbot|QICbot]] 05:01, 22 September 2026 (UTC)',
+	'',
+	'== Quality Image Promotion (23 September 2026) ==',
+	'{{QICpromoted|File:D.jpg|nom|rev}}',
+	'Thanks for these! --[[User:Friend|Friend]] 09:00, 23 September 2026 (UTC)',
+	'',
+	'== FP Promotion: E.jpg ==',
+	'{{FPpromotion|File:E.jpg|subpage=File:E.jpg}} /[[User:Closer|Closer]] ' +
+		'12:00, 1 May 2026 (UTC)',
+	''
+].join( '\n' );
+
+t( 'a notice goes only when its own picture is filed', function () {
+	var cut = lib.stripNotices( TALK, { 'File:A.jpg': true }, [ 'QICpromoted' ] );
+	assert.deepStrictEqual( cut.files, [ 'File:A.jpg' ] );
+	assert.ok( cut.text.indexOf( 'File:B.jpg' ) !== -1,
+		'the one that is not filed stays, in its own section' );
+	assert.ok( cut.text.indexOf( '21 September 2026' ) !== -1,
+		'and the section stays with it' );
+} );
+
+t( 'a section whose notices are all filed goes, signature and all', function () {
+	var cut = lib.stripNotices( TALK,
+		{ 'File:A.jpg': true, 'File:B.jpg': true }, [ 'QICpromoted' ] );
+	assert.deepStrictEqual( cut.sections, [ 'Quality Image Promotion (21 September 2026)' ] );
+	assert.ok( cut.text.indexOf( '21 September 2026' ) === -1 );
+	assert.ok( cut.text.indexOf( 'QICbot' ) !== -1,
+		'the OTHER sections keep their own signature' );
+} );
+
+t( 'anything a person wrote keeps its section', function () {
+	// The notice goes, because its picture is filed. The section does not,
+	// because somebody said thank you in it, and a tool that files pictures
+	// does not get to delete that.
+	var cut = lib.stripNotices( TALK, { 'File:D.jpg': true }, [ 'QICpromoted' ] );
+	assert.deepStrictEqual( cut.files, [ 'File:D.jpg' ] );
+	assert.deepStrictEqual( cut.sections, [] );
+	assert.ok( /Thanks for these!/.test( cut.text ) );
+	assert.ok( cut.text.indexOf( '(23 September 2026) ==' ) !== -1,
+		'heading and all' );
+} );
+
+t( 'sections with no notices in them are not read, let alone touched', function () {
+	var cut = lib.stripNotices( TALK, { 'File:A.jpg': true, 'File:B.jpg': true },
+		[ 'QICpromoted' ] );
+	assert.ok( /Muito obrigado pela sua participação/.test( cut.text ),
+		'an invitation in Portuguese is not a promotion notice' );
+	assert.ok( /^Some preamble\./.test( cut.text ),
+		'and whatever is above the first heading is not a section at all' );
+} );
+
+t( 'a featured picture notice goes with the closer\'s signature', function () {
+	var cut = lib.stripNotices( TALK, { 'File:E.jpg': true },
+		[ 'FPpromotion', 'FPpromotionSet2' ] );
+	assert.deepStrictEqual( cut.sections, [ 'FP Promotion: E.jpg' ] );
+	assert.ok( cut.text.indexOf( 'Closer' ) === -1 );
+	assert.ok( cut.text.indexOf( 'QICpromoted' ) !== -1,
+		'and the Quality Image notices are left alone by the FP button' );
+} );
+
+t( 'nothing filed, nothing removed', function () {
+	var cut = lib.stripNotices( TALK, {}, [ 'QICpromoted', 'FPpromotion' ] );
+	assert.deepStrictEqual( cut.files, [] );
+	assert.deepStrictEqual( cut.sections, [] );
+	assert.strictEqual( cut.text.replace( /\s+$/, '' ), TALK.replace( /\s+$/, '' ),
+		'the page comes back as it went in' );
+} );
+
+t( 'a signature is told from a sentence', function () {
+	assert.ok( lib.signatureOnly( '--[[User:QICbot|QICbot]] ([[User talk:QICbot|' +
+		'<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) ' +
+		'05:01, 21 September 2026 (UTC)' ) );
+	assert.ok( lib.signatureOnly( '/[[User:Closer|Closer]] 12:00, 1 May 2026 (UTC)' ) );
+	assert.ok( !lib.signatureOnly( 'Thanks! --[[User:Friend|Friend]] 09:00, 23 September 2026 (UTC)' ),
+		'a sentence with a signature after it is a sentence' );
+	assert.ok( !lib.signatureOnly( 'Olá, Wilfredor!' ) );
+	assert.ok( !lib.signatureOnly( '[[:Category:Something]]' ),
+		'nothing here says anybody signed it, so it is content' );
+} );
+
+t( 'a template is cut by its braces, not by its line', function () {
+	var text = 'a {{QICpromoted|File:A.jpg|{{nested|x}}|rev}} b';
+	assert.strictEqual( lib.templateEnd( text, text.indexOf( '{{QICpromoted' ) ),
+		text.indexOf( ' b' ), 'the nested call does not end it early' );
+	var cut = lib.stripNotices( text, { 'File:A.jpg': true }, [ 'QICpromoted' ] );
+	assert.strictEqual( cut.text.trim(), 'a  b' );
+} );
+
+t( 'the tidy re-reads the page instead of writing back what it read', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-promotion-filer.js' ), 'utf8' );
+	var tidy = source.slice( source.indexOf( 'function tidyTalk' ),
+		source.indexOf( 'function markRow' ) );
+	assert.ok( /action: 'query'[\s\S]{0,200}rvprop: 'content\|timestamp'/.test( tidy ),
+		'a run over a hundred files takes minutes and QICbot posts at night' );
+	assert.ok( /basetimestamp: rev && rev\.timestamp/.test( tidy ) );
+	assert.ok( /cut\.text === wt/.test( tidy ),
+		'and an edit that changes nothing is not made' );
+	// The tidy is the last thing, after the files are safe.
+	assert.ok( source.indexOf( 'tidyTalk( filed, templates, api, panel )' ) !== -1 );
+	assert.ok( /The files were filed\. This page was not tidied/.test( tidy ),
+		'a tidy that fails says the filing stands' );
+} );
+
 t( 'it runs on your own talk page and nowhere else', function () {
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-promotion-filer.js' ), 'utf8' );

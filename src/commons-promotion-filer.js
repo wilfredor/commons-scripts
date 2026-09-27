@@ -226,6 +226,163 @@
 			'Quality images by ' + user;
 	}
 
+	/* ------------------------------------------------------- tidying up */
+
+	/**
+	 * The end of the template call that starts at `at`, counting braces.
+	 *
+	 * A notice is one line in practice and would yield to a regular
+	 * expression, but a line is not what a template is, and the one time the
+	 * two differ is the time a talk page loses a paragraph.
+	 *
+	 * @param {string} text
+	 * @param {number} at Index of the opening {{
+	 * @return {number} index just past the closing }}, or -1
+	 */
+	function templateEnd( text, at ) {
+		var depth = 0,
+			i = at;
+		while ( i < text.length - 1 ) {
+			if ( text.charAt( i ) === '{' && text.charAt( i + 1 ) === '{' ) {
+				depth++;
+				i += 2;
+				continue;
+			}
+			if ( text.charAt( i ) === '}' && text.charAt( i + 1 ) === '}' ) {
+				depth--;
+				i += 2;
+				if ( !depth ) {
+					return i;
+				}
+				continue;
+			}
+			i++;
+		}
+		return -1;
+	}
+
+	/**
+	 * Whether this line is nothing but a signature.
+	 *
+	 * What is left of a promotion section once its notices are gone is the
+	 * signature of whoever left them, QICbot on a Quality Image and the closer
+	 * on a Featured Picture. That is not content to keep a section alive for,
+	 * and a sentence somebody wrote IS: this is the test that tells them
+	 * apart, and it errs towards keeping.
+	 *
+	 * @param {string} line
+	 * @return {boolean}
+	 */
+	function signatureOnly( line ) {
+		var text = String( line || '' ),
+			stamp = /\d{1,2}:\d{2},\s*\d{1,2}\s+\w+\s+\d{4}\s*\(UTC\)/,
+			signed = /\[\[\s*User(?:[ _]talk)?\s*:/i.test( text ) || stamp.test( text );
+		if ( !signed ) {
+			// Nothing here says "somebody signed this", so whatever it is, it
+			// is content.
+			return false;
+		}
+		// The links go WHOLE, label and all. Keeping the label left "QICbot"
+		// and "talk" behind and every promotion section looked like it still
+		// held something.
+		var rest = text
+			.replace( /\[\[[^\]]*\]\]/g, '' )
+			.replace( /\{\{[^{}]*\}\}/g, '' )
+			.replace( /<[^<>]{0,200}>/g, '' )
+			.replace( stamp, '' )
+			.replace( /[-\/:,.()\s\u2026]/g, '' );
+		return rest === '';
+	}
+
+	/**
+	 * Take the notices of files that are filed off a talk page.
+	 *
+	 * Three rules, and they are the whole of it, because this deletes somebody's
+	 * talk page:
+	 *
+	 * 1. a notice goes only when ITS file is in the category. Not when this run
+	 *    filed it, not when it looks done: when the picture is where it belongs.
+	 * 2. nothing that is not a notice is ever removed.
+	 * 3. a section goes only when what is left of it is whitespace and
+	 *    signatures. One sentence from anybody and the section stays, with the
+	 *    notices that are still pending in it.
+	 *
+	 * @param {string} wikitext
+	 * @param {Object} filed title -> true
+	 * @param {string[]} templates
+	 * @return {Object} { text, files: [], sections: [] }
+	 */
+	function stripNotices( wikitext, filed, templates ) {
+		var text = String( wikitext || '' ),
+			names = templates.join( '|' ).replace( /[.*+?^${}()[\]\\]/g, '\\$&' ),
+			opener = new RegExp( '\\{\\{\\s*(?:' + names + ')\\s*\\|', 'gi' ),
+			// The heading keeps its own newline, so a section is its heading
+			// plus everything up to the next one.
+			parts = text.split( /(?=^==[^=][^\n]*==\s*$)/m ),
+			removedFiles = [],
+			removedSections = [],
+			out = [];
+
+		parts.forEach( function ( part ) {
+			var head = /^(==[^=][^\n]*==\s*)$/m.exec( part.split( '\n' )[ 0 ] ),
+				body = part,
+				gone = [];
+			opener.lastIndex = 0;
+			var m, cuts = [];
+			while ( ( m = opener.exec( part ) ) ) {
+				var end = templateEnd( part, m.index );
+				if ( end === -1 ) {
+					continue;
+				}
+				var call = part.slice( m.index, end ),
+					first = call.slice( call.indexOf( '|' ) + 1 ).split( /[|}]/ )[ 0 ],
+					file = normaliseTitle( first );
+				if ( file && filed[ file ] ) {
+					cuts.push( [ m.index, end, file ] );
+				}
+				opener.lastIndex = end;
+			}
+			if ( !cuts.length ) {
+				out.push( part );
+				return;
+			}
+			for ( var i = cuts.length - 1; i >= 0; i-- ) {
+				body = body.slice( 0, cuts[ i ][ 0 ] ) + body.slice( cuts[ i ][ 1 ] );
+				gone.push( cuts[ i ][ 2 ] );
+			}
+			// Lines the cut emptied are not blank lines somebody wrote.
+			var lines = body.split( '\n' ),
+				kept = [],
+				leftover = [];
+			lines.forEach( function ( line, index ) {
+				if ( head && index === 0 ) {
+					kept.push( line );
+					return;
+				}
+				if ( !line.trim() ) {
+					kept.push( line );
+					return;
+				}
+				kept.push( line );
+				if ( !signatureOnly( line ) ) {
+					leftover.push( line );
+				}
+			} );
+			if ( head && !leftover.length ) {
+				removedSections.push( head[ 1 ].replace( /^=+|=+\s*$/g, '' ).trim() );
+				removedFiles = removedFiles.concat( gone );
+				return;                      // the whole section goes
+			}
+			removedFiles = removedFiles.concat( gone );
+			out.push( kept.join( '\n' ) );
+		} );
+		return {
+			text: out.join( '' ).replace( /\n{3,}/g, '\n\n' ).replace( /\s+$/, '' ) + '\n',
+			files: removedFiles,
+			sections: removedSections
+		};
+	}
+
 	/* ------------------------------------------------------------ storage */
 
 	function readStored( key ) {
@@ -248,6 +405,9 @@
 			normaliseTitle: normaliseTitle,
 			planFiling: planFiling,
 			setNotices: setNotices,
+			stripNotices: stripNotices,
+			signatureOnly: signatureOnly,
+			templateEnd: templateEnd,
 			hasCategory: hasCategory,
 			withCategory: withCategory,
 			guessCategory: guessCategory,
@@ -555,7 +715,8 @@
 				'Asking Commons about ' + promoted.length + ' files…' ) );
 			return checkFiles( promoted, category, api ).then( function ( state ) {
 				showPlan( planFiling( promoted, state.inCategory, state.uploader, user ),
-					category, label, api, panel, sets );
+					category, label, api, panel, sets, templates,
+					texts[ 'User talk:' + user ] || '' );
 			} );
 		} ).catch( function ( code ) {
 			panel.empty().append( $( '<div>' ).addClass( 'cpf-failed' ).text(
@@ -564,12 +725,30 @@
 		} );
 	}
 
-	function showPlan( plan, category, label, api, panel, sets ) {
+	function showPlan( plan, category, label, api, panel, sets, templates, talkText ) {
+		// What the tidy would take off the live page as things stand: the
+		// notices of pictures that are already in the category. Counted here
+		// so the button can say it, and done again later against a fresh read,
+		// so that a notice which arrives in between is not written over.
+		var filedNow = {};
+		plan.filed.forEach( function ( title ) {
+			filedNow[ title ] = true;
+		} );
+		var preview = stripNotices( talkText, filedNow, templates );
+		var toTidy = preview.files.length,
+			doing = [];
+		if ( plan.file.length ) {
+			doing.push( 'Add the category to ' + plan.file.length +
+				( plan.file.length === 1 ? ' file' : ' files' ) );
+		}
+		if ( toTidy || plan.file.length ) {
+			doing.push( doing.length ? 'then tidy this page' : 'Tidy ' + toTidy +
+				( toTidy === 1 ? ' notice' : ' notices' ) + ' off this page' );
+		}
 		var write = new OO.ui.ButtonWidget( {
-				label: 'Add the category to ' + plan.file.length +
-					( plan.file.length === 1 ? ' file' : ' files' ),
+				label: doing.length ? doing.join( ', ' ) : 'Nothing to do',
 				flags: [ 'primary', 'progressive' ],
-				disabled: !plan.file.length
+				disabled: !plan.file.length && !toTidy
 			} ),
 			close = new OO.ui.ButtonWidget( { label: 'Close' } ),
 			$list = $( '<div>' ).addClass( 'cpf-list' );
@@ -596,6 +775,11 @@
 				'left alone; you nominated them, they are not yours to file here.' ),
 			note( plan.gone.length, 'no longer exist under the name the notice ' +
 				'used, probably renamed.' ),
+			// Said before it happens, because it deletes from a talk page.
+			note( toTidy, 'notices on this page are about pictures that are ' +
+				'already filed and will be taken off it. A section goes only ' +
+				'when nothing but signatures is left in it, so anything ' +
+				'anybody wrote keeps its section.' ),
 			// Said rather than left out. The files of a promoted set are in a
 			// gallery beside the notice and not in it, so they cannot be read
 			// from the template the way a single picture can.
@@ -623,7 +807,13 @@
 		} );
 		write.on( 'click', function () {
 			write.setDisabled( true );
-			fileAll( plan.file, category, api, panel, write );
+			fileAll( plan.file, category, api, panel, write, function ( written ) {
+				var filed = {};
+				plan.filed.concat( written ).forEach( function ( title ) {
+					filed[ title ] = true;
+				} );
+				tidyTalk( filed, templates, api, panel );
+			} );
 		} );
 	}
 
@@ -634,11 +824,12 @@
 	 * run by any other name, and the row of the file being written is the only
 	 * progress anybody needs.
 	 */
-	function fileAll( titles, category, api, panel, write ) {
+	function fileAll( titles, category, api, panel, write, then ) {
 		var done = 0,
 			failed = [],
 			progress = $( '<div>' ).addClass( 'cpf-note' );
 		panel.append( progress );
+		var written = [];
 		function step( i ) {
 			if ( i >= titles.length ) {
 				progress.removeClass( 'cpf-note' ).addClass( 'cpf-done' ).text(
@@ -646,7 +837,10 @@
 					( failed.length ? ' ' + failed.length + ' could not be ' +
 						'written: ' + failed.slice( 0, 3 ).join( ', ' ) +
 						( failed.length > 3 ? '…' : '' ) : '' ) );
-				write.setDisabled( false ).setLabel( 'Done' );
+				write.setLabel( 'Done' );
+				if ( then ) {
+					then( written );
+				}
 				return;
 			}
 			var title = titles[ i ];
@@ -675,6 +869,7 @@
 					nocreate: 1, assert: 'user', formatversion: 2
 				} ).then( function () {
 					done++;
+					written.push( title );
 					markRow( panel, title, true );
 				} );
 			} ).catch( function () {
@@ -687,6 +882,58 @@
 			} );
 		}
 		step( 0 );
+	}
+
+	/**
+	 * Take the notices of everything filed off the live talk page.
+	 *
+	 * The page is read AGAIN here rather than reusing the copy the plan was
+	 * made from. A run over a hundred and fifty files takes minutes and QICbot
+	 * posts in the middle of the night: writing the old text back would take
+	 * the notice that arrived meanwhile with it.
+	 *
+	 * @param {Object} filed title -> true
+	 * @param {string[]} templates
+	 * @param {Object} api
+	 * @param {jQuery} panel
+	 */
+	function tidyTalk( filed, templates, api, panel ) {
+		var talk = 'User talk:' + user,
+			said = $( '<div>' ).addClass( 'cpf-note' ).text( 'Tidying this page...' );
+		panel.append( said );
+		api.get( {
+			action: 'query', titles: talk, prop: 'revisions',
+			rvprop: 'content|timestamp', rvslots: 'main', formatversion: 2
+		} ).then( function ( data ) {
+			var page = ( ( data.query || {} ).pages || [] )[ 0 ] || {},
+				rev = ( page.revisions || [] )[ 0 ],
+				wt = ( rev && rev.slots && rev.slots.main && rev.slots.main.content ) || '',
+				cut = stripNotices( wt, filed, templates );
+			if ( !cut.files.length || cut.text === wt ) {
+				said.text( 'Nothing on this page to tidy.' );
+				return null;
+			}
+			return api.postWithEditToken( {
+				action: 'edit', title: talk, text: cut.text,
+				summary: 'Taking off ' + cut.files.length + ' promotion ' +
+					( cut.files.length === 1 ? 'notice' : 'notices' ) +
+					' whose pictures are filed ' +
+					'(via [[User:Wilfredor/commons-promotion-filer.js|' +
+					'commons-promotion-filer]])',
+				basetimestamp: rev && rev.timestamp,
+				nocreate: 1, assert: 'user', formatversion: 2
+			} ).then( function () {
+				said.removeClass( 'cpf-note' ).addClass( 'cpf-done' ).text(
+					'Took ' + cut.files.length + ' notices off this page' +
+					( cut.sections.length ? ', and ' + cut.sections.length +
+						' sections that held nothing else' : '' ) +
+					'. Reload to see it.' );
+			} );
+		} ).catch( function ( code ) {
+			said.removeClass( 'cpf-note' ).addClass( 'cpf-failed' ).text(
+				'The files were filed. This page was not tidied (' +
+				( code || 'no answer' ) + '), which changes nothing about them.' );
+		} );
 	}
 
 	/** Tick the row of the file just written, so the list is the progress. */
