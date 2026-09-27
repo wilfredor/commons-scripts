@@ -131,34 +131,157 @@
 	}
 
 	/**
+	 * The value of the Author field, and the user it names if it names one.
+	 *
+	 * The same rule commons-nominator applies at QIC, for the same reason:
+	 * whose picture this is, is what the file page says, not who happened to
+	 * press upload last. Brace counting rather than a lazy regular expression,
+	 * so a field holding {{Creator:Someone}} or a wikilink does not end at the
+	 * first pipe inside it.
+	 *
+	 * @param {string} wikitext
+	 * @return {Object} { raw, username }
+	 */
+	function authorField( wikitext ) {
+		var wt = String( wikitext || '' ),
+			label = /\|\s*(?:[Aa]uthor|[Aa]rtist|[Pp]hotographer)\s*=\s*/g,
+			found = label.exec( wt );
+		if ( !found ) {
+			return { raw: null, username: null };
+		}
+		var start = found.index + found[ 0 ].length,
+			depth = 0,
+			end = wt.length,
+			i;
+		for ( i = start; i < wt.length; i++ ) {
+			var ch = wt.charAt( i ),
+				next = wt.charAt( i + 1 );
+			if ( ch === '{' && next === '{' ) {
+				depth++; i++; continue;
+			}
+			if ( ch === '}' && next === '}' ) {
+				if ( !depth ) { end = i; break; }
+				depth--; i++; continue;
+			}
+			if ( ch === '[' && next === '[' ) {
+				depth++; i++; continue;
+			}
+			if ( ch === ']' && next === ']' ) {
+				if ( !depth ) { end = i; break; }
+				depth--; i++; continue;
+			}
+			if ( !depth && ( ch === '|' || ch === '\n' ) ) {
+				end = i;
+				break;
+			}
+		}
+		var raw = wt.slice( start, end ).trim(),
+			// [[User:X]], [[User:X|label]], [[:en:User:X|label]] and the bare
+			// name, which is how half of these pages are written.
+			link = /\[\[\s*(?::?[a-z-]+:)?User\s*:\s*([^|\]]+)/i.exec( raw ) ||
+				// {{U|name}}, {{user|name}}, {{ut|name}}: the short way half of
+				// Commons credits an editor, and the way the author of
+				// [[:File:Periodic table large.svg]] is credited. Read as "no
+				// name at all" it made somebody else's drawing look unclaimed.
+				/\{\{\s*(?:u|user|ut|userlink)\s*\|\s*([^|}]+)/i.exec( raw ),
+			name = link ? link[ 1 ] :
+				( /^[^[{|<]+$/.test( raw ) ? raw.replace( /\s*\(.*\)\s*$/, '' ) : null );
+		return { raw: raw, username: name ? name.trim() : null };
+	}
+
+	/** A user name as MediaWiki compares them. */
+	function sameUser( a, b ) {
+		function canon( x ) {
+			return String( x || '' ).replace( /_/g, ' ' ).trim()
+				.replace( /^./, function ( c ) {
+					return c.toUpperCase();
+				} );
+		}
+		return !!a && !!b && canon( a ) === canon( b );
+	}
+
+	/**
+	 * Whether this picture is the user's own.
+	 *
+	 * Reported on 2026-09-27 about [[:File:El Coco, Coche Island.JPG]], which
+	 * the tool called somebody else's: he took it and uploaded it in 2007, and
+	 * another editor uploaded a cleaned up version of it in 2012. Asking who
+	 * uploaded the version that is there NOW answers the wrong question, and
+	 * the API will not give the first uploader of fifty files in one request.
+	 *
+	 * So the Author field decides, which is what the page itself says, and the
+	 * uploader is only consulted when there is no author to read and the page
+	 * claims own work.
+	 *
+	 * A name in the Author field is only evidence of somebody ELSE when it is
+	 * somebody else: measured on his own files the same day, that field holds
+	 * {{U|2012rc}} and [[User:Alvesgaspar]], which are accounts, and also
+	 * {{User:The Photographer/info}} and Q15407629, which are not. The first
+	 * is a template of his own that redirects to a category of his; the second
+	 * is the Wikidata item of the sculptor whose work he photographed. Reading
+	 * either as "this belongs to another editor" loses a picture of his.
+	 *
+	 * @param {string} wikitext
+	 * @param {string|null} uploader of the version that is there now
+	 * @param {string} user
+	 * @param {Object} [accounts] name -> true for names that ARE accounts
+	 * @return {boolean|null} null when the page says nothing either way
+	 */
+	function ownsFile( wikitext, uploader, user, accounts ) {
+		var author = authorField( wikitext ),
+			named = author.username;
+		if ( named && sameUser( named, user ) ) {
+			return true;
+		}
+		if ( named && !( accounts && !accounts[ named ] ) ) {
+			// Another editor by name, or a name nobody could check because the
+			// request for it failed. Both are somebody else here: claiming a
+			// picture on missing information is the one mistake that writes to
+			// another person's file page.
+			return false;
+		}
+		// Either nothing was named, or what was named is known NOT to be an
+		// account: a creator template, a Wikidata item, a painter dead for a
+		// century. The page's own claim decides instead.
+		if ( /\{\{\s*(?:own|self|own photo|own work)\b/i.test( String( wikitext || '' ) ) ) {
+			return sameUser( uploader, user );
+		}
+		return null;
+	}
+
+	/**
 	 * What still has to be filed.
 	 *
 	 * Pure, and separate from every request, because this is the decision the
 	 * whole tool exists to make and it is the one worth being able to test.
 	 *
-	 * @param {string[]} promoted Files named by the notices
+	 * @param {string[]} promoted Files named by the notices, already resolved
+	 *  through any redirect
 	 * @param {Object} inCategory title -> true for what is already filed
-	 * @param {Object} uploader title -> who uploaded it, or null when unknown
-	 * @param {string} user The person whose categories these are
+	 * @param {Object} owns title -> true, false, or null when not known
+	 * @param {Object} exists title -> false when the page is not there
 	 * @return {Object} { file: [], filed: [], notYours: [], gone: [] }
 	 */
-	function planFiling( promoted, inCategory, uploader, user ) {
+	function planFiling( promoted, inCategory, owns, exists ) {
 		var plan = { file: [], filed: [], notYours: [], gone: [] };
 		promoted.forEach( function ( title ) {
 			if ( inCategory[ title ] ) {
 				plan.filed.push( title );
 				return;
 			}
-			var who = uploader[ title ];
-			if ( who === null || who === undefined ) {
-				// The page is not there any more: renamed, or deleted.
+			if ( exists[ title ] === false ) {
+				// Deleted. A rename is not this: those are followed before the
+				// plan is made.
 				plan.gone.push( title );
 				return;
 			}
-			if ( who !== user ) {
+			if ( owns[ title ] === false ) {
 				plan.notYours.push( title );
 				return;
 			}
+			// true, and also null: a page that says nothing about its author
+			// is not evidence that the picture belongs to somebody else, and
+			// the list is on the screen before anything is written.
 			plan.file.push( title );
 		} );
 		return plan;
@@ -404,6 +527,9 @@
 			filesInNotices: filesInNotices,
 			normaliseTitle: normaliseTitle,
 			planFiling: planFiling,
+			authorField: authorField,
+			ownsFile: ownsFile,
+			sameUser: sameUser,
 			setNotices: setNotices,
 			stripNotices: stripNotices,
 			signatureOnly: signatureOnly,
@@ -631,45 +757,145 @@
 	}
 
 	/**
-	 * Which of these files are in the category, and who uploaded each.
+	 * Which of these files are in the category, and what each is called now.
 	 *
-	 * Both answers come from one request per fifty files: the category filter
-	 * asks only about the one category, and the image info is the uploader of
-	 * the version that is there now.
+	 * A promotion notice names the file as it was called THEN, and 79 of the
+	 * 705 names on this author's talk page have been renamed since. Without
+	 * following the redirect, each of those is looked up as the redirect page:
+	 * not in the category, no author to read, and a category line written onto
+	 * a redirect. So every title is resolved here and everything after this
+	 * speaks about the file it ended up as.
 	 *
 	 * @param {string[]} titles
 	 * @param {string} category
 	 * @param {Object} api
-	 * @return {jQuery.Promise<Object>} { inCategory, uploader }
+	 * @return {jQuery.Promise<Object>} { resolved, inCategory, exists }
 	 */
 	function checkFiles( titles, category, api ) {
-		var inCategory = {},
-			uploader = {},
+		var resolved = {},
+			inCategory = {},
+			exists = {},
 			chain = $.Deferred().resolve().promise();
 		for ( var i = 0; i < titles.length; i += CHECK_BATCH ) {
 			( function ( batch ) {
 				chain = chain.then( function () {
 					return api.get( {
-						action: 'query', titles: batch.join( '|' ),
-						prop: 'categories|imageinfo',
+						action: 'query', titles: batch.join( '|' ), redirects: 1,
+						prop: 'categories',
 						clcategories: 'Category:' + category, cllimit: 'max',
-						iiprop: 'user', iilimit: 1, formatversion: 2
+						formatversion: 2
 					} ).then( function ( data ) {
-						( ( data.query || {} ).pages || [] ).forEach( function ( p ) {
-							var title = normaliseTitle( p.title );
-							if ( p.missing ) {
-								uploader[ title ] = null;
-								return;
-							}
-							inCategory[ title ] = ( p.categories || [] ).length > 0;
-							uploader[ title ] = ( ( p.imageinfo || [] )[ 0 ] || {} ).user || null;
+						var query = data.query || {};
+						batch.forEach( function ( title ) {
+							resolved[ title ] = title;
+						} );
+						( query.normalized || [] ).forEach( function ( n ) {
+							Object.keys( resolved ).forEach( function ( from ) {
+								if ( resolved[ from ] === n.from ) {
+									resolved[ from ] = n.to;
+								}
+							} );
+						} );
+						( query.redirects || [] ).forEach( function ( r ) {
+							Object.keys( resolved ).forEach( function ( from ) {
+								if ( resolved[ from ] === r.from ) {
+									resolved[ from ] = r.to;
+								}
+							} );
+						} );
+						( query.pages || [] ).forEach( function ( page ) {
+							exists[ page.title ] = !page.missing;
+							inCategory[ page.title ] =
+								( page.categories || [] ).length > 0;
 						} );
 					} );
 				} );
 			}( titles.slice( i, i + CHECK_BATCH ) ) );
 		}
 		return chain.then( function () {
-			return { inCategory: inCategory, uploader: uploader };
+			return { resolved: resolved, inCategory: inCategory, exists: exists };
+		} );
+	}
+
+	/**
+	 * Whose these are, for the ones that are not filed yet.
+	 *
+	 * The page text is what answers it, so this is the expensive pass and it
+	 * runs over the candidates alone: anything already in the category is
+	 * settled and is never read.
+	 *
+	 * @param {string[]} titles
+	 * @param {Object} api
+	 * @return {jQuery.Promise<Object>} title -> true, false or null
+	 */
+	function checkOwnership( titles, api ) {
+		var pages = {},
+			chain = $.Deferred().resolve().promise();
+		for ( var i = 0; i < titles.length; i += TEXT_BATCH ) {
+			( function ( batch ) {
+				chain = chain.then( function () {
+					return api.get( {
+						action: 'query', titles: batch.join( '|' ),
+						prop: 'revisions|imageinfo', rvprop: 'content',
+						rvslots: 'main', iiprop: 'user', iilimit: 1,
+						formatversion: 2
+					} ).then( function ( data ) {
+						( ( data.query || {} ).pages || [] ).forEach( function ( page ) {
+							var rev = ( page.revisions || [] )[ 0 ];
+							pages[ page.title ] = {
+								wt: ( rev && rev.slots && rev.slots.main &&
+									rev.slots.main.content ) || '',
+								last: ( ( page.imageinfo || [] )[ 0 ] || {} ).user || null,
+								missing: !!page.missing
+							};
+						} );
+					} );
+				} );
+			}( titles.slice( i, i + TEXT_BATCH ) ) );
+		}
+		return chain.then( function () {
+			// Which of the names in those Author fields are accounts. One
+			// request for the whole run, and it is what tells a fellow editor
+			// from a creator template or a Wikidata item.
+			var names = [];
+			Object.keys( pages ).forEach( function ( title ) {
+				var named = authorField( pages[ title ].wt ).username;
+				if ( named && !sameUser( named, user ) && names.indexOf( named ) === -1 &&
+					names.length < 50 && named.length < 85 ) {
+					names.push( named );
+				}
+			} );
+			return ( names.length ? api.get( {
+				action: 'query', list: 'users', ususers: names.join( '|' ),
+				formatversion: 2
+			} ) : $.Deferred().resolve( {} ).promise() ).then( function ( data ) {
+				var accounts = {};
+				( ( data.query || {} ).users || [] ).forEach( function ( u ) {
+					if ( !u.missing && !u.invalid ) {
+						accounts[ u.name ] = true;
+						accounts[ u.name.replace( /_/g, ' ' ) ] = true;
+					}
+				} );
+				var owns = {}, why = {};
+				Object.keys( pages ).forEach( function ( title ) {
+					var page = pages[ title ];
+					owns[ title ] = page.missing ? false :
+						ownsFile( page.wt, page.last, user, accounts );
+					why[ title ] = authorField( page.wt ).raw || '';
+				} );
+				return { owns: owns, why: why };
+			}, function () {
+				// The names could not be checked. Nothing is claimed on the
+				// strength of a failed request: the author alone decides, the
+				// conservative way.
+				var owns = {}, why = {};
+				Object.keys( pages ).forEach( function ( title ) {
+					owns[ title ] = pages[ title ].missing ? false :
+						ownsFile( pages[ title ].wt, pages[ title ].last, user, null );
+					why[ title ] = authorField( pages[ title ].wt ).raw || '';
+				} );
+				return { owns: owns, why: why };
+			} );
 		} );
 	}
 
@@ -712,11 +938,31 @@
 				return null;
 			}
 			panel.empty().append( $( '<div>' ).addClass( 'cpf-note' ).text(
-				'Asking Commons about ' + promoted.length + ' files…' ) );
+				'Asking Commons about ' + promoted.length + ' files...' ) );
 			return checkFiles( promoted, category, api ).then( function ( state ) {
-				showPlan( planFiling( promoted, state.inCategory, state.uploader, user ),
-					category, label, api, panel, sets, templates,
-					texts[ 'User talk:' + user ] || '' );
+				// From here on everything speaks about the file as it is called
+				// NOW, and the notice title is kept beside it so that the tidy
+				// can find the notice again.
+				var now = [],
+					noticeOf = {};
+				promoted.forEach( function ( title ) {
+					var to = state.resolved[ title ] || title;
+					if ( now.indexOf( to ) === -1 ) {
+						now.push( to );
+					}
+					noticeOf[ to ] = ( noticeOf[ to ] || [] ).concat( [ title ] );
+				} );
+				var candidates = now.filter( function ( title ) {
+					return !state.inCategory[ title ] && state.exists[ title ] !== false;
+				} );
+				panel.empty().append( $( '<div>' ).addClass( 'cpf-note' ).text(
+					'Reading ' + candidates.length + ' file pages to see which ' +
+					'are yours...' ) );
+				return checkOwnership( candidates, api ).then( function ( seen ) {
+					showPlan( planFiling( now, state.inCategory, seen.owns, state.exists ),
+						category, label, api, panel, sets, templates,
+						texts[ 'User talk:' + user ] || '', noticeOf, seen.why );
+				} );
 			} );
 		} ).catch( function ( code ) {
 			panel.empty().append( $( '<div>' ).addClass( 'cpf-failed' ).text(
@@ -725,34 +971,54 @@
 		} );
 	}
 
-	function showPlan( plan, category, label, api, panel, sets, templates, talkText ) {
+	function showPlan( plan, category, label, api, panel, sets, templates, talkText,
+		noticeOf, why ) {
+		/**
+		 * The titles a notice would use for these files.
+		 *
+		 * A notice names the file as it was called then, so for a picture
+		 * renamed since, the name in the category and the name in the notice
+		 * are two different strings. Both go in the set or the tidy walks past
+		 * the very notices it is there to remove.
+		 */
+		function noticeNames( titles ) {
+			var set = {};
+			titles.forEach( function ( title ) {
+				set[ title ] = true;
+				( ( noticeOf || {} )[ title ] || [] ).forEach( function ( was ) {
+					set[ was ] = true;
+				} );
+			} );
+			return set;
+		}
 		// What the tidy would take off the live page as things stand: the
 		// notices of pictures that are already in the category. Counted here
 		// so the button can say it, and done again later against a fresh read,
 		// so that a notice which arrives in between is not written over.
-		var filedNow = {};
-		plan.filed.forEach( function ( title ) {
-			filedNow[ title ] = true;
-		} );
-		var preview = stripNotices( talkText, filedNow, templates );
-		var toTidy = preview.files.length,
-			doing = [];
-		if ( plan.file.length ) {
-			doing.push( 'Add the category to ' + plan.file.length +
-				( plan.file.length === 1 ? ' file' : ' files' ) );
-		}
-		if ( toTidy || plan.file.length ) {
-			doing.push( doing.length ? 'then tidy this page' : 'Tidy ' + toTidy +
-				( toTidy === 1 ? ' notice' : ' notices' ) + ' off this page' );
+		var preview = stripNotices( talkText, noticeNames( plan.filed ), templates );
+		var toTidy = preview.files.length;
+		function buttonLabel() {
+			var doing = [];
+			if ( plan.file.length ) {
+				doing.push( 'Add the category to ' + plan.file.length +
+					( plan.file.length === 1 ? ' file' : ' files' ) );
+			}
+			if ( toTidy || plan.file.length ) {
+				doing.push( doing.length ? 'then tidy this page' : 'Tidy ' + toTidy +
+					( toTidy === 1 ? ' notice' : ' notices' ) + ' off this page' );
+			}
+			return doing.length ? doing.join( ', ' ) : 'Nothing to do';
 		}
 		var write = new OO.ui.ButtonWidget( {
-				label: doing.length ? doing.join( ', ' ) : 'Nothing to do',
+				label: buttonLabel(),
 				flags: [ 'primary', 'progressive' ],
 				disabled: !plan.file.length && !toTidy
 			} ),
 			close = new OO.ui.ButtonWidget( { label: 'Close' } ),
 			$list = $( '<div>' ).addClass( 'cpf-list' );
 
+		// The rows are drawn from the plan as it stands; a file added from the
+		// skipped list afterwards is written, and simply has no row to tick.
 		plan.file.forEach( function ( title ) {
 			$list.append( $( '<div>' ).attr( 'data-cpf', title ).append(
 				$( '<a>' ).attr( {
@@ -790,16 +1056,36 @@
 			$( '<div>' ).append( write.$element, close.$element )
 		);
 		if ( plan.notYours.length ) {
+			// With the reason beside each one, and a way to disagree. What it
+			// reads is the Author field, and a picture of yours whose Author
+			// field names the sculptor is the case where it is wrong and you
+			// can see why in one line.
+			var $skipped = $( '<div>' ).addClass( 'cpf-list' );
+			plan.notYours.forEach( function ( title ) {
+				var box = new OO.ui.CheckboxInputWidget();
+				box.on( 'change', function ( on ) {
+					var at = plan.file.indexOf( title );
+					if ( on && at === -1 ) {
+						plan.file.push( title );
+					} else if ( !on && at !== -1 ) {
+						plan.file.splice( at, 1 );
+					}
+					write.setLabel( buttonLabel() ).setDisabled( !plan.file.length &&
+						!toTidy );
+				} );
+				$skipped.append( $( '<div>' ).append(
+					box.$element,
+					$( '<a>' ).attr( {
+						href: mw.util.getUrl( title ), target: '_blank'
+					} ).text( ' ' + title.replace( /^File:/, '' ) ),
+					$( '<span>' ).addClass( 'cpf-note' ).text( '  author: ' +
+						( ( why || {} )[ title ] || 'none on the page' ).slice( 0, 90 ) )
+				) );
+			} );
 			panel.append( $( '<details>' ).append(
 				$( '<summary>' ).text( 'The ' + plan.notYours.length +
-					' that are not yours' ),
-				$( '<div>' ).addClass( 'cpf-list' ).append(
-					plan.notYours.map( function ( t ) {
-						return $( '<div>' ).append( $( '<a>' ).attr( {
-							href: mw.util.getUrl( t ), target: '_blank'
-						} ).text( t.replace( /^File:/, '' ) ) )[ 0 ];
-					} )
-				)
+					' it left alone, and why. Tick one to file it anyway.' ),
+				$skipped
 			) );
 		}
 		close.on( 'click', function () {
@@ -808,11 +1094,8 @@
 		write.on( 'click', function () {
 			write.setDisabled( true );
 			fileAll( plan.file, category, api, panel, write, function ( written ) {
-				var filed = {};
-				plan.filed.concat( written ).forEach( function ( title ) {
-					filed[ title ] = true;
-				} );
-				tidyTalk( filed, templates, api, panel );
+				tidyTalk( noticeNames( plan.filed.concat( written ) ),
+					templates, api, panel );
 			} );
 		} );
 	}

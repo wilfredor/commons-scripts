@@ -83,9 +83,9 @@ t( 'the plan puts every file in exactly one bucket', function () {
 	var promoted = [ 'File:Mine.jpg', 'File:Filed.jpg', 'File:Theirs.jpg', 'File:Gone.jpg' ];
 	var plan = lib.planFiling( promoted,
 		{ 'File:Filed.jpg': true },
-		{ 'File:Mine.jpg': 'Wilfredor', 'File:Filed.jpg': 'Wilfredor',
-			'File:Theirs.jpg': 'Diliff', 'File:Gone.jpg': null },
-		'Wilfredor' );
+		{ 'File:Mine.jpg': true, 'File:Theirs.jpg': false },
+		{ 'File:Mine.jpg': true, 'File:Filed.jpg': true, 'File:Theirs.jpg': true,
+			'File:Gone.jpg': false } );
 	assert.deepStrictEqual( plan.file, [ 'File:Mine.jpg' ] );
 	assert.deepStrictEqual( plan.filed, [ 'File:Filed.jpg' ] );
 	assert.deepStrictEqual( plan.notYours, [ 'File:Theirs.jpg' ] );
@@ -95,22 +95,100 @@ t( 'the plan puts every file in exactly one bucket', function () {
 } );
 
 t( 'being filed already beats every other reason', function () {
-	// A file that is in the category is done, whoever uploaded it. Asking
-	// about the uploader first would report somebody else's picture as a
-	// problem on a job that is finished.
+	// A file that is in the category is done, whoever took it. Asking about
+	// the author first would report somebody else's picture as a problem on a
+	// job that is finished.
 	var plan = lib.planFiling( [ 'File:X.jpg' ], { 'File:X.jpg': true },
-		{ 'File:X.jpg': 'Somebody' }, 'Wilfredor' );
+		{ 'File:X.jpg': false }, { 'File:X.jpg': true } );
 	assert.deepStrictEqual( plan.filed, [ 'File:X.jpg' ] );
 	assert.deepStrictEqual( plan.notYours, [] );
 } );
 
-t( 'a file whose uploader is unknown is not written to', function () {
-	// The API answers nothing about a page that is not there. Treating that
-	// as "not yours" would be a guess; treating it as yours would write to a
-	// page that does not exist.
-	var plan = lib.planFiling( [ 'File:X.jpg' ], {}, {}, 'Wilfredor' );
-	assert.deepStrictEqual( plan.gone, [ 'File:X.jpg' ] );
-	assert.deepStrictEqual( plan.file, [] );
+t( 'a page that says nothing about its author is still offered', function () {
+	// Not evidence that the picture belongs to somebody else, and the list is
+	// on the screen before anything is written. Refusing it would drop a
+	// promoted picture of yours in silence, which is worse than showing it.
+	var plan = lib.planFiling( [ 'File:X.jpg' ], {}, { 'File:X.jpg': null },
+		{ 'File:X.jpg': true } );
+	assert.deepStrictEqual( plan.file, [ 'File:X.jpg' ] );
+} );
+
+t( 'a picture is whose the page says it is, not whose upload was last',
+	function () {
+		// Reported 2026-09-27 about File:El Coco, Coche Island.JPG: his
+		// photograph, uploaded by him in 2007, with a cleaned up version
+		// uploaded by somebody else in 2012. Asking who uploaded the version
+		// that is there NOW called it not his.
+		var elCoco = '{{Information\n|Source={{own}}\n|Date=2007\n' +
+			'|Author=[[User:Wilfredor]]\n|Permission=Own work\n}}';
+		assert.strictEqual( lib.ownsFile( elCoco, 'Aleks G', 'Wilfredor' ), true );
+		assert.strictEqual(
+			lib.ownsFile( '{{Information|Author=[[User:Diliff|David Iliff]]}}',
+				'Diliff', 'Wilfredor' ), false );
+		// No author to read: then, and only then, the uploader is asked, and
+		// only when the page claims own work.
+		assert.strictEqual( lib.ownsFile( '{{Information|Source={{own}}}}',
+			'Wilfredor', 'Wilfredor' ), true );
+		assert.strictEqual( lib.ownsFile( '{{Information|Source={{own}}}}',
+			'Somebody', 'Wilfredor' ), false );
+		assert.strictEqual( lib.ownsFile( '{{Information|Description=x}}',
+			'Somebody', 'Wilfredor' ), null, 'nothing said either way' );
+	} );
+
+t( 'the author field is read to its end, not to the first pipe', function () {
+	assert.strictEqual( lib.authorField(
+		'{{Information|Author={{Creator:Wilfredo Rafael Rodriguez Hernandez}}|Date=2007}}'
+	).raw, '{{Creator:Wilfredo Rafael Rodriguez Hernandez}}' );
+	assert.strictEqual( lib.authorField(
+		'{{Information|Author=[[User:Wilfredor|Wilfredor]]|Date=2007}}'
+	).username, 'Wilfredor' );
+	assert.strictEqual( lib.authorField( '|Photographer=[[User:X]]' ).username, 'X',
+		'a photograph has a photographer, an artwork an artist' );
+	assert.strictEqual( lib.authorField( '|Author=Jane Doe (1901-1980)' ).username,
+		'Jane Doe', 'a bare name is a name' );
+	assert.strictEqual( lib.authorField( '{{Information|Date=2007}}' ).username, null );
+} );
+
+t( 'a name in the author field is only somebody else when it is somebody',
+	function () {
+		// Measured on his own files the same day. Two of these four names are
+		// editors and two are not: a template of his own that redirects to a
+		// category of his, and the Wikidata item of the sculptor whose work he
+		// photographed. Reading either as another editor loses a picture.
+		var accounts = { Alvesgaspar: true, '2012rc': true, 'Laura Fiorucci': true };
+		var own = '|Source={{own}}';
+		assert.strictEqual( lib.ownsFile( '{{Information|Author=Q15407629' + own + '}}',
+			'Wilfredor', 'Wilfredor', accounts ), true, 'a Wikidata item is not an editor' );
+		assert.strictEqual( lib.ownsFile(
+			'{{Information|Author={{User:The Photographer/info}}' + own + '}}',
+			'Wilfredor', 'Wilfredor', accounts ), true, 'nor is a template of his' );
+		assert.strictEqual( lib.ownsFile(
+			'{{Information|Author=[[User:Alvesgaspar|Alvesgaspar]]' + own + '}}',
+			'Alvesgaspar', 'Wilfredor', accounts ), false, 'this one is' );
+		assert.strictEqual( lib.ownsFile( '{{Information|Author={{U|2012rc}}}}',
+			'SVG-image-maker', 'Wilfredor', accounts ), false,
+		'and so is this one, credited the short way' );
+		// Without the list of accounts, which is what a failed request leaves,
+		// a name is taken at its word. Conservative: it skips, and the skipped
+		// are on the screen.
+		assert.strictEqual( lib.ownsFile( '{{Information|Author=Q15407629' + own + '}}',
+			'Wilfredor', 'Wilfredor', null ), false );
+	} );
+
+t( 'the short user templates are read as names', function () {
+	assert.strictEqual( lib.authorField( '|Author={{U|2012rc}}' ).username, '2012rc' );
+	assert.strictEqual( lib.authorField( '|Author={{user|Someone}}' ).username, 'Someone' );
+	assert.strictEqual( lib.authorField( '|Author={{Creator:Wilfredo Rafael}}' ).username,
+		null, 'a creator template is not a user' );
+	assert.strictEqual( lib.authorField( '|Author={{User:The Photographer/info}}' ).username,
+		null, 'nor is a transcluded user subpage' );
+} );
+
+t( 'a user name compares the way MediaWiki compares it', function () {
+	assert.ok( lib.sameUser( 'wilfredor', 'Wilfredor' ), 'the first letter is free' );
+	assert.ok( lib.sameUser( 'Aleks_G', 'Aleks G' ) );
+	assert.ok( !lib.sameUser( 'Wilfredo', 'Wilfredor' ) );
+	assert.ok( !lib.sameUser( '', 'Wilfredor' ) );
 } );
 
 t( 'a category already there is recognised however it is spelled', function () {
@@ -270,6 +348,31 @@ t( 'the tidy re-reads the page instead of writing back what it read', function (
 	assert.ok( source.indexOf( 'tidyTalk( filed, templates, api, panel )' ) !== -1 );
 	assert.ok( /The files were filed\. This page was not tidied/.test( tidy ),
 		'a tidy that fails says the filing stands' );
+} );
+
+t( 'a renamed picture is followed to the name it has now', function () {
+	// A notice names the file as it was called then. 79 of the 705 names on
+	// his talk page have been renamed since, and without following the
+	// redirect each of those is looked up as the redirect page: not in the
+	// category, no author to read, and a category line written onto a
+	// redirect.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-promotion-filer.js' ), 'utf8' );
+	var check = source.slice( source.indexOf( 'function checkFiles' ),
+		source.indexOf( 'function checkOwnership' ) );
+	assert.ok( /redirects: 1/.test( check ), 'the query follows them' );
+	assert.ok( /query\.redirects \|\| \[\]/.test( check ) &&
+		/query\.normalized \|\| \[\]/.test( check ),
+	'and the answer is mapped back, so every title downstream is the one now' );
+	// The old name is kept beside the new one, because the notice on the talk
+	// page still says the old one and the tidy has to find it.
+	assert.ok( /noticeOf\[ to \] = \( noticeOf\[ to \] \|\| \[\] \)/.test( source ) );
+	assert.ok( /function noticeNames\( titles \)/.test( source ) &&
+		/set\[ was \] = true/.test( source ),
+	'both names go into the set the tidy matches on' );
+	// The expensive pass reads only what is not settled.
+	assert.ok( /!state\.inCategory\[ title \] && state\.exists\[ title \] !== false/
+		.test( source ), 'the page text is read for the candidates alone' );
 } );
 
 t( 'it runs on your own talk page and nowhere else', function () {
