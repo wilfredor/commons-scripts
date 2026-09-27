@@ -36,9 +36,10 @@
  * seconds, measured. So it reads all of them and compares the result with the
  * category, rather than walking backwards until it meets a file that is
  * already filed: promotions are not archived in the order they happened, and
- * one file filed by hand out of order would stop that walk early. After the
- * first pass the archives it has already read are remembered, so a later run
- * reads the live talk page alone.
+ * one file filed by hand out of order would stop that walk early.
+ *
+ * Which subpages those are is asked, not guessed from their names. See
+ * readTrail.
  *
  * Credits
  * -------
@@ -60,8 +61,7 @@
 		// Between two edits. Nothing here is urgent and 150 edits in a row
 		// from a browser should not read as a bot run.
 		EDIT_PAUSE_MS = 700,
-		SETTINGS_KEY = 'cpf-categories',
-		SEEN_KEY = 'cpf-archives-read';
+		SETTINGS_KEY = 'cpf-categories';
 
 	/**
 	 * Every file named by a promotion notice in this wikitext.
@@ -396,21 +396,57 @@
 	}
 
 	/**
-	 * The category this user most likely keeps these in.
+	 * The names Commons uses for these categories, likeliest first.
 	 *
-	 * Commons has a convention for both and this user follows it, so the
-	 * question asked the first time arrives with the answer already in the
-	 * box. It is still a question: the box is editable and nothing is written
-	 * until the list has been looked at.
+	 * There are two spellings in use for each and no rule about which:
+	 * [[:Category:Quality images by Ermell]] and
+	 * [[:Category:Quality images by User:Tournasol7]] are both current. Over
+	 * twelve accounts sampled on 2026-09-27 the split was 6 to 2 for Quality
+	 * images and 4 to 2 for Featured pictures, with the rest keeping no such
+	 * category at all. So the guess is a list, the wiki is asked which one is
+	 * there, and what is asked the first time is still a question.
+	 *
+	 * @param {string} kind 'qi' or 'fp'
+	 * @param {string} user
+	 * @return {string[]}
+	 */
+	function categoryCandidates( kind, user ) {
+		return kind === 'fp' ?
+			[ 'Featured pictures by User:' + user, 'Featured pictures by ' + user ] :
+			[ 'Quality images by ' + user, 'Quality images by User:' + user ];
+	}
+
+	/**
+	 * The first candidate that exists, or the likeliest one, said to be new.
+	 *
+	 * `known` is false when the account keeps neither, which is four of those
+	 * twelve. Filing would then create the category, so the panel says so
+	 * instead of presenting the name as if it had been found.
+	 *
+	 * @param {string[]} candidates
+	 * @param {Object} exists Category name (no namespace) -> true
+	 * @return {Object} {name, known}
+	 */
+	function pickExisting( candidates, exists ) {
+		var found = null;
+		( candidates || [] ).forEach( function ( name ) {
+			if ( !found && exists && exists[ name ] ) {
+				found = name;
+			}
+		} );
+		return found ? { name: found, known: true } :
+			{ name: ( candidates || [] )[ 0 ] || '', known: false };
+	}
+
+	/**
+	 * The likeliest name, with nothing asked of the wiki.
 	 *
 	 * @param {string} kind 'qi' or 'fp'
 	 * @param {string} user
 	 * @return {string}
 	 */
 	function guessCategory( kind, user ) {
-		return kind === 'fp' ?
-			'Featured pictures by User:' + user :
-			'Quality images by ' + user;
+		return categoryCandidates( kind, user )[ 0 ];
 	}
 
 	/* ------------------------------------------------------- tidying up */
@@ -603,6 +639,8 @@
 			hasCategory: hasCategory,
 			withCategory: withCategory,
 			guessCategory: guessCategory,
+			categoryCandidates: categoryCandidates,
+			pickExisting: pickExisting,
 			QI_TEMPLATE: QI_TEMPLATE,
 			FP_TEMPLATES: FP_TEMPLATES
 		};
@@ -672,13 +710,29 @@
 			run( 'fp', api, panel );
 		} );
 		gear.on( 'click', function () {
-			askCategories( panel, null );
+			askCategories( panel, null, null );
 		} );
+	}
+
+	/**
+	 * Where the answer is kept.
+	 *
+	 * Keyed by account, because a browser is not one editor: on a shared
+	 * machine the unkeyed name handed the second person the first person's
+	 * categories, already answered, with no question asked.
+	 *
+	 * @return {string}
+	 */
+	function settingsKey() {
+		return SETTINGS_KEY + ':' + user;
 	}
 
 	/** What is stored, with the conventional guess when nothing is. */
 	function categories() {
-		var saved = readStored( SETTINGS_KEY ) || {};
+		// The unkeyed name is what the first version wrote, and it belonged to
+		// whoever answered first, which on this machine is this account.
+		var saved = readStored( settingsKey() ) ||
+			readStored( SETTINGS_KEY ) || {};
 		return {
 			qi: saved.qi || guessCategory( 'qi', user ),
 			fp: saved.fp || guessCategory( 'fp', user ),
@@ -713,6 +767,37 @@
 	}
 
 	/**
+	 * Ask Commons which of the candidate names each category actually has.
+	 *
+	 * One request, four titles. A failure is not worth stopping the run for:
+	 * the panel then opens on the likeliest names with nothing claimed about
+	 * them, which is where it stood before this asked at all.
+	 *
+	 * @param {Object} api
+	 * @return {jQuery.Promise<Object|null>} {qi, fp} of {name, known}
+	 */
+	function suggestCategories( api ) {
+		var qi = categoryCandidates( 'qi', user ),
+			fp = categoryCandidates( 'fp', user ),
+			titles = qi.concat( fp ).map( function ( name ) {
+				return 'Category:' + name;
+			} );
+		return api.get( {
+			action: 'query', titles: titles.join( '|' ), formatversion: 2
+		} ).then( function ( data ) {
+			var exists = {};
+			( ( data.query || {} ).pages || [] ).forEach( function ( page ) {
+				if ( !page.missing ) {
+					exists[ String( page.title ).replace( /^Category:/, '' ) ] = true;
+				}
+			} );
+			return { qi: pickExisting( qi, exists ), fp: pickExisting( fp, exists ) };
+		} ).then( null, function () {
+			return $.Deferred().resolve( null ).promise();
+		} );
+	}
+
+	/**
 	 * The question asked the first time, and the settings panel afterwards.
 	 *
 	 * The same panel for both, because they are the same question. `then` is
@@ -720,12 +805,17 @@
 	 * asked.
 	 *
 	 * @param {jQuery} panel
+	 * @param {Object|null} suggested What the wiki was found to have
 	 * @param {Function|null} then
 	 */
-	function askCategories( panel, then ) {
+	function askCategories( panel, suggested, then ) {
 		var now = categories(),
-			qiInput = categoryInput( now.qi ),
-			fpInput = categoryInput( now.fp ),
+			found = suggested || {},
+			qi = found.qi || { name: now.qi, known: false },
+			fp = found.fp || { name: now.fp, known: false },
+			missing = suggested && !( qi.known && fp.known ),
+			qiInput = categoryInput( now.asked ? now.qi : qi.name ),
+			fpInput = categoryInput( now.asked ? now.fp : fp.name ),
 			save = new OO.ui.ButtonWidget( {
 				label: 'Save', flags: [ 'primary', 'progressive' ]
 			} ),
@@ -741,7 +831,7 @@
 				mw.notify( 'Both categories need a name.', { type: 'warn' } );
 				return;
 			}
-			writeStored( SETTINGS_KEY, { qi: qi, fp: fp, asked: true } );
+			writeStored( settingsKey(), { qi: qi, fp: fp, asked: true } );
 			panel.hide();
 			if ( then ) {
 				then();
@@ -755,9 +845,13 @@
 
 		panel.empty().show().append(
 			$( '<div>' ).append( $( '<b>' ).text( 'Where your promoted pictures go' ) ),
-			$( '<div>' ).addClass( 'cpf-note' ).text( 'Filled in with what Commons ' +
-				'calls them by convention. Change them if yours are named ' +
-				'differently. Kept in this browser.' ),
+			$( '<div>' ).addClass( 'cpf-note' ).text( missing ?
+				'Commons has no category yet under either of the usual names ' +
+					'for ' + user + ', so filing would create the one named ' +
+					'here. Change it if yours is called something else. Kept ' +
+					'in this browser.' :
+				'Filled in with what Commons calls them by convention. Change ' +
+					'them if yours are named differently. Kept in this browser.' ),
 			new OO.ui.FieldsetLayout( {
 				items: [
 					new OO.ui.FieldLayout( qiInput, {
@@ -774,26 +868,79 @@
 	}
 
 	/**
-	 * Read the talk page and every archive of it.
+	 * Read the talk page and every page of its archive that holds a notice.
 	 *
+	 * Which subpages are archives cannot be read from their names. This author
+	 * calls them /Archive N, [[User:Poco a poco]] files by month (/2017-06)
+	 * and [[User:Milseburg]] writes Archiv, so a name pattern written against
+	 * one talk page reads nothing of the next: over twelve accounts on
+	 * 2026-09-27, /Archive matched 0 of Poco a poco's 171 archive pages and
+	 * none of Milseburg's 3. What those pages have in common is not their name
+	 * but the notice, so the subpages are listed once and then asked which of
+	 * them transclude the template this run is about. It also finds the ones
+	 * that are not archives at all: [[User:Basile Morin]] keeps promotion
+	 * notices on /Boats and /Humour.
+	 *
+	 * @param {string} kind 'qi' or 'fp'
 	 * @param {Object} api
 	 * @return {jQuery.Promise<Object>} title -> wikitext
 	 */
-	function readTrail( api ) {
-		var talk = 'User talk:' + user;
+	function readTrail( kind, api ) {
+		var talk = 'User talk:' + user,
+			wanted = ( kind === 'fp' ? FP_TEMPLATES : [ QI_TEMPLATE ] )
+				.map( function ( name ) {
+					return 'Template:' + name;
+				} );
 		return api.get( {
 			action: 'query', list: 'allpages', apnamespace: 3,
 			apprefix: user + '/', aplimit: 'max', formatversion: 2
 		} ).then( function ( data ) {
-			var pages = [ talk ];
-			( ( data.query || {} ).allpages || [] ).forEach( function ( p ) {
-				// Archives only. A talk subpage can be anything, and reading a
-				// draft nobody archived costs a request for nothing.
-				if ( /\/Archive/i.test( p.title ) ) {
-					pages.push( p.title );
-				}
-			} );
-			return readPages( pages, api );
+			var subs = ( ( data.query || {} ).allpages || [] )
+				.map( function ( p ) {
+					return p.title;
+				} );
+			return carryingNotices( subs, wanted, api );
+		} ).then( function ( pages ) {
+			return readPages( [ talk ].concat( pages ), api );
+		} );
+	}
+
+	/**
+	 * Which of these pages transclude one of `wanted`.
+	 *
+	 * Fifty titles a request, and the answer is the list of pages worth
+	 * reading in full. A page that carries no notice of this kind is never
+	 * read, which for an account whose archives are mostly conversation is
+	 * most of them: 19 pages read of 27 for Mike Peel, 15 of 30 for Basile
+	 * Morin, measured 2026-09-27.
+	 *
+	 * @param {string[]} pages
+	 * @param {string[]} wanted Full template titles
+	 * @param {Object} api
+	 * @return {jQuery.Promise<string[]>}
+	 */
+	function carryingNotices( pages, wanted, api ) {
+		var found = [],
+			chain = $.Deferred().resolve().promise();
+		for ( var i = 0; i < pages.length; i += CHECK_BATCH ) {
+			( function ( batch ) {
+				chain = chain.then( function () {
+					return api.get( {
+						action: 'query', titles: batch.join( '|' ),
+						prop: 'templates', tltemplates: wanted.join( '|' ),
+						tllimit: 'max', formatversion: 2
+					} ).then( function ( data ) {
+						( ( data.query || {} ).pages || [] ).forEach( function ( p ) {
+							if ( ( p.templates || [] ).length ) {
+								found.push( p.title );
+							}
+						} );
+					} );
+				} );
+			}( pages.slice( i, i + CHECK_BATCH ) ) );
+		}
+		return chain.then( function () {
+			return found;
 		} );
 	}
 
@@ -999,8 +1146,10 @@
 	function run( kind, api, panel ) {
 		var chosen = categories();
 		if ( !chosen.asked ) {
-			askCategories( panel, function () {
-				run( kind, api, panel );
+			suggestCategories( api ).then( function ( suggested ) {
+				askCategories( panel, suggested, function () {
+					run( kind, api, panel );
+				} );
 			} );
 			return;
 		}
@@ -1012,7 +1161,7 @@
 				'its archives…' )
 		);
 		panel[ 0 ].scrollIntoView( { block: 'nearest' } );
-		readTrail( api ).then( function ( texts ) {
+		readTrail( kind, api ).then( function ( texts ) {
 			var promoted = [],
 				seen = {},
 				sets = 0;
@@ -1027,8 +1176,6 @@
 					}
 				} );
 			} );
-			writeStored( SEEN_KEY, { pages: Object.keys( texts ).length,
-				when: new Date().toISOString() } );
 			if ( !promoted.length ) {
 				panel.empty().append( $( '<div>' ).text( 'No ' + label +
 					' notices found on your talk page or its archives.' ) );

@@ -287,6 +287,36 @@ t( 'the first question arrives with the conventional answer in it', function () 
 	// 1703 files in the first and 216 in the second on 2026-09-27.
 } );
 
+t( 'the guess is a list, because Commons spells these two ways', function () {
+	assert.deepStrictEqual( lib.categoryCandidates( 'qi', 'Ermell' ),
+		[ 'Quality images by Ermell', 'Quality images by User:Ermell' ] );
+	assert.deepStrictEqual( lib.categoryCandidates( 'fp', 'Ermell' ),
+		[ 'Featured pictures by User:Ermell', 'Featured pictures by Ermell' ] );
+	// Real pairs measured on 2026-09-27: Ermell keeps
+	// Category:Quality images by Ermell, Tournasol7 keeps
+	// Category:Quality images by User:Tournasol7. Neither spelling is the
+	// convention on its own, so the first name is a guess and not an answer.
+	assert.strictEqual( lib.guessCategory( 'qi', 'Ermell' ),
+		lib.categoryCandidates( 'qi', 'Ermell' )[ 0 ] );
+} );
+
+t( 'the name offered is the one the wiki turns out to have', function () {
+	var pair = lib.categoryCandidates( 'qi', 'Tournasol7' );
+	assert.deepStrictEqual(
+		lib.pickExisting( pair, { 'Quality images by User:Tournasol7': true } ),
+		{ name: 'Quality images by User:Tournasol7', known: true } );
+	// The likeliest name wins when both are there.
+	assert.deepStrictEqual(
+		lib.pickExisting( pair, { 'Quality images by Tournasol7': true,
+			'Quality images by User:Tournasol7': true } ),
+		{ name: 'Quality images by Tournasol7', known: true } );
+	// Four of the twelve accounts sampled keep neither. Saying known:false is
+	// what makes the panel admit that filing would create the category.
+	assert.deepStrictEqual( lib.pickExisting( pair, {} ),
+		{ name: 'Quality images by Tournasol7', known: false } );
+	assert.deepStrictEqual( lib.pickExisting( [], {} ), { name: '', known: false } );
+} );
+
 // A talk page the shape his really is: sections of bot notices, each closed
 // by the bot's own signature, with unrelated sections among them.
 var TALK = [
@@ -461,6 +491,22 @@ t( 'it writes the category line and nothing else', function () {
 	// somebody else between the plan and the press is left alone.
 	assert.ok( /action: 'query'[\s\S]{0,200}rvprop: 'content\|timestamp'/.test( edit ),
 		'the text written is the text just read' );
+} );
+
+t( 'which pages hold notices is asked, never read off their names', function () {
+	// /Archive matched 0 of Poco a poco's 171 archive pages, which are named
+	// by month, and none of Milseburg's 3, which say Archiv. A pattern over
+	// titles is a pattern over one person's habit.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-promotion-filer.js' ), 'utf8' );
+	var code = source.replace( /\/\*[\s\S]*?\*\//g, '' ).replace( /\/\/[^\n]*/g, '' );
+	// Prose may say "archives"; a pattern over titles may not, so the strings
+	// come out before looking.
+	var logic = code.replace( /'(?:[^'\\]|\\.)*'/g, "''" );
+	assert.ok( !/Archiv/i.test( logic ),
+		'no archive naming habit belongs in the code' );
+	assert.ok( /tltemplates/.test( code ),
+		'the wiki is asked which subpages transclude the notice' );
 } );
 
 t( 'nothing is asked about by calling it', function () {
