@@ -93,7 +93,7 @@ PAGES['User:Wilfredor/commons-nominator'] = doc(
                     'The Quality Image dialog, opened from the file page')),
     """== Overview ==
 
-'''commons-nominator''' files nominations for the three assessment processes, and it files them '''one edit per click'''. Nothing is ever written without a press, there is no queue running in the background, and every precondition is re-read from the live page at the moment of the click rather than trusted from when the page was loaded.
+'''commons-nominator''' files nominations for the three assessment processes, and it files them '''one edit per click'''. Nothing is ever written without a press, there is no queue running in the background, and every condition is checked against the live page at the moment you click rather than when the page was loaded.
 
 It works in two places: on a file page, where it adds a row of links, and on a category page, where it writes on the thumbnails themselves.
 
@@ -119,7 +119,7 @@ Each link greys itself out when it cannot act. The QIC link goes grey on a file 
 The answer is written on the category page's own thumbnails, because deciding whether a picture deserves a nomination means looking at the picture.
 
 ; 🅰 QI
-: On every file on the page that is not already a quality image. '''Green with a halo when the file is a featured picture''' and still has no quality assessment, which is the case worth acting on: a featured picture has already cleared a higher bar than QI asks for, so the gap is nearly always an oversight. Measured on [[:Category:Featured pictures by User:Wilfredor]] on 7 September 2026, 84 of 212 featured pictures had no quality assessment. Grey on any other picture.
+: On every file on the page that is not already a quality image. '''Green with a halo when the file is a featured picture''' and still has no quality assessment, which is the case worth acting on: a featured picture has already cleared a higher bar than QI asks for, so the gap is nearly always an oversight. Grey on any other picture.
 ; 🗓 POTD, ⭐ en-FP, 🔎 Articles
 : On the featured pictures, the same three actions as on the file page.
 ; Static badges
@@ -128,19 +128,17 @@ The answer is written on the category page's own thumbnails, because deciding wh
 === When the QI button is not offered ===
 
 * '''The file is already a quality image.''' Nothing to do.
-* '''The file is not a picture.''' A category holds video, audio, PDF and DjVu, and quality image is a picture assessment. The first thing this did on a real page was offer to nominate a two hour video.
+* '''The file is not a picture.''' A category holds video, audio, PDF and DjVu, and quality image is a picture assessment.
 * '''A bitmap below two megapixels.''' [[Commons:Image guidelines]]: "Images should have at least 2 real megapixels of information (with the exception of animations, videos, and SVGs)". Below that the nomination is a near certain oppose, so it is not offered. SVGs are exempt by that same sentence and keep the button.
-* '''Today's five are already filed.''' Every button on the page turns grey and says so in its tooltip, and clicking does nothing. Nominating from a thumbnail counts down, so the fifth nomination of the day greys out the rest immediately. This costs one extra read of the candidate list per category page, and only when there is at least one button it could apply to.
+* '''Today's five are already filed.''' Every button on the page turns grey and says so in its tooltip, and clicking does nothing. Nominating from a thumbnail counts down, so the fifth nomination of the day greys out the rest immediately.
 
-Whether the picture is your own work is '''not''' checked before the click. It costs one wikitext read per file and a category can hold hundreds, so the check stays at the moment of the click, where it refuses with a reason. A refusal that is about the file rather than about the network removes the button, so the same wrong click is not offered twice.
+Whether the picture is your own work is checked '''at the moment of the click''', not before, so on a category page that refusal arrives after you press rather than as a greyed out button. It says why, and the button goes, so the same wrong click is not offered twice.
 
-== How it avoids exceeding the caps ==
+== How it counts your nominations ==
 
-Every cap lives in exactly one place. The five per day figure is one constant, read both by the guard that refuses a nomination and by the greyed out hint that explains it, so the two cannot drift apart. The count itself reads parameter 1 of each nomination on the candidate list, which is the nominator's signature; parameter 2 is the reviewer, so a day spent reviewing other people's candidates does not consume your own quota.
+Only the nominations you made count against your daily quota. A day spent reviewing other people's candidates does not consume any of it.
 
-The date heading is matched tolerantly. MediaWiki keeps whatever spacing was typed, so both <code>==June 13, 2026==</code> and <code>== June 13, 2026 ==</code> live on the real page, and an exact match would find neither, report zero nominations, and hand back a full day of quota that was already spent.
-
-A failed read is never treated as a zero. If the candidate list cannot be fetched, the nomination is refused rather than filed on the assumption that nothing was filed today.
+If the candidate list cannot be read at all, the nomination is refused rather than filed on the assumption that nothing was filed today.
 
 == On a nomination page ==
 
@@ -171,11 +169,6 @@ soon as ''its own'' metadata is ready, three files at a time.
 
 [[File:Batch upload user script on Wikimedia Commons, copying metadata down the queue.jpg|thumb|center|600px|Copying the metadata of one file down the queue, one checkbox per field]]
 
-Because publication follows the upload immediately, the six-hour lifetime of the \
-[[mw:Manual:$wgUploadStashMaxAge|upload stash]] is never a factor, unlike the \
-describe-after-upload order, where a long description session can outlive the \
-stashed bytes it describes.
-
 == What it does that UploadWizard does not ==
 
 These four are what the tool says on its own first screen, and they are the reasons to use it rather than [[Special:UploadWizard]]:
@@ -187,11 +180,8 @@ These four are what the tool says on its own first screen, and they are the reas
 
 == What survives a reload ==
 
-The queue lives in the browser's IndexedDB: metadata, per-file state and the \
-<code>filekey</code> of anything already stashed. If the tab is closed, the browser \
-crashes or the connection drops, reopening the tool restores every description you \
-typed. File contents are deliberately ''not'' stored. A batch is easily several \
-gigabytes and the storage quota is not. A folder dragged onto the \
+Everything you typed is kept in this browser. If the tab is closed, the browser crashes or the connection drops, reopening the tool brings back the list and every description in it. The files themselves are \
+''not'' kept, since a batch is easily several gigabytes. A folder dragged onto the \
 panel is remembered, so the files in it are found again by themselves the next time; \
 files picked one at a time are matched back to their metadata by name, size and \
 modification date, and the bar at the top offers to find them in a folder in one \
@@ -232,20 +222,18 @@ everything ticked.
 rest, source, author, licence, location and other information, is behind one \
 toggle, and that toggle is remembered for every row and every batch, so a field \
 you need once is there from then on.
-* The tab must stay open while the queue runs. A user script cannot register a \
-service worker, so there is no way to keep uploading in the background.
-* Warnings are ''not'' suppressed when a file is stashed. A duplicate or a taken \
-name is shown before publication, with a "Publish anyway" button.
-* Destination names are checked against Commons in batches of fifty before anything \
-is transported.
+* The tab must stay open while the queue runs. A user script cannot upload in \
+the background.
+* Warnings are ''not'' suppressed. A duplicate, or a name that is already taken, \
+is shown before the file is published, with a "Publish anyway" button.
+* Destination names are checked against Commons before anything is sent, so a \
+name that is already taken is known before the upload rather than after.
 * The queue starts paused: nothing leaves the browser until '''Publish''' is \
 pressed, and "Preview wikitext" shows exactly what will be published.
 * Coordinates typed in the '''Location''' field are written into the JPEG itself as \
 well as onto the file page, when the photograph says something different or carries \
 none of its own. The field says so before it happens, and nothing else inside the \
 file is touched.
-* Chunked transport, offset continuation and assembly polling come from MediaWiki \
-core's own <code>mw.Api</code> upload module, not from a reimplementation.
 """)
 
 PAGES['User:Wilfredor/justReplace'] = doc(
@@ -380,29 +368,25 @@ That is deliberate. A file being in a category and below it is a description of 
 
 == Why it groups ==
 
-Measured on [[:Category:Second Avenue, Seattle]]: 617 files, 81 subcategories, 252 files also below, through 55 relationships. File by file that is 252 things to read. By relationship it is 55 lines, the top of which are whole buildings on that street, which is a street-and-building structure rather than 76 mistakes. Seven relationships held a single file, and those are the ones worth a human's attention.
-
-[[:Category:Members of the Seattle City Council]], the other case raised in the proposal: 71 files, 60 subcategories, 13 files also below, through 10 relationships, 4 of them holding a single file.
+The findings are grouped by the relationship between the two categories rather than listed one file at a time. A subcategory that is a building on the same street produces dozens of findings that are all the same finding, and reading them one by one buries the few that are not. A relationship holding a single file is the one worth looking at.
 
 == What it can and cannot tell you ==
 
 The category tree can say that a file is in a category and below it. It cannot say whether that is right, because that depends on what the photograph shows. What the tool does instead is separate the findings that something explains from the ones that nothing explains yet, and say which is which.
 
-Two readings are cheap and come with the run. A file that is below in several places at once is almost always a general view, a street with five buildings on it or a group with five people in it. A file whose own name carries the subject of this category is a file about this category, and on [[:Category:Second Avenue, Seattle]] that is how most of them read. Of the 252 findings there, 109 are below in several places, 73 name the avenue in their own file name, and 70 are left to look at. On [[:Category:Members of the Seattle City Council]], 9 of 13 are below in several places and 4 are left.
+Two of those explanations come with the run. A file that is below in several places at once is almost always a general view, a street with five buildings on it or a group with five people in it. A file whose own name carries the subject of this category is a file about this category.
 
-One reading is expensive, one request per file, so it runs over the files that are left rather than over all of them, and only offers itself instead when there are more than twenty five. It reads their edit summaries and asks whether this category was added in the same edit as the one below it, added afterwards, or was here first while the file was filed below later. Only the last of those looks like something forgotten, and it is the one that gets a border of its own. A file somebody decided goes quiet, a file whose history says nothing keeps the border it had. Measured on 22 of the ones left in that street category, 8 were the same edit, 4 were added afterwards, 1 had the shape of an oversight and 9 said nothing.
+The third explanation is offered rather than run, over the files that are left, because it costs a request each. It reads their history and asks whether this category was added in the same edit as the one below it, added afterwards, or was here first while the file was filed below later. Only the last of those looks like something forgotten, and it is the one that gets a border of its own. A file somebody decided goes quiet; a file whose history says nothing keeps the border it had.
 
-The borders are the whole of it. Pale means something explains this file, amber means nothing does yet, red means this category was here first and the file was filed below afterwards. Hovering says which in words.
+'''The borders are the whole of it.''' Pale means something explains this file, amber means nothing does yet, red means this category was here first and the file was filed below afterwards. Hovering says which in words.
 
 Categories marked with {{tl|User category}} are exempt from over-categorisation by the rule itself, and the panel says so instead of listing findings.
 
 Nothing here is a verdict. Every mark carries the reason it was read that way, and where nothing explains a file the tool says nothing rather than calling it wrong.
 
-== How it reads ==
+== Where it stops ==
 
-The crawl keeps a visited set, so a category is walked once and a cycle in the tree ends instead of running for ever. It stops at 300 categories and 5000 files, and says so in the panel when it does: a truncated answer that looks complete is worse than no answer.
-
-Each batch of files is asked only about the categories the crawl found, which keeps the answers small and exact. Batches are bounded by URL length rather than by count, because fifty long Commons file names plus fifty category names exceed what a GET request is allowed to carry. Measured on Second Avenue, Seattle: 49 requests.
+A very wide tree is not read to the end. It stops at 300 categories and 5000 files, and the panel says so when that happens, because a truncated answer that looks complete is worse than no answer.
 
 Proposed and discussed at [[Commons:Village pump]], 27 August 2026.
 """)
@@ -422,16 +406,9 @@ A file can carry its position twice, as {{tl|Location}} or {{tl|Object location}
 
 The structured data widget on a file page has a delete control that does not delete. That is [[phab:T313638]], confirmed and unfixed for four years, and it is why [[Commons:Structured data/Reconciliation|the community reconciliation page]] ends up suggesting that you switch your interface language to British English to get rid of a wrong statement.
 
-The API underneath works. <code>wbremoveclaims</code> with a statement id does in one request what the widget cannot do at all, and it needs nothing beyond ordinary editing rights: the parameter information for <code>wbremoveclaims</code>, <code>wbsetclaim</code> and <code>wbcreateclaim</code> reports write rights with no special privileges on any of them.
-
 == These are real errors, not rounding ==
 
-Measured on 39 files from [[:Category:Pages with local camera coordinates and mismatching SDC coordinates]] on 7 September 2026:
-
-* smallest disagreement '''32 metres''', median '''2.5 km''', largest '''14.7 km'''
-* '''87 per cent were more than a kilometre apart''', and nothing at all was under ten metres
-
-So there is no noise floor to apply and no threshold to tune. The panel shows the distance and lets it speak. The four tracking categories held 59,014 files between them on that date.
+When the two sides disagree they disagree by kilometres, not by a rounded decimal place, so there is no threshold to set: the panel shows the distance and you decide.
 
 == Which side wins ==
 
@@ -442,13 +419,13 @@ Copying the wikitext over reuses the existing statement id where there is one, s
 == What it does not touch ==
 
 ; Degrees, minutes and seconds
-: <code>{{tl|Location}}|42|54|44.7|N|72|43|10.1|E</code> read as though it were decimal gives 42, 54, which is a perfectly plausible looking coordinate several hundred kilometres from the right one. A template whose parameters carry N, S, E or W is reported and left alone. In a survey of a hundred files, 109 of the 112 templates found were decimal and positional, one used named parameters, and the rest were spelling variants of the name.
+: <code>{{tl|Location}}|42|54|44.7|N|72|43|10.1|E</code> read as though it were decimal gives 42, 54, which is a perfectly plausible looking coordinate several hundred kilometres from the right one. A template whose parameters carry N, S, E or W is reported and left alone.
 ; A file where both sides agree
 : Nothing is drawn. Silence is the right answer and it should look like nothing rather than like an empty panel.
 ; A value that is not a coordinate
 : A latitude past the poles or a longitude past the meridian is a field holding something else, and is ignored rather than written anywhere.
 
-Every write is tagged <code>ToolSDC</code>, which exists on Commons for exactly this purpose and carries 364,430 uses. Nothing is written without a click.
+Every write is tagged <code>ToolSDC</code>, so the edits are easy to find in your contributions. Nothing is written without a click.
 """)
 
 PAGES['User:Wilfredor/webamp'] = doc(
@@ -485,17 +462,7 @@ Every track carries the thing a reuser needs: a link to its file page, its licen
 
 == It loads nothing from outside Commons ==
 
-The player itself is about 900 kB of JavaScript. It used to be fetched from <code>unpkg.com</code>, npm's content network. That worked, and still would: the Commons policy for scripts allows unpkg, jsDelivr and cdnjs explicitly. It was changed anyway, for two reasons. Every reader who opened the player sent their address to a third party, and the version was pinned to a range rather than to a build, so it could change underneath without anything here changing.
-
-The bundle now lives at [[User:Wilfredor/webamp.bundle.js]] and is loaded from Commons like any other script. Opening the player was checked with the browser's own resource log: '''no request leaves Wikimedia'''.
-
-=== A trap worth writing down ===
-
-The bundle cannot simply be pasted onto a wiki page. It contains a handful of raw control characters inside string literals, and the ones that matter are the ZIP file signatures the skin loader compares against, <code>PK</code> followed by bytes 3 and 4. A wiki page does not keep those verbatim: stored raw, they come back as replacement characters, and the player then loads perfectly and fails to open a single skin.
-
-They are written as <code>\\uXXXX</code> escapes instead. In minified JavaScript a raw control character can only be inside a string or a regular expression, so the escape means exactly the same thing to the engine and survives the round trip. After uploading, the page served back was compared with what was sent, byte for byte, and the signature was read back out of the running bundle as 80, 75, 3, 4.
-
-The player is loaded on demand, so nothing is fetched until you open it.
+The player lives at [[User:Wilfredor/webamp.bundle.js]] and is loaded from Commons like any other script, so opening it sends your address to nobody outside Wikimedia. It is fetched when you open the player, not when you load the page.
 """)
 
 PAGES['User:Wilfredor/commons-promotion-filer'] = doc(
