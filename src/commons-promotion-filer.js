@@ -662,12 +662,38 @@
 
 	mw.loader.using( [ 'mediawiki.api', 'mediawiki.util', 'oojs-ui-core',
 		'oojs-ui-widgets', 'mediawiki.widgets',
-		'oojs-ui.styles.icons-interactions', 'oojs-ui.styles.icons-editing-core',
-		'oojs-ui.styles.icons-content', 'oojs-ui.styles.icons-moderation' ]
+		'oojs-ui.styles.icons-interactions' ]
 	).then( function () {
 		var api = new mw.Api();
 		start( api );
 	} );
+
+	/**
+	 * A button label carrying the badge Commons itself puts on the picture.
+	 *
+	 * Not an OOUI icon. The packs have a generic tag and a generic star, and
+	 * neither is what a Commons editor recognises: Quality Image is the seal
+	 * of [[:File:Quality images logo.svg]], which {{QualityImage}} draws on
+	 * the file page, and Featured Picture is the bronze star of
+	 * [[:File:Cscr-featured.svg]], which {{FPpromotion}} draws. Read off
+	 * those two templates rather than guessed.
+	 *
+	 * Special:FilePath renders the SVG at the width asked for, so this costs
+	 * no request of its own, and the width is asked for twice the drawn size
+	 * so that it stays sharp on a dense screen.
+	 *
+	 * @param {string} file File name, no namespace
+	 * @param {string} text
+	 * @return {jQuery}
+	 */
+	function badgeLabel( file, text ) {
+		var url = mw.util.getUrl( 'Special:FilePath/' + file );
+		url += ( url.indexOf( '?' ) === -1 ? '?' : '&' ) + 'width=48';
+		return $( '<span>' ).addClass( 'cpf-badge' ).append(
+			$( '<img>' ).attr( { src: url, alt: '' } ),
+			$( '<span>' ).text( text )
+		);
+	}
 
 	function start( api ) {
 		mw.util.addCSS(
@@ -680,6 +706,10 @@
 			'.cpf-list{max-height:22em;overflow:auto;margin:.6em 0;padding:.4em .6em;' +
 				'border:1px solid var(--border-color-base,#c8ccd1);border-radius:2px;' +
 				'font-size:.92em;line-height:1.6}' +
+			'.cpf-badge{display:inline-flex;align-items:center;gap:.45em}' +
+			// Height only, because neither badge is square: the seal is
+			// 164x142 and the star 466x443, and a fixed width squashes both.
+			'.cpf-badge img{height:1.3em;width:auto;vertical-align:middle}' +
 			'.cpf-note{color:#54595d;font-size:.92em;margin:.3em 0}' +
 			'.cpf-done{color:#14866d}' +
 			'.cpf-failed{color:#b32424}'
@@ -688,10 +718,12 @@
 		var bar = $( '<div>' ).addClass( 'cpf-bar' ),
 			panel = $( '<div>' ).addClass( 'cpf-panel' ).hide(),
 			qiButton = new OO.ui.ButtonWidget( {
-				label: 'File my Quality Images', icon: 'tag'
+				label: badgeLabel( 'Quality images logo.svg',
+					'File my Quality Images' )
 			} ),
 			fpButton = new OO.ui.ButtonWidget( {
-				label: 'File my Featured Pictures', icon: 'star'
+				label: badgeLabel( 'Cscr-featured.svg',
+					'File my Featured Pictures' )
 			} ),
 			gear = new OO.ui.ButtonWidget( {
 				icon: 'settings', framed: false,

@@ -535,13 +535,41 @@ t( 'nothing is asked about by calling it', function () {
 	} );
 	var packs = code.slice( code.indexOf( 'mw.loader.using' ),
 		code.indexOf( 'mw.loader.using' ) + 400 );
-	var have = { tag: 'icons-content', star: 'icons-moderation',
-		settings: 'icons-interactions' };
+	var have = { settings: 'icons-interactions' };
 	icons.forEach( function ( name ) {
 		assert.ok( have[ name ], 'unknown icon, say which pack has it: ' + name );
 		assert.ok( packs.indexOf( have[ name ] ) !== -1,
 			name + ' needs ' + have[ name ] );
 	} );
+	// A pack loaded for an icon nobody draws is weight on every talk page.
+	( packs.match( /icons-[\w-]+/g ) || [] ).forEach( function ( pack ) {
+		var used = false;
+		icons.forEach( function ( name ) {
+			used = used || have[ name ] === pack;
+		} );
+		assert.ok( used, 'nothing draws an icon from ' + pack );
+	} );
+} );
+
+t( 'the two buttons carry the badges Commons itself draws', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-promotion-filer.js' ), 'utf8' );
+	// Read off the templates on 2026-09-27, not chosen by eye:
+	// {{QualityImage}} draws File:Quality images logo.svg and {{FPpromotion}}
+	// draws File:Cscr-featured.svg. A generic OOUI star says nothing to a
+	// Commons editor, who knows the bronze one.
+	assert.ok( /badgeLabel\( 'Quality images logo\.svg'/.test( source ) );
+	assert.ok( /badgeLabel\( 'Cscr-featured\.svg'/.test( source ) );
+	// Special:FilePath is what renders an SVG at a width without a request of
+	// its own, and the width has to survive a wiki whose article path already
+	// carries a query string.
+	assert.ok( /Special:FilePath\/' \+ file/.test( source ) );
+	assert.ok( /indexOf\( '\?' \) === -1 \? '\?' : '&'/.test( source ),
+		'the width is appended with the separator the URL needs' );
+	// Neither badge is square: 164x142 and 466x443. A width beside the height
+	// squashes one of them.
+	assert.ok( !/\.cpf-badge img\{[^}]*width:\s*\d/.test( source ),
+		'the badge is sized by height, with the width left to the picture' );
 } );
 
 t( 'every name the script uses is a name the script declares', function () {
