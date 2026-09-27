@@ -175,6 +175,64 @@ t( 'a name in the author field is only somebody else when it is somebody',
 			'Wilfredor', 'Wilfredor', null ), false );
 	} );
 
+t( 'an author field that names two people is read to the end of it', function () {
+	// Reported 2026-09-27 about
+	// File:Ballet Don Quijote en Teatro Teresa Carreño 3.jpg, left out although
+	// it is his. Its Author field names the choreographer AND the
+	// photographer:
+	//
+	//   Theatrical Artwork by [[User:Laura Fiorucci|Laura Fiorucci]].
+	//   Picture by {{User:The Photographer/info}}
+	//
+	// Reading it left to right takes the first name and skips the file. All 9
+	// of his Quality Images that mention that choreographer credit him for the
+	// picture in the same field.
+	var raw = 'Theatrical Artwork by [[User:Laura Fiorucci|Laura Fiorucci]]. ' +
+		'Picture by  {{User:The Photographer/info}}';
+	assert.deepStrictEqual( lib.userPagesIn( raw ),
+		[ 'User:Laura Fiorucci', 'User:The Photographer/info' ],
+		'both the link and the transclusion point somewhere' );
+	var wt = '{{Information|Author=' + raw + '|Source={{own}}}}';
+	// User:The Photographer/info is a redirect to User:Wilfredor/info, so it
+	// is his attribution template. Told that, the field names him.
+	assert.strictEqual( lib.ownsFile( wt, 'Wilfredor', 'Wilfredor',
+		{ 'Laura Fiorucci': true }, { 'User:The Photographer/info': true } ), true );
+	// Not told, it stays conservative and skips, which is where it was.
+	assert.strictEqual( lib.ownsFile( wt, 'Wilfredor', 'Wilfredor',
+		{ 'Laura Fiorucci': true }, {} ), false );
+	// A field naming nobody but another editor is still another editor's.
+	assert.strictEqual( lib.ownsFile(
+		'{{Information|Author=[[User:Alvesgaspar|Alvesgaspar]]|Source={{own}}}}',
+		'Alvesgaspar', 'Wilfredor', { Alvesgaspar: true },
+		{ 'User:The Photographer/info': true } ), false );
+} );
+
+t( 'a page in your own space needs no request to recognise', function () {
+	assert.ok( lib.inUserSpace( 'User:Wilfredor/info', 'Wilfredor' ) );
+	assert.ok( lib.inUserSpace( 'User:Wilfredor', 'wilfredor' ), 'the first letter is free' );
+	assert.ok( !lib.inUserSpace( 'User:Wilfredor2/info', 'Wilfredor' ),
+		'a longer name is a different person' );
+	assert.ok( !lib.inUserSpace( 'User:Somebody/info', 'Wilfredor' ) );
+	assert.ok( !lib.inUserSpace( 'Category:Files of Wilfredor', 'Wilfredor' ),
+		'a category is not user space' );
+	assert.strictEqual( lib.ownsFile( '{{Information|Author=Picture by ' +
+		'[[User:Wilfredor|Wilfredor]]}}', 'Somebody', 'Wilfredor', {} ), true,
+	'named anywhere in the field, not only at the front of it' );
+} );
+
+t( 'the pages an author field points at are followed once per run', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-promotion-filer.js' ), 'utf8' );
+	var own = source.slice( source.indexOf( 'function checkOwnership' ),
+		source.indexOf( 'function run(' ) );
+	assert.ok( /titles: points\.join\( '\|' \), redirects: 1/.test( own ),
+		'one query for every page the fields point at, redirects followed' );
+	assert.ok( /inUserSpace\( r\.to, user \)/.test( own ),
+		'and what lands in the user\'s own space is the user\'s' );
+	assert.ok( /!inUserSpace\( page, user \)/.test( own ),
+		'a page already obviously his costs no request at all' );
+} );
+
 t( 'the short user templates are read as names', function () {
 	assert.strictEqual( lib.authorField( '|Author={{U|2012rc}}' ).username, '2012rc' );
 	assert.strictEqual( lib.authorField( '|Author={{user|Someone}}' ).username, 'Someone' );

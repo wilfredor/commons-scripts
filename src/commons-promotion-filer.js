@@ -192,6 +192,51 @@
 		return { raw: raw, username: name ? name.trim() : null };
 	}
 
+	/**
+	 * Every page in user space that this author field points at.
+	 *
+	 * An Author field is not always one name. This one, on
+	 * [[:File:Ballet Don Quijote en Teatro Teresa Carreño 3.jpg]], is two:
+	 *
+	 *   Theatrical Artwork by [[User:Laura Fiorucci|Laura Fiorucci]].
+	 *   Picture by {{User:The Photographer/info}}
+	 *
+	 * The first name is the choreographer, the second is an attribution
+	 * template of the photographer's own, and reading the field left to right
+	 * gives the wrong one. Following where each points answers it without
+	 * parsing English: User:The Photographer/info is a redirect to
+	 * User:Wilfredor/info, so the field does name him, in the second half.
+	 *
+	 * @param {string} raw The author field
+	 * @return {string[]} titles, "User:..." with no duplicates
+	 */
+	function userPagesIn( raw ) {
+		var text = String( raw || '' ),
+			out = [],
+			patterns = [
+				// [[User:X]], [[User:X|label]], [[:en:User:X]]
+				/\[\[\s*(?::?[a-z-]+:)?(User\s*:[^|\]]+)/gi,
+				// {{User:X/info}} and anything else transcluded from user space
+				/\{\{\s*(User\s*:[^|}]+)/gi
+			];
+		patterns.forEach( function ( re ) {
+			var m;
+			while ( ( m = re.exec( text ) ) ) {
+				var title = m[ 1 ].replace( /\s+/g, ' ' ).replace( /\s*:\s*/, ':' ).trim();
+				if ( title && out.indexOf( title ) === -1 ) {
+					out.push( title );
+				}
+			}
+		} );
+		return out;
+	}
+
+	/** Whether this page title is in that user's own space. */
+	function inUserSpace( title, user ) {
+		var m = /^User\s*:\s*([^/]+)/i.exec( String( title || '' ) );
+		return !!m && sameUser( m[ 1 ].trim(), user );
+	}
+
 	/** A user name as MediaWiki compares them. */
 	function sameUser( a, b ) {
 		function canon( x ) {
@@ -228,11 +273,27 @@
 	 * @param {string|null} uploader of the version that is there now
 	 * @param {string} user
 	 * @param {Object} [accounts] name -> true for names that ARE accounts
+	 * @param {Object} [minePages] "User:X" -> true for pages that resolve into
+	 *  this user's own space
 	 * @return {boolean|null} null when the page says nothing either way
 	 */
-	function ownsFile( wikitext, uploader, user, accounts ) {
+	function ownsFile( wikitext, uploader, user, accounts, minePages ) {
 		var author = authorField( wikitext ),
-			named = author.username;
+			named = author.username,
+			points = userPagesIn( author.raw );
+		// Anywhere in the field, not only at the front of it. A field reading
+		// "Artwork by A. Picture by ME" names two people and the tool wants
+		// the second, which is the one that points at the user's own space.
+		var mine = false;
+		points.forEach( function ( title ) {
+			if ( inUserSpace( title, user ) ||
+				( minePages && minePages[ title ] ) ) {
+				mine = true;
+			}
+		} );
+		if ( mine ) {
+			return true;
+		}
 		if ( named && sameUser( named, user ) ) {
 			return true;
 		}
@@ -533,6 +594,8 @@
 			authorField: authorField,
 			ownsFile: ownsFile,
 			sameUser: sameUser,
+			userPagesIn: userPagesIn,
+			inUserSpace: inUserSpace,
 			setNotices: setNotices,
 			stripNotices: stripNotices,
 			signatureOnly: signatureOnly,
@@ -860,30 +923,61 @@
 			// Which of the names in those Author fields are accounts. One
 			// request for the whole run, and it is what tells a fellow editor
 			// from a creator template or a Wikidata item.
-			var names = [];
+			var names = [],
+				// Pages the author fields point at which are not obviously the
+				// user's own. One of them, on a real file of his, is a
+				// redirect to his own user page, and following it is what
+				// tells an attribution template of his from the name of the
+				// choreographer standing beside it in the same field.
+				points = [];
 			Object.keys( pages ).forEach( function ( title ) {
-				var named = authorField( pages[ title ].wt ).username;
+				var author = authorField( pages[ title ].wt ),
+					named = author.username;
 				if ( named && !sameUser( named, user ) && names.indexOf( named ) === -1 &&
 					names.length < 50 && named.length < 85 ) {
 					names.push( named );
 				}
+				userPagesIn( author.raw ).forEach( function ( page ) {
+					if ( !inUserSpace( page, user ) && points.indexOf( page ) === -1 &&
+						points.length < 50 && page.length < 200 ) {
+						points.push( page );
+					}
+				} );
 			} );
-			return ( names.length ? api.get( {
-				action: 'query', list: 'users', ususers: names.join( '|' ),
-				formatversion: 2
-			} ) : $.Deferred().resolve( {} ).promise() ).then( function ( data ) {
-				var accounts = {};
+			function nothing() {
+				return $.Deferred().resolve( {} ).promise();
+			}
+			return $.when(
+				names.length ? api.get( {
+					action: 'query', list: 'users', ususers: names.join( '|' ),
+					formatversion: 2
+				} ) : nothing(),
+				points.length ? api.get( {
+					action: 'query', titles: points.join( '|' ), redirects: 1,
+					prop: 'info', formatversion: 2
+				} ) : nothing()
+			).then( function ( asked, followed ) {
+				var data = ( asked && asked[ 0 ] ) || asked || {},
+					redirects = ( ( ( followed && followed[ 0 ] ) || followed ||
+						{} ).query || {} ).redirects || [],
+					accounts = {},
+					minePages = {};
 				( ( data.query || {} ).users || [] ).forEach( function ( u ) {
 					if ( !u.missing && !u.invalid ) {
 						accounts[ u.name ] = true;
 						accounts[ u.name.replace( /_/g, ' ' ) ] = true;
 					}
 				} );
+				redirects.forEach( function ( r ) {
+					if ( inUserSpace( r.to, user ) ) {
+						minePages[ r.from ] = true;
+					}
+				} );
 				var owns = {}, why = {};
 				Object.keys( pages ).forEach( function ( title ) {
 					var page = pages[ title ];
 					owns[ title ] = page.missing ? false :
-						ownsFile( page.wt, page.last, user, accounts );
+						ownsFile( page.wt, page.last, user, accounts, minePages );
 					why[ title ] = authorField( page.wt ).raw || '';
 				} );
 				return { owns: owns, why: why };
