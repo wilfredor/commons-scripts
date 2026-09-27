@@ -176,16 +176,26 @@ Because publication follows the upload immediately, the six-hour lifetime of the
 describe-after-upload order, where a long description session can outlive the \
 stashed bytes it describes.
 
+== What it does that UploadWizard does not ==
+
+These four are what the tool says on its own first screen, and they are the reasons to use it rather than [[Special:UploadWizard]]:
+
+* '''Describe first, publish when you choose.''' UploadWizard only lets you type once every file has finished transporting. Here the form is there from the moment you pick them, and nothing reaches Commons until you press '''Publish'''.
+* '''The batch survives the tab closing.''' The list, the descriptions and the half sent files are kept in this browser. UploadWizard keeps them on the server for six hours and loses the session with them.
+* '''No limit of fifty files.''' That is UploadWizard's cap for anyone without the [[Special:ListGroupRights|mass-upload]] right. A batch here is as long as you like.
+* '''Describe one file and copy it down the batch''', or save it as a preset for the next one. Names, dates and coordinates can be fixed for a whole group at once, before anything is sent.
+
 == What survives a reload ==
 
 The queue lives in the browser's IndexedDB: metadata, per-file state and the \
 <code>filekey</code> of anything already stashed. If the tab is closed, the browser \
 crashes or the connection drops, reopening the tool restores every description you \
 typed. File contents are deliberately ''not'' stored. A batch is easily several \
-gigabytes and the storage quota is not. Files added with '''Add a folder''' are \
-found again by themselves, because the browser remembers the permission for that \
-folder; files dropped one at a time have to be picked again, and are matched back \
-to their metadata by name, size and modification date.
+gigabytes and the storage quota is not. A folder dragged onto the \
+panel is remembered, so the files in it are found again by themselves the next time; \
+files picked one at a time are matched back to their metadata by name, size and \
+modification date, and the bar at the top offers to find them in a folder in one \
+dialog rather than asking for three hundred files again.
 
 == Describing a batch of small batches ==
 
@@ -206,9 +216,10 @@ properly months ago becomes the starting point for a new batch.
 into, so naming the same three people across a shoot otherwise means typing each \
 name again for every photograph. The idea is \
 [[User:RoyZuo/WizardCat.js|WizardCat]], by [[User:RoyZuo|RoyZuo]].
-* '''Publish only the files you ticked''', from the "With N selected" menu. Only \
-those go, the queue stays waiting, and the files you have not corrected yet are \
-still safe to work on.
+* '''Publish only the files you ticked'''. With files ticked the '''Publish''' \
+button means those files and says so, "Publish 3 ticked files": only those go, the \
+queue stays waiting, and the files you have not corrected yet are still safe to \
+work on.
 * '''A preset per file''', from the tag beside its name. The tag says which preset \
 that file carries and pressing it offers the others, under that row, so giving one \
 file a preset in a queue of three hundred is not a drag across the whole list. A \

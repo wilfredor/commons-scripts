@@ -3980,6 +3980,26 @@ t( 'an empty workspace says what it is for', function () {
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	assert.ok( /\.cbu-has-files \.cbu-intro\{display:none\}/.test( source ),
 		'it leaves as soon as there is work on the screen' );
+	// And it is not built at all after the first time. It used to appear on
+	// every empty list, which is every time a batch finishes and every time
+	// the page is opened to start one, so by the second batch it stood between
+	// the user and the file picker.
+	assert.ok( /if \( !introSeen\(\) \) \{/.test( source ),
+		'built only when it has not been seen' );
+	assert.ok( /rememberIntroSeen\(\);/.test( source ),
+		'and marked as seen when it is put on the screen, so a reload is not ' +
+		'a second first time' );
+	var seen = source.slice( source.indexOf( 'function introSeen()' ),
+		source.indexOf( '/* ---------------------------------------------------------- reporting */' ) );
+	assert.ok( /window\.localStorage/.test( seen ) && /catch/.test( seen ),
+		'remembered in this browser, and a browser with no storage still works' );
+	assert.ok( /return false;/.test( seen ),
+		'no storage means showing it again, which beats throwing' );
+	// It says where to read it again, and that page really does carry it: the
+	// four points are a section of the documentation, written from the same
+	// list, in tools/deploy_script_docs.py.
+	assert.ok( /Shown once\. It is on /.test( source ) &&
+		/the documentation page/.test( source ) );
 	var points = source.slice( source.indexOf( 'INTRO_POINTS = [' ),
 		source.indexOf( 'STATE_LABEL = {' ) );
 	assert.ok( ( points.match( /\n\t\t\t\[ '/g ) || [] ).length === 4,

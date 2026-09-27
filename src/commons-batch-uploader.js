@@ -2197,6 +2197,37 @@
 			'. Describe what the picture shows instead.';
 	}
 
+	/*
+	 * The introduction is for somebody who has never been here.
+	 *
+	 * It used to appear on every empty list, which is every time the queue is
+	 * finished and every time the page is opened to start one, so by the
+	 * second batch it was four paragraphs of explanation standing between the
+	 * user and the file picker. Asked for on 2026-09-27: the first time and
+	 * not after.
+	 *
+	 * Remembered in this browser rather than on the settings page, because it
+	 * is not a preference and writing to Commons for having looked at a panel
+	 * would be absurd. A new machine shows it once more, which is right: it is
+	 * the first time HERE.
+	 */
+	var INTRO_SEEN_KEY = 'cbu-intro-seen';
+
+	function introSeen() {
+		try {
+			return window.localStorage.getItem( INTRO_SEEN_KEY ) === '1';
+		} catch ( e ) {
+			// No storage, no memory. Showing it again beats throwing.
+			return false;
+		}
+	}
+
+	function rememberIntroSeen() {
+		try {
+			window.localStorage.setItem( INTRO_SEEN_KEY, '1' );
+		} catch ( e ) {}
+	}
+
 	/* ---------------------------------------------------------- reporting */
 
 	/**
@@ -13416,8 +13447,9 @@
 		// starting the queue or acting on a selection are not merely useless,
 		// they are misleading: the tool would be inviting work in a place that
 		// is not about the work.
-		dlg.$queue = $( '<div>' ).addClass( 'cbu-screen-queue' ).append(
-			$( '<div>' ).addClass( 'cbu-intro' ).append(
+		var $intro = $( [] );
+		if ( !introSeen() ) {
+			$intro = $( '<div>' ).addClass( 'cbu-intro' ).append(
 				$( '<div>' ).addClass( 'cbu-intro-title' ).text(
 					'Batch upload, and what it does that UploadWizard does not' ),
 				$( '<ul>' ).addClass( 'cbu-intro-list' ).append(
@@ -13427,8 +13459,21 @@
 							document.createTextNode( point[ 1 ] )
 						)[ 0 ];
 					} )
+				),
+				$( '<div>' ).addClass( 'cbu-intro-again' ).append(
+					document.createTextNode( 'Shown once. It is on ' ),
+					$( '<a>' ).attr( {
+						href: mw.util.getUrl( DOC_PAGE ), target: '_blank'
+					} ).text( 'the documentation page' ),
+					document.createTextNode( ' whenever you want it again.' )
 				)
-			),
+			);
+			// Marked as read here rather than on some later gesture: the panel
+			// is on the screen, and a reload is not a second first time.
+			rememberIntroSeen();
+		}
+		dlg.$queue = $( '<div>' ).addClass( 'cbu-screen-queue' ).append(
+			$intro,
 			$( '<div>' ).addClass( 'cbu-top' ).append(
 				dlg.picker.$element,
 				$( '<div>' ).addClass( 'cbu-top-more' ).append( dlg.$folders ),
@@ -13979,6 +14024,7 @@
 		'.cbu-intro-title{font-weight:bold;margin-bottom:.4em}',
 		'.cbu-intro-list{margin:0;padding-left:1.2em;line-height:1.5}',
 		'.cbu-intro-list li{margin:.25em 0}',
+		'.cbu-intro-again{margin-top:.6em;font-size:.9em;color:#54595d}',
 		'.cbu-top-more{display:flex;gap:1em;align-items:center;flex-wrap:wrap;' +
 			'justify-content:center}',
 		'.cbu-drop-hint{font-size:.9em;color:#54595d;text-align:center}',
