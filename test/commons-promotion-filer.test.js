@@ -543,6 +543,34 @@ t( 'it writes the category line and nothing else', function () {
 		'the text written is the text just read' );
 } );
 
+t( 'a button is drawn only for a kind this account has notices of', function () {
+	// Asked 28 September 2026: the buttons should not be on the talk page when
+	// there are no Quality Image or Featured Picture entries to file. The
+	// answer was already being worked out, once per press, by the run itself;
+	// it now happens before anything is drawn, so it also decides whether to
+	// draw.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-promotion-filer.js' ), 'utf8' );
+	var entry = source.slice( source.indexOf( 'mw.loader.using(' ),
+		source.indexOf( 'function start( api, found )' ) );
+	assert.ok( /noticePages\( api \)\.then\(/.test( entry ),
+		'the trail is read before the bar is built' );
+	assert.ok( /found\.qi\.length \|\| found\.fp\.length/.test( entry ),
+		'and nothing is drawn when there is neither' );
+	// A failed request must not hide the tool: drawing both is where this
+	// stood before, and an empty run says so in words.
+	assert.ok( /start\( api, null \)/.test( entry ),
+		'a request that failed falls back to drawing both' );
+	var bar = source.slice( source.indexOf( 'function start( api, found )' ),
+		source.indexOf( 'function start( api, found )' ) + 3000 );
+	assert.ok( /!found \|\| found\.qi\.length/.test( bar ) &&
+		/!found \|\| found\.fp\.length/.test( bar ),
+	'one kind of notice means one button' );
+	// And the press does not ask again for what was already answered.
+	assert.ok( /\$\.when\( found \|\| noticePages\( api \) \)/.test( source ),
+		'the run reads the pages it was given' );
+} );
+
 t( 'which pages hold notices is asked, never read off their names', function () {
 	// /Archive matched 0 of Poco a poco's 171 archive pages, which are named
 	// by month, and none of Milseburg's 3, which say Archiv. A pattern over

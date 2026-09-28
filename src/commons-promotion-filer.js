@@ -38,8 +38,11 @@
  * already filed: promotions are not archived in the order they happened, and
  * one file filed by hand out of order would stop that walk early.
  *
- * Which subpages those are is asked, not guessed from their names. See
- * readTrail.
+ * Which subpages those are is asked, not guessed from their names, and the
+ * asking happens before the buttons are drawn: the same answer says whether
+ * this account has any promotion notices at all, and a button that files
+ * Quality Images for somebody who has never had one is an offer to do
+ * nothing. See noticePages.
  *
  * Credits
  * -------
@@ -799,7 +802,19 @@
 		'oojs-ui.styles.icons-interactions' ]
 	).then( function () {
 		var api = new mw.Api();
-		start( api );
+		// Asked before anything is drawn. A button that files Quality Images
+		// on the talk page of somebody who has never had one is an offer to do
+		// nothing, and the only way to find that out was to press it.
+		noticePages( api ).then( function ( found ) {
+			if ( found.qi.length || found.fp.length ) {
+				start( api, found );
+			}
+		}, function () {
+			// The wiki could not be asked. Draw both, which is where this
+			// stood before: a tool that hides itself because a request failed
+			// is worse than one that opens and says it found nothing.
+			start( api, null );
+		} );
 	} );
 
 	/**
@@ -829,7 +844,7 @@
 		);
 	}
 
-	function start( api ) {
+	function start( api, found ) {
 		mw.util.addCSS(
 			'.cpf-bar{display:flex;align-items:center;gap:.5em;flex-wrap:wrap;' +
 				'margin:.6em 0;padding:.6em .8em;border-left:4px solid #36c;' +
@@ -864,16 +879,24 @@
 				title: 'Which categories these go in'
 			} );
 
-		bar.append( qiButton.$element, fpButton.$element,
-			$( '<span>' ).css( 'flex', '1 1 auto' ), gear.$element );
+		// Only the kinds there is something to file. An account with Quality
+		// Images and no Featured Pictures gets one button, and one that has
+		// neither never reaches here at all.
+		if ( !found || found.qi.length ) {
+			bar.append( qiButton.$element );
+		}
+		if ( !found || found.fp.length ) {
+			bar.append( fpButton.$element );
+		}
+		bar.append( $( '<span>' ).css( 'flex', '1 1 auto' ), gear.$element );
 		$( '#mw-content-text' ).before( bar );
 		bar.after( panel );
 
 		qiButton.on( 'click', function () {
-			run( 'qi', api, panel );
+			run( 'qi', api, panel, found );
 		} );
 		fpButton.on( 'click', function () {
-			run( 'fp', api, panel );
+			run( 'fp', api, panel, found );
 		} );
 		gear.on( 'click', function () {
 			askCategories( panel, null, null );
@@ -1034,7 +1057,7 @@
 	}
 
 	/**
-	 * Read the talk page and every page of its archive that holds a notice.
+	 * Every page of this talk page's trail that holds a promotion notice.
 	 *
 	 * Which subpages are archives cannot be read from their names. This author
 	 * calls them /Archive N, [[User:Poco a poco]] files by month (/2017-06)
@@ -1043,50 +1066,50 @@
 	 * 2026-09-27, /Archive matched 0 of Poco a poco's 171 archive pages and
 	 * none of Milseburg's 3. What those pages have in common is not their name
 	 * but the notice, so the subpages are listed once and then asked which of
-	 * them transclude the template this run is about. It also finds the ones
-	 * that are not archives at all: [[User:Basile Morin]] keeps promotion
-	 * notices on /Boats and /Humour.
+	 * them transclude one. It also finds the ones that are not archives at
+	 * all: [[User:Basile Morin]] keeps promotion notices on /Boats and
+	 * /Humour.
 	 *
-	 * @param {string} kind 'qi' or 'fp'
+	 * Asked once, before anything is drawn, because the answer also says
+	 * whether there is anything to offer: an account with no Quality Image
+	 * notices anywhere should not be looking at a button that files them.
+	 *
 	 * @param {Object} api
-	 * @return {jQuery.Promise<Object>} title -> wikitext
+	 * @return {jQuery.Promise<Object>} {qi: [titles], fp: [titles]}
 	 */
-	function readTrail( kind, api ) {
-		var talk = 'User talk:' + user,
-			wanted = ( kind === 'fp' ? FP_TEMPLATES : [ QI_TEMPLATE ] )
-				.map( function ( name ) {
-					return 'Template:' + name;
-				} );
+	function noticePages( api ) {
+		var talk = 'User talk:' + user;
 		return api.get( {
 			action: 'query', list: 'allpages', apnamespace: 3,
 			apprefix: user + '/', aplimit: 'max', formatversion: 2
 		} ).then( function ( data ) {
 			var subs = ( ( data.query || {} ).allpages || [] )
-				.map( function ( p ) {
-					return p.title;
+				.map( function ( page ) {
+					return page.title;
 				} );
-			return carryingNotices( subs, wanted, api );
-		} ).then( function ( pages ) {
-			return readPages( [ talk ].concat( pages ), api );
+			return carryingNotices( [ talk ].concat( subs ), api );
 		} );
 	}
 
 	/**
-	 * Which of these pages transclude one of `wanted`.
+	 * Which of these pages carry promotion notices, and of which kind.
 	 *
-	 * Fifty titles a request, and the answer is the list of pages worth
-	 * reading in full. A page that carries no notice of this kind is never
-	 * read, which for an account whose archives are mostly conversation is
-	 * most of them: 19 pages read of 27 for Mike Peel, 15 of 30 for Basile
-	 * Morin, measured 2026-09-27.
+	 * Fifty titles a request, and the answer is both the list of pages worth
+	 * reading in full and the answer to whether there is anything to offer at
+	 * all. A page that carries no notice is never read, which for an account
+	 * whose archives are mostly conversation is most of them: 19 pages read of
+	 * 27 for Mike Peel, 15 of 30 for Basile Morin, measured 2026-09-27.
 	 *
 	 * @param {string[]} pages
-	 * @param {string[]} wanted Full template titles
 	 * @param {Object} api
-	 * @return {jQuery.Promise<string[]>}
+	 * @return {jQuery.Promise<Object>} {qi: [...], fp: [...]}
 	 */
-	function carryingNotices( pages, wanted, api ) {
-		var found = [],
+	function carryingNotices( pages, api ) {
+		var found = { qi: [], fp: [] },
+			wanted = [ 'Template:' + QI_TEMPLATE ].concat(
+				FP_TEMPLATES.map( function ( name ) {
+					return 'Template:' + name;
+				} ) ),
 			chain = $.Deferred().resolve().promise();
 		for ( var i = 0; i < pages.length; i += CHECK_BATCH ) {
 			( function ( batch ) {
@@ -1096,10 +1119,14 @@
 						prop: 'templates', tltemplates: wanted.join( '|' ),
 						tllimit: 'max', formatversion: 2
 					} ).then( function ( data ) {
-						( ( data.query || {} ).pages || [] ).forEach( function ( p ) {
-							if ( ( p.templates || [] ).length ) {
-								found.push( p.title );
-							}
+						( ( data.query || {} ).pages || [] ).forEach( function ( page ) {
+							( page.templates || [] ).forEach( function ( t ) {
+								var kind = t.title === 'Template:' + QI_TEMPLATE ?
+									'qi' : 'fp';
+								if ( found[ kind ].indexOf( page.title ) === -1 ) {
+									found[ kind ].push( page.title );
+								}
+							} );
 						} );
 					} );
 				} );
@@ -1299,12 +1326,12 @@
 		return { owns: owns, why: why };
 	}
 
-	function run( kind, api, panel ) {
+	function run( kind, api, panel, found ) {
 		var chosen = categories();
 		if ( !chosen.asked ) {
 			suggestCategories( api ).then( function ( suggested ) {
 				askCategories( panel, suggested, function () {
-					run( kind, api, panel );
+					run( kind, api, panel, found );
 				} );
 			} );
 			return;
@@ -1317,7 +1344,11 @@
 				'its archives…' )
 		);
 		panel[ 0 ].scrollIntoView( { block: 'nearest' } );
-		readTrail( kind, api ).then( function ( texts ) {
+		// The pages were worked out before the button was drawn, so the run
+		// starts by reading them rather than by asking which they are again.
+		$.when( found || noticePages( api ) ).then( function ( pages ) {
+			return readPages( pages[ kind ], api );
+		} ).then( function ( texts ) {
 			var promoted = [],
 				seen = {},
 				sets = 0;
