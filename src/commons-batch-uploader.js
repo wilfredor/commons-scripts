@@ -7716,7 +7716,8 @@
 		// "move" or "download"; the sheets say copy and the arrow says where
 		// to. The tooltip then says it in words, with the number of files it
 		// would actually touch, counted when the pointer arrives rather than
-		// when the row was drawn.
+		// when the row was drawn. The arrow itself comes off when there is
+		// nothing below to point at: see refreshCopyDown.
 		this.copyDown = new OO.ui.ButtonWidget( {
 			icon: 'copy',
 			label: '↓',
@@ -7728,20 +7729,9 @@
 			copyDownFrom( row.job );
 		} );
 		this.copyDown.$element.on( 'mouseenter focusin', function () {
-			var below = copyDownTargets( jobs, row.job ).length;
-			// "Nothing below this file to copy to" was true of the old button
-			// and is not true of this one. It is the only way into copying
-			// now, so the last row in the list still opens it, to copy onto
-			// the ticked files or from a file already on Commons.
-			row.copyDown.setTitle( below ?
-				'Copy metadata from this file down to the ' +
-					plural( below, 'file below it', 'files below it' ) +
-					', choosing which fields' :
-				'Copy metadata from this file, choosing which fields and ' +
-					'which files' );
+			row.refreshCopyDown( copyDownTargets( jobs, row.job ).length );
 		} );
-		this.copyDown.$element.attr( 'aria-label',
-			'Copy metadata from this file to others' );
+		this.refreshCopyDown();
 
 		// The same rescue, offered in the row that is complaining. Reading
 		// "select this file again" and having to hunt for the control that does
@@ -8307,6 +8297,47 @@
 		return c && sharedCauses[ c.key ] >= SHARED_CAUSE_MIN ? c : null;
 	}
 
+	/**
+	 * Keep the arrow from promising a direction that is not there.
+	 *
+	 * Reported 28 September 2026: with a single image in the list the copy
+	 * down button was enabled, and a down arrow beside the only file in the
+	 * queue says there is something below it. There is not.
+	 *
+	 * The button stays, because the panel it opens does more than copy
+	 * downwards: name a file already on Commons as the source and the row
+	 * itself becomes the destination, which is how one file is described from
+	 * a file page written properly months ago, and the fields ticked there can
+	 * be saved as a preset. What goes is the arrow.
+	 *
+	 * @param {number} [counted] Files below, when somebody has paid to count
+	 *  them. The hover does. A refresh of three hundred rows must not, so
+	 *  without it the only question asked is the free one: is this file the
+	 *  whole queue.
+	 */
+	Row.prototype.refreshCopyDown = function ( counted ) {
+		var below = counted === undefined ?
+			( jobs.length < 2 ? 0 : null ) : counted;
+		if ( below === 0 ) {
+			// null, not '': OOUI takes null as "no label at all" and leaves
+			// the icon standing on its own.
+			this.copyDown.setLabel( null );
+			this.copyDown.setTitle( 'Copy metadata into this file from a file ' +
+				'already on Commons, or save its fields as a preset' );
+			this.copyDown.$element.attr( 'aria-label',
+				'Copy metadata into this file from another file' );
+			return;
+		}
+		this.copyDown.setLabel( '\u2193' );
+		this.copyDown.setTitle( below === null ?
+			'Copy metadata from this file down to the files below it' :
+			'Copy metadata from this file down to the ' +
+				plural( below, 'file below it', 'files below it' ) +
+				', choosing which fields' );
+		this.copyDown.$element.attr( 'aria-label',
+			'Copy metadata from this file to others' );
+	};
+
 	Row.prototype.refreshStatus = function () {
 		var job = this.job,
 			bound = !!blobs[ job.id ],
@@ -8323,6 +8354,7 @@
 
 		this.bindThumb();
 		this.refreshPresetTag();
+		this.refreshCopyDown();
 		// Only a file whose bytes are still needed. Once every chunk is in the
 		// stash the server has them, and asking for the file again is asking
 		// for something that will never be read: publishing works from the

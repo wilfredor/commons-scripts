@@ -225,6 +225,36 @@ t( 'a database row is not proof that the file arrived', function () {
 		'a HEAD that fails for its own reasons must not cause a second upload' );
 } );
 
+t( 'the copy arrow comes off when there is nothing below it', function () {
+	// Reported 28 September 2026: "mismo con una sola imagen en la lista, el
+	// boton de copiar hacia abajo esta habilitado". A down arrow beside the
+	// only file in the queue says there is a file under it.
+	//
+	// The button stays, because the panel does more than copy downwards: with
+	// a file already on Commons named as the source, the row itself becomes
+	// the destination, which is belowHere() adding `this.down` to the targets
+	// when `external` is set. Only the arrow is a lie, so only the arrow goes.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var fn = source.slice( source.indexOf( 'Row.prototype.refreshCopyDown =' ),
+		source.indexOf( 'Row.prototype.refreshStatus =' ) );
+	assert.ok( /jobs\.length < 2 \? 0 : null/.test( fn ),
+		'one file in the queue means nothing is below it' );
+	assert.ok( /setLabel\( null \)/.test( fn ), 'and the arrow comes off' );
+	// Counting the files below every row on every refresh is quadratic in the
+	// length of the queue, so the refresh asks the free question and the hover
+	// pays for the exact count, which is where it was already being paid.
+	assert.ok( !/copyDownTargets/.test( fn ),
+		'the refresh does not count the queue' );
+	assert.ok( /refreshCopyDown\( copyDownTargets\( jobs, row\.job \)\.length \)/
+		.test( source ), 'the hover passes the exact count' );
+	// And it is kept up to date as files arrive and leave, not only drawn once.
+	var status = source.slice( source.indexOf( 'Row.prototype.refreshStatus =' ),
+		source.indexOf( 'Row.prototype.refreshStatus =' ) + 900 );
+	assert.ok( /this\.refreshCopyDown\(\);/.test( status ),
+		'the row keeps it right when the queue changes' );
+} );
+
 t( 'a storage backend having a bad moment is sent again', function () {
 	// Met in the wild during a batch: "backend-fail-internal: An unknown error
 	// occurred in storage backend local-swift-codfw". Commons keeps its files
