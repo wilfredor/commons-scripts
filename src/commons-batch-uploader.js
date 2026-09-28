@@ -4206,7 +4206,31 @@
 			aboutTheFile.indexOf( String( code ) ) === -1;
 	}
 
-	function retryable( code ) {
+	/**
+	 * A stash exception is usually the storage having a bad moment, wrapped.
+	 *
+	 * The API answers `uploadstash-exception` for anything thrown while the
+	 * bytes are being put in the stash, and what threw is in the message, not
+	 * in the code. What arrived in the wild, on a 67 MiB photograph on
+	 * 28 September 2026: "Could not store upload in the stash
+	 * (UploadStashFileException): An unknown error occurred in storage backend
+	 * local-swift-codfw". That is the same Swift hiccup backendRetryable
+	 * already knows by heart, only wrapped where the code cannot see it, so it
+	 * was refused at the first attempt and the file was stranded on a manual
+	 * retry in the middle of a batch.
+	 *
+	 * The ones not worth sending again are about who is asking rather than
+	 * about the storage, and they say so in the message.
+	 *
+	 * @param {string} info The error info from the API
+	 * @return {boolean}
+	 */
+	function stashExceptionRetryable( info ) {
+		return !/not logged in|wrong owner|belongs to another|different user/i
+			.test( String( info || '' ) );
+	}
+
+	function retryable( code, info ) {
 		// A stash that expired is recoverable by definition. The bytes are
 		// still on this disk. Dropping the filekey and sending them again is
 		// exactly what should happen, so these belong here rather than in the
@@ -4229,6 +4253,7 @@
 			// looked like the first time.
 			code === 'filerefreshed';
 		return stashGone || backendRetryable( code ) ||
+			( code === 'uploadstash-exception' && stashExceptionRetryable( info ) ) ||
 			code === 'ratelimited' || code === 'http' ||
 			code === 'internal_api_error' || code === 'maxlag' || code === 'readonly' ||
 			/^(0|5\d\d)$/.test( String( code ) );
@@ -4394,18 +4419,19 @@
 			}
 			job.attempts = ( job.attempts || 0 ) + 1;
 			job.error = uploadErrorText( code, result );
+			var info = ( result && result.error && result.error.info ) || '';
 			logEvent( 'api refused', {
 				code: code,
-				info: ( result && result.error && result.error.info ) || undefined,
+				info: info || undefined,
 				warnings: result && result.upload && result.upload.warnings ?
 					Object.keys( result.upload.warnings ).join( ',' ) : undefined,
 				attempts: job.attempts,
-				retryable: retryable( code ) ? 'yes' : 'no'
+				retryable: retryable( code, info ) ? 'yes' : 'no'
 			}, job.meta.filename );
 			if ( code === 'titleblacklist-forbidden' ) {
 				job.nameProblem = job.error;
 			}
-			if ( job.state === STATES.PUBLISHING && retryable( code ) ) {
+			if ( job.state === STATES.PUBLISHING && retryable( code, info ) ) {
 				// The publish call may have gone through before the connection
 				// died. Check before sending it again.
 				alreadyPublished( job ).then( function ( landed ) {
@@ -4423,7 +4449,7 @@
 				} );
 				return;
 			}
-			if ( retryable( code ) && job.attempts <= BACKOFF.length ) {
+			if ( retryable( code, info ) && job.attempts <= BACKOFF.length ) {
 				job.retryAt = Date.now() + BACKOFF[ job.attempts - 1 ];
 				job.publishNow = asked;
 				setState( job, STATES.NEW );
@@ -4707,16 +4733,23 @@
 				return;
 			}
 			job.attempts = ( job.attempts || 0 ) + 1;
+			var info = ( result && result.error && result.error.info ) || '';
 			if ( code === 'stashfailed' || code === 'stashnosuchfilekey' ||
 				code === 'stasherror' || code === 'stashtruncated' ||
 				code === 'filekeyneeded' ) {
 				// Whatever was on the server is not something we can carry on
 				// from. Start the file again rather than resuming into nothing.
+				// uploadstash-exception is deliberately NOT here: the chunk it
+				// threw on is the chunk that was not stored, so the pieces
+				// already up are still there to resume into. If they are not,
+				// the resume comes back as one of the codes above and this
+				// clears it then, which costs one small request instead of
+				// sending 67 MiB again.
 				job.filekey = null;
 				job.offset = 0;
 				job.stashedSize = 0;
 			}
-			if ( retryable( code ) && job.attempts <= BACKOFF.length ) {
+			if ( retryable( code, info ) && job.attempts <= BACKOFF.length ) {
 				job.retryAt = Date.now() + BACKOFF[ job.attempts - 1 ];
 				setState( job, STATES.NEW );
 				return;
@@ -14275,6 +14308,7 @@
 			notReadyReason: notReadyReason,
 			warningText: warningText,
 			retryable: retryable,
+			stashExceptionRetryable: stashExceptionRetryable,
 			CHUNK_CHOICES: CHUNK_CHOICES,
 			partialStash: partialStash,
 			uploadErrorText: uploadErrorText,

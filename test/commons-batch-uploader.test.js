@@ -248,6 +248,43 @@ t( 'a storage backend having a bad moment is sent again', function () {
 	} );
 } );
 
+t( 'the same failure wrapped in a stash exception is sent again too', function () {
+	// Reported from a real batch, 28 September 2026, on a 67 MiB photograph
+	// going up in three chunks:
+	//
+	//   stash failed code=uploadstash-exception info=Could not store upload in
+	//   the stash (UploadStashFileException): "An unknown error occurred in
+	//   storage backend local-swift-codfw".  attempts=1 retryable=no
+	//
+	// The cause is the Swift hiccup the test above is about, but the API wraps
+	// it in a code that says nothing about storage, so the ladder never ran and
+	// the file stopped at the first attempt in the middle of the queue.
+	var swift = 'Could not store upload in the stash ' +
+		'(MediaWiki\\Upload\\Exception\\UploadStashFileException): "An unknown ' +
+		'error occurred in storage backend "local-swift-codfw".".';
+	assert.ok( lib.retryable( 'uploadstash-exception', swift ),
+		'the storage is what failed, so it is worth sending again' );
+	assert.ok( lib.retryable( 'uploadstash-exception' ),
+		'with no message at all, the storage is still the likeliest cause' );
+	// The ones that are about who is asking rather than about the storage.
+	[ 'The user is not logged in', 'This file belongs to another user',
+		'Wrong owner for this stash file' ].forEach( function ( info ) {
+		assert.ok( !lib.retryable( 'uploadstash-exception', info ),
+			'sending it again does not change who is asking: ' + info );
+	} );
+	assert.ok( lib.stashExceptionRetryable( swift ) );
+	// And the retry resumes rather than starting the file again: the chunk it
+	// threw on is the chunk that was not stored, so the pieces already up are
+	// still there. A stash that is really gone comes back as stashfailed or
+	// stashnosuchfilekey, which DO clear the filekey.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var clearing = source.slice( source.indexOf( "code === 'stashfailed'" ),
+		source.indexOf( "code === 'stashfailed'" ) + 260 );
+	assert.ok( clearing.indexOf( 'uploadstash-exception' ) === -1,
+		'a stash exception does not throw away the chunks already sent' );
+} );
+
 t( 'a storage failure is not blamed on the photograph', function () {
 	// "An unknown error occurred in storage backend local-swift-codfw" reads
 	// like something the uploader did.
