@@ -273,6 +273,37 @@ t( 'the same failure wrapped in a stash exception is sent again too', function (
 			'sending it again does not change who is asking: ' + info );
 	} );
 	assert.ok( lib.stashExceptionRetryable( swift ) );
+	// And Publish sends it again itself. The row wears "needs attention" like
+	// a file with no licence does, but this one is waiting for nothing a
+	// person can do: with two of them in the queue, Publish found nothing
+	// eligible, explained why nothing goes and took him to a row whose problem
+	// was not his. Reported 28 September 2026: "me envia a corregir algo que
+	// no puedo".
+	assert.ok( lib.serverStopped( { state: lib.STATES.ERROR,
+		errorCode: 'uploadstash-exception', errorInfo: swift } ) );
+	assert.ok( !lib.serverStopped( { state: lib.STATES.ERROR,
+		errorCode: 'titleblacklist-forbidden', errorInfo: '' } ),
+	'a name Commons refuses IS the user\'s to fix' );
+	assert.ok( !lib.serverStopped( { state: lib.STATES.ERROR, nameProblem: 'x',
+		errorCode: 'uploadstash-exception' } ) );
+	assert.ok( !lib.serverStopped( { state: lib.STATES.STASHED,
+		errorCode: 'uploadstash-exception' } ), 'only a file that stopped' );
+	// The files already sitting in a queue when this was written kept no code,
+	// only the sentence. They have to move too.
+	assert.ok( lib.serverStopped( { state: lib.STATES.ERROR, error:
+		'uploadstash-exception: Could not store upload in the stash ' +
+		'(UploadStashFileException): "An unknown error occurred in storage ' +
+		'backend "local-swift-codfw".".' } ) );
+	assert.ok( !lib.serverStopped( { state: lib.STATES.ERROR,
+		error: 'This file has no licence.' } ) );
+	// One path back into the queue, so the button on the row and the whole
+	// batch cannot drift apart.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.ok( /this\.retry\.on\( 'click', function \(\) \{\s*sendAgain\( job \);/
+		.test( source ), 'the Retry button goes through sendAgain' );
+	assert.ok( /jobs\.filter\( serverStopped \)/.test( source ),
+		'and so does Publish' );
 	// And the retry resumes rather than starting the file again: the chunk it
 	// threw on is the chunk that was not stored, so the pieces already up are
 	// still there. A stash that is really gone comes back as stashfailed or
@@ -3910,7 +3941,7 @@ t( 'the toolbar says the four things it can do, and nothing twice', function () 
 
 	// Publish reads the ticks, which is what the menu entry did.
 	var click = source.slice( source.indexOf( "dlg.startButton.on( 'click'" ),
-		source.indexOf( "dlg.startButton.on( 'click'" ) + 900 );
+		source.indexOf( "dlg.startButton.on( 'click'" ) + 1800 );
 	assert.ok( /paused && selectedJobs\(\)\.length[\s\S]{0,120}publishSelectedButton\.emit/
 		.test( click ), 'with files ticked, Publish publishes those' );
 	assert.ok( /'Publish ' \+ plural\( tickedGo, 'ticked file' \)/.test( source ) &&
@@ -4692,8 +4723,12 @@ t( 'a file Commons refused ahead of time is not offered again for ever',
 			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 		var retry = source.slice( source.indexOf( "this.retry.on( 'click'" ),
 			source.indexOf( 'this.force = new OO.ui.ButtonWidget' ) );
-		assert.ok( /job\.prestashFailed = false/.test( retry ),
-			'Retry has to clear it, or the file is never sent early again' );
+		assert.ok( /sendAgain\( job \)/.test( retry ),
+			'Retry goes back into the queue through the one path that does it' );
+		var again = source.slice( source.indexOf( '\tfunction sendAgain( job ) {' ),
+			source.indexOf( '\tfunction eligible( job ) {' ) );
+		assert.ok( /job\.prestashFailed = false/.test( again ),
+			'and that path clears it, or the file is never sent early again' );
 		assert.ok( /job\.prestashFailed = false/.test(
 			source.slice( source.indexOf( 'job.ignorewarnings = false;' ) ) ),
 			'and so does a rename, when the name was what Commons refused' );

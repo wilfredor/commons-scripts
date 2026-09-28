@@ -4420,6 +4420,11 @@
 			job.attempts = ( job.attempts || 0 ) + 1;
 			job.error = uploadErrorText( code, result );
 			var info = ( result && result.error && result.error.info ) || '';
+			// Kept on the job: once it is sitting in the error state, the row
+			// and the Publish button have only the sentence to go on, and a
+			// sentence cannot be asked whether sending it again would help.
+			job.errorCode = code;
+			job.errorInfo = info;
 			logEvent( 'api refused', {
 				code: code,
 				info: info || undefined,
@@ -4564,10 +4569,11 @@
 		// The raw text reads like something the uploader did wrong. It is not:
 		// it is Commons failing to file the bytes away in its own storage, and
 		// the photograph has nothing to do with it.
-		if ( /^backend-fail-/.test( String( code ) ) ) {
+		if ( /^backend-fail-/.test( String( code ) ) ||
+			code === 'uploadstash-exception' ) {
 			return 'Commons could not store the file in its own file storage. ' +
 				'This is the wiki having trouble, not a problem with your file' +
-				( backendRetryable( code ) ?
+				( retryable( code, info ) ?
 					', and it will be sent again by itself.' : '.' ) +
 				( info ? ' The wiki said: ' + info : '' );
 		}
@@ -4759,6 +4765,8 @@
 			// was, with the reason on the row, rather than marked as a failed
 			// upload the user never asked for.
 			job.error = uploadErrorText( code, result );
+			job.errorCode = code;
+			job.errorInfo = info;
 			// A name Commons refuses is a problem with the NAME, and the field
 			// has to say so rather than leaving it as one more upload error.
 			if ( code === 'titleblacklist-forbidden' ) {
@@ -4811,6 +4819,58 @@
 			return 'still being edited';
 		}
 		return null;
+	}
+
+	/**
+	 * A file stopped by something that is not the user's to correct.
+	 *
+	 * The row wears "needs attention" either way, but the two kinds are not
+	 * the same: a missing licence waits for a person, while
+	 * "An unknown error occurred in storage backend local-swift-codfw" waits
+	 * for nothing and has no fix a person could apply. Reported 28 September
+	 * 2026: with two such files in the queue, Publish had nothing eligible to
+	 * start, so it explained why nothing goes and took him to a row whose
+	 * problem he could not do anything about.
+	 *
+	 * @param {Object} job
+	 * @return {boolean}
+	 */
+	function serverStopped( job ) {
+		if ( job.state !== STATES.ERROR || job.cancelled || job.nameProblem ) {
+			return false;
+		}
+		if ( job.errorCode ) {
+			return retryable( job.errorCode, job.errorInfo );
+		}
+		// A file that stopped before this was written kept no code, only the
+		// sentence it was given, and that sentence is in a queue sitting in
+		// somebody's browser right now. Reading it is what lets those files
+		// move: fixing the failure for every future batch but not for the one
+		// that reported it is not a fix.
+		return /uploadstash-exception|backend-fail-|storage backend|could not store/i
+			.test( String( job.error || '' ) );
+	}
+
+	/**
+	 * Put a stopped file back in the queue, asked for by name.
+	 *
+	 * What the Retry button on the row does, in one place, so that Publish
+	 * doing it for a whole batch cannot drift away from it.
+	 *
+	 * @param {Object} job
+	 */
+	function sendAgain( job ) {
+		job.attempts = 0;
+		job.retryAt = 0;
+		job.error = null;
+		job.errorCode = null;
+		job.errorInfo = null;
+		// Asked for by hand, so the file gets its courtesy back too. The flag
+		// is what stops a hard prestash failure being tried for ever, and
+		// leaving it on would have silently withdrawn it for good.
+		job.prestashFailed = false;
+		job.publishNow = true;
+		setState( job, fullyStashed( job ) ? STATES.STASHED : STATES.NEW );
 	}
 
 	function eligible( job ) {
@@ -7705,15 +7765,7 @@
 		this.retry = new OO.ui.ButtonWidget( { label: 'Retry', framed: false } );
 		this.retry.setTitle( 'Try this one again now, without starting the rest' );
 		this.retry.on( 'click', function () {
-			job.attempts = 0;
-			job.retryAt = 0;
-			job.error = null;
-			// Asked for by hand, so the file gets its courtesy back too. The
-			// flag is what stops a hard prestash failure being tried for ever,
-			// and leaving it on would have silently withdrawn it for good.
-			job.prestashFailed = false;
-			job.publishNow = true;
-			setState( job, fullyStashed( job ) ? STATES.STASHED : STATES.NEW );
+			sendAgain( job );
 			pump();
 		} );
 
@@ -11579,6 +11631,21 @@
 			label: 'Publish', flags: [ 'primary', 'progressive' ]
 		} );
 		dlg.startButton.on( 'click', function () {
+			// Files the server stopped go up again on this press, before
+			// anything else is decided. Publish means "send what you can", and
+			// what the storage refused on a bad minute is exactly that: the
+			// user has nothing to correct, and being taken to the row to read
+			// the failure again is not an answer. Only while the queue is
+			// waiting, because while it runs this button means Pause.
+			if ( paused ) {
+				var again = jobs.filter( serverStopped );
+				if ( again.length ) {
+					again.forEach( sendAgain );
+					mw.notify( 'Sending ' + plural( again.length, 'file', 'files' ) +
+						' again that Commons could not store. This was the ' +
+						'wiki\'s storage, not anything in the file.' );
+				}
+			}
 			// Ticked files are what Publish means while there are any. It used
 			// to be an entry in a menu called "With 3 selected" saying the same
 			// word as the button beside it, which is two controls for one idea:
@@ -14309,6 +14376,7 @@
 			warningText: warningText,
 			retryable: retryable,
 			stashExceptionRetryable: stashExceptionRetryable,
+			serverStopped: serverStopped,
 			CHUNK_CHOICES: CHUNK_CHOICES,
 			partialStash: partialStash,
 			uploadErrorText: uploadErrorText,
