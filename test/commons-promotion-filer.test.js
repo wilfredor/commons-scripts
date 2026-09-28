@@ -104,13 +104,21 @@ t( 'being filed already beats every other reason', function () {
 	assert.deepStrictEqual( plan.notYours, [] );
 } );
 
-t( 'a page that says nothing about its author is still offered', function () {
-	// Not evidence that the picture belongs to somebody else, and the list is
-	// on the screen before anything is written. Refusing it would drop a
-	// promoted picture of yours in silence, which is worse than showing it.
+t( 'what cannot be established is never filed', function () {
+	// 27 September 2026: 18 pictures by Flickr photographers went into this
+	// user's own Featured Pictures category, and he found them. planFiling
+	// filed a null verdict, on the reasoning that a page saying nothing about
+	// its author is not evidence of somebody else. But null did not mean the
+	// page said nothing. It meant the tool could not tell, which is the case
+	// where a category of your own pictures must not be written.
 	var plan = lib.planFiling( [ 'File:X.jpg' ], {}, { 'File:X.jpg': null },
 		{ 'File:X.jpg': true } );
-	assert.deepStrictEqual( plan.file, [ 'File:X.jpg' ] );
+	assert.deepStrictEqual( plan.file, [], 'a maybe is not a yes' );
+	assert.deepStrictEqual( plan.notYours, [ 'File:X.jpg' ],
+		'and it is listed, where one tick files it' );
+	// Only a yes.
+	assert.deepStrictEqual( lib.planFiling( [ 'File:Y.jpg' ], {},
+		{ 'File:Y.jpg': true }, { 'File:Y.jpg': true } ).file, [ 'File:Y.jpg' ] );
 } );
 
 t( 'a picture is whose the page says it is, not whose upload was last',
@@ -149,31 +157,74 @@ t( 'the author field is read to its end, not to the first pipe', function () {
 	assert.strictEqual( lib.authorField( '{{Information|Date=2007}}' ).username, null );
 } );
 
-t( 'a name in the author field is only somebody else when it is somebody',
-	function () {
-		// Measured on his own files the same day. Two of these four names are
-		// editors and two are not: a template of his own that redirects to a
-		// category of his, and the Wikidata item of the sculptor whose work he
-		// photographed. Reading either as another editor loses a picture.
-		var accounts = { Alvesgaspar: true, '2012rc': true, 'Laura Fiorucci': true };
-		var own = '|Source={{own}}';
-		assert.strictEqual( lib.ownsFile( '{{Information|Author=Q15407629' + own + '}}',
-			'Wilfredor', 'Wilfredor', accounts ), true, 'a Wikidata item is not an editor' );
-		assert.strictEqual( lib.ownsFile(
-			'{{Information|Author={{User:The Photographer/info}}' + own + '}}',
-			'Wilfredor', 'Wilfredor', accounts ), true, 'nor is a template of his' );
-		assert.strictEqual( lib.ownsFile(
-			'{{Information|Author=[[User:Alvesgaspar|Alvesgaspar]]' + own + '}}',
-			'Alvesgaspar', 'Wilfredor', accounts ), false, 'this one is' );
-		assert.strictEqual( lib.ownsFile( '{{Information|Author={{U|2012rc}}}}',
-			'SVG-image-maker', 'Wilfredor', accounts ), false,
-		'and so is this one, credited the short way' );
-		// Without the list of accounts, which is what a failed request leaves,
-		// a name is taken at its word. Conservative: it skips, and the skipped
-		// are on the screen.
-		assert.strictEqual( lib.ownsFile( '{{Information|Author=Q15407629' + own + '}}',
-			'Wilfredor', 'Wilfredor', null ), false );
-	} );
+t( 'a credited photographer is somebody else, account or not', function () {
+	// The 18 of 27 September 2026, every one of them like this: a photographer
+	// credited by name and a link to their Flickr page, no Commons account to
+	// resolve the name against, and no claim of own work anywhere on the page.
+	// The old rule asked whether the name was a Commons account and read "not
+	// an account" as "nobody", which left the picture looking unclaimed.
+	var flickr = '{{Information|Author=[https://www.flickr.com/people/22170893@N06 ' +
+		'Gregory "Slobirdr" Smith]|Source=Flickr}}';
+	assert.strictEqual( lib.ownsFile( flickr, 'Wilfredor', 'Wilfredor', {} ), false,
+		'transferring a picture to Commons does not make it yours' );
+	assert.strictEqual( lib.ownsFile(
+		'{{Information|Author={{Creator:Christopher Michel}}}}',
+		'Wilfredor', 'Wilfredor', {} ), false, 'nor does a creator page' );
+	// What may still outweigh a loose name: the page's own claim of own work,
+	// which is the commonest shape of all among his files. It is checked
+	// before the name is judged, and only a LINKED account beats it.
+	var own = '|Source={{own}}';
+	assert.strictEqual( lib.ownsFile( '{{Information|Author=Q15407629' + own + '}}',
+		'Wilfredor', 'Wilfredor', {} ), true, 'a Wikidata item is not an editor' );
+	assert.strictEqual( lib.ownsFile(
+		'{{Information|Author=Wilfredo Rafael Rodriguez Hernandez' + own + '}}',
+		'Wilfredor', 'Wilfredor', {} ), true, 'nor is his own name written out' );
+	assert.strictEqual( lib.ownsFile(
+		'{{Information|Author=[[User:Alvesgaspar|Alvesgaspar]]' + own + '}}',
+		'Alvesgaspar', 'Wilfredor', {} ), false, 'a linked account is another editor' );
+	assert.strictEqual( lib.ownsFile( '{{Information|Author={{U|2012rc}}}}',
+		'SVG-image-maker', 'Wilfredor', {} ), false,
+	'and so is this one, credited the short way' );
+} );
+
+t( 'his own creator page is read, not followed', function () {
+	// [[:Creator:Wilfredo Rafael Rodriguez Hernandez]] is him. It does not
+	// link to [[User:Wilfredor]] at all: what says so is
+	// "Alternative names = Wilfredor" with "type = commons user", so the page
+	// is read and the name compared.
+	var his = '{{Creator\n | Alternative names = Wilfredor\n | Birthloc = ' +
+		'Guatire, Venezuela\n | Wikidata = Q115464159\n | type = commons user\n}}';
+	assert.ok( lib.creatorIsUser( his, 'Wilfredor' ) );
+	assert.ok( !lib.creatorIsUser( '{{Creator|Name=Christopher Michel}}', 'Wilfredor' ) );
+	assert.ok( lib.creatorIsUser( '{{Creator|Name=Somebody}}[[User:Wilfredor]]',
+		'Wilfredor' ), 'a link to the account counts too' );
+	assert.deepStrictEqual(
+		lib.creatorPagesIn( '{{Creator:Wilfredo Rafael Rodriguez Hernandez}}' ),
+		[ 'Creator:Wilfredo Rafael Rodriguez Hernandez' ] );
+	// Told that the creator page is his, the file is his, with no own-work
+	// marker needed anywhere.
+	assert.strictEqual( lib.ownsFile(
+		'{{Information|Author={{Creator:Wilfredo Rafael Rodriguez Hernandez}}}}',
+		'Somebody', 'Wilfredor',
+		{ 'Creator:Wilfredo Rafael Rodriguez Hernandez': true } ), true );
+} );
+
+t( 'a photograph of an artwork is credited in the source field', function () {
+	// File:Miranda en la Carraca by Arturo Michelena.jpg: an {{Artwork}} whose
+	// artist is the painter, dead in 1898, and whose source reads
+	// "Photographed by [[User:Wilfredor]]". Reading the author field alone
+	// leaves his own photograph looking unattributed.
+	var artwork = '{{Artwork\n| source = {{en|Photographed by ' +
+		'[[User:Wilfredor|Wilfredor ]]}}\n| artist =\n}}';
+	assert.deepStrictEqual( lib.attributionPages( artwork ), [ 'User:Wilfredor' ] );
+	assert.strictEqual( lib.ownsFile( artwork, 'Somebody', 'Wilfredor', {} ), true );
+	// And a source naming somebody else does not make it theirs either way:
+	// the author field still decides when it names anybody.
+	assert.strictEqual( lib.namesSomebody( '{{own}}' ), false,
+		'an own-work marker credits nobody' );
+	assert.strictEqual( lib.namesSomebody( '' ), false );
+	assert.strictEqual( lib.namesSomebody( '{{Creator:Christopher Michel}}' ), true );
+} );
 
 t( 'an author field that names two people is read to the end of it', function () {
 	// Reported 2026-09-27 about
@@ -196,15 +247,14 @@ t( 'an author field that names two people is read to the end of it', function ()
 	// User:The Photographer/info is a redirect to User:Wilfredor/info, so it
 	// is his attribution template. Told that, the field names him.
 	assert.strictEqual( lib.ownsFile( wt, 'Wilfredor', 'Wilfredor',
-		{ 'Laura Fiorucci': true }, { 'User:The Photographer/info': true } ), true );
-	// Not told, it stays conservative and skips, which is where it was.
-	assert.strictEqual( lib.ownsFile( wt, 'Wilfredor', 'Wilfredor',
-		{ 'Laura Fiorucci': true }, {} ), false );
+		{ 'User:The Photographer/info': true } ), true );
+	// Not told, the field still links another editor's account, and a linked
+	// account outweighs the own-work marker: it skips, which is where it was.
+	assert.strictEqual( lib.ownsFile( wt, 'Wilfredor', 'Wilfredor', {} ), false );
 	// A field naming nobody but another editor is still another editor's.
 	assert.strictEqual( lib.ownsFile(
 		'{{Information|Author=[[User:Alvesgaspar|Alvesgaspar]]|Source={{own}}}}',
-		'Alvesgaspar', 'Wilfredor', { Alvesgaspar: true },
-		{ 'User:The Photographer/info': true } ), false );
+		'Alvesgaspar', 'Wilfredor', { 'User:The Photographer/info': true } ), false );
 } );
 
 t( 'a page in your own space needs no request to recognise', function () {

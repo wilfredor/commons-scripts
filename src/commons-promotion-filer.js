@@ -145,12 +145,11 @@
 	 * @param {string} wikitext
 	 * @return {Object} { raw, username }
 	 */
-	function authorField( wikitext ) {
+	function fieldValue( wikitext, label ) {
 		var wt = String( wikitext || '' ),
-			label = /\|\s*(?:[Aa]uthor|[Aa]rtist|[Pp]hotographer)\s*=\s*/g,
 			found = label.exec( wt );
 		if ( !found ) {
-			return { raw: null, username: null };
+			return null;
 		}
 		var start = found.index + found[ 0 ].length,
 			depth = 0,
@@ -178,7 +177,16 @@
 				break;
 			}
 		}
-		var raw = wt.slice( start, end ).trim(),
+		return wt.slice( start, end ).trim();
+	}
+
+	function authorField( wikitext ) {
+		var found = fieldValue( wikitext,
+			/\|\s*(?:[Aa]uthor|[Aa]rtist|[Pp]hotographer)\s*=\s*/g );
+		if ( found === null ) {
+			return { raw: null, username: null, linked: false };
+		}
+		var raw = found,
 			// [[User:X]], [[User:X|label]], [[:en:User:X|label]] and the bare
 			// name, which is how half of these pages are written.
 			link = /\[\[\s*(?::?[a-z-]+:)?User\s*:\s*([^|\]]+)/i.exec( raw ) ||
@@ -189,7 +197,11 @@
 				/\{\{\s*(?:u|user|ut|userlink)\s*\|\s*([^|}]+)/i.exec( raw ),
 			name = link ? link[ 1 ] :
 				( /^[^[{|<]+$/.test( raw ) ? raw.replace( /\s*\(.*\)\s*$/, '' ) : null );
-		return { raw: raw, username: name ? name.trim() : null };
+		// Whether the name is a LINK to an account or loose text matters. A
+		// linked account is definitely another editor. Loose text is often the
+		// uploader's own name written out, which is why it is not enough on
+		// its own to say the picture belongs to somebody else.
+		return { raw: raw, username: name ? name.trim() : null, linked: !!link };
 	}
 
 	/**
@@ -232,6 +244,94 @@
 	}
 
 	/** Whether this page title is in that user's own space. */
+	/**
+	 * The source field, read the same way as the author field.
+	 *
+	 * A photograph of an artwork is an {{Artwork}} whose artist is the painter
+	 * and whose source says who took the photograph:
+	 * [[:File:Miranda en la Carraca by Arturo Michelena.jpg]] reads
+	 * "Photographed by [[User:Wilfredor]]" there and names nobody in its
+	 * author field at all. Reading the author field alone leaves the
+	 * photograph of a painting looking unattributed.
+	 *
+	 * @param {string} wikitext
+	 * @return {string}
+	 */
+	function sourceField( wikitext ) {
+		return fieldValue( wikitext, /\|\s*(?:[Ss]ource)\s*=\s*/g );
+	}
+
+	/**
+	 * The creator pages a field points at: {{Creator:Someone}}.
+	 *
+	 * @param {string} raw
+	 * @return {string[]}
+	 */
+	function creatorPagesIn( raw ) {
+		var text = String( raw || '' ),
+			out = [],
+			re = /\{\{\s*(Creator\s*:[^|}]+)/gi,
+			m;
+		while ( ( m = re.exec( text ) ) ) {
+			var title = m[ 1 ].replace( /\s+/g, ' ' ).replace( /\s*:\s*/, ':' ).trim();
+			if ( title && out.indexOf( title ) === -1 ) {
+				out.push( title );
+			}
+		}
+		return out;
+	}
+
+	/**
+	 * Every page the attribution of this file points at.
+	 *
+	 * @param {string} wikitext
+	 * @return {string[]}
+	 */
+	function attributionPages( wikitext ) {
+		var out = userPagesIn( authorField( wikitext ).raw );
+		function add( title ) {
+			if ( title && out.indexOf( title ) === -1 ) {
+				out.push( title );
+			}
+		}
+		userPagesIn( sourceField( wikitext ) ).forEach( add );
+		creatorPagesIn( authorField( wikitext ).raw ).forEach( add );
+		return out;
+	}
+
+	/**
+	 * Whether a creator page is this user's own.
+	 *
+	 * A creator page is a person, and the person can be the user: his own is
+	 * [[:Creator:Wilfredo Rafael Rodriguez Hernandez]], which carries
+	 * "Alternative names = Wilfredor" and "type = commons user" and does not
+	 * link to the account at all. So the page is read rather than followed,
+	 * and what is compared is the name.
+	 *
+	 * @param {string} wikitext Of the creator page
+	 * @param {string} user
+	 * @return {boolean}
+	 */
+	function creatorIsUser( wikitext, user ) {
+		var wt = String( wikitext || '' ),
+			mine = false;
+		userPagesIn( wt ).forEach( function ( page ) {
+			if ( inUserSpace( page, user ) ) {
+				mine = true;
+			}
+		} );
+		var re = /\|\s*(?:Name|Alternative names)\s*=\s*([^\n|}]*)/gi,
+			m;
+		while ( ( m = re.exec( wt ) ) ) {
+			m[ 1 ].split( /[,;\/]/ ).forEach( function ( part ) {
+				if ( sameUser( part.trim(), user ) ) {
+					mine = true;
+				}
+			} );
+		}
+		return mine;
+	}
+
 	function inUserSpace( title, user ) {
 		var m = /^User\s*:\s*([^/]+)/i.exec( String( title || '' ) );
 		return !!m && sameUser( m[ 1 ].trim(), user );
@@ -277,14 +377,15 @@
 	 *  this user's own space
 	 * @return {boolean|null} null when the page says nothing either way
 	 */
-	function ownsFile( wikitext, uploader, user, accounts, minePages ) {
+	function ownsFile( wikitext, uploader, user, minePages ) {
 		var author = authorField( wikitext ),
 			named = author.username,
-			points = userPagesIn( author.raw );
-		// Anywhere in the field, not only at the front of it. A field reading
-		// "Artwork by A. Picture by ME" names two people and the tool wants
-		// the second, which is the one that points at the user's own space.
-		var mine = false;
+			points = attributionPages( wikitext ),
+			mine = false;
+		// Anywhere in the attribution, not only at the front of the author
+		// field. A field reading "Artwork by A. Picture by ME" names two
+		// people and the tool wants the second, which is the one that points
+		// at the user's own space.
 		points.forEach( function ( title ) {
 			if ( inUserSpace( title, user ) ||
 				( minePages && minePages[ title ] ) ) {
@@ -297,20 +398,43 @@
 		if ( named && sameUser( named, user ) ) {
 			return true;
 		}
-		if ( named && !( accounts && !accounts[ named ] ) ) {
-			// Another editor by name, or a name nobody could check because the
-			// request for it failed. Both are somebody else here: claiming a
-			// picture on missing information is the one mistake that writes to
-			// another person's file page.
+		if ( named && author.linked ) {
+			// A linked account that is not this user is another editor.
 			return false;
 		}
-		// Either nothing was named, or what was named is known NOT to be an
-		// account: a creator template, a Wikidata item, a painter dead for a
-		// century. The page's own claim decides instead.
+		// The page's own claim of own work, which is the only thing that can
+		// outweigh a name written loosely: an own-work file whose author field
+		// spells the uploader's real name is the commonest shape of all.
 		if ( /\{\{\s*(?:own|self|own photo|own work)\b/i.test( String( wikitext || '' ) ) ) {
 			return sameUser( uploader, user );
 		}
+		if ( named || namesSomebody( author.raw ) ) {
+			// Somebody is credited and it is not this user. That the name is
+			// not a Commons account does not make the picture unclaimed:
+			// [[:File:Grizzly Bear (Ursus arctos ssp.).jpg]] credits a
+			// photographer on Flickr, and 18 pictures like it were filed in
+			// this user's own category because a name nobody could resolve was
+			// read as no name at all.
+			return false;
+		}
 		return null;
+	}
+
+	/**
+	 * Whether an attribution field credits anybody.
+	 *
+	 * Own-work markers do not count: a field holding nothing but {{own}} says
+	 * the page claims the work, not who made it, and the claim is read
+	 * elsewhere.
+	 *
+	 * @param {string} raw
+	 * @return {boolean}
+	 */
+	function namesSomebody( raw ) {
+		var text = String( raw || '' )
+			.replace( /<!--[\s\S]*?-->/g, '' )
+			.replace( /\{\{\s*(?:own|self|own photo|own work)[^}]*\}\}/gi, '' );
+		return /[A-Za-z0-9\u00c0-\u024f]/.test( text );
 	}
 
 	/**
@@ -339,13 +463,18 @@
 				plan.gone.push( title );
 				return;
 			}
-			if ( owns[ title ] === false ) {
+			if ( owns[ title ] !== true ) {
+				// False, and also null. Null used to be filed, on the reasoning
+				// that a page saying nothing about its author is not evidence
+				// of somebody else. It filed 18 pictures by Flickr
+				// photographers into this user's own category on 27 September
+				// 2026, because a name the tool could not resolve arrived here
+				// as null. A category of your own pictures is a claim, and a
+				// claim is not made on a maybe: what cannot be established is
+				// listed instead, where one tick files it.
 				plan.notYours.push( title );
 				return;
 			}
-			// true, and also null: a page that says nothing about its author
-			// is not evidence that the picture belongs to somebody else, and
-			// the list is on the screen before anything is written.
 			plan.file.push( title );
 		} );
 		return plan;
@@ -631,6 +760,11 @@
 			ownsFile: ownsFile,
 			sameUser: sameUser,
 			userPagesIn: userPagesIn,
+			creatorPagesIn: creatorPagesIn,
+			attributionPages: attributionPages,
+			creatorIsUser: creatorIsUser,
+			namesSomebody: namesSomebody,
+			sourceField: sourceField,
 			inUserSpace: inUserSpace,
 			setNotices: setNotices,
 			stripNotices: stripNotices,
@@ -1099,27 +1233,17 @@
 			}( titles.slice( i, i + TEXT_BATCH ) ) );
 		}
 		return chain.then( function () {
-			// Which of the names in those Author fields are accounts. One
-			// request for the whole run, and it is what tells a fellow editor
-			// from a creator template or a Wikidata item.
-			var names = [],
-				// Pages the author fields point at which are not obviously the
-				// user's own. One of them, on a real file of his, is a
-				// redirect to his own user page, and following it is what
-				// tells an attribution template of his from the name of the
-				// choreographer standing beside it in the same field.
-				points = [];
+			// The pages the attributions point at which are not obviously the
+			// user's own: user pages, which may redirect to his own space, and
+			// creator pages, which may BE him under his real name.
+			var points = [],
+				creators = [];
 			Object.keys( pages ).forEach( function ( title ) {
-				var author = authorField( pages[ title ].wt ),
-					named = author.username;
-				if ( named && !sameUser( named, user ) && names.indexOf( named ) === -1 &&
-					names.length < 50 && named.length < 85 ) {
-					names.push( named );
-				}
-				userPagesIn( author.raw ).forEach( function ( page ) {
-					if ( !inUserSpace( page, user ) && points.indexOf( page ) === -1 &&
-						points.length < 50 && page.length < 200 ) {
-						points.push( page );
+				attributionPages( pages[ title ].wt ).forEach( function ( page ) {
+					var list = /^Creator:/i.test( page ) ? creators : points;
+					if ( !inUserSpace( page, user ) && list.indexOf( page ) === -1 &&
+						list.length < 50 && page.length < 200 ) {
+						list.push( page );
 					}
 				} );
 			} );
@@ -1127,52 +1251,52 @@
 				return $.Deferred().resolve( {} ).promise();
 			}
 			return $.when(
-				names.length ? api.get( {
-					action: 'query', list: 'users', ususers: names.join( '|' ),
-					formatversion: 2
-				} ) : nothing(),
 				points.length ? api.get( {
 					action: 'query', titles: points.join( '|' ), redirects: 1,
 					prop: 'info', formatversion: 2
+				} ) : nothing(),
+				creators.length ? api.get( {
+					action: 'query', titles: creators.join( '|' ),
+					prop: 'revisions', rvprop: 'content', rvslots: 'main',
+					formatversion: 2
 				} ) : nothing()
-			).then( function ( asked, followed ) {
-				var data = ( asked && asked[ 0 ] ) || asked || {},
+			).then( function ( followed, read ) {
+				var minePages = {},
 					redirects = ( ( ( followed && followed[ 0 ] ) || followed ||
 						{} ).query || {} ).redirects || [],
-					accounts = {},
-					minePages = {};
-				( ( data.query || {} ).users || [] ).forEach( function ( u ) {
-					if ( !u.missing && !u.invalid ) {
-						accounts[ u.name ] = true;
-						accounts[ u.name.replace( /_/g, ' ' ) ] = true;
-					}
-				} );
+					creatorPages = ( ( ( read && read[ 0 ] ) || read ||
+						{} ).query || {} ).pages || [];
 				redirects.forEach( function ( r ) {
 					if ( inUserSpace( r.to, user ) ) {
 						minePages[ r.from ] = true;
 					}
 				} );
-				var owns = {}, why = {};
-				Object.keys( pages ).forEach( function ( title ) {
-					var page = pages[ title ];
-					owns[ title ] = page.missing ? false :
-						ownsFile( page.wt, page.last, user, accounts, minePages );
-					why[ title ] = authorField( page.wt ).raw || '';
+				creatorPages.forEach( function ( page ) {
+					var rev = ( page.revisions || [] )[ 0 ],
+						wt = ( rev && rev.slots && rev.slots.main &&
+							rev.slots.main.content ) || '';
+					if ( creatorIsUser( wt, user ) ) {
+						minePages[ page.title ] = true;
+					}
 				} );
-				return { owns: owns, why: why };
+				return verdicts( pages, minePages );
 			}, function () {
-				// The names could not be checked. Nothing is claimed on the
-				// strength of a failed request: the author alone decides, the
-				// conservative way.
-				var owns = {}, why = {};
-				Object.keys( pages ).forEach( function ( title ) {
-					owns[ title ] = pages[ title ].missing ? false :
-						ownsFile( pages[ title ].wt, pages[ title ].last, user, null );
-					why[ title ] = authorField( pages[ title ].wt ).raw || '';
-				} );
-				return { owns: owns, why: why };
+				// Nothing could be resolved. Every judgement is then made on the
+				// file page alone, which claims less rather than more.
+				return verdicts( pages, null );
 			} );
 		} );
+	}
+
+	function verdicts( pages, minePages ) {
+		var owns = {}, why = {};
+		Object.keys( pages ).forEach( function ( title ) {
+			var page = pages[ title ];
+			owns[ title ] = page.missing ? false :
+				ownsFile( page.wt, page.last, user, minePages );
+			why[ title ] = authorField( page.wt ).raw || '';
+		} );
+		return { owns: owns, why: why };
 	}
 
 	function run( kind, api, panel ) {
