@@ -2389,17 +2389,40 @@ t( 'a stopped file always says what stopped it', function () {
 } );
 
 t( 'the cure for a refused name is offered where the problem is', function () {
+	// It used to be a second button on the bar, beside the one that names the
+	// ticked files, which ticked the refused ones and opened that same panel.
+	// Reported live on 2026-09-29: with files ticked, two buttons side by side,
+	// both blue, both an edit icon, both starting with "Name", and one of them
+	// naming nothing. It is gone; the cure lives in the shared banner, next to
+	// the count of files the cause is holding up.
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
-	assert.ok( /dialog\.badNamesButton\.toggle\( refusedNames > 0 \)/.test( source ),
-		'a button that appears exactly when names are refused' );
-	var fn = source.slice( source.indexOf( "dlg.badNamesButton.on( 'click'" ),
-		source.indexOf( 'dlg.tidyButton = ' ) );
-	assert.ok( /check\.setSelected\( refused\.indexOf\( j \) !== -1 \)/.test( fn ),
-		'it ticks exactly those files' );
+	assert.ok( !/badNames/.test( source ),
+		'nothing is left of the second naming button' );
+	assert.ok( /button: 'renameButton'/.test( source ),
+		'a refused name, a clash and a taken name all lead to the one panel' );
+	assert.ok( !/fix\.fits/.test( source ),
+		'and none of them needs a special case any more' );
+	// The banner still offers it, and still ticks the files of the cause that
+	// was pressed rather than a set of its own.
+	var fn = source.slice( source.indexOf( 'var fix = remedyFor( g.key );' ),
+		source.indexOf( 'dialog.content.$element.toggleClass' ) );
+	assert.ok( /label: fix\.label/.test( fn ) && /Name them from one pattern/.test( source ),
+		'the way out is drawn with the words of the remedy' );
+	assert.ok( /\.setSelected\( mine\.indexOf\( j \) !== -1 \)/.test( fn ),
+		'it ticks exactly the files of that cause' );
 	assert.ok( /mw\.notify/.test( fn ),
 		'and says so: changing a selection silently is not fair' );
-	assert.ok( /renameButton\.emit\( 'click' \)/.test( fn ) );
+	// And only where the control reads the selection. "Find them in a folder"
+	// used to tick the files and open the NAMING panel, saying "type one title
+	// for them", so the button promised a folder and asked for a title.
+	assert.ok( /if \( fix\.ticks \) \{/.test( fn ),
+		'ticking is a property of the remedy, not of every remedy' );
+	var rem2 = source.slice( source.indexOf( 'function remedyFor' ),
+		source.indexOf( 'How many files each cause is holding up' ) );
+	assert.ok( /ticks: true/.test( rem2 ) &&
+		!/'unbound'[\s\S]{0,120}ticks/.test( rem2 ),
+	'the naming remedies tick, finding a folder does not' );
 } );
 
 t( 'the numbering is ticked from the selection, not from a plan made too early', function () {
@@ -2872,11 +2895,15 @@ t( 'one problem holding up many files says itself once', function () {
 	// One behaviour behind two doors, not two behaviours that drift.
 	assert.ok( /dialog\[ fix\.button \]\.emit\( 'click' \)/.test( source ),
 		'the group presses the control that already exists' );
-	// The rename button ticks the files whose NAME is refused, so a group
-	// held up by something else must tick its own before opening the panel.
-	assert.ok( /fits: key === 'name'/.test( rem ) &&
-		/if \( fix\.fits \)/.test( source ),
-	'a group the button does not already cover ticks its own files' );
+	// The naming panel acts on the ticked files, so those remedies tick the
+	// files of the cause first; finding a folder does not read the selection.
+	// This was `fits: key === 'name'`, which delegated to a second naming
+	// button on the bar that ticked the refused files itself. That button is
+	// gone (2026-09-29, reported as two blue "Name" buttons side by side), and
+	// with it the only remedy that did not tick its own files.
+	assert.ok( /ticks: true/.test( rem ) && /if \( fix\.ticks \)/.test( source ),
+		'a remedy whose control reads the selection ticks its own files' );
+	assert.ok( !/fits/.test( rem ), 'and nothing delegates to a second button' );
 	assert.ok( /Ticked ' \+ plural\( mine\.length, 'file' \)/.test( source ),
 		'and says so, since changing a selection under somebody has to be told' );
 } );

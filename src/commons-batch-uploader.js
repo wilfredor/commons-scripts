@@ -8480,11 +8480,27 @@
 	 * Every one of these is an existing control, reached through its own
 	 * button, so there is one behaviour behind two doors rather than two
 	 * behaviours that drift.
+	 *
+	 * All three name causes lead to the one naming panel. There used to be a
+	 * second button on the bar for refused names in particular, which ticked
+	 * them and opened that same panel, and `fits` sent this straight to it.
+	 * Reported on 2026-09-29, with files ticked: two buttons side by side, both
+	 * blue, both an edit icon, both saying "Name", one of them not naming
+	 * anything. The generic path below already ticks the files of whichever
+	 * cause was pressed, which is the same thing for a refused name and better
+	 * for a file that is also logged out, so the special case went with it.
 	 */
 	function remedyFor( key ) {
 		if ( key === 'name' || key === 'clash' || key === 'taken' ) {
-			return { label: 'Name them from one pattern', button: 'badNamesButton',
-				fits: key === 'name' };
+			// `ticks` because the naming panel works on the ticked files, so
+			// this has to make the selection before pressing it. Finding files
+			// in a folder does not care what is ticked, and saying "Ticked 12
+			// files, type one title for them" and opening the naming panel is
+			// what it used to do: the button promised a folder and asked for a
+			// title. Found on 2026-09-29 while taking the second naming button
+			// off the bar.
+			return { label: 'Name them from one pattern', button: 'renameButton',
+				ticks: true };
 		}
 		if ( key === 'unbound' ) {
 			return { label: 'Find them in a folder', button: 'findButton' };
@@ -11377,16 +11393,6 @@
 				'remembered. This asks the browser for them back, once, for the ' +
 				'whole batch.' );
 		}
-		if ( dialog.badNamesButton ) {
-			var refusedNames = jobs.filter( function ( j ) {
-				return j.nameProblem && j.state !== STATES.DONE;
-			} ).length;
-			dialog.badNamesButton.toggle( refusedNames > 0 );
-			dialog.badNamesButton.setLabel( 'Name ' +
-				plural( refusedNames, 'file Commons refuses', 'files Commons refuses' ) );
-			dialog.badNamesButton.setTitle( 'Camera names like DSC_5373.jpg are ' +
-				'blacklisted on Commons. One title, numbered, fixes the lot.' );
-		}
 		if ( dialog.tidyButton ) {
 			dialog.tidyButton.toggle( count.done > 0 );
 			dialog.tidyButton.setLabel( 'Remove ' + plural( count.done, 'published file' ) +
@@ -11616,25 +11622,25 @@
 						classes: [ 'cbu-group-jump' ]
 					} );
 					doIt.on( 'click', function () {
-						if ( fix.fits ) {
-							dialog[ fix.button ].emit( 'click' );
-							return;
+						if ( fix.ticks ) {
+							// The files of this cause are ticked here, because
+							// the control acts on the selection. Said out loud,
+							// because changing a selection under somebody is
+							// only fair if they are told.
+							var mine = jobs.filter( function ( j ) {
+								return ( causeOf( j ) || {} ).key === g.key;
+							} );
+							jobs.forEach( function ( j ) {
+								if ( rows[ j.id ] ) {
+									rows[ j.id ].check
+										.setSelected( mine.indexOf( j ) !== -1 );
+								}
+							} );
+							mw.notify( 'Ticked ' + plural( mine.length, 'file' ) +
+								'. Type one title for them; a number is added ' +
+								'to each.' );
 						}
-						// Not the button's own set, so the files are ticked
-						// here and the panel opened on them. Said out loud,
-						// because changing a selection under somebody is only
-						// fair if they are told.
-						var mine = jobs.filter( function ( j ) {
-							return ( causeOf( j ) || {} ).key === g.key;
-						} );
-						jobs.forEach( function ( j ) {
-							if ( rows[ j.id ] ) {
-								rows[ j.id ].check.setSelected( mine.indexOf( j ) !== -1 );
-							}
-						} );
-						mw.notify( 'Ticked ' + plural( mine.length, 'file' ) +
-							'. Type one title for them; a number is added to each.' );
-						dialog.renameButton.emit( 'click' );
+						dialog[ fix.button ].emit( 'click' );
 					} );
 					dialog.notice.$element.append( doIt.$element );
 				}
@@ -11905,35 +11911,6 @@
 				} );
 			} );
 		};
-
-		// A camera folder is a folder of names Commons refuses, and the fix is
-		// one dialog: give them all a real title with a counter. Saying so in
-		// every row and leaving the cure in a menu was making the user copy
-		// metadata over and over wondering why the name never changed.
-		dlg.badNamesButton = new OO.ui.ButtonWidget( {
-			icon: 'edit', flags: [ 'progressive' ]
-		} );
-		dlg.badNamesButton.toggle( false );
-		dlg.badNamesButton.on( 'click', function () {
-			var refused = jobs.filter( function ( j ) {
-				return j.nameProblem && j.state !== STATES.DONE;
-			} );
-			if ( !refused.length ) {
-				return;
-			}
-			// The rename works on the ticked files, so tick exactly those and
-			// say it: changing someone's selection under them is only fair if
-			// they are told.
-			jobs.forEach( function ( j ) {
-				if ( rows[ j.id ] ) {
-					rows[ j.id ].check.setSelected( refused.indexOf( j ) !== -1 );
-				}
-			} );
-			mw.notify( 'Ticked ' + plural( refused.length, 'file' ) +
-				' whose name Commons refuses. Type one title for them; a number ' +
-				'is added to each.' );
-			dlg.renameButton.emit( 'click' );
-		} );
 
 		// Published rows used to be removable only through a menu entry two
 		// levels down, and not at all one by one, so a list that had done its
@@ -13898,7 +13875,7 @@
 			bar.$element,
 			$( '<div>' ).addClass( 'cbu-rescue' ).append(
 				dlg.reconnectButton.$element, dlg.findButton.$element,
-				dlg.badNamesButton.$element, dlg.tidyButton.$element
+				dlg.tidyButton.$element
 			),
 			$( '<div>' ).addClass( 'cbu-summary' ).append( dlg.summary.$element ),
 			dlg.$stickyPanels
