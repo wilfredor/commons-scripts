@@ -12,7 +12,7 @@ else can pick the work up.
 
 | Script | What it does | Documentation |
 | --- | --- | --- |
-| `commons-batch-uploader` | Describe a batch of files first and upload it in the background. A queue in IndexedDB survives a reload, sends the bytes ahead of time and publishes each file once its own description is ready. | [doc](https://commons.wikimedia.org/wiki/User:Wilfredor/commons-batch-uploader) |
+| `commons-batch-uploader` | Describe a batch of files first and upload it in the background. A queue in IndexedDB survives a reload, sends the bytes ahead of time and publishes the described files one at a time, in the order they are listed. | [doc](https://commons.wikimedia.org/wiki/User:Wilfredor/commons-batch-uploader) |
 | `commons-listfiles-editor` | Rename, describe and categorise files from `Special:ListFiles` instead of opening every file page. | [doc](https://commons.wikimedia.org/wiki/User:Wilfredor/commons-listfiles-editor) |
 | `commons-subcat-overlap` | On a category page, which files sitting directly in it are also in a category below it, grouped by the relationship that produced them. Reads only. | [doc](https://commons.wikimedia.org/wiki/User:Wilfredor/commons-subcat-overlap) |
 | `fpc-archiver` | Close and archive featured picture candidacies, which is eleven edits across seven pages done by hand otherwise. | [doc](https://commons.wikimedia.org/wiki/User:Wilfredor/fpc-archiver) |

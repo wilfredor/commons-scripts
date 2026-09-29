@@ -545,6 +545,37 @@ t( 'the numbering checkbox is actually wired to the renaming', function () {
 		'a file already on Commons is not in the queue and cannot be renamed' );
 } );
 
+t( 'a hash typed into the name box is explained, not silently eaten', function () {
+	// Reported 2026-09-28: "I could add eg. ## to the filename and the upload
+	// tool would fill them with ascending numbers". A # cannot be part of a
+	// MediaWiki title, so sanitizeTitle turns it into a space, and the box was
+	// deleting the hashes one keystroke at a time and saying nothing at all.
+	// The numbering exists; the box just never pointed at it.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.strictEqual( lib.sanitizeTitle( 'Wien ##.jpg' ), 'Wien.jpg',
+		'the stripping stays: a title cannot carry one' );
+	var handler = source.slice( source.indexOf( "this.fName = new OO.ui.TextInputWidget" ),
+		source.indexOf( 'this.$descList' ) );
+	assert.ok( /row\.hashTyped = row\.fName\.getValue\(\)\.indexOf\( '#' \) !== -1/
+		.test( handler ), 'it is noticed before it is stripped' );
+	// On the ROW, not on the job: it describes what was typed a moment ago and
+	// saveJob would carry it into the next session, where the box no longer
+	// holds a hash and the note would be about nothing.
+	assert.ok( !/job\.hashTyped/.test( source ),
+		'a note about the keystrokes must not survive a reload' );
+	var status = source.slice( source.indexOf( 'Row.prototype.refreshStatus' ),
+		source.indexOf( 'Row.prototype.refreshTitle' ) );
+	assert.ok( /this\.hashTyped && job\.state !== STATES\.DONE/.test( status ) &&
+		/Name the ticked/.test( status ),
+		'and the note says where the numbering actually lives' );
+	// The other end: a name arriving from the numbering itself clears it, or
+	// the row would go on asking for the very thing that just happened.
+	var fields = source.slice( source.indexOf( 'Row.prototype.syncFields = function' ),
+		source.indexOf( 'this.fDate.setValue' ) );
+	assert.ok( /this\.hashTyped = false/.test( fields ) );
+} );
+
 t( 'copying is one door, and its two questions are asked inside', function () {
 	// It was three doors, and which files got written to depended on which one
 	// you came through: the row button meant downwards, one menu entry meant
@@ -1531,6 +1562,42 @@ t( 'a hand-broken settings page falls back to the defaults', function () {
 		assert.strictEqual( out.showLog, false );
 		assert.deepStrictEqual( out.licenses, [] );
 	} );
+} );
+
+t( 'publishing in the order they are listed is on unless it is turned off', function () {
+	assert.strictEqual( lib.parseSettings( '{}' ).publishInOrder, true,
+		'the order a file lands in cannot be put back, so it is the default' );
+	assert.strictEqual(
+		lib.parseSettings( '{"publishInOrder":false}' ).publishInOrder, false,
+		'and three at once is a choice that can be made' );
+	assert.strictEqual(
+		lib.parseSettings( '{"publishInOrder":"no"}' ).publishInOrder, true,
+		'a string is not a boolean' );
+	// It is read through a function of its own, the same shape as the other
+	// two transport settings, so a settings page that never loaded still
+	// behaves as the default rather than as false.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var order = source.slice( source.indexOf( 'function orderWanted()' ),
+		source.indexOf( 'function goingUp(' ) );
+	assert.ok( /return !settings \|\| settings\.publishInOrder !== false;/
+		.test( order ), 'no settings page yet means the default, not off' );
+} );
+
+t( 'the order setting is on the settings panel and is saved', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	// A setting nothing writes is a setting that silently does not exist, which
+	// is how `lang` shipped once already.
+	assert.ok( /settings\.publishInOrder = inOrderBox\.isSelected\(\);/.test( source ),
+		'the box writes the setting' );
+	assert.ok( /inOrderBox\.setSelected\( settings\.publishInOrder !== false \);/
+		.test( source ), 'and the panel shows what is stored' );
+	var wired = source.slice( source.indexOf( '[ themeInput, showLog,' ) );
+	assert.ok( /inOrderBox/.test( wired.slice( 0, 300 ) ),
+		'and changing it schedules the save, like every other box' );
+	assert.ok( /publishInOrder: orderWanted\(\)/.test( source ),
+		'and a bug report says which way it was set' );
 } );
 
 t( 'only values of the right shape are taken from the page', function () {
@@ -3249,7 +3316,131 @@ t( 'puts the number where the pattern asks for it', function () {
 	assert.strictEqual( lib.nameFromPattern( 'Quebec # at dawn', 2, 9, 'jpg' ),
 		'Quebec 3 at dawn.jpg' );
 	assert.strictEqual( lib.nameFromPattern( 'Quebec ### at dawn', 2, 9, 'jpg' ),
-		'Quebec 3 at dawn.jpg', 'the run of hashes is one placeholder' );
+		'Quebec 003 at dawn.jpg', 'the run of hashes is one placeholder, and ' +
+			'how many there are is how wide the number is' );
+} );
+
+t( 'how many hashes were typed is how many digits the number gets', function () {
+	// Asked for on 2026-09-28: "I could add eg. ## to the filename and the
+	// upload tool would fill them with ascending numbers (so ## would turn
+	// into 01, 02 and so on)". It used to give 1, 2, because the width came
+	// only from the size of the group.
+	assert.strictEqual( lib.nameFromPattern( 'Wien ##', 0, 5, 'jpg' ),
+		'Wien 01.jpg' );
+	assert.strictEqual( lib.nameFromPattern( 'Wien ##', 4, 5, 'jpg' ),
+		'Wien 05.jpg' );
+	assert.strictEqual( lib.nameFromPattern( 'Wien ####', 0, 5, 'jpg' ),
+		'Wien 0001.jpg', 'four hashes is four digits' );
+	// The group is still the floor. Two hashes over two hundred files cannot
+	// mean two digits, or the names would not sort.
+	assert.strictEqual( lib.nameFromPattern( 'Wien ##', 0, 250, 'jpg' ),
+		'Wien 001.jpg' );
+	assert.strictEqual( lib.nameFromPattern( 'Wien ##', 0, 1, 'jpg' ),
+		'Wien 01.jpg', 'and one file numbered 01 is a set that will grow' );
+} );
+
+t( 'the pattern box shows an example the tool actually produces', function () {
+	// It shipped advertising 'Wien ## 2023-12-14' while Apply passed the typed
+	// pattern through seriesBase(), whose [\s_-]*\d+$ eats the day off an ISO
+	// date: the preview promised Wien 01 2023-12-14.jpg and the batch came out
+	// Wien 01 2023-12.jpg. Found by two independent readings on 2026-09-28.
+	// Nothing had ever asserted the placeholder, so reverting it left the suite
+	// green.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var m = /placeholder: '([^']*)' \+\s*\n\s*'([^']*)'/.exec(
+		source.slice( source.indexOf( 'dlg.renameButton.on' ) ) );
+	assert.ok( m, 'the pattern box has a placeholder' );
+	var shown = m[ 1 ] + m[ 2 ],
+		example = /or (.+?) to place the number/.exec( shown );
+	assert.ok( example, 'and it shows an example: ' + shown );
+	// The example, through the SAME call the panel's preview makes and the SAME
+	// call Apply now makes. They cannot disagree any more, so one assertion
+	// covers both doors.
+	assert.strictEqual(
+		lib.nameFromPattern( example[ 1 ], 0, 12, 'jpg' ),
+		'Wien 01 2023-12-14.jpg',
+		'the name the box promises is the name it writes' );
+	assert.strictEqual(
+		lib.nameFromPattern( example[ 1 ], 11, 12, 'jpg' ),
+		'Wien 12 2023-12-14.jpg' );
+	// A typed pattern is taken as given. seriesBase is for a FILENAME, and
+	// running it over a pattern is what dropped the date.
+	var number = source.slice( source.indexOf( 'function numberNames(' ),
+		source.indexOf( 'Open the panel on one file' ) );
+	assert.ok( !/seriesBase\(/.test( number ),
+		'numberNames takes the base as it was given' );
+	var apply = source.slice( source.indexOf( "dlg.renameButton.on( 'click'" ),
+		source.indexOf( 'dlg.$rename.append(' ) );
+	assert.ok( /numberNames\( picked, pattern \)/.test( apply ),
+		'and the panel hands it the pattern, not a guess at one' );
+} );
+
+t( 'a counter cannot be wider than the title it has to fit in', function () {
+	// Making the hashes set the width made this reachable: sanitizeTitle cuts a
+	// title at 200 characters from the LEFT, so a counter 201 digits wide was
+	// itself cut and every file in the batch came out with two hundred zeros
+	// and one identical name. That is the exact failure nameFromPattern's own
+	// docblock promises cannot happen.
+	function run( n ) {
+		var p = new Array( n + 1 ).join( '#' );
+		return [ lib.nameFromPattern( p, 0, 5, 'jpg' ),
+			lib.nameFromPattern( p, 1, 5, 'jpg' ) ];
+	}
+	[ 200, 201, 250, 1000 ].forEach( function ( n ) {
+		var pair = run( n );
+		assert.notStrictEqual( pair[ 0 ], pair[ 1 ],
+			n + ' hashes must still number the files apart' );
+	} );
+	assert.strictEqual( lib.nameFromPattern( 'Wien ####', 0, 5, 'jpg' ),
+		'Wien 0001.jpg', 'and a sane width is still honoured exactly' );
+} );
+
+t( 'renumbering a padded set keeps the padding it had', function () {
+	// The two doors disagreed. The rename panel numbered three files to
+	// Wien 01..03 from 'Wien ##'; the copy panel then renumbered the same three
+	// back to Wien 1..3, because a filename cannot carry a hash and that door
+	// took its width from the size of the group alone. Each flip is a real
+	// rename: it throws away what Commons said about the old name.
+	assert.strictEqual( lib.seriesWidth( 'Wien 01.jpg' ), 2 );
+	assert.strictEqual( lib.seriesWidth( 'Wien 007.jpg' ), 3 );
+	assert.strictEqual( lib.seriesWidth( 'Wien.jpg' ), 0, 'no counter, no padding' );
+	assert.strictEqual( lib.seriesWidth( '01.jpg' ), 0,
+		'a name that is only a number keeps it, so it is not a counter' );
+	var name = 'Wien 01.jpg';
+	assert.strictEqual(
+		lib.nameFromPattern( lib.seriesBase( name ), 0, 3, 'jpg',
+			lib.seriesWidth( name ) ),
+		'Wien 01.jpg', 'three files renumbered from a padded name stay padded' );
+	// And the copy panel is what passes it.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var run = source.slice( source.indexOf( 'CopyPanel.prototype.run = function' ),
+		source.indexOf( 'function selectedJobs' ) );
+	assert.ok( /numberNames\( run, seriesBase\( from \), seriesWidth\( from \) \)/
+		.test( run ), 'the filename door takes the counter off and keeps its width' );
+} );
+
+t( 'the hash note goes when the form is rebuilt under it', function () {
+	// It was cleared in syncFields only, and buildForm makes a NEW name box
+	// from a filename that has already been sanitised. So applying a preset
+	// (rebuildForm, then refreshStatus) left the row telling somebody a # had
+	// been taken out of a name with no # on screen anywhere.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var made = source.indexOf( 'this.fName = new OO.ui.TextInputWidget' );
+	assert.ok( made > -1 );
+	assert.ok( /this\.hashTyped = false;/.test( source.slice( made - 700, made ) ),
+		'the box is cleared where it is created, not only where it is synced' );
+	// And the note is painted on the keystroke rather than two wiki requests
+	// later, which is all that used to redraw the row.
+	var handler = source.slice( source.indexOf( 'function onChange( key, getter )' ),
+		source.indexOf( 'this.fName = new OO.ui' ) );
+	assert.ok( handler.indexOf( 'row.refreshStatus();' ) <
+		handler.indexOf( 'checkTitles( [ job ] );' ),
+	'the row is redrawn before the wiki is asked anything' );
+	assert.ok( /If the ' \+\s*\n\s*'# was not a number, write it out/.test( source ),
+		'and a # that was never a counter gets told what to do instead' );
 } );
 
 t( 'the result still goes through the title rules', function () {
@@ -4536,12 +4727,24 @@ function runPump( state ) {
 	].join( '\n' );
 	state.published = [];
 	state.notices = [];
-	state.log = [];
+	// Kept across calls, so "and not again on the next keystroke" is an
+	// assertion about the queue rather than about the harness clearing it.
+	state.log = state.log || [];
 	state.summaries = 0;
 	return new Function( 'state', [
 		'var jobs = state.jobs, paused = state.paused, running = state.running,',
 		'    CONCURRENCY = 3, SETTLE_MS = 1500, STATES = state.STATES,',
-		'    blobs = state.blobs, settings = {}, dialog = null, pumpTimer = null,',
+		'    blobs = state.blobs, settings = state.settings || {},',
+		'    dialog = null, pumpTimer = null,',
+		// Carried between calls, because saying it once is the whole point.
+		'    heldForOrder = state.heldForOrder || null,',
+		// Which files are being sent ahead of time. It is what tells an
+		// UPLOADING row that is only pre-stashing apart from one whose publish
+		// is out, and the order gate reads it for exactly that.
+		'    prestashing = state.prestashing || ( state.prestashing = {} ),',
+		// The rows. Stubs that record, so "the row that is holding the queue
+		// says so, and the one that was stops" is an assertion and not a grep.
+		'    rows = state.rows || ( state.rows = {} ),',
 		// Sending ahead of time ignores `paused` on purpose, so this is the
 		// only thing that stops it while the login is gone.
 		'    sessionLost = !!state.sessionLost;',
@@ -4558,7 +4761,8 @@ function runPump( state ) {
 		// The real one clears the flag as it picks the job up, so one file
 		// asked for by name goes once and not on every pump.
 		'    job.publishNow = false; job.state = STATES.PUBLISHING; }',
-		'function prestashJob( job ) { running++; job.state = STATES.UPLOADING; }',
+		'function prestashJob( job ) { running++; prestashing[ job.id ] = true;',
+		'    job.state = STATES.UPLOADING; }',
 		'function updateSummary() { state.summaries++; }',
 		// Taking the published rows off the list is a thing the real queue
 		// asks for and the harness has no list to take them off.
@@ -4572,8 +4776,18 @@ function runPump( state ) {
 		'var setTimeout = function () { return 1; };',
 		body,
 		'pump();',
+		'state.heldForOrder = heldForOrder;',
 		'state.paused = paused;',
+		// Written back, so "it took a transport with it" is an assertion about
+		// what the queue did rather than about what the harness was handed.
+		'state.running = running;',
 		'state.eligibleSoon = eligibleSoon;',
+		'state.goingUp = goingUp;',
+		'state.earlierPending = earlierPending;',
+		// Whether the queue asked to be woken again. A batch that has work it
+		// cannot start yet MUST arm this, or it stops dead until something on
+		// the page happens to pump it.
+		'state.woken = !!pumpTimer;',
 		'return state;'
 	].join( '\n' ) )( state );
 }
@@ -4790,8 +5004,15 @@ t( 'a finished batch leaves the queue waiting again', function () {
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	var pump = source.slice( source.indexOf( 'function pump()' ),
 		source.indexOf( 'function updateTitle' ) );
-	assert.ok( /!paused && idle && !waking && publishedSinceStart/.test( pump ),
+	assert.ok( /!paused && idle && !held && !waking && publishedSinceStart/.test( pump ),
 		'it pauses only when the work has actually run out' );
+	// `!held` joined it on 2026-09-28. `idle` had been widened to mean "nothing
+	// this call could start", so that a queue waiting for an earlier file still
+	// arms the wake timer, and that widening reached this line too and declared
+	// a batch finished while it was holding a file. The two questions are not
+	// the same one: nothing to start now, and nothing left to do.
+	assert.ok( pump.indexOf( '!!held ||' ) < pump.indexOf( '!held &&' ),
+		'idle counts a held queue in, and the finished test leaves it out' );
 	// Asked of a FLAG, not of the list. A published file leaves the list a few
 	// seconds after it lands, so a batch that tidied itself away before the
 	// last file finished would have left the queue running, and the next
@@ -5271,9 +5492,17 @@ t( 'the ticked files go together, and only them', function () {
 	live.jobs[ 2 ].publishNow = true;
 	live.jobs[ 3 ].publishNow = true;
 	live = runPump( live );
-	assert.deepStrictEqual( live.published, [ 'c', 'd' ],
-		'the ticked ones, in queue order' );
+	// One at a time since 2026-09-28, because the files are published in the
+	// order they are listed. C is the ticked file nearest the top, so C goes
+	// and D waits for it. A, B and E were never asked for and are stepped over.
+	assert.deepStrictEqual( live.published, [ 'c' ], 'the first ticked one' );
 	assert.strictEqual( live.paused, true, 'and the queue is still waiting' );
+
+	live.running = 0;
+	live.jobs[ 2 ].state = PUMP_STATES.DONE;
+	live = runPump( live );
+	assert.deepStrictEqual( live.published, [ 'd' ],
+		'and D follows once C has landed' );
 
 	// And nothing carries on afterwards. The two that went are put back to
 	// NEW by hand, which is where a recoverable refusal leaves a file, so the
@@ -5291,6 +5520,343 @@ t( 'the ticked files go together, and only them', function () {
 	live.jobs[ 3 ].publishNow = true;
 	live = runPump( live );
 	assert.deepStrictEqual( live.published, [ 'd' ] );
+} );
+
+t( 'the batch is published in the order it is listed', function () {
+	// Reported 2026-09-28 by somebody photographing a railway: "the file
+	// '1220 Wien, OeBB CityShuttle 2023-12-14.jpg' was published after
+	// '1230 Wien, Bahnhof Wien Liesing 2023-12-15.jpg', which I usually try to
+	// avoid". Three transports published three files at once, so the order
+	// they landed in was the order the answers came back, and the order they
+	// land in is the order they appear in his upload feed for good.
+	var live = pumpState( [ pumpFile( 'one' ), pumpFile( 'two' ),
+		pumpFile( 'three' ) ] );
+	live = runPump( live );
+	assert.deepStrictEqual( live.published, [ 'one' ],
+		'THE REPORT: one at a time, from the top, not three at once' );
+
+	// The one below does not move while the one above is still going.
+	live.running = 1;
+	live = runPump( live );
+	assert.deepStrictEqual( live.published, [],
+		'and nothing overtakes a file whose publish is still out' );
+
+	live.jobs[ 0 ].state = PUMP_STATES.DONE;
+	live.running = 0;
+	live = runPump( live );
+	assert.deepStrictEqual( live.published, [ 'two' ], 'then the second' );
+
+	live.jobs[ 1 ].state = PUMP_STATES.DONE;
+	live.running = 0;
+	live = runPump( live );
+	assert.deepStrictEqual( live.published, [ 'three' ], 'then the third' );
+} );
+
+t( 'a file still being described is not overtaken by the one below it', function () {
+	// The way the report actually happens. Both files are described, but the
+	// first was edited a moment ago and is inside the settle window, so it is
+	// not ready YET. Asking `ready` alone, the second file went instead and
+	// landed first, which is the out-of-order pair he showed.
+	var live = pumpState( [ pumpFile( 'first', { editedAt: Date.now() } ),
+		pumpFile( 'second' ) ] );
+	live = runPump( live );
+	assert.deepStrictEqual( live.published, [],
+		'the second waits for the first to settle rather than going ahead' );
+	assert.strictEqual( live.woken, true,
+		'and the queue asks to be woken, or the batch stops dead' );
+	assert.strictEqual( live.paused, false,
+		'a queue with work it cannot start yet has not finished' );
+	// A queue where nothing at all is moving is the one that looks broken, so
+	// this case, and only this case, says which file it is waiting for. Once:
+	// pump runs on every keystroke and a three-minute backoff would otherwise
+	// fill the log somebody pastes into a report.
+	var said = live.log.filter( function ( line ) {
+		return /published in order/.test( line );
+	} );
+	assert.strictEqual( said.length, 1, 'it says which file, once' );
+	live = runPump( live );
+	assert.strictEqual( live.log.filter( function ( line ) {
+		return /published in order/.test( line );
+	} ).length, 1, 'and not again on the next keystroke' );
+
+	// A second and a half later, in the order it was listed.
+	live.jobs[ 0 ].editedAt = Date.now() - 5000;
+	live = runPump( live );
+	assert.deepStrictEqual( live.published, [ 'first' ] );
+} );
+
+t( 'a queue holding a file has not finished, whatever the clocks say', function () {
+	// The defect this shipped with, found by a reviewer running the real pump.
+	// A publish whose connection dies has its transport released by
+	// processJob's always() while the row is still PUBLISHING, and goingUp()
+	// holds the queue on it until alreadyPublished() says whether it landed.
+	// So `running` is 0, no clock is set, `idle` is true because nothing can
+	// start, and the end-of-batch block announced "Batch finished", paused
+	// itself, and left the rest of the batch on the server: the check's own
+	// pump() then found a paused queue and started nothing. It is the steady
+	// state of the second half of every ordered batch, one rate limit away.
+	var live = pumpState( [
+		pumpFile( 'landed', { state: PUMP_STATES.DONE } ),
+		pumpFile( 'asking', { state: PUMP_STATES.PUBLISHING, filekey: 'k' } ),
+		pumpFile( 'next', { state: PUMP_STATES.STASHED, filekey: 'k2' } ),
+		pumpFile( 'after', { state: PUMP_STATES.STASHED, filekey: 'k3' } )
+	] );
+	live = runPump( live );
+	assert.deepStrictEqual( live.published, [],
+		'nothing overtakes the file whose fate is unknown' );
+	assert.strictEqual( live.paused, false,
+		'THE BUG: the batch is not finished, two files have not gone' );
+	assert.deepStrictEqual( live.notices, [],
+		'and it does not announce that it is' );
+
+	// And it really does carry on once the answer arrives.
+	live.jobs[ 1 ].state = PUMP_STATES.DONE;
+	live = runPump( live );
+	assert.deepStrictEqual( live.published, [ 'next' ] );
+} );
+
+t( 'the row that is holding the queue says so, and only that row', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	// The log is off by default, so a queue waiting out a three-minute backoff
+	// with every row saying "not sent yet" reads as a tool that has hung.
+	var status = source.slice( source.indexOf( 'Row.prototype.refreshStatus' ),
+		source.indexOf( 'Row.prototype.refreshTitle' ) );
+	assert.ok( /heldForOrder === job\.id/.test( status ),
+		'the note goes on the file the queue is waiting for' );
+	assert.ok( /job\.retryAt && job\.retryAt > Date\.now\(\)/.test( status ),
+		'and that file says it will be tried again, which no row used to' );
+	// Both rows are redrawn when it moves, or the file that HAD the queue
+	// would go on claiming it.
+	var pump = source.slice( source.indexOf( 'function pump()' ),
+		source.indexOf( 'function updateTitle' ) );
+	assert.ok( /\[ wasHeld, heldForOrder \]\.forEach/.test( pump ),
+		'the row that stops holding the queue stops saying it does' );
+} );
+
+t( 'one publish at a time, wherever in the list the other one sits', function () {
+	// The gate shipped looking only UPWARDS, which does not serialise anything.
+	// Found by a reviewer running the reporter's own workflow: his top file had
+	// no description yet, so it was rightly stepped over and the one below went;
+	// he then finished describing it, it looked up, found nothing pending above
+	// it and published alongside. Two publish calls out together is precisely
+	// the state where which file lands first is which answer comes back first.
+	var live = pumpState( [
+		pumpFile( 'top', { meta: { filename: 'top.jpg', licence: 'cc' } } ),
+		pumpFile( 'bottom' )
+	] );
+	live = runPump( live );
+	assert.deepStrictEqual( live.published, [ 'bottom' ],
+		'an undescribed file is stepped over, as it must be' );
+
+	live.jobs[ 0 ].meta.description = 'described at last';
+	live = runPump( live );
+	assert.deepStrictEqual( live.published, [],
+		'THE BUG: it must wait for the one below to land, not go alongside' );
+	assert.strictEqual( live.running, 1, 'one transport, one publish' );
+
+	// And with no timing luck at all: two presses of "Publish anyway", bottom
+	// row first.
+	var asked = pumpState( [ pumpFile( 'one' ), pumpFile( 'two' ),
+		pumpFile( 'three' ) ], true );
+	asked.jobs[ 2 ].publishNow = true;
+	asked = runPump( asked );
+	assert.deepStrictEqual( asked.published, [ 'three' ] );
+	asked.jobs[ 0 ].publishNow = true;
+	asked = runPump( asked );
+	assert.deepStrictEqual( asked.published, [],
+		'and the file asked for second waits for the first to land' );
+} );
+
+t( 'a publish in flight holds the queue even when its own row could not go', function () {
+	// The branch that tells a file being SENT AHEAD OF TIME apart from one being
+	// PUBLISHED. A reviewer proved it untested: inverting `!prestashing[id]`
+	// left the whole suite green, because in every state the old tests used, the
+	// fall-through to ready() happened to give the same answer as the early
+	// return. This is the state that separates them: the publish is out,
+	// processJob has already spent publishNow, and the queue was paused a moment
+	// later, so the row itself is no longer eligible for anything.
+	var live = pumpState( [
+		pumpFile( 'sending', { state: PUMP_STATES.UPLOADING, publishNow: false } ),
+		pumpFile( 'ticked', { publishNow: true } )
+	], true, 1 );
+	live = runPump( live );
+	assert.deepStrictEqual( live.published, [],
+		'nothing goes while a publish is out, whatever its row now says' );
+	assert.strictEqual( live.goingUp( live.jobs[ 0 ] ), true );
+
+	// The control: the SAME row, sent ahead of time instead. Still held, because
+	// it is coming, but now for the other reason.
+	var pre = pumpState( [
+		pumpFile( 'sending', { state: PUMP_STATES.UPLOADING } ),
+		pumpFile( 'ticked' )
+	], false, 1 );
+	pre.prestashing = { sending: true };
+	pre = runPump( pre );
+	assert.strictEqual( pre.goingUp( pre.jobs[ 0 ] ), true,
+		'a file on its way to the stash is coming too' );
+	assert.deepStrictEqual( pre.published, [], 'so the file below waits for it' );
+	// And once it is neither, it stops holding anything.
+	pre.jobs[ 0 ].state = PUMP_STATES.ERROR;
+	pre.prestashing = {};
+	pre = runPump( pre );
+	assert.deepStrictEqual( pre.published, [ 'ticked' ] );
+} );
+
+t( 'the queue explains a hold it cannot otherwise show, and only once', function () {
+	// Three branches of the same block, each of which a reviewer killed by
+	// mutation without the suite noticing.
+	function row( id, into ) {
+		into[ id ] = { refreshed: 0, refreshStatus: function () {
+			this.refreshed++;
+		} };
+	}
+	// A hold on a file whose publish is OUT says nothing: the row already reads
+	// "publishing", and one line per file would fill the log people paste into
+	// a report with a hundred copies of "the setting is on".
+	var flight = pumpState( [
+		pumpFile( 'asking', { state: PUMP_STATES.PUBLISHING, filekey: 'k' } ),
+		pumpFile( 'below' )
+	] );
+	flight = runPump( flight );
+	assert.deepStrictEqual( flight.log.filter( function ( l ) {
+		return /published in order/.test( l );
+	} ), [], 'a hold that the row already shows is not narrated' );
+
+	// A hold on a file that is NOT moving is the one that looks like a hang.
+	var stuck = pumpState( [
+		pumpFile( 'waiting', { retryAt: Date.now() + 180000 } ),
+		pumpFile( 'below' )
+	] );
+	row( 'waiting', stuck.rows = {} );
+	row( 'below', stuck.rows );
+	stuck = runPump( stuck );
+	assert.strictEqual( stuck.log.filter( function ( l ) {
+		return /published in order/.test( l );
+	} ).length, 1, 'it says which file' );
+	assert.strictEqual( stuck.rows.waiting.refreshed, 1,
+		'and redraws that row, because the log is off by default' );
+	assert.strictEqual( stuck.rows.below.refreshed, 0,
+		'not a note on every file that is waiting' );
+
+	// And when the hold moves on, the row that had it stops claiming it.
+	stuck.jobs[ 0 ].retryAt = 0;
+	stuck = runPump( stuck );
+	assert.deepStrictEqual( stuck.published, [ 'waiting' ] );
+	assert.strictEqual( stuck.rows.waiting.refreshed, 2,
+		'the row that stops holding the queue is redrawn too' );
+	assert.strictEqual( stuck.heldForOrder, null, 'and the hold is forgotten' );
+} );
+
+t( 'a clock that went backwards does not freeze the batch behind one row', function () {
+	// notReadyReason asks whether the file was edited less than SETTLE_MS ago by
+	// subtracting, so a timestamp in the FUTURE never leaves that window: the
+	// clock going back an hour, or a record written where the clock was ahead,
+	// left one row permanently unpublishable. goingUp discounts the clock and
+	// says the file is coming, so now every file under it would wait for ever
+	// too, with the wake timer re-asking every two seconds and nothing moving.
+	var live = pumpState( [
+		pumpFile( 'ahead', { editedAt: Date.now() + 3600000 } ),
+		pumpFile( 'below' )
+	] );
+	live = runPump( live );
+	assert.deepStrictEqual( live.published, [ 'ahead' ],
+		'a file edited in the future is not being edited now' );
+} );
+
+t( 'a publish nobody has the answer to yet is still waited for', function () {
+	// A publish whose connection died is checked against Commons before it is
+	// sent again, and that check is a request of its own with no transport held
+	// while it runs. Until it answers, nobody knows whether that file landed.
+	// So the row still says PUBLISHING and the file below still waits, or it
+	// would land in front of one that had already gone up.
+	var live = pumpState( [
+		pumpFile( 'asking', { state: PUMP_STATES.PUBLISHING } ),
+		pumpFile( 'below' )
+	] );
+	live = runPump( live );
+	assert.deepStrictEqual( live.published, [],
+		'nothing overtakes a file whose fate is still being asked about' );
+	assert.strictEqual( live.goingUp( live.jobs[ 0 ] ), true );
+} );
+
+t( 'a file waiting for a person is stepped over, not waited for', function () {
+	// Order must not mean one stuck file holds a hundred behind it. Everything
+	// that needs somebody to come and decide is a file the queue walks past.
+	var reasons = [
+		{ why: 'stopped with an error', extra: { state: PUMP_STATES.ERROR,
+			error: 'Needs a decision' } },
+		{ why: 'a name Commons refuses', extra: { nameProblem: 'blacklisted' } },
+		{ why: 'two files wanting one name', extra: { nameClash: true } },
+		{ why: 'a name already taken', extra: { nameTaken: true } },
+		{ why: 'no description yet', extra: { meta: { filename: 'x.jpg',
+			licence: 'cc' } } },
+		{ why: 'no licence', extra: { meta: { filename: 'x.jpg',
+			description: 'a photograph' } } },
+		{ why: 'bytes this browser no longer has', extra: { noBytes: true } }
+	];
+	reasons.forEach( function ( item ) {
+		var stuck = pumpFile( 'stuck', item.extra ),
+			live = pumpState( [ stuck, pumpFile( 'next' ) ] );
+		if ( item.extra.noBytes ) {
+			delete live.blobs.stuck;
+		}
+		live = runPump( live );
+		assert.deepStrictEqual( live.published, [ 'next' ],
+			item.why + ' must not hold up the file below it' );
+	} );
+} );
+
+t( 'a file being sent ahead of time is waited for, because it is coming', function () {
+	// The one case where "not ready" means "not yet": the bytes of the file
+	// above are on their way to the stash. It will be publishable the moment
+	// they land, so the file below waits for it instead of landing first.
+	var live = pumpState( [
+		pumpFile( 'above', { state: PUMP_STATES.UPLOADING } ),
+		pumpFile( 'below' )
+	], false, 1 );
+	live.prestash = true;
+	// Said explicitly. Without it the row would read as a publish already in
+	// flight, and the test would pass for a reason it is not testing.
+	live.prestashing = { above: true };
+	live = runPump( live );
+	assert.deepStrictEqual( live.published, [],
+		'the file below holds while the one above finishes its transfer' );
+
+	live.jobs[ 0 ].state = PUMP_STATES.STASHED;
+	live.jobs[ 0 ].filekey = 'k';
+	live.prestashing = {};
+	live.running = 0;
+	live = runPump( live );
+	assert.deepStrictEqual( live.published, [ 'above' ], 'and it goes first' );
+} );
+
+t( 'the spare transports go on sending the rest of the batch ahead of time', function () {
+	// The whole reason publishing one at a time costs little. The publish call
+	// is one request against bytes that are already on the server, and the two
+	// transports the publisher is not using keep filling the stash.
+	var live = pumpState( [ pumpFile( 'one' ), pumpFile( 'two' ),
+		pumpFile( 'three' ), pumpFile( 'four' ) ] );
+	live.prestash = true;
+	live.jobs.forEach( function ( job ) {
+		job.nameChecked = true;
+	} );
+	live = runPump( live );
+	assert.deepStrictEqual( live.published, [ 'one' ], 'one publish' );
+	assert.strictEqual( live.running, 3, 'and the other two transports are busy' );
+	assert.deepStrictEqual( live.jobs.slice( 1 ).map( function ( j ) {
+		return j.state;
+	} ), [ PUMP_STATES.UPLOADING, PUMP_STATES.UPLOADING, PUMP_STATES.NEW ],
+	'sending the next two ahead of time' );
+} );
+
+t( 'turning the setting off publishes three at once again', function () {
+	var live = pumpState( [ pumpFile( 'one' ), pumpFile( 'two' ),
+		pumpFile( 'three' ), pumpFile( 'four' ) ] );
+	live.settings = { publishInOrder: false };
+	live = runPump( live );
+	assert.deepStrictEqual( live.published, [ 'one', 'two', 'three' ],
+		'three transports, and whichever answers first lands first' );
 } );
 
 t( 'what the ticked files action would do, file by file', function () {

@@ -164,8 +164,9 @@ This script inverts that order:
 # Pick the files. Nothing is transported yet.
 # Write the metadata immediately, per file, or by copying the fields of one file \
 down to every file below it.
-# Press '''Publish'''. A background queue uploads each file and publishes it as \
-soon as ''its own'' metadata is ready, three files at a time.
+# Press '''Publish'''. A background queue publishes the files one at a time, in \
+the order they are listed, and goes on sending the rest of the batch while you are \
+still typing.
 
 [[File:Batch upload user script on Wikimedia Commons, copying metadata down the queue.jpg|thumb|center|600px|Copying the metadata of one file down the queue, one checkbox per field]]
 
@@ -190,7 +191,7 @@ dialog rather than asking for three hundred files again.
 == Describing a batch of small batches ==
 
 A shoot is rarely one subject. The tool is built for a queue that is several small \
-batches at once, several people photographed at one event, and it offers three \
+batches at once, several people photographed at one event, and it offers several \
 things for that shape:
 
 * '''Copy the fields of one file''' onto the files below it or onto the files you \
@@ -210,6 +211,13 @@ name again for every photograph. The idea is \
 button means those files and says so, "Publish 3 ticked files": only those go, the \
 queue stays waiting, and the files you have not corrected yet are still safe to \
 work on.
+* '''Name a whole set from one pattern''', with '''Name the ticked files'''. Tick \
+the photographs, type the name once, and they are numbered in the order they are \
+listed: "Wien" over twelve files gives "Wien 01.jpg" to "Wien 12.jpg". A '''#''' in \
+the pattern says where the number goes, and how many you type is the fewest digits \
+it will use, so "Wien ## 2023-12-14" gives "Wien 01 2023-12-14.jpg". A set of more \
+than ninety-nine files still gets the third digit it needs to sort. Each file keeps \
+its own extension, so a batch of photographs with one video in it comes out right.
 * '''A preset per file''', from the tag beside its name. The tag says which preset \
 that file carries and pressing it offers the others, under that row, so giving one \
 file a preset in a queue of three hundred is not a drag across the whole list. A \
@@ -230,6 +238,13 @@ is shown before the file is published, with a "Publish anyway" button.
 name that is already taken is known before the upload rather than after.
 * The queue starts paused: nothing leaves the browser until '''Publish''' is \
 pressed, and "Preview wikitext" shows exactly what will be published.
+* Files are published in the order they are listed. That is the order they appear \
+in your upload feed and in other people's watchlists, and nothing can put it back \
+afterwards. One file goes at a time, from the top of the list down. A file waiting \
+for a person, one with no description or with a name Commons refuses, is stepped \
+over rather than waited for, and the file the queue ''is'' waiting for says so on \
+its own row. To publish three at once instead, turn off "Publish the files in the \
+order they are listed" in the settings.
 * Coordinates typed in the '''Location''' field are written into the JPEG itself as \
 well as onto the file page, when the photograph says something different or carries \
 none of its own. The field says so before it happens, and nothing else inside the \

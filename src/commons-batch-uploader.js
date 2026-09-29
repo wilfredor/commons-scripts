@@ -353,6 +353,9 @@
 		// brought back a file that claimed for ever to be uploading, next to
 		// the error that had actually stopped it.
 		prestashing = {},
+		// The file the queue is waiting for before it publishes the next one.
+		// Held only so the log says it once instead of on every keystroke.
+		heldForOrder = null,
 		dialog = null,               // the workspace, once it is on the page
 		overlay = null,
 		folderResumeAvailable = false,
@@ -4815,7 +4818,14 @@
 		if ( job.retryAt && job.retryAt > Date.now() ) {
 			return 'waiting a moment before trying again';
 		}
-		if ( job.editedAt && ( Date.now() - job.editedAt ) < SETTLE_MS ) {
+		// `since >= 0` because a timestamp in the future never leaves this
+		// window: the clock going back an hour, or a record written on a machine
+		// whose clock was ahead, made one row permanently unpublishable. Now
+		// that the files go up in order, one such row would hold every file
+		// under it as well, for ever, with the wake timer re-asking every two
+		// seconds and nothing ever moving.
+		var since = Date.now() - job.editedAt;
+		if ( job.editedAt && since >= 0 && since < SETTLE_MS ) {
 			return 'still being edited';
 		}
 		return null;
@@ -5094,6 +5104,138 @@
 		return ( !paused || job.publishNow ) && eligible( job );
 	}
 
+	/* ------------------------------------------------ publishing in order */
+
+	/*
+	 * A batch goes up in the order it is listed.
+	 *
+	 * Reported 2026-09-28 by somebody uploading a train journey: "the file
+	 * '1220 Wien, ÖBB CityShuttle 2023-12-14.jpg' was published after '1230
+	 * Wien, Bahnhof Wien Liesing 2023-12-15.jpg', which I usually try to
+	 * avoid". He publishes in the order the photographs were taken, and the
+	 * order a file lands in is the order it appears in his upload feed and in
+	 * everybody else's watchlist, for good. Nothing can put it back afterwards.
+	 *
+	 * Three transports published three files at once, so which of the three
+	 * landed first was whichever answer came back first, and a file whose
+	 * description was typed a second later overtook the one above it. He said
+	 * what the fix is worth: "I would not mind waiting a few moments longer."
+	 *
+	 * So one file is published at a time, and it is always the topmost file
+	 * that is going up. The other two transports are not idle: they go on
+	 * sending the rest of the batch to the stash ahead of time, which is where
+	 * nearly all of the waiting was. The publish call itself is one request
+	 * against bytes that are already on the server.
+	 */
+	function orderWanted() {
+		return !settings || settings.publishInOrder !== false;
+	}
+
+	/**
+	 * Whether this file is on its way up in this run, wherever it has got to.
+	 *
+	 * The question a waiting file has to ask about the ones above it, and it is
+	 * NOT `ready`: a file already on its way is not ready, a file whose
+	 * description settled a moment ago is not ready yet, and both of them are
+	 * going. So the two clocks are discounted and the transport state is set
+	 * aside, exactly as eligibleSoon() does it, and what is left is the
+	 * decision rather than the mechanism.
+	 *
+	 * Everything that needs a person is false here, and that is what stops one
+	 * stuck file holding up the rest for ever: a file with an error, a name
+	 * Commons refuses, a clash, no description, no licence, or bytes this
+	 * browser no longer has, is a file the queue steps around. So is a file
+	 * nobody asked for while the queue is waiting, which is what lets "Publish
+	 * the ticked files" step over the unticked ones above them.
+	 *
+	 * @param {Object} job
+	 * @return {boolean}
+	 */
+	function goingUp( job ) {
+		if ( job.cancelled || job.state === STATES.DONE ) {
+			return false;
+		}
+		if ( publishInFlight( job ) ) {
+			return true;                     // its publish call is already out
+		}
+		if ( job.state === STATES.ERROR ) {
+			return false;                    // waiting for a person, not a turn
+		}
+		var asked = {};
+		Object.keys( job ).forEach( function ( key ) {
+			asked[ key ] = job[ key ];
+		} );
+		asked.retryAt = 0;
+		asked.editedAt = 0;
+		// Being sent ahead of time is not a reason to think a file is not
+		// coming: it is the reason to think it is.
+		asked.state = fullyStashed( job ) ? STATES.STASHED : STATES.NEW;
+		return !!ready( asked );
+	}
+
+	/**
+	 * Whether this file's own publish call is out right now.
+	 *
+	 * Read off the state rather than a flag of its own, because the state is
+	 * what the row shows and the two must not be able to disagree. `prestashing`
+	 * is what tells a file being sent ahead of time apart from one being
+	 * published, and refreshStatus asks it the same way.
+	 *
+	 * It stays true while a publish that lost its connection is checked against
+	 * Commons: processJob's always() has already given the transport back, but
+	 * until alreadyPublished() answers nobody knows whether that file landed,
+	 * and a file let past in the meantime could land in front of one that had.
+	 *
+	 * @param {Object} job
+	 * @return {boolean}
+	 */
+	function publishInFlight( job ) {
+		return job.state === STATES.PUBLISHING ||
+			( job.state === STATES.UPLOADING && !prestashing[ job.id ] );
+	}
+
+	/**
+	 * The file that has to be published before this one, if there is one.
+	 *
+	 * @param {Object} job
+	 * @return {Object|null}
+	 */
+	function earlierPending( job ) {
+		if ( !orderWanted() ) {
+			return null;
+		}
+		var i;
+		// ONE publish at a time, wherever in the list it sits. This is not the
+		// same question as the scan below, and the first version of this shipped
+		// with only the scan, which does not work: a file becomes publishable
+		// AFTER a file below it has already started, looks up, finds nothing
+		// pending above it and goes at once. Two publish calls are then out
+		// together and which lands first is which answer comes back first,
+		// which is the entire defect this exists to stop.
+		//
+		// Found by running the reporter's own workflow against it: his top file
+		// had no description yet, so it was rightly stepped over and the one
+		// below went; he then finished describing it and it published alongside.
+		// Pressing "Publish anyway" on a low row and then on a high one did it
+		// with no timing luck at all.
+		for ( i = 0; i < jobs.length; i++ ) {
+			if ( jobs[ i ] !== job && publishInFlight( jobs[ i ] ) ) {
+				return jobs[ i ];
+			}
+		}
+		// And among the files that could go now, the topmost goes first. Asked
+		// only of the topmost file that could go, because if that one has to
+		// wait then so does everything under it: whatever is holding it back
+		// sits above it, and therefore above them too.
+		var at = jobs.indexOf( job );
+		for ( i = 0; i < at; i++ ) {
+			if ( goingUp( jobs[ i ] ) ) {
+				return jobs[ i ];
+			}
+		}
+		return null;
+	}
+
 	function pump() {
 		// NOT wrapped in a check on `paused`. ready() already holds that check,
 		// and it holds the exception to it: a file asked for by name with
@@ -5102,9 +5244,18 @@
 		// those buttons said what they would do and then did nothing until the
 		// whole queue was started too, which is the second press this file has
 		// twice been fixed to remove.
+		var held = null;
 		while ( running < CONCURRENCY ) {
 			var next = jobs.filter( ready )[ 0 ];
 			if ( !next ) {
+				break;
+			}
+			// One publish at a time when the order matters, and always the
+			// topmost. Nothing else has to be arranged for that: the file just
+			// started is above every file still waiting, so the next turn
+			// round this loop finds itself behind it and stops.
+			held = earlierPending( next );
+			if ( held ) {
 				break;
 			}
 			processJob( next );
@@ -5124,7 +5275,27 @@
 		// backoff expiring, or metadata that has settled. Waking says there is
 		// such a thing pending, which is the difference between a queue that
 		// has finished and one that is between two beats of the same batch.
-		var idle = running === 0 && !jobs.some( ready ) &&
+		// A queue held for its own order counts as idle, because idle here
+		// means "nothing this call could start", and that is what arms the
+		// two-second wake below. Without it a batch waiting out an earlier
+		// file's backoff stopped dead until something on the page happened to
+		// pump it again.
+		//
+		// `held` is then kept OUT of the end-of-batch pause, below. This first
+		// shipped with a comment arguing the pause could not misfire, on the
+		// grounds that a file being waited for while nothing runs must be
+		// sitting on one of the two clocks, which `waking` would catch. That
+		// was wrong, and goingUp() says why forty lines up: a publish whose
+		// connection died has its transport released by processJob's always()
+		// while the row is still PUBLISHING, and it is held on deliberately
+		// until alreadyPublished() says whether it landed. So `running` is 0,
+		// no clock is set, and the queue announced "Batch finished", paused
+		// itself, and left the rest of the batch sitting on the server with
+		// nothing able to start it: the check's own pump() then found a paused
+		// queue. It is the steady state of the second half of every ordered
+		// batch, one rate limit away. A queue with a file it is waiting for has
+		// not finished, whatever the clocks say.
+		var idle = running === 0 && ( !!held || !jobs.some( ready ) ) &&
 				!jobs.some( stashEligible ),
 			waking = jobs.some( function ( j ) {
 				return ( j.retryAt && j.retryAt > Date.now() ) ||
@@ -5147,7 +5318,7 @@
 		// straight up. That is exactly the defect this block exists to stop,
 		// reported on 2026-09-04, and it would have come back through the door
 		// the tidying opened.
-		if ( !paused && idle && !waking && publishedSinceStart ) {
+		if ( !paused && idle && !held && !waking && publishedSinceStart ) {
 			paused = true;
 			publishedSinceStart = false;
 			logEvent( 'batch finished, the queue is waiting again' );
@@ -5161,6 +5332,38 @@
 		// catches the rows that were already published when the queue came
 		// back, and the case where the setting was switched on later.
 		tidySoon();
+		// Only when the file being waited for is not moving. A queue held
+		// behind a publish that is in flight explains itself: that file's own
+		// "publish start" is the line above, and saying so again would put one
+		// line per file into the log somebody pastes into a bug report, which
+		// is a hundred lines saying the setting is on. A file held behind a
+		// backoff or a settle window is the one that looks like a queue that
+		// has stopped, and that is the one worth a line.
+		//
+		// Once per hold, not once per pump: this runs on every keystroke, and a
+		// three-minute backoff would otherwise write it a hundred times. Once
+		// per HOLD and not once per file: a file held, then sent ahead of time,
+		// then held again by the same backoff is two holds and says so twice.
+		var stalled = held && ( held.state === STATES.NEW ||
+				held.state === STATES.STASHED ) ? held : null;
+		if ( heldForOrder !== ( stalled ? stalled.id : null ) ) {
+			var wasHeld = heldForOrder;
+			heldForOrder = stalled ? stalled.id : null;
+			if ( stalled ) {
+				logEvent( 'the files are published in order, so the queue is ' +
+					'waiting for this one', {}, stalled.meta.filename );
+			}
+			// The log is off by default, so the row has to carry it too. One
+			// row, not a note on each of the forty that are waiting: the queue
+			// is waiting for THIS file, and that is the row to look at. Both
+			// are redrawn, so the one that has stopped holding the queue stops
+			// saying that it does.
+			[ wasHeld, heldForOrder ].forEach( function ( id ) {
+				if ( id && rows[ id ] ) {
+					rows[ id ].refreshStatus();
+				}
+			} );
+		}
 		if ( idle && waking && !pumpTimer ) {
 			pumpTimer = setTimeout( function () {
 				pumpTimer = null;
@@ -5445,6 +5648,7 @@
 		add( 'chunk', humanBytes( chunkBytes() ) );
 		add( 'concurrency', CONCURRENCY );
 		add( 'prestash', prestashWanted() ? 'on' : 'off' );
+		add( 'publishInOrder', orderWanted() ? 'on' : 'off' );
 		add( 'keepBytes', keepBytesWanted ? 'on' : 'off' );
 		add( 'downlink', conn.downlink ? conn.downlink + 'Mbit' : undefined );
 		add( 'effectiveType', conn.effectiveType );
@@ -5463,6 +5667,7 @@
 			chunk: humanBytes( chunkBytes() ),
 			concurrency: CONCURRENCY,
 			prestash: prestashWanted() ? 'on' : 'off',
+			publishInOrder: orderWanted() ? 'on' : 'off',
 			keepBytes: keepBytesWanted ? 'on' : 'off',
 			downlink: conn.downlink ? conn.downlink + 'Mbit' : undefined,
 			effectiveType: conn.effectiveType,
@@ -6556,22 +6761,25 @@
 	 * the description to every file below the first, so the titles would all
 	 * collide. Here it is the other way round, an option applied to the group
 	 * you chose, which is what a set of photographs of one subject actually
-	 * wants. "Musée des Ursulines" over five files gives "Musée des Ursulines
-	 * 01.jpg" to "Musée des Ursulines 05.jpg", padded to the width the count
+	 * wants. "Musée des Ursulines" over twelve files gives "Musée des Ursulines
+	 * 01.jpg" to "Musée des Ursulines 12.jpg", padded to the width the count
 	 * needs so they sort correctly.
+	 *
+	 * How many digits the counter gets is the wider of two answers: enough for
+	 * the group, and as many # as were typed. "Quebec ##" over five files gives
+	 * Quebec 01 to Quebec 05, because somebody who writes two hashes has said
+	 * what they want the names to look like and a set that grows to twelve
+	 * later should not re-sort itself. Asked for on 2026-09-28 by a user who
+	 * expected exactly that and got Quebec 1.
 	 *
 	 * @param {string} pattern Base name, with or without a # placeholder
 	 * @param {number} index Zero-based position in the group
 	 * @param {number} total Size of the group
 	 * @param {string} extension Kept from the original file
+	 * @param {number} [minWidth] A width the caller already knows it needs
 	 * @return {string}
 	 */
-	function nameFromPattern( pattern, index, total, extension ) {
-		var width = String( total ).length,
-			counter = String( index + 1 );
-		while ( counter.length < width ) {
-			counter = '0' + counter;
-		}
+	function nameFromPattern( pattern, index, total, extension, minWidth ) {
 		var base = String( pattern || '' ).trim();
 		// Typing the extension into the pattern is the obvious thing to do and
 		// it used to publish "Musee 01.jpg.jpg", or "Musee.JPG 005.jpg" when
@@ -6593,7 +6801,24 @@
 		// a rename.
 		var at = base.indexOf( '#' ),
 			marked = at !== -1,
-			tail = marked ? base.slice( at ).replace( /#+/, counter ) : ' ' + counter,
+			// The run of hashes is ONE placeholder, and its length is how wide
+			// the number is asked to be. The group's own width is the floor:
+			// a single # over two hundred files still has to reach 200, or the
+			// names would not sort.
+			asked = marked ? /^#+/.exec( base.slice( at ) )[ 0 ].length : 0,
+			// Capped, because `asked` is whatever somebody held the key down
+			// for. sanitizeTitle cuts a title at 200 characters from the LEFT,
+			// so a counter 201 digits wide was itself cut: two hundred zeros
+			// for every file in the batch, one identical name each, which is
+			// the exact failure the paragraph above promises cannot happen.
+			// Twenty digits is more than any batch on Commons can need.
+			width = Math.min( 20,
+				Math.max( String( total ).length, asked, minWidth || 0 ) ),
+			counter = String( index + 1 );
+		while ( counter.length < width ) {
+			counter = '0' + counter;
+		}
+		var tail = marked ? base.slice( at ).replace( /#+/, counter ) : ' ' + counter,
 			head = marked ? base.slice( 0, at ) : base,
 			room = 200 - tail.length;
 		if ( head.length > room ) {
@@ -6970,6 +7195,7 @@
 			reuseCategories: true,
 			keepBytes: true,                 // copy the files into the browser
 			prestash: true,                  // send the bytes before they are needed
+			publishInOrder: true,            // one at a time, top of the list first
 			tidyPublished: true,             // finished work leaves the list
 			chunkSize: DEFAULT_CHUNK,        // how much goes in one request
 			licenses: [],                    // the licence list, seeded from LICENSES
@@ -7015,7 +7241,7 @@
 		}
 		[ 'showLog', 'showNearby', 'showAllFields',
 			'reuseCategories', 'sortLanguages', 'keepBytes', 'licensesSeeded',
-			'prestash', 'tidyPublished' ].forEach( function ( key ) {
+			'prestash', 'publishInOrder', 'tidyPublished' ].forEach( function ( key ) {
 				if ( typeof stored[ key ] === 'boolean' ) {
 					out[ key ] = stored[ key ];
 				}
@@ -8424,6 +8650,23 @@
 		if ( job.nameProblem ) {
 			notes.push( job.nameProblem );
 		}
+		// Why a queue that looks stopped is not. Pre-change the other thirty-
+		// nine files carried on regardless; now they wait for this one, and a
+		// three-minute backoff with every row saying "not sent yet" and nothing
+		// else reads as a tool that has hung.
+		if ( job.state !== STATES.DONE && job.retryAt && job.retryAt > Date.now() ) {
+			notes.push( 'Waiting a moment before trying again' );
+		}
+		if ( heldForOrder === job.id && job.state !== STATES.DONE ) {
+			notes.push( 'The files are published in the order they are listed, ' +
+				'so the rest of the queue is waiting for this one.' );
+		}
+		if ( this.hashTyped && job.state !== STATES.DONE ) {
+			notes.push( 'A # cannot be part of a title, so it has been taken ' +
+				'out. To number a set, tick the files and press ' +
+				'"Name the ticked files": ## there becomes 01, 02, 03. If the ' +
+				'# was not a number, write it out, as in "C sharp".' );
+		}
 		if ( job.nameTaken && job.state !== STATES.DONE ) {
 			// "Name already taken on Commons" described the wiki and said
 			// nothing about what the queue was going to do about it, which
@@ -8643,6 +8886,11 @@
 					// old name as well, when it was the name Commons refused.
 					job.prestashFailed = false;
 					forgetNameVerdicts( job );
+					// Before checkTitles, which only redraws the row from
+					// inside a .then() on two wiki requests. The note about a
+					// typed # was arriving a tick late because of it, and on
+					// the first # of a session it waited for the network.
+					row.refreshStatus();
 					checkTitles( [ job ] );
 				}
 				if ( key === 'categories' ) {
@@ -8653,8 +8901,23 @@
 			};
 		}
 
+		// The box is being created from m.filename, which has been through
+		// sanitizeTitle and therefore holds no hash. Clearing it in syncFields
+		// alone was not enough: buildForm makes a NEW box, so applying a preset
+		// (rebuildForm, then refreshStatus) left the row telling somebody that
+		// a # had been taken out of a name with no # on screen anywhere.
+		this.hashTyped = false;
 		this.fName = new OO.ui.TextInputWidget( { value: m.filename } );
 		this.fName.on( 'change', onChange( 'filename', function () {
+			// Somebody who types "Wien ##" here has asked for a numbered set,
+			// which is what "Name the ticked files" does, and this box was
+			// deleting the hashes one keystroke at a time and saying nothing:
+			// a # cannot be part of a MediaWiki title, so sanitizeTitle turns
+			// it into a space. The stripping stays, the silence does not. Kept
+			// on the ROW rather than on the job, because it describes what was
+			// typed a moment ago and must not survive a reload.
+			// Reported 2026-09-28: "I could add eg. ## to the filename".
+			row.hashTyped = row.fName.getValue().indexOf( '#' ) !== -1;
 			// A name typed by hand went to the API untouched, so a bracket or a
 			// colon produced an "illegal-filename" only after the transfer.
 			return sanitizeTitle( row.fName.getValue() );
@@ -9810,6 +10073,11 @@
 	};
 
 	Row.prototype.syncFields = function ( m ) {
+		// The name is arriving from somewhere else, so whatever hashes were
+		// typed into the box are not what it says any more. "Name the ticked
+		// files" comes through here, and it is the very thing the note asks
+		// the reader to go and press.
+		this.hashTyped = false;
 		this.fName.setValue( m.filename );
 		// The description editor is rebuilt rather than set. It is a list.
 		this.fDate.setValue( m.date || '' );
@@ -10132,8 +10400,8 @@
 	 * it. The width of the counter comes from how many files there are, so a
 	 * hundred files sort correctly in every list that shows them.
 	 *
-	 * @param {Object[]} run The files to name, in the order they are numbered
-	 * @param {Object} source The file whose name is the base
+	 * @param {string} filename
+	 * @return {string}
 	 */
 	function seriesBase( filename ) {
 		var name = String( filename || '' ).trim(),
@@ -10145,14 +10413,46 @@
 	}
 
 	/**
-	 * @param {Object[]} run The files to name, in the order they are numbered
-	 * @param {string} baseName The name the series is built from
+	 * How many digits a name already spends on its counter.
+	 *
+	 * "Wien 01.jpg" is a set padded to two, and renumbering it from the copy
+	 * panel used to hand it back as "Wien 1.jpg", because that door takes its
+	 * width from the size of the group alone. Three files then flipped between
+	 * 01 and 1 depending on which door was used, and each flip is a real
+	 * rename: it clears what Commons said about the old name and asks again.
+	 *
+	 * @param {string} filename
+	 * @return {number} 0 when it carries no counter
 	 */
-	function numberNames( run, baseName ) {
-		var base = seriesBase( baseName );
+	function seriesWidth( filename ) {
+		var name = String( filename || '' ).trim(),
+			dot = name.lastIndexOf( '.' ),
+			current = dot > 0 ? name.slice( 0, dot ) : name,
+			m = /(\d+)$/.exec( current );
+		// A name that is ONLY a number keeps it, so it is not a counter and its
+		// width is not a padding to preserve. Same rule as seriesBase().
+		return ( m && current.replace( /[\s_-]*\d+$/, '' ).trim() ) ? m[ 1 ].length : 0;
+	}
+
+	/**
+	 * `base` is taken AS GIVEN. It used to go through seriesBase() here, which
+	 * exists to take a counter off a filename, and the rename panel hands this
+	 * a pattern somebody has just typed. So the panel showed "Wien 01
+	 * 2023-12-14.jpg" in its own preview and then wrote "Wien 01 2023-12.jpg":
+	 * the [\s_-]*\d+$ that strips a counter also eats the day off an ISO date,
+	 * and every name in the set came out a day short. Reported by two readings
+	 * of the same panel on 2026-09-28, against the example the placeholder
+	 * itself offers. The preview and this now run the same string through the
+	 * same function, which is the only way the two cannot drift.
+	 *
+	 * @param {Object[]} run The files to name, in the order they are numbered
+	 * @param {string} base The pattern, exactly as it was given
+	 * @param {number} [minWidth] Padding the caller wants kept
+	 */
+	function numberNames( run, base, minWidth ) {
 		run.forEach( function ( job, i ) {
 			job.meta.filename = nameFromPattern( base, i, run.length,
-				extensionOf( job.meta.filename ) );
+				extensionOf( job.meta.filename ), minWidth );
 			// The warnings were about the old name, and a name Commons refused
 			// must not keep the file out of the queue once it has changed.
 			job.warnings = null;
@@ -10617,9 +10917,13 @@
 			applyCopiedMeta( job, source.meta, fields );
 		} );
 		if ( numbering ) {
-			numberNames( run, source.external ?
+			// A filename, not a typed pattern, so the counter on the end of it
+			// is taken off before it becomes the base, and the width it was
+			// padded to is kept.
+			var from = source.external ?
 				String( source.name || '' ).replace( /^File:/i, '' ) :
-				source.meta.filename );
+				source.meta.filename;
+			numberNames( run, seriesBase( from ), seriesWidth( from ) );
 		}
 		var $undo = $( '<a>' ).attr( 'href', '#' ).text( 'Undo' )
 			.on( 'click', function ( e ) {
@@ -12660,7 +12964,8 @@
 			dlg.$stickyPanels.append( dlg.$rename );
 			dlg.$rename.empty().show();
 			var input = new OO.ui.TextInputWidget( {
-				placeholder: 'e.g. Musée des Ursulines, or Quebec #  to place the number'
+				placeholder: 'e.g. Musée des Ursulines, or Wien ## 2023-12-14 ' +
+					'to place the number'
 			} );
 			var sample = new OO.ui.LabelWidget( { label: '' } );
 			var heading = $( '<div>' ).addClass( 'cbu-nearby-head' );
@@ -12970,6 +13275,7 @@
 			showNearby = new OO.ui.CheckboxInputWidget(),
 			keepBytesBox = new OO.ui.CheckboxInputWidget(),
 			prestashBox = new OO.ui.CheckboxInputWidget(),
+			inOrderBox = new OO.ui.CheckboxInputWidget(),
 			tidyBox = new OO.ui.CheckboxInputWidget(),
 			langInput = makeLanguageInput( '' ),
 			chunkInput = new OO.ui.DropdownInputWidget( { options: [
@@ -13005,6 +13311,7 @@
 			showNearby.setSelected( settings.showNearby !== false );
 			keepBytesBox.setSelected( settings.keepBytes !== false );
 			prestashBox.setSelected( settings.prestash !== false );
+			inOrderBox.setSelected( settings.publishInOrder !== false );
 			tidyBox.setSelected( settings.tidyPublished !== false );
 			chunkInput.setValue( CHUNK_CHOICES[ settings.chunkSize ] ?
 				settings.chunkSize : DEFAULT_CHUNK );
@@ -13037,6 +13344,7 @@
 			settings.showNearby = showNearby.isSelected();
 			settings.keepBytes = keepBytesBox.isSelected();
 			settings.prestash = prestashBox.isSelected();
+			settings.publishInOrder = inOrderBox.isSelected();
 			settings.tidyPublished = tidyBox.isSelected();
 			settings.chunkSize = chunkInput.getValue();
 			// An empty box hands the choice back to the interface language; a
@@ -13080,7 +13388,7 @@
 		}
 
 		[ themeInput, showLog, showAllFields, reuseCats, sortLangs, showNearby,
-			keepBytesBox, prestashBox, tidyBox, chunkInput
+			keepBytesBox, prestashBox, inOrderBox, tidyBox, chunkInput
 			]
 			.forEach( function ( widget ) {
 				widget.on( 'change', readSettingsForm );
@@ -13228,7 +13536,8 @@
 			// The card began as one storage checkbox, and the name it kept
 			// disowned the two settings in it that are about SENDING bytes
 			// rather than keeping them, the request size and the head start.
-			label: 'What is sent, what is kept, and where',
+			// The order the files are published in joined them on 2026-09-28.
+			label: 'What is sent, in what order, and what is kept',
 			items: [
 				new OO.ui.FieldLayout( chunkInput, {
 					label: 'How much to send in one request',
@@ -13266,6 +13575,26 @@
 						'before you have decided anything, and Commons keeps a ' +
 						'stashed file for about six hours, after which it is ' +
 						'simply sent again.'
+				} ),
+				new OO.ui.FieldLayout( inOrderBox, {
+					label: 'Publish the files in the order they are listed',
+					align: 'inline',
+					classes: [ 'cbu-opt' ],
+					help: 'The order a file lands in is the order it appears ' +
+						'in your upload feed and in other people\'s ' +
+						'watchlists, and nothing can put it back afterwards. ' +
+						'With this on, one file is published at a time, from ' +
+						'the top of the list down, so a batch sorted by the ' +
+						'day the photographs were taken reaches Commons in ' +
+						'that day order. With "Send the files as soon as they ' +
+						'are added" on, which it is unless you turned it off, ' +
+						'the transports this one is not using go on sending ' +
+						'the rest of the batch, which is where nearly all of ' +
+						'the waiting is; with it off, one file goes at a time ' +
+						'from beginning to end and a large batch takes ' +
+						'noticeably longer. Turn this off to publish three at ' +
+						'once and let them land in whichever order Commons ' +
+						'answers.'
 				} ),
 				new OO.ui.FieldLayout( keepBytesBox, {
 					label: 'Keep a copy of the files in this browser',
@@ -14427,6 +14756,7 @@
 			genericName: genericName,
 			deletedVersions: deletedVersions,
 			seriesBase: seriesBase,
+			seriesWidth: seriesWidth,
 			templateSpec: templateSpec,
 			canonicalTemplate: canonicalTemplate,
 			splitTemplateParts: splitTemplateParts,
