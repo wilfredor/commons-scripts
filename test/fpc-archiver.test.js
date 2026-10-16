@@ -450,6 +450,66 @@ test( 'every combination of tally, gallery and nominator reads cleanly', functio
     } );
 } );
 
+test( 'the tally and the gallery go into the template, not after it', function () {
+    // {{FPpromotion}} and {{FPpromotionSet2}} took support, oppose, neutral,
+    // gallerypage and gallerysection on 16 October 2026.
+    assert.strictEqual(
+        A.promotionParams( { support: 25, oppose: 2, neutral: 1 },
+            'Places/Architecture/Bridges#United Kingdom' ),
+        '|support=25|oppose=2|neutral=1' +
+        '|gallerypage=Places/Architecture/Bridges|gallerysection=United Kingdom' );
+    // Zero is written out. The box says how the vote went, and "0 oppose" is
+    // part of that.
+    assert.strictEqual( A.promotionParams( { support: '11', oppose: '', neutral: undefined }, '' ),
+        '|support=11|oppose=0|neutral=0' );
+    assert.strictEqual( A.promotionParams( null, 'Sports#Individual_sports' ),
+        '|gallerypage=Sports|gallerysection=Individual sports' );
+} );
+
+test( 'the template parameters leave out what the sentence used to leave out', function () {
+    // 0/0/0 is a missing result box, and null is a nomination with an
+    // alternative whose votes were split. A page without a section is the
+    // page-top link this replaces.
+    [ null, {}, { support: 0, oppose: 0, neutral: 0 }, { support: 0, oppose: 3 } ]
+        .forEach( function ( c ) {
+            [ '', null, 'Sports', 'Sports#', '#Sports' ].forEach( function ( t ) {
+                assert.strictEqual( A.promotionParams( c, t ), '',
+                    JSON.stringify( [ c, t ] ) );
+            } );
+        } );
+} );
+
+test( 'a pipe in a section name cannot start another parameter', function () {
+    assert.strictEqual( A.promotionParams( null, 'Animals/Birds#Rollers | Coraciidae' ),
+        '|gallerypage=Animals/Birds|gallerysection=Rollers &#124; Coraciidae' );
+    // Commons:Featured pictures/Fungi, "Family : ''incertae sedis''". The
+    // anchor is built from the heading as it reads.
+    assert.strictEqual( A.promotionParams( null, "Fungi#Family : ''incertae sedis''" ),
+        '|gallerypage=Fungi|gallerysection=Family : incertae sedis' );
+    assert.strictEqual( A.galleryLink( "Fungi#Family : ''incertae sedis''" ),
+        '[[Commons:Featured pictures/Fungi#Family : incertae sedis|Fungi › Family : incertae sedis]]' );
+    assert.strictEqual( A.promotionParams( null, "Fungi#''''" ), '' );
+} );
+
+test( 'a notice with or without the new parameters is already there', function () {
+    var head = '{{FPpromotion|File:Berwick bridge.jpg|subpage=File:Berwick bridge.jpg';
+    // As FPCBot and every notice before October 2026 wrote it.
+    assert.ok( A.noticeAlreadyThere( head,
+        'x\n{{FPpromotion|File:Berwick_bridge.jpg|subpage=File:Berwick bridge.jpg}} /sig' ) );
+    // As this script writes it now.
+    assert.ok( A.noticeAlreadyThere( head,
+        '{{FPpromotion|File:Berwick bridge.jpg|subpage=File:Berwick bridge.jpg' +
+        '|support=9|oppose=0|neutral=0}}' ) );
+    // A renomination is a different notice.
+    assert.ok( !A.noticeAlreadyThere( head,
+        '{{FPpromotion|File:Berwick bridge.jpg|subpage=File:Berwick bridge.jpg/2}}' ) );
+    assert.ok( !A.noticeAlreadyThere( head, '' ) );
+    assert.ok( !A.noticeAlreadyThere( '{{FPpromotion|Pine Trees screen|subpage=Set/Pine Trees screen',
+        '{{FPpromotionSet2|Pine Trees screen|subpage=Set/Pine Trees screen}}' ) );
+    assert.ok( A.noticeAlreadyThere( '{{FPpromotionSet2|Pine Trees screen|subpage=Set/Pine Trees screen',
+        '{{FPpromotionSet2|Pine Trees screen|subpage=Set/Pine Trees screen|gallerypage=Plants}}' ) );
+} );
+
 test( 'the promoted file is the one alternative= names, as a title', function () {
     // Confirm used to write alternative= into the result and then promote the
     // original, because only Archive and Close switched to the winner.
@@ -833,8 +893,102 @@ test( 'no tally, no claim', function () {
     assert.strictEqual( M.voteMargin( null ), '' );
 } );
 
+/* ---------------- the nominator's notice, as saved ---------------- */
+group( 'Promotion notice on the nominator\'s talk page' );
+
+// A talk page and a nomination behind a fake mw.Api, so the text that would
+// be saved can be read back. The nominator is the first author of the
+// nomination page.
+function noticeRun( talkText, entry, counts, target ) {
+    var saved = [],
+        api = {
+            get: function ( q ) {
+                var pages = q.rvlimit === 1 ?
+                    [ { title: q.titles, revisions: [ { user: 'Benjism89' } ] } ] :
+                    [ { title: q.titles, revisions: [ { timestamp: '2026-10-16T00:00:00Z',
+                        slots: { main: { content: talkText } } } ] } ];
+                return Promise.resolve( { query: { pages: pages } } );
+            },
+            postWithToken: function ( type, p ) {
+                saved.push( p.text );
+                return Promise.resolve( { edit: { result: 'Success' } } );
+            }
+        };
+    return A.notifyNominator( entry.files, entry, 'Closer', api, target, counts )
+        .then( function ( r ) { return { result: r, saved: saved }; } );
+}
+
+var asyncTests = [];
+function testAsync( name, fn ) { asyncTests.push( { name: name, fn: fn } ); }
+
+testAsync( 'a single picture gets the tally and the gallery inside the template', function () {
+    return noticeRun( 'Hello.', {
+        nomPage: 'Commons:Featured picture candidates/File:Berwick bridge.jpg/2',
+        files: [ 'File:Berwick bridge.jpg' ]
+    }, { support: 25, oppose: 2, neutral: 1 }, 'Places/Architecture/Bridges#United Kingdom' )
+        .then( function ( r ) {
+            assert.strictEqual( r.saved.length, 1 );
+            assert.strictEqual( r.saved[ 0 ], 'Hello.\n\n== FP Promotion: Berwick bridge ==\n' +
+                '{{FPpromotion|File:Berwick bridge.jpg|subpage=File:Berwick bridge.jpg/2' +
+                '|support=25|oppose=2|neutral=1' +
+                '|gallerypage=Places/Architecture/Bridges|gallerysection=United Kingdom}} /~~~~' );
+        } );
+} );
+
+testAsync( 'a set gets them inside its own template', function () {
+    return noticeRun( '', {
+        nomPage: 'Commons:Featured picture candidates/Set/Cypraeidae shells',
+        files: [ 'File:A.jpg', 'File:B.jpg' ], isSet: true
+    }, { support: 18, oppose: 0, neutral: 0 }, 'Animals/Molluscs#Sea snails' )
+        .then( function ( r ) {
+            assert.strictEqual( r.saved.length, 1 );
+            assert.ok( /\n\{\{FPpromotionSet2\|Cypraeidae shells\|subpage=Set\/Cypraeidae shells\|support=18\|oppose=0\|neutral=0\|gallerypage=Animals\/Molluscs\|gallerysection=Sea snails\}\} \/~~~~$/
+                .test( r.saved[ 0 ] ), r.saved[ 0 ] );
+            assert.ok( r.saved[ 0 ].indexOf( 'It passed' ) < 0 );
+        } );
+} );
+
+testAsync( 'an old notice of the same nomination stops a second one', function () {
+    return noticeRun( '== FP Promotion ==\n{{FPpromotion|File:Berwick_bridge.jpg|subpage=File:Berwick bridge.jpg}} /x', {
+        nomPage: 'Commons:Featured picture candidates/File:Berwick bridge.jpg',
+        files: [ 'File:Berwick bridge.jpg' ]
+    }, { support: 9 }, '' ).then( function ( r ) {
+        assert.deepStrictEqual( r.result, { skipped: true } );
+        assert.strictEqual( r.saved.length, 0 );
+    } );
+} );
+
+testAsync( 'a notice already there in the new form stops a second one', function () {
+    return noticeRun( '{{FPpromotion|File:Berwick bridge.jpg|subpage=File:Berwick bridge.jpg' +
+        '|support=9|oppose=0|neutral=0|gallerypage=Sports|gallerysection=Rowing}} /x', {
+        nomPage: 'Commons:Featured picture candidates/File:Berwick bridge.jpg',
+        files: [ 'File:Berwick bridge.jpg' ]
+    }, { support: 9 }, 'Sports#Rowing' ).then( function ( r ) {
+        assert.strictEqual( r.saved.length, 0 );
+    } );
+} );
+
+testAsync( 'a set notice already there in the new form stops a second one', function () {
+    return noticeRun( '{{FPpromotionSet2|Cypraeidae shells|subpage=Set/Cypraeidae shells|support=18|oppose=0|neutral=0}} /x', {
+        nomPage: 'Commons:Featured picture candidates/Set/Cypraeidae shells',
+        files: [ 'File:A.jpg' ], isSet: true
+    }, { support: 18 }, '' ).then( function ( r ) {
+        assert.strictEqual( r.saved.length, 0 );
+    } );
+} );
+
 /* ---------------- summary ---------------- */
-console.log( '\n' + ( fail === 0
-    ? '✅ ALL PASS, ' + pass + ' passed, 0 failed'
-    : '❌ ' + fail + ' FAILED (' + pass + ' passed)' ) );
-process.exit( fail === 0 ? 0 : 1 );
+asyncTests.reduce( function ( chain, t ) {
+    return chain.then( function () {
+        return Promise.resolve().then( t.fn ).then( function () {
+            pass++; console.log( '  ✓ ' + t.name );
+        }, function ( e ) {
+            fail++; console.log( '  ✗ ' + t.name + '\n      ' + ( e && e.message ) );
+        } );
+    } );
+}, Promise.resolve() ).then( function () {
+    console.log( '\n' + ( fail === 0
+        ? '✅ ALL PASS, ' + pass + ' passed, 0 failed'
+        : '❌ ' + fail + ' FAILED (' + pass + ' passed)' ) );
+    process.exit( fail === 0 ? 0 : 1 );
+} );

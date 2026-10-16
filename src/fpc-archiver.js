@@ -4433,18 +4433,81 @@
      * @return {string}
      */
     function galleryLink( target ) {
+        var place = gallerySection( target );
+        if ( !place ) {
+            return '';
+        }
+        var leaf = place.page.replace( /\/+$/, '' ).split( '/' ).pop().trim() || place.page;
+        return '[[' + FPC.FP_PREFIX + place.page + '#' + place.section + '|' + leaf + ' › ' +
+            place.section.replace( /_/g, ' ' ) + ']]';
+    }
+
+    /**
+     * "Path/To/Gallery#Section" split into its page and its section, or null
+     * when either is missing.
+     *
+     * @param {string} target
+     * @return {Object|null} {page, section}
+     */
+    function gallerySection( target ) {
         var value = String( target || '' ).trim(),
             cut = value.indexOf( '#' ),
             page = ( cut < 0 ? value : value.slice( 0, cut ) ).trim(),
             section = cut < 0 ? '' : value.slice( cut + 1 ).trim();
-        // A page-top link is the thing this exists to replace, so no section
-        // means no link. Better silent than pointing at nothing.
+        // A page-top link is the thing the gallery link exists to replace, so
+        // no section means no link. Better silent than pointing at nothing.
         if ( !page || !section ) {
-            return '';
+            return null;
         }
-        var leaf = page.replace( /\/+$/, '' ).split( '/' ).pop().trim() || page;
-        return '[[' + FPC.FP_PREFIX + page + '#' + section + '|' + leaf + ' › ' +
-            section.replace( /_/g, ' ' ) + ']]';
+        // The anchor MediaWiki builds is the heading as it reads, not as it
+        // is written. Commons:Featured pictures/Fungi has a section headed
+        // "Family : ''incertae sedis''", and with the quotes left in, the
+        // link went to an anchor that does not exist.
+        section = section.replace( /'{2,}/g, '' ).replace( /<[^>]*>/g, '' )
+            .replace( /\s+/g, ' ' ).trim();
+        if ( !section ) {
+            return null;
+        }
+        return { page: page, section: section };
+    }
+
+    /**
+     * The optional parameters of {{FPpromotion}} and {{FPpromotionSet2}} that
+     * carry the final tally and the gallery section, as they follow
+     * subpage= in the call. Empty when there is neither.
+     *
+     * Both templates took them on 16 October 2026, after
+     * Commons talk:Featured picture candidates agreed to it, and they render
+     * nothing when absent, so a notice written without them still reads as
+     * every older one does. The same rules as the sentence they replace
+     * apply. No tally without a single support, because 0/0/0 is what a
+     * missing result box looks like, and no gallery without a section.
+     *
+     * @param {Object} [counts] {support, oppose, neutral}
+     * @param {string} [galleryTarget] "Path/To/Gallery#Section"
+     * @return {string}
+     */
+    function promotionParams( counts, galleryTarget ) {
+        var c = counts || {},
+            support = Number( c.support ) || 0,
+            place = gallerySection( galleryTarget ),
+            out = '';
+        if ( support >= 1 ) {
+            out += '|support=' + support + '|oppose=' + ( Number( c.oppose ) || 0 ) +
+                '|neutral=' + ( Number( c.neutral ) || 0 );
+        }
+        if ( place ) {
+            out += '|gallerypage=' + templateValue( place.page ) +
+                '|gallerysection=' + templateValue( place.section.replace( /_/g, ' ' ) );
+        }
+        return out;
+    }
+
+    // A pipe inside a parameter value would start another parameter. Not
+    // {{!}}, which turns back into a pipe inside the template's own
+    // [[target|label]] and cuts the link short there.
+    function templateValue( value ) {
+        return String( value ).replace( /\|/g, '&#124;' );
     }
 
     /**
@@ -4476,9 +4539,12 @@
     }
 
     /**
-     * What a promotion notice says after its template. How the vote went and
-     * where the picture is now listed, and, when the notice goes to the
-     * uploader or the creator, who nominated it.
+     * What a notice to the uploader or the creator says after its template.
+     * Who nominated the picture, how the vote went and where it is now
+     * listed. The nominator's own notice carries the last two as parameters
+     * of {{FPpromotion}} instead (promotionParams), and
+     * {{FPpromotedUploader}} and {{FPpromotedCreator}} have no such
+     * parameters.
      *
      * The nominator's name goes here, unlinked, and not in the template.
      * {{FPpromotedUploader|nominator=}} would name them but then leaves a
@@ -4540,9 +4606,10 @@
      * know; what they actually want to see is their picture standing in the FP
      * gallery. Leaving that out is what sent one nominator hunting through a
      * seventy-section gallery page and then to the closer's talk page to ask
-     * (2026-08-24), so the sentence carries the section the image was really
-     * added to, not the one the nomination guessed at. It also gives the
-     * final tally, which the template never did.
+     * (2026-08-24), so the notice carries the section the image was really
+     * added to, not the one the nomination guessed at, and the final tally.
+     * Both go in as parameters of the template (promotionParams), so they
+     * are drawn inside its box.
      *
      * @param {string[]} fileTitles
      * @param {Object} entry
@@ -4569,16 +4636,17 @@
                 // otherwise the rendered link is doubled and 404s.
                 var fullNomPage = entry.nomPage;
                 var subpageRel = fullNomPage.replace( /^Commons:Featured picture candidates\//, '' );
-                var template, body, summary;
+                var head, template, body, summary;
                 if ( entry.isSet ) {
                     // FPpromotionSet2's first param is the clean set title
                     // (no "Set/" prefix, no "/N" suffix), fpcbot calls it
                     // subpage_name(keep_prefix=False, keep_number=False).
                     var setBase = stripNomPrefixes( subpageRel ).replace( /\/\d+\s*$/, '' );
-                    template = '{{FPpromotionSet2|' + setBase + '|subpage=' + subpageRel + '}}';
-                    if ( new RegExp( wikipattern( template ) ).test( talk.text ) ) {
+                    head = '{{FPpromotionSet2|' + setBase + '|subpage=' + subpageRel;
+                    if ( noticeAlreadyThere( head, talk.text ) ) {
                         return { skipped: true };
                     }
+                    template = head + promotionParams( counts, galleryTarget ) + '}}';
                     var entries = fileTitles.map( function ( f ) {
                         return '  ' + f + '|' + bareFilename( f );
                     } ).join( '\n' );
@@ -4586,17 +4654,18 @@
                         promotionHeading( setBase, true ) + '\n' +
                         '<gallery mode="packed-hover" heights="120px">\n' +
                         entries + '\n</gallery>\n' +
-                        template + promotionNote( counts, galleryTarget ) + ' /~~~~';
+                        template + ' /~~~~';
                     summary = 'FP promotion of set [[' + fullNomPage + '|' + setBase + ']]';
                 } else {
                     var fn = fileTitles[ 0 ];
-                    template = '{{FPpromotion|' + fn + '|subpage=' + subpageRel + '}}';
-                    if ( new RegExp( wikipattern( template ) ).test( talk.text ) ) {
+                    head = '{{FPpromotion|' + fn + '|subpage=' + subpageRel;
+                    if ( noticeAlreadyThere( head, talk.text ) ) {
                         return { skipped: true };
                     }
+                    template = head + promotionParams( counts, galleryTarget ) + '}}';
                     body = talk.text.replace( /\s+$/, '' ) + '\n\n' +
                         promotionHeading( bareFilename( fn ) ) + '\n' +
-                        template + promotionNote( counts, galleryTarget ) + ' /~~~~';
+                        template + ' /~~~~';
                     summary = 'FP promotion of [[' + fn + ']]';
                 }
                 return saveWithRetry( resolved, body, summary, api, {
@@ -4604,6 +4673,20 @@
                 } ).then( function () { return { skipped: false }; } );
             } );
         } );
+    }
+
+    /**
+     * Whether a talk page already has this promotion notice, with or without
+     * the tally and gallery parameters after subpage=. Only the call up to
+     * subpage= is compared, because an earlier, interrupted run, FPCBot or a
+     * closer working by hand may have written it with or without them.
+     *
+     * @param {string} head The call up to and including the subpage= value
+     * @param {string} text
+     * @return {boolean}
+     */
+    function noticeAlreadyThere( head, text ) {
+        return new RegExp( wikipattern( head ) + '\\s*(?:\\||\\}\\})' ).test( text || '' );
     }
 
     // ─── STEP F: notify uploader and creator ───────────────────────────────
@@ -5390,6 +5473,9 @@
                 statusCatNames: statusCatNames,
                 findGalleryInsertionPlace: findGalleryInsertionPlace,
                 galleryLink: galleryLink,
+                promotionParams: promotionParams,
+                noticeAlreadyThere: noticeAlreadyThere,
+                notifyNominator: notifyNominator,
                 alternativeImageLines: alternativeImageLines,
                 tallyByVersion: tallyByVersion,
                 firstVoteLineOf: firstVoteLineOf,
