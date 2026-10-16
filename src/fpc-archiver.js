@@ -3417,7 +3417,7 @@
             action: 'query',
             titles: title,
             prop: 'revisions',
-            rvprop: 'content|timestamp',
+            rvprop: 'content|timestamp|ids',
             rvslots: 'main',
             redirects: 1,
             format: 'json',
@@ -3434,6 +3434,7 @@
                 invalid: !!p.invalid,
                 text: ( rev.slots && rev.slots.main && rev.slots.main.content ) || '',
                 timestamp: rev.timestamp || null,
+                revid: rev.revid || null,
                 resolvedTitle: p.title || title
             };
         } );
@@ -3444,13 +3445,19 @@
         var params = {
             action: 'edit',
             title: title,
-            text: text,
             summary: summary + ' (via [[User:Wilfredor/fpc-archiver.js|fpc-archiver]])',
             format: 'json',
             formatversion: 2,
             assert: 'user',
             bot: 0
         };
+        // appendtext is applied on the server to whatever the page holds
+        // then, so nothing written in between can be lost.
+        if ( opts.append ) {
+            params.appendtext = text;
+        } else {
+            params.text = text;
+        }
         if ( opts.basetimestamp ) params.basetimestamp = opts.basetimestamp;
         if ( opts.createonly ) params.createonly = 1;
         if ( opts.nocreate )   params.nocreate   = 1;
@@ -3460,6 +3467,19 @@
                 var e = new Error( info );
                 e.code = res && res.error && res.error.code;
                 throw e;
+            }
+            // MediaWiki raises no edit conflict between two edits by the same
+            // account, so a close in another browser, on another device or
+            // on the mobile site can save the page between our read and our
+            // save, and this save then drops what it added. The revision we
+            // replaced says so. Better a step that fails, naming the page,
+            // than a line that is quietly gone.
+            if ( opts.baserevid && res.edit.oldrevid && res.edit.oldrevid !== opts.baserevid ) {
+                var over = new Error( 'Saving ' + title + ' replaced revision ' + res.edit.oldrevid +
+                    ', which was made after revision ' + opts.baserevid + ' was read. ' +
+                    'Check that page by hand: what that edit added may be gone.' );
+                over.code = 'overwrote';
+                throw over;
             }
             return res.edit;
         } );
@@ -3814,7 +3834,8 @@
             var summary = 'Added candidate archive categories ' +
                 cats.map( function ( c ) { return '[[' + c + ']]'; } ).join( ', ' );
             return saveWithRetry( page.resolvedTitle || subpageName, newText, summary, api, {
-                basetimestamp: page.timestamp
+                basetimestamp: page.timestamp,
+                baserevid: page.revid
             } ).then( function () { return { skipped: false }; } );
         } );
     }
@@ -3879,11 +3900,10 @@
                             partNo++;
                             return tryPart();
                         }
-                        var newText = page.text.replace( /\s+$/, '' ) + '\n{{' + subpageName + '}}';
                         var summary = 'Added [[' + subpageName + ']] (' + status + ')';
-                        return saveWithRetry( page.resolvedTitle || logPageName, newText, summary, api, {
-                            basetimestamp: page.timestamp
-                        } ).then( function () {
+                        return saveWithRetry( page.resolvedTitle || logPageName,
+                            '\n{{' + subpageName + '}}', summary, api, { append: true, nocreate: 1 }
+                        ).then( function () {
                             return confirmSaved( page.resolvedTitle || logPageName, entryRe, api );
                         } );
                     } else {
@@ -3935,7 +3955,8 @@
             if ( newText === page.text ) return { skipped: true };
             var summary = 'Removed [[' + subpageName + ']] (' + status + ')';
             return saveWithRetry( page.resolvedTitle || FPC.CANDIDATE_LIST_PAGE, newText, summary, api, {
-                basetimestamp: page.timestamp
+                basetimestamp: page.timestamp,
+                baserevid: page.revid
             } ).then( function () { return { skipped: false }; } );
         } );
     }
@@ -3974,7 +3995,8 @@
             var newText = page.text.slice( 0, bodyStart ) + newBody + page.text.slice( bodyEnd );
             var summary = 'Added [[' + fileTitle + ']] to section \'' + realSection + '\'';
             return saveWithRetry( page.resolvedTitle || FPC.GALLERY_LIST_PAGE_NAME, newText, summary, api, {
-                basetimestamp: page.timestamp
+                basetimestamp: page.timestamp,
+                baserevid: page.revid
             } ).then( function () { return { skipped: false }; } );
         } );
     }
@@ -4111,7 +4133,8 @@
                 ( newFiles.length > 1 ? ' and ' + ( newFiles.length - 1 ) + ' more set file(s)' : '' ) +
                 ' to ' + sectionLabel;
             return saveWithRetry( page.resolvedTitle || fullPageName, newText, summary, api, {
-                basetimestamp: page.timestamp
+                basetimestamp: page.timestamp,
+                baserevid: page.revid
             } ).then( function () {
                 // Where it ACTUALLY landed, which is not always where the
                 // nomination said it would: an anchor that matches no heading,
@@ -4172,7 +4195,7 @@
             return saveWithRetry( page.resolvedTitle || nomPage, newText,
                 'Pointing the gallery link at the section the image was added to (' +
                 landedIn + ') (via [[User:Wilfredor/fpc-archiver.js|fpc-archiver]])',
-                api, { basetimestamp: page.timestamp }
+                api, { basetimestamp: page.timestamp, baserevid: page.revid }
             ).then( function () { return { skipped: false }; } );
         } );
     }
@@ -4256,7 +4279,8 @@
                 }
             }
             return saveWithRetry( page.resolvedTitle || fileTitle, newText, 'FP promotion', api, {
-                basetimestamp: page.timestamp
+                basetimestamp: page.timestamp,
+                baserevid: page.revid
             } ).then( function () { return { skipped: false }; } );
         } );
     }
@@ -4473,7 +4497,7 @@
                 // usernames, any of which may legitimately contain "$".
                 var newText = oldText.replace( '</gallery>', function () { return newEntry + '</gallery>'; } );
                 var saveOpts = page.exists
-                    ? { basetimestamp: page.timestamp }
+                    ? { basetimestamp: page.timestamp, baserevid: page.revid }
                     : { createonly: 1 };
                 return saveWithRetry( page.resolvedTitle || monthPage, newText, summary, api, saveOpts )
                     .then( function () {
@@ -4731,7 +4755,8 @@
                     summary = 'FP promotion of [[' + fn + ']]';
                 }
                 return saveWithRetry( resolved, body, summary, api, {
-                    basetimestamp: talk.timestamp
+                    basetimestamp: talk.timestamp,
+                    baserevid: talk.revid
                 } ).then( function () { return { skipped: false }; } );
             } );
         } );
@@ -4787,7 +4812,8 @@
                 promotionHeading( bareFilename( filename ) ) + '\n' +
                 template + ( note || '' ) + ' /~~~~';
             return saveWithRetry( talkTitle, newText, 'FP promotion of [[' + filename + ']]', api, {
-                basetimestamp: talk.timestamp
+                basetimestamp: talk.timestamp,
+                baserevid: talk.revid
             } ).then( function () { return { skipped: false }; } );
         }, function ( err ) {
             ignored[ initialTitle ] = true;
@@ -4877,7 +4903,8 @@
     // them all at once) and a second tab all did it. navigator.locks reaches
     // every tab of this browser, and the chain below covers a browser
     // without it.
-    var closeChain = Promise.resolve(),
+    var CLOSE_LOCK = 'fpc-archiver-postclose',
+        closeChain = Promise.resolve(),
         closesQueued = 0;
 
     function serialiseClose( fn, onProgress ) {
@@ -4886,12 +4913,32 @@
         }
         closesQueued++;
         function run() {
-            if ( typeof navigator !== 'undefined' && navigator.locks && navigator.locks.request ) {
-                return navigator.locks.request( 'fpc-archiver-postclose', function () {
-                    return fn();
-                } );
+            var locks = typeof navigator !== 'undefined' && navigator.locks;
+            if ( !locks || !locks.request ) {
+                return fn();
             }
-            return fn();
+            var started = false;
+            function inside() {
+                started = true;
+                return fn();
+            }
+            return locks.request( CLOSE_LOCK, { ifAvailable: true }, function ( lock ) {
+                if ( lock ) {
+                    return inside();
+                }
+                if ( onProgress ) {
+                    onProgress( '⋯ Waiting for a close in another tab to finish' );
+                }
+                return locks.request( CLOSE_LOCK, inside );
+            } ).then( null, function ( err ) {
+                // A browser that refuses the lock (a SecurityError in some
+                // sandboxed frames) must not stop every close. The queue in
+                // this tab still holds.
+                if ( !started ) {
+                    return fn();
+                }
+                throw err;
+            } );
         }
         var done = closeChain.then( run, run );
         closeChain = done.then( function () { closesQueued--; }, function () { closesQueued--; } );
@@ -4900,9 +4947,15 @@
 
     function postCloseActions( entry, result, galleryLinkRaw, counts, api, onProgress ) {
         return serialiseClose( function () {
-            return runPostCloseActions( entry, result, galleryLinkRaw, counts, api, onProgress );
+            return closeRunner( entry, result, galleryLinkRaw, counts, api, onProgress );
         }, onProgress );
     }
+
+    // What postCloseActions queues. A seam for the tests, which swap in a
+    // stand-in to see that two closes never run at once.
+    var closeRunner = function () {
+        return runPostCloseActions.apply( null, arguments );
+    };
 
     function runPostCloseActions( entry, result, galleryLinkRaw, counts, api, onProgress ) {
         var subpageName = entry.nomPage;
@@ -5227,6 +5280,24 @@
         var fresh = pending.filter( function ( p ) { return now - p.startedAt < 86400000; } );
         if ( fresh.length !== pending.length ) writePending( fresh );
         if ( !fresh.length ) return;
+        // Every tab that loads reads the same journal. While another tab is
+        // closing, leave the journal to it, or each page load would queue a
+        // full replay of every entry in front of the user's own closes.
+        var locks = typeof navigator !== 'undefined' && navigator.locks;
+        if ( locks && locks.query ) {
+            locks.query().then( function ( state ) {
+                var busy = ( state.held || [] ).concat( state.pending || [] )
+                    .some( function ( l ) { return l.name === CLOSE_LOCK; } );
+                if ( !busy ) {
+                    replayPending( fresh, api );
+                }
+            }, function () { replayPending( fresh, api ); } );
+            return;
+        }
+        replayPending( fresh, api );
+    }
+
+    function replayPending( fresh, api ) {
         mw.notify( 'fpc-archiver: resuming ' + fresh.length + ' interrupted close sequence(s)',
             { type: 'info', autoHide: true } );
         fresh.forEach( function ( p ) {
@@ -5575,8 +5646,15 @@
                 detectSubjectPhrase: detectSubjectPhrase,
                 galleryFromNomination: galleryFromNomination,
                 serialiseClose: serialiseClose,
+                postCloseActions: postCloseActions,
+                _setCloseRunner: function ( fn ) {
+                    var previous = closeRunner;
+                    closeRunner = fn;
+                    return previous;
+                },
                 addArchiveCategories: addArchiveCategories,
                 confirmSaved: confirmSaved,
+                saveWikitext: saveWikitext,
                 addToLog: addToLog,
                 addToCurrentMonth: addToCurrentMonth,
                 statusCatNames: statusCatNames,

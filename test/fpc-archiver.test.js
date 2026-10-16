@@ -985,7 +985,12 @@ group( 'Two closes writing the same pages' );
 // read the same page in between. Like MediaWiki, it never reports a conflict
 // between two edits by the same account.
 function fakeWiki( pages ) {
+    var revs = {}, next = 100;
     function tick() { return new Promise( function ( r ) { setTimeout( r, 5 ); } ); }
+    function revOf( title ) {
+        if ( !revs[ title ] ) revs[ title ] = next++;
+        return revs[ title ];
+    }
     return {
         pages: pages,
         get: function ( q ) {
@@ -998,14 +1003,17 @@ function fakeWiki( pages ) {
                     return { query: { pages: [ { title: title, revisions: [ { user: 'Nominator' } ] } ] } };
                 }
                 return { query: { pages: [ { title: title, revisions: [ {
-                    timestamp: '2026-10-16T00:00:00Z',
+                    revid: revOf( title ), timestamp: '2026-10-16T00:00:00Z',
                     slots: { main: { content: pages[ title ] } } } ] } ] } };
             } );
         },
         postWithToken: function ( type, p ) {
             return tick().then( function () {
-                pages[ p.title ] = p.text;
-                return { edit: { result: 'Success' } };
+                var old = revOf( p.title );
+                pages[ p.title ] = p.appendtext !== undefined ?
+                    ( pages[ p.title ] || '' ) + p.appendtext : p.text;
+                revs[ p.title ] = next++;
+                return { edit: { result: 'Success', oldrevid: old, newrevid: revs[ p.title ] } };
             } );
         }
     };
@@ -1024,21 +1032,39 @@ function logWiki() {
     return fakeWiki( pages );
 }
 
-testAsync( 'without the queue, two closes at once lose a log line (the July 2026 case)', function () {
+testAsync( 'even without the queue, two closes at once keep both log lines', function () {
     // Log/July 2026-2, rev 1248355672 added Le beffroi de Douai and
     // rev 1248355689, five seconds later, added the cat and took it out.
+    // The line now goes in with appendtext, which the server applies to the
+    // page as it is then, so not even a close in another browser can do that.
     var wiki = logWiki();
     return Promise.all( [
         A.addToLog( NOM_A, 'featured', wiki ),
         A.addToLog( NOM_B, 'featured', wiki )
     ] ).then( function () {
-        throw new Error( 'both saves were confirmed although one line was lost' );
-    }, function ( err ) {
-        // The read-back is what notices it now.
-        assert.ok( /not on .* after saving/.test( err.message ), err.message );
         var text = wiki.pages[ LOG ];
-        assert.ok( text.indexOf( NOM_A ) < 0 || text.indexOf( NOM_B ) < 0,
-            'the race really loses a line here: ' + text );
+        assert.ok( text.indexOf( '\n{{' + NOM_A + '}}' ) > 0, text );
+        assert.ok( text.indexOf( '\n{{' + NOM_B + '}}' ) > 0, text );
+        assert.ok( text.indexOf( 'File:Older.jpg' ) > 0, text );
+    } );
+} );
+
+testAsync( 'a save that replaced a revision made after the read fails, naming the page', function () {
+    // Another browser on the same account saved in between. MediaWiki says
+    // nothing, but the revision this save replaced is not the one it read.
+    var wiki = fakeWiki( { 'Shared page': 'one' } );
+    return A.confirmSaved( 'Shared page', /one/, wiki ).then( function () {
+        return wiki.get( { titles: 'Shared page' } );
+    } ).then( function ( res ) {
+        var read = res.query.pages[ 0 ].revisions[ 0 ].revid;
+        return wiki.postWithToken( 'csrf', { title: 'Shared page', text: 'one\ntwo' } ).then( function () {
+            return A.saveWikitext( 'Shared page', 'one\nthree', 'x', wiki, { baserevid: read } );
+        } );
+    } ).then( function () {
+        throw new Error( 'an overwrite went unnoticed' );
+    }, function ( err ) {
+        assert.strictEqual( err.code, 'overwrote', err.message );
+        assert.ok( /Shared page/.test( err.message ) );
     } );
 } );
 
@@ -1070,15 +1096,21 @@ testAsync( 'the queue runs one close at a time, and a failed one does not block 
             } );
         };
     }
-    var a = A.serialiseClose( job( 'a', true ) ),
-        b = A.serialiseClose( job( 'b' ), function ( line ) { waits.push( line ); } ),
-        c = A.serialiseClose( job( 'c' ) );
+    function progress( name ) {
+        return function ( line ) { waits.push( name + ': ' + line ); };
+    }
+    var a = A.serialiseClose( job( 'a', true ), progress( 'a' ) ),
+        b = A.serialiseClose( job( 'b' ), progress( 'b' ) ),
+        c = A.serialiseClose( job( 'c' ), progress( 'c' ) );
     return Promise.all( [ a.then( null, function ( e ) { return 'failed ' + e.message; } ), b, c ] )
         .then( function ( r ) {
             assert.deepStrictEqual( r, [ 'failed a', 'b', 'c' ] );
             assert.deepStrictEqual( order, [ 'a', 'b', 'c' ] );
             assert.strictEqual( most, 1 );
-            assert.strictEqual( waits.length, 1, 'a queued close says it is waiting' );
+            // The first runs at once, the two behind it say they wait.
+            assert.deepStrictEqual( waits, [
+                'b: ⋯ Waiting for the previous close to finish',
+                'c: ⋯ Waiting for the previous close to finish' ] );
         } );
 } );
 
@@ -1155,6 +1187,178 @@ test( 'the Gallery line is read as FPCBot reads it', function () {
     assert.strictEqual( A.detectSubjectPhrase( A.galleryFromNomination(
         "'''Gallery:''' [[Commons:Featured pictures/Animals/Birds/Passeriformes]]" ) ).phrase,
         'of animals' );
+} );
+
+testAsync( 'a real close goes through the queue', function () {
+    var running = 0, most = 0, waits = [];
+    var previous = A._setCloseRunner( function ( entry ) {
+        running++;
+        most = Math.max( most, running );
+        return new Promise( function ( r ) { setTimeout( r, 10 ); } ).then( function () {
+            running--;
+            return entry.nomPage;
+        } );
+    } );
+    function progress( line ) { waits.push( line ); }
+    return Promise.all( [
+        A.postCloseActions( { nomPage: 'A' }, 'featured', '', null, {}, progress ),
+        A.postCloseActions( { nomPage: 'B' }, 'featured', '', null, {}, progress )
+    ] ).then( function ( r ) {
+        A._setCloseRunner( previous );
+        assert.deepStrictEqual( r, [ 'A', 'B' ] );
+        assert.strictEqual( most, 1 );
+        assert.strictEqual( waits.length, 1 );
+    }, function ( e ) {
+        A._setCloseRunner( previous );
+        throw e;
+    } );
+} );
+
+testAsync( 'without the queue, two closes at once lose a chronological entry', function () {
+    var month = 'Commons:Featured pictures/chronological/' + MONTH_YEAR,
+        pages = {};
+    pages[ month ] = '== x ==\n<gallery>\n' +
+        'File:Older.jpg|[[Commons:Featured picture candidates/File:Older.jpg|1]] x\n</gallery>';
+    var wiki = fakeWiki( pages ),
+        counts = { support: 9, oppose: 0, neutral: 0 };
+    return Promise.all( [
+        A.addToCurrentMonth( [ 'File:Le beffroi de Douai.jpg' ], { nomPage: NOM_A, wikitext: '' }, null, counts, wiki ),
+        A.addToCurrentMonth( [ 'File:Cat in Efremov, Russia1.jpg' ], { nomPage: NOM_B, wikitext: '' }, null, counts, wiki )
+    ] ).then( function () {
+        throw new Error( 'both saves were confirmed although one entry was lost' );
+    }, function ( err ) {
+        assert.strictEqual( err.code, 'overwrote', err.message );
+        var text = wiki.pages[ month ];
+        assert.ok( text.indexOf( 'Le beffroi' ) < 0 || text.indexOf( 'Cat in Efremov' ) < 0, text );
+    } );
+} );
+
+testAsync( 'once the queue is empty, even after a failure, nothing says it is waiting', function () {
+    var waits = [];
+    function progress( line ) { waits.push( line ); }
+    function later( fails ) {
+        return function () {
+            return new Promise( function ( r ) { setTimeout( r, 5 ); } ).then( function () {
+                if ( fails ) throw new Error( 'x' );
+            } );
+        };
+    }
+    return A.serialiseClose( later( true ), progress ).then( null, function () {} )
+        .then( function () { return A.serialiseClose( later(), progress ); } )
+        .then( function () { return A.serialiseClose( later(), progress ); } )
+        .then( function () {
+            assert.deepStrictEqual( waits, [] );
+        } );
+} );
+
+testAsync( 'across tabs, the close runs inside the browser lock', function () {
+    var had = Object.prototype.hasOwnProperty.call( global, 'navigator' ),
+        saved = global.navigator,
+        names = [], inside = false, ranInside = null;
+    Object.defineProperty( global, 'navigator', { configurable: true, writable: true, value: {
+        locks: { request: function ( name, options, cb ) {
+            cb = cb || options;
+            names.push( name );
+            return Promise.resolve().then( function () {
+                inside = true;
+                return cb( { name: name } );
+            } ).then( function ( v ) {
+                inside = false;
+                return v;
+            }, function ( e ) {
+                inside = false;
+                throw e;
+            } );
+        } }
+    } } );
+    function restore() {
+        if ( had ) {
+            Object.defineProperty( global, 'navigator', { configurable: true, writable: true, value: saved } );
+        } else {
+            delete global.navigator;
+        }
+    }
+    return A.serialiseClose( function () {
+        ranInside = inside;
+        return new Promise( function ( r ) { setTimeout( r, 5 ); } ).then( function () { return 'done'; } );
+    } ).then( function ( v ) {
+        restore();
+        assert.strictEqual( v, 'done' );
+        assert.deepStrictEqual( names, [ 'fpc-archiver-postclose' ] );
+        assert.ok( ranInside );
+        assert.strictEqual( ranInside, true );
+    }, function ( e ) {
+        restore();
+        throw e;
+    } );
+} );
+
+function withNavigator( value, body ) {
+    var had = Object.prototype.hasOwnProperty.call( global, 'navigator' ),
+        saved = global.navigator;
+    Object.defineProperty( global, 'navigator', { configurable: true, writable: true, value: value } );
+    function restore() {
+        if ( had ) {
+            Object.defineProperty( global, 'navigator', { configurable: true, writable: true, value: saved } );
+        } else {
+            delete global.navigator;
+        }
+    }
+    return Promise.resolve().then( body ).then( function ( v ) {
+        restore();
+        return v;
+    }, function ( e ) {
+        restore();
+        throw e;
+    } );
+}
+
+testAsync( 'a browser that refuses the lock still closes', function () {
+    var ran = false;
+    return withNavigator( { locks: { request: function () {
+        return Promise.reject( new Error( 'SecurityError' ) );
+    } } }, function () {
+        return A.serialiseClose( function () { ran = true; return 'done'; } );
+    } ).then( function ( v ) {
+        assert.strictEqual( v, 'done' );
+        assert.ok( ran );
+    } );
+} );
+
+testAsync( 'a close waiting for another tab says so', function () {
+    var waits = [], calls = [];
+    return withNavigator( { locks: { request: function ( name, options, cb ) {
+        if ( typeof options === 'function' ) {
+            calls.push( 'wait' );
+            return Promise.resolve().then( function () { return options( { name: name } ); } );
+        }
+        calls.push( 'try' );
+        // Another tab holds it, so ifAvailable gives no lock.
+        return Promise.resolve().then( function () { return cb( null ); } );
+    } } }, function () {
+        return A.serialiseClose( function () { return 'done'; }, function ( line ) { waits.push( line ); } );
+    } ).then( function ( v ) {
+        assert.strictEqual( v, 'done' );
+        assert.deepStrictEqual( calls, [ 'try', 'wait' ] );
+        assert.deepStrictEqual( waits, [ '⋯ Waiting for a close in another tab to finish' ] );
+    } );
+} );
+
+testAsync( 'a close that fails inside the lock is not run a second time', function () {
+    var runs = 0;
+    return withNavigator( { locks: { request: function ( name, options, cb ) {
+        return Promise.resolve().then( function () { return ( cb || options )( { name: name } ); } );
+    } } }, function () {
+        return A.serialiseClose( function () {
+            runs++;
+            throw new Error( 'step failed' );
+        } );
+    } ).then( function () {
+        throw new Error( 'the failure was swallowed' );
+    }, function ( e ) {
+        assert.strictEqual( e.message, 'step failed' );
+        assert.strictEqual( runs, 1 );
+    } );
 } );
 
 /* ---------------- summary ---------------- */
