@@ -3474,15 +3474,62 @@
             // save, and this save then drops what it added. The revision we
             // replaced says so. Better a step that fails, naming the page,
             // than a line that is quietly gone.
+            // An edit by another account in between is fine. MediaWiki then
+            // either merged the two or refused ours with editconflict, and
+            // oldrevid names that edit after a merge too.
             if ( opts.baserevid && res.edit.oldrevid && res.edit.oldrevid !== opts.baserevid ) {
-                var over = new Error( 'Saving ' + title + ' replaced revision ' + res.edit.oldrevid +
-                    ', which was made after revision ' + opts.baserevid + ' was read. ' +
-                    'Check that page by hand: what that edit added may be gone.' );
-                over.code = 'overwrote';
-                throw over;
+                return ownRevisionSince( title, opts.baserevid, res.edit.oldrevid, api ).then( function ( own ) {
+                    if ( own ) {
+                        var over = new Error( 'Saving ' + title + ' replaced revision ' + own +
+                            ', made by this account after revision ' + opts.baserevid + ' was read. ' +
+                            'Check that page by hand: what that edit added may be gone.' );
+                        over.code = 'overwrote';
+                        throw over;
+                    }
+                    return res.edit;
+                } );
             }
             return res.edit;
         } );
+    }
+
+    /**
+     * The newest revision of a page after `since`, up to `upto`, that this
+     * account made, or 0. Those are the ones MediaWiki lets a later save by
+     * the same account replace without a conflict.
+     *
+     * When the account cannot be told, every revision counts as its own.
+     *
+     * @param {string} title
+     * @param {number} since The revision that was read
+     * @param {number} upto The revision the save replaced
+     * @param {Object} api
+     * @return {Promise<number>}
+     */
+    function ownRevisionSince( title, since, upto, api ) {
+        var me = runningUserName();
+        return asPromise( api.get( {
+            action: 'query',
+            prop: 'revisions',
+            titles: title,
+            rvprop: 'ids|user',
+            rvstartid: upto,
+            rvendid: since,
+            rvlimit: 50,
+            format: 'json',
+            formatversion: 2
+        } ) ).then( function ( res ) {
+            var p = ( res.query && res.query.pages && res.query.pages[ 0 ] ) || {},
+                hit = ( p.revisions || [] ).filter( function ( r ) {
+                    return r.revid !== since && ( !me || isSameUser( r.user || '', me ) );
+                } )[ 0 ];
+            return hit ? hit.revid : 0;
+        } );
+    }
+
+    function runningUserName() {
+        return typeof mw !== 'undefined' && mw.config && mw.config.get ?
+            ( mw.config.get( 'wgUserName' ) || '' ) : '';
     }
 
     // Retry transient errors with exponential backoff (1s, 3s, 9s, 27s).
@@ -3742,27 +3789,42 @@
      * @return {string} "Animals/Birds/Passeriformes#Paridae", or ''
      */
     function galleryFromNomination( wt ) {
+        var m = /Gallery[^\n]+?\[\[[Cc]ommons: ?[Ff]eatured[_ ]pictures ?\/([^\n\]]+)/
+            .exec( filterNomination( wt ) );
+        return m ? cleanGalleryLink( m[ 1 ] ) : '';
+    }
+
+    /**
+     * The nomination without what FPCBot's filter_content() leaves out:
+     * comments, struck text in <s>, <strike> or <del>, <nowiki>,
+     * {{Strikethrough}}, image notes and collapse boxes. The same rules, so
+     * that both of them read the same Gallery line.
+     *
+     * @param {string} wt
+     * @return {string}
+     */
+    function filterNomination( wt ) {
         var text = String( wt || '' )
-                .replace( /<!--[\s\S]*?(?:-->|$)/g, '' )
-                .replace( /<s>[\s\S]*?<\/s>/gi, '' ),
-            m = /Gallery[^\n]+?\[\[[Cc]ommons: ?[Ff]eatured[_ ]pictures ?\/([^\n\]]+)/.exec( text );
-        if ( !m ) {
-            return '';
+            .replace( /<!--[\s\S]*?-->/g, '' )
+            .replace( /<(s(?:trike)?|del|nowiki)(?:\s[^>]*)?>[\s\S]*?<\/\1\s*>/gi, '' );
+        var pos = 0, t;
+        while ( ( t = findTemplatePos( text, '[Ss]trikethrough', pos ) ) ) {
+            text = text.slice( 0, t.start ) + text.slice( t.stop );
+            pos = t.start;
         }
-        var link = m[ 1 ].replace( /[ _\u00A0]+/g, ' ' ).trim();
-        if ( link.indexOf( '%' ) >= 0 ) {
-            try { link = decodeURIComponent( link ); } catch ( e ) { /* keep it encoded */ }
-        }
-        return link;
+        return text
+            .replace( /\{\{\s*[Ii]mageNote\s*\|[\s\S]*?\}\}[\s\S]*?\{\{\s*[iI]mageNoteEnd[\s\S]*?\}\}/g, '' )
+            .replace( /\{\{\s*[Cc](?:ollapse[ _]top|ot)\s*\|[\s\S]*?\}\}[\s\S]*?\{\{\s*[Cc](?:ollapse[ _]bottom|ob)\s*\}\}/g, '' );
     }
 
     // gallery= as FPCBot's clean_gallery_link() reads it.
     function cleanGalleryLink( raw ) {
-        var link = String( raw || '' ).replace( /[ _\u00A0]+/g, ' ' ).trim();
-        if ( link.indexOf( '%' ) >= 0 ) {
-            try { link = decodeURIComponent( link ); } catch ( e ) { /* keep it encoded */ }
-        }
-        return link;
+        // Escape by escape, as Python's unquote() decodes, so that one stray
+        // "%" does not leave every other one encoded.
+        return String( raw || '' ).replace( /[ _\u00A0]+/g, ' ' ).trim()
+            .replace( /(?:%[0-9A-Fa-f]{2})+/g, function ( run ) {
+                try { return decodeURIComponent( run ); } catch ( e ) { return run; }
+            } );
     }
 
     /**
@@ -3932,11 +3994,20 @@
                 subject: subject,
                 setCat: entry.isSet ? cats[ 3 ] : ''
             }, api ).then( function () {
-                return saveWithRetry( page.resolvedTitle || subpageName, newText, summary, api, {
-                    basetimestamp: page.timestamp,
-                    baserevid: page.revid
-                } );
-            } ).then( function () { return { skipped: false }; } );
+                // Creating categories can take ten saves at the start of a
+                // year, long enough for a comment to land on the nomination.
+                return readWikitext( subpageName, api );
+            } ).then( function ( fresh ) {
+                if ( fresh.text.indexOf( monthCat ) >= 0 ) {
+                    return { skipped: true };
+                }
+                return saveWithRetry( fresh.resolvedTitle || subpageName,
+                    fresh.text.replace( /\s+$/, '' ) + newText.slice( oldText.replace( /\s+$/, '' ).length ),
+                    summary, api, {
+                        basetimestamp: fresh.timestamp,
+                        baserevid: fresh.revid
+                    } ).then( function () { return { skipped: false }; } );
+            } );
         } );
     }
 
@@ -5746,6 +5817,7 @@
                 detectSubjectPhrase: detectSubjectPhrase,
                 galleryFromNomination: galleryFromNomination,
                 cleanGalleryLink: cleanGalleryLink,
+                filterNomination: filterNomination,
                 ensureArchiveCategories: ensureArchiveCategories,
                 serialiseClose: serialiseClose,
                 postCloseActions: postCloseActions,

@@ -985,14 +985,20 @@ group( 'Two closes writing the same pages' );
 // read the same page in between. Like MediaWiki, it never reports a conflict
 // between two edits by the same account.
 function fakeWiki( pages ) {
-    var revs = {}, next = 100;
+    var history = {}, next = 100;
     function tick() { return new Promise( function ( r ) { setTimeout( r, 5 ); } ); }
-    function revOf( title ) {
-        if ( !revs[ title ] ) revs[ title ] = next++;
-        return revs[ title ];
+    function revsOf( title ) {
+        if ( !history[ title ] ) history[ title ] = [ { revid: next++, user: 'Someone' } ];
+        return history[ title ];
     }
-    return {
+    function latest( title ) {
+        var h = revsOf( title );
+        return h[ h.length - 1 ];
+    }
+    var wiki = {
         pages: pages,
+        // Who the next save is by. The script runs as 'Me'.
+        as: 'Me',
         get: function ( q ) {
             var title = q.titles;
             if ( !q.prop ) {
@@ -1011,22 +1017,35 @@ function fakeWiki( pages ) {
                 if ( q.rvlimit === 1 ) {
                     return { query: { pages: [ { title: title, revisions: [ { user: 'Nominator' } ] } ] } };
                 }
-                return { query: { pages: [ { title: title, revisions: [ {
-                    revid: revOf( title ), timestamp: '2026-10-16T00:00:00Z',
-                    slots: { main: { content: pages[ title ] } } } ] } ] } };
+                var want = String( q.rvprop || '' ).split( '|' );
+                if ( q.rvstartid ) {
+                    // Newest first, from rvstartid down to rvendid, as MediaWiki lists them.
+                    return { query: { pages: [ { title: title, revisions: revsOf( title )
+                        .filter( function ( r ) { return r.revid <= q.rvstartid && r.revid >= q.rvendid; } )
+                        .reverse().map( function ( r ) { return { revid: r.revid, user: r.user }; } ) } ] } };
+                }
+                var rev = { slots: { main: { content: pages[ title ] } } };
+                if ( want.indexOf( 'ids' ) >= 0 ) rev.revid = latest( title ).revid;
+                if ( want.indexOf( 'timestamp' ) >= 0 ) rev.timestamp = '2026-10-16T00:00:00Z';
+                return { query: { pages: [ { title: title, revisions: [ rev ] } ] } };
             } );
         },
         postWithToken: function ( type, p ) {
+            var by = wiki.as;
             return tick().then( function () {
-                var old = revOf( p.title );
+                var old = latest( p.title ).revid;
                 pages[ p.title ] = p.appendtext !== undefined ?
                     ( pages[ p.title ] || '' ) + p.appendtext : p.text;
-                revs[ p.title ] = next++;
-                return { edit: { result: 'Success', oldrevid: old, newrevid: revs[ p.title ] } };
+                revsOf( p.title ).push( { revid: next++, user: by } );
+                return { edit: { result: 'Success', oldrevid: old, newrevid: latest( p.title ).revid } };
             } );
         }
     };
+    return wiki;
 }
+
+// The script asks mw.config who is running it.
+global.mw = global.mw || { config: { get: function ( k ) { return k === 'wgUserName' ? 'Me' : null; } } };
 
 var NOW = new Date(),
     MONTH_YEAR = [ 'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
@@ -1063,7 +1082,7 @@ testAsync( 'a save that replaced a revision made after the read fails, naming th
     // nothing, but the revision this save replaced is not the one it read.
     var wiki = fakeWiki( { 'Shared page': 'one' } );
     return A.confirmSaved( 'Shared page', /one/, wiki ).then( function () {
-        return wiki.get( { titles: 'Shared page', prop: 'revisions' } );
+        return wiki.get( { titles: 'Shared page', prop: 'revisions', rvprop: 'content|ids' } );
     } ).then( function ( res ) {
         var read = res.query.pages[ 0 ].revisions[ 0 ].revid;
         return wiki.postWithToken( 'csrf', { title: 'Shared page', text: 'one\ntwo' } ).then( function () {
@@ -1281,7 +1300,9 @@ testAsync( 'without the queue, two closes at once lose a chronological entry', f
     ] ).then( function () {
         throw new Error( 'both saves were confirmed although one entry was lost' );
     }, function ( err ) {
-        assert.strictEqual( err.code, 'overwrote', err.message );
+        // Whichever notices first, the read-back of the one that lost its
+        // line or the overwrite check of the one that took it out.
+        assert.ok( err.code === 'overwrote' || /not on .* after saving/.test( err.message ), err.message );
         var text = wiki.pages[ month ];
         assert.ok( text.indexOf( 'Le beffroi' ) < 0 || text.indexOf( 'Cat in Efremov' ) < 0, text );
     } );
@@ -1413,6 +1434,171 @@ testAsync( 'a close that fails inside the lock is not run a second time', functi
         assert.strictEqual( e.message, 'step failed' );
         assert.strictEqual( runs, 1 );
     } );
+} );
+
+testAsync( 'an edit by another account in between, which MediaWiki merged, is not an overwrite', function () {
+    // FPCBot adds to another section of the same page while we save. The
+    // save succeeds and oldrevid names FPCBot's revision, not ours.
+    var wiki = fakeWiki( { 'Commons:Featured pictures, list': 'animals\nplaces' } );
+    return wiki.get( { titles: 'Commons:Featured pictures, list', prop: 'revisions', rvprop: 'content|ids' } )
+        .then( function ( res ) {
+            var read = res.query.pages[ 0 ].revisions[ 0 ].revid;
+            wiki.as = 'FPCBot';
+            return wiki.postWithToken( 'csrf', { title: 'Commons:Featured pictures, list',
+                text: 'animals + bot\nplaces' } ).then( function () {
+                wiki.as = 'Me';
+                return A.saveWikitext( 'Commons:Featured pictures, list', 'animals + bot\nplaces + ours',
+                    'x', wiki, { baserevid: read } );
+            } );
+        } ).then( function ( edit ) {
+            assert.strictEqual( edit.result, 'Success' );
+        } );
+} );
+
+test( 'every save that checks its timestamp also checks the revision it replaced', function () {
+    // A mechanical guard. Each call site that forgets baserevid silently
+    // gives up the overwrite check, and no single test would notice.
+    var src = require( 'fs' ).readFileSync(
+            path.join( __dirname, '..', 'src', 'fpc-archiver.js' ), 'utf8' ),
+        re = /basetimestamp: (\w+)\.timestamp(\s*[,}])/g,
+        m, sites = 0;
+    while ( ( m = re.exec( src ) ) ) {
+        var after = src.slice( m.index, m.index + 120 ),
+            before = src.slice( Math.max( 0, m.index - 900 ), m.index );
+        // Edits sent straight to the API, the close of the nomination and
+        // the FPD notice, are on the nomination page alone and not shared.
+        if ( before.lastIndexOf( 'postWithToken' ) > before.lastIndexOf( 'saveWithRetry' ) ) continue;
+        sites++;
+        assert.ok( new RegExp( 'baserevid: ' + m[ 1 ] + '\\.revid' ).test( after ),
+            'no baserevid next to ' + after.split( '\n' )[ 0 ] );
+    }
+    assert.ok( sites >= 9, 'found ' + sites + ' sites' );
+    // And readWikitext must ask for the ids, or every revid is undefined.
+    assert.ok( /rvprop: 'content\|timestamp\|ids'/.test( src ) );
+} );
+
+testAsync( 'a log line that is gone right after the save fails the step', function () {
+    var wiki = logWiki(),
+        post = wiki.postWithToken;
+    // The save reports Success, and another device takes the line out again.
+    wiki.postWithToken = function ( type, p ) {
+        return post( type, p ).then( function ( r ) {
+            wiki.pages[ LOG ] = wiki.pages[ LOG ].replace( p.appendtext, '' );
+            return r;
+        } );
+    };
+    return A.addToLog( NOM_A, 'featured', wiki ).then( function () {
+        throw new Error( 'a lost line was confirmed' );
+    }, function ( err ) {
+        assert.ok( /not on .* after saving/.test( err.message ), err.message );
+    } );
+} );
+
+testAsync( 'a chronological entry that is gone right after the save fails the step', function () {
+    var month = 'Commons:Featured pictures/chronological/' + MONTH_YEAR,
+        pages = {};
+    pages[ month ] = '== x ==\n<gallery>\nFile:Older.jpg|[[x|1]] x\n</gallery>';
+    var wiki = fakeWiki( pages ),
+        before = pages[ month ],
+        post = wiki.postWithToken;
+    wiki.postWithToken = function ( type, p ) {
+        return post( type, p ).then( function ( r ) {
+            wiki.pages[ month ] = before;
+            return r;
+        } );
+    };
+    return A.addToCurrentMonth( [ 'File:Le beffroi de Douai.jpg' ], { nomPage: NOM_A, wikitext: '' }, null,
+        { support: 9, oppose: 0, neutral: 0 }, wiki ).then( function () {
+        throw new Error( 'a lost entry was confirmed' );
+    }, function ( err ) {
+        assert.ok( /not on .* after saving/.test( err.message ), err.message );
+    } );
+} );
+
+testAsync( 'every archive category is created with the text FPCBot gives it', function () {
+    var wiki = fakeWiki( {} );
+    return A.ensureArchiveCategories( {
+        year: 2027,
+        monthCat: 'Category:March 2027 featured picture candidates',
+        monthNum: '03',
+        statusCat: 'Category:2027 withdrawn candidates for featured picture status',
+        statusSuperCat: 'Category:Withdrawn candidates for featured picture status',
+        subjectCat: 'Category:2027 featured picture candidates without subject',
+        subject: { phrase: 'without subject', key: '!Without' },
+        setCat: 'Category:2027 featured picture set nominations'
+    }, wiki ).then( function () {
+        var h = '{{FPC archive category header|year=2027}}\n\n';
+        assert.deepStrictEqual( wiki.pages, {
+            'Category:March 2027 featured picture candidates':
+                h + '[[Category:2027 featured picture candidates by month| 03]]',
+            'Category:2027 featured picture candidates by month':
+                h + '[[Category:2027 featured picture candidates| Month]]',
+            'Category:2027 featured picture candidates':
+                h + '[[Category:Featured picture candidates by year| 2027]]',
+            'Category:2027 withdrawn candidates for featured picture status':
+                h + '[[Category:2027 candidates for featured picture status| ]]\n' +
+                '[[Category:Withdrawn candidates for featured picture status| 2027]]',
+            'Category:2027 candidates for featured picture status':
+                h + '[[Category:2027 featured picture candidates by type| +]]',
+            'Category:2027 featured picture candidates by type':
+                h + '[[Category:2027 featured picture candidates| Type]]',
+            'Category:2027 featured picture candidates without subject':
+                '{{FPC archive category header|year=2027|maintenance=yes}}\n\n' +
+                '[[Category:2027 featured picture candidates by subject|!Without]]\n' +
+                '[[Category:Featured picture candidates without subject| 2027]]',
+            'Category:2027 featured picture candidates by subject':
+                h + '[[Category:2027 featured picture candidates| Subject]]',
+            'Category:Featured picture candidates without subject':
+                '{{FPC archive category header|maintenance=yes}}\n\n' +
+                '[[Category:Featured picture candidates by subject|!Without]]',
+            'Category:2027 featured picture set nominations':
+                h + '[[Category:2027 featured picture candidates by type| >]]\n' +
+                '[[Category:Featured picture set nominations| 2027]]'
+        } );
+    } );
+} );
+
+testAsync( 'a category somebody created a moment ago is left alone', function () {
+    var wiki = fakeWiki( {} ),
+        post = wiki.postWithToken;
+    wiki.postWithToken = function ( type, p ) {
+        if ( p.createonly ) {
+            return Promise.reject( 'articleexists' );
+        }
+        return post( type, p );
+    };
+    return A.ensureArchiveCategories( {
+        year: 2027, monthCat: 'Category:March 2027 featured picture candidates', monthNum: '03',
+        statusCat: 'Category:2027 successful candidates for featured picture status',
+        statusSuperCat: 'Category:Successful candidates for featured picture status',
+        subjectCat: 'Category:2027 featured picture candidates of animals',
+        subject: { phrase: 'of animals', key: 'Animals' }, setCat: ''
+    }, wiki ).then( function () {
+        assert.deepStrictEqual( wiki.pages, {} );
+    } );
+} );
+
+test( 'the Gallery line ignores everything FPCBot filters out', function () {
+    var real = "\n'''Gallery:''' [[Commons:Featured pictures/Animals/Birds]]";
+    [ '<s>Gallery: [[Commons:Featured pictures/Plants]]</s>',
+        '<strike>Gallery: [[Commons:Featured pictures/Plants]]</strike>',
+        '<del class="x">Gallery: [[Commons:Featured pictures/Plants]]</del>',
+        '<nowiki>Gallery: [[Commons:Featured pictures/Plants]]</nowiki>',
+        '{{Strikethrough|Gallery: [[Commons:Featured pictures/Plants]] {{x}}}}',
+        '{{ImageNote|id=1}}Gallery: [[Commons:Featured pictures/Plants]]{{ImageNoteEnd|id=1}}',
+        '{{Collapse top|old}}Gallery: [[Commons:Featured pictures/Plants]]{{Collapse bottom}}',
+        '{{cot|old}}Gallery: [[Commons:Featured pictures/Plants]]{{cob}}',
+        '<!-- Gallery: [[Commons:Featured pictures/Plants]] -->' ].forEach( function ( hidden ) {
+        assert.strictEqual( A.galleryFromNomination( hidden + real ), 'Animals/Birds', hidden );
+    } );
+    // An unclosed comment hides nothing for FPCBot either.
+    assert.strictEqual( A.galleryFromNomination( '<!-- x' + real ), 'Animals/Birds' );
+} );
+
+test( 'percent escapes are decoded one by one, as unquote() does', function () {
+    assert.strictEqual( A.cleanGalleryLink( 'Natural%20phenomena/Rainbows 100%' ),
+        'Natural phenomena/Rainbows 100%' );
+    assert.strictEqual( A.cleanGalleryLink( 'Places/Caf%C3%A9s%ZZ' ), 'Places/Cafés%ZZ' );
 } );
 
 /* ---------------- summary ---------------- */
