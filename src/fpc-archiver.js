@@ -3756,6 +3756,94 @@
         return link;
     }
 
+    // gallery= as FPCBot's clean_gallery_link() reads it.
+    function cleanGalleryLink( raw ) {
+        var link = String( raw || '' ).replace( /[ _\u00A0]+/g, ' ' ).trim();
+        if ( link.indexOf( '%' ) >= 0 ) {
+            try { link = decodeURIComponent( link ); } catch ( e ) { /* keep it encoded */ }
+        }
+        return link;
+    }
+
+    /**
+     * Create the archive categories a closed nomination is about to be put
+     * in, when they do not exist yet, with the text FPCBot gives them.
+     *
+     * FPCBot creates them while it parks a nomination, but only after
+     * checking that the nomination is not already in the month's category.
+     * So when this script parks the first nomination of a month, or of a
+     * new subject, FPCBot later skips that page and nothing ever creates
+     * the category.
+     *
+     * @param {Object} c {year, monthCat, monthNum, statusCat, statusSuperCat,
+     *     subjectCat, subject, setCat}
+     * @param {Object} api
+     * @return {Promise}
+     */
+    function ensureArchiveCategories( c, api ) {
+        var header = '{{FPC archive category header|year=' + c.year + '}}',
+            maintenance = c.subject.key.charAt( 0 ) === '!',
+            yearCat = 'Category:' + c.year + ' featured picture candidates',
+            byMonth = 'Category:' + c.year + ' featured picture candidates by month',
+            byType = 'Category:' + c.year + ' featured picture candidates by type',
+            typeCat = 'Category:' + c.year + ' candidates for featured picture status',
+            bySubject = 'Category:' + c.year + ' featured picture candidates by subject',
+            subjectSuper = 'Category:Featured picture candidates ' + c.subject.phrase;
+        // Each entry is created when it is missing. The order runs from the
+        // category the page names up to the supercategories, as FPCBot does.
+        var wanted = [
+            [ c.monthCat, header + '\n\n[[' + byMonth + '| ' + c.monthNum + ']]',
+                'Created new candidate archive category for the month' ],
+            [ byMonth, header + '\n\n[[' + yearCat + '| Month]]',
+                'Created new candidate archive supercategory \'by month\'' ],
+            [ yearCat, header + '\n\n[[Category:Featured picture candidates by year| ' + c.year + ']]',
+                'Created new candidate archive supercategory for the year' ],
+            [ c.statusCat, header + '\n\n[[' + typeCat + '| ]]\n[[' + c.statusSuperCat + '| ' + c.year + ']]',
+                'Created new candidate archive category for the status' ],
+            [ typeCat, header + '\n\n[[' + byType + '| +]]',
+                'Created new candidate archive supercategory for the type' ],
+            [ byType, header + '\n\n[[' + yearCat + '| Type]]',
+                'Created new candidate archive supercategory \'by type\'' ],
+            [ c.subjectCat, ( maintenance ?
+                '{{FPC archive category header|year=' + c.year + '|maintenance=yes}}' : header ) +
+                '\n\n[[' + bySubject + '|' + c.subject.key + ']]\n[[' + subjectSuper + '| ' + c.year + ']]',
+                'Created new candidate archive category for the subject' ],
+            [ bySubject, header + '\n\n[[' + yearCat + '| Subject]]',
+                'Created new candidate archive supercategory \'by subject\'' ],
+            [ subjectSuper, ( maintenance ? '{{FPC archive category header|maintenance=yes}}' :
+                '{{FPC archive category header}}' ) +
+                '\n\n[[Category:Featured picture candidates by subject|' + c.subject.key + ']]',
+                'Created new candidate archive supercategory for the subject' ]
+        ];
+        if ( c.setCat ) {
+            wanted.push( [ c.setCat, header + '\n\n[[' + byType + '| >]]\n' +
+                '[[Category:Featured picture set nominations| ' + c.year + ']]',
+                'Created new candidate archive category for set nominations' ] );
+        }
+        return asPromise( api.get( {
+            action: 'query',
+            titles: wanted.map( function ( w ) { return w[ 0 ]; } ).join( '|' ),
+            format: 'json',
+            formatversion: 2
+        } ) ).then( function ( res ) {
+            var missing = {};
+            ( ( res.query && res.query.pages ) || [] ).forEach( function ( p ) {
+                if ( p.missing ) missing[ p.title ] = true;
+            } );
+            return wanted.reduce( function ( chain, w ) {
+                if ( !missing[ w[ 0 ] ] ) return chain;
+                return chain.then( function () {
+                    return saveWithRetry( w[ 0 ], w[ 1 ], w[ 2 ], api, { createonly: 1 } )
+                        .then( null, function ( err ) {
+                            // Somebody else created it a moment ago.
+                            if ( err && err.code === 'articleexists' ) return null;
+                            throw err;
+                        } );
+                } );
+            }, Promise.resolve() );
+        } );
+    }
+
     function statusCatNames( year, status ) {
         var s = status;
         if ( s === 'featured' || s === 'delisted' ) s = 'successful';
@@ -3800,16 +3888,15 @@
                 return { skipped: true };
             }
             var statusCats = statusCatNames( year, status );
-            // gallery= is written into the result only when the picture is
-            // featured, so a nomination that failed or was withdrawn always
-            // arrived here without one and was filed "without subject". 104
-            // of the 109 pages in that category for 2026 came from this
-            // script. FPCBot takes the subject from the nomination's own
-            // Gallery line instead, and so does this now, except for a
-            // delisting, which has no gallery for either of them.
-            var subject = detectSubjectPhrase( galleryLink ||
-                ( /^Commons:Featured picture candidates\/removal\//i.test( subpageName ) ? '' :
-                    galleryFromNomination( oldText ) ) );
+            // The subject comes from where FPCBot takes it. For a featured
+            // picture that is gallery= in the result, cleaned. For anything
+            // else it is the nomination's own Gallery line, because gallery=
+            // is written only when the picture is featured. Reading gallery=
+            // for those too is how a nomination that failed or was withdrawn
+            // was always filed "without subject", 104 of the 109 pages in
+            // that category for 2026.
+            var subject = detectSubjectPhrase( status === 'featured' ?
+                cleanGalleryLink( galleryLink ) : galleryFromNomination( oldText ) );
             var subjectCat = 'Category:' + year + ' featured picture candidates ' + subject.phrase;
             var cats = [ monthCat, statusCats.statusCat, subjectCat ];
             if ( entry.isSet ) {
@@ -3833,9 +3920,22 @@
                 '</noinclude>';
             var summary = 'Added candidate archive categories ' +
                 cats.map( function ( c ) { return '[[' + c + ']]'; } ).join( ', ' );
-            return saveWithRetry( page.resolvedTitle || subpageName, newText, summary, api, {
-                basetimestamp: page.timestamp,
-                baserevid: page.revid
+            // Before the page names them, so that a failure here fails the
+            // step while the retry can still see there is work to do.
+            return ensureArchiveCategories( {
+                year: year,
+                monthCat: monthCat,
+                monthNum: ( now.getUTCMonth() + 1 ).toString().padStart( 2, '0' ),
+                statusCat: statusCats.statusCat,
+                statusSuperCat: statusCats.superCat,
+                subjectCat: subjectCat,
+                subject: subject,
+                setCat: entry.isSet ? cats[ 3 ] : ''
+            }, api ).then( function () {
+                return saveWithRetry( page.resolvedTitle || subpageName, newText, summary, api, {
+                    basetimestamp: page.timestamp,
+                    baserevid: page.revid
+                } );
             } ).then( function () { return { skipped: false }; } );
         } );
     }
@@ -5645,6 +5745,8 @@
             archive: {
                 detectSubjectPhrase: detectSubjectPhrase,
                 galleryFromNomination: galleryFromNomination,
+                cleanGalleryLink: cleanGalleryLink,
+                ensureArchiveCategories: ensureArchiveCategories,
                 serialiseClose: serialiseClose,
                 postCloseActions: postCloseActions,
                 _setCloseRunner: function ( fn ) {

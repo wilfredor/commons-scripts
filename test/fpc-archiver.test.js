@@ -995,6 +995,15 @@ function fakeWiki( pages ) {
         pages: pages,
         get: function ( q ) {
             var title = q.titles;
+            if ( !q.prop ) {
+                // An existence check of several titles at once.
+                return tick().then( function () {
+                    return { query: { pages: title.split( '|' ).map( function ( t ) {
+                        return Object.prototype.hasOwnProperty.call( pages, t ) ?
+                            { title: t } : { title: t, missing: true };
+                    } ) } };
+                } );
+            }
             return tick().then( function () {
                 if ( !Object.prototype.hasOwnProperty.call( pages, title ) ) {
                     return { query: { pages: [ { title: title, missing: true } ] } };
@@ -1054,7 +1063,7 @@ testAsync( 'a save that replaced a revision made after the read fails, naming th
     // nothing, but the revision this save replaced is not the one it read.
     var wiki = fakeWiki( { 'Shared page': 'one' } );
     return A.confirmSaved( 'Shared page', /one/, wiki ).then( function () {
-        return wiki.get( { titles: 'Shared page' } );
+        return wiki.get( { titles: 'Shared page', prop: 'revisions' } );
     } ).then( function ( res ) {
         var read = res.query.pages[ 0 ].revisions[ 0 ].revid;
         return wiki.postWithToken( 'csrf', { title: 'Shared page', text: 'one\ntwo' } ).then( function () {
@@ -1163,13 +1172,58 @@ testAsync( 'a nomination that failed is filed under its subject, from its Galler
     } );
 } );
 
-testAsync( 'a delisting still goes without subject, as FPCBot files it', function () {
-    var nom = 'Commons:Featured picture candidates/removal/File:Old.jpg',
+testAsync( 'a featured close takes its subject from gallery= as FPCBot cleans it', function () {
+    // Morgenstimmung-Drenthe (2026-03-14) has gallery=Natural_phenomena#Crepuscular_rays.
+    var nom = 'Commons:Featured picture candidates/File:Morgenstimmung.jpg',
         pages = {};
-    pages[ nom ] = 'Gallery: [[Commons:Featured pictures/Animals/Birds]]\n{{FPC-results-reviewed|featured=no}}';
+    pages[ nom ] = 'Gallery: [[Commons:Featured pictures/Plants]]\n{{FPC-results-reviewed|featured=yes}}';
     var wiki = fakeWiki( pages );
-    return A.addArchiveCategories( { nomPage: nom }, 'not delisted', '', wiki ).then( function () {
-        assert.ok( /without subject\]\]/.test( wiki.pages[ nom ] ), wiki.pages[ nom ] );
+    return A.addArchiveCategories( { nomPage: nom }, 'featured', 'Natural_phenomena#Crepuscular_rays', wiki )
+        .then( function () {
+            assert.ok( / featured picture candidates of natural phenomena\]\]/.test( wiki.pages[ nom ] ),
+                wiki.pages[ nom ] );
+        } );
+} );
+
+testAsync( 'a failed close ignores whatever was typed into gallery=', function () {
+    // Tost BZT2 brake (May 2026) had a signature typed into gallery=.
+    var nom = 'Commons:Featured picture candidates/File:Tost BZT2 brake.jpg',
+        pages = {};
+    pages[ nom ] = "'''Gallery:''' [[Commons:Featured pictures/Objects/Vehicles/Air transport#Others]]\n" +
+        '{{FPC-results-reviewed|featured=no}}';
+    var wiki = fakeWiki( pages );
+    return A.addArchiveCategories( { nomPage: nom }, 'not featured', '[[User:Cmao20|Cmao20]] 16:36', wiki )
+        .then( function () {
+            assert.ok( / featured picture candidates of vehicles\]\]/.test( wiki.pages[ nom ] ),
+                wiki.pages[ nom ] );
+        } );
+} );
+
+testAsync( 'the archive categories a page needs are created first, as FPCBot creates them', function () {
+    var nom = 'Commons:Featured picture candidates/File:Great tit.jpg',
+        year = NOW.getUTCFullYear(),
+        month = 'Category:' + MONTH_YEAR.split( ' ' )[ 0 ] + ' ' + year + ' featured picture candidates',
+        pages = {};
+    pages[ nom ] = "'''Gallery:''' [[Commons:Featured pictures/Animals/Birds]]\n{{FPC-results-reviewed|featured=no}}";
+    // Everything exists but the month and the subject for the year.
+    [ 'Category:' + year + ' featured picture candidates by month',
+        'Category:' + year + ' featured picture candidates',
+        'Category:' + year + ' unsuccessful candidates for featured picture status',
+        'Category:' + year + ' candidates for featured picture status',
+        'Category:' + year + ' featured picture candidates by type',
+        'Category:' + year + ' featured picture candidates by subject',
+        'Category:Featured picture candidates of animals' ].forEach( function ( t ) { pages[ t ] = 'kept'; } );
+    var wiki = fakeWiki( pages );
+    return A.addArchiveCategories( { nomPage: nom }, 'not featured', '', wiki ).then( function () {
+        var monthNum = ( NOW.getUTCMonth() + 1 ).toString().padStart( 2, '0' );
+        assert.strictEqual( wiki.pages[ month ], '{{FPC archive category header|year=' + year + '}}\n\n' +
+            '[[Category:' + year + ' featured picture candidates by month| ' + monthNum + ']]' );
+        assert.strictEqual( wiki.pages[ 'Category:' + year + ' featured picture candidates of animals' ],
+            '{{FPC archive category header|year=' + year + '}}\n\n' +
+            '[[Category:' + year + ' featured picture candidates by subject|Animals]]\n' +
+            '[[Category:Featured picture candidates of animals| ' + year + ']]' );
+        assert.strictEqual( wiki.pages[ 'Category:' + year + ' featured picture candidates' ], 'kept' );
+        assert.ok( wiki.pages[ nom ].indexOf( '[[' + month + ']]' ) > 0 );
     } );
 } );
 
