@@ -977,6 +977,186 @@ testAsync( 'a set notice already there in the new form stops a second one', func
     } );
 } );
 
+/* ---------------- shared pages, two closes at once ---------------- */
+group( 'Two closes writing the same pages' );
+
+// A wiki in memory. A read hands back the page as it is, and the save lands
+// a moment later, the way a real round trip leaves room for another close to
+// read the same page in between. Like MediaWiki, it never reports a conflict
+// between two edits by the same account.
+function fakeWiki( pages ) {
+    function tick() { return new Promise( function ( r ) { setTimeout( r, 5 ); } ); }
+    return {
+        pages: pages,
+        get: function ( q ) {
+            var title = q.titles;
+            return tick().then( function () {
+                if ( !Object.prototype.hasOwnProperty.call( pages, title ) ) {
+                    return { query: { pages: [ { title: title, missing: true } ] } };
+                }
+                if ( q.rvlimit === 1 ) {
+                    return { query: { pages: [ { title: title, revisions: [ { user: 'Nominator' } ] } ] } };
+                }
+                return { query: { pages: [ { title: title, revisions: [ {
+                    timestamp: '2026-10-16T00:00:00Z',
+                    slots: { main: { content: pages[ title ] } } } ] } ] } };
+            } );
+        },
+        postWithToken: function ( type, p ) {
+            return tick().then( function () {
+                pages[ p.title ] = p.text;
+                return { edit: { result: 'Success' } };
+            } );
+        }
+    };
+}
+
+var NOW = new Date(),
+    MONTH_YEAR = [ 'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
+        'September', 'October', 'November', 'December' ][ NOW.getUTCMonth() ] + ' ' + NOW.getUTCFullYear(),
+    LOG = 'Commons:Featured picture candidates/Log/' + MONTH_YEAR + '-1',
+    NOM_A = 'Commons:Featured picture candidates/File:Le beffroi de Douai.jpg',
+    NOM_B = 'Commons:Featured picture candidates/File:Cat in Efremov, Russia1.jpg';
+
+function logWiki() {
+    var pages = {};
+    pages[ LOG ] = '{{FPC log page header}}\n\n{{Commons:Featured picture candidates/File:Older.jpg}}';
+    return fakeWiki( pages );
+}
+
+testAsync( 'without the queue, two closes at once lose a log line (the July 2026 case)', function () {
+    // Log/July 2026-2, rev 1248355672 added Le beffroi de Douai and
+    // rev 1248355689, five seconds later, added the cat and took it out.
+    var wiki = logWiki();
+    return Promise.all( [
+        A.addToLog( NOM_A, 'featured', wiki ),
+        A.addToLog( NOM_B, 'featured', wiki )
+    ] ).then( function () {
+        throw new Error( 'both saves were confirmed although one line was lost' );
+    }, function ( err ) {
+        // The read-back is what notices it now.
+        assert.ok( /not on .* after saving/.test( err.message ), err.message );
+        var text = wiki.pages[ LOG ];
+        assert.ok( text.indexOf( NOM_A ) < 0 || text.indexOf( NOM_B ) < 0,
+            'the race really loses a line here: ' + text );
+    } );
+} );
+
+testAsync( 'with the queue, both lines stay', function () {
+    var wiki = logWiki();
+    return Promise.all( [
+        A.serialiseClose( function () { return A.addToLog( NOM_A, 'featured', wiki ); } ),
+        A.serialiseClose( function () { return A.addToLog( NOM_B, 'featured', wiki ); } )
+    ] ).then( function ( results ) {
+        var text = wiki.pages[ LOG ];
+        assert.ok( text.indexOf( '{{' + NOM_A + '}}' ) > 0, text );
+        assert.ok( text.indexOf( '{{' + NOM_B + '}}' ) > 0, text );
+        assert.ok( text.indexOf( 'File:Older.jpg' ) > 0, text );
+        assert.deepStrictEqual( results, [ { skipped: false }, { skipped: false } ] );
+    } );
+} );
+
+testAsync( 'the queue runs one close at a time, and a failed one does not block the next', function () {
+    var running = 0, most = 0, order = [], waits = [];
+    function job( name, fails ) {
+        return function () {
+            running++;
+            most = Math.max( most, running );
+            return new Promise( function ( r ) { setTimeout( r, 10 ); } ).then( function () {
+                running--;
+                order.push( name );
+                if ( fails ) throw new Error( name );
+                return name;
+            } );
+        };
+    }
+    var a = A.serialiseClose( job( 'a', true ) ),
+        b = A.serialiseClose( job( 'b' ), function ( line ) { waits.push( line ); } ),
+        c = A.serialiseClose( job( 'c' ) );
+    return Promise.all( [ a.then( null, function ( e ) { return 'failed ' + e.message; } ), b, c ] )
+        .then( function ( r ) {
+            assert.deepStrictEqual( r, [ 'failed a', 'b', 'c' ] );
+            assert.deepStrictEqual( order, [ 'a', 'b', 'c' ] );
+            assert.strictEqual( most, 1 );
+            assert.strictEqual( waits.length, 1, 'a queued close says it is waiting' );
+        } );
+} );
+
+testAsync( 'a line that is gone after the save fails the step', function () {
+    var wiki = fakeWiki( { 'Some page': 'nothing here' } );
+    return A.confirmSaved( 'Some page', /\{\{X\}\}/, wiki ).then( function () {
+        throw new Error( 'confirmed a line that is not there' );
+    }, function ( err ) {
+        assert.ok( /not on Some page/.test( err.message ) );
+    } );
+} );
+
+testAsync( 'with the queue, both chronological entries stay, numbered in order', function () {
+    var month = 'Commons:Featured pictures/chronological/' + MONTH_YEAR,
+        pages = {};
+    pages[ month ] = '== x ==\n<gallery>\n' +
+        'File:Older.jpg|[[Commons:Featured picture candidates/File:Older.jpg|1]] x\n</gallery>';
+    var wiki = fakeWiki( pages ),
+        counts = { support: 9, oppose: 0, neutral: 0 };
+    function close( nom, file ) {
+        return A.serialiseClose( function () {
+            return A.addToCurrentMonth( [ file ], { nomPage: nom, wikitext: '' }, null, counts, wiki );
+        } );
+    }
+    return Promise.all( [
+        close( NOM_A, 'File:Le beffroi de Douai.jpg' ),
+        close( NOM_B, 'File:Cat in Efremov, Russia1.jpg' )
+    ] ).then( function () {
+        var text = wiki.pages[ month ];
+        assert.ok( text.indexOf( "|2]] '''Le beffroi de Douai" ) > 0, text );
+        assert.ok( text.indexOf( "|3]] '''Cat in Efremov, Russia1" ) > 0, text );
+    } );
+} );
+
+testAsync( 'a nomination that failed is filed under its subject, from its Gallery line', function () {
+    // Commons:Featured picture candidates/File:Great tit (00308).jpg was
+    // filed "without subject" on 2026-09-28 although it asked for
+    // Animals/Birds/Passeriformes.
+    var nom = 'Commons:Featured picture candidates/File:Great tit (00308).jpg',
+        pages = {};
+    pages[ nom ] = '=== File:Great tit (00308).jpg ===\n[[File:Great tit (00308).jpg|frameless]]\n' +
+        "{{Info}} A great tit.\n:'''Gallery:''' [[Commons:Featured pictures/Animals/Birds/Passeriformes" +
+        '#Family : Paridae (Tits and chickadees)]]\n' +
+        '* {{Oppose}} --x\n{{FPC-results-reviewed|support=2|oppose=5|neutral=0|featured=no|sig=x}}';
+    var wiki = fakeWiki( pages );
+    return A.addArchiveCategories( { nomPage: nom }, 'not featured', '', wiki ).then( function () {
+        var text = wiki.pages[ nom ];
+        assert.ok( / featured picture candidates of animals\]\]/.test( text ), text );
+        assert.ok( text.indexOf( 'without subject' ) < 0, text );
+    } );
+} );
+
+testAsync( 'a delisting still goes without subject, as FPCBot files it', function () {
+    var nom = 'Commons:Featured picture candidates/removal/File:Old.jpg',
+        pages = {};
+    pages[ nom ] = 'Gallery: [[Commons:Featured pictures/Animals/Birds]]\n{{FPC-results-reviewed|featured=no}}';
+    var wiki = fakeWiki( pages );
+    return A.addArchiveCategories( { nomPage: nom }, 'not delisted', '', wiki ).then( function () {
+        assert.ok( /without subject\]\]/.test( wiki.pages[ nom ] ), wiki.pages[ nom ] );
+    } );
+} );
+
+test( 'the Gallery line is read as FPCBot reads it', function () {
+    assert.strictEqual( A.galleryFromNomination(
+        "'''Gallery:''' [[Commons:Featured pictures/Places/Architecture/Bridges#United_Kingdom]]" ),
+        'Places/Architecture/Bridges#United Kingdom' );
+    assert.strictEqual( A.galleryFromNomination(
+        'Gallery: [[Commons:Featured_pictures/Animals/Birds%20of%20prey]]' ), 'Animals/Birds of prey' );
+    // A comment or a struck line is not the nomination's choice.
+    assert.strictEqual( A.galleryFromNomination(
+        '<!-- Gallery: [[Commons:Featured pictures/Animals]] -->\n' +
+        '<s>Gallery: [[Commons:Featured pictures/Plants]]</s>' ), '' );
+    assert.strictEqual( A.galleryFromNomination( 'no gallery here' ), '' );
+    assert.strictEqual( A.detectSubjectPhrase( A.galleryFromNomination(
+        "'''Gallery:''' [[Commons:Featured pictures/Animals/Birds/Passeriformes]]" ) ).phrase,
+        'of animals' );
+} );
+
 /* ---------------- summary ---------------- */
 asyncTests.reduce( function ( chain, t ) {
     return chain.then( function () {

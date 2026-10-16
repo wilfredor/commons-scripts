@@ -3712,6 +3712,30 @@
         };
     }
 
+    /**
+     * The gallery a nomination asks for on its "Gallery:" line, relative to
+     * Commons:Featured pictures/, cleaned the way FPCBot's
+     * find_gallery_of_file() and clean_gallery_link() clean it. Empty when
+     * there is none. Comments and struck text do not count.
+     *
+     * @param {string} wt Nomination wikitext
+     * @return {string} "Animals/Birds/Passeriformes#Paridae", or ''
+     */
+    function galleryFromNomination( wt ) {
+        var text = String( wt || '' )
+                .replace( /<!--[\s\S]*?(?:-->|$)/g, '' )
+                .replace( /<s>[\s\S]*?<\/s>/gi, '' ),
+            m = /Gallery[^\n]+?\[\[[Cc]ommons: ?[Ff]eatured[_ ]pictures ?\/([^\n\]]+)/.exec( text );
+        if ( !m ) {
+            return '';
+        }
+        var link = m[ 1 ].replace( /[ _\u00A0]+/g, ' ' ).trim();
+        if ( link.indexOf( '%' ) >= 0 ) {
+            try { link = decodeURIComponent( link ); } catch ( e ) { /* keep it encoded */ }
+        }
+        return link;
+    }
+
     function statusCatNames( year, status ) {
         var s = status;
         if ( s === 'featured' || s === 'delisted' ) s = 'successful';
@@ -3756,7 +3780,16 @@
                 return { skipped: true };
             }
             var statusCats = statusCatNames( year, status );
-            var subject = detectSubjectPhrase( galleryLink );
+            // gallery= is written into the result only when the picture is
+            // featured, so a nomination that failed or was withdrawn always
+            // arrived here without one and was filed "without subject". 104
+            // of the 109 pages in that category for 2026 came from this
+            // script. FPCBot takes the subject from the nomination's own
+            // Gallery line instead, and so does this now, except for a
+            // delisting, which has no gallery for either of them.
+            var subject = detectSubjectPhrase( galleryLink ||
+                ( /^Commons:Featured picture candidates\/removal\//i.test( subpageName ) ? '' :
+                    galleryFromNomination( oldText ) ) );
             var subjectCat = 'Category:' + year + ' featured picture candidates ' + subject.phrase;
             var cats = [ monthCat, statusCats.statusCat, subjectCat ];
             if ( entry.isSet ) {
@@ -3850,7 +3883,9 @@
                         var summary = 'Added [[' + subpageName + ']] (' + status + ')';
                         return saveWithRetry( page.resolvedTitle || logPageName, newText, summary, api, {
                             basetimestamp: page.timestamp
-                        } ).then( function () { return { skipped: false }; } );
+                        } ).then( function () {
+                            return confirmSaved( page.resolvedTitle || logPageName, entryRe, api );
+                        } );
                     } else {
                         var freshText = '{{FPC log page header|month=' + monthNum +
                             '|year=' + year + '|part=' + partNo + '}}\n\n' +
@@ -3864,6 +3899,30 @@
             }
             return tryPart();
             }
+        } );
+    }
+
+    /**
+     * Read the page back and make sure the line just added is on it.
+     *
+     * The serialised closes are what stops two of them overwriting each
+     * other. This is the check that the save really holds, so a line that is
+     * gone again fails the step, the nomination stays in the candidate list
+     * and the retry journal puts it back, instead of being lost without
+     * anybody noticing for four months.
+     *
+     * @param {string} title
+     * @param {RegExp} entryRe
+     * @param {Object} api
+     * @return {Promise} {skipped: false}, or rejects
+     */
+    function confirmSaved( title, entryRe, api ) {
+        return readWikitext( title, api ).then( function ( page ) {
+            if ( !page.exists || !entryRe.test( page.text ) ) {
+                throw new Error( 'The new line is not on ' + title +
+                    ' after saving it, so another edit has taken it out' );
+            }
+            return { skipped: false };
         } );
     }
 
@@ -4417,7 +4476,10 @@
                     ? { basetimestamp: page.timestamp }
                     : { createonly: 1 };
                 return saveWithRetry( page.resolvedTitle || monthPage, newText, summary, api, saveOpts )
-                    .then( function () { return { skipped: false }; } );
+                    .then( function () {
+                        return confirmSaved( page.resolvedTitle || monthPage,
+                            new RegExp( wikipattern( firstFile ) ), api );
+                    } );
             } );
         } );
     }
@@ -4801,7 +4863,48 @@
         return e;
     }
 
+    // One post-close sequence at a time, in this tab and across tabs.
+    //
+    // Every sequence reads and rewrites the same shared pages, the month's
+    // log, the chronological list, the gallery pages and the candidate list.
+    // Two of them running together each read the page, and the second save
+    // was built on a copy without the first one's line. MediaWiki does not
+    // report an edit conflict between two edits by the same account, so
+    // basetimestamp did not catch it. Between June and October 2026 that
+    // erased 66 entries from the FPC logs and 13 from the chronological
+    // lists, each one a few seconds after it was written. Closing several
+    // nominations in a row, the resume of interrupted closes (which started
+    // them all at once) and a second tab all did it. navigator.locks reaches
+    // every tab of this browser, and the chain below covers a browser
+    // without it.
+    var closeChain = Promise.resolve(),
+        closesQueued = 0;
+
+    function serialiseClose( fn, onProgress ) {
+        if ( closesQueued > 0 && onProgress ) {
+            onProgress( '⋯ Waiting for the previous close to finish' );
+        }
+        closesQueued++;
+        function run() {
+            if ( typeof navigator !== 'undefined' && navigator.locks && navigator.locks.request ) {
+                return navigator.locks.request( 'fpc-archiver-postclose', function () {
+                    return fn();
+                } );
+            }
+            return fn();
+        }
+        var done = closeChain.then( run, run );
+        closeChain = done.then( function () { closesQueued--; }, function () { closesQueued--; } );
+        return done;
+    }
+
     function postCloseActions( entry, result, galleryLinkRaw, counts, api, onProgress ) {
+        return serialiseClose( function () {
+            return runPostCloseActions( entry, result, galleryLinkRaw, counts, api, onProgress );
+        }, onProgress );
+    }
+
+    function runPostCloseActions( entry, result, galleryLinkRaw, counts, api, onProgress ) {
         var subpageName = entry.nomPage;
         var subpageRel = subpageName.replace( /^Commons:Featured picture candidates\//, '' );
         var status = result;
@@ -5470,6 +5573,12 @@
             },
             archive: {
                 detectSubjectPhrase: detectSubjectPhrase,
+                galleryFromNomination: galleryFromNomination,
+                serialiseClose: serialiseClose,
+                addArchiveCategories: addArchiveCategories,
+                confirmSaved: confirmSaved,
+                addToLog: addToLog,
+                addToCurrentMonth: addToCurrentMonth,
                 statusCatNames: statusCatNames,
                 findGalleryInsertionPlace: findGalleryInsertionPlace,
                 galleryLink: galleryLink,
