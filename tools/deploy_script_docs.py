@@ -149,7 +149,7 @@ PAGES['User:Wilfredor/commons-batch-uploader'] = doc(
     'commons-batch-uploader',
     infobox('commons-batch-uploader',
             'Describe a batch of files first, upload them in a background queue',
-            '[[User:Wilfredor|Wilfredor]]', 'Experimental', '2026-08-25',
+            '[[User:Wilfredor|Wilfredor]]', 'Experimental', '2026-10-17',
             SHOT % ('Batch upload user script on Wikimedia Commons, metadata form.jpg',
                     'The form of one queued file')),
     """== Overview ==
@@ -224,6 +224,10 @@ file a preset in a queue of three hundred is not a drag across the whole list. A
 preset can still be dragged onto a file, and pressing one in the bar applies it to \
 everything ticked.
 
+== What changed ==
+
+The [[User:Wilfredor/commons-batch-uploader/Changelog|changelog]] lists the changes you may notice in each release, newest first.
+
 == Notes and limitations ==
 
 * Every row asks for the four things that change from one file to the next. The \
@@ -250,6 +254,54 @@ well as onto the file page, when the photograph says something different or carr
 none of its own. The field says so before it happens, and nothing else inside the \
 file is touched.
 """)
+
+# What changed in the batch uploader, for the people who use it. Kept short on
+# purpose: what a user can notice, not how it was done. One entry per release,
+# newest first, dated by when it went live.
+PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[User:Wilfredor/commons-batch-uploader|Batch upload]] that you may notice, newest first. A new version reaches your browser after a hard reload, {{key press|Ctrl|Shift|R}}.
+
+== 17 October 2026 ==
+A thorough review of the tool found a long list of defects. The ones closest to a wrong file page or a lost upload are fixed in this release, and the rest will follow.
+* A file that was half sent when the page was closed now carries on where it stopped after a reload, instead of starting again.
+* A file whose upload Commons cleared away after some hours is sent again, instead of failing every time it is retried.
+* A description template or a licence template that does not exist on Commons now holds the file back, and its row says why. Before, the file was published with a red link where its description should be, or with no licence at all. A licence kept in your own user space is not affected.
+* An empty Source box is no longer published as your own work. Copying from a file on Commons whose licence the tool cannot read no longer gives every file your default licence.
+* Copying only the description keeps the other languages of the files you copy to, and a preset that only sets a language no longer empties descriptions.
+* The language chosen in Settings now reaches new files.
+* The date box keeps a date it was given, such as "circa 1930" read from another file, and accepts years before 100.
+* Pages read back from the code tab, or from a file on Commons, keep their comments, references and formulas as they were, and a category switched off in a comment stays off.
+* Nothing is sent ahead of time, or kept in the browser, until your settings have loaded, so switching either off is respected from the first moment.
+
+== 29 September 2026 ==
+* Files are published one at a time, in the order of the list.
+* A pattern in "Name the ticked files" can use ## to say how many digits the number has. ### gives 001, 002.
+
+== 28 September 2026 ==
+* A file stopped by an error in the wiki's storage is sent again by itself, and Publish sends again the files such an error stopped earlier.
+
+== 25 September 2026 ==
+* A "Report a problem" link at the foot of the tool posts your report on the talk page, with the technical details folded underneath.
+* A shorter toolbar. Publish reads the ticked files, and one bin empties the list or the ticked files.
+
+== 24 September 2026 ==
+* A + button in the presets panel starts a new preset where you are.
+* An error from the wiki is shown as a plain sentence, and the notice bar can be closed.
+
+== 20 September 2026 ==
+* Publish can send only the ticked files.
+* Each language of a description is written on its own line, and Settings can sort them by language code.
+* The categories already used in the batch are offered as buttons under the Categories field.
+* The copy panel has "the usual fields" and "none" buttons.
+* A login that expired is reported once, not once for every file.
+
+== 4 September 2026 ==
+* The queue goes back to waiting when a batch has been published, so describing the next batch does not publish it.
+* The date taken keeps its time, the way UploadWizard writes it.
+* Coordinates are written into the photograph from the Location field.
+
+== August 2026 ==
+* First releases. Describe the files first and upload them in a background queue, with presets, settings, the date and coordinates read from the photograph, and a check of each name against the title blacklist and against files deleted under it.
+"""
 
 PAGES['User:Wilfredor/justReplace'] = doc(
     'justReplace',
