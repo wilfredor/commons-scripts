@@ -282,6 +282,23 @@
 		if ( !file || !edits || file.type !== 'image/jpeg' ) {
 			return $.Deferred().resolve( file ).promise();
 		}
+		// What the photograph carries is known only once its EXIF has been
+		// read, and until then a Location copied out of its own GPS looks like
+		// coordinates somebody typed. Found 2026-10-16. A geotagged JPEG that
+		// changed on disk was taken again from the copy kept in the browser,
+		// adoptBytes() dropped what had been read from it so that the new
+		// bytes would be read instead, and the transfer asked for the edits
+		// before that read had landed. The file went to Commons rebuilt, with
+		// its MakerNote and its thumbnail gone and a hash that was no longer
+		// its own, though nobody had asked for an edit.
+		if ( exifReading[ job.id ] ) {
+			var later = $.Deferred(),
+				again = function () {
+					fileForUpload( job ).then( later.resolve, later.reject );
+				};
+			exifReading[ job.id ].then( again, again );
+			return later.promise();
+		}
 		// The metadata sits at the front, but a fat XMP block can push the EXIF
 		// segment past a small window. Widen it once rather than splice the
 		// file at the wrong place.
@@ -331,6 +348,11 @@
 				'This file carries no EXIF block, so the coordinates cannot be written ' +
 					'into it. Empty the Location field to upload it as it is.' :
 				'The EXIF could not be rewritten (' + reason + '), so nothing was sent.';
+			// The code goes with the sentence. A code left over from an earlier
+			// failure the wiki would fix by itself had Publish send this file
+			// again, as one that Commons could not store.
+			job.errorCode = 'exif-failed';
+			job.errorInfo = '';
 			setState( job, STATES.ERROR );
 			return $.Deferred().reject( 'exif-failed' ).promise();
 		} );
@@ -364,7 +386,11 @@
 		updateFolderBar = function () {},   // replaced when the dialog is built
 		dbLive = false,                     // false once the database is closed
 		settingsUnread = false,             // the page failed to load: never save
-		keepBytesWanted = true,             // a setting, read from the user's page
+		// A setting, read from the user's page, and null until it has been.
+		// It started true, so a reload, or a tab left in the background where
+		// the workspace never mounts, copied a whole batch into the browser
+		// for somebody who had switched that off. Found in review 2026-10-17.
+		keepBytesWanted = null,
 		storageFull = false,                // said once, in the notice bar
 		pumpTimer = null,
 		sessionLost = false,
@@ -502,9 +528,17 @@
 		if ( !file ) {
 			return Promise.resolve( false );
 		}
-		// Reading any part of it makes the browser check the whole snapshot,
-		// so one byte answers the question and costs nothing on a 60 MP file.
-		return file.slice( 0, 1 ).arrayBuffer().then( function () {
+		// One byte answers the question and costs nothing on a 60 MP file,
+		// but it has to be a byte the disk holds. A plain File is checked
+		// against its snapshot whichever part of it is read. The File handed
+		// to a transfer that writes coordinates is not plain. fileForUpload()
+		// puts the rewritten head, held in memory, in front of a slice of the
+		// original, and reading the first byte of that never asked the disk
+		// anything. Found 2026-10-16. Such a JPEG changed on disk under its
+		// transfer, and the failure was taken for a dropped connection, with
+		// a backoff and "http" on the row. The last byte is on the disk
+		// whenever any of the file is.
+		return file.slice( Math.max( 0, file.size - 1 ) ).arrayBuffer().then( function () {
 			return true;
 		}, function () {
 			return false;
@@ -589,6 +623,8 @@
 		delete exifAsked[ job.id ];
 		delete job.exifNow;
 		ensureExif( [ job ] );
+		// The refusal the old bytes earned describes them too.
+		forgetFileChanged( job );
 		saveJob( job );
 		if ( rows[ job.id ] ) {
 			rows[ job.id ].refreshStatus();
@@ -620,6 +656,40 @@
 		if ( rows[ job.id ] ) {
 			rows[ job.id ].refreshStatus();
 		}
+	}
+
+	/**
+	 * Take the refusal of a file that changed on disk off it, once the file has
+	 * been picked up again.
+	 *
+	 * Found 2026-10-16. Picking such a file up again, with the magnifier or by
+	 * adding its folder again, bound the version that is there now and left
+	 * the row as the refusal had left it. It stayed stopped, which Publish
+	 * passes over, it went on telling the user to press a magnifier it no
+	 * longer showed, and a file refused while it was being sent ahead of time
+	 * was never sent ahead of time again.
+	 *
+	 * It acts only on the code that refusal leaves. adoptBytes() is also how a
+	 * transfer mends itself halfway, and there the attempts already spent are
+	 * what stops a file that a sync client keeps rewriting from being sent for
+	 * ever. The words are only taken off when they are that refusal's, so a
+	 * reason written since by anything else stays on the row.
+	 *
+	 * @param {Object} job
+	 * @return {boolean} whether anything was cleared
+	 */
+	function forgetFileChanged( job ) {
+		if ( job.errorCode !== 'filechanged' ||
+			( job.error && job.error !== uploadErrorText( 'filechanged' ) ) ) {
+			return false;
+		}
+		job.errorCode = null;
+		job.errorInfo = null;
+		// Withdrawn because those bytes could not be read, and these can.
+		job.prestashFailed = false;
+		job.attempts = 0;
+		clearError( job );
+		return true;
 	}
 
 	/**
@@ -831,8 +901,9 @@
 			// reload that old version is what went to Commons.
 			var current = blobs[ job.id ];
 			// The queue may have finished or dropped it while it waited its turn.
+			// Or the setting went off meanwhile, which is not a full disk.
 			if ( job.stored || job.cancelled || job.state === STATES.DONE ||
-				!current ) {
+				!current || !keepBytesWanted ) {
 				return null;
 			}
 			return byteRoom().then( function ( room ) {
@@ -852,6 +923,22 @@
 					// the one thing dropping them at publication is for.
 					if ( job.cancelled || job.state === STATES.DONE ) {
 						deleteBytes( job.id );
+						return null;
+					}
+					// And the setting, here as at the start of the turn. Found
+					// 2026-10-16. Unticking "Keep a copy of the files in this
+					// browser" in the middle of a batch of three hundred freed
+					// only the copies already marked stored, because that is
+					// all applySettings() can see, and every file still in
+					// line was written anyway, this one included, though the
+					// help promises to keep the disk untouched. Read now and
+					// not when the copy was queued, so a box unticked and
+					// ticked again during the copy keeps it. The record is
+					// written again because Undo puts a removed file back with
+					// its old claim to a copy still on it.
+					if ( !keepBytesWanted ) {
+						deleteBytes( job.id );
+						saveJob( job );
 						return null;
 					}
 					job.stored = true;
@@ -937,8 +1024,13 @@
 		var dot = name.lastIndexOf( '.' ),
 			base = dot > 0 ? name.slice( 0, dot ) : name,
 			ext = dot > 0 ? name.slice( dot + 1 ).toLowerCase() : '';
+		// What a title cannot hold, and the colon and slash that MediaWiki
+		// rewrites in a file name. Not the question mark, which is a legal
+		// title character. Found 2026-10-16. "Who'll Bell the Cat?.jpg" was
+		// published without its question mark while the box still showed
+		// it, and Commons holds thousands of files whose names carry one.
 		base = base
-			.replace( /[#<>[\]|{}:/?]/g, ' ' )
+			.replace( /[#<>[\]|{}:/]/g, ' ' )
 			.replace( /_/g, ' ' )
 			.replace( /\s+/g, ' ' )
 			.replace( /^ +| +$/g, '' )
@@ -969,6 +1061,8 @@
 			// separator, so neutralising it does not protect the template, it
 			// breaks the tag: a gallery came out with its captions reading
 			// &#124; instead of being captions. Same rule as the reader.
+			// A pipe inside a comment is passed over too, since MediaWiki
+			// drops the comment before it looks for separators.
 			if ( value.charAt( i ) === '<' ) {
 				var past = skipExtensionTag( value, i );
 				if ( past !== -1 ) {
@@ -1116,6 +1210,13 @@
 	 * value the wiki does not know is taken back when the box is left, saying
 	 * why. The menu suggests as you type, so the common case is a click.
 	 *
+	 * A code the wiki lists as a language can still have no template, and
+	 * then the description is a red link with its text nowhere on the page.
+	 * Once Commons has said so the menu stops offering it, and a box left
+	 * holding it is taken back like any other. The answer can also arrive
+	 * after the box was left, and then the code is marked rather than taken,
+	 * and its file is held until it is changed.
+	 *
 	 * @param {string} initial
 	 * @param {Function} [onSettle] Called with the accepted code
 	 * @return {OO.ui.ComboBoxInputWidget}
@@ -1141,12 +1242,51 @@
 		input.editing = false;       // the box has the caret in it
 		input.touched = false;       // something was typed since it got the caret
 		input.restoreTo = '';        // what to put back if nothing is
+		// Set by the description editor, where an empty box means nothing at
+		// all. In Settings and in a preset it means "leave the language to
+		// something else", so there it stays allowed.
+		input.needsCode = false;
+		var askTimer = null,
+			// What the box held when it took the caret, then every code it
+			// took while it had it, oldest first. See takeBackTo().
+			held = [ input.getValue() ];
 
 		function move( value ) {
 			input.moving = true;
 			input.setValue( value );
 			input.moving = false;
 		}
+
+		/** Whether a code is one the box may go back to, as far as is known now. */
+		function good( code ) {
+			return !!code && !languageProblem( code, knownLanguages ) &&
+				!languageTemplateProblem( code );
+		}
+
+		/**
+		 * The code a value refused on the way out goes back to, or ''.
+		 *
+		 * The newest code this edit went through that Commons has not since
+		 * turned down. lastGood alone was not enough. Found 2026-10-17. Typed
+		 * without a pause, es-419 became lastGood before Commons had answered
+		 * about it, so once the answer came the box was taken back to es-419
+		 * itself. It kept a code that publishes a red link, under a warning
+		 * that named a correction nobody made, and Settings stored it as the
+		 * language every new file starts in. lastGood itself stays the newest
+		 * code taken, because a description box emptied by hand has already
+		 * given that one to its file.
+		 *
+		 * @return {string}
+		 */
+		input.takeBackTo = function () {
+			var i;
+			for ( i = held.length - 1; i >= 0; i-- ) {
+				if ( good( held[ i ] ) ) {
+					return held[ i ];
+				}
+			}
+			return '';
+		};
 
 		/**
 		 * Listen for changes the USER made.
@@ -1203,8 +1343,43 @@
 					return null;
 				}
 			}
-			return languageProblem( value, knownLanguages );
+			return languageProblem( value, knownLanguages ) ||
+				languageTemplateProblem( value );
 		};
+
+		/**
+		 * Ask whether Commons has templates for these codes, once each.
+		 *
+		 * Only for codes the wiki lists as languages, so typing es-419 asks
+		 * about es and es-419 and not about the half codes in between, and the
+		 * answers are kept for every box, so the next row costs nothing. The
+		 * box looks again only when something was learned. A request that
+		 * failed taught nothing, and acting on it would send it again in a
+		 * loop for as long as the network is down.
+		 *
+		 * @param {string[]} codes
+		 */
+		function ask( codes ) {
+			var unknown = codes.filter( function ( code ) {
+				return knownLanguages && knownLanguages[ code ] &&
+					templateExistsCache[ templateKey( code ) ] === undefined;
+			} );
+			if ( !unknown.length ) {
+				return;
+			}
+			checkTemplatesExist( unknown ).then( function ( known ) {
+				if ( !unknown.some( function ( code ) {
+					return known[ templateKey( code ) ] !== undefined;
+				} ) ) {
+					return;
+				}
+				suggest();
+				input.setValidityFlag( !input.problemNow() );
+				// For whoever shows a message under the box, which a change
+				// event cannot carry, since a change also rewrites the file.
+				input.emit( 'verdict' );
+			} );
+		}
 
 		function suggest() {
 			var typed = input.getValue().toLowerCase(),
@@ -1215,6 +1390,11 @@
 				if ( starts.length + contains.length > 200 ) {
 					return;
 				}
+				// Typing es offered es-419 second, and Commons has no template
+				// for it. Once the wiki has said so, it is not offered again.
+				if ( templateExistsCache[ templateKey( code ) ] === false ) {
+					return;
+				}
 				var name = String( knownLanguages[ code ] ).toLowerCase();
 				if ( !typed || code.indexOf( typed ) === 0 ) {
 					starts.push( code );
@@ -1222,10 +1402,21 @@
 					contains.push( code );
 				}
 			} );
-			input.setOptions( starts.concat( contains ).slice( 0, 15 )
+			var candidates = starts.concat( contains );
+			input.setOptions( candidates.slice( 0, 15 )
 				.map( function ( code ) {
 					return { data: code, label: code + ' (' + knownLanguages[ code ] + ')' };
 				} ) );
+			// What the menu shows is asked about once the typing pauses, with
+			// enough behind it to fill the places of the ones that go, in one
+			// request. Only for the box being typed in, so a form that draws
+			// ten boxes at once does not ask ten times.
+			if ( input.editing ) {
+				clearTimeout( askTimer );
+				askTimer = setTimeout( function () {
+					ask( candidates.slice( 0, 50 ) );
+				}, 300 );
+			}
 		}
 
 		input.on( 'change', function ( value ) {
@@ -1243,8 +1434,17 @@
 				return;
 			}
 			suggest();
-			if ( !languageProblem( clean, knownLanguages ) ) {
+			// Nothing is ever put back to a code that would be a red link.
+			if ( !languageProblem( clean, knownLanguages ) &&
+				!languageTemplateProblem( clean ) ) {
 				input.lastGood = clean;
+				held.push( clean );
+			}
+			// Its base subtag only with a whole code, or every key typed after
+			// the hyphen of es-419 would ask about es again while the first
+			// answer is still on its way.
+			if ( knownLanguages && knownLanguages[ clean ] ) {
+				ask( [ clean, clean.split( '-' )[ 0 ] ] );
 			}
 			input.setValidityFlag( !input.problemNow() );
 		} );
@@ -1253,6 +1453,7 @@
 		loadLanguages().then( function () {
 			suggest();
 			input.setValidityFlag( !input.problemNow() );
+			ask( [ input.getValue(), input.getValue().split( '-' )[ 0 ] ] );
 		} );
 		input.$input.on( 'focus', function () {
 			// Clicking the box to change "es" put the caret inside it, so the
@@ -1265,6 +1466,7 @@
 			input.editing = true;
 			input.touched = false;
 			input.restoreTo = input.getValue();
+			held = [ input.restoreTo ];
 			if ( input.restoreTo ) {
 				input.wasPlaceholder = input.$input.attr( 'placeholder' );
 				move( '' );
@@ -1296,16 +1498,47 @@
 				// one in Settings, is not emptied by being looked at.
 				move( input.restoreTo );
 			} else {
-				var problem = languageProblem( value, knownLanguages );
+				var back = input.takeBackTo(),
+					problem = languageProblem( value, knownLanguages ) ||
+						( back || !input.needsCode ?
+							languageTemplateProblem( value ) : null );
 				// Only once the wiki has answered: with no list, the shape is
 				// all that can honestly be checked, and taking a value away on
 				// a failed request would be the tool losing the user's work
 				// over its own network problem. An empty box is left empty:
 				// the user emptied it on purpose, and the message under it
 				// already says what that means.
+				//
+				// A code with no template goes the same way, once Commons has
+				// said so. Beside a description that never had a real code it
+				// stays, because putting back nothing would publish the text
+				// as English, and the file is held until the code is changed.
 				if ( problem && knownLanguages && value ) {
 					mw.notify( problem, { type: 'warn' } );
-					input.setValue( input.lastGood );
+					// Beside a description with no good code to go back to, the
+					// last one it took, as before. Elsewhere empty is an answer.
+					input.setValue( back || ( input.needsCode ? input.lastGood : '' ) );
+				} else if ( !value && input.needsCode && input.lastGood ) {
+					// Except beside a description, where empty means nothing.
+					// The file kept its old code while the box said there was
+					// none, until the next edit of the text wrote English in
+					// its place. Found 2026-10-16. The last code the box held
+					// is put back, and as a move, not a change, because the
+					// file still carries it. A description kept exactly as
+					// written keeps that mark too.
+					//
+					// Unless Commons has turned that code down since the box
+					// took it, and the edit went through a good one. That one
+					// goes back instead, and is written, since the file was
+					// given the other while the box was empty.
+					var put = back && !good( input.lastGood ) ? back : input.lastGood;
+					mw.notify( 'A description needs a language code, so ' +
+						put + ' was put back.', { type: 'warn' } );
+					if ( put === input.lastGood ) {
+						move( put );
+					} else {
+						input.setValue( put );
+					}
 				}
 			}
 			input.restoreTo = '';
@@ -1388,7 +1621,7 @@
 	 * @return {string}
 	 */
 	/**
-	 * Keep a date box to the characters a date is made of.
+	 * Keep what is typed into a date box to the characters a date is made of.
 	 *
 	 * A template is left alone the moment it starts with a brace: {{other
 	 * date|circa|1930}} is a legitimate answer and none of this applies to it.
@@ -1397,13 +1630,32 @@
 	 *
 	 * @param {OO.ui.TextInputWidget} input
 	 * @param {Function} [onSettle] Called with the accepted value
+	 * @param {Function} [quiet] True while the caller itself writes the box
 	 */
-	function restrictDateInput( input, onSettle ) {
+	function restrictDateInput( input, onSettle, quiet ) {
 		input.$input.attr( { maxlength: 120, spellcheck: 'false', autocomplete: 'off' } );
-		input.lastGood = ( dateProblem( input.getValue() ) || {} ).hard ?
-			'' : input.getValue();
+		// What a refused edit goes back to. The value the box was given counts
+		// even when nobody could type it, because nobody did. Found 2026-10-16.
+		// A page copied from Commons said 1890s, this started empty instead,
+		// and tabbing through the box put the empty value back and saved it,
+		// so the date was gone with not a key pressed.
+		input.lastGood = input.getValue();
+		// What the box said when it took the focus, so that leaving it
+		// unchanged takes nothing back, the same rule as the language box.
+		input.focusValue = null;
 		input.on( 'change', function ( value ) {
 			var text = String( value || '' );
+			// A value the tool writes is not typing. A copy of "circa 1930"
+			// into a row that was already open was filtered on its way in, so
+			// the box said " 1930" while the file kept, and would have
+			// published, the "circa 1930" the box no longer showed. Found
+			// 2026-10-16. The caller says when it is writing, because the
+			// change event is the same either way: OOUI reads the box back the
+			// moment it is edited, so the order of events says nothing.
+			if ( input.restoring || ( quiet && quiet() ) ) {
+				input.lastGood = text;
+				return;
+			}
 			// Once the value starts with a date nobody can misread, the rest is
 			// a note and is none of this filter's business. Stripping it was
 			// deleting the "(released)" that the calendar below goes out of its
@@ -1411,6 +1663,13 @@
 			if ( text.charAt( 0 ) !== '{' && !DATE_HEAD_RE.test( text ) ) {
 				var clean = text.replace( /[^0-9:\sT-]/g, '' ).slice( 0, 19 );
 				if ( clean !== text ) {
+					// Said, because a letter that vanishes as it is typed reads
+					// as a broken keyboard. Typing 1890s, which this box used to
+					// suggest, left the year 1890 and no word of why.
+					var why = dateProblem( text );
+					if ( why ) {
+						mw.notify( why.message, { type: 'warn', tag: 'cbu-date-filter' } );
+					}
 					input.setValue( clean );
 					return;
 				}
@@ -1419,17 +1678,30 @@
 				input.lastGood = text;
 			}
 		} );
+		input.$input.on( 'focus', function () {
+			input.focusValue = input.getValue();
+		} );
 		input.$input.on( 'blur', function () {
 			var problem = dateProblem( input.getValue() );
-			if ( problem && problem.hard ) {
+			if ( problem && problem.hard && input.getValue() !== input.focusValue ) {
 				mw.notify( problem.message, { type: 'warn' } );
-				input.setValue( input.lastGood );
+				// Put back as it was, not filtered again. What it goes back to
+				// can be a value nobody may type, such as the circa 1930 it was
+				// given, and filtering that would leave " 1930".
+				input.restoring = true;
+				try {
+					input.setValue( input.lastGood );
+				} finally {
+					input.restoring = false;
+				}
 			}
+			input.focusValue = null;
 			if ( onSettle ) {
 				onSettle( input.getValue() );
 			}
 		} );
 	}
+
 
 	/**
 	 * The descriptions of a file, as a list of one text per language.
@@ -1497,7 +1769,28 @@
 		} );
 	}
 
-	function descriptionWikitext( meta ) {
+	/**
+	 * Whether a list of descriptions says nothing in any language.
+	 *
+	 * Such a list is not empty to a test that only counts entries, and it is
+	 * what the preset editor makes of a Description box left empty beside a
+	 * language. So a preset that set only the language was saved holding one
+	 * empty description, and applying it to three hundred described files
+	 * gave every one of them that list, which descriptionList() prefers and
+	 * which then published nothing. Found 2026-10-16. A preset never sets a
+	 * field to empty, so the presets, and the guard on what a row can copy,
+	 * treat this the way they treat an empty box.
+	 *
+	 * @param {*} value
+	 * @return {boolean}
+	 */
+	function blankDescriptions( value ) {
+		return Array.isArray( value ) && !hasDescription( { descriptions: value } );
+	}
+
+	// `used`, when given, is a list that each language code the text is
+	// wrapped in gets added to. wrappedLanguages() reads it.
+	function descriptionWikitext( meta, used ) {
 		// A description the reader could not read as a list of languages comes
 		// back as ONE entry with no language at all, which is its way of
 		// saying "keep this exactly as written". Wrapping it in {{en|1=…}} and
@@ -1520,8 +1813,44 @@
 		// One entry that is already a template is passed through untouched: it
 		// is how a description was written by hand before this list existed,
 		// and wrapping it again would nest the templates.
-		if ( written.length === 1 && /^\{\{[\s\S]*\}\}$/.test( written[ 0 ].text.trim() ) ) {
-			return written[ 0 ].text.trim();
+		//
+		// That means nothing but templates, with no text around or between
+		// them, and either one template or a language template among them.
+		// Starting and ending with braces is not enough. Found 2026-10-16
+		// with a link, a few words, a year and another link, separated by
+		// pipes and typed in the Spanish box. It went out with no language
+		// and the pipes unescaped, so the year and the second link became
+		// unnamed parameters of the description template, which shows neither.
+		var only = written.length === 1 ? written[ 0 ].text.trim() : '',
+			found = topLevelTemplates( only ),
+			outside = only;
+		found.slice().reverse().forEach( function ( t ) {
+			outside = outside.slice( 0, t.start ) + outside.slice( t.end );
+		} );
+		// A language template among them, with nothing between the templates
+		// but spacing, line breaks, comments and punctuation, says the
+		// languages are written already. Wrapping that again put one language
+		// inside another, and a br tag or a comment between two languages is
+		// ordinary on Commons, nearly a thousand pages put a br tag before
+		// their German. Found in review on 2026-10-16. Only the pipes outside
+		// every template are escaped, the ones that would cut it short.
+		//
+		// Words between them make it text, which takes the language of the
+		// box. A template whose name merely looks like a code is not a
+		// language either, once the wiki's list of languages is known. Found
+		// in review on 2026-10-17. A Spanish description holding a Wikidata
+		// link template went out with no language at all, on eleven of three
+		// and a half thousand real pages, where it had been wrapped before.
+		var between = withoutComments( outside ).replace( /<\/?br\s*\/?>/gi, '' )
+			.replace( /[\s\/|\u00B7\u2022\u2013\u2014,;:.()\-]+/g, '' );
+		if ( found.length && !between && found.some( function ( t ) {
+			var code = descriptionsFromWikitext( t.whole )[ 0 ].lang;
+			return !!code && ( !knownLanguages || !!knownLanguages[ code ] );
+		} ) ) {
+			return escapeTemplateValue( only );
+		}
+		if ( found.length === 1 && !withoutComments( outside ).trim() ) {
+			return only;
 		}
 		// Alphabetical when it is asked for, and only then. RoyZuo asked for it
 		// on 2026-09-19 and said in the same breath that he did not know how
@@ -1541,6 +1870,9 @@
 		// Checked against the Commons parser: the rendered page is the same
 		// either way, the newline only separates the two description divs.
 		return written.map( function ( item ) {
+			if ( used && used.indexOf( item.lang || 'en' ) === -1 ) {
+				used.push( item.lang || 'en' );
+			}
 			return '{{' + ( item.lang || 'en' ) + '|1=' +
 				escapeTemplateValue( item.text.trim() ) + '}}';
 		} ).join( '\n' );
@@ -1591,14 +1923,68 @@
 		var custom = String( ( meta && meta.licenseCustom ) || '' ).trim(),
 			chosen = ( meta && meta.license ) || 'self|cc-by-sa-4.0';
 		if ( chosen === CUSTOM_LICENSE ) {
-			if ( !custom ) {
-				// The sentinel must never reach the page. An empty box is not a
-				// licence, and validateBatch refuses to upload the file at all.
-				return '';
-			}
-			return /^\s*\{\{/.test( custom ) ? custom : '{{' + custom + '}}';
+			// The sentinel must never reach the page. An empty box is not a
+			// licence, and validateBatch refuses to upload the file at all. Nor
+			// is a box whose braces do not match, see customLicence().
+			return customLicence( custom ).wikitext;
 		}
 		return '{{' + chosen + '}}';
+	}
+
+	/**
+	 * What the custom licence box holds, read the way the page will read it.
+	 *
+	 * One name is given its braces whatever braces it was typed with, which
+	 * is how the licence editor in Settings reads one. Anything more is
+	 * published as written, and only if every brace in it belongs to a
+	 * template. Found 2026-10-17. A licence typed with one closing brace
+	 * short went out as that text and nothing else, the existence check
+	 * found no template in it to ask about, and the file was published with
+	 * no licence, which Commons deletes. One typed with single braces became
+	 * a template parameter, which shows as text too.
+	 *
+	 * @param {string} typed
+	 * @return {Object} { wikitext, names, problem } where wikitext is '' and
+	 *  problem says why when the box holds no licence the page can use
+	 */
+	function customLicence( typed ) {
+		var text = String( typed || '' ).trim(),
+			open = '{' + '{',
+			close = '}' + '}';
+		if ( !text ) {
+			return { wikitext: '', names: [], problem: null };
+		}
+		var bare = text.replace( /^\{+/, '' ).replace( /\}+$/, '' ).trim(),
+			wikitext = bare && !/[{}|]/.test( bare ) ? open + bare + close :
+				text.charAt( 0 ) === '{' ? text : open + text + close,
+			found = topLevelTemplates( wikitext ),
+			outside = wikitext;
+		found.slice().reverse().forEach( function ( t ) {
+			outside = outside.slice( 0, t.start ) + outside.slice( t.end );
+		} );
+		// Between the templates a comment, a line break or a nowiki may sit,
+		// as on a page read back from Commons. A brace may not, and a box in
+		// which no template was found has one outside a template, its first.
+		var i = 0,
+			stray = false;
+		while ( !stray && i < outside.length ) {
+			var past = outside.charAt( i ) === '<' ? skipExtensionTag( outside, i ) : -1;
+			if ( past !== -1 ) {
+				i = past;
+				continue;
+			}
+			stray = outside.charAt( i ) === '{' || outside.charAt( i ) === '}';
+			i++;
+		}
+		if ( stray ) {
+			return { wikitext: '', names: [], problem: 'The braces in this licence ' +
+				'do not match, so the page would show it as text and the file ' +
+				'would have no licence. Give the template\'s name alone, or each ' +
+				'template with two braces on either side.' };
+		}
+		return { wikitext: wikitext, problem: null, names: found.map( function ( t ) {
+			return t.name;
+		} ) };
 	}
 
 	/**
@@ -1784,7 +2170,11 @@
 						chain[ r.from ] = r.to;
 					} );
 					( query.pages || [] ).forEach( function ( page ) {
-						state[ page.title ] = !page.missing && !page.invalid;
+						// A title Commons calls invalid is not a template that is
+						// missing. It is no answer at all, and holds nothing.
+						if ( !page.invalid ) {
+							state[ page.title ] = !page.missing;
+						}
 					} );
 					chunk.forEach( function ( key ) {
 						var title = 'Template:' + key,
@@ -1806,31 +2196,261 @@
 	}
 
 	/**
-	 * Flag the files whose description template does not exist.
+	 * Flag the files whose description template or licence does not exist.
 	 *
 	 * Kept on the job like nameProblem and nameTaken, so the batch check and
-	 * the row notes read it the same way they read those.
+	 * the row notes read it the same way they read those, and eligible()
+	 * holds the file on it. The licence is asked here too, for every file,
+	 * because a row is built only when it is opened, and a licence typed once
+	 * and copied down a batch is on three hundred rows nobody opened.
+	 *
+	 * The languages their descriptions are wrapped in are asked about in the
+	 * same request, and are not kept on the job. missingLanguages() reads
+	 * the answers themselves, so a code that is changed stops holding its
+	 * file the moment it changes, whichever way the change came in.
 	 *
 	 * @param {Object[]} list
 	 * @return {jQuery.Promise}
 	 */
 	function checkTemplates( list ) {
 		var wanted = ( list || [] ).filter( function ( job ) {
-			return job.state !== STATES.DONE && !( job.meta.raw || '' ).trim();
+				return job.state !== STATES.DONE && !( job.meta.raw || '' ).trim();
+			} ),
+			names = [];
+		wanted.forEach( function ( job ) {
+			names = names.concat( templateNamespaceName( templateFor( job ) ) || [],
+				licenceNames( job ) );
 		} );
-		return checkTemplatesExist( wanted.map( templateFor ) ).then( function ( known ) {
+		wanted.forEach( function ( job ) {
+			wrappedLanguages( job.meta ).forEach( function ( code ) {
+				// The base subtag as well, so that the row can say which
+				// code to use instead.
+				names.push( code, code.split( '-' )[ 0 ] );
+			} );
+		} );
+		return checkTemplatesExist( names ).then( function ( known ) {
+			var moved = false;
 			wanted.forEach( function ( job ) {
-				var was = job.templateMissing;
-				job.templateMissing = known[ templateKey( templateFor( job ) ) ] === false;
-				if ( was !== job.templateMissing ) {
+				// Both asked, so that a template answered cannot skip the licence.
+				var changed = recordTemplateAnswer( job, known );
+				changed = recordLicenceAnswer( job, known ) || changed;
+				if ( changed ) {
+					moved = true;
 					saveJob( job );
 					if ( rows[ job.id ] ) {
 						rows[ job.id ].refreshStatus();
 					}
+				} else if ( rows[ job.id ] && missingLanguages( job.meta ).length ) {
+					rows[ job.id ].refreshStatus();
 				}
 			} );
 			updateSummary();
+			// A file that was held may go now, and nothing else would start it.
+			if ( moved ) {
+				pump();
+			}
 		} );
+	}
+
+	/** The licence templates to ask Commons about for this file, if any. */
+	function licenceNames( job ) {
+		return job.meta.license === CUSTOM_LICENSE ?
+			customLicence( job.meta.licenseCustom ).names.map( templateNamespaceName )
+				.filter( Boolean ) : [];
+	}
+
+	/**
+	 * The name looked up in the Template namespace for what is written between
+	 * the braces, or '' when MediaWiki looks somewhere else.
+	 *
+	 * Only those are asked about, and only those can hold a file. Found in
+	 * review on 2026-10-17. A licence many photographers keep in their own
+	 * user space, such as a User page of their own, was asked about as a
+	 * template of that name, which Commons does not have, and the file was
+	 * held for good with a reason that was not true. Anything with a colon in
+	 * it, a namespace, a leading colon or a parser function, is left alone.
+	 *
+	 * @param {string} name
+	 * @return {string}
+	 */
+	function templateNamespaceName( name ) {
+		var text = String( name || '' ).trim(),
+			prefix = /^template\s*:\s*/i.exec( text );
+		if ( prefix ) {
+			text = text.slice( prefix[ 0 ].length );
+		}
+		return text.indexOf( ':' ) === -1 ? text : '';
+	}
+
+	/**
+	 * Write onto the file what Commons said of its description template.
+	 *
+	 * Nothing is written for a name that has no answer. An unanswered request
+	 * is not a template that is missing, and it is not one that exists. Found
+	 * 2026-10-17. The check after a reload got no answer and cleared a flag
+	 * that was right, which now that the flag holds the file would have let
+	 * it out with a red link. The name goes with the answer, see
+	 * templateHeld().
+	 *
+	 * @param {Object} job
+	 * @param {Object} known Name key to boolean, from checkTemplatesExist
+	 * @return {boolean} whether anything changed
+	 */
+	function recordTemplateAnswer( job, known ) {
+		var name = templateNamespaceName( templateFor( job ) );
+		if ( !name ) {
+			// Not looked up as a template, so nothing said about it holds
+			// the file. See templateNamespaceName().
+			var was = !!job.templateMissing;
+			job.templateMissing = false;
+			return was;
+		}
+		var key = templateKey( name );
+		if ( known[ key ] === undefined ) {
+			return false;
+		}
+		var missing = known[ key ] === false,
+			changed = job.templateMissing !== missing || job.templateChecked !== key;
+		job.templateMissing = missing;
+		job.templateChecked = key;
+		return changed;
+	}
+
+	/**
+	 * Write onto the file what Commons said of the licence templates it names.
+	 *
+	 * Kept with the licence it is about, see missingLicences(). A name with no
+	 * answer leaves the verdict as it was, unless another name in the same
+	 * licence is known to be missing, which holds the file whatever the rest
+	 * turn out to be.
+	 *
+	 * @param {Object} job
+	 * @param {Object} known Name key to boolean, from checkTemplatesExist
+	 * @return {boolean} whether anything changed
+	 */
+	function recordLicenceAnswer( job, known ) {
+		var names = licenceNames( job );
+		if ( !names.length ) {
+			return false;
+		}
+		var missing = names.filter( function ( name ) {
+				return known[ templateKey( name ) ] === false;
+			} ),
+			unknown = names.some( function ( name ) {
+				return known[ templateKey( name ) ] === undefined;
+			} );
+		if ( unknown && !missing.length ) {
+			return false;
+		}
+		var before = JSON.stringify( job.licenseMissing || null );
+		job.licenseMissing = { licence: licenseWikitext( job.meta ), names: missing };
+		return JSON.stringify( job.licenseMissing ) !== before;
+	}
+
+	/**
+	 * What an open row does with Commons' answer about its own template.
+	 *
+	 * The answer goes on the file, so the queue holds it, and a file that a
+	 * change lets go is started. Kept here, out of the form, so that it can
+	 * be run. Found in review on 2026-10-17: the row's own check was the only
+	 * thing that held a file for a template typed on an open row, and taking
+	 * that write out left every test green.
+	 *
+	 * @param {Object} job
+	 * @param {Object} known Name key to boolean, from checkTemplatesExist
+	 * @return {Object} { changed, missing }
+	 */
+	function applyTemplateAnswer( job, known ) {
+		var changed = recordTemplateAnswer( job, known );
+		saveJob( job );
+		if ( changed ) {
+			updateSummary();
+			pump();
+		}
+		return { changed: changed, missing: templateHeld( job ) };
+	}
+
+	/**
+	 * The same for the licence typed into an open row's custom licence box.
+	 *
+	 * @param {Object} job
+	 * @param {Object} known Name key to boolean, from checkTemplatesExist
+	 * @return {Object} { changed, missing } with missing the names Commons
+	 *  does not have
+	 */
+	function applyLicenceAnswer( job, known ) {
+		var changed = recordLicenceAnswer( job, known );
+		if ( changed ) {
+			saveJob( job );
+			updateSummary();
+			pump();
+		}
+		return { changed: changed, missing: missingLicences( job ) };
+	}
+
+	/**
+	 * The language codes a description is published under.
+	 *
+	 * Only the ones its text is wrapped in. A page written by hand, the mark
+	 * the reader leaves on a description it kept exactly as written, and a
+	 * description that is already a template do not use the language box,
+	 * so what the box says is never held against them.
+	 *
+	 * @param {Object} meta
+	 * @return {string[]}
+	 */
+	function wrappedLanguages( meta ) {
+		var used = [];
+		if ( meta && !( meta.raw || '' ).trim() && hasDescription( meta ) ) {
+			descriptionWikitext( meta, used );
+		}
+		return used;
+	}
+
+	/**
+	 * The languages of a description that Commons has no template for.
+	 *
+	 * Being on the wiki's list of languages is not the same thing. Found
+	 * 2026-10-16 with es-419, which the language box offered to anyone typing
+	 * es. The file page showed Template:Es-419 as a red link and not a word of
+	 * the description. Of the 636 codes in siteinfo, 201 had no template when
+	 * they were counted that day, bho and de-formal among them.
+	 *
+	 * Only an answer from the wiki counts. A code nobody has asked about yet,
+	 * or one whose question failed, is not missing, because holding a file
+	 * back over the tool's own network trouble would be the tool losing the
+	 * user's work. A redirect counts as a template, so pt-br, which goes to
+	 * Pt, is fine.
+	 *
+	 * @param {Object} meta
+	 * @return {string[]}
+	 */
+	function missingLanguages( meta ) {
+		return wrappedLanguages( meta ).filter( function ( code ) {
+			return templateExistsCache[ templateKey( code ) ] === false;
+		} );
+	}
+
+	/**
+	 * Why a language code would publish a red link, or null.
+	 *
+	 * Apart from languageProblem(), which checks a code against the list of
+	 * languages and has to be answerable with no list at all. This only
+	 * repeats what the wiki has already said about the template.
+	 *
+	 * @param {string} code
+	 * @return {string|null}
+	 */
+	function languageTemplateProblem( code ) {
+		var value = String( code || '' ).trim().toLowerCase(),
+			base = value.split( '-' )[ 0 ];
+		if ( !value || templateExistsCache[ templateKey( value ) ] !== false ) {
+			return null;
+		}
+		return 'Commons has no template for the language "' + value + '", so the ' +
+			'description would show as a red link instead of its text.' +
+			( base !== value && templateExistsCache[ templateKey( base ) ] === true ?
+				' Use ' + base + ' instead.' : '' );
 	}
 
 	/**
@@ -1871,7 +2491,12 @@
 	function coreParams( spec ) {
 		var out = {};
 		Object.keys( spec.map || {} ).forEach( function ( field ) {
-			out[ String( spec.map[ field ] ).toLowerCase() ] = field;
+			// A field the template has no parameter for has no name to be read
+			// under. Turned into a string it became "undefined", and a page
+			// carrying a parameter of that name was read into the author.
+			if ( spec.map[ field ] ) {
+				out[ String( spec.map[ field ] ).toLowerCase() ] = field;
+			}
 		} );
 		return out;
 	}
@@ -1885,27 +2510,42 @@
 	 * Commons accepts only 24 extensions, with mp4, mov, heic, cr2 and bmp all
 	 * outside them.
 	 */
-	var siteLimits = null;
+	var siteLimits = null,
+		// The request while it is out. A check that asks in the meantime is
+		// handed the same one, so a restored batch and the renames typed
+		// straight after it send one request between them.
+		siteLimitsAsked = null;
 
 	function loadSiteLimits() {
 		if ( siteLimits ) {
 			return $.Deferred().resolve( siteLimits ).promise();
 		}
-		return api.get( {
-			action: 'query', meta: 'siteinfo',
-			siprop: 'fileextensions|general', formatversion: 2
-		} ).then( function ( data ) {
-			siteLimits = {
-				extensions: ( data.query.fileextensions || [] ).map( function ( e ) {
-					return e.ext.toLowerCase();
-				} ),
-				maxSize: Number( ( data.query.general || {} ).maxuploadsize ) || 0
-			};
-			return siteLimits;
-		}, function () {
-			siteLimits = { extensions: [], maxSize: 0 };   // unknown, do not block
-			return siteLimits;
-		} );
+		if ( !siteLimitsAsked ) {
+			siteLimitsAsked = api.get( {
+				action: 'query', meta: 'siteinfo',
+				siprop: 'fileextensions|general', formatversion: 2
+			} ).then( function ( data ) {
+				siteLimits = {
+					extensions: ( data.query.fileextensions || [] ).map( function ( e ) {
+						return e.ext.toLowerCase();
+					} ),
+					maxSize: Number( ( data.query.general || {} ).maxuploadsize ) || 0
+				};
+				return siteLimits;
+			}, function () {
+				// Unknown, so it blocks nothing, and it is not kept either. It
+				// used to be kept, and one lost request then stood as the answer
+				// until the page was reloaded, with every type and every size
+				// allowed. Found 2026-10-16. A camera folder picked after that
+				// kept its .xmp, .aae and .cr2 files, and each was sent ahead of
+				// time only for Commons to refuse it. A failed request stores
+				// nothing, so the next check asks again.
+				return { extensions: [], maxSize: 0 };
+			} ).always( function () {
+				siteLimitsAsked = null;
+			} );
+		}
+		return siteLimitsAsked;
 	}
 
 
@@ -2032,13 +2672,27 @@
 			if ( !re ) {
 				return;
 			}
+			// The message the wiki shows for the rule, read from the options
+			// the way MediaWiki reads it, a bar with or without spaces around
+			// it. It is what tells a thumbnail name or an invisible character
+			// from a camera default, and most such rules carry no comment.
+			var errmsg = '';
+			options.split( /\s*\|\s*/ ).forEach( function ( option ) {
+				var said = /errmsg\s*=\s*(.+)/i.exec( option );
+				if ( said ) {
+					errmsg = said[ 1 ].trim();
+				}
+			} );
 			rules.push( {
 				re: re,
 				// Wikilinks in the comment are examples, not prose, and
 				// the surrounding punctuation is left over from removing
 				// them and from the rule's own formatting.
 				comment: comment.replace( /\[\[[^\]]*\]\]/g, '' )
-					.replace( /^[\s;:,.()]+|[\s;:,.()]+$/g, '' ).trim()
+					.replace( /^[\s;:,.()]+|[\s;:,.()]+$/g, '' ).trim(),
+				errmsg: errmsg,
+				// As written, to quote when no message says more.
+				pattern: pattern
 			} );
 		} );
 		return rules;
@@ -2064,23 +2718,37 @@
 			.replace( /^ +| +$/g, '' );
 	}
 
+	// The request while it is out, shared for the reason siteLimitsAsked is.
+	var titleBlacklistAsked = null;
+
 	function loadTitleBlacklist() {
 		if ( titleBlacklist ) {
 			return $.Deferred().resolve( titleBlacklist ).promise();
 		}
-		return api.get( {
-			action: 'query', prop: 'revisions', rvprop: 'content', rvslots: 'main',
-			titles: 'MediaWiki:Titleblacklist', formatversion: 2
-		} ).then( function ( data ) {
-			var page = ( ( data.query || {} ).pages || [] )[ 0 ] || {},
-				rev = ( page.revisions || [] )[ 0 ] || {},
-				text = ( ( rev.slots || {} ).main || {} ).content || '';
-			titleBlacklist = parseTitleBlacklist( text );
-			return titleBlacklist;
-		}, function () {
-			titleBlacklist = [];             // asked and not answered: block nothing
-			return titleBlacklist;
-		} );
+		if ( !titleBlacklistAsked ) {
+			titleBlacklistAsked = api.get( {
+				action: 'query', prop: 'revisions', rvprop: 'content', rvslots: 'main',
+				titles: 'MediaWiki:Titleblacklist', formatversion: 2
+			} ).then( function ( data ) {
+				var page = ( ( data.query || {} ).pages || [] )[ 0 ] || {},
+					rev = ( page.revisions || [] )[ 0 ] || {},
+					text = ( ( rev.slots || {} ).main || {} ).content || '';
+				titleBlacklist = parseTitleBlacklist( text );
+				return titleBlacklist;
+			}, function () {
+				// Asked and not answered, so it blocks nothing, and it is not
+				// kept. It used to be, as an empty list, which passes the test
+				// at the top of this function, so nothing asked again until the
+				// page was reloaded. Found 2026-10-16. Every DSC_0042.JPG added
+				// in that time was called checked, sent ahead of time in full
+				// and refused by Commons only afterwards. checkTitles() tells
+				// this stand-in from the list by titleBlacklist staying null.
+				return [];
+			} ).always( function () {
+				titleBlacklistAsked = null;
+			} );
+		}
+		return titleBlacklistAsked;
 	}
 
 	/*
@@ -2152,6 +2820,78 @@
 			'findable, and what stops it being renamed by someone else later.';
 	}
 
+	/*
+	 * Why Commons refuses a name, by the message its blacklist rule names.
+	 *
+	 * Every refusal used to be explained as a name too generic, with the
+	 * advice to describe the picture instead. Found 2026-10-16. A name that
+	 * described the picture already and began with 800px-, or held two
+	 * apostrophes in a row, stayed refused however often it was described
+	 * again, and an invisible character was never named. The message key is
+	 * what the wiki itself tells these rules apart by, so it picks the words.
+	 * Each carries on from "Commons refuses this name", and the camera
+	 * defaults keep the sentence blacklistedName has always given them.
+	 */
+	var BLACKLIST_REASONS = {
+		'titleblacklist-custom-hidden-char': ', because it holds a character ' +
+			'that Commons does not allow in names, usually one that cannot be ' +
+			'seen, such as a soft hyphen or a zero-width space. Such characters ' +
+			'usually come with text pasted from a web page, so type the name again ' +
+			'rather than pasting it.',
+		'titleblacklist-custom-thumbnail': ', because it begins with a width ' +
+			'such as 800px-, which is how Commons names its own thumbnails. That ' +
+			'usually means the small copy was saved instead of the original, so ' +
+			'upload the full resolution file, or take the prefix out of the name.',
+		'titleblacklist-custom-svg-thumbnail': ', because it begins with a ' +
+			'width such as 800px- and ends in .svg.png, which is how Commons ' +
+			'names the PNG it draws from an SVG. Upload the original SVG instead.',
+		'titleblacklist-custom-double-extension': ', because it ends in two ' +
+			'file extensions, as in .jpg.png. Keep only the last one.',
+		'titleblacklist-custom-double-apostrophe': ', because it holds two ' +
+			'apostrophes in a row, which the wiki reads as bold or italic text. ' +
+			'Keep one of them, or write a double quote (") or a typographic ' +
+			'apostrophe (’) instead.',
+		'titleblacklist-custom-space': ', because it has a space just before ' +
+			'the extension. Take the space out.'
+	};
+
+	/**
+	 * The character a rule about hidden characters caught, or null.
+	 *
+	 * The rule says only that one of a few hundred codepoints is somewhere in
+	 * the name, and the name box shows most of them as nothing at all. So
+	 * each character is put to the rule on its own, and the first one it
+	 * matches is named, with the text in front of it to say where it stands.
+	 *
+	 * @param {Object} rule A rule from parseTitleBlacklist
+	 * @param {string} plain The name as normalisedTitle() leaves it
+	 * @return {Object|null} { code, after }
+	 */
+	function hiddenCharacter( rule, plain ) {
+		var chars = plain.match( /[\uD800-\uDBFF][\uDC00-\uDFFF]|[\s\S]/g ) || [],
+			i;
+		for ( i = 0; i < chars.length; i++ ) {
+			var ch = chars[ i ];
+			if ( rule.re.test( 'File:' + ch ) ) {
+				// By hand, because codePointAt and padStart are newer than the
+				// ES5 these scripts are held to.
+				var point = ch.length === 2 ?
+						( ch.charCodeAt( 0 ) - 0xD800 ) * 0x400 +
+							( ch.charCodeAt( 1 ) - 0xDC00 ) + 0x10000 :
+						ch.charCodeAt( 0 ),
+					code = point.toString( 16 ).toUpperCase();
+				while ( code.length < 4 ) {
+					code = '0' + code;
+				}
+				// The twenty characters in front of it, counted whole, so an
+				// emoji there is not cut in half.
+				return { code: 'U+' + code,
+					after: chars.slice( Math.max( 0, i - 20 ), i ).join( '' ) };
+			}
+		}
+		return null;
+	}
+
 	/**
 	 * Why Commons would refuse this file name, or null.
 	 *
@@ -2195,9 +2935,33 @@
 		if ( !hit ) {
 			return null;
 		}
-		return 'Commons refuses this name: it is a name the wiki blacklists as ' +
-			'too generic' + ( hit.comment ? ' (' + hit.comment + ')' : '' ) +
-			'. Describe what the picture shows instead.';
+		var key = String( hit.errmsg || '' ).toLowerCase(),
+			why = hit.comment ? ' (' + hit.comment + ')' : '';
+		if ( key === 'titleblacklist-custom-filename' ) {
+			return 'Commons refuses this name: it is a name the wiki blacklists as ' +
+				'too generic' + why + '. Describe what the picture shows instead.';
+		}
+		var odd = key === 'titleblacklist-custom-hidden-char' ?
+			hiddenCharacter( hit, plain ) : null;
+		if ( odd ) {
+			return 'Commons refuses this name' + why + ', because it holds a ' +
+				'character that Commons does not allow in names, ' + odd.code +
+				( odd.after ? ', right after "' + odd.after + '"' :
+					', at its very start' ) +
+				'. Most such characters cannot be seen, and they usually come with ' +
+				'text pasted from a web page. Delete it there, or type the name again ' +
+				'rather than pasting it.';
+		}
+		if ( BLACKLIST_REASONS[ key ] ) {
+			return 'Commons refuses this name' + why + BLACKLIST_REASONS[ key ];
+		}
+		// No message of its own, as with the words kept out against spam, or
+		// one this code has no words for. MediaWiki shows the entry itself
+		// then, and the word it catches can be read in it.
+		return 'Commons refuses this name, because it matches ' +
+			( hit.pattern ? 'the entry "' + hit.pattern + '" of' : 'an entry of' ) +
+			' the wiki\'s title blacklist' + why +
+			'. Change the part of the name that matches it.';
 	}
 
 	/*
@@ -2266,6 +3030,18 @@
 	 */
 	function reportHeading( body ) {
 		var first = String( body || '' ).trim().split( '\n' )[ 0 ]
+			// A signature, and the spaces and dashes typed in front of it.
+			// With section=new the heading is part of the saved text, so the
+			// pre-save transform expands a run of three tildes or more there
+			// as well. Found 2026-10-16 by trying a first line that ends in
+			// four, the way any talk page message is signed. The thread
+			// heading and its entry in the contents would carry the name and
+			// a timestamp. Fewer than three are not a signature and stay.
+			// Spaces and dashes are one class here. Written as spaces, then
+			// dashes, then spaces again, the pattern backtracked so badly that
+			// a first line holding three thousand spaces took fourteen seconds
+			// in Node, and the tab would have sat frozen for as long.
+			.replace( /[\s\-\u2013\u2014]*~{3,}/g, ' ' )
 			.replace( /[[\]{}|=<>]/g, ' ' )
 			.replace( /\s+/g, ' ' )
 			.trim()
@@ -2288,15 +3064,17 @@
 	 * Whether this body can be posted, and why not.
 	 *
 	 * Not an attempt to sanitise wikitext, which is a losing game and would
-	 * also mangle somebody quoting a template on purpose. It refuses the three
+	 * also mangle somebody quoting a template on purpose. It refuses the
 	 * shapes that swallow the rest of a page rather than merely looking wrong:
-	 * an unclosed transclusion, an unclosed link and an unclosed table.
+	 * an unclosed transclusion, an unclosed link, an unclosed table, and the
+	 * comment or tag left open that reportUnclosed() finds.
 	 *
 	 * @param {string} text
 	 * @return {string|null}
 	 */
 	function reportBodyProblem( text ) {
-		var body = String( text || '' ).trim();
+		var body = String( text || '' ).trim(),
+			open;
 		function count( needle ) {
 			return body.split( needle ).length - 1;
 		}
@@ -2312,6 +3090,92 @@
 		}
 		if ( /(^|\n)\{\|/.test( body ) && !/(^|\n)\|\}/.test( body ) ) {
 			return 'There is a table that never closes with |}.';
+		}
+		// The tags in these messages are built from pieces for the reason the
+		// comment markers are. This page is parsed as wikitext on Commons, and
+		// a tag written out whole would pair with the ones around it.
+		open = reportUnclosed( body );
+		if ( open === 'comment' ) {
+			return 'There is a ' + COMMENT_OPEN + ' that never closes with ' +
+				COMMENT_CLOSE + '. Left open, it hides everything after it on ' +
+				'the page, your signature included.';
+		}
+		if ( open === 'includeonly' ) {
+			return 'There is an <' + 'includeonly> that never closes with <' +
+				'/includeonly>. Left open, it hides everything after it on the ' +
+				'page, your signature included.';
+		}
+		if ( open === 'pre' ) {
+			return 'There is a <' + 'pre> that never closes with <' + '/pre>. ' +
+				'Left open, it swallows the technical details sent after it.';
+		}
+		return null;
+	}
+
+	/**
+	 * The comment or tag that the talk page would read on past the end of a
+	 * report, or null.
+	 *
+	 * Found 2026-10-16 by trying a report that says the licence section came
+	 * out as an opening comment marker and nothing after it. Nothing refused
+	 * it, and MediaWiki runs an unclosed comment to the end of the page, so
+	 * the post would show its first few words, without the details or the
+	 * signature, and hide every thread added to the talk page after it. An
+	 * includeonly tag left open does the same to a page that is read rather
+	 * than transcluded. A pre tag left open is closed by the one this tool
+	 * puts round the details, so the template that should fold them is shown
+	 * as text and they are not folded.
+	 *
+	 * Read from the start, one construct after another, the way MediaWiki's
+	 * preprocessor reads, so that a marker inside nowiki, inside a pre that
+	 * closes or inside a comment that closes is only text and is not refused.
+	 * A nowiki left open is only text too, since nothing this tool adds
+	 * closes it. The names are matched in any case and may carry attributes,
+	 * and a tag with a slash before its bracket holds nothing. Each case was
+	 * checked against Commons with action=parse.
+	 *
+	 * @param {string} body The report, trimmed
+	 * @return {string|null} 'comment', 'includeonly' or 'pre'
+	 */
+	function reportUnclosed( body ) {
+		var i = body.indexOf( '<' ),
+			tag, end, closing, close, past;
+		while ( i !== -1 ) {
+			// Fourteen characters hold the longer name and the two that may
+			// end it.
+			// The name can also be the last thing typed. The tool's own pre tag
+			// follows the body, and its bracket would close this one.
+			tag = /^<(pre|includeonly)(?:\s|\/?>|$)/i.exec( body.slice( i, i + 14 ) );
+			if ( tag ) {
+				// The first bracket after the name ends the tag, as it does in
+				// MediaWiki. With none in the report, the bracket of the tag
+				// this tool writes after it would end it instead.
+				end = body.indexOf( '>', i + 1 + tag[ 1 ].length );
+				if ( end === -1 ) {
+					return tag[ 1 ].toLowerCase();
+				}
+				past = end + 1;
+				if ( body.charAt( end - 1 ) !== '/' ) {
+					closing = new RegExp( '<\\/' + tag[ 1 ] + '\\s*>', 'ig' );
+					closing.lastIndex = past;
+					close = closing.exec( body );
+					if ( !close ) {
+						return tag[ 1 ].toLowerCase();
+					}
+					past = close.index + close[ 0 ].length;
+				}
+			} else if ( body.slice( i, i + COMMENT_OPEN.length ) === COMMENT_OPEN &&
+				body.indexOf( COMMENT_CLOSE, i + COMMENT_OPEN.length ) === -1 ) {
+				// Only a closer after the opener closes it, and MediaWiki looks
+				// for one from the end of the opener, so a bracket straight
+				// after the opener closes nothing either.
+				return 'comment';
+			} else {
+				// A comment that closes, nowiki and its siblings, or a bracket
+				// that opens nothing.
+				past = skipExtensionTag( body, i );
+			}
+			i = body.indexOf( '<', past === -1 ? i + 1 : past );
 		}
 		return null;
 	}
@@ -2368,6 +3232,20 @@
 		}
 		return bytes;
 	}
+
+	/*
+	 * The file types MediaWiki refuses wherever they stand in a name, which is
+	 * its default $wgProhibitedFileExtensions with the txt and mht that the
+	 * Wikimedia configuration adds. Siteinfo lists only the types a wiki
+	 * accepts, so these are written out here. Asked of Commons on 2026-10-17,
+	 * the seventeen files there with .xml inside their names were all uploaded
+	 * in 2021 or earlier, before xml joined the list, so they are no sign
+	 * that it is not enforced.
+	 */
+	var PROHIBITED_EXTENSIONS = [ 'html', 'htm', 'js', 'jsb', 'mhtml', 'mht',
+		'xhtml', 'xht', 'php', 'phtml', 'php3', 'php4', 'php5', 'phps', 'phar',
+		'shtml', 'jhtml', 'pl', 'py', 'cgi', 'exe', 'scr', 'dll', 'msi', 'vbs',
+		'bat', 'com', 'pif', 'cmd', 'vxd', 'cpl', 'xml', 'txt' ];
 
 	/**
 	 * Why Commons would refuse this destination name, or null if it would not.
@@ -2442,6 +3320,40 @@
 			return 'Commons does not accept .' + ext + ' files. It takes ' +
 				allowed.slice().sort().join( ', ' ) + '.';
 		}
+		// Every part that follows a dot, not only the last. UploadBase cuts
+		// the name at each dot and refuses it when any part after the first is
+		// a type it bans. Found 2026-10-16. "Logo of Booking.com.svg" passed
+		// here, so it was sent ahead of time and refused, then sent again at
+		// Publish and refused again, and the name was never marked. A part is
+		// compared whole, in lower case and untrimmed, the way MediaWiki
+		// compares it, so "Booking.com .jpg", which Commons accepts and is how
+		// the files there with such names were uploaded, still passes. The
+		// last part is the extension, which the accepted types cover above,
+		// and the banned ones are checked whether or not those are known.
+		var parts = normalisedTitle( value ).split( '.' ),
+			banned = [],
+			dots = 0,
+			better = parts[ 0 ];
+		parts.slice( 1 ).forEach( function ( part, k ) {
+			var type = part.toLowerCase(),
+				refused = k < parts.length - 2 &&
+					PROHIBITED_EXTENSIONS.indexOf( type ) !== -1;
+			if ( refused ) {
+				dots++;
+				if ( banned.indexOf( type ) === -1 ) {
+					banned.push( type );
+				}
+			}
+			better += ( refused ? ' ' : '.' ) + part;
+		} );
+		if ( banned.length ) {
+			return 'MediaWiki reads every part of a name that follows a dot as a ' +
+				'file type, and it refuses .' + banned.join( ' and .' ) +
+				' anywhere in a name, so Commons would refuse this one. Write ' +
+				( dots === 1 ? 'that dot as a space or a hyphen' :
+					'those dots as spaces or hyphens' ) +
+				', as in "' + better + '".';
+		}
 		return null;
 	}
 
@@ -2458,6 +3370,50 @@
 			return job.meta.raw;
 		}
 		return buildWikitextFromFields( job );
+	}
+
+	/**
+	 * What a file's page says its source is.
+	 *
+	 * An empty Source box was published as own work whatever the licence. A
+	 * scan of a painting a century old, with its public domain tag and its
+	 * painter as the author, went out saying it was the uploader's own work,
+	 * and the batch check called it ready. Found 2026-10-16. The own work tag
+	 * stands in for an empty box only beside the self template, which says
+	 * the same thing. With any other licence the page says what the box says,
+	 * and the row and the batch check say so when that is nothing.
+	 *
+	 * A template the form does not know gets nothing made up for it, see
+	 * buildWikitextFromFields().
+	 *
+	 * @param {Object} meta
+	 * @param {Object} spec What templateSpec() says about the file's template
+	 * @return {string} not yet escaped
+	 */
+	function publishedSource( meta, spec ) {
+		var typed = String( ( meta && meta.source ) || '' );
+		if ( typed.trim() || spec.custom ) {
+			return typed;
+		}
+		return /^\s*\{\{\s*self\s*\|/i.test( licenseWikitext( meta ) ) ?
+			'{' + '{own}}' : '';
+	}
+
+	/**
+	 * Whether a file would be published saying nothing about where it is from.
+	 *
+	 * Only for a template the form knows and that has a source parameter at
+	 * all, and never for a page written by hand, which says whatever it says.
+	 * The own work tag fills an empty box beside a self licence, so this is
+	 * always a licence that is not for the uploader's own work.
+	 *
+	 * @param {Object} job
+	 * @return {boolean}
+	 */
+	function sourceMissing( job ) {
+		var spec = templateSpec( templateFor( job ) );
+		return !( job.meta.raw || '' ).trim() && !spec.custom &&
+			!!( spec.map || {} ).source && !publishedSource( job.meta, spec ).trim();
 	}
 
 	function buildWikitextFromFields( job ) {
@@ -2486,10 +3442,14 @@
 			// into the fields and written out again.
 			[ field.description, hasDescription( m ) ? descriptionWikitext( m ) : '' ],
 			[ field.date, escapeTemplateValue( m.date || '' ) ],
-			[ field.source, escapeTemplateValue( m.source ||
-				( spec.custom ? '' : '{{own}}' ) ) ],
+			[ field.source, escapeTemplateValue( publishedSource( m, spec ) ) ],
 			[ field.author, escapeTemplateValue( m.author || '' ) ]
 		].forEach( function ( pair ) {
+			// A template from the settings page may name no parameter for a
+			// field, and then that field is not on its page at all.
+			if ( !pair[ 0 ] ) {
+				return;
+			}
 			if ( !spec.custom || pair[ 1 ] !== '' ) {
 				put( pair[ 0 ], pair[ 1 ] );
 			}
@@ -2517,8 +3477,11 @@
 		// so "{{Location|8.1 -63.5}}" rendered a template error on the file
 		// page. Anything that is not a clean pair is dropped rather than
 		// published broken.
-		var at = jobCoords( job );
-		if ( at ) {
+		var at = jobCoords( job ),
+			asWritten = keptLocation( m, at );
+		if ( asWritten ) {
+			lines.push( asWritten );
+		} else if ( at ) {
 			lines.push( '{{Location|' + at.lat + '|' + at.lon + '}}' );
 		}
 		lines.push( '' );
@@ -2529,7 +3492,11 @@
 			lines.push( m.extra );
 		}
 		lines.push( '' );
-		( m.categories || [] ).forEach( function ( cat ) {
+		// Not assumed to be a list. A job stored while a preset said
+		// "categories" with a single name, and not a list of them, holds that
+		// name as it was written, and this threw on it, so its row would not
+		// open and Publish stopped it with an error.
+		categoryList( m.categories ).forEach( function ( cat ) {
 			lines.push( '[[Category:' + cat + ']]' );
 		} );
 		return lines.join( '\n' );
@@ -2571,14 +3538,36 @@
 		'|source|math|chem|ce|timeline|mapframe|maplink|graph|imagemap|inputbox' +
 		'|charinsert|templatestyles|hiero|categorytree';
 
+	/*
+	 * An HTML comment is opaque too, and MediaWiki drops it before it splits
+	 * anything. Found 2026-10-16 on File:Sulzdorf adL Fachwerkhaus 8287461.jpg,
+	 * whose description block carries a second description, commented out.
+	 * The pipe inside the comment was read as a separator, so the disabled
+	 * description replaced the real one and went out with the end of the
+	 * comment glued to it, and nothing was reported lost. One left unclosed
+	 * runs to the end of the text, as it does in MediaWiki.
+	 *
+	 * The two markers are built from pieces because this file is parsed as
+	 * wikitext on Commons, and an opening marker written out whole would hide
+	 * everything after it.
+	 */
+	var COMMENT_OPEN = '<!' + '--',
+		COMMENT_CLOSE = '--' + '>';
+
 	/**
-	 * If an extension tag opens at `i`, where the text after it resumes.
+	 * If an extension tag or a comment opens at `i`, where the text after it
+	 * resumes.
 	 *
 	 * @param {string} s
 	 * @param {number} i Index of a "<"
-	 * @return {number} The index just past the tag, or -1 if none opens here
+	 * @return {number} The index just past the tag or comment, or -1 if
+	 *  neither opens here
 	 */
 	function skipExtensionTag( s, i ) {
+		if ( s.slice( i, i + COMMENT_OPEN.length ) === COMMENT_OPEN ) {
+			var end = s.indexOf( COMMENT_CLOSE, i + COMMENT_OPEN.length );
+			return end === -1 ? s.length : end + COMMENT_CLOSE.length;
+		}
 		var open = new RegExp( '^<(' + EXT_TAGS + ')\\b[^>]*?(/?)>', 'i' ).exec(
 			s.slice( i, i + 200 ) );
 		if ( !open ) {
@@ -2591,11 +3580,70 @@
 			// Category:Pages with reference errors.
 			return i + open[ 0 ].length;
 		}
-		var close = s.toLowerCase().indexOf( '</' + open[ 1 ].toLowerCase() + '>',
-			i + open[ 0 ].length );
-		// An unclosed tag runs to the end, which is what MediaWiki does with it.
-		return close === -1 ? s.length :
-			close + open[ 1 ].length + 3;
+		// Looked for in the text itself, not in a lower cased copy of it. The
+		// Turkish capital I with a dot lowers to two characters, so each one
+		// before the tag moved the end one place too far. Found 2026-10-16
+		// with a Turkish description holding a reference. The brace closing
+		// the description was skipped with the tag, and the date, source and
+		// author were read as part of the description. MediaWiki allows
+		// space before the closing bracket too.
+		var closing = new RegExp( '</' + open[ 1 ] + '\\s*>', 'ig' );
+		closing.lastIndex = i + open[ 0 ].length;
+		var close = closing.exec( s );
+		// An unclosed tag is plain text. MediaWiki keeps the opening tag as
+		// it is and goes on reading straight after it, so a pipe or a pair of
+		// braces further on still counts. Only a comment runs to the end.
+		// Checked against Commons on 2026-10-16, where an unclosed reference
+		// or gallery inside a template call leaves the call intact. This used
+		// to run the tag to the end of the text, which swallowed the date,
+		// source and author of a description block holding a reference
+		// somebody forgot to close.
+		return close ? close.index + close[ 0 ].length : i + open[ 0 ].length;
+	}
+
+	/**
+	 * Run a change over the text outside its comments, finding the comments
+	 * the way MediaWiki finds them.
+	 *
+	 * A pattern for a comment cannot tell one from a comment marker written
+	 * inside nowiki, which is only text. Found 2026-10-16 on
+	 * File:DEU Senheim COA.svg, one of over a thousand coats of arms whose
+	 * blazon carries that marker inside a nowiki tag as a placeholder. Taken
+	 * for a comment left open, it hid every category after it, and the page
+	 * came back from the code tab, or went out to every file of a copy, with
+	 * no categories at all.
+	 *
+	 * @param {string} text
+	 * @param {Function} change Takes and returns a piece of the text that is
+	 *  outside every comment
+	 * @param {boolean} [drop] Leave the comments out instead of keeping them
+	 * @return {string}
+	 */
+	function outsideComments( text, change, drop ) {
+		var s = String( text === undefined || text === null ? '' : text ),
+			out = '',
+			from = 0,
+			i = s.indexOf( '<' );
+		while ( i !== -1 ) {
+			var past = skipExtensionTag( s, i );
+			if ( past === -1 ) {
+				i = s.indexOf( '<', i + 1 );
+				continue;
+			}
+			if ( s.slice( i, i + COMMENT_OPEN.length ) === COMMENT_OPEN ) {
+				out += change( s.slice( from, i ) ) + ( drop ? '' : s.slice( i, past ) );
+				from = past;
+			}
+			i = s.indexOf( '<', past );
+		}
+		return out + change( s.slice( from ) );
+	}
+
+	/** The text with its comments taken out, see outsideComments(). */
+	function withoutComments( text ) {
+		return outsideComments( text, function ( part ) {
+			return part;
+		}, true );
 	}
 
 	function splitTemplateParts( inner ) {
@@ -2658,7 +3706,13 @@
 		while ( i < s.length ) {
 			var two = s.slice( i, i + 2 );
 			// Braces inside <nowiki> or a gallery caption are not a template.
-			if ( s.charAt( i ) === '<' && depth === 0 ) {
+			// Inside a template as much as between them, which is how the
+			// reader and the escaper already skip them. Found 2026-10-16 on
+			// File:Perceptron-unit.svg, whose description ends a formula in a
+			// math tag with two closing braces. Counted, they closed the
+			// description block early, and its date, source and author were
+			// never read. A comment is skipped the same way.
+			if ( s.charAt( i ) === '<' ) {
 				var past = skipExtensionTag( s, i );
 				if ( past !== -1 ) {
 					i = past;
@@ -2690,7 +3744,13 @@
 					var parts = splitTemplateParts( s.slice( start + 2, i - 2 ) );
 					out.push( {
 						whole: s.slice( start, i ),
-						name: parts[ 0 ].trim(),
+						// Without its comments, as MediaWiki reads the name.
+						// Found 2026-10-16 on File:AR reagieren.png, which
+						// comments out a parameter just after the name of its
+						// description block. The comment became part of the
+						// name, and the page went out naming a template that
+						// does not exist.
+						name: withoutComments( parts[ 0 ] ).trim(),
 						parts: parts.slice( 1 ),
 						start: start,
 						end: i
@@ -2723,6 +3783,19 @@
 				i = 0;
 			while ( i < part.length ) {
 				var two = part.slice( i, i + 2 );
+				// An equals sign inside a comment or a tag names nothing, any
+				// more than a pipe there separates anything. Found 2026-10-16
+				// on File:Ase o fuku onna2.jpg, whose English description cites
+				// a link with an equals sign in it. The text before that sign
+				// was taken for the name of a parameter, and four languages
+				// were read as one block of text.
+				if ( part.charAt( i ) === '<' ) {
+					var past = skipExtensionTag( part, i );
+					if ( past !== -1 ) {
+						i = past;
+						continue;
+					}
+				}
 				if ( two === '{{' || two === '[[' ) {
 					depth++;
 					i += 2;
@@ -2751,10 +3824,59 @@
 		return out;
 	}
 
-	/** Undo what escapeTemplateValue did on the way out. */
+	/**
+	 * Undo what escapeTemplateValue did on the way out, and nothing more.
+	 *
+	 * The value is walked exactly as escapeTemplateValue walks it, so only an
+	 * escaped pipe at the top level, outside every link, template and
+	 * extension tag, becomes a pipe again. Turning back every escaped pipe was
+	 * not the inverse of the escape, because the escape never touches a pipe
+	 * inside a template. Found 2026-10-16 on a video2commons page whose source
+	 * was the From YouTube template with an escaped pipe in the video title.
+	 * It came back as a real pipe, went out as one, and the second unnamed
+	 * parameter it made replaced the video ID, so the source linked to a
+	 * video called 08/01/2020.
+	 *
+	 * @param {string} text
+	 * @return {string}
+	 */
 	function unescapeTemplateValue( text ) {
-		return String( text === undefined || text === null ? '' : text )
-			.replace( /&#124;/g, '|' );
+		var out = '',
+			depth = 0,
+			i = 0,
+			entity = '&#124;',
+			value = String( text === undefined || text === null ? '' : text );
+		while ( i < value.length ) {
+			var two = value.slice( i, i + 2 );
+			if ( value.charAt( i ) === '<' ) {
+				var past = skipExtensionTag( value, i );
+				if ( past !== -1 ) {
+					out += value.slice( i, past );
+					i = past;
+					continue;
+				}
+			}
+			if ( two === '[[' || two === '{' + '{' ) {
+				depth++;
+				out += two;
+				i += 2;
+				continue;
+			}
+			if ( two === ']]' || two === '}}' ) {
+				depth = Math.max( 0, depth - 1 );
+				out += two;
+				i += 2;
+				continue;
+			}
+			if ( depth === 0 && value.slice( i, i + entity.length ) === entity ) {
+				out += '|';
+				i += entity.length;
+				continue;
+			}
+			out += value.charAt( i );
+			i++;
+		}
+		return out;
 	}
 
 	/**
@@ -2794,7 +3916,14 @@
 				text: unescapeTemplateValue( params[ 0 ].value ) } );
 		} );
 		if ( plain || text.slice( covered ).trim() !== '' || !out.length ) {
-			return [ { lang: '', text: unescapeTemplateValue( text ) } ];
+			// As written, escaped pipes and all. descriptionWikitext publishes
+			// this entry without escaping anything, so a pipe turned back here
+			// went out as a real one and cut the description in two. Found
+			// 2026-10-16 on video2commons pages, whose plain descriptions carry
+			// the escaped pipe of a YouTube title. The file page showed the
+			// title up to the pipe, and the rest became an unnamed parameter
+			// that nothing displays.
+			return [ { lang: '', text: text } ];
 		}
 		return out;
 	}
@@ -2878,6 +4007,28 @@
 			}
 		} );
 		return found;
+	}
+
+	/**
+	 * The Location template a page was read with, while it still fits.
+	 *
+	 * It fits for as long as the Location field names the point it names.
+	 * Decided here, as the page is written, rather than remembered by every
+	 * way a location can change, so a heading can never be published against
+	 * a point it was not taken at. A typed, copied or corrected location
+	 * writes a fresh template instead, and an emptied one writes none. No
+	 * copy or preset carries the kept one, because it is not in COPYABLE, so
+	 * one file's heading cannot travel to a whole batch.
+	 *
+	 * @param {Object} meta
+	 * @param {Object|null} at The point to publish, from jobCoords
+	 * @return {string} the template as the page wrote it, or ''
+	 */
+	function keptLocation( meta, at ) {
+		var kept = locationTemplate( topLevelTemplates( ( meta || {} ).locationAsWritten ) ),
+			was = kept && jobCoords( { meta: { location: kept.at } } );
+		return at && was && was.lat === at.lat && was.lon === at.lon ?
+			kept.template.whole : '';
 	}
 
 	/**
@@ -3016,7 +4167,13 @@
 						};
 					} );
 					patch.description = ( patch.descriptions[ 0 ] || {} ).text || '';
-					patch.lang = ( patch.descriptions[ 0 ] || {} ).lang || 'en';
+					// An empty description says nothing about its language, so
+					// the one the file already has stands. Found 2026-10-16. A
+					// Spanish file with no description yet went to the code tab
+					// and back, its language box came back as English, and the
+					// Spanish typed next was published as English.
+					patch.lang = ( patch.descriptions[ 0 ] || {} ).lang ||
+						String( ( meta || {} ).lang || '' ).trim().toLowerCase() || 'en';
 				} else if ( field ) {
 					patch[ field ] = unescapeTemplateValue( p.value );
 				} else if ( p.value !== '' ) {
@@ -3035,10 +4192,35 @@
 		var others = list.filter( function ( t ) {
 				return t !== info && isRealTemplate( t );
 			} ),
-			place = locationTemplate( others );
+			place = locationTemplate( others ),
+			// The field's coordinates, when they are a pair the page could
+			// have carried. Nothing else is ever written out, so nothing else
+			// can have been deleted from it, and most pages have none at all.
+			had = jobCoords( { meta: meta || {} } );
 		if ( place ) {
 			patch.location = place.at;
+			// Kept whole, with its heading and region, for as long as the
+			// field names the same point. Only the coordinates have a field,
+			// and rebuilding the template from them alone dropped the rest
+			// without a word. Found 2026-10-16 on six of twenty-four real
+			// pages, among them a featured picture of the Palace of
+			// Westminster taken with a heading of 265.
+			patch.locationAsWritten = place.template.whole;
 			read.push( 'the coordinates' );
+		} else {
+			// A page without them takes them out of the field too. Leaving the
+			// field alone meant that deleting the line in the code tab, which
+			// is how somebody keeps a home off a file page, put the line
+			// straight back on the way out, and the notice said nothing about
+			// it. A template kept from an earlier read goes as well, or typing
+			// the same point again later would bring back a heading that was
+			// deleted with it.
+			patch.locationAsWritten = '';
+			if ( had ) {
+				patch.location = '';
+				read.push( 'no usable coordinates, so the location ' +
+					String( meta.location ).trim() + ' was removed' );
+			}
 		}
 
 		// The licence is the run of templates that starts the licence SECTION
@@ -3093,12 +4275,18 @@
 				'field was left as it was' );
 		}
 
+		// A category inside a comment categorises nothing, so the list is read
+		// from the page with its comments taken out. Found 2026-10-16 on
+		// File:Geigerzähler2.jpg, which carries one switched off on purpose,
+		// and copying from it put that category back on every file of the
+		// batch. The comment itself stays in the page, link and all.
 		var cats = [];
-		source.replace( /\[\[\s*Category\s*:\s*([^\]|]+)(?:\|[^\]]*)?\]\]/gi,
-			function ( all, name ) {
-				cats.push( name.trim() );
-				return all;
-			} );
+		withoutComments( source )
+			.replace( /\[\[\s*Category\s*:\s*([^\]|]+)(?:\|[^\]]*)?\]\]/gi,
+				function ( all, name ) {
+					cats.push( name.trim() );
+					return all;
+				} );
 		patch.categories = cats;
 		if ( cats.length ) {
 			read.push( plural( cats.length, 'category', 'categories' ) );
@@ -3114,8 +4302,9 @@
 				leftover = leftover.slice( 0, t.start ) + leftover.slice( t.end );
 			}
 		} );
-		leftover = leftover
-			.replace( /\[\[\s*Category\s*:[^\]]*\]\]/gi, '' )
+		leftover = outsideComments( leftover, function ( part ) {
+			return part.replace( /\[\[\s*Category\s*:[^\]]*\]\]/gi, '' );
+		} )
 			.replace( /^\s*==+[^\n]*==+\s*$/gm, '' )
 			.replace( /\n{3,}/g, '\n\n' )
 			.trim();
@@ -3134,14 +4323,19 @@
 	 * category, which is ordinary prose and categorises nothing, so taking it
 	 * out would change what the page says.
 	 *
+	 * So is one inside a comment, for the same reason. The category list does
+	 * not read it either, so taking it out here would leave the comment empty
+	 * and the link nowhere on the page.
+	 *
 	 * @param {string} text
 	 * @return {string}
 	 */
 	function withoutCategoryLinks( text ) {
-		return String( text || '' )
-			.replace( /\[\[\s*Category\s*:[^\]]*\]\]/gi, function ( all, at, whole ) {
+		return outsideComments( text, function ( part ) {
+			return part.replace( /\[\[\s*Category\s*:[^\]]*\]\]/gi, function ( all ) {
 				return /\[\[\s*:/.test( all ) ? all : '';
-			} )
+			} );
+		} )
 			.replace( /[ \t]+$/gm, '' );
 	}
 
@@ -3154,6 +4348,28 @@
 			.filter( function ( c ) {
 				return c.length > 0;
 			} );
+	}
+
+	/**
+	 * A list of category names out of whatever a page edited by hand holds.
+	 *
+	 * The presets page is JSON somebody can type into, and "Rivers" in place
+	 * of a list of one is the natural slip. Found 2026-10-16. Copied onto
+	 * every new file as it stood, it made the page builder throw, so the
+	 * row never opened and Publish stopped the file with an error. Text is
+	 * read as parseCategories() reads it, one name or several separated by
+	 * pipes or lines, and anything in a list that is not a name is left out.
+	 *
+	 * @param {*} value
+	 * @return {string[]}
+	 */
+	function categoryList( value ) {
+		if ( Array.isArray( value ) ) {
+			return value.filter( function ( name ) {
+				return typeof name === 'string' && name.trim() !== '';
+			} );
+		}
+		return typeof value === 'string' ? parseCategories( value ) : [];
 	}
 
 	/**
@@ -3272,6 +4488,17 @@
 		// anchored at the start and whatever follows it is left alone.
 		var parts = DATE_HEAD_RE.exec( text );
 		if ( !parts ) {
+			// A decade gets its own answer, because the general one points at
+			// circa and nobody would guess the decade form from it. Found
+			// 2026-10-16. The date box offered 1890s as an example, the filter
+			// took the s away as it was typed, and the file went out dated 1890.
+			var decade = /^(\d{3}0)s(?=$|[\s(])/.exec( text );
+			if ( decade ) {
+				return hard( '"' + text + '" would be published exactly as typed, ' +
+					'the same in every language. A decade is written ' + '{' +
+					'{other date|decade|' + decade[ 1 ] + '}}, which Commons reads ' +
+					'as one.' );
+			}
 			return hard( 'A date is written 2019-07-04, or 2019-07, or 2019, and a ' +
 				'note may follow it, as in 2019-07-04 (released). "' + text +
 				'" is published exactly as typed, and 04/07/2019 is read as two ' +
@@ -3287,7 +4514,12 @@
 		}
 		// Round-tripping through Date catches the 31st of a thirty-day month
 		// and the 29th of February in a year that had no 29th.
-		var when = new Date( Date.UTC( year, month - 1, day ) );
+		// setUTCFullYear and not Date.UTC, which reads a year below 100 as
+		// 1900 plus it. Found 2026-10-16. 0079-08-24, a find from Pompeii,
+		// came back as 1979 and was refused as a day that never existed,
+		// while Commons shows it as 24 August 0079.
+		var when = new Date( 0 );
+		when.setUTCFullYear( year, month - 1, day );
 		if ( when.getUTCFullYear() !== year || when.getUTCMonth() !== month - 1 ||
 			when.getUTCDate() !== day ) {
 			return hard( text.slice( 0, 10 ) + ' is not a day that existed.' );
@@ -3462,6 +4694,19 @@
 		// reason given, which is how a queue looks broken while working.
 		add( counts.heldNames, 'held until its name changes',
 			'held until their names change' );
+		// The two other things that hold back a file which is described and
+		// on this computer. Found 2026-10-16. A camera folder copied down,
+		// with every name refused by the blacklist, read "120 files · ready to
+		// upload" while nothing could start and the bar above the list said
+		// why. Kept apart from the names that only need changing, because a
+		// file too large for Commons is counted here too and no name fixes it.
+		add( counts.refused, 'would be refused by Commons',
+			'would be refused by Commons' );
+		add( counts.unlicensed, 'still needs a licence', 'still need a licence' );
+		// The same for a description template or a licence Commons does not
+		// have, now that the queue holds a file for either. Found 2026-10-17.
+		add( counts.heldTemplates, 'held for a template that does not exist',
+			'held for templates that do not exist' );
 		if ( parts.length === 1 && counts.total ) {
 			parts.push( 'ready to upload' );
 		}
@@ -3520,6 +4765,28 @@
 	}
 
 	/**
+	 * Whether the filter over the list is showing this file's row.
+	 *
+	 * Copying down took every file below the row from the queue, and the
+	 * filter that shows only the files that will not go hides rows without
+	 * taking them out of it. So the copy arrow on a row in the filtered list
+	 * wrote onto every hidden file below it as well, and with a refused name
+	 * among them it renamed those into the series too, with nothing on screen
+	 * but a count to say so. Found 2026-10-16. A file nobody can see is not
+	 * one to write to, for the reason a hidden row loses its tick.
+	 *
+	 * applyProblemFilter() records on the row what it decided, so this
+	 * answers with exactly what the screen shows rather than working it out
+	 * again from flags that may have moved since the rows were last shown.
+	 *
+	 * @param {Object} job
+	 * @return {boolean}
+	 */
+	function shownByFilter( job ) {
+		return !( rows[ job.id ] && rows[ job.id ].filteredOut );
+	}
+
+	/**
 	 * Whether a file has anything worth copying onto other files.
 	 *
 	 * Copying an empty description over three hundred described files is the
@@ -3533,7 +4800,10 @@
 		return COPYABLE.some( function ( f ) {
 			var value = ( meta || {} )[ f.key ];
 			if ( Array.isArray( value ) ) {
-				return value.length > 0;
+				// A list of descriptions with nothing written in it is the
+				// empty description this guard is for. See blankDescriptions.
+				return f.key === 'descriptions' ? !blankDescriptions( value ) :
+					value.length > 0;
 			}
 			if ( value && typeof value === 'object' ) {
 				return Object.keys( value ).some( function ( k ) {
@@ -3556,8 +4826,25 @@
 	 * @param {string[]} fields
 	 */
 	function applyCopiedMeta( job, meta, fields ) {
+		// Copying the description alone writes its text into the first
+		// language and leaves the other languages where they were. The list
+		// used to follow the one text, so a file described in three languages
+		// kept only the copied one, and the other two were gone for good once
+		// the Undo notice faded. Found 2026-10-16. Ticking the descriptions in
+		// every language is still how a whole list is copied.
+		var others = fields.indexOf( 'description' ) !== -1 &&
+			fields.indexOf( 'descriptions' ) === -1 &&
+			Array.isArray( job.meta.descriptions ) &&
+			!blankDescriptions( job.meta.descriptions ) ?
+			descriptionList( job.meta ).slice( 1 ) : [];
 		copyFields( job.meta, meta, fields );
 		syncDescriptionFields( job.meta, fields );
+		if ( others.length ) {
+			var first = job.meta.descriptions[ 0 ];
+			job.meta.descriptions = [ first ].concat( others.filter( function ( item ) {
+				return item.lang !== first.lang && item.text.trim();
+			} ) );
+		}
 		job.editedAt = Date.now();
 		// Location is one of the fields that can travel, and the stash holds
 		// the bytes as they were when they were sent. Sending ahead of time is
@@ -3733,9 +5020,26 @@
 		var deferred = $.Deferred(),
 			start = job.offset || 0,
 			filekey = job.filekey || '',
-			current = null;
+			current = null,
+			// The bytes this transfer sends. A checkpoint is only good for the
+			// bytes it was written for, see the guard below and landed().
+			generation = job.bytesGeneration || 0;
 
-		if ( start >= file.size || ( start > 0 && !filekey ) ) {
+		if ( start >= file.size || ( start > 0 && !filekey ) ||
+			// Or one written for bytes of another size. A checkpoint lasts
+			// across a reload now, and the bytes sent are the file as rewritten
+			// for its EXIF, which another version of the EXIF module may write
+			// differently. Resuming would put the tail of these bytes after the
+			// head of those, and the sizes would still agree at the end.
+			( start > 0 && job.stashTotal && job.stashTotal !== file.size ) ||
+			// Or one written for bytes that have been rewritten since, as an
+			// edit to the coordinates rewrites them. Two such rewrites are the
+			// same size, so the size alone cannot tell them apart. Found in
+			// review on 2026-10-17. A reload resumed into the head of the old
+			// bytes, and the photograph went out with the coordinates the user
+			// had just corrected. A checkpoint older than this mark is good
+			// only for bytes that were never rewritten.
+			( start > 0 && ( job.stashGeneration || 0 ) !== generation ) ) {
 			// Either a checkpoint past the end of the file, or one that says
 			// "continue at byte 5242880" while holding no filekey to continue
 			// INTO. The API answers the second with `filekeyneeded: Must supply
@@ -3787,9 +5091,15 @@
 				// the whole file; bigChunkedUpload re-syncs on it too.
 				start = ( typeof up.offset === 'number' && up.offset > start ) ?
 					up.offset : end;
-				// The checkpoint: written before the next chunk leaves.
-				job.filekey = filekey;
-				job.offset = start < file.size ? start : 0;
+				// The checkpoint: written before the next chunk leaves, and only
+				// while the bytes it stands for are still the file's. Written
+				// after an edit, it put back the filekey the edit had dropped.
+				if ( ( job.bytesGeneration || 0 ) === generation ) {
+					job.filekey = filekey;
+					job.offset = start < file.size ? start : 0;
+					job.stashTotal = file.size;
+					job.stashGeneration = generation;
+				}
 				// How much was actually sent, so that publishing can refuse a
 				// stash that does not hold the whole file.
 				job.stashedSize = start >= file.size ? file.size : 0;
@@ -3831,7 +5141,8 @@
 					job.offset = 0;
 					job.stashedSize = file.size;
 					saveJob( job );
-				} else if ( up && up.filekey ) {
+				} else if ( up && up.filekey &&
+					( job.bytesGeneration || 0 ) === generation ) {
 					// A chunk that failed part way through ALSO comes back with
 					// a filekey, and clearing the offset for it declared half a
 					// file finished: a 15 MB photograph was published as its
@@ -3839,6 +5150,8 @@
 					// the rest is sent, and never call this stash complete.
 					job.filekey = up.filekey;
 					job.offset = typeof up.offset === 'number' ? up.offset : start;
+					job.stashTotal = file.size;
+					job.stashGeneration = generation;
 					job.stashedSize = 0;
 					saveJob( job );
 				}
@@ -3964,6 +5277,10 @@
 
 		return promise.then( function ( result ) {
 			job.stashedSize = file.size;
+			// Whole now, so a checkpoint kept from an earlier session no longer
+			// applies. Left behind, it held the file in STASHED without counting
+			// as stashed, and Publish sent all of it again.
+			job.offset = 0;
 			saveJob( job );
 			logProgressEnd( job );
 			var took = ( Date.now() - began ) / 1000;
@@ -3981,6 +5298,7 @@
 			// already there: keep it and let the user decide.
 			if ( up && up.filekey && !partial ) {
 				job.stashedSize = file.size;
+				job.offset = 0;
 				saveJob( job );
 				logProgressEnd( job );
 				logEvent( 'stash done with warnings', {
@@ -4233,13 +5551,29 @@
 			.test( String( info || '' ) );
 	}
 
+	/**
+	 * Whether Commons says the stash this file was sent to is not there.
+	 *
+	 * Its cleanup clears the stash some hours after a file was sent to it,
+	 * and that is the answer a publish or a resume gets afterwards. Found
+	 * 2026-10-17. No list here knew the code, so the dead filekey was kept,
+	 * and every Retry published it again and got the same answer. Older
+	 * MediaWiki gives the second name.
+	 *
+	 * @param {string} code
+	 * @return {boolean}
+	 */
+	function stashNotFound( code ) {
+		return code === 'uploadstash-file-not-found' || code === 'stashedfilenotfound';
+	}
+
 	function retryable( code, info ) {
 		// A stash that expired is recoverable by definition. The bytes are
 		// still on this disk. Dropping the filekey and sending them again is
 		// exactly what should happen, so these belong here rather than in the
 		// dead-end branch that only offers a manual retry button.
 		var stashGone = code === 'stashfailed' || code === 'stashnosuchfilekey' ||
-			code === 'stasherror' || code === 'badtoken' ||
+			code === 'stasherror' || code === 'badtoken' || stashNotFound( code ) ||
 			// A resume that had an offset but no key to resume into. The
 			// checkpoint is dropped with it, so the retry starts the file.
 			code === 'filekeyneeded' ||
@@ -4289,7 +5623,13 @@
 				return $.Deferred().reject( 'stashtruncated' ).promise();
 			}
 			return null;
-		}, function () {
+		}, function ( code ) {
+			// A stash that is not there any more cannot be published from, and
+			// saying so here costs one small request instead of a publish that
+			// fails the same way. The bytes are on this disk.
+			if ( stashNotFound( code ) ) {
+				return $.Deferred().reject( code ).promise();
+			}
 			// The server would not say. Publishing is still the user's
 			// instruction, and the checks above already refuse a partial stash.
 			return null;
@@ -4351,6 +5691,7 @@
 			if ( res.warnings && !job.ignorewarnings ) {
 				// Stop here on purpose: publishing a duplicate wastes a review.
 				job.error = 'Needs a decision, ' + warningText( res.warnings );
+				clearStaleCode( job );
 				setState( job, STATES.ERROR );
 				return $.Deferred().reject( 'warnings' ).promise();
 			}
@@ -4393,9 +5734,18 @@
 				code === 'restaged' || job.cancelled ) {
 				return;                       // already reported, or gone
 			}
+			if ( code === 'exif-failed' ) {
+				// Refused by fileForUpload() before a byte was sent, and already
+				// stopped there with a sentence saying what to do about it.
+				// Found 2026-10-16. Retry on such a row came through here, and
+				// the sentence that says to empty the Location field was
+				// replaced by the bare code, counted as an attempt and logged as
+				// the API refusing a file it never saw.
+				return;
+			}
 			if ( code === 'stashfailed' || code === 'stashnosuchfilekey' ||
 				code === 'stasherror' || code === 'badtoken' ||
-				code === 'stashtruncated' ) {
+				code === 'stashtruncated' || stashNotFound( code ) ) {
 				// The stash expired ($wgUploadStashMaxAge, 6 h) or the session
 				// rotated: drop the filekey AND the byte offset it refers to,
 				// then send the file again from the start.
@@ -4409,6 +5759,7 @@
 				// raised at publish time left the file stuck for good.
 				job.warnings = result.upload.warnings;
 				job.error = 'Needs a decision, ' + warningText( job.warnings );
+				clearStaleCode( job );
 				setState( job, STATES.ERROR );
 				return;
 			}
@@ -4564,6 +5915,14 @@
 				'network, so leaving it and pressing Retry is often all it takes.';
 		}
 		if ( code === 'titleblacklist-forbidden' || /⧼|titleblacklist/.test( info ) ) {
+			// The key comes inside the brackets, and it says which kind of
+			// refusal this is, the same key the check before the transfer
+			// reads. The camera default and a bare code keep the old words.
+			var named = /⧼(titleblacklist-custom-[^⧽]+)⧽/.exec( info ),
+				reason = named && BLACKLIST_REASONS[ named[ 1 ].toLowerCase() ];
+			if ( reason ) {
+				return 'Commons refuses this file name' + reason + ' Then press Retry.';
+			}
 			return 'Commons refuses this file name: it is one the wiki blacklists ' +
 				'as too generic, such as a camera default (DSC_0042.jpg, ' +
 				'IMG_1234.jpg) or a screenshot name. Rename the file to describe ' +
@@ -4611,9 +5970,18 @@
 	 * queue running or not. NOTHING is published by this. The page text is
 	 * never sent, Publish is still the only thing that puts a file on
 	 * Commons, and the stash is private to the uploader.
+	 *
+	 * But not before the settings have been read, because this is one of
+	 * them. Found 2026-10-16. The bytes kept in the browser come back from
+	 * storage well before the settings page answers, and with no settings yet
+	 * this said yes, so every reload sent up to three files for somebody who
+	 * had switched sending ahead off, and nothing stopped them once the answer
+	 * arrived. mountWorkspace() looks at the queue again the moment the
+	 * settings are in, and a settings page that is missing or cannot be read
+	 * still gives the defaults, where this is on.
 	 */
 	function prestashWanted() {
-		return !settings || settings.prestash !== false;
+		return !!settings && settings.prestash !== false;
 	}
 
 	/**
@@ -4645,6 +6013,10 @@
 		if ( job.state !== STATES.NEW || fullyStashed( job ) ) {
 			return false;                    // done, in flight, or already there
 		}
+		// One transfer per file, whatever the row now says. See pump().
+		if ( prestashing[ job.id ] ) {
+			return false;
+		}
 		if ( job.prestashFailed ) {
 			// Sending ahead of time failed for a reason that sending it again
 			// will not fix, and prestashJob() puts the job back to NEW when
@@ -4673,8 +6045,7 @@
 		// An EXIF rewrite is applied on the way out, so a file whose edits are
 		// still being typed would be sent with the wrong bytes and have to go
 		// again. The same settle window the publisher uses, for the same reason.
-		if ( exifCoordEdits( job ) && job.editedAt &&
-			( Date.now() - job.editedAt ) < SETTLE_MS ) {
+		if ( exifCoordEdits( job ) && editedRecently( job ) ) {
 			return false;
 		}
 		return true;
@@ -4739,13 +6110,14 @@
 				// dragged the row back to waiting, where it was picked up and
 				// refused again.
 				job.prestashFailed = true;
+				job.publishNow = false;
 				return;
 			}
 			job.attempts = ( job.attempts || 0 ) + 1;
 			var info = ( result && result.error && result.error.info ) || '';
 			if ( code === 'stashfailed' || code === 'stashnosuchfilekey' ||
 				code === 'stasherror' || code === 'stashtruncated' ||
-				code === 'filekeyneeded' ) {
+				code === 'filekeyneeded' || stashNotFound( code ) ) {
 				// Whatever was on the server is not something we can carry on
 				// from. Start the file again rather than resuming into nothing.
 				// uploadstash-exception is deliberately NOT here: the chunk it
@@ -4776,6 +6148,11 @@
 				job.nameProblem = job.error;
 			}
 			job.prestashFailed = true;
+			// A request to publish it, made while its bytes were going up, does
+			// not outlive a refusal. It was kept, and fired the moment the file
+			// was picked up again, with the queue waiting. Found in review on
+			// 2026-10-17. A failure that will be retried keeps it.
+			job.publishNow = false;
 			setState( job, STATES.NEW );
 		} ).always( function () {
 			running--;
@@ -4810,7 +6187,15 @@
 			// The one that survives a reload, and the reason this was written.
 			return 'stopped with an error, and can be sent again with Retry';
 		}
-		if ( job.state !== STATES.NEW && job.state !== STATES.STASHED ) {
+		// Only a file whose publish is out is on its way to Commons. A file
+		// whose bytes are being sent ahead of time is not. Found 2026-10-17
+		// with one large panorama. Publish was pressed while its bytes were
+		// still going up, answered "1 file is already on the way up" and left
+		// the queue waiting, so once they landed the file sat on the server
+		// and nothing published it. eligible() still refuses it until then,
+		// because it has a transfer already.
+		if ( job.state !== STATES.NEW && job.state !== STATES.STASHED &&
+			publishInFlight( job ) ) {
 			return 'already on the way up';
 		}
 		// A name that was emptied is NOT here: checkTitles() turns it into a
@@ -4818,17 +6203,34 @@
 		if ( job.retryAt && job.retryAt > Date.now() ) {
 			return 'waiting a moment before trying again';
 		}
-		// `since >= 0` because a timestamp in the future never leaves this
-		// window: the clock going back an hour, or a record written on a machine
-		// whose clock was ahead, made one row permanently unpublishable. Now
-		// that the files go up in order, one such row would hold every file
-		// under it as well, for ever, with the wake timer re-asking every two
-		// seconds and nothing ever moving.
-		var since = Date.now() - job.editedAt;
-		if ( job.editedAt && since >= 0 && since < SETTLE_MS ) {
+		if ( editedRecently( job ) ) {
 			return 'still being edited';
 		}
 		return null;
+	}
+
+	/**
+	 * Whether this file was edited less than SETTLE_MS ago.
+	 *
+	 * `since >= 0` because a timestamp in the future never leaves this window.
+	 * The clock going back an hour, or a record written on a machine whose
+	 * clock was ahead, made one row permanently unpublishable. Now that the
+	 * files go up in order, one such row would hold every file under it as
+	 * well, for ever, with the wake timer re-asking every two seconds and
+	 * nothing ever moving.
+	 *
+	 * One question asked in one place. notReadyReason() had the guard and the
+	 * two other places that ask it did not. Found 2026-10-17. With such a row
+	 * in the list the end of a batch never paused the queue, so the next file
+	 * described on that page went up as soon as it settled, which is the
+	 * defect of 2026-09-04 back again.
+	 *
+	 * @param {Object} job
+	 * @return {boolean}
+	 */
+	function editedRecently( job ) {
+		var since = Date.now() - job.editedAt;
+		return !!job.editedAt && since >= 0 && since < SETTLE_MS;
 	}
 
 	/**
@@ -4849,6 +6251,13 @@
 		if ( job.state !== STATES.ERROR || job.cancelled || job.nameProblem ) {
 			return false;
 		}
+		// Waiting for the user, whatever code an earlier failure left beside
+		// it. Rows stopped like that before clearStaleCode() existed are in
+		// queues already, and Publish sent them again as a storage failure.
+		// Found in review on 2026-10-17.
+		if ( /^Needs a decision/.test( String( job.error || '' ) ) ) {
+			return false;
+		}
 		if ( job.errorCode ) {
 			return retryable( job.errorCode, job.errorInfo );
 		}
@@ -4862,6 +6271,25 @@
 	}
 
 	/**
+	 * Forget the code a file last failed with, where its error now says
+	 * something else.
+	 *
+	 * The code is kept so that serverStopped() can ask whether sending the
+	 * file again would help, and it answers for the error it came with and no
+	 * other. Found 2026-10-17. A file that once lost its connection and was
+	 * then stopped for a decision, a duplicate, still carried that first
+	 * code under "Needs a decision". Publish took it for a storage failure,
+	 * sent it again and said Commons could not store it, and Commons asked
+	 * the same question again.
+	 *
+	 * @param {Object} job
+	 */
+	function clearStaleCode( job ) {
+		job.errorCode = null;
+		job.errorInfo = null;
+	}
+
+	/**
 	 * Put a stopped file back in the queue, asked for by name.
 	 *
 	 * What the Retry button on the row does, in one place, so that Publish
@@ -4870,6 +6298,14 @@
 	 * @param {Object} job
 	 */
 	function sendAgain( job ) {
+		// Rows stopped on a stash Commons had cleared away, by a version that
+		// did not know the code, still hold the dead filekey. Publishing from
+		// it or resuming into it gets the same answer every time.
+		if ( stashNotFound( job.errorCode ) ) {
+			job.filekey = null;
+			job.offset = 0;
+			job.stashedSize = 0;
+		}
 		job.attempts = 0;
 		job.retryAt = 0;
 		job.error = null;
@@ -4879,8 +6315,73 @@
 		// is what stops a hard prestash failure being tried for ever, and
 		// leaving it on would have silently withdrawn it for good.
 		job.prestashFailed = false;
-		job.publishNow = true;
 		setState( job, fullyStashed( job ) ? STATES.STASHED : STATES.NEW );
+		askIfItCanGo( job );
+	}
+
+	/**
+	 * Ask for one file by name, if it can go.
+	 *
+	 * Only a file that can go is asked for. A request made for one that was
+	 * not ready stayed standing, and the moment the file was ready it went,
+	 * with the queue waiting. Found 2026-10-17. A photograph refused for its
+	 * EXIF before anybody had described it was sent again with Retry, then
+	 * described, and it was published at the first pause in the typing with
+	 * half a sentence on it. A file waiting only for a clock, a backoff or
+	 * the settle window after a copy, can go, and keeps the request.
+	 *
+	 * Called after the file is put back in the queue, since a stopped file
+	 * cannot go by definition.
+	 *
+	 * @param {Object} job
+	 */
+	function askIfItCanGo( job ) {
+		job.publishNow = false;
+		if ( eligibleSoon( job ) ) {
+			job.publishNow = true;
+		}
+	}
+
+	/**
+	 * Say yes to what Commons asked about a file, which is what "Publish
+	 * anyway" means, and send it if it can go.
+	 *
+	 * Out of the click handler and beside sendAgain(), so the tests of the
+	 * queue can run it.
+	 *
+	 * @param {Object} job
+	 */
+	function publishAnyway( job ) {
+		var live = job.state === STATES.UPLOADING || job.state === STATES.PUBLISHING;
+		job.ignorewarnings = true;
+		if ( !live ) {
+			job.error = null;
+			job.attempts = 0;
+			setState( job, fullyStashed( job ) ? STATES.STASHED : STATES.NEW );
+			// It says "publish", so it publishes. Asking the user to press it
+			// and then press Publish as well is asking twice for one answer.
+			askIfItCanGo( job );
+			return;
+		}
+		// The state belongs to the transfer or the publish that is out. Putting
+		// the row back to NEW under one started a second transfer of the same
+		// file into the same filekey. Found 2026-10-17. A file renamed while
+		// its bytes were going up was told the new name was taken, and the
+		// button on its row sent it twice, each transfer writing the other's
+		// checkpoint, and the first to finish took the second's abort handle
+		// with it, so the bin could no longer stop it.
+		//
+		// So only the answer is kept. A file being sent ahead of time is asked
+		// for as well, and goes when its bytes land. One whose publish is
+		// already out carries the answer with it.
+		if ( prestashing[ job.id ] ) {
+			askIfItCanGo( job );
+		}
+		saveJob( job );
+		if ( rows[ job.id ] ) {
+			rows[ job.id ].refreshStatus();
+		}
+		updateSummary();
 	}
 
 	function eligible( job ) {
@@ -4911,6 +6412,17 @@
 		if ( !licenseWikitext( job.meta ) && !( job.meta.raw || '' ).trim() ) {
 			return false;                    // a file with no licence is deleted
 		}
+		// A template Commons does not have, as the description block or as the
+		// licence. Both were looked up, said in red on the row and then
+		// published anyway, the mistake that was put right for taken names.
+		// Found 2026-10-17. A typo in the template box went out as a red link
+		// where the description, date, source and author should have been, and
+		// a typo in a licence went out as a file with no licence, which is
+		// deleted. Sending the bytes ahead of time does not wait for either,
+		// any more than for a description, since the bytes are the same.
+		if ( templateHeld( job ) || missingLicences( job ).length ) {
+			return false;
+		}
 		// A job whose bytes already reached the server only needs the publish
 		// call, so it must not wait for the file to be selected again.
 		if ( !blobs[ job.id ] && !fullyStashed( job ) ) {
@@ -4932,7 +6444,57 @@
 		if ( !hasDescription( job.meta ) && !( job.meta.raw || '' ).trim() ) {
 			return false;                     // not described yet
 		}
+		// A description wrapped in a language template Commons does not have
+		// is a red link, and its text is not on the page at all. The file is
+		// held rather than refused, and goes the moment its language is
+		// changed, because this is worked out from the description every
+		// time it is asked. Sending ahead of time does not ask it.
+		if ( missingLanguages( job.meta ).length ) {
+			return false;
+		}
+		// Anything else has a transport. A file whose bytes are still being
+		// sent ahead of time is refused here and given no reason in words,
+		// because nothing is wrong with it. It can go the moment they land,
+		// and eligibleSoon() and Publish count it in. Starting it now would
+		// send it twice.
 		return job.state === STATES.NEW || job.state === STATES.STASHED;
+	}
+
+	/**
+	 * Whether Commons said this file's description template does not exist.
+	 *
+	 * A page written by hand does not use the field, so a flag left on it
+	 * says nothing about what will be published. The answer is kept with the
+	 * name it was about, so a template changed since, by a copy or a preset
+	 * onto a row nobody has opened, is not held on what was said of the one
+	 * before. A flag stored before the name was kept with it is believed.
+	 *
+	 * @param {Object} job
+	 * @return {boolean}
+	 */
+	function templateHeld( job ) {
+		return !!job.templateMissing && !( job.meta.raw || '' ).trim() &&
+			( !job.templateChecked ||
+				job.templateChecked === templateKey( templateFor( job ) ) );
+	}
+
+	/**
+	 * The licence templates a file names that Commons said do not exist.
+	 *
+	 * Kept with the licence they were found in, so a licence changed by any
+	 * route, the box, the list, a copy or a preset, is not held on a verdict
+	 * about the one it replaced.
+	 *
+	 * @param {Object} job
+	 * @return {string[]}
+	 */
+	function missingLicences( job ) {
+		var verdict = job.licenseMissing;
+		if ( !verdict || !( verdict.names || [] ).length ||
+			( job.meta.raw || '' ).trim() ) {
+			return [];
+		}
+		return verdict.licence === licenseWikitext( job.meta ) ? verdict.names : [];
 	}
 
 	/**
@@ -5057,6 +6619,17 @@
 		} );
 		asked.retryAt = 0;
 		asked.editedAt = 0;
+		// Bytes on their way to the stash are a wait of the same kind, and the
+		// commonest one. Found 2026-10-17. Twelve large photographs were ticked
+		// while three of them were still being sent ahead of time, and those
+		// three were called "already on the way", never asked for, and never
+		// published, while the files below them went first. Only a file being
+		// sent ahead of time. One whose publish is out is on its way already,
+		// and asking for it again would publish it twice if that publish
+		// failed back to waiting.
+		if ( job.state === STATES.UPLOADING && prestashing[ job.id ] ) {
+			asked.state = fullyStashed( job ) ? STATES.STASHED : STATES.NEW;
+		}
 		return eligible( asked );
 	}
 
@@ -5246,7 +6819,15 @@
 		// twice been fixed to remove.
 		var held = null;
 		while ( running < CONCURRENCY ) {
-			var next = jobs.filter( ready )[ 0 ];
+			// Never a second transport for a file that has one. Its row can be
+			// put back to waiting while its bytes are still being sent ahead of
+			// time, by a button pressed in the moment before that transfer has
+			// finished stopping, and ready() reads only the row. Two transfers
+			// of one file write one checkpoint, and the first to finish takes
+			// the other's abort handle with it. The file goes when they land.
+			var next = jobs.filter( ready ).filter( function ( j ) {
+				return !prestashing[ j.id ];
+			} )[ 0 ];
 			if ( !next ) {
 				break;
 			}
@@ -5298,9 +6879,18 @@
 		var idle = running === 0 && ( !!held || !jobs.some( ready ) ) &&
 				!jobs.some( stashEligible ),
 			waking = jobs.some( function ( j ) {
-				return ( j.retryAt && j.retryAt > Date.now() ) ||
-					( j.editedAt && ( Date.now() - j.editedAt ) < SETTLE_MS );
-			} );
+				return ( j.retryAt && j.retryAt > Date.now() ) || editedRecently( j );
+			} ),
+			// A publish whose answer is not in yet is not finished either, with
+			// or without a file behind it, and `held` caught it only with one.
+			// Found 2026-10-17. The last file of a batch lost its connection while
+			// publishing, and the queue said "Batch finished" and paused before
+			// Commons had said whether it landed. It had not, and its retry
+			// then waited for a Publish nobody knew to press. The answer always
+			// comes, and pumps, so the pause still happens once the file has
+			// landed or been sent again. Kept out of `idle`, which only decides
+			// whether to wake on a clock, and this is not one.
+			unsettled = jobs.some( publishInFlight );
 
 		// A finished batch used to leave the queue running, and on the same
 		// page a second batch then published each file the moment its
@@ -5318,7 +6908,7 @@
 		// straight up. That is exactly the defect this block exists to stop,
 		// reported on 2026-09-04, and it would have come back through the door
 		// the tidying opened.
-		if ( !paused && idle && !held && !waking && publishedSinceStart ) {
+		if ( !paused && idle && !held && !waking && publishedSinceStart && !unsettled ) {
 			paused = true;
 			publishedSinceStart = false;
 			logEvent( 'batch finished, the queue is waiting again' );
@@ -5450,7 +7040,9 @@
 			eta = rate > 0 ? Math.round( ( total - done ) / rate ) : null;
 		return '[' + new Array( filled + 1 ).join( '█' ) +
 			new Array( width - filled + 1 ).join( '·' ) + '] ' +
-			String( Math.round( fraction * 100 ) ).padStart( 3, ' ' ) + '%  ' +
+			// Padded by hand, because padStart is newer than the ES5 these
+			// scripts are held to. It was the only such call in the file.
+			( '  ' + Math.round( fraction * 100 ) ).slice( -3 ) + '%  ' +
 			humanBytes( done ) + '/' + humanBytes( total ) +
 			( rate ? '  ' + ( rate / 1048576 ).toFixed( 2 ) + 'MiB/s' : '' ) +
 			( eta !== null && eta > 0 ? '  eta ' + eta + 's' : '' );
@@ -5647,16 +7239,22 @@
 		} );
 		add( 'chunk', humanBytes( chunkBytes() ) );
 		add( 'concurrency', CONCURRENCY );
-		add( 'prestash', prestashWanted() ? 'on' : 'off' );
+		// Unknown, not off, while the settings are on their way.
+		add( 'prestash', !settings ? 'unknown' : prestashWanted() ? 'on' : 'off' );
 		add( 'publishInOrder', orderWanted() ? 'on' : 'off' );
-		add( 'keepBytes', keepBytesWanted ? 'on' : 'off' );
+		add( 'keepBytes', keepBytesWanted === null ? 'unknown' :
+			keepBytesWanted ? 'on' : 'off' );
 		add( 'downlink', conn.downlink ? conn.downlink + 'Mbit' : undefined );
 		add( 'effectiveType', conn.effectiveType );
 		return parts.join( ' ' );
 	}
 
 	function logHeader() {
-		if ( logHeaderWritten ) {
+		// Not before the settings are in. A session gets one header, and one
+		// written while they were on their way described the defaults and not
+		// this run. Sending ahead of time waits for them as well, so that
+		// header would also have said it was off for everybody who has it on.
+		if ( logHeaderWritten || !settings ) {
 			return;
 		}
 		logHeaderWritten = true;
@@ -5668,7 +7266,7 @@
 			concurrency: CONCURRENCY,
 			prestash: prestashWanted() ? 'on' : 'off',
 			publishInOrder: orderWanted() ? 'on' : 'off',
-			keepBytes: keepBytesWanted ? 'on' : 'off',
+			keepBytes: keepBytesWanted === null ? 'unknown' : keepBytesWanted ? 'on' : 'off',
 			downlink: conn.downlink ? conn.downlink + 'Mbit' : undefined,
 			effectiveType: conn.effectiveType,
 			ua: ( navigator.userAgent.match( /(Chrome|Firefox|Safari|Edg)\/[\d.]+/ ) ||
@@ -5784,7 +7382,10 @@
 	 * two hundred readers at once.
 	 */
 	var exifQueue = Promise.resolve(),
-		exifAsked = {};
+		exifAsked = {},
+		// The read each file is still waiting for, by job id, gone once it
+		// lands. fileForUpload() waits on it, see there.
+		exifReading = {};
 
 	function ensureExif( list ) {
 		( list || jobs ).forEach( function ( job ) {
@@ -5795,6 +7396,14 @@
 			exifQueue = exifQueue.then( function () {
 				return applyExif( job );
 			} );
+			var read = exifQueue,
+				landed = function () {
+					if ( exifReading[ job.id ] === read ) {
+						delete exifReading[ job.id ];
+					}
+				};
+			exifReading[ job.id ] = read;
+			read.then( landed, landed );
 		} );
 		return exifQueue;
 	}
@@ -5818,6 +7427,12 @@
 			};
 			reader.onload = function () {
 				var found = {}, bytes = new Uint8Array( reader.result );
+				// Settled before the work rather than after it, and nothing that
+				// waits on it runs any sooner for that, because a promise hands
+				// over only once this handler has returned. What it changes is
+				// that a throw further down cannot leave the read pending for
+				// ever, and with it the transfer fileForUpload() holds for it.
+				resolve();
 				try {
 					var binary = '', i;
 					for ( i = 0; i < bytes.byteLength; i++ ) {
@@ -5856,7 +7471,6 @@
 						rows[ job.id ].refreshMapLinks();
 					}
 				}
-				resolve();
 			};
 			reader.readAsArrayBuffer( file.slice( 0, EXIF_SLICE ) );
 		} );
@@ -5958,7 +7572,12 @@
 	/** Coordinates of a job, from its EXIF or from what was typed. */
 	function jobCoords( job ) {
 		var raw = ( job.meta.location || '' ).trim().split( /[\s,]+/ );
-		if ( raw.length !== 2 || !isFinite( raw[ 0 ] ) || !isFinite( raw[ 1 ] ) ) {
+		// An empty half is not a zero, though isFinite says it is. Found
+		// 2026-10-16. A latitude copied out of a spreadsheet with its comma,
+		// "10.4806,", was published at longitude 0 and written into the
+		// photograph's own GPS, and the field never said it was not a pair.
+		if ( raw.length !== 2 || raw[ 0 ] === '' || raw[ 1 ] === '' ||
+			!isFinite( raw[ 0 ] ) || !isFinite( raw[ 1 ] ) ) {
 			return null;
 		}
 		var at = { lat: Number( raw[ 0 ] ), lon: Number( raw[ 1 ] ) };
@@ -6694,7 +8313,9 @@
 					keepBytes( job );    // a no-op unless the copy was dropped
 					ensureExif( [ job ] );
 					job.bytesLost = false;
-					if ( job.bytesChanged ) {
+					// The same as adoptBytes() does with the refusal.
+					var forgot = forgetFileChanged( job );
+					if ( job.bytesChanged || forgot ) {
 						// Put back exactly as it was picked, which does happen:
 						// a file restored from a backup, or a copy overwritten
 						// and then written back.
@@ -6890,7 +8511,8 @@
 		var report = {
 			noDescription: [], nameTaken: [], noCategories: [],
 			notLoaded: [], clashing: [], unacceptable: [],
-			noLicense: [], missingTemplate: [], deletedName: [], notReady: []
+			noLicense: [], missingTemplate: [], missingLanguage: [],
+			missingLicence: [], noSource: [], deletedName: [], notReady: []
 		};
 		markNameClashes( list );
 		( list || [] ).forEach( function ( job ) {
@@ -6925,10 +8547,23 @@
 			if ( job.nameClash ) {
 				report.clashing.push( job );
 			}
-			// A page written by hand does not use the template field at all,
-			// so a stale flag on it says nothing about what will be published.
-			if ( job.templateMissing && !( job.meta.raw || '' ).trim() ) {
+			// The same questions eligible() asks, so the report names what holds
+			// the file. A page written by hand uses neither field.
+			if ( templateHeld( job ) ) {
 				report.missingTemplate.push( job );
+			}
+			// What eligible() holds the file for, said here as well, so that
+			// Publish finding nothing to send can tell the user why.
+			if ( missingLanguages( job.meta ).length ) {
+				report.missingLanguage.push( job );
+			}
+			if ( missingLicences( job ).length ) {
+				report.missingLicence.push( job );
+			}
+			// Not blocking either. It used to be published as own work, and
+			// the check called a batch of public domain scans ready.
+			if ( sourceMissing( job ) ) {
+				report.noSource.push( job );
 			}
 			// Not blocking: a deleted name is a caution, and sometimes the
 			// right file to put back under it is exactly this one.
@@ -6965,6 +8600,15 @@
 		add( ( report.missingTemplate || [] ).length,
 			'file uses a template that does not exist',
 			'files use templates that do not exist' );
+		add( ( report.missingLanguage || [] ).length,
+			'file is described in a language Commons has no template for',
+			'files are described in languages Commons has no template for' );
+		add( ( report.noSource || [] ).length,
+			'file says nothing about where it comes from',
+			'files say nothing about where they come from' );
+		add( ( report.missingLicence || [] ).length,
+			'file names a licence template that does not exist',
+			'files name licence templates that do not exist' );
 		add( ( report.deletedName || [] ).length,
 			'file has a name that was deleted before',
 			'files have names that were deleted before' );
@@ -7023,22 +8667,71 @@
 		job.nameChecked = false;             // nothing may be sent on an unchecked name
 	}
 
+	/*
+	 * A look at the names that is booked to be taken again.
+	 *
+	 * A name is called checked only once both lists it is checked against
+	 * have arrived, the file types and size Commons takes and its title
+	 * blacklist. Only the sending ahead of time waits for that. Publish does
+	 * not, and Commons checks the name itself. So when a list does not
+	 * arrive, the names are looked at again after the waits an upload backs
+	 * off by, and at once when a later check has both lists. Found
+	 * 2026-10-16. A failed request used to stand in for the list, so the
+	 * files judged against it were called checked against nothing.
+	 */
+	var namesAgain = null,
+		namesTries = 0;
+
+	/** Look again at every name that was looked at without both lists. */
+	function checkNamesAgain() {
+		namesAgain = null;
+		var unchecked = jobs.filter( function ( job ) {
+			return !job.nameChecked && !job.cancelled && job.state !== STATES.DONE;
+		} );
+		if ( unchecked.length ) {
+			checkTitles( unchecked );
+		}
+	}
+
 	function checkTitles( list ) {
 		// Over every job, not over `list`. This is called with the one file
 		// that was renamed, and renaming it changes whether some OTHER file is
 		// still contested. Cheap, local, and no request at all.
 		markNameClashes( jobs );
-		$.when( loadSiteLimits(), loadTitleBlacklist() ).then( function ( limits ) {
+		// Not asked for while a second look is booked. A name typed during an
+		// outage asked again on every keystroke, for what the booked look is
+		// going to ask anyway.
+		var lists = namesAgain ? $.when() :
+			$.when( loadSiteLimits(), loadTitleBlacklist() );
+		lists.then( function () {
+			// What has arrived, read from where it is kept and not from what
+			// the two calls answered. A request that failed answers with a
+			// stand-in that blocks nothing, and that is not a list to call a
+			// name checked against.
+			var answered = !!( siteLimits && titleBlacklist ),
+				limits = siteLimits || { extensions: [], maxSize: 0 };
 			list.forEach( function ( job ) {
-				// Said before anything is judged: the pre-stash waits for it,
-				// so a name the wiki refuses never costs a transfer.
-				job.nameChecked = true;
+				if ( answered ) {
+					// Said before anything is judged. The pre-stash waits for
+					// it, so a name the wiki refuses never costs a transfer.
+					job.nameChecked = true;
+				} else {
+					// A restored file comes back saying it was checked, which
+					// was true of the page before the reload. On this one it
+					// waits for the lists like any other.
+					job.nameChecked = false;
+				}
 				var wasProblem = job.nameProblem;
 				job.nameProblem = titleProblem( job.meta.filename, limits.extensions ) ||
 					// Asked here rather than by the server. A camera folder is a
 					// folder of DSC_0042.JPG, and finding that out one completed
 					// transfer at a time is finding out far too late.
-					blacklistedName( job.meta.filename );
+					blacklistedName( job.meta.filename ) ||
+					// A refusal already known stands while a list is missing,
+					// since a list that never came says nothing about it. A
+					// rename has cleared it by now, and a restored DSC_0042.JPG
+					// keeps the refusal it came back with.
+					( answered ? null : wasProblem || null );
 				if ( job.nameProblem && job.nameProblem !== wasProblem ) {
 					logEvent( 'name refused', { why: job.nameProblem },
 						job.meta.filename );
@@ -7054,7 +8747,27 @@
 					rows[ job.id ].refreshStatus();
 				}
 			} );
-			updateSummary();
+			if ( !answered ) {
+				if ( !namesAgain ) {
+					var wait = BACKOFF[ Math.min( namesTries, BACKOFF.length - 1 ) ];
+					namesTries++;
+					namesAgain = setTimeout( checkNamesAgain, wait );
+					logEvent( 'the name rules did not arrive, asking again later',
+						{ files: list.length, seconds: wait / 1000 } );
+				}
+				updateSummary();
+				return;
+			}
+			if ( namesAgain ) {
+				// The lists came by another way while a look was booked, so the
+				// files waiting for it need not wait any longer.
+				clearTimeout( namesAgain );
+				checkNamesAgain();
+			}
+			// The files may be sent ahead of time now. The answer about who
+			// holds each title pumps the queue as well, but it can land before
+			// the lists do, and then it found these files still unchecked.
+			pump();
 		} );
 		// One request per title, so they go in a queue of their own rather than
 		// all at once: this is a courtesy question, not the upload.
@@ -7270,15 +8983,49 @@
 					label: String( item.label || item.data ).trim() };
 			} );
 		}
+		// A parameter name as the page wrote it, or '' when it is not one. A
+		// number is a name, the way 1 is in a template call.
+		function paramName( value ) {
+			return typeof value === 'number' && isFinite( value ) ? String( value ) :
+				( typeof value === 'string' ? value.trim() : '' );
+		}
 		if ( stored.templates && typeof stored.templates === 'object' ) {
 			Object.keys( stored.templates ).forEach( function ( name ) {
-				var spec = stored.templates[ name ];
-				if ( spec && spec.map && spec.map.description ) {
+				var spec = stored.templates[ name ],
+					map = {},
+					labels = ( spec && spec.labels ) || {};
+				// Only the four fields the form has, and only those the page
+				// names a parameter for. A template that takes a description
+				// and nothing else is written exactly that way, and the fields
+				// it has no parameter for are left off its page rather than
+				// published under a name it never gave. Found 2026-10-16. A map
+				// holding only the description wrote the date, the source and
+				// the author as three parameters called undefined, which showed
+				// none of them, and gave the source an own work tag nobody
+				// typed.
+				[ 'description', 'date', 'source', 'author' ].forEach( function ( field ) {
+					var param = paramName( spec && spec.map && spec.map[ field ] );
+					if ( param ) {
+						map[ field ] = param;
+					}
+				} );
+				if ( map.description ) {
 					out.templates[ name ] = {
 						label: String( spec.label || name ),
-						map: spec.map,
-						labels: spec.labels || { author: 'Author', date: 'Date' },
-						tail: Array.isArray( spec.tail ) ? spec.tail : []
+						map: map,
+						// One by one, because a page giving only the author's
+						// label left the date field with none.
+						labels: {
+							author: typeof labels.author === 'string' && labels.author ?
+								labels.author : 'Author',
+							date: typeof labels.date === 'string' && labels.date ?
+								labels.date : 'Date'
+						},
+						// A number in the tail threw, because each name is
+						// lowered to be compared, and an empty name would be
+						// written as a parameter with no name.
+						tail: ( Array.isArray( spec.tail ) ? spec.tail : [] )
+							.map( paramName ).filter( Boolean )
 					};
 				}
 			} );
@@ -7381,7 +9128,7 @@
 
 	/** Everything the settings decide about what is on screen. */
 	function applySettings() {
-		var wanted = !settings || settings.keepBytes !== false;
+		var wanted = settings ? settings.keepBytes !== false : keepBytesWanted;
 		if ( wanted !== keepBytesWanted ) {
 			keepBytesWanted = wanted;
 			// Turning it off must actually free the disk, not merely stop
@@ -7505,6 +9252,18 @@
 			// on the order they happen to be listed in.
 			var isDefault = preset.isDefault === true && !seenDefault;
 			seenDefault = seenDefault || isDefault;
+			// The one field every reader takes for a list, made one here, in
+			// memory. See categoryList(). A preset whose categories come to
+			// nothing stops carrying them, as presetFromMeta() would have it,
+			// rather than emptying every file it is applied to.
+			if ( preset.meta.categories !== undefined ) {
+				var cats = categoryList( preset.meta.categories );
+				if ( cats.length ) {
+					preset.meta.categories = cats;
+				} else {
+					delete preset.meta.categories;
+				}
+			}
 			return { name: preset.name, meta: preset.meta, isDefault: isDefault };
 		} );
 	}
@@ -7572,6 +9331,7 @@
 			var value = meta[ field.key ],
 				empty = value === undefined || value === '' ||
 					( Array.isArray( value ) && !value.length ) ||
+					( field.key === 'descriptions' && blankDescriptions( value ) ) ||
 					( !Array.isArray( value ) && value && typeof value === 'object' &&
 						!Object.keys( value ).length );
 			if ( !empty ) {
@@ -7596,6 +9356,13 @@
 			} );
 			if ( !allowed ) {
 				return;                      // never let a hand-edited page set filename
+			}
+			// Presets saved before blankDescriptions() existed can still hold
+			// a list with nothing in it, and they are on the users' own pages.
+			// Skipped here, where every way of applying one passes, so such a
+			// preset sets the language it carries and leaves the texts alone.
+			if ( key === 'descriptions' && blankDescriptions( preset.meta[ key ] ) ) {
+				return;
 			}
 			meta[ key ] = cloneValue( preset.meta[ key ] );
 			written.push( key );
@@ -7676,6 +9443,7 @@
 					rows[ snapshot.job.id ].refreshStatus();
 				}
 			} );
+			checkTemplates( targets );
 			refreshCategoriesUsed();
 			updateSummary();
 			mw.notify( 'Put back as they were.' );
@@ -7684,6 +9452,12 @@
 			'Applied ' + preset.name + ' (' + plural( written.length, 'field' ) +
 			') to ' + plural( targets.length, 'file' ) + '. ' ),
 		undoApply.$element ) );
+		// The template, the licence and the languages it carries, for the
+		// rows nobody has opened, which is most of them. A preset written by
+		// hand can carry a language no box ever asked Commons about, and the
+		// files it lands on are held only once the wiki has answered. See
+		// CopyPanel.prototype.run.
+		checkTemplates( targets );
 		updateSummary();
 		// A preset carries categories, and rebuildForm writes them straight
 		// into the widget, so nothing here goes through onChange either.
@@ -7740,6 +9514,15 @@
 		}
 		var carried = ( settings && settings.batch ) || defaults,
 			preset = presetFromMeta( 'Default', carried );
+		// Not the language when it is only the guess made from the interface.
+		// Kept in the preset, the guess outlived every later answer, the
+		// Settings box and the correction settleDefaultLanguage() makes, both
+		// of which write defaults.lang, which a new file reads only when its
+		// preset says nothing about the language. Found 2026-10-16. A language
+		// somebody chose, in Settings or in the old batch panel, is carried.
+		if ( carried === defaults && !( settings && settings.lang ) ) {
+			delete preset.meta.lang;
+		}
 		// presetFromMeta keeps only what is filled in, and a default that
 		// carries no licence would leave every new file unuploadable.
 		var usable = usableLicense( carried );
@@ -7754,6 +9537,86 @@
 		}, function () {
 			return presets;                  // usable now, saved on the next edit
 		} );
+	}
+
+	/**
+	 * Make the Default preset start descriptions in this language, or in none.
+	 *
+	 * The Settings box for the language a description starts in wrote only
+	 * defaults.lang, which a new file reads when its preset says nothing about
+	 * the language, and the Default preset always said something. It was made
+	 * on the first visit carrying the interface language, so for anyone who
+	 * had opened the tool once the box did nothing, and its help text, that an
+	 * empty box follows the interface, was not true either. Found 2026-10-16.
+	 * What a new file starts with is still the Default preset alone. The box
+	 * is a second way to that preset's language, and shows what it says.
+	 *
+	 * Empty takes the language out of the preset, so that defaults.lang, the
+	 * interface language as settleDefaultLanguage() corrected it, decides.
+	 *
+	 * @param {string} code
+	 * @return {Function|null} what puts the preset back as it was, or null
+	 *  when nothing changed or there is no preset that may be written
+	 */
+	/**
+	 * The language a new file takes from a preset.
+	 *
+	 * A preset carrying a description names its language there, and applying
+	 * the preset reads that one first, so it wins over the preset's lang.
+	 * Found in review on 2026-10-17. Settings read only the lang, and showed
+	 * one language while new files started in another.
+	 *
+	 * @param {Object|null} preset
+	 * @return {string} a code, or '' when the preset leaves it open
+	 */
+	function presetLanguage( preset ) {
+		var meta = ( preset && preset.meta ) || {};
+		if ( Array.isArray( meta.descriptions ) && !blankDescriptions( meta.descriptions ) ) {
+			return String( meta.descriptions[ 0 ].lang || '' ).trim().toLowerCase() ||
+				meta.lang || '';
+		}
+		return meta.lang || '';
+	}
+
+	function setDefaultLanguage( code ) {
+		var preset = defaultPreset();
+		if ( !preset || presetsUnread ) {
+			return null;
+		}
+		var meta = preset.meta,
+			had = meta.lang,
+			list = cloneValue( meta.descriptions );
+		if ( presetLanguage( preset ) === ( code || '' ) && ( had || '' ) === ( code || '' ) ) {
+			return null;
+		}
+		if ( code ) {
+			meta.lang = code;
+			// A preset carrying a description names its language there as
+			// well, and applying the preset reads that one first.
+			syncDescriptionFields( meta, [ 'lang' ] );
+		} else {
+			delete meta.lang;
+			// A description the preset carries keeps naming the old language,
+			// and new files take that one first. Emptying the box left them in
+			// it while the box and its notice said the interface language.
+			// Found in review on 2026-10-17. It follows what empty stands for.
+			if ( Array.isArray( meta.descriptions ) && !blankDescriptions( meta.descriptions ) ) {
+				meta.descriptions[ 0 ] = { lang: String( defaults.lang || 'en' ).toLowerCase(),
+					text: meta.descriptions[ 0 ].text };
+			}
+		}
+		return function () {
+			if ( had === undefined ) {
+				delete meta.lang;
+			} else {
+				meta.lang = had;
+			}
+			if ( list === undefined ) {
+				delete meta.descriptions;
+			} else {
+				meta.descriptions = list;
+			}
+		};
 	}
 
 	/**
@@ -7955,7 +9818,10 @@
 			copyDownFrom( row.job );
 		} );
 		this.copyDown.$element.on( 'mouseenter focusin', function () {
-			row.refreshCopyDown( copyDownTargets( jobs, row.job ).length );
+			// The files the panel would write to, which leaves out the rows
+			// the filter is hiding, so the tooltip and the panel agree.
+			row.refreshCopyDown( copyDownTargets( jobs, row.job )
+				.filter( shownByFilter ).length );
 		} );
 		this.refreshCopyDown();
 
@@ -7978,10 +9844,24 @@
 			row.removeJob();
 		} );
 
+		// Both buttons below ask for this file by name, and a file that cannot
+		// go yet is not asked for. Saying nothing then would look like a
+		// button that does nothing, so this says so, the way "Publish the
+		// ticked files" does. The row is marked by markHeldBack already.
+		function notReadyYet() {
+			mw.notify( 'This file cannot go yet, and the reason is on its row. ' +
+				( paused ? 'Once that is put right it goes when you press Publish.' :
+					'Once that is put right it goes with the rest of the queue.' ),
+			{ type: 'warn' } );
+		}
+
 		this.retry = new OO.ui.ButtonWidget( { label: 'Retry', framed: false } );
 		this.retry.setTitle( 'Try this one again now, without starting the rest' );
 		this.retry.on( 'click', function () {
 			sendAgain( job );
+			if ( !job.publishNow ) {
+				notReadyYet();
+			}
 			pump();
 		} );
 
@@ -7991,13 +9871,11 @@
 				'says yes and sends it now, without starting the rest of the queue.'
 		} );
 		this.force.on( 'click', function () {
-			job.ignorewarnings = true;
-			job.error = null;
-			job.attempts = 0;
-			// It says "publish", so it publishes. Asking the user to press it
-			// and then press Publish as well is asking twice for one answer.
-			job.publishNow = true;
-			setState( job, fullyStashed( job ) ? STATES.STASHED : STATES.NEW );
+			publishAnyway( job );
+			// A publish already out has the answer and needs no asking.
+			if ( !job.publishNow && !publishInFlight( job ) ) {
+				notReadyYet();
+			}
 			pump();
 		} );
 
@@ -8457,8 +10335,17 @@
 		if ( !hasDescription( job.meta ) && !( job.meta.raw || '' ).trim() ) {
 			return { key: 'nodesc', label: 'Needs a description' };
 		}
-		if ( !licenseWikitext( job.meta ) && !( job.meta.raw || '' ).trim() ) {
+		// A licence Commons does not have is no licence, and holds the file
+		// for the same reason.
+		if ( ( !licenseWikitext( job.meta ) || missingLicences( job ).length ) &&
+			!( job.meta.raw || '' ).trim() ) {
 			return { key: 'nolicence', label: 'Needs a licence' };
+		}
+		// A default language with no template holds every new file at once,
+		// which is exactly the case for one line in the bar instead of three
+		// hundred on the rows.
+		if ( missingLanguages( job.meta ).length ) {
+			return { key: 'language', label: 'Language with no template' };
 		}
 		return null;
 	}
@@ -8641,7 +10528,12 @@
 		// The chip already says "not sent yet"; repeating it in words next to it
 		// is noise. Only say what the chip cannot.
 		if ( !licenseWikitext( job.meta ) && !( job.meta.raw || '' ).trim() ) {
-			notes.push( 'Needs a licence template' );
+			// A box holding a licence whose braces do not match is not empty,
+			// and "Needs a licence template" over it would read as a box
+			// nobody filled. The row is all an unopened form has to say it.
+			notes.push( ( job.meta.license === CUSTOM_LICENSE &&
+				customLicence( job.meta.licenseCustom ).problem ) ||
+				'Needs a licence template' );
 		}
 		if ( ( job.meta.raw || '' ).trim() ) {
 			notes.push( 'Page written by hand' );
@@ -8694,16 +10586,43 @@
 					'Rename it, or press "Publish anyway" to upload a new ' +
 					'version over the file that is there.' );
 		}
-		if ( job.templateMissing ) {
-			notes.push( 'Commons has no {{' + templateFor( job ) + '}}, so the ' +
-				'description block would be a red link' );
+		// What the queue does about it, as the note on a taken name says, and
+		// not only what the page would look like.
+		if ( templateHeld( job ) && job.state !== STATES.DONE ) {
+			notes.push( 'Commons has no Template:' + templateFor( job ) + ', so ' +
+				'this one is held back. Its description block would be a red ' +
+				'link. Change the description template to one that exists' );
+		}
+		var unlicensed = missingLicences( job );
+		if ( unlicensed.length && job.state !== STATES.DONE ) {
+			notes.push( 'Commons has no ' + unlicensed.map( function ( name ) {
+				return 'Template:' + name;
+			} ).join( ' or ' ) + ', so this one is held back. A licence that ' +
+				'does not exist counts as no licence at all. Change it to one ' +
+				'that exists' );
+		}
+		// Why eligible() is holding it, which nothing else on the row says.
+		if ( job.state !== STATES.DONE ) {
+			missingLanguages( job.meta ).forEach( function ( code ) {
+				notes.push( languageTemplateProblem( code ) );
+			} );
 		}
 		// {{own}} with nobody's name against it is a file page that does not say
 		// who took the photograph, which is who the licence comes from.
-		if ( /^\s*\{\{own\}\}\s*$/i.test( job.meta.source || '' ) &&
+		// What the page will say, not what the box says. An empty box beside
+		// a self licence is published as own work, and this said nothing.
+		if ( /^\s*\{\{own\}\}\s*$/i.test(
+			publishedSource( job.meta, templateSpec( templateFor( job ) ) ) ) &&
 			!String( job.meta.author || '' ).trim() &&
 			!( job.meta.raw || '' ).trim() ) {
 			notes.push( 'Own work with no author' );
+		}
+		// Not a refusal. The page goes up saying what the Source box says, but
+		// a file that is not the uploader's own work and does not say where it
+		// is from is soon tagged for deletion on Commons.
+		if ( job.state !== STATES.DONE && sourceMissing( job ) ) {
+			notes.push( 'Needs a source. With a licence that is not for your own ' +
+				'work, the page has to say where the file comes from' );
 		}
 		// Not a refusal either: a title other people filled and had emptied.
 		if ( job.deletedBefore && job.state !== STATES.DONE ) {
@@ -8897,6 +10816,13 @@
 					// The warnings were about the old name; keeping them left
 					// the job stuck in ERROR no matter what it was renamed to.
 					job.warnings = null;
+					// And so was a press of "Publish anyway", which asks for
+					// the file too, and published it at the first pause in the
+					// typing (2026-10-17). Only that request goes: a ticked
+					// file keeps its turn, or the ones below it go first.
+					if ( job.ignorewarnings ) {
+						job.publishNow = false;
+					}
 					job.ignorewarnings = false;
 					// And the refusal to send it ahead of time was about the
 					// old name as well, when it was the name Commons refused.
@@ -8951,8 +10877,12 @@
 				return {
 					// settledValue(), not getValue(): a box that has just been
 					// clicked into is empty on purpose and still means the code
-					// it held, and this writes straight into the file.
-					lang: entry.lang.settledValue().trim().toLowerCase() || 'en',
+					// it held, and this writes straight into the file. A box
+					// emptied by hand means no code at all, which is not one to
+					// publish, so the last real one stands until it is left and
+					// the box puts that one back.
+					lang: entry.lang.settledValue().trim().toLowerCase() ||
+						entry.lang.lastGood || 'en',
 					text: entry.text.getValue()
 				};
 			} );
@@ -8971,9 +10901,10 @@
 		 * Say, under the box, why a language code will not do.
 		 *
 		 * A wrong code is not a matter of taste: {{fra|1=…}} is a template that
-		 * does not exist, so the description would publish as a red link. The
-		 * batch check already refuses it, but finding that out at upload time,
-		 * eighty files in, is finding out too late.
+		 * does not exist, so the description would publish as a red link. A
+		 * code Commons lists as a language and has no template for holds the
+		 * file back, and the batch check names it, but finding that out at
+		 * upload time, eighty files in, is finding out too late.
 		 *
 		 * @param {OO.ui.TextInputWidget} input
 		 * @param {Function} show Called with the problem, or null
@@ -8987,6 +10918,9 @@
 				show( problem );
 			}
 			input.on( 'change', check );
+			// And when Commons answers about the template, which can be after
+			// the box was left.
+			input.on( 'verdict', check );
 			// problemNow() means one thing with the caret in the box and
 			// another with it outside, so both moments are worth asking again.
 			// Bound after makeLanguageInput's own handlers, which is what makes
@@ -9018,6 +10952,13 @@
 			} );
 			entry.lang.onRealChange( readDescriptions );
 			entry.text.on( 'change', readDescriptions );
+			entry.lang.needsCode = true;
+			// An answer about the template can hold the file or say why it is
+			// held, so the row and the bar are drawn again when it arrives.
+			entry.lang.on( 'verdict', function () {
+				row.refreshStatus();
+				updateSummary();
+			} );
 			entry.lang.$element.addClass( 'cbu-desc-lang' );
 			entry.$problem = $( '<div>' ).addClass( 'cbu-field-problem' ).hide();
 			watchLanguage( entry.lang, function ( problem ) {
@@ -9061,7 +11002,12 @@
 		// for what follows, "2026-07-10 (released)" is both.
 		this.fDate = new OO.ui.TextInputWidget( {
 			value: m.date || '',
-			placeholder: '2026-07-10, 1890s, or 2026-07-10 (released)'
+			// No decade among the examples. It offered 1890s, which the filter
+			// in restrictDateInput turns into the year 1890 as it is typed, so
+			// following the example published the wrong date. A decade is the
+			// decade form of the other date template, and dateProblem names it
+			// to whoever types one.
+			placeholder: '2026-07-10 or 2026-07-10 (released)'
 		} );
 		this.fDate.on( 'change', onChange( 'date', function () {
 			return row.fDate.getValue();
@@ -9153,16 +11099,17 @@
 		function checkTemplateExists() {
 			var name = templateFor( job );
 			checkTemplatesExist( [ name ] ).then( function ( known ) {
-				if ( !row.built || templateFor( job ) !== name ) {
+				// No answer changes nothing, see recordTemplateAnswer().
+				if ( !row.built || templateFor( job ) !== name ||
+					known[ templateKey( name ) ] === undefined ) {
 					return;
 				}
-				var missing = known[ templateKey( name ) ] === false;
-				job.templateMissing = missing;
-				saveJob( job );
+				var missing = applyTemplateAnswer( job, known ).missing;
 				row.fTemplate.setValidityFlag( !missing );
 				row.fTemplateField.setNotices( missing ? [
-					'Commons has no Template:' + name + '. The file page would ' +
-					'show a red link instead of a description block.'
+					'Commons has no Template:' + name + ', so this file is held ' +
+					'back. The file page would show a red link instead of a ' +
+					'description block.'
 				] : [] );
 				row.refreshStatus();
 			} );
@@ -9231,24 +11178,35 @@
 				row.fLicenseCustom.setValidityFlag( true );
 				return;
 			}
-			var names = typed.charAt( 0 ) === '{' ?
-				topLevelTemplates( typed ).map( function ( t ) {
-					return t.name;
-				} ) : [ typed ];
-			checkTemplatesExist( names ).then( function ( known ) {
+			// Read as the page reads it, so a box with nothing in it the page
+			// could use says why, and the names asked about are the ones
+			// checkTemplates() asks about for the rows nobody has opened.
+			var parsed = customLicence( typed );
+			if ( parsed.problem ) {
+				row.fLicenseCustom.setValidityFlag( false );
+				row.licenseCustomField.setNotices( [ parsed.problem ] );
+				return;
+			}
+			checkTemplatesExist( parsed.names.map( templateNamespaceName ).filter( Boolean ) )
+				.then( function ( known ) {
 				if ( !row.built || row.fLicenseCustom.getValue().trim() !== typed ) {
 					return;
 				}
-				var missing = names.filter( function ( name ) {
-					return known[ templateKey( name ) ] === false;
-				} );
+				// On the file, not only on the field, or the queue cannot hold
+				// it. No answer changes nothing, see recordLicenceAnswer().
+				var answer = applyLicenceAnswer( job, known ),
+					missing = answer.missing;
 				row.fLicenseCustom.setValidityFlag( !missing.length );
 				row.licenseCustomField.setNotices( missing.length ? [
 					'Commons has no ' + missing.map( function ( name ) {
 						return 'Template:' + name;
-					} ).join( ' or ' ) + '. A file published with a licence that ' +
-					'does not exist counts as having no licence at all.'
+					} ).join( ' or ' ) + ', so this file is held back. A file ' +
+					'published with a licence that does not exist counts as ' +
+					'having no licence at all.'
 				] : [] );
+				if ( answer.changed ) {
+					row.refreshStatus();
+				}
 			} );
 		}
 		this.fLicenseCustom.on( 'change', function () {
@@ -9431,7 +11389,11 @@
 			row.dateField.setNotices( problem ? [ problem.message ] : [] );
 		}
 		this.fDate.on( 'change', checkDate );
-		restrictDateInput( this.fDate, checkDate );
+		// Under row.syncing the date is arriving from the metadata, a copy or
+		// the code tab, and is not something to filter as typing.
+		restrictDateInput( this.fDate, checkDate, function () {
+			return row.syncing;
+		} );
 		this.checkDate = checkDate;
 		checkDate();
 
@@ -9731,6 +11693,11 @@
 				m.raw = '';
 				row.codeMode = false;
 				job.editedAt = Date.now();
+				// The page can move the coordinates or take them out, and bytes
+				// already sent ahead still carry whatever the old ones wrote
+				// into the photograph. Every other way of changing a location
+				// already did this.
+				syncExifCoords( job );
 				saveJob( job );
 				row.rebuildForm();           // the whole form may be different now
 				row.refreshStatus();
@@ -10634,8 +12601,14 @@
 			self.labelTargets();
 			self.pickDestination();
 			self.refreshLabels();
+			// What could not be read is said as well, the way the code tab
+			// says it. A page whose licence sits inside its description block
+			// reads with no licence at all, and only this tells the user that
+			// the licence will not come from it.
 			mw.notify( 'Read from ' + page.title + ': ' + parsed.read.join( ', ' ) +
-				'. Tick the fields to copy, then press Copy.' );
+				( parsed.lost.length ? '. But ' + parsed.lost.join( '; ' ) : '' ) +
+				'. Tick the fields to copy, then press Copy.',
+			parsed.lost.length ? { type: 'warn', autoHide: false } : {} );
 		}, function ( code ) {
 			mw.notify( 'Could not read that page: ' + code, { type: 'error' } );
 		} ).always( function () {
@@ -10682,13 +12655,17 @@
 	 * is not the row. "The files below this one" then becomes "this file and
 	 * the ones below it", said in those words on the button.
 	 *
+	 * Only the files below it that the filter is showing, see shownByFilter.
+	 * Every count in the panel, the refused names and the two labels come
+	 * from here, so they say what Copy will write to.
+	 *
 	 * @return {Object[]}
 	 */
 	CopyPanel.prototype.belowHere = function () {
 		if ( !this.down ) {
 			return [];
 		}
-		var rest = copyDownTargets( jobs, this.down );
+		var rest = copyDownTargets( jobs, this.down ).filter( shownByFilter );
 		return this.external && this.writable( this.down ) ?
 			[ this.down ].concat( rest ) : rest;
 	};
@@ -10916,6 +12893,41 @@
 			mw.notify( 'Tick at least one field to copy.', { type: 'warn' } );
 			return;
 		}
+		// A page read from Commons gives only what it says. A field the
+		// reader found nothing for is missing from what it read, and copying
+		// that gap wrote undefined over every file below. A licence given
+		// inside the description block, as the Photograph template's
+		// permission parameter, reads as no licence at all, so each file lost
+		// its own and fell back to the default, own work under CC BY-SA, next
+		// to a public domain tag. Found 2026-10-16. A row in the queue is still
+		// copied as it stands, empty fields included, because there an empty
+		// field is one the user can see.
+		if ( source.external ) {
+			fields = fields.filter( function ( key ) {
+				return source.meta[ key ] !== undefined;
+			} );
+			if ( !fields.length && !numbering ) {
+				mw.notify( 'That page says nothing about the fields ticked here, ' +
+					'so there is nothing to copy from it.', { type: 'warn' } );
+				return;
+			}
+		}
+		// What copying WRITES, not only what was ticked, as applyPresetTo
+		// keeps for its own undo. Copying the description alone rebuilds the
+		// list of languages from it, so an undo that held only `description`
+		// put one language back and the others were gone for good. Found
+		// 2026-10-16. Put back through all three keys, the sync takes its
+		// branch for the list, which leaves the list as it was.
+		var kept = fields.slice();
+		if ( kept.some( function ( key ) {
+			return key === 'description' || key === 'descriptions' || key === 'lang';
+		} ) ) {
+			[ 'description', 'descriptions', 'lang' ].forEach( function ( key ) {
+				if ( kept.indexOf( key ) === -1 ) {
+					kept.push( key );
+				}
+			} );
+		}
 		// A source already on Commons is not in the queue and cannot be
 		// renamed, so only the files copied onto are numbered. Otherwise the
 		// source is the 1 of "1, 2, 3" and is numbered with the rest.
@@ -10926,12 +12938,19 @@
 			// back. The names go in the same snapshot. Numbering overwrites
 			// them too.
 			before = run.map( function ( job ) {
-				return { job: job, meta: copyFields( {}, job.meta, fields ),
+				return { job: job, meta: copyFields( {}, job.meta, kept ),
 					filename: job.meta.filename };
 			} );
 		targets.forEach( function ( job ) {
 			applyCopiedMeta( job, source.meta, fields );
 		} );
+		// A template, a licence or a language copied onto rows nobody has
+		// opened is asked about here, since no form exists on them to ask.
+		// Found in review on 2026-10-17. A licence mistyped on one row and
+		// copied down was held on that row alone, and every row below would
+		// have gone out with no licence at all. A page read from Commons can
+		// bring a language and a template no box here has asked about too.
+		checkTemplates( targets );
 		if ( numbering ) {
 			// A filename, not a typed pattern, so the counter on the end of it
 			// is taken off before it becomes the base, and the width it was
@@ -10948,8 +12967,9 @@
 					if ( numbering ) {
 						snapshot.job.meta.filename = snapshot.filename;
 					}
-					applyCopiedMeta( snapshot.job, snapshot.meta, fields );
+					applyCopiedMeta( snapshot.job, snapshot.meta, kept );
 				} );
+				checkTemplates( targets );
 				if ( numbering ) {
 					checkTitles( before.map( function ( snapshot ) {
 						return snapshot.job;
@@ -11324,7 +13344,8 @@
 		Object.keys( STATES ).forEach( function ( k ) {
 			count[ STATES[ k ] ] = 0;
 		} );
-		var unbound = 0, undescribed = 0, heldNames = 0;
+		var unbound = 0, undescribed = 0, heldNames = 0, refused = 0, unlicensed = 0,
+			heldTemplates = 0;
 		jobs.forEach( function ( j ) {
 			count[ j.state ] = ( count[ j.state ] || 0 ) + 1;
 			if ( !blobs[ j.id ] && j.state !== STATES.DONE && !fullyStashed( j ) ) {
@@ -11333,9 +13354,25 @@
 			if ( j.state === STATES.NEW && !hasDescription( j.meta ) ) {
 				undescribed++;
 			}
-			if ( j.state !== STATES.DONE && !j.cancelled &&
-				( j.nameClash || ( j.nameTaken && !j.ignorewarnings ) ) ) {
+			var heldByName = j.nameClash || ( j.nameTaken && !j.ignorewarnings );
+			if ( j.state !== STATES.DONE && !j.cancelled && heldByName ) {
 				heldNames++;
+			}
+			// What eligible() still refuses in a file that none of the counts
+			// above has taken, so that no file is counted twice. A stopped file
+			// is under "need attention" already, and one sent ahead of time
+			// under "waiting to be published".
+			if ( j.state === STATES.NEW && !j.cancelled && !heldByName &&
+				hasDescription( j.meta ) && ( blobs[ j.id ] || fullyStashed( j ) ) ) {
+				if ( j.nameProblem ) {
+					refused++;
+				} else if ( !licenseWikitext( j.meta ) && !( j.meta.raw || '' ).trim() ) {
+					unlicensed++;
+				} else if ( templateHeld( j ) || missingLicences( j ).length ) {
+					// Held for a description template or a licence Commons does
+					// not have, now that the queue holds a file for either.
+					heldTemplates++;
+				}
 			}
 		} );
 		var totals = {
@@ -11346,7 +13383,10 @@
 			error: count.error,
 			undescribed: undescribed,
 			unbound: unbound,
-			heldNames: heldNames
+			heldNames: heldNames,
+			refused: refused,
+			unlicensed: unlicensed,
+			heldTemplates: heldTemplates
 		};
 		dialog.summary.setLabel( summaryText( totals ) );
 		// Before the labels below, since the filter's count is read from it.
@@ -11357,8 +13397,11 @@
 		// these says why it is unavailable instead.
 		// ready() is false for everything while the queue is paused, so asking
 		// it whether anything could start made the Start button permanently
-		// disabled. eligible() is the same test without the paused flag.
-		var readyToStart = jobs.filter( eligible ).length,
+		// disabled. This asks eligibleSoon(), the test the button itself asks,
+		// so the label and the tooltip say what pressing it will do. Asking
+		// eligible() said "Nothing is ready yet" of a file whose bytes were
+		// going up ahead of time, over a button that would publish it.
+		var readyToStart = jobs.filter( eligibleSoon ).length,
 			selected = selectedJobs().length,
 			withBytes = jobs.filter( function ( j ) {
 				return blobs[ j.id ] && j.state !== STATES.DONE;
@@ -11549,7 +13592,7 @@
 				' to be picked again' +
 				( storageFull ? ', because this browser had no room to keep ' +
 					( unbound === 1 ? 'it' : 'them' ) :
-					!keepBytesWanted ? ', because keeping a copy in the browser ' +
+					keepBytesWanted === false ? ', because keeping a copy in the browser ' +
 						'is switched off in Settings' : '' ) +
 				'. ' + ( folderResumeAvailable ?
 					'Press Reconnect above: one permission covers the whole batch. ' :
@@ -11973,7 +14016,14 @@
 			// nothing. If nothing can start, say why and open the offending
 			// rows. This is what the "Check batch" button used to be for, and
 			// it is the only moment anybody pressed it.
-			if ( paused && jobs.length && !jobs.filter( eligible ).length ) {
+			//
+			// Nothing that can go in a moment, rather than nothing that can go
+			// this instant. Found 2026-10-17. With one large file whose bytes
+			// were still going up ahead of time, Publish said it was on its way
+			// and left the queue waiting, so nothing published it when its bytes
+			// landed. The description just typed is in its settle window at the
+			// moment of the press, too.
+			if ( paused && jobs.length && !jobs.filter( eligibleSoon ).length ) {
 				reportWhyNothingGoes();
 				return;
 			}
@@ -12102,6 +14152,12 @@
 			if ( !dlg.$licenses.data( 'cbu-editing' ) ) {
 				renderLicenses();
 			}
+			// The language box in Settings shows the Default preset's language,
+			// which an edit to that preset, a new default or the presets
+			// arriving from the wiki can each move.
+			if ( dlg.showDefaultLanguage ) {
+				dlg.showDefaultLanguage();
+			}
 		}
 
 		/**
@@ -12227,6 +14283,10 @@
 				fDateField.setNotices( problem ? [ problem.message ] : [] );
 			}
 			fLang.on( 'change', checkPresetLanguage );
+			// Once the box is left, and once Commons has answered about the
+			// template, since es-419 is a whole code only then.
+			fLang.$input.on( 'blur', checkPresetLanguage );
+			fLang.on( 'verdict', checkPresetLanguage );
 			fDate.on( 'change', checkPresetDate );
 			restrictDateInput( fDate, checkPresetDate );
 			loadLanguages().then( checkPresetLanguage );
@@ -12288,6 +14348,10 @@
 						location: fLocation.getValue().trim(),
 						extra: fExtra.getValue().trim()
 					},
+					// Refused here, for the reason the row gives, rather than
+					// spread over a batch whose every file it would then hold.
+					licenceProblem = typed.license === CUSTOM_LICENSE &&
+						customLicence( typed.licenseCustom ).problem,
 					// Built on top of what the preset already held, not from the
 					// form alone: a preset made from a file also carries the
 					// multilingual description list and the template's own
@@ -12301,6 +14365,10 @@
 				}
 				var made = presetFromMeta( name, base ),
 					before = at === -1 ? null : presets[ at ];
+				if ( licenceProblem ) {
+					mw.notify( licenceProblem, { type: 'warn' } );
+					return;
+				}
 				if ( at === -1 ) {
 					presets.push( made );
 				} else {
@@ -13052,6 +15120,9 @@
 				var mine = !causeShown || ( causeOf( job ) || {} ).key === causeShown,
 					shown = ( !on && !causeShown ) || ( !!job.flagged && mine );
 				rows[ job.id ].panel.$element.toggle( shown );
+				// Kept on the row too, because copying down must leave out
+				// exactly the rows this hides. See shownByFilter.
+				rows[ job.id ].filteredOut = !shown;
 				// A tick you cannot see is a tick you cannot take back. With
 				// the filter on, the select-all box sat directly above three
 				// visible rows and the bin beside it removed all three
@@ -13060,6 +15131,15 @@
 					rows[ job.id ].check.setSelected( false );
 				}
 			} );
+			// The copy panel counts only the rows shown, so what it says it
+			// will write to changes with them. Switching the filter does not
+			// always pass through updateSummary(), which is where its labels
+			// are otherwise made again, and a label left from before would
+			// promise four files over a Copy that writes two hundred.
+			if ( dlg.copyPanel && dlg.copyPanel.panel.$element.is( ':visible' ) ) {
+				dlg.copyPanel.labelTargets();
+				dlg.copyPanel.refreshLabels();
+			}
 		};
 		dlg.onlyProblems.on( 'change', function ( on ) {
 			if ( !on ) {
@@ -13117,6 +15197,8 @@
 			var offenders = [].concat( report.unacceptable || [], report.noLicense || [],
 				report.noDescription, report.nameTaken,
 				report.clashing || [], report.missingTemplate || [],
+				report.missingLanguage || [],
+				report.missingLicence || [],
 				// A file stopped by an error has nothing wrong with its fields,
 				// so it was in none of these lists and the user was told to
 				// "see the rows" without being told which. Its row is where the
@@ -13263,7 +15345,103 @@
 			settingsSaved = new OO.ui.LabelWidget( { label: '' } );
 
 		var filling = false,
-			settingsTimer = null;
+			settingsTimer = null,
+			languageTimer = null,
+			// The code languageTimer is carrying to the Default preset, or null.
+			languagePending = null,
+			// The code the box was last changed to, which Commons can still
+			// turn down after it was stored. See the 'verdict' listener below.
+			languageChosen = null;
+
+		/**
+		 * The language a new file really starts in, as the box should say it.
+		 *
+		 * That is the Default preset's when it carries one, and the stored
+		 * setting only when the preset leaves the language open. Showing the
+		 * setting alone had the box saying one language while every new file
+		 * started in another.
+		 *
+		 * @return {string} a code, or '' for the interface language
+		 */
+		function defaultLanguageNow() {
+			return presetLanguage( defaultPreset() ) || ( settings && settings.lang ) || '';
+		}
+
+		/**
+		 * What the box stands for, which is the code on its way to the preset
+		 * while there is one.
+		 *
+		 * Found 2026-10-17. Every other setting redraws the preset lists, and
+		 * the box with them, and the box was given the preset's old language
+		 * while the new one was still on its way. Tick one box within the two
+		 * seconds and en was back where fr had been typed, tick another and
+		 * the form read that en as a choice. The carry was called off, en was
+		 * stored, and nothing said that fr was gone.
+		 *
+		 * @return {string}
+		 */
+		function languageShown() {
+			return languagePending !== null ? languagePending : defaultLanguageNow();
+		}
+
+		/**
+		 * Put that language in the box. Not while the box is being typed in,
+		 * because the presets are redrawn on every change to any of them.
+		 */
+		function showDefaultLanguage() {
+			if ( !settings || langInput.editing ) {
+				return;
+			}
+			var was = filling;
+			filling = true;
+			try {
+				langInput.setValue( languageShown() );
+			} finally {
+				filling = was;
+			}
+		}
+		dlg.showDefaultLanguage = showDefaultLanguage;
+
+		/**
+		 * Carry the language chosen here into the Default preset.
+		 *
+		 * Once the typing stops, as the settings page is written, so that one
+		 * code typed letter by letter is one edit of the presets page and not
+		 * five. Through savePresetsOr(), which every preset button uses, so a
+		 * page that refuses the edit puts the preset and the box back, and
+		 * says so. A code that Commons has said has no template by then is not
+		 * carried, because it would hold every new file.
+		 *
+		 * @param {string} code The code chosen, or '' for the interface language
+		 */
+		function scheduleDefaultLanguage( code ) {
+			clearTimeout( languageTimer );
+			languagePending = code;
+			languageTimer = setTimeout( function () {
+				// Not while the caret is still in the box. A pause in the middle
+				// of a code wrote the half typed fr of frr to the presets page
+				// and said new files would start in it. Found in review on
+				// 2026-10-17. Leaving the box reads the form again anyway.
+				if ( langInput.editing ) {
+					scheduleDefaultLanguage( code );
+					return;
+				}
+				languagePending = null;
+				var undo = languageTemplateProblem( code ) ? null :
+					setDefaultLanguage( code );
+				if ( !undo ) {
+					return;
+				}
+				savePresetsOr( undo, function () {
+					refreshPresetPanels();
+					mw.notify( code ?
+						'New files will start in ' + code + ', which is now the ' +
+							'language of your Default preset.' :
+						'New files will start in your interface language, and your ' +
+							'Default preset no longer sets one.' );
+				} );
+			}, 2000 );
+		}
 
 		function fillSettingsForm() {
 			// Setting a widget's value fires 'change', and every one of those
@@ -13295,7 +15473,7 @@
 			// Empty means "follow the interface", and the placeholder shows
 			// which language that currently is rather than making the reader
 			// work it out from their preferences.
-			langInput.setValue( settings.lang || '' );
+			showDefaultLanguage();
 			langInput.$input.attr( 'placeholder', uiLanguage() );
 			renderLicenses();
 			// The batch widgets were built from the module defaults BEFORE the
@@ -13329,14 +15507,34 @@
 			// settledValue(), so that a box merely clicked into does not read
 			// as "follow the interface" and save that over a chosen language.
 			var wantedLang = String( langInput.settledValue() || '' )
-				.trim().toLowerCase();
+				.trim().toLowerCase(),
+				// What new files started in until now, which is what the box
+				// shows, so a box saying anything else was changed by hand.
+				before = defaultLanguageNow(),
+				chosen = null;
 			if ( !wantedLang ) {
 				settings.lang = '';
 				defaults.lang = uiLanguage();
 				settleDefaultLanguage();
-			} else if ( !languageProblem( wantedLang, null ) ) {
+				chosen = '';
+			} else if ( !languageProblem( wantedLang, knownLanguages ) &&
+				!languageTemplateProblem( wantedLang ) ) {
+				// Against the list as well as the shape, once the list is
+				// here, because what is stored now reaches the Default preset
+				// and es-4, on its way to es-419, has the shape of a code.
 				settings.lang = wantedLang;
 				defaults.lang = wantedLang;
+				chosen = wantedLang;
+			}
+			// Only a code the box was changed to reaches the preset, never
+			// the one it already showed because the theme was switched, and
+			// never half a code. Back to what it showed, nothing is carried.
+			if ( chosen !== null && chosen !== before ) {
+				languageChosen = chosen;
+				scheduleDefaultLanguage( chosen );
+			} else if ( chosen !== null ) {
+				clearTimeout( languageTimer );
+				languagePending = null;
 			}
 			refreshLicenseOptions();
 			applySettings();
@@ -13375,6 +15573,54 @@
 		// here schedules an edit to a page on Commons. Clicking a box and
 		// changing your mind is not a setting being changed.
 		langInput.onRealChange( readSettingsForm );
+
+		/**
+		 * Take back a code chosen here that Commons has since turned down.
+		 *
+		 * Commons can answer after the box was left. es-419 typed without a
+		 * pause was stored, and on its way to the preset, before anyone knew
+		 * it has no template. Found 2026-10-17. Nothing here marks a file, so
+		 * the code is taken back the way leaving the box takes it back, which
+		 * goes through readSettingsForm like any change. Only a code chosen
+		 * here, so that one a preset was given elsewhere is not rewritten
+		 * unasked, and not under the caret.
+		 *
+		 * @return {boolean} whether it was taken back
+		 */
+		function refuseChosenLanguage() {
+			var value = langInput.getValue(),
+				problem = languageTemplateProblem( value );
+			if ( !problem || value !== languageChosen || langInput.editing ) {
+				return false;
+			}
+			mw.notify( problem, { type: 'warn' } );
+			langInput.setValue( langInput.takeBackTo() );
+			return true;
+		}
+		// Emptying the box the usual way, a click and then Backspace, never
+		// reached the settings. Found 2026-10-17. The click empties the box by
+		// itself, so Backspace changes no value and leaving fires no change,
+		// and the preset kept its language while the help text said that empty
+		// follows the interface. So what the box is left saying is read when
+		// it is not what the box stood for. Bound after the box's own
+		// handlers, which is what makes this read what they decided. An
+		// answer that came while the caret was in the box is acted on here.
+		langInput.$input.on( 'blur', function () {
+			if ( !settings || refuseChosenLanguage() ||
+				langInput.getValue() === languageShown() ) {
+				return;
+			}
+			// Read only when something was typed. A box left as it was found,
+			// a click and nothing more, is drawn again instead. It is not
+			// redrawn while it has the caret, so what it stood for may have
+			// moved meanwhile, and reading it would carry the old code back.
+			if ( langInput.touched ) {
+				readSettingsForm();
+			} else {
+				showDefaultLanguage();
+			}
+		} );
+		langInput.on( 'verdict', refuseChosenLanguage );
 		// The theme is applied on its own as well. It is the one setting whose
 		// effect must be instant, and it should not depend on the save path.
 		themeInput.on( 'change', function () {
@@ -13463,7 +15709,9 @@
 				new OO.ui.FieldLayout( langInput, {
 					label: 'Language a description starts in', align: 'top',
 					classes: [ 'cbu-opt' ],
-					help: 'Left empty this follows your interface language, ' +
+					help: 'This is the language of the preset marked Default, ' +
+						'so changing it here changes that preset. ' +
+						'Left empty this follows your interface language, ' +
 						'which is the better guess than English but is still a ' +
 						'guess: plenty of people read Commons in one language ' +
 						'and describe their photographs in another. Every row ' +
@@ -13989,6 +16237,10 @@
 			}
 			refreshLicenseOptions();
 			applySettings();
+			// Sending ahead of time waits for the settings, so the files that
+			// came back at start-up are only worth looking at now. Without this
+			// they sat unsent until something else happened to wake the queue.
+			pump();
 			// Loaded up front, not when the panel is first opened: the default
 			// preset is what a file added a second later starts from, and the
 			// old settings are migrated into it here.
@@ -14682,10 +16934,12 @@
 			suspectHemisphere: suspectHemisphere,
 			overridable: overridable,
 			escapeTemplateValue: escapeTemplateValue,
+			unescapeTemplateValue: unescapeTemplateValue,
 			titleProblem: titleProblem,
 			utf8Length: utf8Length,
 			templateFor: templateFor,
 			licenseWikitext: licenseWikitext,
+			customLicence: customLicence,
 			licenseOptions: licenseOptions,
 			licenseOptionsFor: licenseOptionsFor,
 			seedLicenses: seedLicenses,
@@ -14697,8 +16951,15 @@
 			descriptionWikitext: descriptionWikitext,
 			descriptionList: descriptionList,
 			hasDescription: hasDescription,
+			blankDescriptions: blankDescriptions,
+			presetLanguage: presetLanguage,
 			languageProblem: languageProblem,
 			languageOnItsWay: languageOnItsWay,
+			wrappedLanguages: wrappedLanguages,
+			missingLanguages: missingLanguages,
+			languageTemplateProblem: languageTemplateProblem,
+			// The object itself, so a test can say what Commons answered.
+			templateExistsCache: templateExistsCache,
 			CUSTOM_LICENSE: CUSTOM_LICENSE,
 			parsePresets: parsePresets,
 			presetFromMeta: presetFromMeta,
@@ -14713,6 +16974,7 @@
 			notReadyReason: notReadyReason,
 			warningText: warningText,
 			retryable: retryable,
+			stashNotFound: stashNotFound,
 			stashExceptionRetryable: stashExceptionRetryable,
 			serverStopped: serverStopped,
 			CHUNK_CHOICES: CHUNK_CHOICES,
@@ -14821,7 +17083,18 @@
 			// the file it stood for may be half a transfer, which is the bug
 			// that published a 5 MB slice of a photograph. Send those again
 			// rather than trust them: the bytes are on this disk.
-			if ( job.filekey && !job.stashedSize && job.state !== STATES.DONE ) {
+			//
+			// Only the ones with no offset. A checkpoint written after a middle
+			// chunk records no size either, by design, because the size is
+			// written only when the last chunk lands, and its offset is where
+			// the transfer carries on. Found 2026-10-16. Asking about the size
+			// alone caught every one of them, so a 700 MB file interrupted at
+			// 60% was sent again from its first byte after each reload. A
+			// checkpoint cannot be published by mistake, because fullyStashed()
+			// refuses a filekey with an offset behind it, and the repair below
+			// puts an interrupted one back to waiting.
+			if ( job.filekey && !job.offset && !job.stashedSize &&
+				job.state !== STATES.DONE ) {
 				job.filekey = null;
 				job.offset = 0;
 				if ( job.state === STATES.STASHED ) {
@@ -14893,6 +17166,11 @@
 		if ( restored.length ) {
 			logEvent( 'asking about the names again', { files: restored.length } );
 			checkTitles( restored );
+			// And about their templates, licences and languages, which hold a
+			// file too. Rows are built only when opened, so nothing else asks
+			// for a queue that comes back, and a verdict from another day
+			// would stand until somebody opened each row.
+			checkTemplates( restored );
 		}
 		// The bytes we kept come back first, and silently. No folder, no
 		// permission, no picker. Only what is still missing after that is worth

@@ -125,6 +125,20 @@ t( 'leaves an extensionless name alone', function () {
 	assert.strictEqual( lib.sanitizeTitle( 'README' ), 'README' );
 } );
 
+t( 'a question mark is a legal title character, so it stays in the name', function () {
+	// Found 2026-10-16. The box went on showing the question mark while the
+	// name stored and published lost it, so "Who'll Bell the Cat?.jpg"
+	// reached Commons as "Who'll Bell the Cat.jpg" and nothing said so.
+	assert.strictEqual( lib.sanitizeTitle( "Who'll Bell the Cat?.jpg" ),
+		"Who'll Bell the Cat?.jpg", 'THE BUG' );
+	assert.strictEqual( lib.titleProblem( "Who'll Bell the Cat?.jpg", [ 'jpg' ] ), null,
+		'and nothing else here refuses it' );
+	// What a title cannot hold still goes, and so do the colon and the slash.
+	assert.strictEqual( lib.sanitizeTitle( 'Caracas [2026] #1 | test:shot?.JPG' ),
+		'Caracas 2026 1 test shot?.jpg' );
+	assert.strictEqual( lib.sanitizeTitle( 'AC/DC live?.jpg' ), 'AC DC live?.jpg' );
+} );
+
 /* ---------------------------------------------------------- parseCategories */
 
 t( 'accepts bare names, piped lists and full wikitext links', function () {
@@ -159,6 +173,77 @@ t( 'emits an Information block, a license and the categories', function () {
 	assert.ok( text.indexOf( '=={{int:license-header}}==' ) !== -1 );
 } );
 
+t( 'an empty Source box is own work only beside a licence that says so', function () {
+	// Found 2026-10-16. Scans of a painting a century old, given the public
+	// domain tag and the painter as their author, with the Source box left
+	// empty, went out with source set to own work, so the page said the
+	// uploader had made them, and the batch check called the batch ready.
+	var own = '{' + '{own}}';
+	function sourceOf( meta ) {
+		return /\|source=([^\n]*)/.exec( lib.buildWikitext( { meta: meta } ) )[ 1 ];
+	}
+	function painting( license ) {
+		return { template: 'Information', author: 'Arturo Michelena', source: '',
+			descriptions: [ { lang: 'es', text: 'Pentesilea' } ], license: license,
+			categories: [ 'Arturo Michelena' ] };
+	}
+	assert.deepStrictEqual( [ 'PD-old-100-expired', 'Cc-by-sa-4.0', 'PD-USGov' ]
+		.map( function ( license ) {
+			return sourceOf( painting( license ) );
+		} ), [ '', '', '' ], 'THE BUG: each of these said own work' );
+	// A self licence is own work by what it says, so the tag still stands in
+	// for the empty box there, which is what new files and existing queues
+	// have always published.
+	assert.strictEqual( sourceOf( painting( 'self|cc-by-sa-4.0' ) ), own,
+		'beside a self licence the empty box is still own work' );
+	assert.strictEqual( sourceOf( { template: 'Information', source: ' ',
+		license: lib.CUSTOM_LICENSE, licenseCustom: 'self|GFDL|cc-by-sa-4.0',
+		descriptions: [ { lang: 'en', text: 'x' } ], categories: [] } ), own,
+	'a self licence typed by hand counts, and a box of spaces is an empty box' );
+	assert.strictEqual( sourceOf( { template: 'Information', source: 'Museo de Bellas Artes',
+		license: 'PD-old-100-expired', descriptions: [ { lang: 'en', text: 'x' } ],
+		categories: [] } ), 'Museo de Bellas Artes', 'what the box says is what goes' );
+	// A template the form does not know still gets no made up source at all.
+	assert.strictEqual( lib.buildWikitext( { meta: { template: 'Art photo', source: '',
+		license: 'self|cc-by-sa-4.0', descriptions: [ { lang: 'en', text: 'x' } ],
+		categories: [] } } ).indexOf( '|source=' ), -1 );
+
+	// The page reading back as it was written stays exactly that.
+	var page = lib.buildWikitext( { meta: painting( 'PD-old-100-expired' ) } );
+	assert.strictEqual( lib.buildWikitext( { meta: lib.fieldsFromWikitext( page, {} ).meta } ),
+		page, 'a page with an empty source comes back with an empty source' );
+
+	// Said, rather than published silently. Not a refusal, because a source
+	// can be given after the file is up, but the check no longer calls the
+	// batch ready.
+	var job = { id: 'a', state: 'stashed', filekey: 'k', stashedSize: 1,
+		meta: painting( 'PD-old-100-expired' ) };
+	job.meta.filename = 'Pentesilea.jpg';
+	var report = lib.validateBatch( [ job ], { a: 1 } );
+	assert.deepStrictEqual( { listed: report.noSource, said: lib.describeReport( report ) },
+		{ listed: [ job ], said: '1 file says nothing about where it comes from' },
+		'THE BUG: this said Everything is ready to upload.' );
+	job.meta.license = 'self|cc-by-sa-4.0';
+	assert.deepStrictEqual( lib.validateBatch( [ job ], { a: 1 } ).noSource, [],
+		'beside a self licence the empty box is own work' );
+	job.meta.raw = page;
+	job.meta.license = 'PD-old-100-expired';
+	assert.deepStrictEqual( lib.validateBatch( [ job ], { a: 1 } ).noSource, [],
+		'and a page written by hand says whatever it says' );
+
+	// The row's two notes read what the page will say, not the box. The own
+	// work note stayed silent for an empty box, which is own work beside a
+	// self licence. This lives in the row, which no harness here reaches.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var notes = source.slice( source.indexOf( 'Row.prototype.refreshStatus = function' ),
+		source.indexOf( 'Row.prototype.refreshTitle' ) );
+	assert.ok( /test\(\s*publishedSource\( job\.meta, templateSpec\( templateFor\( job \) \) \) \)[\s\S]{0,200}Own work with no author/
+		.test( notes ), 'the own work note reads the published source' );
+	assert.ok( /sourceMissing\( job \)[\s\S]{0,120}Needs a source/.test( notes ),
+		'and an empty one is said on the row' );
+} );
+
 t( 'adds {{Location}} only when coordinates were given', function () {
 	var meta = { description: 'x', categories: [] };
 	assert.ok( lib.buildWikitext( { meta: meta } ).indexOf( '{{Location' ) === -1 );
@@ -190,7 +275,8 @@ t( 'retries transient failures only', function () {
 		.forEach( function ( code ) {
 			assert.ok( lib.retryable( code ), code + ' should be retried' );
 		} );
-	[ 'stashfailed', 'stashnosuchfilekey', 'badtoken' ].forEach( function ( code ) {
+	[ 'stashfailed', 'stashnosuchfilekey', 'badtoken', 'uploadstash-file-not-found',
+		'stashedfilenotfound' ].forEach( function ( code ) {
 		assert.ok( lib.retryable( code ),
 			code + ' is recoverable: the bytes are still on this disk' );
 	} );
@@ -198,6 +284,131 @@ t( 'retries transient failures only', function () {
 		.forEach( function ( code ) {
 			assert.ok( !lib.retryable( code ), code + ' should NOT be retried' );
 		} );
+} );
+
+t( 'a stash Commons has cleared away is sent again, not published again', function () {
+	// Found 2026-10-17. Commons clears its stash some hours after a file was
+	// sent to it, and a publish or a resume afterwards is answered with
+	// uploadstash-file-not-found. No list here knew that code, so the dead
+	// filekey was kept and every Retry published it again, with the same
+	// answer, for ever. A half sent file kept across a reload meets it too.
+	var state = transferState(),
+		h = transferHarness( state ),
+		old = { id: 'old', name: 'old.jpg', state: 'error', attempts: 3,
+			filekey: 'dead', offset: 0, stashedSize: 1000,
+			errorCode: 'uploadstash-file-not-found',
+			error: 'uploadstash-file-not-found: Key "dead" not found in stash.',
+			meta: { filename: 'Old.jpg', description: 'x' } };
+	state.jobs.push( old );
+	assert.ok( lib.serverStopped( old ), 'Publish picks the stopped row up' );
+	h.sendAgain( old );
+	assert.deepStrictEqual( [ old.filekey, old.offset, old.stashedSize, old.state ],
+		[ null, 0, 0, 'new' ], 'and the dead key goes, so the file is sent from this disk' );
+	var kept = { id: 'k', state: 'error', filekey: 'live', stashedSize: 10,
+		errorCode: 'http', meta: {} };
+	h.sendAgain( kept );
+	assert.strictEqual( kept.filekey, 'live', 'a key nobody said was gone is kept' );
+	// A publish answered so asks first whether it landed, since a publish
+	// that did land clears the stash too, and only then drops the key.
+	function notFound() {
+		return fakeDeferred().reject( 'uploadstash-file-not-found', { error: {
+			code: 'uploadstash-file-not-found', info: 'Key "dead" not found in stash.' } } )
+			.promise();
+	}
+	var asked = 0,
+		gone = { id: 'g', state: lib.STATES.STASHED, filekey: 'dead', offset: 0,
+			stashedSize: 10, attempts: 0, meta: { filename: 'G.jpg' } };
+	processHarness( { publish: notFound, alreadyPublished: function () {
+		asked++;
+		return fakeDeferred().resolve( false ).promise();
+	} } ).processJob( gone );
+	assert.deepStrictEqual( [ gone.filekey, gone.stashedSize, gone.state, asked ],
+		[ null, 0, lib.STATES.NEW, 1 ], 'a publish answered so drops the key' );
+	// The check before publishing says so itself, and lets anything else by.
+	var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+		at = source.indexOf( '\tfunction verifyStash( job ) {' ),
+		answer = notFound,
+		verifyStash = new Function( 'lib', 'fakeDeferred', 'ask', [
+			'var $ = { Deferred: fakeDeferred }, stashNotFound = lib.stashNotFound,',
+			'    api = { get: function () { return ask(); } };',
+			'function logEvent() {}',
+			source.slice( at, source.indexOf( '\n\t}\n', at ) + 3 ),
+			'return verifyStash;'
+		].join( '\n' ) )( lib, fakeDeferred, function () {
+			return answer();
+		} ),
+		outcome = null;
+	function verified( job ) {
+		outcome = null;
+		verifyStash( job ).then( function () {
+			outcome = 'publish';
+		}, function ( code ) {
+			outcome = code;
+		} );
+		return outcome;
+	}
+	var stashed = { filekey: 'dead', stashedSize: 10, meta: { filename: 'S.jpg' } };
+	assert.strictEqual( verified( stashed ), 'uploadstash-file-not-found',
+		'and the check before publishing says so instead of publishing' );
+	answer = function () {
+		return fakeDeferred().reject( 'http', {} ).promise();
+	};
+	assert.strictEqual( verified( stashed ), 'publish',
+		'while a check that only got no answer leaves publishing to the user' );
+} );
+
+ta( 'a request to publish does not outlive a refusal of the bytes sent ahead', function () {
+	// Found in review on 2026-10-17. Publish counts a file whose bytes are
+	// still going up, and asks for it. When those bytes were then refused,
+	// the request stayed, and fired the moment the file was picked up again,
+	// with the queue waiting and whatever description it had by then.
+	var state = transferState(),
+		h = transferHarness( state );
+	function sentAhead( id, code ) {
+		var job = { id: id, name: id + '.png', state: 'new', attempts: 0, publishNow: true,
+			meta: { filename: id + '.png', description: 'x' } };
+		state.jobs.push( job );
+		state.blobs[ id ] = new NodeFile( [ new Uint8Array( 10 ) ], id + '.png',
+			{ type: 'image/png', lastModified: 1 } );
+		state.transfer = function () {
+			return jqDeferred().reject( code, { error: { code: code } } )
+				.promise( { abort: function () {} } );
+		};
+		h.prestashJob( job );
+		return job;
+	}
+	var refused = sentAhead( 'r', 'verification-error' );
+	return eventually( h.idle, 'the refusal' ).then( function () {
+		assert.strictEqual( refused.publishNow, false, 'THE BUG: the request stood' );
+		var later = sentAhead( 'l', 'http' );
+		return eventually( h.idle, 'the retry' ).then( function () {
+			assert.strictEqual( later.publishNow, true, 'a failure to be retried keeps it' );
+		} );
+	} );
+} );
+
+ta( 'a resume into a stash Commons has cleared away starts the file again', function () {
+	// The half sent file kept across a reload is the case that meets it most.
+	var state = transferState(),
+		h = transferHarness( state ),
+		job = { id: 'half', name: 'half.png', state: 'new', attempts: 0,
+			filekey: 'dead', offset: 5, stashedSize: 0, stashTotal: 10,
+			meta: { filename: 'Half.png', description: 'x' } };
+	state.jobs.push( job );
+	state.blobs.half = new NodeFile( [ new Uint8Array( 10 ) ], 'half.png',
+		{ type: 'image/png', lastModified: 1 } );
+	state.transfer = function () {
+		return jqDeferred().reject( 'uploadstash-file-not-found', { error: {
+			code: 'uploadstash-file-not-found' } } ).promise( { abort: function () {} } );
+	};
+	h.prestashJob( job );
+	return eventually( h.idle, 'the resume' ).then( function () {
+		assert.deepStrictEqual( [ job.filekey, job.offset, job.state ], [ null, 0, 'new' ],
+			'the dead key and its offset go, and the file waits to be sent again' );
+		assert.ok( !job.prestashFailed, 'and it is still sent ahead of time' );
+		assert.ok( job.retryAt > 0, 'after the usual wait' );
+	} );
 } );
 
 t( 'a database row is not proof that the file arrived', function () {
@@ -246,7 +457,9 @@ t( 'the copy arrow comes off when there is nothing below it', function () {
 	// pays for the exact count, which is where it was already being paid.
 	assert.ok( !/copyDownTargets/.test( fn ),
 		'the refresh does not count the queue' );
-	assert.ok( /refreshCopyDown\( copyDownTargets\( jobs, row\.job \)\.length \)/
+	// Exact means the files the panel would write to, so the rows the filter
+	// hides are left out of it as they are left out of the copy.
+	assert.ok( /refreshCopyDown\( copyDownTargets\( jobs, row\.job \)\s*\.filter\( shownByFilter \)\.length \)/
 		.test( source ), 'the hover passes the exact count' );
 	// And it is kept up to date as files arrive and leave, not only drawn once.
 	var status = source.slice( source.indexOf( 'Row.prototype.refreshStatus =' ),
@@ -336,14 +549,223 @@ t( 'the same failure wrapped in a stash exception is sent again too', function (
 		'and so does Publish' );
 	// And the retry resumes rather than starting the file again: the chunk it
 	// threw on is the chunk that was not stored, so the pieces already up are
-	// still there. A stash that is really gone comes back as stashfailed or
-	// stashnosuchfilekey, which DO clear the filekey.
+	// still there. A stash that is really gone comes back as one of the codes
+	// that DO clear the filekey, uploadstash-file-not-found among them since
+	// 2026-10-17, which no list knew before.
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	var clearing = source.slice( source.indexOf( "code === 'stashfailed'" ),
 		source.indexOf( "code === 'stashfailed'" ) + 260 );
 	assert.ok( clearing.indexOf( 'uploadstash-exception' ) === -1,
 		'a stash exception does not throw away the chunks already sent' );
+} );
+
+/*
+ * jQuery's Deferred, as much of it as the queue leans on, settled at once.
+ *
+ * processJob() and the template check are chains of then(), fail() and
+ * always() over requests, and Node has no jQuery. Everything here runs in
+ * the order jQuery runs it, only without waiting a tick between the steps.
+ * then() hands its callback's result on, adopting a promise it returns
+ * with all of that promise's arguments, and a missing callback passes the
+ * outcome through untouched. The code and the API answer a failure carries
+ * travel together, which is what the queue reads.
+ */
+function fakeDeferred() {
+	var state = 'pending',
+		args = [],
+		waiting = [],
+		deferred = {};
+	function settle( to, values ) {
+		if ( state !== 'pending' ) {
+			return;
+		}
+		state = to;
+		args = values;
+		var list = waiting;
+		waiting = [];
+		list.forEach( function ( fn ) {
+			fn();
+		} );
+	}
+	function on( fn ) {
+		if ( state === 'pending' ) {
+			waiting.push( fn );
+		} else {
+			fn();
+		}
+	}
+	var promise = {
+		state: function () {
+			return state;
+		},
+		done: function ( fn ) {
+			on( function () {
+				if ( state === 'resolved' ) {
+					fn.apply( null, args );
+				}
+			} );
+			return this;
+		},
+		fail: function ( fn ) {
+			on( function () {
+				if ( state === 'rejected' ) {
+					fn.apply( null, args );
+				}
+			} );
+			return this;
+		},
+		always: function ( fn ) {
+			on( function () {
+				fn.apply( null, args );
+			} );
+			return this;
+		},
+		then: function ( ok, bad ) {
+			var next = fakeDeferred();
+			on( function () {
+				var handler = state === 'resolved' ? ok : bad;
+				if ( typeof handler !== 'function' ) {
+					( state === 'resolved' ? next.resolve : next.reject ).apply( null, args );
+					return;
+				}
+				var out = handler.apply( null, args );
+				if ( out && typeof out.then === 'function' ) {
+					out.then( next.resolve, next.reject );
+				} else {
+					next.resolve( out );
+				}
+			} );
+			return next.promise();
+		}
+	};
+	deferred.resolve = function () {
+		settle( 'resolved', [].slice.call( arguments ) );
+		return deferred;
+	};
+	deferred.reject = function () {
+		settle( 'rejected', [].slice.call( arguments ) );
+		return deferred;
+	};
+	deferred.promise = function ( into ) {
+		if ( !into ) {
+			return promise;
+		}
+		Object.keys( promise ).forEach( function ( key ) {
+			into[ key ] = promise[ key ];
+		} );
+		return into;
+	};
+	return deferred;
+}
+
+/**
+ * Run the real processJob() and fileForUpload() against stubbed requests.
+ *
+ * The transfer, the publish call and the question whether a file landed are
+ * the test's to answer, through state.stash, state.publish and
+ * state.alreadyPublished, each returning a fakeDeferred promise. Everything
+ * the two functions only report to, the row, the log and the pump, records
+ * what it was told.
+ */
+function processHarness( state ) {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	state.states = [];
+	state.pumps = 0;
+	return new Function( 'state', 'lib', 'fakeDeferred', [
+		'var running = 0, aborters = {}, STATES = lib.STATES,',
+		// The EXIF reads still in flight, which fileForUpload waits for.
+		'    exifReading = {},',
+		'    BACKOFF = [ 5000, 15000, 60000, 180000 ],',
+		'    EXIF_HEAD = 256 * 1024, EXIF_HEAD_WIDE = 8 * 1024 * 1024,',
+		'    blobs = state.blobs || {}, $ = { Deferred: fakeDeferred },',
+		'    retryable = lib.retryable, warningText = lib.warningText,',
+		'    stashNotFound = lib.stashNotFound,',
+		'    uploadErrorText = lib.uploadErrorText, fullyStashed = lib.fullyStashed;',
+		'function setState( job, to ) { job.state = to; state.states.push( to ); }',
+		'function saveJob() {}',
+		'function logEvent() {}',
+		'function humanBytes( n ) { return String( n ); }',
+		'function buildWikitext() { return ""; }',
+		'function sessionCode() { return false; }',
+		'function sessionDied() { state.died = true; }',
+		'function pump() { state.pumps++; }',
+		'function verifyStash() { return fakeDeferred().resolve().promise(); }',
+		'function stash( job ) { return state.stash( job ); }',
+		'function publish( job ) { return state.publish( job ); }',
+		'function alreadyPublished( job ) { return state.alreadyPublished( job ); }',
+		'function exifCoordEdits() { return state.edits || null; }',
+		'function loadExifTool() { return state.loadExifTool(); }',
+		cut( '\tfunction processJob( job ) {', '\t/**\n\t * What went wrong, in words.' ),
+		cut( '\tfunction clearStaleCode( job ) {',
+			'\t/**\n\t * Put a stopped file back in the queue, asked for by name.' ),
+		cut( '\tfunction fileForUpload( job ) {',
+			'\t// EXIF lives in the first segments of a JPEG' ),
+		'return { processJob: processJob, fileForUpload: fileForUpload };'
+	].join( '\n' ) )( state, lib, fakeDeferred );
+}
+
+t( 'a file stopped for a decision is not taken for a storage failure', function () {
+	// Found 2026-10-17. A file lost its connection once, which kept the code
+	// http on it, was sent again and then stopped on a duplicate. The code
+	// was never cleared, so serverStopped() read "Needs a decision" as a
+	// storage failure, and the next Publish sent it again and said Commons
+	// could not store it, for Commons to ask the same question again.
+	function refused( code, upload ) {
+		return function () {
+			return fakeDeferred().reject( code, upload ).promise();
+		};
+	}
+	var duplicate = { duplicate: [ 'Old.jpg' ] };
+
+	// The warning arrived with the bytes, sent ahead of time and kept.
+	var early = { id: 'a', state: lib.STATES.STASHED, filekey: 'k', offset: 0,
+			stashedSize: 10, errorCode: 'http', errorInfo: '', warnings: duplicate,
+			meta: { filename: 'A.jpg' } },
+		h = processHarness( {} );
+	h.processJob( early );
+	assert.ok( early.state === lib.STATES.ERROR &&
+		/^Needs a decision, duplicate of Old\.jpg/.test( early.error ), early.error );
+	assert.strictEqual( lib.serverStopped( early ), false,
+		'THE BUG: a decision about a duplicate was sent again as a storage failure' );
+
+	// The warning arrived with the publish call.
+	var late = { id: 'b', state: lib.STATES.STASHED, filekey: 'k2', offset: 0,
+		stashedSize: 10, errorCode: '503', errorInfo: '', meta: { filename: 'B.jpg' } };
+	h = processHarness( { publish: refused( 'duplicate',
+		{ upload: { warnings: duplicate } } ) } );
+	h.processJob( late );
+	assert.ok( late.state === lib.STATES.ERROR && /^Needs a decision/.test( late.error ) );
+	assert.strictEqual( lib.serverStopped( late ), false,
+		'and the same when Commons asked at publishing time' );
+
+	// A photograph whose EXIF could not be rewritten is stopped in words too.
+	var exif = { id: 'c', state: lib.STATES.NEW, errorCode: 'http', errorInfo: '',
+		meta: { filename: 'C.jpg' } };
+	h = processHarness( { blobs: { c: { type: 'image/jpeg' } },
+		edits: { latitude: 1, longitude: 2 },
+		loadExifTool: refused( 'no-exif' ) } );
+	h.fileForUpload( exif );
+	assert.ok( exif.state === lib.STATES.ERROR && /no EXIF block/.test( exif.error ),
+		exif.error );
+	assert.strictEqual( lib.serverStopped( exif ), false,
+		'nor is an EXIF the browser could not write' );
+
+	// The code is still kept for the failure it belongs to, which is what lets
+	// Publish send a storage failure again on its own.
+	var swift = { id: 'd', state: lib.STATES.NEW, attempts: 4, meta: { filename: 'D.jpg' } };
+	h = processHarness( { stash: refused( 'backend-fail-internal', { error: {
+		info: 'An unknown error occurred in storage backend "local-swift-codfw".' } } ) } );
+	h.processJob( swift );
+	assert.deepStrictEqual( [ swift.state, swift.errorCode, lib.serverStopped( swift ) ],
+		[ lib.STATES.ERROR, 'backend-fail-internal', true ] );
 } );
 
 t( 'a storage failure is not blamed on the photograph', function () {
@@ -431,6 +853,575 @@ t( 'fresh bytes never resume into a stash made from the old ones', function () {
 		'without re-registering it the repair works once and never again' );
 } );
 
+/*
+ * A transfer, run rather than read.
+ *
+ * What a file sends, and what its row says when it cannot, are decided by a
+ * chain of promises that runs through the disk, the copy kept in the browser,
+ * the EXIF read and the queue. Which of them answers first, and which writes
+ * last, is most of what can go wrong, and none of it shows in the source read
+ * as text. So the functions are cut out of the source and run on Node's own
+ * Blob and File, with the EXIF read by the real jpegmeta (the copy kept beside
+ * this file as jpegmeta-oracle.js) and the bytes rewritten by the real
+ * exif-surgery.js. The wiki, IndexedDB and the rows are stand-ins, and so are
+ * jQuery's Deferred and FileReader, which answer as late as the real ones do.
+ */
+
+/** As much of jQuery 3's Deferred as a transfer uses, the late then() included. */
+function jqDeferred() {
+	var state = 'pending', args = [], deferred,
+		lists = { resolved: [], rejected: [], progress: [] },
+		promise = {};
+	function add( which, fns ) {
+		Array.prototype.forEach.call( fns, function ( fn ) {
+			if ( typeof fn !== 'function' ) {
+				return;
+			}
+			if ( state === which ) {
+				fn.apply( null, args );
+			} else if ( state === 'pending' ) {
+				lists[ which ].push( fn );
+			}
+		} );
+	}
+	function settle( which, given ) {
+		if ( state === 'pending' ) {
+			state = which;
+			args = Array.prototype.slice.call( given );
+			lists[ which ].forEach( function ( fn ) {
+				fn.apply( null, args );
+			} );
+		}
+		return deferred;
+	}
+	promise.state = function () {
+		return state;
+	};
+	promise.done = function () {
+		add( 'resolved', arguments );
+		return this;
+	};
+	promise.fail = function () {
+		add( 'rejected', arguments );
+		return this;
+	};
+	promise.always = function () {
+		add( 'resolved', arguments );
+		add( 'rejected', arguments );
+		return this;
+	};
+	promise.progress = function () {
+		add( 'progress', arguments );
+		return this;
+	};
+	promise.then = function ( onDone, onFail, onProgress ) {
+		var next = jqDeferred();
+		// jQuery 3 never runs these in the turn that settled the promise, and
+		// that lateness is half of what the tests below are about.
+		function later( handler, pass ) {
+			return function () {
+				var given = arguments;
+				setTimeout( function () {
+					var out;
+					if ( typeof handler !== 'function' ) {
+						pass.apply( null, given );
+						return;
+					}
+					try {
+						out = handler.apply( null, given );
+					} catch ( e ) {
+						next.reject( e );
+						return;
+					}
+					if ( out && typeof out.then === 'function' ) {
+						// Wrapped, so that what resolve() returns, which is a
+						// Deferred and so a thenable too, is not adopted in its
+						// turn, round and round for ever. A handler that IS a
+						// resolve(), as in .then( deferred.resolve ), is common
+						// in the source.
+						out.then( function () {
+							next.resolve.apply( null, arguments );
+						}, function () {
+							next.reject.apply( null, arguments );
+						} );
+					} else {
+						next.resolve( out );
+					}
+				}, 0 );
+			};
+		}
+		promise.done( later( onDone, next.resolve ) );
+		promise.fail( later( onFail, next.reject ) );
+		promise.progress( function () {
+			if ( typeof onProgress === 'function' ) {
+				next.notify( onProgress.apply( null, arguments ) );
+			} else {
+				next.notify.apply( null, arguments );
+			}
+		} );
+		return next.promise();
+	};
+	promise.promise = function ( target ) {
+		if ( !target ) {
+			return promise;
+		}
+		Object.keys( promise ).forEach( function ( key ) {
+			target[ key ] = promise[ key ];
+		} );
+		return target;
+	};
+	deferred = promise.promise( {} );
+	deferred.resolve = function () {
+		return settle( 'resolved', arguments );
+	};
+	deferred.reject = function () {
+		return settle( 'rejected', arguments );
+	};
+	deferred.notify = function () {
+		var given = arguments;
+		if ( state === 'pending' ) {
+			lists.progress.forEach( function ( fn ) {
+				fn.apply( null, given );
+			} );
+		}
+		return deferred;
+	};
+	return deferred;
+}
+
+var jqStandIn = {
+	Deferred: jqDeferred,
+	extend: function ( target ) {
+		Array.prototype.slice.call( arguments, 1 ).forEach( function ( more ) {
+			Object.keys( more || {} ).forEach( function ( key ) {
+				target[ key ] = more[ key ];
+			} );
+		} );
+		return target;
+	}
+};
+
+// Node has had File since 20. Before that a Blob with a name does the same job.
+var NodeFile = typeof File === 'function' ? File : function ( parts, name, options ) {
+	var blob = new Blob( parts, options );
+	blob.name = name;
+	blob.lastModified = ( options && options.lastModified ) || Date.now();
+	return blob;
+};
+
+/** A FileReader that answers the way a browser does, later and as a task of its own. */
+function readerFor( state ) {
+	function Reader() {}
+	Reader.prototype.readAsArrayBuffer = function ( blob ) {
+		var reader = this;
+		// What a handler throws is reported and goes no further, in a page.
+		function fire( handler ) {
+			setTimeout( function () {
+				try {
+					reader[ handler ]();
+				} catch ( e ) {
+					state.uncaught.push( e );
+				}
+			}, 0 );
+		}
+		blob.arrayBuffer().then( function ( buffer ) {
+			reader.result = buffer;
+			fire( 'onload' );
+		}, function () {
+			fire( 'onerror' );
+		} );
+	};
+	return Reader;
+}
+
+function transferState() {
+	var state = { jobs: [], blobs: {}, rows: {}, kept: {}, handles: null,
+		saved: [], log: [], notices: [], sent: [], pumps: 0, sessionDied: [],
+		uncaught: [], filekeys: 0 };
+	// Every byte reaches the stash, unless a test says otherwise.
+	state.transfer = function () {
+		state.filekeys++;
+		return jqDeferred().resolve( { filekey: 'K' + state.filekeys, warnings: null } )
+			.promise( { abort: function () {} } );
+	};
+	return state;
+}
+
+function transferHarness( state ) {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	var oracle = { exports: {} };
+	new Function( 'module', 'exports', fs.readFileSync(
+		path.join( __dirname, 'jpegmeta-oracle.js' ), 'utf8' ) )( oracle, oracle.exports );
+	var env = {
+		lib: lib, state: state, $: jqStandIn, File: NodeFile,
+		FileReader: readerFor( state ), jpegmeta: oracle.exports,
+		surgery: require( path.join( __dirname, '..', 'src', 'exif-surgery.js' ) ),
+		// Read from the source, so that a file meant to be bigger than the
+		// window the rewrite reads stays bigger if the window grows.
+		EXIF_HEAD: Number( /EXIF_HEAD = (\d+) \* 1024/.exec( source )[ 1 ] ) * 1024
+	};
+	var body = [
+		cut( '\tfunction fileForUpload( job ) {', '\t// EXIF lives in the first segments of a JPEG' ),
+		cut( '\tfunction stillReadable( file ) {',
+			'\t/**\n\t * Put back the bytes of everything still waiting' ),
+		cut( '\tfunction identity( file ) {', '\t/**\n\t * Commons rejects a number of characters' ),
+		cut( '\tfunction stash( job ) {', '\tfunction stashFile( job, file ) {' ),
+		cut( '\tfunction processJob( job ) {', '\t/**\n\t * What went wrong, in words.' ),
+		cut( '\tfunction prestashJob( job ) {', '\t/** Everything except the paused flag.' ),
+		cut( '\tfunction sendAgain( job ) {', '\tfunction eligible( job ) {' ),
+		cut( '\tfunction sessionCode( code ) {', '\t/**\n\t * A file that can be asked for now' ),
+		cut( '\tfunction clearError( job ) {',
+			'\t/**\n\t * Which metadata blocks a JPEG head actually carries.' ),
+		cut( '\tfunction segmentsInHead( bytes ) {',
+			'\t/*\n\t * Reading the EXIF was wired to ADDING files' ),
+		cut( '\tvar exifQueue = Promise.resolve(),',
+			'\t/* ------------------------------------------------------ nearby subjects */' ),
+		cut( '\tfunction jobCoords( job ) {', '\tvar nearbyCache = {},' ),
+		cut( '\tfunction bindFiles( files, announce ) {',
+			'\t/* ------------------------------------------------------------ sessions */' )
+	].join( '\n' );
+	return new Function( 'env', [
+		'var lib = env.lib, state = env.state, $ = env.$, File = env.File,',
+		'    FileReader = env.FileReader, jpegmeta = env.jpegmeta,',
+		'    STATES = lib.STATES, BACKOFF = [ 5000, 15000, 60000, 180000 ],',
+		'    EXIF_HEAD = env.EXIF_HEAD, EXIF_HEAD_WIDE = 8 * 1024 * 1024,',
+		'    EXIF_SLICE = 512 * 1024,',
+		'    jobs = state.jobs, blobs = state.blobs, rows = state.rows,',
+		'    aborters = {}, prestashing = {}, running = 0, paused = true,',
+		'    publishedSinceStart = false,',
+		'    retryable = lib.retryable, uploadErrorText = lib.uploadErrorText,',
+		'    stashNotFound = lib.stashNotFound,',
+		'    fullyStashed = lib.fullyStashed, metaFromJpeg = lib.metaFromJpeg,',
+		'    hasDescription = lib.hasDescription, warningText = lib.warningText,',
+		'    plural = lib.plural,',
+		'    mw = { notify: function ( text ) { state.notices.push( String( text ) ); } };',
+		'function loadExifTool() { return $.Deferred().resolve( env.surgery ).promise(); }',
+		// What a reload would read back, as it stood when it was written.
+		'function saveJob( job ) { state.saved.push( { id: job.id, state: job.state,',
+		'    error: job.error || null, errorCode: job.errorCode || null } ); }',
+		'function keepBytes() {}',
+		'function deleteBytes( id ) { delete state.kept[ id ]; }',
+		'function getBytes( id ) { return Promise.resolve( state.kept[ id ] || null ); }',
+		'function filePickingSupported() { return !!state.handles; }',
+		'function getFileHandles() { return Promise.resolve( state.handles || [] ); }',
+		'function rememberFileHandles() {}',
+		'function logHeader() {}',
+		'function logEvent( text, data ) {',
+		'    state.log.push( text + ( data ? " " + JSON.stringify( data ) : "" ) ); }',
+		'function humanBytes( n ) { return n + " B"; }',
+		'function updateSummary() {}',
+		'function updateTitle() {}',
+		'function tidySoon() {}',
+		'function pump() { state.pumps++; }',
+		// sendAgain asks whether the file can go now. Every test here drives
+		// the transport itself, so the answer is not what is being tested.
+		'function eligibleSoon() { return true; }',
+		'function sessionDied( job ) { state.sessionDied.push( job.id ); }',
+		// What reaches the stash is recorded, and answered as the test says.
+		'function stashFile( job, file ) {',
+		'    state.sent.push( file ); return state.transfer( job, file ); }',
+		'function verifyStash() { return $.Deferred().resolve().promise(); }',
+		'function buildWikitext() { return ""; }',
+		'function publish( job ) { return $.Deferred().resolve(',
+		'    { upload: { result: "Success", filename: job.meta.filename } } ).promise(); }',
+		'function alreadyPublished() { return $.Deferred().resolve( false ).promise(); }',
+		body,
+		'return { stash: stash, processJob: processJob, prestashJob: prestashJob,',
+		'    adoptBytes: adoptBytes, usableBytes: usableBytes, bindFiles: bindFiles,',
+		'    noteBytesChanged: noteBytesChanged, sendAgain: sendAgain,',
+		'    ensureExif: ensureExif, exifCoordEdits: exifCoordEdits,',
+		'    stillReadable: stillReadable, identity: identity,',
+		'    idle: function () { return running === 0; } };'
+	].join( '\n' ) )( env );
+}
+
+/** Resolves once `done()` says so, and fails rather than hang when it never does. */
+function eventually( done, what ) {
+	return new Promise( function ( resolve, reject ) {
+		var tries = 0;
+		( function look() {
+			if ( done() ) {
+				resolve();
+			} else if ( ++tries > 400 ) {
+				reject( new Error( 'this never happened: ' + what ) );
+			} else {
+				setTimeout( look, 5 );
+			}
+		}() );
+	} );
+}
+
+/** SOI, the segment given, a frame, a scan of `size` bytes and EOI. */
+function jpegAround( segment, size, fill ) {
+	var frame = [ 0xFF, 0xC0, 0x00, 0x11, 8, 0, 16, 0, 16, 3,
+			1, 0x11, 0, 2, 0x11, 0, 3, 0x11, 0,
+			0xFF, 0xDA, 0x00, 0x08, 1, 2, 3, 4, 5, 6 ],
+		scan = size || 64,
+		out = new Uint8Array( 2 + segment.length + frame.length + scan + 2 ),
+		i;
+	out[ 0 ] = 0xFF;
+	out[ 1 ] = 0xD8;
+	out.set( segment, 2 );
+	out.set( frame, 2 + segment.length );
+	for ( i = 0; i < scan; i++ ) {
+		out[ 2 + segment.length + frame.length + i ] = fill === undefined ? 0x55 : fill;
+	}
+	out[ out.length - 2 ] = 0xFF;
+	out[ out.length - 1 ] = 0xD9;
+	return out;
+}
+
+/**
+ * A photograph that says where it was taken, and carries the one thing a
+ * rebuild of its EXIF always throws away, a MakerNote, whose offsets point
+ * into the old block.
+ */
+function geotaggedJpeg( options ) {
+	var surgery = require( path.join( __dirname, '..', 'src', 'exif-surgery.js' ) ),
+		maker = new Uint8Array( 32 ),
+		i;
+	options = options || {};
+	function ascii( text ) {
+		var out = new Uint8Array( text.length + 1 ), k;
+		for ( k = 0; k < text.length; k++ ) {
+			out[ k ] = text.charCodeAt( k );
+		}
+		return out;
+	}
+	for ( i = 0; i < maker.length; i++ ) {
+		maker[ i ] = options.maker || 7;
+	}
+	var make = options.make || 'Canon',
+		exif = { little: true,
+			ifd0: [ { tag: 0x010F, type: 2, count: make.length + 1, value: ascii( make ) } ],
+			exif: [
+				{ tag: 0x9003, type: 2, count: 20, value: ascii( '2026:09:01 10:00:00' ) },
+				{ tag: 0xA431, type: 2, count: 9, value: ascii( 'SN123456' ) }
+			],
+			gps: [] };
+	surgery.applyChanges( exif, { latitude: 45.508888, longitude: -73.561668 } );
+	// applyChanges drops the MakerNote, which is what a rebuild does, so it
+	// goes back in after the GPS is written.
+	exif.exif.push( { tag: 0x927C, type: 7, count: maker.length, value: maker } );
+	return jpegAround( surgery.serializeExif( exif ), options.size, options.fill );
+}
+
+/** A File the browser will no longer read, which is how a changed one fails. */
+function changedOnDisk( file ) {
+	return { name: file.name, size: file.size, lastModified: file.lastModified,
+		type: file.type, slice: function () {
+			return { arrayBuffer: function () {
+				return Promise.reject( new Error( 'NotReadableError' ) );
+			} };
+		} };
+}
+
+function bytesOf( blob ) {
+	return blob.arrayBuffer().then( function ( buffer ) {
+		return new Uint8Array( buffer );
+	} );
+}
+
+function sameBytes( a, b ) {
+	return Buffer.compare( Buffer.from( a ), Buffer.from( b ) ) === 0;
+}
+
+ta( 'a file taken back after it changed on disk goes up as it is, not rebuilt',
+	function () {
+		// Found 2026-10-16. A geotagged JPEG whose Location came from its own
+		// GPS has nothing to write and goes up byte for byte. Once it changed
+		// on disk before its turn, it was taken back from the copy kept in the
+		// browser or through its remembered handle, adoptBytes() dropped what
+		// had been read from it so that the new bytes would be read instead,
+		// and the transfer asked for the edits before that read had landed.
+		// With nothing to compare it with, the Location looked typed, and the
+		// photograph went to Commons rebuilt, without its MakerNote or its
+		// thumbnail and with a hash that was not its own, though no edit had
+		// been asked for.
+		var surgery = require( path.join( __dirname, '..', 'src', 'exif-surgery.js' ) ),
+			photo = geotaggedJpeg(),
+			// Exported again, with the same GPS and with another camera named,
+			// which is how the test can tell a read of these bytes from the
+			// read of the old ones being kept.
+			again = geotaggedJpeg( { maker: 9, fill: 0x66, make: 'Nikon' } ),
+			state = transferState(),
+			h = transferHarness( state );
+		function photograph( id ) {
+			var job = { id: id, name: id + '.jpg', state: 'new', attempts: 0,
+				meta: { filename: id + '.jpg', description: 'x', location: '' } };
+			state.jobs.push( job );
+			state.rows[ id ] = { refreshStatus: function () {}, syncForm: function () {},
+				updateNearbyVisibility: function () {} };
+			state.blobs[ id ] = new NodeFile( [ photo ], id + '.jpg',
+				{ type: 'image/jpeg', lastModified: 1 } );
+			job.identity = h.identity( state.blobs[ id ] );
+			return job;
+		}
+		function makerNote( bytes ) {
+			return surgery.parseExif( bytes ).exif.some( function ( entry ) {
+				return entry.tag === 0x927C;
+			} );
+		}
+		var kept = photograph( 'kept' ),
+			handed = photograph( 'handed' ),
+			found = photograph( 'found' ),
+			fussy = photograph( 'fussy' );
+		return h.ensureExif( state.jobs ).then( function () {
+			assert.strictEqual( kept.meta.location, '45.508888 -73.561668',
+				'the Location is the one the file carries' );
+			assert.strictEqual( h.exifCoordEdits( kept ), null,
+				'so nothing is to be written into it' );
+			// The copy kept in the browser is the way back for a file picked
+			// through the file box, which hands out no handle.
+			state.kept.kept = new NodeFile( [ photo ], 'kept.jpg',
+				{ type: 'image/jpeg', lastModified: 1 } );
+			state.blobs.kept = changedOnDisk( state.blobs.kept );
+			h.prestashJob( kept );
+			return eventually( h.idle, 'the transfer from the kept copy' );
+		} ).then( function () {
+			return bytesOf( state.sent[ 0 ] );
+		} ).then( function ( sent ) {
+			assert.ok( makerNote( sent ), 'THE BUG: the MakerNote was dropped by a rebuild' );
+			assert.ok( sameBytes( sent, photo ),
+				'the file went up exactly as it is in the browser' );
+			assert.strictEqual( kept.state, 'stashed', 'and it is on the server' );
+			// The case adoptBytes() was written for, a photograph exported again
+			// over itself and handed back through the remembered handle.
+			state.handles = [ { identity: handed.identity, handle: {
+				queryPermission: function () {
+					return Promise.resolve( 'granted' );
+				},
+				getFile: function () {
+					return Promise.resolve( new NodeFile( [ again ], 'handed.jpg',
+						{ type: 'image/jpeg', lastModified: 2 } ) );
+				}
+			} } ];
+			state.blobs.handed = changedOnDisk( state.blobs.handed );
+			h.prestashJob( handed );
+			return eventually( h.idle, 'the transfer through the handle' );
+		} ).then( function () {
+			return bytesOf( state.sent[ 1 ] );
+		} ).then( function ( sent ) {
+			assert.ok( sameBytes( sent, again ),
+				'the new export goes up as it was exported, not rebuilt' );
+			assert.strictEqual( handed.exifNow.camera, 'Nikon',
+				'and what it carries was read from it, not kept from the old one' );
+			// The magnifier and Reconnect bind through bindFiles(), which pumps
+			// at once, while the read of the new bytes is still on its way.
+			h.noteBytesChanged( found );
+			assert.strictEqual( h.bindFiles( [ new NodeFile( [ again ], 'found.jpg',
+				{ type: 'image/jpeg', lastModified: 2 } ) ], false ), 1, 'found by its name' );
+			h.prestashJob( found );
+			return eventually( h.idle, 'the transfer after the magnifier' );
+		} ).then( function () {
+			return bytesOf( state.sent[ 2 ] );
+		} ).then( function ( sent ) {
+			assert.ok( sameBytes( sent, again ),
+				'and so does a file found again with the magnifier' );
+			// The read is what the transfer waits for, so it must end even when
+			// something in the page throws while it is being taken in.
+			state.rows.fussy.syncForm = function () {
+				throw new Error( 'a row that is not built yet' );
+			};
+			state.kept.fussy = new NodeFile( [ photo ], 'fussy.jpg',
+				{ type: 'image/jpeg', lastModified: 1 } );
+			state.blobs.fussy = changedOnDisk( state.blobs.fussy );
+			h.prestashJob( fussy );
+			return eventually( h.idle, 'a transfer whose read threw on the way' );
+		} ).then( function () {
+			assert.strictEqual( state.uncaught.length, 1, 'the row did throw' );
+			assert.strictEqual( state.sent.length, 4, 'and the file went up all the same' );
+			assert.strictEqual( fussy.state, 'stashed', 'to the end' );
+		} );
+	} );
+
+ta( 'a file taken back after it changed on disk still gets the coordinates typed for it',
+	function () {
+		// The other half of the wait in the group above. Once the read of the
+		// new bytes has landed the edits are worked out again, and in every
+		// case there they come out as nothing to write. Found 2026-10-17 by
+		// mutation. A version that waited and then sent the bytes unchanged
+		// passed every one of them, and a photograph mended that way would
+		// have gone to Commons saying it was taken where its camera put it,
+		// not where the user typed.
+		var oracle = { exports: {} },
+			photo = geotaggedJpeg(),
+			again = geotaggedJpeg( { maker: 9, fill: 0x66, make: 'Nikon' } ),
+			state = transferState(),
+			h = transferHarness( state );
+		new Function( 'module', 'exports', fs.readFileSync(
+			path.join( __dirname, 'jpegmeta-oracle.js' ), 'utf8' ) )( oracle, oracle.exports );
+		// Where the bytes say the photograph was taken, read as the script
+		// reads a file that is added to the list.
+		function placeIn( bytes ) {
+			var binary = '', i;
+			for ( i = 0; i < bytes.length; i++ ) {
+				binary += String.fromCharCode( bytes[ i ] );
+			}
+			return lib.metaFromJpeg( oracle.exports( binary, 'sent.jpg' ) ).location;
+		}
+		function photograph( id ) {
+			var job = { id: id, name: id + '.jpg', state: 'new', attempts: 0,
+				meta: { filename: id + '.jpg', description: 'x', location: '' } };
+			state.jobs.push( job );
+			state.blobs[ id ] = new NodeFile( [ photo ], id + '.jpg',
+				{ type: 'image/jpeg', lastModified: 1 } );
+			job.identity = h.identity( state.blobs[ id ] );
+			return job;
+		}
+		var kept = photograph( 'kept' ),
+			handed = photograph( 'handed' );
+		return h.ensureExif( state.jobs ).then( function () {
+			state.jobs.forEach( function ( job ) {
+				// Typed over the place the camera wrote before the file
+				// changed, and noted on the job as syncExifCoords() notes it.
+				job.meta.location = '10.5 -66.9';
+				job.exifEdits = h.exifCoordEdits( job );
+				assert.ok( job.exifEdits, 'so there is something to write into ' + job.id );
+			} );
+			state.kept.kept = new NodeFile( [ photo ], 'kept.jpg',
+				{ type: 'image/jpeg', lastModified: 1 } );
+			state.blobs.kept = changedOnDisk( state.blobs.kept );
+			h.prestashJob( kept );
+			return eventually( h.idle, 'the transfer from the kept copy' );
+		} ).then( function () {
+			return bytesOf( state.sent[ 0 ] );
+		} ).then( function ( sent ) {
+			assert.strictEqual( ( kept.exifNow || {} ).coords, '45.508888 -73.561668',
+				'read again, the file still says it was taken somewhere else' );
+			assert.strictEqual( placeIn( sent ), '10.500000 -66.900000',
+				'THE BUG: the copy kept went up without the coordinates typed for it' );
+			assert.strictEqual( kept.state, 'stashed', 'and it is on the server' );
+			state.handles = [ { identity: handed.identity, handle: {
+				queryPermission: function () {
+					return Promise.resolve( 'granted' );
+				},
+				getFile: function () {
+					return Promise.resolve( new NodeFile( [ again ], 'handed.jpg',
+						{ type: 'image/jpeg', lastModified: 2 } ) );
+				}
+			} } ];
+			state.blobs.handed = changedOnDisk( state.blobs.handed );
+			h.prestashJob( handed );
+			return eventually( h.idle, 'the transfer through the handle' );
+		} ).then( function () {
+			return bytesOf( state.sent[ 1 ] );
+		} ).then( function ( sent ) {
+			assert.strictEqual( ( handed.exifNow || {} ).camera, 'Nikon',
+				'what the new export carries was read from it' );
+			assert.strictEqual( placeIn( sent ), '10.500000 -66.900000',
+				'and it went up with the coordinates typed for it as well' );
+			assert.strictEqual( handed.state, 'stashed', 'and it is on the server too' );
+		} );
+	} );
+
 t( 'the disk is asked before a dead connection is blamed', function () {
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
@@ -447,6 +1438,76 @@ t( 'the disk is asked before a dead connection is blamed', function () {
 		'only an answerless request is worth a disk read' );
 	assert.ok( /stillReadable\( sent \)/.test( fn ),
 		'and the file actually handed to the transfer is the one to ask about' );
+} );
+
+ta( 'a change on disk is caught under coordinates rewritten in memory', function () {
+	// Found 2026-10-16. A JPEG that is getting coordinates goes up as a File
+	// made of its rewritten head, held in memory, with a slice of the original
+	// behind it. When it changed on disk under its transfer, the probe read the
+	// first byte, which is in memory and always reads, so the failure was taken
+	// for a dropped connection, with a backoff, "api refused" in the log and,
+	// once the backoff had run out, "http" on the row.
+	assert.strictEqual( typeof fs.openAsBlob, 'function',
+		'Node 20 or later, which can hold a file by reference as a browser does' );
+	var os = require( 'os' ),
+		dir = fs.mkdtempSync( path.join( os.tmpdir(), 'cbu-test-' ) ),
+		state = transferState(),
+		h = transferHarness( state ),
+		moved, plain;
+	function onDisk( id ) {
+		var where = path.join( dir, id + '.jpg' );
+		// Bigger than the head the rewrite reads, so the tail is on the disk.
+		fs.writeFileSync( where, geotaggedJpeg( { size: 300 * 1024 } ) );
+		return fs.openAsBlob( where, { type: 'image/jpeg' } ).then( function ( blob ) {
+			var job = { id: id, name: id + '.jpg', state: 'new', attempts: 0,
+				meta: { filename: id + '.jpg', description: 'x', location: '' } };
+			state.jobs.push( job );
+			state.blobs[ id ] = blob;
+			return { job: job, where: where, blob: blob };
+		} );
+	}
+	function sentWhileItChanged( file ) {
+		state.transfer = function () {
+			// Exported again over itself while the bytes were going up.
+			fs.writeFileSync( file.where, geotaggedJpeg( { size: 310 * 1024, fill: 0x66 } ) );
+			return jqDeferred().reject( 'http', {} ).promise( { abort: function () {} } );
+		};
+		return new Promise( function ( resolve ) {
+			h.stash( file.job ).fail( resolve );
+		} );
+	}
+	function tidy() {
+		fs.rmSync( dir, { recursive: true, force: true } );
+	}
+	return Promise.all( [ onDisk( 'moved' ), onDisk( 'plain' ) ] ).then( function ( files ) {
+		moved = files[ 0 ];
+		plain = files[ 1 ];
+		return h.ensureExif( state.jobs );
+	} ).then( function () {
+		moved.job.meta.location = '10.5 -66.9';
+		assert.ok( h.exifCoordEdits( moved.job ), 'coordinates are to be written into this one' );
+		assert.strictEqual( h.exifCoordEdits( plain.job ), null, 'and nothing into that one' );
+		return sentWhileItChanged( moved );
+	} ).then( function ( code ) {
+		assert.ok( state.sent[ 0 ] && state.sent[ 0 ] !== moved.blob,
+			'what went up was the rewritten file, not the one on disk' );
+		assert.strictEqual( code, 'filechanged',
+			'THE BUG: the change was taken for a dropped connection' );
+		assert.ok( moved.job.bytesChanged, 'and the row asks for the file again' );
+		return sentWhileItChanged( plain );
+	} ).then( function ( code ) {
+		assert.strictEqual( state.sent[ 1 ], plain.blob,
+			'a file with nothing to write goes up as it is' );
+		assert.strictEqual( code, 'filechanged', 'and a change to it is caught as before' );
+		return Promise.all( [ h.stillReadable( null ), h.stillReadable( new Blob( [] ) ) ] );
+	} ).then( function ( answers ) {
+		assert.deepStrictEqual( answers, [ false, true ],
+			'no file is not readable, and an empty one is asked without throwing' );
+	} ).then( tidy, function ( error ) {
+		// Gone whichever way it ended, an assertion that failed included.
+		tidy();
+		throw error;
+	} );
 } );
 
 t( 'a file whose size changed can still be picked up again', function () {
@@ -470,6 +1531,172 @@ t( 'a file whose size changed can still be picked up again', function () {
 			pair[ 0 ] + ' has to take the new bytes properly, checkpoint and all' );
 	} );
 } );
+
+ta( 'a changed file picked up again is no longer held by the refusal it earned',
+	function () {
+		// Found 2026-10-16. A file picked through the file box, with no copy
+		// kept, changed on disk before it was sent, and its row said to press
+		// the magnifier. Doing that, or adding the folder again, bound the
+		// version that is there now and left the rest as the refusal had left
+		// it. The row stayed stopped, which Publish passes over, it went on
+		// asking for a magnifier that was no longer shown, and a file refused
+		// while it was being sent ahead of time was never sent early again.
+		var state = transferState(),
+			h = transferHarness( state ),
+			busy, other;
+		function picked( id ) {
+			var file = new NodeFile( [ geotaggedJpeg() ], id + '.jpg',
+					{ type: 'image/jpeg', lastModified: 1 } ),
+				job = { id: id, name: id + '.jpg', identity: h.identity( file ),
+					state: 'new', attempts: 0,
+					meta: { filename: id + '.jpg', description: 'x', location: '' } };
+			state.jobs.push( job );
+			state.rows[ id ] = {
+				refreshStatus: function () {
+					job.drawn = ( job.error || '' ) + '|' + job.state;
+				},
+				syncForm: function () {},
+				updateNearbyVisibility: function () {}
+			};
+			// No handle and no copy kept, and the disk has moved on.
+			state.blobs[ id ] = changedOnDisk( file );
+			return { job: job, file: file };
+		}
+		function exportedAgain( id ) {
+			return new NodeFile( [ geotaggedJpeg( { fill: 0x66, size: 90 } ) ], id + '.jpg',
+				{ type: 'image/jpeg', lastModified: 2 } );
+		}
+		function lastSaved( id ) {
+			return state.saved.filter( function ( record ) {
+				return record.id === id;
+			} ).pop();
+		}
+		var published = picked( 'published' ),
+			early = picked( 'early' ),
+			restored = picked( 'restored' );
+		published.job.publishNow = true;
+		h.processJob( published.job );
+		h.prestashJob( early.job );
+		h.processJob( restored.job );
+		return eventually( h.idle, 'the three refusals' ).then( function () {
+			assert.strictEqual( published.job.state, 'error', 'stopped by the refusal' );
+			assert.strictEqual( published.job.errorCode, 'filechanged', 'for this reason' );
+			assert.ok( /magnifier/.test( published.job.error ), 'which names the magnifier' );
+			assert.strictEqual( early.job.state, 'new', 'the early one is only waiting' );
+			assert.ok( early.job.prestashFailed, 'refused while it went ahead of time' );
+			// Two found again by name, as exported again, and the third put
+			// back exactly as it was picked, which a backup restore does.
+			assert.strictEqual( h.bindFiles( [ exportedAgain( 'published' ),
+				exportedAgain( 'early' ), restored.file ], false ), 3 );
+			[ published.job, early.job, restored.job ].forEach( function ( job ) {
+				assert.strictEqual( job.state, 'new',
+					'THE BUG: ' + job.id + ' stayed ' + job.state + ' once picked up again' );
+				assert.strictEqual( job.error, null, job.id + ' still said: ' + job.error );
+				assert.strictEqual( job.errorCode, null, job.id + ' kept its code' );
+				assert.strictEqual( job.attempts, 0, 'fresh bytes start a fresh ladder' );
+				assert.ok( !job.publishNow, 'picking a file up is not pressing Publish' );
+				assert.strictEqual( job.drawn, '|new', 'and the row was told' );
+				assert.deepStrictEqual( lastSaved( job.id ),
+					{ id: job.id, state: 'new', error: null, errorCode: null },
+					'and so is a reload' );
+			} );
+			[ published.job, restored.job ].forEach( function ( job ) {
+				assert.strictEqual( lib.notReadyReason( job ), null,
+					job.id + ' is not held as stopped any more' );
+			} );
+			assert.ok( !early.job.prestashFailed, 'and the early one may go early again' );
+			// A transfer mends itself through adoptBytes() as well, halfway,
+			// and there the attempts already spent are what bounds the retries.
+			busy = picked( 'busy' );
+			busy.job.attempts = 3;
+			busy.job.error = 'http';
+			busy.job.errorCode = 'http';
+			state.kept.busy = busy.file;
+			return h.usableBytes( busy.job );
+		} ).then( function ( how ) {
+			assert.strictEqual( how, 'repaired', 'mended from the copy kept' );
+			assert.strictEqual( busy.job.attempts, 3, 'the backoff is not handed back' );
+			assert.strictEqual( busy.job.errorCode, 'http', 'nor the code it is climbing' );
+			// Stopped for a change on disk by a version before this one, which
+			// left the code behind when the file was picked up again. An edit
+			// cleared the sentence, the file went up and Commons found a
+			// duplicate. After a reload, Reconnect binds the same file again,
+			// and the reason on the row now is the duplicate, which must stay.
+			other = picked( 'other' );
+			delete state.blobs.other;
+			other.job.state = 'error';
+			other.job.filekey = 'K9';
+			other.job.offset = 0;
+			other.job.errorCode = 'filechanged';
+			other.job.warnings = { duplicate: [ 'Other.jpg' ] };
+			other.job.error = 'Needs a decision, duplicate of Other.jpg';
+			assert.strictEqual( h.bindFiles( [ other.file ], false ), 1, 'reconnected' );
+			assert.strictEqual( other.job.state, 'error', 'still waiting for a decision' );
+			assert.strictEqual( other.job.error, 'Needs a decision, duplicate of Other.jpg',
+				'which is not the refusal of a changed file to take off' );
+		} );
+	} );
+
+ta( 'a file mended in the middle of its retries keeps the attempts it has spent',
+	function () {
+		// The repair halfway through a transfer in the group above is held
+		// back by its sentence alone, which says "http". Sending ahead of time
+		// writes no sentence while it backs off, so there only the code tells
+		// a file refused for changing on disk from one halfway up its ladder.
+		// Found 2026-10-17 by mutation. Had the sentence been the only guard,
+		// every repair inside a transfer would have started the ladder again,
+		// and a file that a sync client keeps rewriting would have been sent
+		// ahead of time for ever.
+		var state = transferState(),
+			h = transferHarness( state ),
+			file = new NodeFile( [ geotaggedJpeg() ], 'synced.jpg',
+				{ type: 'image/jpeg', lastModified: 1 } ),
+			job = { id: 'synced', name: 'synced.jpg', identity: h.identity( file ),
+				state: 'new', attempts: 0,
+				meta: { filename: 'synced.jpg', description: 'x', location: '' } },
+			seen = [];
+		state.jobs.push( job );
+		state.blobs.synced = file;
+		// Kept in the browser, the way back once the disk has moved on.
+		state.kept.synced = file;
+		// Every connection drops, and each transfer notes what the job held
+		// when its bytes set off.
+		state.transfer = function () {
+			seen.push( { attempts: job.attempts, state: job.state,
+				error: job.error || null, errorCode: job.errorCode || null } );
+			return jqDeferred().reject( 'http', {} ).promise( { abort: function () {} } );
+		};
+		function sendAhead( rewritten ) {
+			if ( rewritten ) {
+				state.blobs.synced = changedOnDisk( state.blobs.synced );
+			}
+			h.prestashJob( job );
+			return eventually( h.idle, 'attempt ' + ( seen.length + 1 ) );
+		}
+		return sendAhead( false ).then( function () {
+			return sendAhead( false );
+		} ).then( function () {
+			return sendAhead( false );
+		} ).then( function () {
+			assert.deepStrictEqual( [ job.attempts, job.error || null, job.errorCode || null ],
+				[ 3, null, null ],
+				'three dropped connections leave a count and neither a sentence nor a code' );
+			// Rewritten on disk before the fourth, and mended inside it.
+			return sendAhead( true );
+		} ).then( function () {
+			assert.strictEqual( seen.length, 4, 'the mended file was sent' );
+			assert.deepStrictEqual( seen[ 3 ],
+				{ attempts: 3, state: 'uploading', error: null, errorCode: null },
+				'THE BUG: mending the bytes handed the backoff back' );
+			assert.strictEqual( job.attempts, 4, 'so the ladder goes on from where it was' );
+			return sendAhead( true );
+		} ).then( function () {
+			assert.strictEqual( job.attempts, 5, 'and on to its last rung' );
+			assert.ok( job.prestashFailed,
+				'and it comes to an end rather than sending the file for ever' );
+			assert.strictEqual( job.errorCode, 'http', 'with the reason it ended on' );
+		} );
+	} );
 
 /* --------------------------------------------------------------- copyFields */
 
@@ -529,6 +1756,257 @@ t( 'a file the queue does not hold copies to nothing', function () {
 	assert.deepStrictEqual( lib.copyDownTargets( [ { id: 1 } ], { id: 9 } ), [] );
 } );
 
+/*
+ * The copy panel, run rather than read.
+ *
+ * Which files a copy writes to, which fields it carries and what Undo puts
+ * back are decided by CopyPanel methods that need widgets, a dialog and a
+ * notification, and none of those exist under Node. So the methods are cut
+ * out of the source with everything they close over handed in as plain
+ * objects that remember what they were told, the way runPump() does for
+ * the queue. The filter's applyProblemFilter comes with them, because which
+ * rows it hides decides where copying down may write.
+ */
+function copyPanelHarness( state ) {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	state.notices = [];
+	state.rows = {};
+	state.jobs.forEach( function ( job ) {
+		state.rows[ job.id ] = {
+			panel: { $element: { shown: true, toggle: function ( on ) {
+				this.shown = on;
+			} } },
+			check: { setSelected: function () {} },
+			syncForm: function () {},
+			refreshStatus: function () {}
+		};
+	} );
+	var env = {
+		lib: lib,
+		state: state,
+		mw: { notify: function ( message, options ) {
+			// run() hands over a span holding the sentence and the Undo link.
+			state.notices.push( {
+				text: typeof message === 'string' ? message :
+					message.parts.filter( function ( part ) {
+						return typeof part === 'string';
+					} ).join( '' ),
+				type: options && options.type,
+				autoHide: options && options.autoHide
+			} );
+		} },
+		$: function () {
+			var el = {
+				parts: [],
+				attr: function () {
+					return el;
+				},
+				text: function () {
+					return el;
+				},
+				on: function ( type, handler ) {
+					state.undo = function () {
+						handler( { preventDefault: function () {} } );
+					};
+					return el;
+				},
+				append: function () {
+					el.parts = [].slice.call( arguments );
+					return el;
+				}
+			};
+			return el;
+		}
+	};
+	var made = new Function( 'env', [
+		'var lib = env.lib, state = env.state, mw = env.mw, $ = env.$,',
+		'    jobs = state.jobs, rows = state.rows, STATES = lib.STATES,',
+		'    causeShown = "", api = state.api, dialog = null,',
+		'    copyFields = lib.copyFields, copyDownTargets = lib.copyDownTargets,',
+		'    syncDescriptionFields = lib.syncDescriptionFields,',
+		'    descriptionList = lib.descriptionList, blankDescriptions = lib.blankDescriptions,',
+		'    hasCopyableMeta = lib.hasCopyableMeta,',
+		'    fieldsFromWikitext = lib.fieldsFromWikitext, plural = lib.plural,',
+		'    seriesBase = lib.seriesBase, seriesWidth = lib.seriesWidth;',
+		'var dlg = { onlyProblems: { getValue: function () {',
+		'    return !!state.filterOn; } } };',
+		'function causeOf( job ) { return job.cause ? { key: job.cause } : null; }',
+		'function selectedJobs() { return state.ticked || []; }',
+		'function syncExifCoords() {}',
+		'function saveJob() {}',
+		'function refreshCategoriesUsed() {}',
+		'function numberNames( run ) {',
+		'    state.numbered = run.map( function ( job ) { return job.id; } ); }',
+		'function checkTitles() {}',
+		// Which files a copy asked Commons about, templates, licences and
+		// languages: every call, and the ids of the last one.
+		'function checkTemplates( list ) {',
+		'    state.templatesAsked = ( state.templatesAsked || [] ).concat( [ list ] );',
+		'    state.templatesAskedIds = ( list || [] ).map( function ( job ) {',
+		'        return job.id; } ); }',
+		'function pump() {}',
+		'function CopyPanel() {}',
+		cut( '\tfunction shownByFilter( job ) {',
+			'\t/**\n\t * Whether a file has anything worth copying onto other files.' ),
+		cut( '\tfunction applyCopiedMeta( job, meta, fields ) {',
+			'\t/**\n\t * Copy one file\'s metadata onto the files below it in the queue.' ),
+		cut( '\tCopyPanel.prototype.loadExternal = function () {',
+			'\tfunction selectedJobs() {' ),
+		cut( '\tfunction metaWritable( job ) {',
+			'\t/** The ticked files that can still be written to. */' ),
+		cut( '\t\tdlg.applyProblemFilter = function () {',
+			'\t\tdlg.onlyProblems.on( \'change\'' ),
+		'return { CopyPanel: CopyPanel, dlg: dlg,',
+		'    showCause: function ( key ) { causeShown = key; } };'
+	].join( '\n' ) )( env );
+	function widget() {
+		return {
+			setLabel: function ( label ) {
+				this.label = label;
+			},
+			setDisabled: function ( off ) {
+				this.disabled = off;
+			},
+			setNotices: function ( notices ) {
+				this.notices = notices;
+			},
+			setSelected: function ( on ) {
+				this.value = on;
+			},
+			isSelected: function () {
+				return !!this.value;
+			},
+			setValue: function ( value ) {
+				this.value = value;
+			},
+			getValue: function () {
+				return this.value;
+			},
+			toggle: function () {},
+			selectItemByData: function () {}
+		};
+	}
+	var panel = new made.CopyPanel();
+	panel.checks = lib.COPYABLE.map( function ( field ) {
+		return { field: field, box: { isSelected: function () {
+			return ( state.ticks || [] ).indexOf( field.key ) !== -1;
+		} } };
+	} );
+	[ 'nameSeries', 'nameSeriesField', 'ontoBelow', 'ontoTicked', 'ontoWhat',
+		'fromRow', 'fromElsewhere', 'fromField', 'apply', 'fromCommons',
+		'fromCommonsLoad', 'fromCommonsClear' ].forEach( function ( name ) {
+		panel[ name ] = widget();
+	} );
+	panel.panel = { $element: { is: function () {
+		return !!state.panelOpen;
+	} } };
+	panel.toggle = function () {};
+	panel.onto = 'below';
+	panel.down = null;
+	panel.external = null;
+	made.dlg.copyPanel = panel;
+	return { panel: panel, dlg: made.dlg, showCause: made.showCause };
+}
+
+t( 'copying down writes only onto the rows the filter is showing', function () {
+	// Found 2026-10-16. With "Show only the files that will not go" on, or a
+	// cause chosen in the bar, the rows that are fine are hidden but still in
+	// the queue, and copying down took its files from the queue. The arrow
+	// on a visible row wrote over every hidden file below it, the labels
+	// counted them, and a refused name anywhere below armed the numbering,
+	// which then renamed the hidden files into the series as well.
+	function file( n, extra ) {
+		var job = { id: 'f' + n, state: lib.STATES.STASHED, meta: {
+			filename: 'Plaza ' + n + '.jpg', description: 'Own words ' + n,
+			lang: 'en', descriptions: [ { lang: 'en', text: 'Own words ' + n } ],
+			categories: [ 'Own ' + n ] } };
+		Object.keys( extra || {} ).forEach( function ( key ) {
+			job[ key ] = extra[ key ];
+		} );
+		return job;
+	}
+	function ids( list ) {
+		return list.map( function ( job ) {
+			return job.id;
+		} );
+	}
+	// Rows 0, 3, 6 and 9 are held back for a missing description and row 4
+	// for a name Commons refuses, so the filter shows those five. The other
+	// five are fine and hidden.
+	var jobs = [ 0, 1, 2, 3, 4, 5, 6, 7, 8, 9 ].map( function ( n ) {
+		return file( n, n === 4 ? { flagged: true, cause: 'name', nameProblem: true } :
+			( n % 3 === 0 ? { flagged: true, cause: 'nodesc' } : null ) );
+	} );
+	jobs[ 3 ].meta.description = 'Shared caption';
+	jobs[ 3 ].meta.descriptions = [ { lang: 'en', text: 'Shared caption' } ];
+	var state = { jobs: jobs, ticks: [ 'description', 'categories' ], filterOn: true },
+		h = copyPanelHarness( state );
+	h.dlg.applyProblemFilter();
+	h.panel.down = jobs[ 3 ];
+	h.panel.labelTargets();
+	h.panel.refreshLabels();
+	assert.deepStrictEqual( {
+		targets: ids( h.panel.belowHere() ),
+		radio: h.panel.ontoBelow.label,
+		button: h.panel.apply.label
+	}, {
+		targets: [ 'f4', 'f6', 'f9' ],
+		radio: '3 files below it',
+		button: 'Copy onto 3 files below it'
+	}, 'the targets and both labels are the rows on screen' );
+
+	h.panel.run();
+	assert.deepStrictEqual( jobs.map( function ( job ) {
+		return job.meta.description;
+	} ), [ 'Own words 0', 'Own words 1', 'Own words 2', 'Shared caption',
+		'Shared caption', 'Own words 5', 'Shared caption', 'Own words 7',
+		'Own words 8', 'Shared caption' ],
+	'THE BUG: the hidden files below it were written over too' );
+	assert.ok( /Copied 2 fields to 3 files/.test( state.notices[ 0 ].text ),
+		'and the notice counts what was written: ' + state.notices[ 0 ].text );
+	state.undo();
+
+	// One cause chosen in the bar hides the files held for any other. The
+	// refused name on row 4 is out of sight now, so it must neither arm the
+	// numbering nor be renamed by it.
+	h.showCause( 'nodesc' );
+	h.dlg.applyProblemFilter();
+	h.panel.labelTargets();
+	h.panel.nameSeries.setSelected( true );
+	h.panel.run();
+	assert.deepStrictEqual( { refused: h.panel.refusedNames, numbered: state.numbered },
+		{ refused: 0, numbered: [ 'f3', 'f6', 'f9' ] },
+	'a hidden row is neither counted as a refused name nor numbered' );
+	h.panel.nameSeries.setSelected( false );
+
+	// A source on Commons still puts the row itself first.
+	h.panel.external = { title: 'File:Elsewhere.jpg', meta: { categories: [ 'X' ] } };
+	assert.deepStrictEqual( ids( h.panel.belowHere() ), [ 'f3', 'f6', 'f9' ],
+		'the row the panel was opened on, then the shown rows below it' );
+	h.panel.external = null;
+
+	// Switched off with the panel open, every file below is a target again,
+	// and the label says so straight away rather than at the next redraw.
+	state.filterOn = false;
+	h.showCause( '' );
+	state.panelOpen = true;
+	h.dlg.applyProblemFilter();
+	assert.deepStrictEqual( {
+		targets: ids( h.panel.belowHere() ),
+		radio: h.panel.ontoBelow.label
+	}, {
+		targets: [ 'f4', 'f5', 'f6', 'f7', 'f8', 'f9' ],
+		radio: '6 files below it'
+	}, 'without the filter nothing changes, and the panel follows the filter' );
+} );
+
 t( 'the numbering checkbox is actually wired to the renaming', function () {
 	// It shipped once as a checkbox that did nothing: the run() rewrite that
 	// read it failed to apply and nothing caught it.
@@ -543,6 +2021,42 @@ t( 'the numbering checkbox is actually wired to the renaming', function () {
 		'undo has to put the old names back too' );
 	assert.ok( /numbering && !source\.external/.test( run ),
 		'a file already on Commons is not in the queue and cannot be renamed' );
+} );
+
+t( 'undoing a copy of the description alone gives every language back', function () {
+	// Found 2026-10-16. Copying only "Description" runs the sync for that key,
+	// which rebuilds the target's list of languages from the one text, as a
+	// preset's description does. The undo held only `description`, so it put
+	// the first language back and the second one stayed lost. applyPresetTo
+	// had already been made to keep all three keys for the same reason.
+	var from = { id: 's', state: lib.STATES.STASHED, meta: {
+			filename: 'Shared.jpg', description: 'Shared caption', lang: 'es',
+			descriptions: [ { lang: 'es', text: 'Shared caption' } ] } },
+		onto = { id: 't', state: lib.STATES.STASHED, meta: {
+			filename: 'Plaza.jpg', description: 'Plaza Bolívar', lang: 'es',
+			descriptions: [ { lang: 'es', text: 'Plaza Bolívar' },
+				{ lang: 'en', text: 'Bolívar Square' } ] } },
+		was = JSON.parse( JSON.stringify( onto.meta ) ),
+		state = { jobs: [ from, onto ], ticks: [ 'description' ] },
+		h = copyPanelHarness( state );
+	h.panel.down = from;
+	h.panel.run();
+	var copied = onto.meta.description;
+	// And the copy itself keeps the other languages. Found the same day in
+	// review: only the undo had been mended, and the English was still lost
+	// for anyone who did not catch the notice in its five seconds.
+	assert.deepStrictEqual( onto.meta.descriptions, [ { lang: 'es', text: 'Shared caption' },
+		{ lang: 'en', text: 'Bolívar Square' } ], 'the English stays' );
+	state.undo();
+	assert.deepStrictEqual( {
+		copied: copied,
+		back: { description: onto.meta.description, lang: onto.meta.lang,
+			descriptions: onto.meta.descriptions }
+	}, {
+		copied: 'Shared caption',
+		back: { description: was.description, lang: was.lang,
+			descriptions: was.descriptions }
+	}, 'THE BUG: Undo put the Spanish back and lost the English' );
 } );
 
 t( 'a hash typed into the name box is explained, not silently eaten', function () {
@@ -740,6 +2254,97 @@ t( 'a file already on Commons can be the thing copied from', function () {
 		'every branch writes to the same list, whatever the source is' );
 } );
 
+t( 'copying from a page on Commons leaves alone what the page does not say', function () {
+	// Found 2026-10-16 on a University of Washington scan whose licence is the
+	// permission parameter of its Photograph template, with no licence
+	// section at all, the shape of five in fifty random file pages. The
+	// reader leaves the licence out of what it read, and Copy, with Licence
+	// ticked as it is by default, wrote that gap over every file, which then
+	// published the default own work CC BY-SA licence beside a public domain
+	// tag. Nothing said the licence had not been read.
+	var b = '{' + '{',
+		e = '}' + '}',
+		page = '==' + b + 'int:filedesc' + e + '==\n' + b + 'Photograph\n' +
+			'|photographer=' + b + 'unknown|author' + e + '\n' +
+			'|description=' + b + 'en|1=Northern Pacific Railway grading crew' + e + '\n' +
+			'|date=1879\n' +
+			'|source=' + b + 'UWASH-TRANSPORTATION-source' + e + '\n' +
+			'|permission=' + b + 'PD-US-expired' + e + '\n' + e + '\n\n' +
+			'[' + '[Category:Northern Pacific Railway]]\n',
+		usual = lib.COPYABLE.filter( function ( f ) {
+			return !f.off;
+		} ).map( function ( f ) {
+			return f.key;
+		} ),
+		cc0 = { id: 'a', state: lib.STATES.STASHED, meta: { filename: 'Scan 1.jpg',
+			license: 'self|cc-zero', licenseCustom: '' } },
+		pd = { id: 'b', state: lib.STATES.STASHED, meta: { filename: 'Scan 2.jpg',
+			license: lib.CUSTOM_LICENSE, licenseCustom: b + 'PD-US-expired' + e } },
+		state = { jobs: [ cc0, pd ], ticks: usual, api: { get: function () {
+			return { then: function ( ok ) {
+				ok( { query: { pages: [ {
+					title: 'File:Northern Pacific Railway grading crew.jpg',
+					revisions: [ { slots: { main: { content: page } } } ]
+				} ] } } );
+				return { always: function ( fn ) {
+					fn();
+				} };
+			} };
+		} } },
+		h = copyPanelHarness( state );
+	h.panel.down = cc0;
+	h.panel.fromCommons.setValue( 'File:Northern Pacific Railway grading crew.jpg' );
+	h.panel.loadExternal();
+	var read = state.notices[ 0 ];
+	assert.ok( read.type === 'warn' &&
+		/there is no licence template on the page/.test( read.text ) &&
+		/Photograph\W+block/.test( read.text ) &&
+		/Tick the fields to copy, then press Copy\.$/.test( read.text ),
+	'what the page could not give is said beside what it gave: ' + read.text );
+
+	state.notices = [];
+	h.panel.run();
+	assert.deepStrictEqual( {
+		licences: [ lib.licenseWikitext( cc0.meta ), lib.licenseWikitext( pd.meta ) ],
+		descriptions: [ cc0.meta.description, pd.meta.description ],
+		categories: pd.meta.categories
+	}, {
+		licences: [ b + 'self|cc-zero' + e, b + 'PD-US-expired' + e ],
+		descriptions: [ 'Northern Pacific Railway grading crew',
+			'Northern Pacific Railway grading crew' ],
+		categories: [ 'Northern Pacific Railway' ]
+	}, 'THE BUG: both files published the default licence instead of their own' );
+	assert.ok( /^Copied 9 fields to 2 files/.test( state.notices[ 0 ].text ),
+		'the count is of the fields the page had: ' + state.notices[ 0 ].text );
+
+	// Ticked fields the page has none of copy nothing, and say why.
+	var parsed = lib.fieldsFromWikitext( page, {} ),
+		lone = { id: 'c', state: lib.STATES.STASHED, meta: { filename: 'Scan 3.jpg',
+			license: 'self|cc-zero', licenseCustom: '' } },
+		quiet = { jobs: [ lone ], ticks: [ 'license', 'licenseCustom' ] },
+		h2 = copyPanelHarness( quiet );
+	h2.panel.down = lone;
+	h2.panel.external = { title: 'File:Northern Pacific Railway grading crew.jpg',
+		meta: parsed.meta };
+	h2.panel.run();
+	assert.deepStrictEqual( [ lone.meta.license, quiet.notices[ 0 ].type,
+		/says nothing about the fields ticked/.test( quiet.notices[ 0 ].text ) ],
+	[ 'self|cc-zero', 'warn', true ], 'nothing is written and the reason is given' );
+
+	// A row in the queue is copied as it stands. An empty field on it is one
+	// the user can see, so copying it is meant.
+	var row = { id: 'r', state: lib.STATES.STASHED, meta: { filename: 'Mine.jpg',
+			description: 'Mine', license: 'self|cc-zero' } },
+		below = { id: 'q', state: lib.STATES.STASHED, meta: { filename: 'Below.jpg',
+			extra: 'Written by hand', license: 'self|cc-by-4.0' } },
+		h3 = copyPanelHarness( { jobs: [ row, below ], ticks: [ 'extra', 'license' ] } );
+	h3.panel.down = row;
+	h3.panel.run();
+	assert.deepStrictEqual( [ below.meta.extra, below.meta.license ],
+		[ undefined, 'self|cc-zero' ],
+	'only a page read from Commons has its missing fields left out' );
+} );
+
 t( 'copying down asks which fields, in the same panel as copying to selected', function () {
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
@@ -908,6 +2513,84 @@ t( 'a held file is counted, so a queue that stops says why', function () {
 		'2 files · 1 held until its name changes' );
 	assert.strictEqual( lib.summaryText( { total: 3 } ), '3 files · ready to upload',
 		'and says nothing when nothing is held' );
+} );
+
+/*
+ * The line updateSummary() writes, from the counting it really does. Cut out
+ * of the source up to where the line is set, because everything after that
+ * is buttons. The three helpers it calls are the simplest true versions.
+ */
+function summaryLine( jobs, blobs ) {
+	var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+		from = source.indexOf( '\tfunction updateSummary() {' ),
+		to = source.indexOf( '\t\tdialog.summary.setLabel( summaryText( totals ) );' );
+	assert.ok( from !== -1 && to > from, 'could not cut updateSummary' );
+	return new Function( 'jobs', 'blobs', 'lib', [
+		'var dialog = { summary: {} }, STATES = lib.STATES, summaryText = lib.summaryText;',
+		'function fullyStashed( job ) { return !!job.filekey && !job.offset; }',
+		'function hasDescription( meta ) { return !!meta.description; }',
+		'function licenseWikitext( meta ) { return meta.licence || \'\'; }',
+		// The holds for a template or a licence Commons does not have, read off
+		// the flags the real checks leave on the job.
+		'function templateHeld( job ) { return !!job.templateMissing; }',
+		'function missingLicences( job ) {',
+		'    return ( job.licenseMissing && job.licenseMissing.names ) || []; }',
+		source.slice( from, to ),
+		'return summaryText( totals ); }',
+		'return updateSummary();'
+	].join( '\n' ) )( jobs, blobs, lib );
+}
+
+t( 'a batch that nothing can start is not called ready to upload', function () {
+	// Found 2026-10-16. A camera folder described by copying down, with every
+	// name refused by the blacklist, read "120 files · ready to upload" while
+	// the bar above it said why none would go and Publish found nothing to
+	// start. Nothing counted a refused name, or an empty licence.
+	function batch( n, extra ) {
+		var list = [], bound = {};
+		for ( var i = 0; i < n; i++ ) {
+			var job = { id: 'f' + i, state: 'new',
+				meta: { description: 'Plaza Bolivar', licence: 'cc-zero' } };
+			Object.keys( extra || {} ).forEach( function ( key ) {
+				job[ key ] = extra[ key ];
+			} );
+			list.push( job );
+			bound[ job.id ] = true;
+		}
+		return { jobs: list, blobs: bound };
+	}
+	var refused = batch( 120, { nameProblem: 'Commons refuses this name' } );
+	assert.strictEqual( summaryLine( refused.jobs, refused.blobs ),
+		'120 files · 120 would be refused by Commons', 'THE BUG' );
+	var bare = batch( 2 );
+	bare.jobs[ 1 ].meta.licence = '';
+	assert.strictEqual( summaryLine( bare.jobs, bare.blobs ),
+		'2 files · 1 still needs a licence' );
+	bare.jobs[ 1 ].meta.raw = '== a page written by hand ==';
+	assert.strictEqual( summaryLine( bare.jobs, bare.blobs ), '2 files · ready to upload',
+		'a page written by hand carries its own licence' );
+	// A file waiting only for the clock is not a file with a problem.
+	var fine = batch( 3 );
+	fine.jobs[ 0 ].editedAt = Date.now();
+	fine.jobs[ 1 ].retryAt = Date.now() + 60000;
+	assert.strictEqual( summaryLine( fine.jobs, fine.blobs ), '3 files · ready to upload',
+		'a batch that can go still says so, paused or not' );
+	// Counted once. Another clause already speaks for each of these.
+	var mixed = batch( 6, { nameProblem: 'Commons refuses this name' } );
+	mixed.jobs[ 0 ].state = 'error';
+	mixed.jobs[ 1 ].meta.description = '';
+	mixed.jobs[ 2 ].nameClash = true;
+	mixed.jobs[ 3 ].state = 'stashed';
+	mixed.jobs[ 3 ].filekey = 'k';
+	delete mixed.blobs.f4;
+	mixed.jobs[ 5 ].meta.licence = '';
+	assert.strictEqual( summaryLine( mixed.jobs, mixed.blobs ),
+		'6 files · 1 waiting to be published · 1 needs attention · ' +
+		'1 still needs a description · 1 needs to be picked again · ' +
+		'1 held until its name changes · 1 would be refused by Commons' );
+	assert.strictEqual( lib.summaryText( { total: 2, refused: 2, unlicensed: 1 } ),
+		'2 files · 2 would be refused by Commons · 1 still needs a licence' );
 } );
 
 /* ------------------------------------------------------- default language */
@@ -1398,6 +3081,66 @@ t( 'a checkpoint with no key to resume into is not a checkpoint', function () {
 		'the code itself has to drop the checkpoint and be retryable' );
 } );
 
+t( 'a checkpoint written for bytes of another size is not resumed into', function () {
+	// Found in review on 2026-10-17. A checkpoint lasts across a reload now,
+	// and the bytes sent are the file as rewritten for its EXIF, which another
+	// version of the EXIF module may write differently. Resuming put the tail
+	// of the new bytes after the head of the old, and the sizes still agreed.
+	var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+		at = source.indexOf( '\tfunction resumableChunkedStash( job, file, data ) {' ),
+		calls = [],
+		run = new Function( 'jqStandIn', 'calls', [
+			'var $ = jqStandIn, ASYNC_BYTES = 1e9, CHUNK_RETRIES = 0,',
+			'    api = { uploadChunk: function ( file, data, start, end, filekey ) {',
+			'        calls.push( { start: start, filekey: filekey } );',
+			'        var waiting = { progress: function () { return waiting; },',
+			'            done: function ( fn ) { calls.landed = fn; return waiting; },',
+			'            fail: function () { return waiting; }, abort: function () {} };',
+			'        return waiting; } };',
+			'function chunkBytes() { return 4; }',
+			'function saveJob() {}',
+			'function logEvent() {}',
+			'function humanBytes( n ) { return String( n ); }',
+			'function pollUpload() {}',
+			source.slice( at, source.indexOf( '\n\t}\n', at ) + 3 ),
+			'return resumableChunkedStash;'
+		].join( '\n' ) )( jqStandIn, calls ),
+		file = { size: 10 };
+	run( { filekey: 'K', offset: 4, stashTotal: 12, meta: { filename: 'a' } }, file, {} );
+	assert.deepStrictEqual( calls[ 0 ], { start: 0, filekey: '' },
+		'bytes of another size start again' );
+	run( { filekey: 'K', offset: 4, stashTotal: 10, meta: { filename: 'b' } }, file, {} );
+	assert.deepStrictEqual( calls[ 1 ], { start: 4, filekey: 'K' }, 'the same size resumes' );
+	run( { filekey: 'K', offset: 4, meta: { filename: 'c' } }, file, {} );
+	assert.deepStrictEqual( calls[ 2 ], { start: 4, filekey: 'K' },
+		'and so does a checkpoint written before the size was kept' );
+	var fn = source.slice( at, source.indexOf( '\n\t}\n', at ) );
+	assert.strictEqual( ( fn.match( /job\.stashTotal = file\.size;/g ) || [] ).length, 2,
+		'every checkpoint written says which size it was for' );
+
+	// Nor into bytes rewritten since, which are the same size. Found in review
+	// the same day: coordinates corrected while a chunk was on its way, then a
+	// reload, and the photograph went out with the coordinates corrected away.
+	run( { filekey: 'K', offset: 4, stashTotal: 10, stashGeneration: 1,
+		bytesGeneration: 2, meta: { filename: 'd' } }, file, {} );
+	assert.deepStrictEqual( calls[ 3 ], { start: 0, filekey: '' },
+		'a checkpoint for other bytes starts again' );
+	run( { filekey: 'K', offset: 4, stashTotal: 10, bytesGeneration: 1,
+		meta: { filename: 'e' } }, file, {} );
+	assert.deepStrictEqual( calls[ 4 ], { start: 0, filekey: '' },
+		'and so does one written before the mark, once the bytes were rewritten' );
+	var editing = { filekey: '', offset: 0, bytesGeneration: 0, meta: { filename: 'f' } };
+	run( editing, file, {} );
+	// The coordinates change while the first chunk is on its way, as
+	// syncExifCoords() does it, and then the chunk lands.
+	editing.bytesGeneration = 1;
+	editing.filekey = null;
+	calls.landed( { upload: { result: 'Continue', filekey: 'K5', offset: 4 } } );
+	assert.deepStrictEqual( [ editing.filekey, editing.offset || 0 ], [ null, 0 ],
+		'and a chunk landing after the edit does not write the old key back' );
+} );
+
 t( 'a filekey from a chunk half way through is not a finished stash', function () {
 	// File:Museu Paranaense, Curitiba, Parana.jpg was published as exactly
 	// 5242880 bytes, its first chunk, because a failed chunk answer carrying a
@@ -1414,6 +3157,22 @@ t( 'a filekey from a chunk half way through is not a finished stash', function (
 		warnings: { duplicate: [ 'X.jpg' ] } }, size ), false,
 		'a warning at the end still means the whole file arrived' );
 	assert.strictEqual( lib.partialStash( null, size ), false );
+} );
+
+t( 'no string or array method newer than ES5 is called unguarded', function () {
+	// The syntax is checked elsewhere; a method is not syntax, and a browser
+	// without it throws only when the line runs. padStart sat in the log's
+	// progress bar until 2026-10-16. jQuery's own .find is not on this list.
+	var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+		code = source.split( '\n' ).filter( function ( line ) {
+			return !/^\s*(\/\/|\*)/.test( line );
+		} ).join( '\n' ),
+		late = /\.(padStart|padEnd|startsWith|endsWith|includes|repeat|findIndex|fill|flat|flatMap|trimStart|trimEnd)\(|\b(Array\.from|Object\.assign|Object\.values|Object\.entries|Number\.isInteger|Number\.isNaN)\(/g,
+		found = code.match( late ) || [];
+	assert.deepStrictEqual( found, [], 'newer than ES5: ' + found.join( ', ' ) );
+	assert.ok( /\( '  ' \+ Math\.round\( fraction \* 100 \) \)\.slice\( -3 \)/.test( source ),
+		'and the percentage is still three characters wide' );
 } );
 
 t( 'the log shows a transfer while it is happening, and in colour', function () {
@@ -1771,6 +3530,74 @@ t( 'the custom sentinel never reaches the page', function () {
 	assert.strictEqual( lib.licenseWikitext( { license: 'PD-USGov' } ), '{{PD-USGov}}' );
 } );
 
+t( 'a licence whose braces do not match is not published as text', function () {
+	// Found 2026-10-17. A closing brace short went out verbatim, the existence
+	// check found no template in it to ask about, and the file was published
+	// with its licence as plain text, which is no licence. Single braces
+	// became a template parameter, which shows as text too.
+	var b = '{' + '{',
+		e = '}' + '}';
+	function licence( typed ) {
+		return lib.licenseWikitext( { license: lib.CUSTOM_LICENSE, licenseCustom: typed } );
+	}
+	// One name is given its braces, however many it was typed with, the way
+	// the licence editor in Settings already reads one.
+	[ b + 'GJSTU-2.0}', '{GJSTU-2.0}', b + '{GJSTU-2.0}' + e, 'GJSTU-2.0}',
+		b + 'GJSTU-2.0' + e + '}' ].forEach( function ( typed ) {
+		assert.strictEqual( licence( typed ), b + 'GJSTU-2.0' + e,
+			'THE BUG: ' + JSON.stringify( typed ) + ' is one licence' );
+	} );
+	// More than one name keeps what was typed, and is refused when a brace in
+	// it belongs to no template, rather than guessed at.
+	[ b + 'GJSTU-2.0' + e + b + 'Attribution|x}', '{GJSTU-2.0|x}',
+		b + 'A' + e + b + 'B' + e + '}' ].forEach( function ( typed ) {
+		assert.strictEqual( licence( typed ), '',
+			JSON.stringify( typed ) + ' is not a licence the page can use' );
+		var report = lib.validateBatch( [ job( { id: 'a', meta: {
+			license: lib.CUSTOM_LICENSE, licenseCustom: typed } } ) ], { a: 1 } );
+		assert.strictEqual( report.noLicense.length, 1, 'so the file is held' );
+		assert.ok( /braces in this licence do not match/.test(
+			lib.customLicence( typed ).problem ), 'and the box says why' );
+	} );
+	// These must not change. Several templates, parameters, nesting, and the
+	// comments and line breaks of a licence read back from a page on Commons.
+	[ b + 'GJSTU-2.0' + e + b + 'Attribution|QZSS' + e,
+		b + 'self|cc-by-sa-4.0|GFDL' + e, b + 'Attribution|' + b + 'w|X' + e + e,
+		b + 'PD-old' + e + '\n<!' + '-- checked, see the {note} -->\n' + b + 'PD-US' + e,
+		b + 'PD-old' + e + '<nowiki>}<' + '/nowiki>'
+	].forEach( function ( typed ) {
+		assert.strictEqual( licence( typed ), typed, JSON.stringify( typed ) );
+		assert.strictEqual( lib.customLicence( typed ).problem, null );
+	} );
+	assert.strictEqual( licence( 'GJSTU-2.0' ), b + 'GJSTU-2.0' + e,
+		'a bare name is still given its braces' );
+	assert.strictEqual( licence( '  ' ), '', 'an empty box is still not a licence' );
+	// The names the existence check asks about are the templates the page
+	// will call, and a bare name with a parameter is one of them, not a title
+	// with a pipe in it.
+	assert.deepStrictEqual( lib.customLicence( b + 'GJSTU-2.0' + e +
+		b + 'Attribution|QZSS' + e ).names, [ 'GJSTU-2.0', 'Attribution' ] );
+	assert.deepStrictEqual( lib.customLicence( 'self|cc-by-sa-4.0' ).names, [ 'self' ] );
+	assert.deepStrictEqual( lib.customLicence( b + 'GJSTU-2.0}' ).names, [ 'GJSTU-2.0' ] );
+	// A row nobody has opened has only its note to say it with.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var status = source.slice( source.indexOf( 'Row.prototype.refreshStatus' ),
+		source.indexOf( 'Row.prototype.refreshTitle' ) );
+	assert.ok( /customLicence\( job\.meta\.licenseCustom \)\.problem \) \|\|\s*'Needs a licence template'/
+		.test( status ), 'the note on the row is the reason, not "needs a licence"' );
+	var box = source.slice( source.indexOf( 'function checkCustomLicense()' ),
+		source.indexOf( 'this.checkCustomLicense = checkCustomLicense;' ) );
+	assert.ok( /var parsed = customLicence\( typed \);\s*if \( parsed\.problem \) \{[\s\S]{0,120}setNotices\( \[ parsed\.problem \] \)/
+		.test( box ), 'and so does the box, when the row is open' );
+	// A preset would carry it to a whole batch, so its editor refuses to save it.
+	var editor = source.slice( source.indexOf( 'function openPresetEditor(' ),
+		source.indexOf( 'presets.push( made );' ) );
+	assert.ok( /licenceProblem = typed\.license === CUSTOM_LICENSE &&\s*customLicence\( typed\.licenseCustom \)\.problem/
+		.test( editor ) && /if \( licenceProblem \) \{\s*mw\.notify\( licenceProblem, \{ type: 'warn' \} \);\s*return;\s*\}\s*if \( at === -1 \) \{\s*$/
+		.test( editor ), 'and a preset is not saved with it' );
+} );
+
 t( 'a file with no licence is refused rather than published', function () {
 	var report = lib.validateBatch( [ job( { id: 'a', meta: {
 		license: lib.CUSTOM_LICENSE, licenseCustom: '' } } ) ], { a: 1 } );
@@ -1838,6 +3665,81 @@ t( 'plain text is wrapped in the language asked for', function () {
 	assert.strictEqual(
 		lib.descriptionWikitext( { description: 'a | b' } ),
 		'{{en|1=a &#124; b}}', 'still escaped, and English by default' );
+} );
+
+t( 'a description that only starts and ends with a template is still wrapped and escaped', function () {
+	// Found 2026-10-16. Anything that began and ended with braces was taken
+	// for a template and passed through, so a link, a few words, a year and
+	// another link, separated by pipes and typed in the Spanish box, went
+	// out with no language and the pipes unescaped. The description template
+	// kept only the first link and the words before the first pipe. Built
+	// rather than written, because snippets are copied out of this file and
+	// the script's own page on Commons is parsed as wikitext.
+	var open = '{' + '{',
+		typed = open + 'w|Caracas}} de noche | 1998 | ' + open + 'w|Venezuela}}';
+	function one( lang, text ) {
+		return lib.descriptionWikitext( { descriptions: [ { lang: lang, text: text } ] } );
+	}
+	assert.strictEqual( one( 'es', typed ), open + 'es|1=' + open +
+		'w|Caracas}} de noche &#124; 1998 &#124; ' + open + 'w|Venezuela}}}}',
+		'wrapped in the language of the box, with the pipes escaped' );
+
+	// On the page, read the way MediaWiki splits parameters, nothing is left
+	// over as an unnamed parameter of the description template.
+	var page = lib.buildWikitext( { meta: { template: 'Information',
+			descriptions: [ { lang: 'es', text: typed } ], categories: [] } } ),
+		block = lib.topLevelTemplates( page ).filter( function ( t ) {
+			return t.name === 'Information';
+		} )[ 0 ];
+	assert.deepStrictEqual( lib.templateParams( block.parts ).filter( function ( p ) {
+		return p.positional;
+	} ), [], 'no stray parameter' );
+	assert.deepStrictEqual( lib.fieldsFromWikitext( page, {} ).meta.descriptions,
+		[ { lang: 'es', text: typed } ], 'and it reads back as the Spanish text typed' );
+
+	// One template on its own is still passed through, which is the documented
+	// rule, and so is a list of language templates.
+	var link = open + 'w|Iglesia de San Francisco (Caracas)|Iglesia de San Francisco}}',
+		list = open + 'en|1=x}}\n' + open + 'fr|1=y}}',
+		mixed = open + 'en|1=A bridge}} ' + open + 'w|Orinoco}}';
+	assert.strictEqual( one( 'es', link ), link, 'one template is left alone' );
+	assert.strictEqual( one( 'en', list ), list, 'a list of languages is left alone' );
+	// Templates with a language among them already say it, and wrapping them
+	// would put one language template inside another.
+	assert.strictEqual( one( 'es', mixed ), mixed, 'a language template is never nested' );
+	// Text before, between or after the templates makes it text with links in
+	// it, which takes the language of the box and has its pipes escaped.
+	assert.strictEqual( one( 'es', 'Caracas | ' + open + 'w|Venezuela}}' ),
+		open + 'es|1=Caracas &#124; ' + open + 'w|Venezuela}}}}' );
+	assert.strictEqual( one( 'es', open + 'w|Caracas}} de noche | 1998' ),
+		open + 'es|1=' + open + 'w|Caracas}} de noche &#124; 1998}}' );
+	// A language template among them is never wrapped, whatever sits between
+	// the templates, but a pipe outside every template is still escaped.
+	assert.strictEqual( one( 'es', open + 'en|1=A bridge}} | ' + open + 'w|Orinoco}}' ),
+		open + 'en|1=A bridge}} &#124; ' + open + 'w|Orinoco}}' );
+	[ open + 'en|1=A bridge}}<' + 'br>' + open + 'fr|1=Un pont}}',
+		open + 'en|1=x}}' + '<!' + '-- c --' + '>' + open + 'fr|1=y}}',
+		open + 'en|1=x}} / ' + open + 'fr|1=y}}' ].forEach( function ( run ) {
+		assert.strictEqual( one( 'es', run ), run, 'not nested: ' + run );
+	} );
+	// Words around a template make it text, which takes the box's language,
+	// even when the template's name looks like a language code. Found in
+	// review on 2026-10-17 with a Wikidata link template in a Spanish box.
+	assert.strictEqual( one( 'es', 'Iglesia de San Francisco, ' + open + 'wd|Q2868}}, Venezuela' ),
+		open + 'es|1=Iglesia de San Francisco, ' + open + 'wd|Q2868}}, Venezuela}}' );
+	assert.strictEqual( one( 'en', 'Sign reads ' + open + 'sic|Recieve}} | second part' ),
+		open + 'en|1=Sign reads ' + open + 'sic|Recieve}} &#124; second part}}' );
+	// Which is also what a preset that sets only the language leads to, on a
+	// description read from a page as it was written.
+	var relabelled = { descriptions: [ { lang: '',
+		text: open + 'en|1=A bridge}}<' + 'br>' + open + 'fr|1=Un pont}}' } ] };
+	lib.applyPreset( relabelled, { meta: { lang: 'es' } } );
+	assert.strictEqual( lib.descriptionWikitext( relabelled ),
+		open + 'en|1=A bridge}}<' + 'br>' + open + 'fr|1=Un pont}}' );
+	// Two links and nothing else carry no language at all, so the one typed
+	// in the box is kept.
+	assert.strictEqual( one( 'es', open + 'w|Caracas}} ' + open + 'w|Venezuela}}' ),
+		open + 'es|1=' + open + 'w|Caracas}} ' + open + 'w|Venezuela}}}}' );
 } );
 
 /* ------------------------------------------------------------ coordinates */
@@ -1977,6 +3879,424 @@ t( 'clearing the box to type in it is not the language changing', function () {
 		'nor a preset lose the language it was given' );
 } );
 
+/*
+ * The language box, run rather than read.
+ *
+ * makeLanguageInput() is OOUI from one end to the other, and OOUI does not
+ * load under Node. So the box is cut out of the source and given a stand-in
+ * for the combo box that does with a value what the real one does. setValue
+ * fires change at once, and only when the value moves, and the input answers
+ * to focus, keydown and blur. The same steps were taken with the OOUI that
+ * Commons serves, in jsdom, on 2026-10-17, and came out the same. Commons
+ * answers about templates whatever the test hands to answer(), and the
+ * timers run when the test calls tick().
+ */
+function languageBoxHarness( known ) {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	var state = { known: known, cache: {}, asked: [], waiting: [], timers: [],
+		notices: [], loaded: [] };
+	function Combo( config ) {
+		var widget = this;
+		this.value = config.value;
+		this.options = [];
+		this.handlers = {};
+		this.dom = {};
+		this.attrs = {};
+		this.$input = {
+			attr: function ( key, value ) {
+				if ( typeof key === 'object' ) {
+					Object.keys( key ).forEach( function ( name ) {
+						widget.attrs[ name ] = key[ name ];
+					} );
+				} else if ( value === undefined ) {
+					return widget.attrs[ key ];
+				} else {
+					widget.attrs[ key ] = value;
+				}
+				return widget.$input;
+			},
+			on: function ( names, fn ) {
+				names.split( ' ' ).forEach( function ( name ) {
+					( widget.dom[ name ] = widget.dom[ name ] || [] ).push( fn );
+				} );
+				return widget.$input;
+			}
+		};
+	}
+	Combo.prototype.on = function ( name, fn ) {
+		( this.handlers[ name ] = this.handlers[ name ] || [] ).push( fn );
+	};
+	Combo.prototype.emit = function ( name, value ) {
+		( this.handlers[ name ] || [] ).forEach( function ( fn ) {
+			fn( value );
+		} );
+	};
+	Combo.prototype.getValue = function () {
+		return this.value;
+	};
+	Combo.prototype.setValue = function ( value ) {
+		value = String( value );
+		if ( value !== this.value ) {
+			this.value = value;
+			this.emit( 'change', value );
+		}
+	};
+	Combo.prototype.setOptions = function ( options ) {
+		this.options = options.map( function ( option ) {
+			return option.data;
+		} );
+	};
+	Combo.prototype.setValidityFlag = function () {};
+	// What the browser does to it. A key typed is one change, which is how
+	// OOUI reports it.
+	Combo.prototype.fire = function ( name, event ) {
+		( this.dom[ name ] || [] ).forEach( function ( fn ) {
+			fn( event || {} );
+		} );
+	};
+	Combo.prototype.type = function ( text ) {
+		var widget = this;
+		text.split( '' ).forEach( function ( key ) {
+			widget.setValue( widget.value + key );
+		} );
+	};
+	var make = new Function( 'lib', 'state', 'Combo', [
+		'var OO = { ui: { ComboBoxInputWidget: Combo } }, overlay = null,',
+		'    knownLanguages = state.known, templateExistsCache = state.cache,',
+		'    languageProblem = lib.languageProblem,',
+		'    languageOnItsWay = lib.languageOnItsWay,',
+		'    mw = { notify: function ( text ) { state.notices.push( text ); } };',
+		'function setTimeout( fn ) { state.timers.push( fn ); return state.timers.length; }',
+		'function clearTimeout( id ) { if ( id ) { state.timers[ id - 1 ] = null; } }',
+		'function loadLanguages() {',
+		'    return { then: function ( fn ) { state.loaded.push( fn ); } }; }',
+		'function checkTemplatesExist( names ) {',
+		'    state.asked.push( names.slice() );',
+		'    return { then: function ( fn ) {',
+		'        state.waiting.push( function () { fn( templateExistsCache ); } ); } }; }',
+		cut( '\tfunction templateKey( name ) {',
+			'\t/**\n\t * Ask Commons which of these templates exist' ),
+		cut( '\tfunction languageTemplateProblem( code ) {',
+			'\t/**\n\t * Template names starting with what has been typed' ),
+		cut( '\tfunction makeLanguageInput( initial, onSettle ) {',
+			'\t// Every code Commons knows is two or three letters' ),
+		'return makeLanguageInput;'
+	].join( '\n' ) )( lib, state, Combo );
+	function drain( list ) {
+		var run = list.splice( 0, list.length );
+		run.forEach( function ( fn ) {
+			if ( fn ) {
+				fn();
+			}
+		} );
+		return run.length;
+	}
+	return {
+		notices: state.notices,
+		// What Commons has answered, for a form cut out around the box.
+		cache: state.cache,
+		// A new box, with the list of languages arriving after it is drawn,
+		// as it does from the wiki.
+		box: function ( initial ) {
+			var box = make( initial );
+			drain( state.loaded );
+			return box;
+		},
+		// What Commons says, about what it was asked and nothing else, and
+		// then the answers reach whoever asked.
+		answer: function ( found ) {
+			var asked = [].concat.apply( [], state.asked ).map( lib.templateKey );
+			Object.keys( found ).forEach( function ( key ) {
+				if ( asked.indexOf( key ) !== -1 ) {
+					state.cache[ key ] = found[ key ];
+				}
+			} );
+			drain( state.waiting );
+		},
+		tick: function () {
+			return drain( state.timers );
+		},
+		pending: function () {
+			return state.timers.filter( Boolean ).length;
+		},
+		asked: function () {
+			return [].concat.apply( [], state.asked );
+		},
+		requests: function () {
+			return state.asked.length;
+		}
+	};
+}
+
+t( 'a language Commons has no template for is not offered, and is taken back', function () {
+	// Found 2026-10-16. Typing es in the language box of a description
+	// offered es-419 second, the box took it, and the file went out wrapped
+	// in a template Commons does not have. Its page showed Template:Es-419 as
+	// a red link and not a word of the description. Being on the wiki's list
+	// of languages was all the check asked, and 201 of the 636 codes there
+	// have no template.
+	var h = languageBoxHarness( { en: 'English', es: 'español',
+		'es-419': 'español de América Latina', 'es-formal': 'español (formal)' } );
+	var box = h.box( 'en' );
+	box.fire( 'focus' );
+	box.type( 'es' );
+	assert.deepStrictEqual( box.options.slice( 0, 3 ), [ 'es', 'es-419', 'es-formal' ],
+		'until Commons has answered there is nothing to say against them' );
+	h.tick();                                  // the typing pauses
+	h.answer( { En: true, Es: true, 'Es-419': false, 'Es-formal': false } );
+	assert.deepStrictEqual( box.options, [ 'es' ],
+		'THE BUG: es-419 and es-formal were offered to anyone typing es' );
+	// Typed by hand all the same, and the box is left. It goes back to the
+	// code it held, saying why and which one to use.
+	box.type( '-419' );
+	box.fire( 'blur' );
+	assert.deepStrictEqual( {
+		value: box.getValue(), said: h.notices[ h.notices.length - 1 ]
+	}, {
+		value: 'es',
+		said: 'Commons has no template for the language "es-419", so the ' +
+			'description would show as a red link instead of its text. Use es instead.'
+	}, 'THE BUG: es-419 passed the check because the wiki lists it' );
+	// One question per code the wiki knows, and none for the half codes
+	// typed on the way to it, so this costs a request per pause and not one
+	// per keystroke and row.
+	var asked = h.asked();
+	assert.deepStrictEqual( [ 'e', 'es-', 'es-4', 'es-41' ].filter( function ( half ) {
+		return asked.indexOf( half ) !== -1;
+	} ), [], 'no half code is asked about' );
+	assert.ok( asked.indexOf( 'es-419' ) !== -1, 'the whole code is' );
+
+	// A question that went unanswered teaches nothing. Nothing is taken back,
+	// and the box does not ask again by itself, which would go round and
+	// round for as long as the network is down.
+	var quiet = languageBoxHarness( { pt: 'português', 'pt-br': 'português do Brasil' } ),
+		stays = quiet.box( 'pt' );
+	stays.fire( 'focus' );
+	stays.type( 'pt-br' );
+	// Drawn holding pt, then pt and pt-br as they were typed, with nothing
+	// answered yet. Not one more for each key after the hyphen.
+	assert.strictEqual( quiet.requests(), 3, 'one question per whole code' );
+	// And none for a box drawn holding something that is not a language at
+	// all, which the list of languages has already answered for.
+	var stranger = languageBoxHarness( { es: 'español' } );
+	stranger.box( 'xx' );
+	assert.strictEqual( stranger.requests(), 0, 'what is not a language is not asked about' );
+	quiet.tick();
+	quiet.answer( {} );
+	assert.strictEqual( quiet.pending(), 0, 'a failed answer schedules nothing' );
+	stays.fire( 'blur' );
+	assert.deepStrictEqual( { value: stays.getValue(), problem: stays.problemNow() },
+		{ value: 'pt-br', problem: null }, 'unknown is not missing' );
+
+	// A code picked before the typing ever paused is asked about all the
+	// same, and so is one a box is drawn holding, a restored row or a page
+	// read back from the code tab. The answer can come after the box was
+	// left, so it is marked then, for whoever shows the message under it.
+	var spanish = { es: 'español', 'es-formal': 'español (formal)' },
+		typing = languageBoxHarness( spanish ),
+		drawing = languageBoxHarness( spanish ),
+		quick = typing.box( '' ),
+		drawn = drawing.box( 'es-formal' ),
+		heard = 0;
+	drawn.on( 'verdict', function () {
+		heard++;
+	} );
+	quick.fire( 'focus' );
+	quick.type( 'es-formal' );
+	quick.fire( 'blur' );
+	typing.answer( { Es: true, 'Es-formal': false } );
+	drawing.answer( { Es: true, 'Es-formal': false } );
+	assert.deepStrictEqual( {
+		quick: quick.getValue(),
+		marked: !!quick.problemNow() && !!drawn.problemNow(),
+		heard: heard
+	}, { quick: 'es-formal', marked: true, heard: 1 },
+	'asked as typed, asked when drawn, and marked when the answer lands' );
+
+	// Wired where only the browser reaches. The description boxes refuse an
+	// empty code and hear the answer, and so does the preset editor.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.ok( /entry\.lang\.needsCode = true;/.test( source ) &&
+		/entry\.lang\.on\( 'verdict', function \(\) \{\s*row\.refreshStatus\(\);/
+			.test( source ) &&
+		/input\.on\( 'verdict', check \);/.test( source ) &&
+		/fLang\.on\( 'verdict', checkPresetLanguage \);/.test( source ) &&
+		/fLang\.\$input\.on\( 'blur', checkPresetLanguage \);/.test( source ),
+	'the boxes beside the descriptions and in the preset editor are wired' );
+	assert.ok( /lang: entry\.lang\.settledValue\(\)\.trim\(\)\.toLowerCase\(\) \|\|\s*entry\.lang\.lastGood \|\| 'en'/
+		.test( source ), 'and a box emptied by hand writes the last real code' );
+
+	// The description itself, which is what holds the file. Only codes the
+	// text is wrapped in count, and only what Commons has answered.
+	var cache = lib.templateExistsCache,
+		open = '{' + '{',
+		// En as missing too, only so that the description kept as written,
+		// which descriptionList() reads as English, would be caught if it
+		// were judged by the box.
+		answered = { 'Es-419': false, Es: true, 'Pt-br': true, En: false };
+	Object.keys( answered ).forEach( function ( key ) {
+		cache[ key ] = answered[ key ];
+	} );
+	try {
+		var described = [ { lang: 'es-419', text: 'Plaza Bolívar de Caracas' } ];
+		assert.deepStrictEqual( lib.missingLanguages( { descriptions: described } ),
+			[ 'es-419' ], 'THE BUG: nothing at publish time looked at the language' );
+		assert.deepStrictEqual( [
+			// One Commons said it has, and one nobody has asked about yet.
+			lib.missingLanguages( { descriptions: [ { lang: 'pt-br', text: 'Praça' } ] } ),
+			lib.missingLanguages( { descriptions: [ { lang: 'de-formal', text: 'Platz' } ] } ),
+			// The reader's mark for a description kept exactly as written.
+			lib.missingLanguages( { descriptions: [ { lang: '', text: 'As written' } ] } ),
+			// A page written by hand, which the fields do not make.
+			lib.missingLanguages( { raw: open + 'Information}}', descriptions: described } ),
+			// One template, published as it is, which the box does not wrap.
+			lib.missingLanguages( { descriptions: [ { lang: 'es-419',
+				text: open + 'w|Caracas}}' } ] } ),
+			// Nothing to publish at all.
+			lib.missingLanguages( { descriptions: [ { lang: 'es-419', text: ' ' } ] } )
+		], [ [], [], [], [], [], [] ], 'none of these is held against anything' );
+
+		var job = { id: 'a', state: 'stashed', filekey: 'k', stashedSize: 1,
+			meta: { filename: 'Plaza.jpg', descriptions: described,
+				license: 'self|cc-by-sa-4.0', categories: [ 'Caracas' ] } };
+		var report = lib.validateBatch( [ job ], { a: 1 } );
+		assert.deepStrictEqual( report.missingLanguage, [ job ],
+			'the batch check lists it' );
+		assert.strictEqual( lib.describeReport( report ),
+			'1 file is described in a language Commons has no template for',
+			'THE BUG: this said Everything is ready to upload.' );
+	} finally {
+		Object.keys( answered ).forEach( function ( key ) {
+			delete cache[ key ];
+		} );
+	}
+
+	// An emptied box beside a description is the other half. The file kept
+	// its old code while the box showed none, and the next edit of the text
+	// wrote English in its place. The code goes back into the box without
+	// being written again, because the file never stopped carrying it, and a
+	// description kept exactly as written keeps that mark.
+	var row = languageBoxHarness( { es: 'español', en: 'English', fr: 'français' } ),
+		said = [],
+		lang = row.box( 'es' );
+	lang.needsCode = true;
+	lang.onRealChange( function () {
+		said.push( lang.getValue() );
+	} );
+	lang.fire( 'focus' );
+	lang.fire( 'keydown', { which: 8 } );
+	lang.fire( 'blur' );
+	assert.deepStrictEqual( { value: lang.getValue(), written: said,
+		notice: row.notices[ row.notices.length - 1 ] }, {
+		value: 'es', written: [],
+		notice: 'A description needs a language code, so es was put back.'
+	}, 'THE BUG: the box stayed empty and the file went out as English' );
+	// Typed into and emptied again, the file is given the last real code
+	// while the box is empty, and that is the one that comes back.
+	lang.fire( 'focus' );
+	lang.type( 'fr' );
+	lang.setValue( '' );
+	lang.fire( 'blur' );
+	assert.deepStrictEqual( { value: lang.getValue(), lastGood: lang.lastGood },
+		{ value: 'fr', lastGood: 'fr' }, 'the box and the file agree' );
+	// In Settings and in a preset an empty box is an answer, and stays.
+	var settingsBox = row.box( 'es' );
+	settingsBox.fire( 'focus' );
+	settingsBox.fire( 'keydown', { which: 8 } );
+	settingsBox.fire( 'blur' );
+	assert.strictEqual( settingsBox.getValue(), '',
+		'empty in Settings still means the interface language' );
+} );
+
+t( 'a code Commons turns down after the box took it is still taken back when the box is left', function () {
+	// Found 2026-10-17. Typed without a pause, es-419 was taken by the box
+	// before Commons had answered about it, so once the answer was in and
+	// the box was left, it went "back" to es-419 itself. The warning said
+	// to use es and nothing changed. The test above only ever had the
+	// answer arrive before the whole code was typed.
+	var spanish = { en: 'English', es: 'español', fr: 'français',
+			'es-419': 'español de América Latina' },
+		answered = { En: true, Es: true, Fr: true, 'Es-419': false },
+		h = languageBoxHarness( spanish ),
+		written = [],
+		lang = h.box( 'en' );
+	lang.needsCode = true;
+	lang.onRealChange( function () {
+		written.push( lang.getValue() );
+	} );
+	lang.fire( 'focus' );
+	lang.type( 'es-419' );
+	h.answer( answered );
+	lang.fire( 'blur' );
+	assert.deepStrictEqual( {
+		value: lang.getValue(),
+		file: written[ written.length - 1 ],
+		problem: lang.problemNow(),
+		said: h.notices[ h.notices.length - 1 ]
+	}, {
+		value: 'es', file: 'es', problem: null,
+		said: 'Commons has no template for the language "es-419", so the ' +
+			'description would show as a red link instead of its text. Use es instead.'
+	}, 'THE BUG: the box stayed on es-419 under a warning that suggested es' );
+
+	// Emptied by hand instead, the file was given es-419 while the box was
+	// empty. What is put back is the good code, and it is written.
+	var e = languageBoxHarness( spanish ),
+		given = [],
+		emptied = e.box( 'en' );
+	emptied.needsCode = true;
+	emptied.onRealChange( function () {
+		given.push( emptied.settledValue() || emptied.lastGood );
+	} );
+	emptied.fire( 'focus' );
+	emptied.type( 'es-419' );
+	emptied.setValue( '' );
+	e.answer( answered );
+	emptied.fire( 'blur' );
+	assert.deepStrictEqual( {
+		value: emptied.getValue(), file: given.slice( -2 ),
+		said: e.notices[ e.notices.length - 1 ]
+	}, {
+		value: 'es', file: [ 'es-419', 'es' ],
+		said: 'A description needs a language code, so es was put back.'
+	}, 'nor is a code Commons turned down put back into an emptied box' );
+
+	// Where empty is an answer, a code picked out of an empty box goes back
+	// to empty, and not to a code the box held at some other time.
+	var s = languageBoxHarness( spanish ),
+		settingsBox = s.box( 'fr' );
+	settingsBox.setValue( '' );            // the preset stopped naming one
+	settingsBox.fire( 'focus' );
+	settingsBox.type( 'e' );
+	settingsBox.setValue( 'es-419' );      // picked from the menu
+	s.answer( answered );
+	settingsBox.fire( 'blur' );
+	assert.strictEqual( settingsBox.getValue(), '',
+		'THE BUG: Settings kept es-419, and would have stored it' );
+
+	// Beside a description that never had a real code, a late answer is no
+	// reason to say anything. The code stays and its file is held, exactly
+	// as when the answer comes before the box is left.
+	var d = languageBoxHarness( spanish ),
+		fresh = d.box( '' );
+	fresh.needsCode = true;
+	fresh.fire( 'focus' );
+	fresh.type( 'e' );
+	fresh.setValue( 'es-419' );
+	d.answer( answered );
+	fresh.fire( 'blur' );
+	assert.deepStrictEqual( { value: fresh.getValue(), said: d.notices },
+		{ value: 'es-419', said: [] }, 'nothing to go back to, so nothing is promised' );
+} );
+
 /* ------------------------------------------------------------------ log */
 
 t( 'the log can be started again without losing what is happening', function () {
@@ -2029,11 +4349,15 @@ t( 'coordinates copied onto a batch still reach the files themselves', function 
 	var sync = source.slice( source.indexOf( 'function syncExifCoords' ) );
 	assert.ok( /job\.filekey = null/.test( sync ) && /job\.offset = 0/.test( sync ),
 		'and what it does is put the bytes back in the queue' );
+	// Seven since 2026-10-16. Going back from the code tab moves a location
+	// when the page was edited, and since that date it also empties one the
+	// page no longer carries.
 	assert.strictEqual(
-		( source.match( /syncExifCoords\( (job|snapshot\.job) \);/g ) || [] ).length, 6,
+		( source.match( /syncExifCoords\( (job|snapshot\.job) \);/g ) || [] ).length, 7,
 		'the Location field, the preset apply and its undo, the copy and its ' +
-		'undo, and the drop of a coordinate: change this number only with a ' +
-		'reason, because a path that forgets it fails silently' );
+		'undo, the drop of a coordinate, and the way back from the code tab: ' +
+		'change this number only with a reason, because a path that forgets it ' +
+		'fails silently' );
 } );
 
 /* -------------------------------------------- what Commons will refuse */
@@ -2110,6 +4434,212 @@ t( 'an unknown extension list blocks nothing', function () {
 	assert.strictEqual( lib.titleProblem( 'Whatever.mp4', [] ), null );
 	assert.strictEqual( lib.titleProblem( 'Whatever.mp4' ), null );
 } );
+
+t( 'a file type MediaWiki bans is refused anywhere in the name, not only at the end',
+	function () {
+		// Found 2026-10-16. "Logo of Booking.com.svg" passed here, was sent
+		// ahead of time and refused, then sent again at Publish and refused
+		// again, with the name never marked. UploadBase cuts the name at every
+		// dot and refuses it when any part after the first is a banned type.
+		[ [ 'Logo of Booking.com.svg', 'com', 'Logo of Booking com.svg' ],
+			[ 'Boeing 757 of Jet2.com.jpg', 'com', 'Boeing 757 of Jet2 com.jpg' ],
+			[ 'Screenshot of common.js.png', 'js', 'Screenshot of common js.png' ],
+			[ 'Example page.html.png', 'html', 'Example page html.png' ],
+			[ 'Profile of dot.py.png', 'py', 'Profile of dot py.png' ],
+			[ 'Map.xml.png', 'xml', 'Map xml.png' ],
+			[ 'Readme.txt.png', 'txt', 'Readme txt.png' ],
+			[ 'Example.COM.jpg', 'com', 'Example COM.jpg' ]
+		].forEach( function ( c ) {
+			var problem = lib.titleProblem( c[ 0 ], ACCEPTS );
+			assert.ok( problem && problem.indexOf( 'refuses .' + c[ 1 ] + ' anywhere' ) !== -1,
+				'THE BUG: ' + c[ 0 ] + ' -> ' + problem );
+			assert.ok( problem.indexOf( 'as in "' + c[ 2 ] + '"' ) !== -1,
+				'and it says what to write instead: ' + problem );
+		} );
+		assert.ok( /those dots as spaces or hyphens, as in "a com\.b com\.jpg"/.test(
+			lib.titleProblem( 'a.com.b.com.jpg', ACCEPTS ) ),
+		'every such dot is named, and only those' );
+		assert.ok( lib.titleProblem( 'Logo of Booking.com.svg' ),
+			'the banned types do not come from siteinfo, so an unknown list of ' +
+			'accepted ones does not switch them off' );
+		assert.ok( /does not accept \.mp4/.test( lib.titleProblem( 'Logo.com.mp4', ACCEPTS ) ),
+			'and the checks that were here first still speak first' );
+		// Whole parts, in lower case and untrimmed, as MediaWiki compares them.
+		// The space before the extension is how the files already on Commons
+		// with such names were uploaded, and the server takes it.
+		[ 'Booking.com .jpg', 'Booking.com logo.svg', 'Booking.community.jpg',
+			'Data.json.png', 'U.S.A.jpg', 'Paris. 2019.jpg', 'St. John.jpg',
+			'v1.2 scan.jpg', 'com.jpg', 'Rio Orinoco at dawn.jpg'
+		].forEach( function ( name ) {
+			assert.strictEqual( lib.titleProblem( name, ACCEPTS ), null,
+				name + ' is a name Commons accepts' );
+		} );
+	} );
+
+/*
+ * The two lists a name is checked against, the check itself and the folder
+ * filter, cut out of the source and run against a wiki that answers what the
+ * test says.
+ *
+ * Each request for a list takes the next answer queued for it. An Error is a
+ * request that failed, and a promise is an answer still on its way. The
+ * question about who holds each title always fails here, because its own
+ * pump() would hide whether the check of the lists woke the queue. Timers
+ * are recorded and not run, so the test says when the clock moves.
+ */
+function nameListsHarness( answers, jobs ) {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	var body = [
+		cut( '\tvar siteLimits = null,',
+			'\t/*\n\t * The name Commons refuses before it refuses it.' ),
+		cut( '\t// The request while it is out, shared for the reason siteLimitsAsked is.',
+			'\t/*\n\t * Titles that Commons has thrown away before.' ),
+		cut( '\tfunction uploadable( files ) {', '\tfunction pickFolderByInput() {' ),
+		cut( '\tvar namesAgain = null,',
+			'\t/* ------------------------------------------------------------- settings */' )
+	].join( '\n' );
+	// The real wait, read from the script, so the test follows it.
+	var backoff = JSON.parse( /\bBACKOFF = (\[[\d, ]+\])/.exec( source )[ 1 ] );
+	var state = { asked: { siteinfo: 0, blacklist: 0, titles: 0 }, timers: [],
+		pumps: 0, log: [] };
+	// A native promise dressed as the jQuery one the code expects.
+	function jq( p ) {
+		return {
+			then: function ( ok, fail ) {
+				return jq( p.then( ok, fail ) );
+			},
+			always: function ( fn ) {
+				p.then( fn, fn );
+				return this;
+			}
+		};
+	}
+	var $ = {
+		Deferred: function () {
+			var value;
+			return {
+				resolve: function ( v ) {
+					value = v;
+					return this;
+				},
+				promise: function () {
+					return jq( Promise.resolve( value ) );
+				}
+			};
+		},
+		when: function () {
+			return jq( Promise.all( Array.prototype.map.call( arguments, function ( a ) {
+				return new Promise( function ( resolve, reject ) {
+					a.then( resolve, reject );
+				} );
+			} ) ) );
+		}
+	};
+	var api = { get: function ( params ) {
+		var kind = params.meta === 'siteinfo' ? 'siteinfo' :
+				params.titles === 'MediaWiki:Titleblacklist' ? 'blacklist' : 'titles',
+			next = ( answers[ kind ] || [] ).shift();
+		state.asked[ kind ]++;
+		if ( next && typeof next.then === 'function' ) {
+			return jq( next );
+		}
+		return jq( next && !( next instanceof Error ) ?
+			Promise.resolve( next ) : Promise.reject( 'http' ) );
+	} };
+	return new Function( 'state', 'jobs', 'lib', '$', 'api', 'backoff', [
+		'var blobs = {}, rows = {}, STATES = lib.STATES, BACKOFF = backoff,',
+		'    titleBlacklist = null;',
+		'var setTimeout = function ( fn, ms ) {',
+		'    var timer = { fn: fn, ms: ms }; state.timers.push( timer ); return timer; };',
+		'var clearTimeout = function ( timer ) {',
+		'    var at = state.timers.indexOf( timer );',
+		'    if ( at !== -1 ) { state.timers.splice( at, 1 ); } };',
+		'function markNameClashes() {}',
+		'function extensionOf( name ) { return lib.extensionOf( name ); }',
+		'function parseTitleBlacklist( text ) { return lib.parseTitleBlacklist( text ); }',
+		'function titleProblem( name, allowed ) { return lib.titleProblem( name, allowed ); }',
+		// The loaded list, as the real one reads it when it is given no rules.
+		'function blacklistedName( name ) {',
+		'    return titleBlacklist ? lib.blacklistedName( name, titleBlacklist ) : null; }',
+		'function deletedVersions() { return $.Deferred().resolve( 0 ).promise(); }',
+		'function saveJob() {}',
+		'function logEvent( text ) { state.log.push( text ); }',
+		'function updateSummary() {}',
+		'function pump() { state.pumps++; }',
+		body,
+		'state.checkTitles = checkTitles;',
+		'state.loadSiteLimits = loadSiteLimits;',
+		'state.loadTitleBlacklist = loadTitleBlacklist;',
+		'state.uploadable = uploadable;',
+		'state.kept = function () { return { siteLimits: siteLimits,',
+		'    titleBlacklist: titleBlacklist }; };',
+		'return state;'
+	].join( '\n' ) )( state, jobs || [], lib, $, api, backoff );
+}
+
+/** Wait until every promise the stubs above started has run its course. */
+function settle() {
+	return new Promise( function ( resolve ) {
+		setImmediate( resolve );
+	} );
+}
+
+/** An answer still on its way, which arrives when the test opens it. */
+function gate() {
+	var open,
+		answer = new Promise( function ( resolve ) {
+			open = resolve;
+		} );
+	answer.open = open;
+	return answer;
+}
+
+var SITEINFO = { query: { fileextensions: [ { ext: 'JPG' }, { ext: 'png' } ],
+	general: { maxuploadsize: 4294967296 } } };
+
+ta( 'a siteinfo request that failed is asked again, not kept as the answer',
+	function () {
+		// Found 2026-10-16. A failed request was stored as the answer, no
+		// accepted types and no size limit, and every later check took it
+		// without asking. For the rest of the session the .xmp, .aae and .cr2
+		// of a camera folder were kept and sent ahead of time to be refused.
+		var wiki = nameListsHarness( { siteinfo: [ new Error( 'lost' ), SITEINFO ] } ),
+			first = wiki.loadSiteLimits(),
+			second = wiki.loadSiteLimits(),
+			folder = [ { name: 'a.jpg' }, { name: 'a.xmp' }, { name: 'b.CR2' } ];
+		assert.strictEqual( wiki.asked.siteinfo, 1,
+			'two checks in the same moment share one request' );
+		return Promise.all( [ first, second ] ).then( function ( got ) {
+			assert.deepStrictEqual( got[ 0 ], { extensions: [], maxSize: 0 },
+				'a failure still answers, and its answer blocks nothing' );
+			assert.deepStrictEqual( got[ 1 ], got[ 0 ] );
+			assert.strictEqual( wiki.kept().siteLimits, null, 'and it is not kept' );
+			assert.strictEqual( wiki.uploadable( folder ).length, 3,
+				'so a folder picked now keeps every file, as before anything is known' );
+			return wiki.loadSiteLimits();
+		} ).then( function ( limits ) {
+			assert.strictEqual( wiki.asked.siteinfo, 2,
+				'THE BUG: the failure was kept, and this check asked nothing' );
+			assert.deepStrictEqual( limits.extensions, [ 'jpg', 'png' ] );
+			assert.ok( lib.titleProblem( 'Holiday 0001.cr2', limits.extensions ),
+				'so the raw file is caught again' );
+			assert.deepStrictEqual( wiki.uploadable( folder ).map( function ( file ) {
+				return file.name;
+			} ), [ 'a.jpg' ], 'and the folder filter is back' );
+			return wiki.loadSiteLimits();
+		} ).then( function ( limits ) {
+			assert.strictEqual( wiki.asked.siteinfo, 2,
+				'an answer that arrived is kept and not asked for again' );
+			assert.strictEqual( limits.maxSize, 4294967296 );
+		} );
+	} );
 
 /* --------------------------------------------------- overwriting other files */
 
@@ -2206,6 +4736,46 @@ t( 'an object keyed by name is accepted too', function () {
 			isDefault: false } ] );
 } );
 
+t( 'categories written by hand as one name still come out as categories', function () {
+	// Found 2026-10-16. "categories": "Rivers" in the Default preset was
+	// copied onto every new file as it stood, and the page builder called
+	// forEach on it. The row threw as it opened, every time it was clicked,
+	// and Publish stopped the file with a TypeError instead of uploading it.
+	var cat = '[' + '[Category:',
+		presets = lib.parsePresets( JSON.stringify( [
+			{ name: 'Default', isDefault: true, meta: { license: 'self|cc-by-sa-4.0',
+				categories: 'Rivers' } },
+			{ name: 'Several', meta: { categories: 'Rivers|' + cat + 'Caracas]]\nOrinoco' } },
+			{ name: 'Odd', meta: { categories: { a: 1 }, author: 'W' } },
+			{ name: 'Mixed', meta: { categories: [ 'Rivers', 7, '', null ] } }
+		] ) );
+	assert.deepStrictEqual( presets.map( function ( preset ) {
+		return preset.meta.categories;
+	} ), [ [ 'Rivers' ], [ 'Rivers', 'Caracas', 'Orinoco' ], undefined, [ 'Rivers' ] ],
+	'read the way a list of names is read, and what is not a name is left out' );
+	assert.deepStrictEqual( presets[ 2 ].meta, { author: 'W' },
+		'and the rest of a preset is kept, not thrown away with it' );
+	assert.strictEqual( presets[ 0 ].isDefault, true );
+
+	var meta = { filename: 'Orinoco.jpg', descriptions: [ { lang: 'es', text: 'El río' } ] };
+	lib.applyPreset( meta, presets[ 0 ] );
+	var page = lib.buildWikitextFromFields( { meta: meta } );
+	assert.ok( page.indexOf( cat + 'Rivers]]' ) !== -1, 'THE BUG: this threw' );
+
+	// A file stored while such a preset was applied holds the text itself,
+	// and the page is still built from it.
+	assert.ok( lib.buildWikitextFromFields( { meta: { categories: 'Rivers|Orinoco',
+		descriptions: [ { lang: 'es', text: 'El río' } ] } } )
+		.indexOf( cat + 'Rivers]]\n' + cat + 'Orinoco]]' ) !== -1,
+	'THE BUG: a stored job with the text threw on every publish' );
+	assert.doesNotThrow( function () {
+		lib.buildWikitextFromFields( { meta: { categories: { a: 1 } } } );
+	} );
+	// The list the category widget makes is written as it always was.
+	assert.ok( lib.buildWikitextFromFields( { meta: { categories: [ 'A', 'B' ] } } )
+		.indexOf( cat + 'A]]\n' + cat + 'B]]' ) !== -1 );
+} );
+
 t( 'an edited preset that empties a field stops carrying it', function () {
 	// The editor builds through presetFromMeta, so clearing a box means
 	// "this preset no longer sets that", not "set it to empty".
@@ -2221,6 +4791,76 @@ t( 'an edited preset that empties a field stops carrying it', function () {
 t( 'an empty category list is not carried either', function () {
 	var preset = lib.presetFromMeta( 'p', { categories: [], author: 'W' } );
 	assert.strictEqual( preset.meta.categories, undefined );
+} );
+
+t( 'a preset that sets only the language leaves every description alone', function () {
+	// Found 2026-10-16. A preset made with the language set to es and the
+	// Description box left empty was saved holding one empty Spanish
+	// description, because the editor turns its Description box into a list
+	// whenever the language changes, and only an empty array counted as
+	// empty. Applied to three hundred described files it emptied every one.
+	// Clearing the box of an existing preset, or saving the fields of a row
+	// with nothing typed into it yet, did the same.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var from = source.indexOf( 'base = $.extend( {}, meta, typed );' ),
+		to = source.indexOf( 'var made = presetFromMeta( name, base ),' );
+	assert.ok( from !== -1 && to > from, 'could not cut the editor save' );
+	// The editor's own Save, from the form to the preset it is about to keep.
+	var save = new Function( 'meta', 'typed', 'syncDescriptionFields', '$',
+		'var base;\n' + source.slice( from, to ) + '\nreturn base;' );
+	var jq = { extend: function ( target ) {
+		[].slice.call( arguments, 1 ).forEach( function ( more ) {
+			Object.keys( more ).forEach( function ( key ) {
+				if ( more[ key ] !== undefined ) {
+					target[ key ] = more[ key ];
+				}
+			} );
+		} );
+		return target;
+	} };
+	function saved( meta, typed ) {
+		var form = jq.extend( { template: '', description: '', date: '', source: '',
+			author: '', license: '', licenseCustom: '', lang: '', categories: [],
+			location: '', extra: '' }, typed );
+		return lib.presetFromMeta( 'Museo Alejandro Otero',
+			save( meta, form, lib.syncDescriptionFields, jq ) ).meta;
+	}
+	assert.deepStrictEqual( [
+		saved( {}, { lang: 'es', categories: [ 'Museo Alejandro Otero' ] } ),
+		saved( { description: 'Old', lang: 'es',
+			descriptions: [ { lang: 'es', text: 'Old' } ] }, { lang: 'es' } ),
+		lib.presetFromMeta( '', { description: '', lang: 'en',
+			descriptions: [ { lang: 'en', text: ' ' } ], author: 'W' } ).meta
+	], [
+		{ lang: 'es', categories: [ 'Museo Alejandro Otero' ] },
+		{ lang: 'es' },
+		{ lang: 'en', author: 'W' }
+	], 'THE BUG: an empty description was kept as a list of one' );
+
+	// Presets already saved in that shape are on users' own pages, so the
+	// list is left out when one is applied, and the language it carries
+	// relabels the first description without touching any text.
+	var meta = { description: 'Plaza Bolívar', lang: 'en',
+		descriptions: [ { lang: 'en', text: 'Plaza Bolívar' },
+			{ lang: 'fr', text: 'Place Bolívar' } ] };
+	var written = lib.applyPreset( meta, { name: 'Old shape', meta: {
+		descriptions: [ { lang: 'es', text: '' } ], lang: 'es',
+		categories: [ 'Museo Alejandro Otero' ] } } );
+	assert.deepStrictEqual( {
+		written: written, description: meta.description,
+		descriptions: meta.descriptions
+	}, {
+		written: [ 'lang', 'categories' ], description: 'Plaza Bolívar',
+		descriptions: [ { lang: 'es', text: 'Plaza Bolívar' },
+			{ lang: 'fr', text: 'Place Bolívar' } ]
+	}, 'THE BUG: every file it touched lost its descriptions' );
+
+	// The guard on copying from a row asks the same question.
+	assert.deepStrictEqual( [
+		lib.hasCopyableMeta( { descriptions: [ { lang: 'en', text: '  ' } ] } ),
+		lib.hasCopyableMeta( { descriptions: [ { lang: 'en', text: 'Río' } ] } )
+	], [ false, true ], 'a list with nothing written in it is nothing to copy' );
 } );
 
 /* ------------------------------------------------------------ validation */
@@ -2342,6 +4982,87 @@ t( 'a rule that is not about uploading a file is left out', function () {
 	assert.ok( lib.blacklistedName( 'Qux 1.jpg', rules ) );
 	assert.strictEqual( lib.blacklistedName( 'Foo 1.jpg', rules ), null );
 } );
+
+t( 'a refused name is told what its own rule is about, not that it is too generic',
+	function () {
+		// Found 2026-10-16. Every hit said the name was too generic and to
+		// describe the picture instead, so a name that described the picture
+		// already stayed refused however it was described again. These are
+		// real lines of MediaWiki:Titleblacklist, the long ones cut down.
+		var rules = lib.parseTitleBlacklist( [
+			' .*\\x{00AD}.* <casesensitive|errmsg=titleblacklist-custom-hidden-char> # Soft-hyphen',
+			' .*[\\x{2000}-\\x{200B}].* <casesensitive|errmsg=titleblacklist-custom-hidden-char> # NBSP and other unusual spaces',
+			' .*[\\x{E000}-\\x{F8FF}\\x{40000}-\\x{10FFFF}].* <casesensitive|errmsg=titleblacklist-custom-hidden-char> # Private Use Area',
+			' File:DSC.[\\d\\s]+\\.JPG  <reupload|errmsg=titleblacklist-custom-filename>  # (Nikon, Fuji, Polaroid)',
+			' File:\\d+px-.* <reupload|casesensitive|errmsg=titleblacklist-custom-thumbnail>',
+			' File:.*(\\,|\\.)(a?png|jp[egs]g?)(\\ |\\,)?\\.(a?png|jp[egs]g?) <reupload | errmsg=titleblacklist-custom-double-extension>',
+			' File:.*\'{2,}.* <reupload|errmsg=titleblacklist-custom-double-apostrophe>',
+			' File:.*\\s(\\,|\\.)(a?png|jp[egs]g?) <reupload | errmsg=titleblacklist-custom-space>',
+			' .*출장.*'
+		].join( '\n' ) );
+		assert.deepStrictEqual( rules.map( function ( rule ) {
+			return rule.errmsg;
+		} ), [ 'titleblacklist-custom-hidden-char', 'titleblacklist-custom-hidden-char',
+			'titleblacklist-custom-hidden-char', 'titleblacklist-custom-filename',
+			'titleblacklist-custom-thumbnail', 'titleblacklist-custom-double-extension',
+			'titleblacklist-custom-double-apostrophe', 'titleblacklist-custom-space', '' ],
+		'the message each rule names is kept, with spaces around the bar or not' );
+		function said( name ) {
+			var text = lib.blacklistedName( name, rules );
+			assert.ok( text, name + ' is refused' );
+			assert.ok( !/too generic|Describe what the picture/.test( text ),
+				'THE BUG: ' + name + ' -> ' + text );
+			return text;
+		}
+		// A hidden character is named, and where it is, because the box
+		// cannot show it.
+		var soft = said( 'Plaza Bol\u00ADivar de Caracas.jpg' );
+		assert.ok( /\(Soft-hyphen\), because it holds a character that Commons does not allow in names, U\+00AD, right after "Plaza Bol"/
+			.test( soft ), soft );
+		assert.ok( /U\+200B, right after "A zero"/.test( said( 'A zero\u200Bwidth name.jpg' ) ) );
+		assert.ok( /U\+200B, at its very start/.test( said( '\u200BLeading space.jpg' ) ) );
+		assert.ok( /U\+F0000, right after "Emoji "/.test( said( 'Emoji \uDB80\uDC00 plane.jpg' ) ),
+			'a character outside the first plane is named by its own code point' );
+		// Only the twenty characters in front of it, counted whole, here an
+		// emoji and nineteen letters.
+		var smiley = '\uD83D\uDE00abcdefghijklmnopqrs';
+		assert.ok( said( 'Long ' + smiley + '\u00AD name.jpg' )
+			.indexOf( 'right after "' + smiley + '"' ) !== -1, 'and no emoji is cut in half' );
+		assert.ok( /800px-/.test( said( '800px-Plaza Bolivar de Caracas.jpg' ) ) );
+		assert.ok( /two file extensions/.test( said( 'Plaza Bolivar de Caracas.jpg.png' ) ) );
+		assert.ok( /two apostrophes in a row/.test(
+			said( 'Plaza O\'\'Higgins en Santiago.jpg' ) ) );
+		assert.ok( /space just before the extension/.test( said( 'Plaza Bolivar .jpg' ) ) );
+		// No message of its own, here the Korean for a business trip, kept out
+		// against spam. The entry is what shows which word it caught.
+		assert.ok( said( 'Busan 출장 Haeundae.jpg' )
+			.indexOf( 'the entry ".*출장.*"' ) !== -1 );
+		assert.ok( /an entry of the wiki's title blacklist/.test( lib.blacklistedName(
+			'Anything.jpg', [ { re: /^File:Anything\.jpg$/, comment: '' } ] ) ),
+		'and a rule with no pattern kept says so without one' );
+		assert.strictEqual( lib.blacklistedName( 'DSC_0042.JPG', rules ),
+			'Commons refuses this name: it is a name the wiki blacklists as too ' +
+			'generic (Nikon, Fuji, Polaroid). Describe what the picture shows instead.',
+			'a camera default keeps the sentence written for it' );
+		// The key of the SVG renditions is written with capitals on the wiki.
+		// Its rule needs a regular expression feature this engine lacks, so it
+		// is built here.
+		assert.ok( /original SVG/.test( lib.blacklistedName( '800px-Flag.svg.png', [ {
+			re: /^File:\d+px-.*\.svg\.png$/, comment: '',
+			errmsg: 'titleblacklist-custom-SVG-thumbnail' } ] ) ) );
+		// The same keys come back from the server inside the brackets.
+		var thumb = lib.uploadErrorText( 'titleblacklist-forbidden',
+			{ error: { info: '⧼titleblacklist-custom-thumbnail⧽' } } );
+		assert.ok( /800px-/.test( thumb ) && /Then press Retry\.$/.test( thumb ) &&
+			!/too generic/.test( thumb ), thumb );
+		assert.ok( /original SVG/.test( lib.uploadErrorText( 'titleblacklist-forbidden',
+			{ error: { info: '⧼titleblacklist-custom-SVG-thumbnail⧽' } } ) ),
+		'whatever the case of the key' );
+		assert.ok( /too generic/.test( lib.uploadErrorText( 'titleblacklist-forbidden',
+			{ error: { info: '⧼titleblacklist-custom-filename⧽' } } ) ) );
+		assert.ok( /too generic/.test( lib.uploadErrorText( 'titleblacklist-forbidden' ) ),
+			'and the bare code still reads as a sentence' );
+	} );
 
 t( 'a file being published cannot be edited, one being uploaded can', function () {
 	var source = fs.readFileSync(
@@ -2472,6 +5193,146 @@ t( 'no camera folder is transferred before its names have been checked', functio
 		'a refused name is a problem with the name, not one more upload error' );
 } );
 
+var BLACKLIST = { query: { pages: [ { revisions: [ { slots: { main: {
+	content: ' File:DSC.[\\d\\s]+\\.JPG <reupload|errmsg=' +
+		'titleblacklist-custom-filename> # (Nikon, Fuji)' } } } ] } ] } };
+
+ta( 'a blacklist that did not arrive leaves the names unchecked and is asked for again',
+	function () {
+		// Found 2026-10-16. One failed request for MediaWiki:Titleblacklist was
+		// kept as the answer, an empty list, until the page was reloaded, and
+		// every name judged against it was called checked. The pre-stash, which
+		// ignores Pause, then sent each DSC_0042.JPG in full and Commons refused
+		// it afterwards, the very thing nameChecked was added to prevent.
+		var fresh = { id: 'a', state: 'new', meta: { filename: 'DSC_0042.JPG' } },
+			restored = { id: 'b', state: 'new', nameChecked: true,
+				nameProblem: 'refused when it was last asked',
+				meta: { filename: 'DSC_0043.JPG' } },
+			list = [ fresh, restored ],
+			wiki = nameListsHarness( { siteinfo: [ SITEINFO ],
+				blacklist: [ new Error( 'lost' ), new Error( 'lost' ), BLACKLIST ] }, list );
+		function waits() {
+			return wiki.timers.map( function ( timer ) {
+				return timer.ms;
+			} );
+		}
+		// A restored batch and a rename in the same moment.
+		wiki.checkTitles( list );
+		wiki.checkTitles( [ fresh ] );
+		assert.strictEqual( wiki.asked.blacklist, 1, 'one request between them' );
+		return settle().then( function () {
+			assert.strictEqual( wiki.kept().titleBlacklist, null,
+				'THE BUG: the failure was kept as the list' );
+			assert.strictEqual( fresh.nameChecked, false,
+				'and a name judged against no list was called checked, ' +
+				'which is what lets the pre-stash send it' );
+			assert.strictEqual( fresh.nameProblem, null,
+				'and a list that never came refuses nothing' );
+			assert.strictEqual( restored.nameChecked, false );
+			assert.strictEqual( restored.nameProblem, 'refused when it was last asked',
+				'what was already known about the name is not thrown away' );
+			assert.deepStrictEqual( waits(), [ 5000 ],
+				'looked at again once, after the wait an upload backs off by' );
+			assert.strictEqual( wiki.pumps, 0, 'nothing became ready to send' );
+			// Typed while the second look is booked.
+			wiki.checkTitles( [ fresh ] );
+			return settle();
+		} ).then( function () {
+			assert.strictEqual( wiki.asked.blacklist, 1,
+				'nothing is asked in between, a keystroke at a time' );
+			assert.deepStrictEqual( waits(), [ 5000 ] );
+			wiki.timers.shift().fn();
+			return settle();
+		} ).then( function () {
+			assert.strictEqual( wiki.asked.blacklist, 2,
+				'the failure was not kept, so the booked look asks again' );
+			assert.deepStrictEqual( waits(), [ 15000 ],
+				'and waits longer while the wiki does not answer' );
+			wiki.timers.shift().fn();
+			return settle();
+		} ).then( function () {
+			assert.strictEqual( wiki.asked.blacklist, 3 );
+			list.forEach( function ( job ) {
+				assert.strictEqual( job.nameChecked, true, job.meta.filename );
+				assert.ok( /too generic \(Nikon, Fuji\)/.test( job.nameProblem || '' ),
+					job.meta.filename + ' -> ' + job.nameProblem );
+			} );
+			assert.deepStrictEqual( waits(), [], 'nothing is booked any more' );
+			assert.ok( wiki.pumps > 0, 'and the queue is told the names are in, ' +
+				'since the answer about the titles may have come first' );
+			wiki.checkTitles( [ fresh ] );
+			return settle();
+		} ).then( function () {
+			assert.strictEqual( wiki.asked.blacklist, 3,
+				'a list that arrived is kept and not asked for again' );
+			// The lists arriving by another way while a look is booked. A check
+			// made in between asked for the blacklist again, and that answer
+			// lands after the first check has booked its second look.
+			var siteinfo = gate(),
+				late = gate(),
+				one = { id: 'c', state: 'new', meta: { filename: 'DSC_0044.JPG' } },
+				two = { id: 'd', state: 'new', meta: { filename: 'DSC_0045.JPG' } },
+				both = [ one ],
+				race = nameListsHarness( { siteinfo: [ siteinfo ],
+					blacklist: [ new Error( 'lost' ), late ] }, both );
+			race.checkTitles( [ one ] );
+			return settle().then( function () {
+				both.push( two );
+				race.checkTitles( [ two ] );
+				siteinfo.open( SITEINFO );
+				return settle();
+			} ).then( function () {
+				assert.strictEqual( race.asked.siteinfo, 1 );
+				assert.strictEqual( race.asked.blacklist, 2 );
+				assert.strictEqual( one.nameChecked, false );
+				assert.strictEqual( race.timers.length, 1, 'a second look is booked' );
+				late.open( BLACKLIST );
+				return settle();
+			} ).then( function () {
+				assert.strictEqual( race.timers.length, 0, 'and taken at once' );
+				[ one, two ].forEach( function ( job ) {
+					assert.strictEqual( job.nameChecked, true, job.meta.filename );
+					assert.ok( /too generic/.test( job.nameProblem || '' ),
+						job.meta.filename + ' -> ' + job.nameProblem );
+				} );
+			} );
+		} );
+	} );
+
+ta( 'a name is not called checked while the file types Commons takes have not arrived',
+	function () {
+		// The other list a name waits for. In the group above siteinfo always
+		// answers, so a check that waited for the blacklist alone passed it.
+		// Found 2026-10-17 by mutation. Without this half, a raw file picked
+		// while siteinfo was failing would be judged against no list of types,
+		// called checked, never looked at again, and sent ahead of time for
+		// Commons to refuse.
+		var raw = { id: 'r', state: 'new', meta: { filename: 'Holiday 0001.cr2' } },
+			list = [ raw ],
+			wiki = nameListsHarness( { siteinfo: [ new Error( 'lost' ), SITEINFO ],
+				blacklist: [ BLACKLIST ] }, list );
+		wiki.checkTitles( list );
+		return settle().then( function () {
+			assert.ok( wiki.kept().titleBlacklist && !wiki.kept().siteLimits,
+				'the blacklist arrived and the file types did not' );
+			assert.strictEqual( raw.nameChecked, false,
+				'THE BUG: a name judged against no list of types was called checked' );
+			assert.deepStrictEqual( wiki.timers.map( function ( timer ) {
+				return timer.ms;
+			} ), [ 5000 ], 'so it is looked at again' );
+			assert.strictEqual( wiki.pumps, 0, 'and nothing became ready to send' );
+			wiki.timers.shift().fn();
+			return settle();
+		} ).then( function () {
+			assert.strictEqual( wiki.asked.siteinfo, 2, 'the types are asked for again' );
+			assert.strictEqual( wiki.asked.blacklist, 1, 'and the list that came is not' );
+			assert.strictEqual( raw.nameChecked, true, 'both lists are in, so it is checked' );
+			assert.ok( /does not accept \.cr2/.test( raw.nameProblem || '' ),
+				'and the raw file is refused before a byte of it moves (' + raw.nameProblem + ')' );
+			assert.strictEqual( wiki.timers.length, 0, 'nothing is booked any more' );
+		} );
+	} );
+
 t( 'the blacklist answer is turned into words', function () {
 	var text = lib.uploadErrorText( 'titleblacklist-forbidden',
 		{ error: { info: '⧼titleblacklist-custom-filename⧽' } } );
@@ -2528,6 +5389,105 @@ t( 'the bytes go up before the file has been described', function () {
 	assert.ok( pump.indexOf( 'jobs.filter( ready )' ) <
 		pump.indexOf( 'jobs.filter( stashEligible )' ),
 		'a file that can be finished must not wait behind one sent ahead' );
+} );
+
+t( 'nothing is sent ahead of time before the settings say whether to', function () {
+	// Found 2026-10-16. The kept bytes come back out of storage before the
+	// settings page answers, and with no settings yet prestashWanted() said
+	// yes, so every reload sent up to three files for somebody who had
+	// switched sending ahead off. runPump() stands in its own prestashWanted,
+	// so no test of the queue could see it. These run the real ones.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	var wanted = cut( '\tfunction prestashWanted() {',
+		'\t/**\n\t * Whether this file\'s bytes could usefully be sent right now.' );
+	// The gate the queue asks before it sends anything ahead of time.
+	var gate = new Function( 'lib', [
+		'var settings = null, sessionLost = false, STATES = lib.STATES,',
+		'	SETTLE_MS = 6000, blobs = { a: {} }, prestashing = {},',
+		'	fullyStashed = lib.fullyStashed;',
+		'function exifCoordEdits() { return false; }',
+		wanted,
+		cut( '\tfunction stashEligible( job ) {', '\t/**\n\t * Send one file to the stash' ),
+		'return { use: function ( value ) { settings = value; },',
+		'	eligible: stashEligible };'
+	].join( '\n' ) )( lib );
+	// Kept in the browser since yesterday, bound, its name checked, not sent.
+	var job = { id: 'a', state: 'new', nameChecked: true, meta: { filename: 'A.jpg' } };
+	assert.strictEqual( gate.eligible( job ), false, 'not while the settings are on their way' );
+	gate.use( { prestash: false } );
+	assert.strictEqual( gate.eligible( job ), false, 'nor once they say no' );
+	// A settings page that does not exist yet reads as the defaults.
+	gate.use( lib.parseSettings( '{}' ) );
+	assert.strictEqual( gate.eligible( job ), true,
+		'and the moment they say yes, which is what they say by default' );
+
+	// So the queue has to be looked at again once they are in, or the files
+	// restored at start-up wait for something else to wake it.
+	var calls = [];
+	function now( value ) {
+		return { then: function ( done ) {
+			var next = done( value );
+			return next && next.then ? next : now( next );
+		} };
+	}
+	new Function( 'calls', 'now', [
+		'var dialog = null, settings = null, jobs = [], rows = {}, defaults = {},',
+		'	document = {};',
+		'function $() {',
+		'	var self = { text: function () { return self; },',
+		'		empty: function () { return self; }, append: function () { return self; } };',
+		'	return self;',
+		'}',
+		'$.extend = function ( into ) { return into; };',
+		'function buildWorkspace() { return { content: { $element: {} } }; }',
+		'function updateFolderBar() {}',
+		'function loadSettings() { settings = { prestash: true }; return now( settings ); }',
+		'function settleDefaultLanguage() {}',
+		'function refreshLicenseOptions() {}',
+		"function applySettings() { calls.push( 'applied' ); }",
+		"function pump() { calls.push( settings ? 'pumped' : 'pumped too early' ); }",
+		'function loadPresets() { return now(); }',
+		'function appendRow() {}',
+		'function updateSummary() {}',
+		cut( '\tfunction mountWorkspace() {',
+			'\t/** Everywhere else, the entry points are ordinary links to that page. */' ),
+		'mountWorkspace();'
+	].join( '\n' ) )( calls, now );
+	assert.deepStrictEqual( calls, [ 'applied', 'pumped' ],
+		'once the settings are applied, the queue is pumped' );
+
+	// And the one header a session gets is not written from the defaults,
+	// where it would now say that sending ahead of time is off.
+	var lines = [];
+	var header = new Function( 'lines', [
+		"var settings = null, logHeaderWritten = false, SCRIPT_VERSION = 'dev',",
+		"	CONCURRENCY = 3, keepBytesWanted = true, navigator = { userAgent: '' };",
+		"var mw = { config: { get: function () { return 'Someone'; } } };",
+		"function humanBytes( n ) { return n + 'B'; }",
+		'function chunkBytes() { return 1; }',
+		'function orderWanted() { return true; }',
+		'function logEvent( text, facts ) {',
+		"	lines.push( text + ' prestash=' + facts.prestash );",
+		'}',
+		wanted,
+		cut( '\tfunction logHeader() {',
+			'\t/**\n\t * Forget why a file stopped, and stop treating it as stopped.' ),
+		'return { use: function ( value ) { settings = value; }, write: logHeader };'
+	].join( '\n' ) )( lines );
+	header.write();
+	assert.deepStrictEqual( lines, [], 'nothing while the settings are on their way' );
+	header.use( lib.parseSettings( '{}' ) );
+	header.write();
+	header.write();
+	assert.deepStrictEqual( lines, [ 'session prestash=on' ],
+		'and then once, saying what the run really is' );
 } );
 
 t( 'a file already in the stash is never asked for again', function () {
@@ -2647,6 +5607,244 @@ t( 'the box stops deleting a note as it is typed', function () {
 		'one expression, shared, so the filter and the check cannot drift apart' );
 } );
 
+/*
+ * restrictDateInput(), run rather than read.
+ *
+ * Both of the ways it went wrong were about events. A value written by code
+ * was filtered as if it had been typed, and a box that was only entered and
+ * left was treated as edited. A grep sees neither, so the real function is
+ * cut out of the source and driven through a stand-in that keeps the order
+ * OOUI 0.54.2 keeps, the version Commons served on 2026-10-16. setValue emits
+ * change at once and only when the value differs, and the widget's own
+ * handler for an edit, bound in its constructor before anything else, reads
+ * the box back AT ONCE and then again a tick later (InputWidget#onEdit, since
+ * OOUI 0.48.2). A first version of this stand-in only read it a tick later,
+ * and a fix that leaned on that order passed here while it let typed dates
+ * nobody may type straight through on Commons.
+ */
+function dateBox( given ) {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	// Each piece ends where it ends, so moving a neighbour does not break it.
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b + to.length );
+	}
+	var state = { notices: [], saved: [], syncing: false },
+		dom = String( given || '' ),
+		ticks = [],
+		domListeners = {},
+		changeListeners = [];
+	function fire( name ) {
+		( domListeners[ name ] || [] ).slice().forEach( function ( fn ) {
+			fn( { type: name } );
+		} );
+	}
+	function settle() {
+		while ( ticks.length ) {
+			ticks.shift()();
+		}
+	}
+	var box = {
+		value: dom,
+		$input: {
+			attr: function () {
+				return box.$input;
+			},
+			val: function ( value ) {
+				if ( value === undefined ) {
+					return dom;
+				}
+				dom = String( value );
+				return box.$input;
+			},
+			on: function ( names, fn ) {
+				names.split( ' ' ).forEach( function ( name ) {
+					( domListeners[ name ] = domListeners[ name ] || [] ).push( fn );
+				} );
+				return box.$input;
+			}
+		},
+		on: function ( name, fn ) {
+			if ( name === 'change' ) {
+				changeListeners.push( fn );
+			}
+			return box;
+		},
+		getValue: function () {
+			return box.value;
+		},
+		setValue: function ( value ) {
+			value = value === undefined || value === null ? '' : String( value );
+			dom = value;
+			if ( box.value !== value ) {
+				box.value = value;
+				changeListeners.slice().forEach( function ( fn ) {
+					fn( value );
+				} );
+			}
+			return box;
+		}
+	};
+	// What OOUI's InputWidget binds first of all, in its constructor. Any of
+	// these reads the box back into the widget at once, and once more in a
+	// setTimeout.
+	box.$input.on( 'keydown mouseup cut paste change input select', function () {
+		box.setValue( dom );
+		ticks.push( function () {
+			box.setValue( dom );
+		} );
+	} );
+	// The row's onChange, registered before the filter as buildForm does. It
+	// is what writes the date into the file, and a sync does not reach it.
+	box.on( 'change', function () {
+		if ( !state.syncing ) {
+			state.saved.push( box.getValue() );
+		}
+	} );
+	new Function( 'state', [
+		'var mw = { notify: function ( text ) { state.notices.push( String( text ) ); } };',
+		cut( '\tvar DATE_HEAD_RE =', ';\n' ),
+		cut( '\tfunction dateProblem( value ) {', '\n\t}\n' ),
+		cut( '\tfunction restrictDateInput( input, onSettle, quiet ) {', '\n\t}\n' ),
+		'return restrictDateInput;'
+	].join( '\n' ) )( state )( box, null, function () {
+		// What buildForm hands it: the row says when it is the one writing.
+		return state.syncing;
+	} );
+	state.value = function () {
+		return box.getValue();
+	};
+	state.shown = function () {
+		return dom;
+	};
+	state.focus = function () {
+		fire( 'focus' );
+	};
+	state.blur = function () {
+		fire( 'blur' );
+	};
+	// One key at a time, each at the end of what is already there.
+	state.type = function ( text ) {
+		text.split( '' ).forEach( function ( key ) {
+			fire( 'keydown' );
+			dom += key;
+			fire( 'input' );
+			settle();
+		} );
+	};
+	// Over the whole value, as after selecting all of it.
+	state.paste = function ( text ) {
+		fire( 'paste' );
+		dom = text;
+		fire( 'input' );
+		settle();
+	};
+	// syncFields, writing the widget from the metadata under row.syncing.
+	state.sync = function ( value ) {
+		state.syncing = true;
+		try {
+			box.setValue( value );
+		} finally {
+			state.syncing = false;
+		}
+	};
+	return state;
+}
+
+t( 'a date the box was given stays as it was until something is typed over it',
+	function () {
+		// Found 2026-10-16. A date copied from a file on Commons, or brought
+		// back from the code tab, in a form nobody may type, 1890s or circa
+		// 1930, was emptied and saved as nothing by tabbing through the box.
+		// Copied into a row that was already open, it was filtered on its way
+		// in, so the box said " 1930" while the file kept and published
+		// "circa 1930". The preset editor's date box is the same function.
+		[ 'circa 1930', '1890s' ].forEach( function ( given ) {
+			var built = dateBox( given );
+			built.focus();
+			built.blur();
+			assert.strictEqual( built.value(), given, 'entered and left, ' + given );
+			assert.deepStrictEqual( built.saved, [], 'and nothing is written to the file' );
+			assert.deepStrictEqual( built.notices, [], 'and nothing is said' );
+
+			var open = dateBox( '' );
+			open.sync( given );
+			assert.strictEqual( open.shown(), given,
+				'the box shows what the file will publish, ' + given );
+			open.focus();
+			open.blur();
+			assert.strictEqual( open.value(), given, 'and keeps it on the way out' );
+		} );
+		// What is typed is refused as before, and the refusal goes back to the
+		// date the box was given rather than to nothing.
+		var edited = dateBox( 'circa 1930' );
+		edited.focus();
+		edited.paste( '04/07/2019' );
+		assert.strictEqual( edited.value(), '04072019', 'the slashes never get in' );
+		var said = edited.notices.length;
+		edited.blur();
+		assert.strictEqual( edited.value(), 'circa 1930' );
+		assert.strictEqual( edited.saved[ edited.saved.length - 1 ], 'circa 1930',
+			'and the file says what the box says' );
+		assert.strictEqual( edited.notices.length, said + 1, 'saying why' );
+		var fresh = dateBox( '' );
+		fresh.focus();
+		fresh.type( '2019-02-30' );
+		fresh.blur();
+		assert.notStrictEqual( fresh.value(), '2019-02-30',
+			'a typed day that never existed is still taken back' );
+		var noted = dateBox( '' );
+		noted.focus();
+		noted.type( '2019-07-04 (released)' );
+		noted.blur();
+		assert.strictEqual( noted.value(), '2019-07-04 (released)', 'a note is typed whole' );
+		assert.deepStrictEqual( noted.notices, [],
+			'and an ordinary date typed key by key is not commented on' );
+		// A date written into a row that is already open is what a refusal
+		// goes back to, not whatever the box held before it.
+		var synced = dateBox( '2019-07-04' );
+		synced.sync( 'circa 1930' );
+		synced.focus();
+		synced.paste( '04/07/2019' );
+		synced.blur();
+		assert.strictEqual( synced.value(), 'circa 1930' );
+		assert.strictEqual( synced.saved[ synced.saved.length - 1 ], 'circa 1930',
+			'and the file keeps it too' );
+	} );
+
+t( 'a decade typed into the date box is answered with the template for one', function () {
+	// Found 2026-10-16. The box offered 1890s as an example, the filter took
+	// the s away as it was typed without a word, and the file went out dated
+	// 1890, one year, when a decade was meant.
+	var problem = lib.dateProblem( '1890s' );
+	assert.strictEqual( problem.hard, true, 'published as typed, so refused' );
+	assert.ok( problem.message.indexOf( 'other date|decade|1890}}' ) !== -1,
+		problem.message );
+	assert.ok( lib.dateProblem( '1890s (scan)' ).message.indexOf( 'decade' ) !== -1,
+		'a decade with a note after it is still one' );
+	[ '1890x', '18905', '1891s', '1890sx', '1890s5' ].forEach( function ( value ) {
+		assert.strictEqual( lib.dateProblem( value ).message.indexOf( 'decade' ), -1,
+			value + ' is not a decade' );
+	} );
+	var box = dateBox( '' );
+	box.focus();
+	box.type( '1890s' );
+	assert.strictEqual( box.value(), '1890', 'the s still does not get in' );
+	assert.ok( box.notices.some( function ( text ) {
+		return text.indexOf( 'other date|decade|1890}}' ) !== -1;
+	} ), 'but whoever typed it is told why, and what to write instead' );
+	// The placeholder is OOUI configuration, which no harness here builds.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.ok( source.indexOf( 'placeholder: \'2026-07-10 or 2026-07-10 (released)\'' ) !== -1,
+		'the row offers only what the box keeps' );
+	assert.ok( !/placeholder: '[^']*1890s/.test( source ),
+		'and no example the filter would turn into another date' );
+} );
+
 t( 'a notice does not paint the field red', function () {
 	// setValidityFlag was driven by any problem at all, so a soft notice made
 	// the box look like an error. The future-date notice says it is soft on
@@ -2675,6 +5873,24 @@ t( 'a day that never existed is caught, and the box refuses it', function () {
 	assert.strictEqual( lib.dateProblem( '2100-01-01' ).hard, false,
 		'a date in the future is said out loud but not taken away' );
 	assert.strictEqual( lib.dateProblem( '2020-02-29' ), null, '2020 had a 29th' );
+} );
+
+t( 'a date in the years 0000 to 0099 is a day like any other', function () {
+	// Found 2026-10-16. Date.UTC reads a year below 100 as 1900 plus it, so
+	// the round trip came back with another year and every one of these was
+	// refused as a day that never existed. Commons shows 0079-08-24 as
+	// 24 August 0079, and 0000-06-15 as 15 June 0000.
+	assert.strictEqual( lib.dateProblem( '0079-08-24' ), null, 'Pompeii' );
+	assert.strictEqual( lib.dateProblem( '0001-01-01' ), null );
+	assert.strictEqual( lib.dateProblem( '0099-12-31' ), null );
+	assert.strictEqual( lib.dateProblem( '0000-06-15' ), null );
+	assert.strictEqual( lib.dateProblem( '0079 (eruption of Vesuvius)' ), null,
+		'a note explains the year, so nothing is said, let alone cut mid-word' );
+	assert.strictEqual( lib.dateProblem( '0079' ).hard, false,
+		'a bare year is a notice there as anywhere' );
+	// and in those years the round trip still does its job
+	assert.strictEqual( lib.dateProblem( '0079-02-29' ).hard, true, '79 had no 29th' );
+	assert.strictEqual( lib.dateProblem( '0080-02-29' ), null, '80 had one' );
 } );
 
 t( 'the description a preset carries is the one that gets published', function () {
@@ -2733,6 +5949,47 @@ t( 'only the templates of the page itself are top level', function () {
 	assert.deepStrictEqual( list.map( function ( x ) {
 		return x.name;
 	} ), [ 'Information', 'self' ], '{{en}} is part of a parameter, not of the page' );
+} );
+
+t( 'braces inside a tag do not close the template the tag is in', function () {
+	// Found 2026-10-16 on File:Perceptron-unit.svg, a quality image whose
+	// description ends a formula in a math tag with two closing braces. The
+	// brace counter skipped tags only between templates, so inside the
+	// description block those two braces closed it early. The date, source
+	// and author were never read, the second language and the rest of the
+	// block were published after the licence, and nothing was reported lost.
+	// Built from pieces like every page in this group, since this file must
+	// not carry wikitext that a wiki would act on.
+	var O = '{' + '{';
+	function math( inner ) {
+		return '<' + 'math>' + inner + '<' + '/math>';
+	}
+	var formula = math( '\\varphi(x) = \\frac{1}{1+e^{-x}}' ),
+		page = [ '==' + O + 'int:filedesc}}==', O + 'Information',
+			'|description=' + O + 'en|1=The sigmoid ' + formula + '}}',
+			O + 'de|1=Die Sigmoidfunktion ' + formula + '}}',
+			'|date=2014-07-21', '|source=' + O + 'own}}', '|author=MartinThoma',
+			'|permission=', '|other versions=', '}}', '',
+			'==' + O + 'int:license-header}}==', O + 'self|cc-zero}}' ].join( '\n' );
+	assert.deepStrictEqual( lib.topLevelTemplates( page ).map( function ( x ) {
+		return x.name;
+	} ), [ 'int:filedesc', 'Information', 'int:license-header', 'self' ],
+	'the description block ends where its own braces do' );
+	var back = lib.fieldsFromWikitext( page, {} );
+	assert.strictEqual( back.meta.date, '2014-07-21' );
+	assert.strictEqual( back.meta.source, O + 'own}}' );
+	assert.strictEqual( back.meta.author, 'MartinThoma' );
+	assert.deepStrictEqual( back.meta.descriptions, [
+		{ lang: 'en', text: 'The sigmoid ' + formula },
+		{ lang: 'de', text: 'Die Sigmoidfunktion ' + formula } ], 'both languages' );
+	assert.strictEqual( back.meta.extra, '', 'and nothing of the block is left over' );
+	assert.strictEqual( lib.buildWikitext( { meta: back.meta } ).replace( /\s+$/, '' ), page,
+		'so the page comes back as it went in' );
+	// The same rule inside a description read on its own, which is the
+	// other place this counter runs.
+	assert.deepStrictEqual(
+		lib.descriptionsFromWikitext( O + 'en|1=' + math( 'e^{x}}' ) + '}}' ),
+		[ { lang: 'en', text: math( 'e^{x}}' ) } ], 'one template, not one and a half' );
 } );
 
 t( 'a parameter with no name gets the number MediaWiki would give it', function () {
@@ -2939,6 +6196,81 @@ t( 'a category read out of a field is taken out of it', function () {
 		'text  more' );
 } );
 
+t( 'a category commented out is not read as one, and its comment stays whole', function () {
+	// A category inside a comment categorises nothing, since MediaWiki drops
+	// the comment before it reads a single link. Found 2026-10-16 on
+	// File:Geigerzähler2.jpg and File:Aigrette garzette MHNT.jpg, which both
+	// carry one switched off on purpose. Copying from either put the disabled
+	// category on every file of the batch, ticked by default, and left an
+	// empty comment in the other information. Built from pieces, because the
+	// markers and the links written out here would be wikitext.
+	var O = '{' + '{',
+		C0 = '<!' + '--',
+		C1 = '--' + '>',
+		CAT = '[' + '[Category:';
+	var description = O + 'en|1=A survey meter}}' + C0 + CAT + 'Meters]]' + C1,
+		comments = C0 + ' ' + CAT + 'Dosimeters]] ' + C1 + '\n' + C0 + '\n' +
+			CAT + 'Old name]]\n' + C1,
+		page = [ '==' + O + 'int:filedesc}}==', O + 'Information',
+			'|description=' + description, '|date=2004-11-19', '|source=' + O + 'own}}',
+			'|author=Horst Frank', '|permission=', '|other versions=', '}}', '',
+			'==' + O + 'int:license-header}}==', O + 'GFDL}}', '', comments, '',
+			CAT + 'Geiger counters]]', CAT + 'Handles]]' ].join( '\n' );
+	var back = lib.fieldsFromWikitext( page, {} );
+	assert.deepStrictEqual( back.meta.categories, [ 'Geiger counters', 'Handles' ],
+		'only the live ones, on one line or across several' );
+	assert.ok( back.read.indexOf( '2 categories' ) !== -1, 'and the notice counts only those' );
+	assert.deepStrictEqual( lib.copyFields( {}, back.meta, [ 'categories' ] ).categories,
+		[ 'Geiger counters', 'Handles' ], 'which is all a copy carries' );
+	assert.strictEqual( back.meta.extra, comments,
+		'the comments travel whole into the other information' );
+	assert.deepStrictEqual( back.meta.descriptions, [ { lang: '', text: description } ],
+		'and one inside a field stays in its comment there' );
+	assert.strictEqual( lib.buildWikitext( { meta: back.meta } ), page,
+		'so the page comes back as it went in' );
+	assert.strictEqual(
+		lib.withoutCategoryLinks( 'a ' + C0 + ' ' + CAT + 'X]] ' + C1 + ' ' + CAT + 'Y]]' ),
+		'a ' + C0 + ' ' + CAT + 'X]] ' + C1 );
+
+	// One left unclosed runs to the end of the page, as it does in MediaWiki,
+	// so a category written after it is hidden too.
+	var unclosed = lib.fieldsFromWikitext( page + '\n' + C0 + ' ' + CAT + 'Never closed]]\n' +
+		CAT + 'After it]]', {} );
+	assert.deepStrictEqual( unclosed.meta.categories, [ 'Geiger counters', 'Handles' ] );
+	assert.strictEqual( unclosed.meta.extra, comments + '\n\n' + C0 + ' ' + CAT +
+		'Never closed]]\n' + CAT + 'After it]]', 'and the comment is kept to its end' );
+} );
+
+t( 'a comment marker written inside nowiki hides no category', function () {
+	// Found 2026-10-16 on File:DEU Senheim COA.svg, one of over a thousand
+	// coats of arms whose blazon carries the marker inside a nowiki tag as a
+	// placeholder. A pattern took it for a comment left open, and the page
+	// came back from the code tab, or went out to every file of a copy, with
+	// no categories at all.
+	var O = '{' + '{',
+		C0 = '<!' + '--',
+		C1 = '--' + '>',
+		NW0 = '<' + 'nowiki>',
+		NW1 = '<' + '/nowiki>',
+		CAT = '[' + '[Category:';
+	var page = [ '==' + O + 'int:filedesc}}==', O + 'Information',
+		'|description=' + O + 'de|1=Wappen}}', '|date=2008', '|source=' + O + 'own}}',
+		'|author=Someone', '|permission=', '|other versions=', '}}',
+		O + 'Coat of arms|blazon = ' + O + 'Button|' + NW0 + C0 + NW1 + '}}}}', '',
+		'==' + O + 'int:license-header}}==', O + 'PD-Coa-Germany}}', '',
+		CAT + 'Coats of arms of Senheim]]', CAT + 'SVG coats of arms]]' ].join( '\n' );
+	var back = lib.fieldsFromWikitext( page, {} );
+	assert.deepStrictEqual( back.meta.categories,
+		[ 'Coats of arms of Senheim', 'SVG coats of arms' ] );
+	assert.ok( lib.buildWikitext( { meta: back.meta } ).indexOf( CAT + 'SVG coats of arms]]' ) !== -1,
+		'and the rebuilt page still carries them' );
+	assert.strictEqual( lib.withoutCategoryLinks( NW0 + C0 + NW1 + ' ' + CAT + 'X]]' ),
+		NW0 + C0 + NW1, 'a field drops the live one after the marker' );
+	// A real comment still hides what is inside it.
+	assert.strictEqual( lib.withoutCategoryLinks( C0 + ' ' + CAT + 'X]] ' + C1 ),
+		C0 + ' ' + CAT + 'X]] ' + C1 );
+} );
+
 t( 'a maintenance banner is not mistaken for the description block', function () {
 	// "The first top-level template with a named parameter" was too generous.
 	// Commons puts its banners at the top of a file page and most carry a
@@ -3008,9 +6340,162 @@ t( 'a gallery inside a description survives being read and written', function ()
 	// snippets out of it, and the .js page on Commons is parsed as wikitext.
 	var selfClosing = 'Information|a=<' + 'ref name="x"/>|b=2';
 	assert.deepStrictEqual( lib.splitTemplateParts( selfClosing ).length, 3 );
-	// An unclosed tag runs to the end, which is what MediaWiki does with it.
-	assert.strictEqual( lib.skipExtensionTag( '<gallery>A|B', 0 ), 12 );
+	// An unclosed tag is plain text, so only the opening tag is passed over
+	// and a pipe after it still separates. This once said the tag ran to the
+	// end. Commons was asked on 2026-10-16 (action=expandtemplates) and an
+	// unclosed reference or gallery inside a template call leaves the call
+	// whole, the closing braces after it included.
+	assert.strictEqual( lib.skipExtensionTag( '<gallery>A|B', 0 ), 9 );
 	assert.strictEqual( lib.skipExtensionTag( 'not a tag', 0 ), -1 );
+} );
+
+t( 'a reference somebody forgot to close does not swallow the rest of the page', function () {
+	// Found 2026-10-16. With tags opaque at every depth, an unclosed one ran
+	// to the end of the text and the description block holding it was never
+	// found, so the whole page fell into the free text. Before that, its
+	// date, source and author were read as part of the description.
+	var O = '{' + '{',
+		page = O + 'Information\n|description=' + O + 'en|1=A bridge<' + 'ref>Seen in 1990}}\n' +
+			'|date=2019-05-01\n|source=' + O + 'own}}\n|author=Me\n}}\n\n' +
+			'=' + '= ' + O + 'int:license-header}} =' + '=\n' + O + 'self|cc-by-sa-4.0}}\n',
+		meta = lib.fieldsFromWikitext( page, {} ).meta;
+	assert.strictEqual( meta.template, 'Information' );
+	assert.strictEqual( meta.date, '2019-05-01' );
+	assert.strictEqual( meta.author, 'Me' );
+	assert.strictEqual( meta.license, 'self|cc-by-sa-4.0' );
+	// And the writer escapes a pipe after it, because MediaWiki will split
+	// on that pipe.
+	assert.strictEqual( lib.escapeTemplateValue( 'a <' + 'ref>b | c' ),
+		'a <' + 'ref>b &#124; c' );
+} );
+
+t( 'a commented out parameter stays a comment and never replaces a real one', function () {
+	// MediaWiki drops a comment before it splits a template's parameters, and
+	// this file read one as live wikitext. Found 2026-10-16 on
+	// File:Sulzdorf adL Fachwerkhaus 8287461.jpg, whose description block
+	// carries a second description, commented out. Its pipe was taken for a
+	// separator, so the disabled text replaced the real description and went
+	// out with the end of the comment glued to it. The comment markers are
+	// built from pieces, because written out here they would be comments.
+	var O = '{' + '{',
+		C0 = '<!' + '--',
+		C1 = '--' + '>';
+	// What MediaWiki shows of a page, an unclosed comment running to the end.
+	function visible( text ) {
+		return text.replace( new RegExp( C0 + '[\\s\\S]*?(?:' + C1 + '|$)', 'g' ), '' );
+	}
+	var disabled = C0 + ' |description=' + O + 'en|1=Community hall and church}}\n' +
+			O + 'de|1=Gemeindehaus und Kirche}} ' + C1,
+		real = O + 'en|1=Hauptstraße 12, outhouse}}\n' + O + 'de|1=Hauptstraße 12, Nebengebäude}}',
+		page = [ '==' + O + 'int:filedesc}}==', O + 'Information',
+			'|description=' + real, disabled, '|date=2016-08-28 10:10:08',
+			'|source=' + O + 'own}}', '|author=Ermell', '|permission=', '|other versions=',
+			'}}', '', '==' + O + 'int:license-header}}==', O + 'self|cc-by-sa-4.0}}' ].join( '\n' );
+	var back = lib.fieldsFromWikitext( page, {} );
+	// The comment is kept, so the description is one entry kept as written
+	// rather than a list of languages, which is the reader's mark for that.
+	assert.deepStrictEqual( back.meta.descriptions, [ { lang: '', text: real + '\n' + disabled } ],
+		'the real description, with the disabled one still inside its comment' );
+	var out = lib.buildWikitext( { meta: back.meta } );
+	assert.strictEqual( out.replace( /\s+$/, '' ), page, 'and the page comes back as it went in' );
+	assert.ok( visible( out ).indexOf( 'outhouse' ) !== -1 &&
+		visible( out ).indexOf( 'Community hall' ) === -1,
+	'with the real description shown and the disabled one still hidden' );
+
+	// A comment between two parameters, holding one. The builder writes the
+	// date, source and author after the description, so a description that
+	// kept the opening marker of the comment put all three inside it.
+	var between = lib.fieldsFromWikitext( [ O + 'Information',
+		'|description=' + O + 'en|1=A river}}', C0 + '|permission=ask me' + C1,
+		'|date=2020-01-01', '|source=' + O + 'own}}', '|author=Me', '}}' ].join( '\n' ), {} ).meta;
+	assert.deepStrictEqual( between.params, {}, 'a parameter inside a comment is not one' );
+	var shown = visible( lib.buildWikitext( { meta: between } ) );
+	[ '|date=2020-01-01', '|source=' + O + 'own}}', '|author=Me' ].forEach( function ( line ) {
+		assert.ok( shown.indexOf( line ) !== -1, line + ' is outside every comment' );
+	} );
+
+	// Closing braces and a pipe inside a comment inside a template count for
+	// nothing, at any depth, or the template ends inside the comment.
+	var inside = O + 'Information|description=A ' + C0 + ' }} | not a parameter ' + C1 +
+		'|date=2019|author=W}}\n' + O + 'self|cc-by-sa-4.0}}';
+	assert.deepStrictEqual( lib.topLevelTemplates( inside ).map( function ( x ) {
+		return x.name + ' ' + x.parts.length;
+	} ), [ 'Information 3', 'self 1' ] );
+	assert.strictEqual( lib.fieldsFromWikitext( inside, {} ).meta.author, 'W' );
+
+	// A comment written just after the name of a template is not part of the
+	// name either. Found on File:AR reagieren.png, which went out naming a
+	// template that does not exist, its own name and the comment run together.
+	var named = lib.fieldsFromWikitext( O + 'Information\n' + C0 + ' |description=' + O +
+		'de|1=Reagieren}} ' + C1 + '\n|description=A\n|date=2012}}', {} ).meta;
+	assert.strictEqual( named.template, 'Information' );
+	assert.ok( lib.buildWikitext( { meta: named } ).indexOf( '\n' + O + 'Information\n' ) !== -1,
+		'and the page opens the template it read' );
+
+	// One left unclosed runs to the end of the text, as it does in MediaWiki.
+	var unclosed = 'x|a=1 ' + C0 + ' |b=2';
+	assert.strictEqual( lib.skipExtensionTag( unclosed, 6 ), unclosed.length );
+	assert.deepStrictEqual( lib.splitTemplateParts( unclosed ), [ 'x', 'a=1 ' + C0 + ' |b=2' ] );
+	assert.strictEqual( lib.skipExtensionTag( C0 + 'a' + C1 + 'b', 0 ), 8,
+		'and a closed one ends at its own marker' );
+
+	// The writer follows the same rule, so it never escapes what MediaWiki
+	// will not split on.
+	assert.strictEqual( lib.escapeTemplateValue( 'a | b ' + C0 + ' c | d ' + C1 + ' e | f' ),
+		'a &#124; b ' + C0 + ' c | d ' + C1 + ' e &#124; f' );
+	// An equals sign inside a comment or a tag names nothing. Found on
+	// File:Ase o fuku onna2.jpg, whose English description cites a link with
+	// one in it, so its four languages were read as one block of text.
+	assert.deepStrictEqual( lib.templateParams( [ C0 + ' permission=ask ' + C1 ] ),
+		[ { name: '1', value: C0 + ' permission=ask ' + C1, positional: true } ] );
+	var cited = 'Woman wiping sweat<' + 'ref>[http://example.org/index.php?title=A]<' + '/ref>';
+	assert.deepStrictEqual(
+		lib.descriptionsFromWikitext( O + 'en|' + cited + '}}\n' + O + 'fr|Femme}}' ),
+		[ { lang: 'en', text: cited }, { lang: 'fr', text: 'Femme' } ] );
+} );
+
+t( 'a dotted capital I before a tag does not move where the tag ends', function () {
+	// The closing tag was looked for in a lower cased copy of the text. The
+	// Turkish capital I with a dot lowers to two characters, so each one
+	// before a tag moved the end found one place too far. Found 2026-10-16
+	// with a Turkish description holding a reference. The first brace that
+	// closed it was swallowed, the date, source and author merged into the
+	// description, and the page went out with them twice, the empty copies
+	// last, which are the ones MediaWiki keeps.
+	var O = '{' + '{';
+	function ref( inner ) {
+		return '<' + 'ref>' + inner + '<' + '/ref>';
+	}
+	assert.strictEqual( lib.skipExtensionTag( 'İİ' + ref( 'a' ) + '|x', 2 ), 14,
+		'the same place as for two plain capitals' );
+	var page = [ '==' + O + 'int:filedesc}}==', O + 'Information',
+		'|description=' + O + 'tr|1=İstanbul\'da Süleymaniye Camii' + ref( 'Vakıflar arşivi' ) + '}}',
+		'|date=2019-05-01 10:00', '|source=Taranmış kartpostal', '|author=Ahmet Yılmaz',
+		'|permission=', '|other versions=', '}}', '', '==' + O + 'int:license-header}}==',
+		O + 'PD-old-70}}' ].join( '\n' );
+	var back = lib.fieldsFromWikitext( page, {} );
+	assert.deepStrictEqual( back.meta.descriptions,
+		[ { lang: 'tr', text: 'İstanbul\'da Süleymaniye Camii' + ref( 'Vakıflar arşivi' ) } ] );
+	assert.strictEqual( back.meta.date, '2019-05-01 10:00' );
+	assert.strictEqual( back.meta.source, 'Taranmış kartpostal' );
+	assert.strictEqual( back.meta.author, 'Ahmet Yılmaz' );
+	assert.strictEqual( lib.buildWikitext( { meta: back.meta } ).replace( /\s+$/, '' ), page,
+		'and the page comes back as it went in' );
+	// Anywhere on the page, not only inside the template being read.
+	assert.deepStrictEqual( lib.topLevelTemplates( 'İİ ' + ref( 'b' ) + O + 'self}}' )
+		.map( function ( x ) {
+			return x.name;
+		} ), [ 'self' ] );
+	// And on the way out. A pipe after the tag is still at the top level and
+	// is escaped, and a link template after it keeps its own pipe.
+	assert.strictEqual( lib.escapeTemplateValue( 'İİ' + ref( 'a' ) + '|b' ),
+		'İİ' + ref( 'a' ) + '&#124;b' );
+	var tower = 'İzmir saat kulesi' + ref( 'Kaynak' ) + O + 'w|İzmir Saat Kulesi}}';
+	assert.strictEqual( lib.escapeTemplateValue( tower + ' | 2020' ), tower + ' &#124; 2020' );
+	// Still matched whatever the case of the closing tag, and with space
+	// before its bracket, as MediaWiki matches it.
+	assert.strictEqual( lib.skipExtensionTag( '<' + 'ref>a<' + '/REF>|', 0 ), 12 );
+	assert.strictEqual( lib.skipExtensionTag( '<' + 'ref>a<' + '/ref >|', 0 ), 13 );
 } );
 
 t( 'a location in degrees and minutes is read as the place it names', function () {
@@ -3052,6 +6537,129 @@ t( 'a location in degrees and minutes is read as the place it names', function (
 		'=={{int:license-header}}==', '{{self|cc-by-sa-4.0}}', '' ].join( '\n' );
 	assert.strictEqual( lib.fieldsFromWikitext( page, {} ).meta.location,
 		'48.858222 2.2945' );
+} );
+
+t( 'the coordinates follow the page read back, heading and all', function () {
+	// Found 2026-10-16, both halves. Deleting the Location line in the code
+	// tab, to keep a home off a file page, left the field holding the old
+	// coordinates, and going back to the fields published them again with
+	// nothing said. And a Location with a heading or a region came back as
+	// the two coordinates alone, on six of twenty-four real pages. Built
+	// rather than written, because snippets are copied out of this file and
+	// the script's own page on Commons is parsed as wikitext.
+	var open = '{' + '{',
+		source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	// What the tab does with the result. jQuery's extend skips a key whose
+	// value is undefined, which is why a reader that never set the key could
+	// never clear the field.
+	function extend( target, patch ) {
+		Object.keys( patch ).forEach( function ( key ) {
+			if ( patch[ key ] !== undefined ) {
+				target[ key ] = patch[ key ];
+			}
+		} );
+		return target;
+	}
+	function locations( text ) {
+		return text.split( '\n' ).filter( function ( line ) {
+			return line.indexOf( open + 'Location' ) !== -1;
+		} );
+	}
+	var meta = { template: 'Information', descriptions: [ { lang: 'en', text: 'A house' } ],
+			license: 'self|cc-by-sa-4.0', categories: [ 'Houses' ],
+			location: '46.812346 -71.2075' },
+		seeded = lib.buildWikitext( { meta: meta } );
+	assert.deepStrictEqual( locations( seeded ), [ open + 'Location|46.812346|-71.2075}}' ],
+		'the code tab starts from a page that carries them' );
+	var edited = seeded.split( '\n' ).filter( function ( line ) {
+			return line.indexOf( open + 'Location' ) === -1;
+		} ).join( '\n' ),
+		parsed = lib.fieldsFromWikitext( edited, meta );
+	assert.strictEqual( parsed.meta.location, '', 'THE BUG: the field kept them' );
+	assert.ok( parsed.read.some( function ( said ) {
+		return said.indexOf( '46.812346 -71.2075' ) !== -1;
+	} ), 'and the notice names what was removed' );
+	assert.deepStrictEqual( parsed.lost, [] );
+	extend( meta, parsed.meta );
+	assert.deepStrictEqual( locations( lib.buildWikitext( { meta: meta } ) ), [],
+		'so the page goes out without them' );
+
+	// The switch has to put the bytes sent ahead back in the queue, as every
+	// other change of location does, or the stash keeps what the old
+	// coordinates wrote into the photograph.
+	var tab = source.slice( source.indexOf( 'fieldsFromWikitext( row.fRaw.getValue(), m )' ),
+		source.indexOf( '// the whole form may be different now' ) );
+	assert.ok( tab.indexOf( 'syncExifCoords( job );' ) !== -1 &&
+		tab.indexOf( 'syncExifCoords( job );' ) < tab.indexOf( 'saveJob( job );' ),
+		'the stash follows a location the code tab moved or removed' );
+
+	// Nothing is said, or changed, about coordinates that were never there.
+	var none = lib.fieldsFromWikitext( edited, {} );
+	assert.strictEqual( none.meta.location, undefined, 'a page with none reads as none' );
+	assert.ok( !none.read.some( function ( said ) {
+		return /coordinates/.test( said );
+	} ), 'and does not mention them' );
+	// Nor about a typed value that could never be published, because the
+	// page it was edited from never carried it.
+	assert.strictEqual( lib.fieldsFromWikitext( edited, { location: '95 10' } ).meta.location,
+		undefined, 'an impossible pair is left for its field to complain about' );
+	// A Location that names no point it can read still empties the field, and
+	// stays on the page as other information rather than vanishing, so the
+	// page carries that one and no other.
+	var odd = edited.replace( '\n\n=', '\n' + open + 'Location|somewhere}}\n\n=' ),
+		oddMeta = JSON.parse( JSON.stringify( meta ) );
+	oddMeta.location = '46.812346 -71.2075';
+	var oddBack = lib.fieldsFromWikitext( odd, oddMeta );
+	assert.strictEqual( oddBack.meta.location, '' );
+	assert.deepStrictEqual( locations( lib.buildWikitext( { meta: extend( oddMeta,
+		oddBack.meta ) } ) ), [ open + 'Location|somewhere}}' ] );
+
+	// Everything after the coordinates is kept, once, for as long as the field
+	// still names the same point. Once means not also as other information.
+	var westminster = [ '==' + open + 'int:filedesc}}==', open + 'Information',
+			'|description=' + open + 'en|1=Palace of Westminster}}', '|date=2019-07-04',
+			'|source=' + open + 'own}}', '|author=W', '}}',
+			open + 'Location|51.4995|-0.1248|heading:265|region:GB}}', '',
+			'==' + open + 'int:license-header}}==', open + 'self|cc-by-sa-4.0}}', '' ].join( '\n' ),
+		back = lib.fieldsFromWikitext( westminster, {} ),
+		out = lib.buildWikitext( { meta: back.meta } );
+	assert.deepStrictEqual( locations( out ),
+		[ open + 'Location|51.4995|-0.1248|heading:265|region:GB}}' ],
+		'THE BUG: the heading and the region were dropped' );
+	function moved( location ) {
+		var m = JSON.parse( JSON.stringify( back.meta ) );
+		m.location = location;
+		return locations( lib.buildWikitext( { meta: m } ) );
+	}
+	assert.deepStrictEqual( moved( '51.4995, -0.1248' ),
+		[ open + 'Location|51.4995|-0.1248|heading:265|region:GB}}' ],
+		'the same point typed another way is the same point' );
+	assert.deepStrictEqual( moved( '48.8582 2.2945' ), [ open + 'Location|48.8582|2.2945}}' ],
+		'a heading taken at one place is never published at another' );
+	assert.deepStrictEqual( moved( '' ), [], 'and an emptied field publishes none' );
+	// Taken out in the code tab, the heading goes with it, so typing the same
+	// point again later does not bring back a template that was deleted.
+	var deleted = extend( JSON.parse( JSON.stringify( back.meta ) ), lib.fieldsFromWikitext(
+		westminster.replace( /\n.*heading:265.*\n/, '\n' ), back.meta ).meta );
+	deleted.location = '51.4995 -0.1248';
+	assert.deepStrictEqual( locations( lib.buildWikitext( { meta: deleted } ) ),
+		[ open + 'Location|51.4995|-0.1248}}' ] );
+	// A copy carries the coordinates and leaves the heading with its own file,
+	// or one photograph's heading would land on the whole batch. Every field
+	// the copy panel offers is ticked here, and none of them is the template
+	// as written.
+	var target = lib.copyFields( {}, back.meta, lib.COPYABLE.map( function ( f ) {
+		return f.key;
+	} ) );
+	assert.deepStrictEqual( locations( lib.buildWikitext( { meta: target } ) ),
+		[ open + 'Location|51.4995|-0.1248}}' ] );
+	// The degrees form is the same point, so it too is kept as written.
+	var notreDame = westminster.replace( 'Location|51.4995|-0.1248|heading:265|region:GB',
+		'Location|48|51|29.6|N|2|17|40.2|E' );
+	assert.deepStrictEqual(
+		locations( lib.buildWikitext( { meta: lib.fieldsFromWikitext( notreDame, {} ).meta } ) ),
+		[ open + 'Location|48|51|29.6|N|2|17|40.2|E}}' ] );
 } );
 
 t( 'a description in several languages comes back as several languages', function () {
@@ -3188,6 +6796,92 @@ t( 'a pipe typed into a field survives being written and read', function () {
 		lib.fieldsFromWikitext( page, meta ).meta.descriptions[ 0 ].text, 'a|b' );
 } );
 
+t( 'an escaped pipe is turned back only where the escape would put it back', function () {
+	// Found 2026-10-16 on a video2commons import, the shape of
+	// File:2020-01-08 Con El Mazo Dando - Programa 282.webm at revision
+	// 1217936614. Every escaped pipe was turned back into a pipe on the way
+	// in, but the escape only writes one at the top level of a value it
+	// wraps. So the description, which is published exactly as written, and
+	// the From YouTube template in the source, where the escape never
+	// reaches, both went out with a real pipe. The description lost what
+	// came after it, and the second unnamed parameter of the source replaced
+	// the video ID. Built rather than written, because snippets are copied
+	// out of this file and the script's own page on Commons is parsed as
+	// wikitext.
+	var open = '{' + '{',
+		bar = '&#124;',
+		title = 'Con El Mazo Dando ' + bar + ' 08/01/2020',
+		youtube = open + 'From YouTube|1=IZjgCr5xdq0|2=' + title + '}}',
+		page = [ '==' + open + 'int:filedesc}}==', open + 'Information',
+			'|description=' + title, '|date=2020-01-08', '|source=' + youtube,
+			'|author=Venezolana de Televisión', '|permission=', '|other_versions=',
+			'|other_fields=', '}}', '', '==' + open + 'int:license-header}}==',
+			open + 'PD-VenezuelaGov}}', open + 'LicenseReview}}', '',
+			'[' + '[Category:Con El Mazo Dando]]',
+			'[' + '[Category:Uploaded with video2commons]]' ].join( '\n' );
+	function params( text, name ) {
+		return lib.templateParams( lib.topLevelTemplates( text ).filter( function ( t ) {
+			return t.name === name;
+		} )[ 0 ].parts );
+	}
+	function values( list, name ) {
+		return list.filter( function ( p ) {
+			return p.name === name;
+		} ).map( function ( p ) {
+			return p.value;
+		} );
+	}
+	var back = lib.fieldsFromWikitext( page, {} ),
+		out = lib.buildWikitext( { meta: back.meta } ),
+		info = params( out, 'Information' );
+	assert.deepStrictEqual( info.filter( function ( p ) {
+		return p.positional;
+	} ), [], 'THE BUG: the description was cut at its pipe' );
+	assert.deepStrictEqual( values( info, 'description' ), [ title ] );
+	assert.deepStrictEqual( params( values( info, 'source' )[ 0 ], 'From YouTube' ), [
+		{ name: '1', value: 'IZjgCr5xdq0', positional: false },
+		{ name: '2', value: title, positional: false } ],
+	'THE BUG: a second 1 replaced the video ID' );
+	// Every parameter with something in it says what the page said.
+	params( page, 'Information' ).forEach( function ( p ) {
+		if ( p.value ) {
+			assert.deepStrictEqual( values( info, p.name ), [ p.value ], p.name );
+		}
+	} );
+	assert.strictEqual( lib.buildWikitext( { meta: lib.fieldsFromWikitext( out, {} ).meta } ),
+		out, 'and reading it again changes nothing' );
+
+	// The other two shapes a description is kept as written in.
+	[ open + 'Multilingual description|en=a ' + bar + ' b}}',
+		open + 'en|1=a ' + bar + ' b}} (note)' ].forEach( function ( description ) {
+		var meta = lib.fieldsFromWikitext(
+			open + 'Information|description=' + description + '}}', {} ).meta;
+		assert.strictEqual( lib.descriptionWikitext( meta ), description, description );
+	} );
+	// In a list of languages the top-level one is a pipe to the editor, and
+	// one inside a link template stays what it is.
+	var entry = 'see ' + open + 'w|A' + bar + 'B}} and a ' + bar + ' here',
+		listed = lib.descriptionsFromWikitext( open + 'en|1=' + entry + '}}' );
+	assert.deepStrictEqual( listed,
+		[ { lang: 'en', text: 'see ' + open + 'w|A' + bar + 'B}} and a | here' } ] );
+	assert.strictEqual( lib.descriptionWikitext( { descriptions: listed } ),
+		open + 'en|1=' + entry + '}}' );
+
+	// The two walks undo each other, whichever side starts, brackets that do
+	// not balance and extension tags included.
+	var tag = '<' + 'nowiki>', untag = '</' + 'nowiki>';
+	[ 'a | b', 'a | b [[X|Y]] c | d', ']]a|b', '[[a|b', 'x ' + open + 'w|A|B}} | y',
+		tag + 'a | b' + untag + ' | c', '' ].forEach( function ( typed ) {
+		assert.strictEqual( lib.unescapeTemplateValue( lib.escapeTemplateValue( typed ) ),
+			typed, typed );
+	} );
+	[ 'a ' + bar + ' b', open + 'w|A' + bar + 'B}}', '[[X|Y ' + bar + ' Z]]',
+		']]a' + bar + 'b', tag + 'a ' + bar + ' b' + untag ].forEach( function ( written ) {
+		assert.strictEqual( lib.escapeTemplateValue( lib.unescapeTemplateValue( written ) ),
+			written, written );
+	} );
+} );
+
 /* ------------------------------------------------------------- templates */
 
 t( 'the default template is Information', function () {
@@ -3281,6 +6975,26 @@ t( 'refuses anything that is not a coordinate pair', function () {
 		assert.strictEqual( lib.jobCoords( { meta: { location: bad } } ), null,
 			JSON.stringify( bad ) );
 	} );
+} );
+
+t( 'a location with an empty half is not a pair, so it is neither published ' +
+	'nor written into the photo', function () {
+	// Found 2026-10-16. A latitude copied out of one spreadsheet cell keeps
+	// its comma, the split leaves an empty string beside it, and isFinite
+	// counts an empty string as 0. The file went out at longitude 0 and its
+	// own GPS was rewritten to match.
+	[ '10.5,', ',10.5', ',', '10.4806, ', ', -66.9' ].forEach( function ( bad ) {
+		var job = { meta: { description: 'x', categories: [], location: bad },
+			exifNow: { coords: '10.480600 -66.903600' } };
+		assert.strictEqual( lib.jobCoords( job ), null, JSON.stringify( bad ) );
+		assert.strictEqual( lib.buildWikitext( job ).indexOf( 'Location' ), -1,
+			JSON.stringify( bad ) + ' publishes no location at all' );
+		assert.strictEqual( lib.exifCoordEdits( job ), null,
+			JSON.stringify( bad ) + ' leaves the GPS in the photo alone' );
+	} );
+	// A comma with a number on each side of it is still a separator.
+	assert.deepStrictEqual( lib.jobCoords( { meta: { location: '10.4806,-66.9036' } } ),
+		{ lat: 10.4806, lon: -66.9036 } );
 } );
 
 t( 'builds a query in longitude latitude order, as WKT requires', function () {
@@ -3998,6 +7712,513 @@ t( 'there is one mechanism for what a file starts with', function () {
 	assert.ok( /key: 'lang'/.test( source ), 'a preset can carry the language' );
 } );
 
+/*
+ * What a new file starts with, run rather than read.
+ *
+ * The Default preset, the language chosen in Settings and the correction
+ * settleDefaultLanguage() makes all meet in applyDefaults(), and none of it
+ * is in the exports, because it works on the presets the page loaded. So it
+ * is cut out of the source and handed the presets, the settings, and what
+ * Commons answers about a language template.
+ */
+function defaultsHarness( state ) {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	return new Function( 'lib', 'state', [
+		'var presets = state.presets, presetsUnread = !!state.presetsUnread,',
+		'    settings = state.settings, COPYABLE = lib.COPYABLE,',
+		'    CUSTOM_LICENSE = lib.CUSTOM_LICENSE, templateKey = lib.templateKey,',
+		'    syncDescriptionFields = lib.syncDescriptionFields,',
+		'    blankDescriptions = lib.blankDescriptions;',
+		'function savePresets() { state.saves = ( state.saves || 0 ) + 1;',
+		'    return { then: function ( ok ) { ok(); } }; }',
+		'function checkTemplatesExist() {',
+		'    return { then: function ( ok ) { ok( state.templates || {} ); } }; }',
+		cut( '\tfunction cloneValue( value ) {', '\t/**\n\t * The files below `source`' ),
+		cut( '\tfunction defaultPreset() {',
+			'\t/**\n\t * The presets there is any point in applying' ),
+		cut( '\tfunction presetFromMeta( name, meta ) {',
+			'\t/**\n\t * Apply a preset to some files, with a way back.' ),
+		cut( '\tfunction ensureDefault() {',
+			'\t/**\n\t * Save the list, and put it back as it was if the page refuses' ),
+		cut( '\tvar defaults = {',
+			'\t/* --------------------------------------------------------------- rows */' ),
+		cut( '\tfunction settleDefaultLanguage() {',
+			'\t/**\n\t * A box that only a real language code gets out of.' ),
+		'return { defaults: defaults, ensureDefault: ensureDefault,',
+		'    setDefaultLanguage: setDefaultLanguage, applyDefaults: applyDefaults,',
+		'    presetLanguage: presetLanguage,',
+		'    settle: settleDefaultLanguage };'
+	].join( '\n' ) )( lib, state );
+}
+
+t( 'the language chosen in Settings is the one a new file starts in', function () {
+	// Found 2026-10-16. On the first visit the Default preset was made from
+	// the batch defaults, which carry the interface language, and a new file
+	// takes its language from that preset before defaults.lang is looked at.
+	// So the Settings box, which wrote only defaults.lang, did nothing for
+	// anyone who had opened the tool once. Interface in English, box set to
+	// es, and every file still started in English and was published so.
+	function newFile( h ) {
+		return h.applyDefaults( { filename: 'Plaza.jpg', description: '',
+			categories: [] } ).lang;
+	}
+	var old = { settings: { lang: '' }, presets: [ { name: 'Default', isDefault: true,
+			meta: { template: 'Information', license: 'self|cc-by-sa-4.0', lang: 'en' } } ] },
+		h = defaultsHarness( old );
+	h.defaults.lang = 'es';                    // what the box wrote, and all it wrote
+	old.settings.lang = 'es';
+	var undo = h.setDefaultLanguage( 'es' );
+	assert.strictEqual( newFile( h ), 'es', 'THE BUG: the new file started in en' );
+	undo();
+	assert.deepStrictEqual( old.presets[ 0 ].meta.lang, 'en',
+		'and a page that refuses the edit gets the preset back as it was' );
+
+	// Empty is "follow the interface". The preset stops naming a language,
+	// so the interface language decides, as the help text always said.
+	h.setDefaultLanguage( 'es' );
+	h.defaults.lang = 'fr';
+	h.setDefaultLanguage( '' );
+	assert.deepStrictEqual( { named: 'lang' in old.presets[ 0 ].meta, starts: newFile( h ) },
+		{ named: false, starts: 'fr' }, 'an empty box hands the language back' );
+	assert.strictEqual( h.setDefaultLanguage( '' ), null,
+		'nothing to change is nothing to save' );
+
+	// A Default preset carrying a description names its language there too,
+	// and applying the preset reads that one first, so it follows.
+	var described = { settings: { lang: '' }, presets: [ { name: 'Default',
+			isDefault: true, meta: { license: 'self|cc-by-sa-4.0', lang: 'en',
+				description: 'Museo Alejandro Otero',
+				descriptions: [ { lang: 'en', text: 'Museo Alejandro Otero' } ] } } ] },
+		d = defaultsHarness( described );
+	d.setDefaultLanguage( 'es' );
+	assert.strictEqual( newFile( d ), 'es', 'the description is relabelled with it' );
+	// And emptied, it follows the interface language too, or new files went
+	// on starting in es while the box said the interface. Found in review on
+	// 2026-10-17.
+	d.defaults.lang = 'fr';
+	d.setDefaultLanguage( '' );
+	assert.deepStrictEqual( [ newFile( d ), d.presetLanguage( described.presets[ 0 ] ) ],
+		[ 'fr', 'fr' ], 'emptied, the description follows, and the box can say so' );
+
+	// No preset that may be written, nothing written. A page that could not
+	// be read is never written over, and before the presets arrive there is
+	// no Default preset at all.
+	var unread = { presetsUnread: true, settings: { lang: '' }, presets: [ { name: 'Default',
+			isDefault: true, meta: { lang: 'en' } } ] };
+	assert.strictEqual( defaultsHarness( unread ).setDefaultLanguage( 'es' ), null,
+		'a presets page that could not be read is not written' );
+	assert.strictEqual( unread.presets[ 0 ].meta.lang, 'en', 'nor changed in memory' );
+	assert.strictEqual( defaultsHarness( { settings: {}, presets: [] } )
+		.setDefaultLanguage( 'es' ), null, 'and before the presets arrive there is none' );
+
+	// For somebody new, the guess from the interface is not frozen into the
+	// preset, so the box, and the correction of a variant that has no
+	// template, reach the files.
+	var fresh = { settings: { lang: '' }, presets: [] },
+		n = defaultsHarness( fresh );
+	n.defaults.lang = 'de-formal';             // init() takes it from the interface
+	n.ensureDefault();
+	assert.ok( !( 'lang' in fresh.presets[ 0 ].meta ),
+		'THE BUG: the guess outlived every later answer' );
+	fresh.templates = { 'De-formal': false };
+	n.settle();
+	assert.strictEqual( newFile( n ), 'de',
+		'THE BUG: a preset made with de-formal kept every file on de-formal' );
+	// A language somebody chose is carried, as before.
+	var chosen = { settings: { lang: 'es' }, presets: [] },
+		c = defaultsHarness( chosen );
+	c.defaults.lang = 'es';
+	c.ensureDefault();
+	assert.strictEqual( chosen.presets[ 0 ].meta.lang, 'es',
+		'a language chosen in Settings goes into a new Default preset' );
+
+	// The Settings form itself, cut out with its widgets standing in. The box
+	// shows the Default preset's language, so only a code it is changed to
+	// may reach that preset, and only once the typing has stopped.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	var form = { box: 'en', timers: [], carried: [], missing: { 'es-419': true },
+		settings: { lang: 'es' }, defaults: { lang: 'es' },
+		preset: { meta: { lang: 'en' } } };
+	var readForm = new Function( 'lib', 'form', [
+		'var settings = form.settings, defaults = form.defaults, filling = false,',
+		'    knownLanguages = { en: 1, es: 1, fr: 1, "es-419": 1 }, languageTimer = null,',
+		'    languagePending = null, languageChosen = null,',
+		'    languageProblem = lib.languageProblem, mw = { notify: function () {} },',
+		'    presetLanguage = lib.presetLanguage,',
+		'    unticked = { isSelected: function () { return false; } },',
+		'    themeInput = { getValue: function () { return "auto"; } },',
+		'    chunkInput = { getValue: function () { return "big"; } },',
+		'    showLog = unticked, showAllFields = unticked, reuseCats = unticked,',
+		'    sortLangs = unticked, showNearby = unticked, keepBytesBox = unticked,',
+		'    prestashBox = unticked, inOrderBox = unticked, tidyBox = unticked,',
+		'    langInput = { settledValue: function () { return form.box; } };',
+		'function setTimeout( fn ) { form.timers.push( fn ); return form.timers.length; }',
+		'function clearTimeout( id ) { if ( id ) { form.timers[ id - 1 ] = null; } }',
+		'function languageTemplateProblem( code ) {',
+		'    return form.missing[ code ] ? "no template" : null; }',
+		'function defaultPreset() { return form.preset; }',
+		'function setDefaultLanguage( code ) { form.carried.push( code ); return null; }',
+		'function uiLanguage() { return "en"; }',
+		'function settleDefaultLanguage() {}',
+		'function savePresetsOr() {}',
+		'function refreshPresetPanels() {}',
+		'function refreshLicenseOptions() {}',
+		'function applySettings() {}',
+		'function scheduleSave() {}',
+		cut( '\t\tfunction defaultLanguageNow() {', '\t\t/**\n\t\t * Put that language in the box.' ),
+		cut( '\t\tfunction scheduleDefaultLanguage( code ) {', '\t\tfunction fillSettingsForm() {' ),
+		cut( '\t\tfunction readSettingsForm() {',
+			'\t\t/**\n\t\t * Write the settings page once the changes stop.' ),
+		'return readSettingsForm;'
+	].join( '\n' ) )( lib, form );
+	function settled( box ) {
+		form.box = box;
+		readForm();
+		var run = form.timers.splice( 0, form.timers.length ).filter( Boolean );
+		run.forEach( function ( fn ) {
+			fn();
+		} );
+		var carried = form.carried.splice( 0, form.carried.length );
+		return carried;
+	}
+	// A settings page from before, still saying es, beside a preset that
+	// says en. Switching the theme must not carry the stale es anywhere.
+	assert.deepStrictEqual( settled( 'en' ), [], 'the box only showed what was there' );
+	// Nor may a code the list does not know, which the stale setting used
+	// to stand in for, nor one Commons has said has no template.
+	assert.deepStrictEqual( [ settled( 'xyz' ), settled( 'es-4' ), settled( 'es-419' ) ],
+		[ [], [], [] ], 'nothing that would hold every new file is carried' );
+	assert.strictEqual( form.settings.lang, 'en', 'and none of them is stored either' );
+	form.box = 'fr';
+	readForm();
+	assert.deepStrictEqual( settled( 'en' ), [],
+		'going back to what it showed cancels what was on its way' );
+	assert.deepStrictEqual( [ settled( 'fr' ), settled( '' ) ], [ [ 'fr' ], [ '' ] ],
+		'a real change is carried, empty included' );
+	// Commons can answer between the typing and the carrying.
+	form.box = 'es';
+	readForm();
+	form.missing.es = true;
+	form.timers.splice( 0, form.timers.length ).filter( Boolean ).forEach( function ( fn ) {
+		fn();
+	} );
+	assert.deepStrictEqual( form.carried, [], 'a code found to have no template by then stays' );
+	// The save the carrying goes through.
+	var carry = cut( '\t\tfunction scheduleDefaultLanguage( code ) {', '\t\tfunction fillSettingsForm() {' );
+	assert.ok( /savePresetsOr\( undo, function \(\) \{\s*refreshPresetPanels\(\);/.test( carry ),
+		'through the save every preset button uses, with the lists drawn again' );
+	assert.ok( /showDefaultLanguage\(\);\s*langInput\.\$input\.attr\( 'placeholder'/
+		.test( source ) && /dlg\.showDefaultLanguage\(\);/.test( source ),
+	'and the box shows the preset\'s language, filled and redrawn' );
+} );
+
+/*
+ * The language box of Settings with the form around it, run rather than read.
+ *
+ * The box is the real one, from languageBoxHarness(). The form is what
+ * buildWorkspace() declares from its first flag to the line that hands the
+ * form to the dialog, so the listeners are the ones the page binds, and the
+ * redraw that any setting causes runs through the real refreshLicenseOptions()
+ * and refreshPresetPanels() into showDefaultLanguage(). The Default preset is
+ * changed by the real setDefaultLanguage(). The other widgets, the saves and
+ * the two second timers are stand-ins the test drives.
+ */
+function settingsLanguageHarness( presetLang, storedLang ) {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	var known = { en: 'English', es: 'español', fr: 'français',
+			'es-419': 'español de América Latina' },
+		h = languageBoxHarness( known ),
+		state = { known: known, cache: h.cache, notices: h.notices, timers: [], saves: [],
+			settings: { theme: 'auto', lang: storedLang || '', chunkSize: 'big' },
+			defaults: { lang: storedLang || 'en' },
+			presets: [ { name: 'Default', isDefault: true,
+				meta: presetLang ? { lang: presetLang } : {} } ] };
+	// A checkbox, or the theme and the chunk size, which say change when
+	// their value moves, as OOUI's do.
+	function Widget( value ) {
+		this.value = value;
+		this.handlers = [];
+	}
+	Widget.prototype.on = function ( name, fn ) {
+		this.handlers.push( fn );
+	};
+	Widget.prototype.getValue = Widget.prototype.isSelected = function () {
+		return this.value;
+	};
+	Widget.prototype.setValue = Widget.prototype.setSelected = function ( value ) {
+		if ( value !== this.value ) {
+			this.value = value;
+			this.handlers.forEach( function ( fn ) {
+				fn( value );
+			} );
+		}
+	};
+	var box = h.box( '' ),
+		form = new Function( 'lib', 'state', 'langInput', 'Widget', [
+			'var settings = state.settings, defaults = state.defaults,',
+			'    presets = state.presets, presetsUnread = false, rows = {},',
+			'    knownLanguages = state.known, templateExistsCache = state.cache,',
+			'    templateKey = lib.templateKey, languageProblem = lib.languageProblem,',
+			'    syncDescriptionFields = lib.syncDescriptionFields,',
+			'    presetLanguage = lib.presetLanguage, blankDescriptions = lib.blankDescriptions,',
+			'    CHUNK_CHOICES = { big: 1 }, DEFAULT_CHUNK = "big",',
+			'    mw = { notify: function ( text ) { state.notices.push( text ); } },',
+			'    themeInput = new Widget( "auto" ), chunkInput = new Widget( "big" ),',
+			'    showLog = new Widget( false ), showAllFields = new Widget( false ),',
+			'    reuseCats = new Widget( false ), sortLangs = new Widget( false ),',
+			'    showNearby = new Widget( false ), keepBytesBox = new Widget( false ),',
+			'    prestashBox = new Widget( false ), inOrderBox = new Widget( false ),',
+			'    tidyBox = new Widget( false ), settingsSaved = { setLabel: function () {} },',
+			'    idle = { data: function () { return false; } },',
+			'    dlg = { $presets: idle, $presetsSetup: idle, $licenses: idle }, dialog = dlg;',
+			'function setTimeout( fn ) { state.timers.push( fn ); return state.timers.length; }',
+			'function clearTimeout( id ) { if ( id ) { state.timers[ id - 1 ] = null; } }',
+			'function uiLanguage() { return "en"; }',
+			'function settleDefaultLanguage() {}',
+			'function renderPresets() {}',
+			'function renderLicenses() {}',
+			'function applySettings() {}',
+			'function settingsPage() { return "User:Example/batch-uploader.json"; }',
+			'function saveSettings() { return { then: function () {} }; }',
+			'function savePresetsOr( undo, done ) {',
+			'    state.saves.push( presets[ 0 ].meta.lang || "" ); done(); }',
+			cut( '\tfunction cloneValue( value ) {', '\t/**\n\t * The files below `source`' ),
+			cut( '\tfunction defaultPreset() {',
+				'\t/**\n\t * The presets there is any point in applying' ),
+			cut( '\tfunction setDefaultLanguage( code ) {',
+				'\t/**\n\t * Save the list, and put it back as it was if the page refuses' ),
+			cut( '\tfunction languageTemplateProblem( code ) {',
+				'\t/**\n\t * Template names starting with what has been typed' ),
+			cut( '\tfunction refreshLicenseOptions() {',
+				'\t/**\n\t * Which files will NOT go if Publish is pressed right now.' ),
+			cut( '\t\tfunction refreshPresetPanels() {',
+				'\t\t/**\n\t\t * Leave the editor and go back to the list.' ),
+			'dlg.refreshPresetPanels = refreshPresetPanels;',
+			cut( '\t\tvar filling = false,', '\t\tdlg.fillSettingsForm = fillSettingsForm;' ),
+			'fillSettingsForm();',
+			'return { toggles: [ showLog, showAllFields, reuseCats, sortLangs, showNearby ],',
+			'    redraw: refreshPresetPanels };'
+		].join( '\n' ) )( lib, state, box, Widget );
+	return {
+		box: box,
+		answer: h.answer,
+		notices: h.notices,
+		settings: state.settings,
+		defaults: state.defaults,
+		preset: state.presets[ 0 ],
+		saves: state.saves,
+		// What a click on the nth checkbox of the form does.
+		click: function ( n ) {
+			form.toggles[ n ].setSelected( !form.toggles[ n ].isSelected() );
+		},
+		// What saving a preset in its editor, or a save refused, ends with.
+		redraw: function () {
+			form.redraw();
+		},
+		// Two seconds go by, so whatever was waiting on a timer happens. Run
+		// in place, because a timer's number is where it sits in the list,
+		// and the ones it sets go round on the next wait.
+		wait: function () {
+			state.timers.forEach( function ( fn, i ) {
+				if ( fn ) {
+					state.timers[ i ] = null;
+					fn();
+				}
+			} );
+		}
+	};
+}
+
+t( 'what the Settings language box is left saying reaches the Default preset, unless Commons turns it down', function () {
+	// Emptied the usual way, a click and Backspace. The click empties the
+	// box by itself, so Backspace changes no value and leaving it fires no
+	// change, and the box went unread.
+	var cleared = settingsLanguageHarness( 'es', 'es' );
+	cleared.box.fire( 'focus' );
+	cleared.box.fire( 'keydown', { which: 8 } );
+	cleared.box.fire( 'blur' );
+	cleared.wait();
+	assert.deepStrictEqual( {
+		box: cleared.box.getValue(), stored: cleared.settings.lang,
+		named: 'lang' in cleared.preset.meta, saves: cleared.saves,
+		said: cleared.notices[ cleared.notices.length - 1 ]
+	}, {
+		box: '', stored: '', named: false, saves: [ '' ],
+		said: 'New files will start in your interface language, and your ' +
+			'Default preset no longer sets one.'
+	}, 'THE BUG: the preset kept es, and the settings page still said es' );
+
+	// Any other setting redraws the box. While a code is on its way to the
+	// preset, the redraw shows that code and not the one it replaces.
+	var typed = settingsLanguageHarness( 'en' );
+	typed.box.fire( 'focus' );
+	typed.box.type( 'fr' );
+	typed.box.fire( 'blur' );
+	typed.click( 0 );
+	var shown = typed.box.getValue();
+	typed.click( 1 );
+	var stored = typed.settings.lang;
+	typed.wait();
+	assert.deepStrictEqual( {
+		shown: shown, stored: stored, preset: typed.preset.meta.lang,
+		saves: typed.saves, box: typed.box.getValue()
+	}, { shown: 'fr', stored: 'fr', preset: 'fr', saves: [ 'fr' ], box: 'fr' },
+	'THE BUG: one tick put en back in the box, a second stored it, and fr was lost' );
+	// Not while the caret is still in the box. A pause in the middle of a
+	// code wrote its first letters to the presets page and said new files
+	// would start in them. Found in review on 2026-10-17.
+	var slow = settingsLanguageHarness( 'en' );
+	slow.box.fire( 'focus' );
+	slow.box.type( 'es' );
+	slow.wait();
+	assert.deepStrictEqual( slow.saves, [], 'nothing is carried while the box has the caret' );
+	slow.box.fire( 'blur' );
+	slow.wait();
+	slow.wait();
+	assert.deepStrictEqual( slow.saves, [ 'es' ], 'and the code goes once the box is left' );
+	// Once it has landed the box follows the preset again, edited elsewhere.
+	typed.preset.meta.lang = 'es';
+	typed.redraw();
+	assert.strictEqual( typed.box.getValue(), 'es', 'nothing is on its way any more' );
+	// The same for an emptied box, which is on its way as '' and not as null.
+	var emptied = settingsLanguageHarness( 'es', 'es' );
+	emptied.box.fire( 'focus' );
+	emptied.box.fire( 'keydown', { which: 8 } );
+	emptied.box.fire( 'blur' );
+	emptied.click( 0 );
+	emptied.click( 1 );
+	emptied.wait();
+	assert.deepStrictEqual( { stored: emptied.settings.lang,
+		named: 'lang' in emptied.preset.meta },
+	{ stored: '', named: false }, 'empty is a code on its way like any other' );
+	// And going back to what the box showed calls the carrying off, so the
+	// redraw shows that again and not the code that is no longer coming.
+	var undone = settingsLanguageHarness( 'en' );
+	undone.box.fire( 'focus' );
+	undone.box.type( 'fr' );
+	undone.box.setValue( '' );
+	undone.box.type( 'en' );
+	undone.box.fire( 'blur' );
+	undone.click( 0 );
+	undone.click( 1 );
+	undone.wait();
+	assert.deepStrictEqual( { box: undone.box.getValue(), stored: undone.settings.lang,
+		preset: undone.preset.meta.lang, saves: undone.saves },
+	{ box: 'en', stored: 'en', preset: 'en', saves: [] },
+	'a change of mind writes nothing' );
+	// Nor does a click in the box and nothing more, even when the preset
+	// moved while the caret was in it, which the box is not redrawn for.
+	var looked = settingsLanguageHarness( 'en' );
+	looked.box.fire( 'focus' );
+	looked.preset.meta.lang = 'fr';
+	looked.redraw();
+	looked.box.fire( 'blur' );
+	looked.click( 0 );
+	looked.wait();
+	assert.deepStrictEqual( { box: looked.box.getValue(), preset: looked.preset.meta.lang,
+		saves: looked.saves },
+	{ box: 'fr', preset: 'fr', saves: [] }, 'nothing is carried by being looked at' );
+
+	// Commons answers while the caret is still in the box. Leaving it then
+	// takes the code back, to the last one Commons has not turned down.
+	var answered = { En: true, Es: true, Fr: true, 'Es-419': false },
+		slow = settingsLanguageHarness( 'en' );
+	slow.box.fire( 'focus' );
+	slow.box.type( 'es-419' );
+	slow.answer( answered );
+	// Not under the caret, though. What is being typed is left alone.
+	var typing = slow.box.getValue();
+	slow.box.fire( 'blur' );
+	slow.wait();
+	assert.deepStrictEqual( { typing: typing, box: slow.box.getValue(),
+		stored: slow.settings.lang, preset: slow.preset.meta.lang, saves: slow.saves },
+	{ typing: 'es-419', box: 'es', stored: 'es', preset: 'es', saves: [ 'es' ] },
+	'THE BUG: es-419 was stored as the language every new file starts in' );
+
+	// Or after the box was left, which is the usual case when the code was
+	// picked from the menu or typed without a pause. Taken back all the
+	// same, and said.
+	var late = settingsLanguageHarness( 'en' );
+	late.box.fire( 'focus' );
+	late.box.type( 'es-419' );
+	late.box.fire( 'blur' );
+	var before = { stored: late.settings.lang, kept: late.defaults.lang };
+	late.answer( answered );
+	late.wait();
+	assert.deepStrictEqual( {
+		before: before, box: late.box.getValue(), stored: late.settings.lang,
+		kept: late.defaults.lang, preset: late.preset.meta.lang,
+		said: late.notices.indexOf( 'Commons has no template for the language ' +
+			'"es-419", so the description would show as a red link instead of ' +
+			'its text. Use es instead.' ) !== -1
+	}, {
+		before: { stored: 'es-419', kept: 'es-419' },
+		box: 'es', stored: 'es', kept: 'es', preset: 'es', said: true
+	}, 'THE BUG: nothing looked again once the answer came, and es-419 stayed stored' );
+
+	// Even once it had reached the preset, when Commons took longer than the
+	// two seconds the carrying waits.
+	var later = settingsLanguageHarness( 'en' );
+	later.box.fire( 'focus' );
+	later.box.type( 'es-419' );
+	later.box.fire( 'blur' );
+	later.wait();
+	var carried = later.preset.meta.lang;
+	later.answer( answered );
+	later.wait();
+	assert.deepStrictEqual( { carried: carried, preset: later.preset.meta.lang,
+		stored: later.settings.lang },
+	{ carried: 'es-419', preset: 'es', stored: 'es' },
+	'a late answer takes back a code the preset already has' );
+	// And an answer that lands while the caret is back in the box is acted
+	// on when the box is left, typed in or not. Nothing good was held
+	// before es-419 this time, so the box goes back to empty.
+	var refocused = settingsLanguageHarness( 'en' );
+	refocused.box.fire( 'focus' );
+	refocused.box.type( 'es-419' );
+	refocused.box.fire( 'blur' );
+	refocused.wait();
+	refocused.box.fire( 'focus' );
+	refocused.answer( answered );
+	refocused.box.fire( 'blur' );
+	refocused.wait();
+	assert.deepStrictEqual( { box: refocused.box.getValue(),
+		named: 'lang' in refocused.preset.meta, stored: refocused.settings.lang },
+	{ box: '', named: false, stored: '' }, 'an answer that lands under the caret is not lost' );
+
+	// Only a code chosen here. A preset given es-419 somewhere else is shown
+	// and marked, and not rewritten by the answer.
+	var elsewhere = settingsLanguageHarness( 'es-419' );
+	elsewhere.answer( answered );
+	elsewhere.wait();
+	assert.deepStrictEqual( { box: elsewhere.box.getValue(),
+		preset: elsewhere.preset.meta.lang, saves: elsewhere.saves,
+		said: elsewhere.notices },
+	{ box: 'es-419', preset: 'es-419', saves: [], said: [] },
+	'nothing in the presets page changes unless the box was changed' );
+} );
+
 
 t( 'presets are managed where the files are', function () {
 	// Applying a preset needs a selection, and the selection lives on the queue
@@ -4086,6 +8307,68 @@ t( 'a template written on the settings page is actually used', function () {
 	lib.setSettings( null );
 	assert.ok( /own photographs/.test( lib.templateSpec( 'Information' ).label ),
 		'and with no settings at all nothing throws' );
+} );
+
+t( 'a template that names only some of the fields writes only those', function () {
+	// Found 2026-10-16. A settings page saying that the template Museum photo
+	// takes a description and nothing else was accepted, since a description
+	// is all the check asks for, and every file using it went out with three
+	// parameters called undefined, holding the date, the source and the
+	// author. None of them showed, and the source said own work, which
+	// nobody had typed.
+	var open = '{' + '{';
+	lib.setSettings( lib.parseSettings( JSON.stringify( { templates: {
+		'Museum photo': { map: { description: 'description' } },
+		Mine: { map: { description: 'Beschreibung', author: 'Fotograf', date: true,
+			source: 2 }, labels: { author: 'Fotograf' }, tail: [ 'Genehmigung', 5, '' ] }
+	} } ) ) );
+	try {
+		var page = lib.buildWikitext( { meta: { template: 'Museum photo',
+			descriptions: [ { lang: 'en', text: 'A painting' } ], date: '2026-01-01',
+			source: '', author: 'Me', license: 'self|cc-by-sa-4.0', categories: [] } } );
+		var block = lib.topLevelTemplates( page ).filter( function ( t ) {
+			return t.name === 'Museum photo';
+		} )[ 0 ];
+		assert.deepStrictEqual( lib.templateParams( block.parts ).map( function ( p ) {
+			return p.name;
+		} ), [ 'description' ], 'THE BUG: |undefined= three times' );
+		assert.strictEqual( page.indexOf( 'undefined' ), -1 );
+		assert.strictEqual( page.indexOf( open + 'own}}' ), -1,
+			'and no own work tag invented for a parameter the template has not got' );
+
+		// What it does name is used, under its own name, and a label left out
+		// falls back on its own rather than leaving the field without one.
+		var spec = lib.templateSpec( 'Mine' );
+		assert.deepStrictEqual( { map: spec.map, labels: spec.labels, tail: spec.tail }, {
+			map: { description: 'Beschreibung', source: '2', author: 'Fotograf' },
+			labels: { author: 'Fotograf', date: 'Date' },
+			tail: [ 'Genehmigung', '5' ]
+		}, 'a number is a name, as 1 is in a template call, and true or nothing is not' );
+		assert.deepStrictEqual( lib.templateSpec( 'Museum photo' ).labels,
+			{ author: 'Author', date: 'Date' } );
+
+		// Read back, a parameter the page carries is not taken for a field the
+		// template has no name for. A map built in code can leave one empty,
+		// and its name read as the text "undefined" put that parameter into
+		// the author.
+		lib.setSettings( { templates: { Bare: { label: 'Bare', custom: false,
+			map: { description: 'description', author: undefined },
+			labels: { author: 'Author', date: 'Date' }, tail: [] } } } );
+		var read = lib.fieldsFromWikitext( open + 'Bare|description=' + open +
+			'en|1=x}}|undefined=Kept}}', {} );
+		assert.deepStrictEqual( { author: read.meta.author, params: read.meta.params },
+			{ author: undefined, params: { undefined: 'Kept' } },
+			'THE BUG: a parameter called undefined was read into the author' );
+		assert.strictEqual( lib.buildWikitext( { meta: { template: 'Bare',
+			descriptions: [ { lang: 'en', text: 'x' } ], author: 'Me', categories: [] } } )
+			.indexOf( '|undefined=Me' ), -1, 'nor written under that name' );
+	} finally {
+		lib.setSettings( null );
+	}
+	// The four this tool lists still write what they always wrote.
+	assert.ok( lib.buildWikitext( { meta: { template: 'Information',
+		descriptions: [ { lang: 'en', text: 'x' } ], categories: [] } } )
+		.indexOf( '|date=\n|source=' + open + 'own}}\n|author=\n|permission=' ) !== -1 );
 } );
 
 t( 'the Publish button explains itself when it cannot publish', function () {
@@ -4285,6 +8568,126 @@ t( 'a report costs one field, and carries everything else folded',
 		assert.ok( /swallows the/.test( lib.reportBodyProblem( 'a {{ that never closes' ) ) );
 		assert.ok( lib.reportBodyProblem( 'the [[ and ]] balance here fine' ) === null );
 		assert.ok( /never closes with/.test( lib.reportBodyProblem( '{|\nrow\nmore text here' ) ) );
+	} );
+
+t( 'a signature typed on the first line stays out of the heading', function () {
+	// Found 2026-10-16. Commons regulars end a line with four tildes out of
+	// habit, and with section=new the heading is part of the saved text, so
+	// the pre-save transform would sign it there too. The thread heading and
+	// its entry in the contents would carry a name and a timestamp. Checked
+	// against Commons with action=parse and onlypst. The runs are built here
+	// rather than typed, as the script never types them either.
+	var three = new Array( 4 ).join( '~' ),
+		four = new Array( 5 ).join( '~' ),
+		five = new Array( 6 ).join( '~' );
+	assert.strictEqual( lib.reportHeading( 'Publish button does nothing on Firefox ' + four ),
+		'Publish button does nothing on Firefox' );
+	// The dashes typed in front of it go with it, and so does the full stop
+	// the signature had kept from being the last character.
+	assert.strictEqual( lib.reportHeading( 'Stash fails for big TIFFs --' + four +
+		'\nMore detail here.' ), 'Stash fails for big TIFFs' );
+	assert.strictEqual( lib.reportHeading( 'Publish fails \u2014' + four ), 'Publish fails' );
+	assert.strictEqual( lib.reportHeading( 'Stash fails. ' + four ), 'Stash fails' );
+	// Three put the name in, five the timestamp alone.
+	assert.strictEqual( lib.reportHeading( 'The map stays empty ' + three ),
+		'The map stays empty' );
+	assert.strictEqual( lib.reportHeading( 'Bug ' + five + ' in the middle of it' ),
+		'Bug in the middle of it' );
+	// A line that is only a signature leaves nothing, and the heading falls
+	// back rather than being empty or a pair of dashes.
+	assert.strictEqual( lib.reportHeading( '--' + four + '\nThe real report is here.' ),
+		'Report from the batch upload tool' );
+	// Fewer than three are not a signature, and stay.
+	assert.strictEqual( lib.reportHeading( 'About ~50 files fail, ~~ marks each' ),
+		'About ~50 files fail, ~~ marks each' );
+	// Spaces and dashes are one class in the pattern. Written as spaces,
+	// dashes and spaces again, it took fourteen seconds in Node over a first
+	// line of three thousand spaces, and the tab would sit frozen as long.
+	var started = Date.now();
+	lib.reportHeading( 'a' + new Array( 3001 ).join( ' ' ) + 'b' );
+	assert.ok( Date.now() - started < 1000, 'a long run of spaces costs nothing' );
+} );
+
+t( 'a report that leaves a comment or a tag open is refused, one that closes it is not',
+	function () {
+		// Found 2026-10-16. A report saying the licence section came out as an
+		// opening comment marker and nothing after it passed this check, and
+		// MediaWiki runs an unclosed comment to the end of the page, so the
+		// details, the signature and every later thread on the talk page
+		// would be hidden. Every case here was checked against Commons with
+		// action=parse. The markers are built from pieces, as the script
+		// builds them.
+		var open = '<' + '!--',
+			close = '--' + '>',
+			endNowiki = '<' + '/nowiki>',
+			hidden = /hides everything after it on the page/,
+			swallowed = /swallows the technical details/,
+			said = lib.reportBodyProblem( 'The licence section came out as ' + open +
+				' and nothing after it on the file page.' );
+		assert.ok( hidden.test( said ) && said.indexOf( open ) !== -1 &&
+			said.indexOf( close ) !== -1,
+		'an unclosed comment is refused, and the message says what closes it' );
+		assert.ok( hidden.test( lib.reportBodyProblem(
+			'It printed ' + close + ' first and then ' + open + ' at the end.' ) ),
+		'a closer before the opener closes nothing' );
+		assert.ok( hidden.test( lib.reportBodyProblem(
+			'The odd marker ' + open + '> was left in the page.' ) ),
+		'nor does a bracket straight after the opener, which MediaWiki does not take ' +
+			'for a closer' );
+		assert.strictEqual( lib.reportBodyProblem( 'A note ' + open + ' about it ' + close +
+			' and then more text.' ), null, 'a comment that closes is fine' );
+		// A marker that is only text is not refused.
+		assert.strictEqual( lib.reportBodyProblem( 'I typed <nowiki>' + open + endNowiki +
+			' into the box.' ), null, 'inside nowiki' );
+		assert.strictEqual( lib.reportBodyProblem( 'It showed <pre>' + open +
+			'</pre> on the file page.' ), null, 'inside a pre that closes' );
+		assert.strictEqual( lib.reportBodyProblem( 'A note ' + open + ' with a <pre> in it ' +
+			close + ' and more.' ), null, 'and a tag inside a comment that closes is no tag' );
+		// Nothing this tool adds closes a nowiki, so one left open is only
+		// text. It is not refused, and what comes after it is still read.
+		assert.strictEqual( lib.reportBodyProblem( 'The <nowiki> tag was dropped from it.' ),
+			null, 'a nowiki left open is not refused' );
+		assert.ok( hidden.test( lib.reportBodyProblem( 'The <nowiki> tag went, and then ' +
+			open + ' ran on.' ) ), 'and it does not hide a comment after it' );
+
+		// An includeonly left open hides the rest of a page that is read
+		// rather than transcluded, as a comment does.
+		var only = lib.reportBodyProblem( 'The file page had an <includeonly> and went blank.' );
+		assert.ok( hidden.test( only ) && only.indexOf( '<' + '/includeonly>' ) !== -1,
+			'an includeonly left open is refused, and the message says what closes it' );
+		assert.ok( hidden.test( lib.reportBodyProblem( 'It had <includeonly class="x"> in it.' ) ),
+			'with attributes too' );
+		// Found in review on 2026-10-17. A name that is the last thing in the
+		// report is closed by the bracket of the pre tag the tool adds after it.
+		assert.ok( hidden.test( lib.reportBodyProblem(
+			'The file page ended with a stray <includeonly' ) ), 'an includeonly at the end' );
+		assert.ok( swallowed.test( lib.reportBodyProblem( 'It ended with <pre' ) ),
+			'and a pre at the end' );
+		assert.strictEqual( lib.reportBodyProblem( 'The class was <prefix> here.' ), null,
+			'a word that only starts like the tag is not the tag' );
+		assert.ok( hidden.test( lib.reportBodyProblem( 'It had <includeonly and then nothing.' ) ),
+			'and with no bracket, which the tag this tool adds after it would supply' );
+		assert.strictEqual( lib.reportBodyProblem(
+			'It had <includeonly>x</includeonly> and was fine.' ), null );
+		assert.strictEqual( lib.reportBodyProblem( 'It had <includeonly/> and was fine.' ), null );
+
+		// A pre left open is closed by the one round the details, so the
+		// template that should fold them shows as text.
+		var pre = lib.reportBodyProblem( 'It came out inside a <pre> block and stayed.' );
+		assert.ok( swallowed.test( pre ) && pre.indexOf( '<' + '/pre>' ) !== -1,
+			'a pre left open is refused, and the message says what closes it' );
+		assert.ok( swallowed.test( lib.reportBodyProblem(
+			'It came out inside a <PRE class="x"> block.' ) ), 'in any case, with attributes' );
+		assert.ok( swallowed.test( lib.reportBodyProblem( 'It said <pre and stopped there.' ) ),
+			'and with no bracket' );
+		assert.strictEqual( lib.reportBodyProblem(
+			'It showed <PRE class="x">y</Pre > on the page.' ), null,
+		'a pre that closes is fine, in any case' );
+		assert.strictEqual( lib.reportBodyProblem( 'It showed an empty <pre/> on the page.' ),
+			null );
+
+		// The length check still comes first.
+		assert.ok( /Say a little more/.test( lib.reportBodyProblem( open ) ) );
 	} );
 
 t( 'an empty workspace says what it is for', function () {
@@ -4750,9 +9153,14 @@ function runPump( state ) {
 		// and it holds the reasons that used to block a queue silently.
 		cut( '\tfunction notReadyReason( job ) {', '\tfunction ready( job ) {' ),
 		cut( '\tfunction ready( job ) {', '\tfunction pump() {' ),
-		cut( '\tfunction pump() {', '\t/**\n\t * Show the batch progress in the tab title.' )
+		cut( '\tfunction pump() {', '\t/**\n\t * Show the batch progress in the tab title.' ),
+		// eligible() asks whether the template was found missing under the
+		// name the file has now, which takes the real name rules.
+		cut( '\tfunction templateFor( job ) {', '\t/**\n\t * What the form knows about a template.' ),
+		cut( '\tfunction templateKey( name ) {', '\t/**\n\t * Ask Commons which of these templates exist' )
 	].join( '\n' );
 	state.published = [];
+	state.lib = lib;
 	state.notices = [];
 	// Kept across calls, so "and not again on the next keystroke" is an
 	// assertion about the queue rather than about the harness clearing it.
@@ -4775,12 +9183,22 @@ function runPump( state ) {
 		// Sending ahead of time ignores `paused` on purpose, so this is the
 		// only thing that stops it while the login is gone.
 		'    sessionLost = !!state.sessionLost;',
+		// The real one, from the module, since sendAgain asks it.
+		'var stashNotFound = state.lib.stashNotFound;',
 		// The real one refuses a filekey with an offset behind it, because
 		// that is a PARTIAL stash and publishing it truncates the file.
 		'function fullyStashed( job ) { return !!job.filekey && !job.offset; }',
-		'function exifCoordEdits() { return false; }',
+		// Off unless a test says which files have coordinates to write.
+		'function exifCoordEdits( job ) {',
+		'    return !!( state.exifEdits && state.exifEdits[ job.id ] ); }',
 		'function licenseWikitext( meta ) { return meta.licence || meta.raw; }',
+		// What the row buttons call. The state is the one thing the queue reads.
+		'function setState( job, to ) { job.state = to; }',
+		'function saveJob() {}',
 		'function hasDescription( meta ) { return !!meta.description; }',
+		// Nothing is missing unless a test hands over the real one.
+		'function missingLanguages( meta ) {',
+		'    return state.missingLanguages ? state.missingLanguages( meta ) : []; }',
 		'function prestashWanted() { return !!state.prestash; }',
 		// the real ones take a transport and move the job on, which is what
 		// stops pump() finding the same job for ever
@@ -4809,8 +9227,13 @@ function runPump( state ) {
 		// what the queue did rather than about what the harness was handed.
 		'state.running = running;',
 		'state.eligibleSoon = eligibleSoon;',
+		'state.eligible = eligible;',
+		'state.notReadyReason = notReadyReason;',
 		'state.goingUp = goingUp;',
 		'state.earlierPending = earlierPending;',
+		// The two row buttons, so a press is the real one and not a copy of it.
+		'state.publishAnyway = publishAnyway;',
+		'state.sendAgain = sendAgain;',
 		// Whether the queue asked to be woken again. A batch that has work it
 		// cannot start yet MUST arm this, or it stops dead until something on
 		// the page happens to pump it.
@@ -4961,6 +9384,140 @@ t( 'the two readiness tests cannot drift apart again', function () {
 		'and then actually say the answer out loud' );
 } );
 
+t( 'a file whose language has no template waits, and goes once the code is changed',
+	function () {
+		// The queue's half of the language fix. eligible() works the hold out
+		// from the description every time it is asked, so there is no flag to
+		// clear when the code is put right, whichever way that happens.
+		var cache = lib.templateExistsCache;
+		function described( id, code, extra ) {
+			var job = pumpFile( id, extra );
+			job.meta.descriptions = [ { lang: code, text: 'a photograph' } ];
+			return job;
+		}
+		function queue( jobs, paused ) {
+			var state = pumpState( jobs, paused );
+			state.missingLanguages = lib.missingLanguages;
+			return state;
+		}
+		cache[ 'Es-419' ] = false;
+		try {
+			var held = described( 'one', 'es-419',
+				{ state: PUMP_STATES.STASHED, filekey: 'k' } );
+			assert.deepStrictEqual( runPump( queue( [ held ] ) ).published, [],
+				'THE BUG: it was published, and its page showed only a red link' );
+			// Sending ahead of time is not asked, so the bytes of a held file
+			// still go up while its language is being put right.
+			var early = described( 'two', 'es-419', { nameChecked: true } ),
+				ahead = queue( [ early ], true );
+			ahead.prestash = true;
+			runPump( ahead );
+			assert.strictEqual( early.state, PUMP_STATES.UPLOADING,
+				'the bytes are sent ahead of time all the same' );
+			held.meta.descriptions = [ { lang: 'es', text: 'a photograph' } ];
+			assert.deepStrictEqual( runPump( queue( [ held ] ) ).published, [ 'one' ],
+				'and once the code is changed it goes, with nothing else to clear' );
+		} finally {
+			delete cache[ 'Es-419' ];
+		}
+
+		// Commons is asked about the languages in the request that already
+		// asks about the description template, so the answer is there for
+		// files no language box ever touched. Run through the real
+		// checkTemplatesExist, which follows redirects, so pt-br, which goes
+		// to Pt, counts as a template.
+		var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+		var from = source.indexOf( '\tvar templateExistsCache = {};' ),
+			to = source.indexOf( '\t/**\n\t * Template names starting with what has been typed' );
+		assert.ok( from !== -1 && to > from, 'could not cut the template checks' );
+		// A promise that answers at once, so the whole chain runs here.
+		function settled( value ) {
+			return { then: function ( ok ) {
+				var next = ok ? ok( value ) : value;
+				return next && typeof next.then === 'function' ? next : settled( next );
+			} };
+		}
+		var titles = [],
+			redrawn = [];
+		var checks = new Function( 'lib', 'settled', 'titles', 'redrawn', [
+			'var STATES = lib.STATES, templateFor = lib.templateFor,',
+			'    hasDescription = lib.hasDescription,',
+			// The licence is asked about in the same request.
+			'    CUSTOM_LICENSE = lib.CUSTOM_LICENSE, customLicence = lib.customLicence,',
+			'    licenseWikitext = lib.licenseWikitext,',
+			'    descriptionWikitext = lib.descriptionWikitext,',
+			'    rows = { a: { refreshStatus: function () { redrawn.push( "a" ); } } },',
+			'    $ = { Deferred: function () { return { resolve: function ( v ) {',
+			'        return { promise: function () { return settled( v ); } }; } }; } },',
+			'    api = { get: function ( query ) {',
+			'        titles.push( query.titles );',
+			'        return settled( { query: {',
+			'            redirects: [ { from: "Template:Pt-br", to: "Template:Pt" } ],',
+			'            pages: [ { title: "Template:Information" }, { title: "Template:Es" },',
+			'                { title: "Template:Es-419", missing: true },',
+			'                { title: "Template:Pt" } ] } } ); } };',
+			'function saveJob() {}',
+			'function updateSummary() {}',
+			'function pump() {}',
+			source.slice( from, to ),
+			'return { check: checkTemplates, missing: missingLanguages };'
+		].join( '\n' ) )( lib, settled, titles, redrawn );
+		// Its template was asked about before and is fine, so only the
+		// answer about its languages can be what redraws the row.
+		var restored = { id: 'a', state: 'new', templateMissing: false,
+			meta: { template: 'Information',
+				descriptions: [ { lang: 'es-419', text: 'Plaza Bolívar' },
+					{ lang: 'pt-br', text: 'Praça Bolívar' } ] } };
+		checks.check( [ restored ] );
+		assert.deepStrictEqual( titles, [ 'Template:Information|Template:Es-419|' +
+			'Template:Es|Template:Pt-br|Template:Pt' ],
+		'one request, holding the template, the languages and their base codes' );
+		assert.deepStrictEqual( { missing: checks.missing( restored.meta ), redrawn: redrawn },
+			{ missing: [ 'es-419' ], redrawn: [ 'a' ] },
+			'es-419 holds the file and its row says so, pt-br does not' );
+
+		// Asked wherever a language can arrive without a box. A queue that
+		// came back, a preset applied, and a copy, which can come from a page
+		// on Commons.
+		var boot = source.slice( source.indexOf( 'checkTitles( restored );' ),
+			source.indexOf( 'checkTitles( restored );' ) + 600 );
+		assert.ok( /checkTemplates\( restored \);/.test( boot ),
+			'a queue that came back is asked about' );
+		var apply = source.slice( source.indexOf( 'function applyPresetTo' ),
+			source.indexOf( 'function presetNamed' ) );
+		assert.ok( /checkTemplates\( targets \);/.test( apply ),
+			'so is every file a preset is applied to' );
+		var copied = { jobs: [
+				{ id: 's', state: lib.STATES.STASHED, meta: { filename: 'S.jpg',
+					description: 'Plaza', lang: 'es-419',
+					descriptions: [ { lang: 'es-419', text: 'Plaza' } ] } },
+				{ id: 't', state: lib.STATES.STASHED, meta: { filename: 'T.jpg',
+					description: 'Otra', lang: 'es',
+					descriptions: [ { lang: 'es', text: 'Otra' } ] } } ],
+			ticks: [ 'descriptions' ] },
+			panel = copyPanelHarness( copied ).panel;
+		panel.down = copied.jobs[ 0 ];
+		panel.run();
+		assert.deepStrictEqual( copied.templatesAsked, [ [ copied.jobs[ 1 ] ] ],
+			'and every file a copy wrote to' );
+
+		// And a held file says why, on its row, in the bar when many share it,
+		// and among the rows Publish takes the user to.
+		var note = source.slice( source.indexOf( 'Row.prototype.refreshStatus = function' ),
+			source.indexOf( 'Row.prototype.refreshTitle' ) );
+		assert.ok( /missingLanguages\( job\.meta \)\.forEach\( function \( code \) \{\s*notes\.push\( languageTemplateProblem\( code \) \);/
+			.test( note ), 'the row names the code and the one to use' );
+		var cause = source.slice( source.indexOf( 'function causeOf' ),
+			source.indexOf( 'function tallyCauses' ) );
+		assert.ok( /missingLanguages\( job\.meta \)\.length \) \{\s*return \{ key: 'language'/
+			.test( cause ), 'the bar groups them' );
+		var why = source.slice( source.indexOf( 'function reportWhyNothingGoes' ),
+			source.indexOf( 'dlg.clearButton = new' ) );
+		assert.ok( /report\.missingLanguage \|\| \[\]/.test( why ),
+			'and Publish marks them when nothing else can go' );
+	} );
+
 t( 'a file Commons refused ahead of time is not offered again for ever',
 	function () {
 		// Found by reading, not in use, and the worst of the batch. Sending the
@@ -5018,9 +9575,66 @@ t( 'a refusal already explained is not overwritten by its own code', function ()
 		clobber = fn.indexOf( 'job.error = uploadErrorText( code, result )' );
 	assert.ok( guard !== -1 && guard < clobber,
 		'the words already on the job win over the bare code' );
-	assert.ok( /job\.prestashFailed = true;\s*return;/.test( fn ),
-		'and the file is not offered for sending ahead of time again' );
+	assert.ok( /job\.prestashFailed = true;\s*job\.publishNow = false;\s*return;/.test( fn ),
+		'and the file is not offered for sending ahead of time again, nor asked for' );
 } );
+
+ta( 'Retry on a file refused for its EXIF keeps the sentence that says why',
+	function () {
+		// Found 2026-10-16. A scan with no EXIF block was given coordinates, and
+		// fileForUpload() refused it in a sentence that says to empty the
+		// Location field. Retry sends a file through processJob(), whose
+		// failure handler put "exif-failed" in place of that sentence, counted
+		// an attempt and logged the API refusing a file it never saw. Every
+		// Retry after that said only "exif-failed".
+		var state = transferState(),
+			h = transferHarness( state ),
+			job = { id: 'scan', name: 'scan.jpg', state: 'new', attempts: 0,
+				meta: { filename: 'Scan.jpg', description: 'x', location: '10.5 -66.9' } },
+			jfif = [ 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00,
+				1, 1, 0, 0, 1, 0, 1, 0, 0 ],
+			said, pumped;
+		state.jobs.push( job );
+		state.blobs.scan = new NodeFile( [ jpegAround( new Uint8Array( jfif ) ) ],
+			'scan.jpg', { type: 'image/jpeg', lastModified: 1 } );
+		return h.ensureExif( [ job ] ).then( function () {
+			assert.ok( h.exifCoordEdits( job ), 'the coordinates are to be written into it' );
+			h.prestashJob( job );
+			return eventually( h.idle, 'the refusal ahead of time' );
+		} ).then( function () {
+			said = job.error;
+			assert.ok( /carries no EXIF block/.test( said ) && /Empty the Location/.test( said ),
+				'it says why, and what to do about it' );
+			pumped = state.pumps;
+			h.sendAgain( job );
+			h.processJob( job );
+			// Idle again means its always() ran and gave the queue its slot back.
+			return eventually( h.idle, 'the Retry' );
+		} ).then( function () {
+			assert.strictEqual( job.error, said, 'THE BUG: the row said only "exif-failed"' );
+			assert.strictEqual( job.state, 'error', 'and it waits for the Location to change' );
+			assert.strictEqual( job.attempts, 0, 'nothing was sent, so nothing was tried' );
+			assert.ok( !state.log.some( function ( line ) {
+				return /api refused/.test( line );
+			} ), 'and the API refused nothing' );
+			assert.strictEqual( state.sent.length, 0, 'not a byte left the browser' );
+			assert.ok( state.pumps > pumped, 'and the queue was asked for the next file' );
+			// Publish over a code an earlier failure left behind. A storage
+			// failure that ran out of retries, then an edit, which clears the
+			// sentence and not the code.
+			job.state = 'new';
+			job.error = null;
+			job.errorCode = 'backend-fail-internal';
+			h.processJob( job );
+			return eventually( h.idle, 'the Publish' );
+		} ).then( function () {
+			assert.strictEqual( job.error, said, 'Publish keeps the sentence as well' );
+			assert.strictEqual( job.errorCode, 'exif-failed',
+				'the code that goes with the sentence is the one kept' );
+			assert.ok( !lib.serverStopped( job ),
+				'or Publish sends it again as a file Commons could not store' );
+		} );
+	} );
 
 t( 'a finished batch leaves the queue waiting again', function () {
 	// Reported from real use on 2026-09-04. A second batch on the same page,
@@ -5085,8 +9699,89 @@ t( 'a button that says publish, publishes', function () {
 	// out of a ticked group for good.
 	assert.strictEqual( ( proc.match( /job\.publishNow = asked;/g ) || [] ).length, 2,
 		'both recoverable paths give the request back' );
-	assert.ok( ( source.match( /job\.publishNow = true/g ) || [] ).length === 3,
+	// Retry and Publish anyway ask through one function since 2026-10-17, which
+	// asks only for a file that can go, and the ticked group asks for what its
+	// plan lets go. Nothing else.
+	assert.ok( ( source.match( /job\.publishNow = true/g ) || [] ).length === 2,
 		'Retry, Publish anyway and the ticked group ask for it, and nothing else' );
+	var asks = source.slice( source.indexOf( '\tfunction sendAgain( job ) {' ),
+		source.indexOf( '\tfunction eligible( job ) {' ) );
+	assert.ok( /function askIfItCanGo\( job \) \{\s*job\.publishNow = false;\s*if \( eligibleSoon\( job \) \) \{\s*job\.publishNow = true;/
+		.test( asks ), 'the one place a file is asked for by name' );
+} );
+
+t( 'a button pressed for a file that cannot go yet leaves nothing standing', function () {
+	// Found 2026-10-17. "Publish anyway" was pressed on a file whose name was
+	// taken, before it had a description. Nothing could go, but the request
+	// stood, and nothing took it back within the session. The file was then
+	// renamed and described, and at the first pause in the typing it was
+	// published with half a sentence on it, the queue waiting and Publish
+	// never pressed. Retry did the same for a photograph refused for its
+	// EXIF before anybody had described it.
+	var taken = pumpFile( 'u', { state: PUMP_STATES.STASHED, filekey: 'k',
+		nameTaken: true } );
+	taken.meta.description = '';
+	var live = runPump( pumpState( [ taken ], true ) );
+	live.publishAnyway( taken );
+	assert.deepStrictEqual( [ taken.publishNow, taken.ignorewarnings, taken.state ],
+		[ false, true, PUMP_STATES.STASHED ], 'the answer is kept, nothing is asked for' );
+	taken.nameTaken = false;             // renamed to a free name
+	taken.meta.description = 'Bahnhof Wien Li';
+	taken.editedAt = Date.now() - 5000;   // and a pause in the typing
+	live = runPump( live );
+	assert.deepStrictEqual( live.published, [],
+		'THE BUG: it went up half typed, with the queue waiting' );
+
+	var refused = pumpFile( 'v', { state: PUMP_STATES.ERROR, prestashFailed: true,
+		error: 'This file carries no EXIF block', errorCode: 'exif-failed' } );
+	refused.meta.description = '';
+	live = runPump( pumpState( [ refused ], true ) );
+	live.sendAgain( refused );
+	assert.deepStrictEqual( [ refused.state, refused.prestashFailed, refused.error,
+		refused.publishNow ], [ PUMP_STATES.NEW, false, null, false ],
+	'Retry still puts it back in the queue, and only asks for a file that can go' );
+	refused.meta.description = 'A station';
+	refused.editedAt = Date.now() - 5000;
+	live = runPump( live );
+	assert.deepStrictEqual( live.published, [], 'and the same file stays waiting' );
+
+	// A request standing from before is taken back by a press that finds the
+	// file cannot go, since the press is the newer answer.
+	var stood = pumpFile( 's', { state: PUMP_STATES.ERROR, error: 'x', publishNow: true } );
+	stood.meta.description = '';
+	runPump( pumpState( [ stood ], true ) ).sendAgain( stood );
+	assert.strictEqual( stood.publishNow, false );
+
+	// What must not change. A file that can go goes on one press, past a
+	// waiting queue, and one waiting only for a clock, here the settle window
+	// after a copy, keeps the request until the clock lets it go.
+	var copied = pumpFile( 'w', { state: PUMP_STATES.ERROR, error: 'storage',
+		filekey: 'k2', editedAt: Date.now() } );
+	live = runPump( pumpState( [ copied ], true ) );
+	live.sendAgain( copied );
+	assert.strictEqual( copied.publishNow, true, 'the settle window is only a wait' );
+	live = runPump( live );
+	assert.deepStrictEqual( live.published, [] );
+	copied.editedAt = Date.now() - 5000;
+	live = runPump( live );
+	assert.deepStrictEqual( [ live.published, live.paused ], [ [ 'w' ], true ] );
+
+	// The buttons say why when they cannot, and a rename takes the request
+	// back with the other answers about the old name.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.ok( /this\.retry\.on\( 'click', function \(\) \{\s*sendAgain\( job \);\s*if \( !job\.publishNow \) \{\s*notReadyYet\(\);/
+		.test( source ), 'Retry' );
+	assert.ok( /this\.force\.on\( 'click', function \(\) \{\s*publishAnyway\( job \);[\s\S]{0,120}if \( !job\.publishNow && !publishInFlight\( job \) \) \{\s*notReadyYet\(\);/
+		.test( source ), 'Publish anyway, when it did not ask for the file' );
+	// A row stopped on a decision by a version that left an old code beside
+	// it is not a storage failure for Publish to send again.
+	assert.strictEqual( lib.serverStopped( { state: lib.STATES.ERROR,
+		error: 'Needs a decision, duplicate of Old.jpg', errorCode: 'http' } ), false );
+	var rename = source.slice( source.indexOf( "if ( key === 'filename' ) {" ),
+		source.indexOf( 'checkTitles( [ job ] );' ) );
+	assert.ok( /if \( job\.ignorewarnings \) \{\s*job\.publishNow = false;\s*\}\s*job\.ignorewarnings = false;/
+		.test( rename ), 'renaming withdraws the request that answered the old name, and only that' );
 } );
 
 t( 'the copy panel can be cleared in one press, without arming the renaming',
@@ -5390,8 +10085,10 @@ t( 'a rename forgets every verdict about the old name', function () {
 		source.indexOf( 'function numberNames' ) + 900 );
 	assert.ok( /forgetNameVerdicts\( job \)/.test( number ),
 		'renaming a group from a pattern' );
+	// The whole branch, up to the check it ends with, not a count of
+	// characters that every comment added to it eats into.
 	var typed = source.slice( source.indexOf( "if ( key === 'filename' )" ),
-		source.indexOf( "if ( key === 'filename' )" ) + 700 );
+		source.indexOf( 'checkTitles( [ job ] );', source.indexOf( "if ( key === 'filename' )" ) ) );
 	assert.ok( /forgetNameVerdicts\( job \)/.test( typed ),
 		'and typing one by hand' );
 
@@ -5642,6 +10339,44 @@ t( 'a queue holding a file has not finished, whatever the clocks say', function 
 	assert.deepStrictEqual( live.published, [ 'next' ] );
 } );
 
+t( 'the last file of a batch is not given up on while Commons is asked about it',
+	function () {
+		// Found 2026-10-17. The case above needs a file waiting behind the one
+		// whose publish lost its connection, and the last file of a batch has
+		// none. So the pump that processJob's always() runs, while Commons was
+		// still being asked whether that file landed, found nothing running,
+		// nothing ready and no clock set, said "Batch finished" and paused. The
+		// answer was no, the file went back to waiting with a backoff, and
+		// since it had not been asked for by name nothing sent it again.
+		var asking = pumpFile( 'last', { state: PUMP_STATES.PUBLISHING, filekey: 'k' } ),
+			live = pumpState( [ pumpFile( 'first', { state: PUMP_STATES.DONE } ), asking ] );
+		live = runPump( live );
+		assert.strictEqual( live.paused, false,
+			'THE BUG: the batch is not finished while its last file is in doubt' );
+		assert.deepStrictEqual( live.notices, [], 'and it does not say that it is' );
+		assert.strictEqual( live.woken, false,
+			'and no timer is armed for it, the answer pumps when it comes' );
+
+		// Not landed, so back to the server with a backoff, as alreadyPublished
+		// answers for a file that was not asked for by name.
+		asking.state = PUMP_STATES.STASHED;
+		asking.retryAt = Date.now() + 5000;
+		asking.publishNow = false;
+		live = runPump( live );
+		assert.deepStrictEqual( [ live.published, live.paused, live.woken ],
+			[ [], false, true ], 'it waits out the backoff, and the queue wakes for it' );
+		asking.retryAt = Date.now() - 1;
+		live = runPump( live );
+		assert.deepStrictEqual( live.published, [ 'last' ], 'and then it is sent again' );
+
+		// Landed, and only then is the batch finished.
+		asking.state = PUMP_STATES.DONE;
+		live.running = 0;
+		live = runPump( live );
+		assert.strictEqual( live.paused, true, 'the pause the batch is owed still comes' );
+		assert.strictEqual( live.notices.length, 1 );
+	} );
+
 t( 'the row that is holding the queue says so, and only that row', function () {
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
@@ -5791,6 +10526,44 @@ t( 'a clock that went backwards does not freeze the batch behind one row', funct
 		'a file edited in the future is not being edited now' );
 } );
 
+t( 'a row edited in the future does not keep a finished batch running', function () {
+	// Found 2026-10-17. The guard above went into notReadyReason only. The
+	// test for a batch still settling and the test for a photograph still
+	// having its coordinates typed both subtracted without it, so with one
+	// such row in the list the queue never went back to waiting at the end
+	// of a batch, the next file described on that page went up as soon as it
+	// settled, and the two-second timer kept re-arming for as long as the
+	// clock was behind.
+	var hour = 3600000,
+		ahead = pumpFile( 'f', { state: PUMP_STATES.STASHED, filekey: 'k',
+			editedAt: Date.now() + hour } );
+	ahead.meta.description = '';
+	var live = runPump( pumpState( [ pumpFile( 'a', { state: PUMP_STATES.DONE } ),
+		ahead ] ) );
+	assert.deepStrictEqual( [ live.paused, live.notices.length, live.woken ],
+		[ true, 1, false ], 'THE BUG: the finished batch stayed running' );
+	// The control. A real edit a moment ago is a batch in the middle of itself.
+	ahead.editedAt = Date.now();
+	live = runPump( pumpState( [ pumpFile( 'a', { state: PUMP_STATES.DONE } ), ahead ] ) );
+	assert.deepStrictEqual( [ live.paused, live.woken ], [ false, true ] );
+
+	// Coordinates typed into a photograph in the future are not being typed,
+	// so its bytes go ahead of time. Typed a moment ago, they wait.
+	var located = pumpFile( 'g', { nameChecked: true, editedAt: Date.now() + hour } ),
+		early = pumpState( [ located ], true );
+	early.prestash = true;
+	early.exifEdits = { g: true };
+	early = runPump( early );
+	assert.strictEqual( located.state, PUMP_STATES.UPLOADING,
+		'THE BUG: a clock behind withheld the early send' );
+	var typing = pumpFile( 'h', { nameChecked: true, editedAt: Date.now() } ),
+		later = pumpState( [ typing ], true );
+	later.prestash = true;
+	later.exifEdits = { h: true };
+	later = runPump( later );
+	assert.strictEqual( typing.state, PUMP_STATES.NEW, 'still being typed, so not yet' );
+} );
+
 t( 'a publish nobody has the answer to yet is still waited for', function () {
 	// A publish whose connection died is checked against Commons before it is
 	// sent again, and that check is a request of its own with no transport held
@@ -5834,6 +10607,251 @@ t( 'a file waiting for a person is stepped over, not waited for', function () {
 	} );
 } );
 
+/**
+ * Run the real checkTemplates() against a fake API.
+ *
+ * state.answer( titles ) answers each request, a fakeDeferred promise, so a
+ * test can say what Commons said, or that it said nothing. Every request
+ * is kept in state.asked, as the titles it named.
+ */
+function templateCheckHarness( state ) {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	state.asked = [];
+	state.saved = [];
+	state.pumps = 0;
+	return new Function( 'state', 'lib', 'fakeDeferred', [
+		'var STATES = lib.STATES, CUSTOM_LICENSE = lib.CUSTOM_LICENSE,',
+		'    templateKey = lib.templateKey, templateFor = lib.templateFor,',
+		'    licenseWikitext = lib.licenseWikitext,',
+		'    topLevelTemplates = lib.topLevelTemplates,',
+		'    skipExtensionTag = lib.skipExtensionTag,',
+		// The languages are asked about in the same request.
+		'    hasDescription = lib.hasDescription,',
+		'    descriptionWikitext = lib.descriptionWikitext,',
+		'    templateExistsCache = {}, rows = {}, $ = { Deferred: fakeDeferred },',
+		'    api = { get: function ( params ) {',
+		'        state.asked.push( params.titles );',
+		'        return state.answer( params.titles.split( "|" ) ); } };',
+		'function saveJob( job ) { state.saved.push( job.id ); }',
+		'function updateSummary() {}',
+		'function pump() { state.pumps++; }',
+		cut( '\tfunction customLicence( typed ) {',
+			'\t/**\n\t * The template this file\'s page is built around.' ),
+		cut( '\tfunction checkTemplatesExist( names ) {',
+			'\t/**\n\t * Flag the files whose description template or licence' ),
+		cut( '\tfunction checkTemplates( list ) {',
+			'\t/**\n\t * Template names starting with what has been typed' ),
+		'return checkTemplates;'
+	].join( '\n' ) )( state, lib, fakeDeferred );
+}
+
+t( 'what Commons says about a template typed on an open row holds the file', function () {
+	// Found in review on 2026-10-17. The row's own check was the only thing
+	// that held a file for a licence or a template typed on an open row, and
+	// taking its write out left every test green: the file would have gone
+	// out with no licence, or with a red link for its description block.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function piece( from ) {
+		var a = source.indexOf( from );
+		assert.ok( a !== -1, 'could not cut ' + from );
+		return source.slice( a, source.indexOf( '\n\t}\n', a ) + 3 );
+	}
+	var state = { saved: 0, pumps: 0 },
+		answers = new Function( 'lib', 'state', [
+			'var STATES = lib.STATES, CUSTOM_LICENSE = lib.CUSTOM_LICENSE,',
+			'    templateKey = lib.templateKey, templateFor = lib.templateFor,',
+			'    customLicence = lib.customLicence, licenseWikitext = lib.licenseWikitext;',
+			'function saveJob() { state.saved++; }',
+			'function updateSummary() {}',
+			'function pump() { state.pumps++; }',
+			piece( '\tfunction licenceNames( job ) {' ),
+			piece( '\tfunction templateNamespaceName( name ) {' ),
+			piece( '\tfunction recordTemplateAnswer( job, known ) {' ),
+			piece( '\tfunction recordLicenceAnswer( job, known ) {' ),
+			piece( '\tfunction templateHeld( job ) {' ),
+			piece( '\tfunction missingLicences( job ) {' ),
+			piece( '\tfunction applyTemplateAnswer( job, known ) {' ),
+			piece( '\tfunction applyLicenceAnswer( job, known ) {' ),
+			'return { template: applyTemplateAnswer, licence: applyLicenceAnswer };'
+		].join( '\n' ) )( lib, state );
+	var typed = { id: 'l', state: lib.STATES.NEW, meta: { template: 'Information',
+		license: lib.CUSTOM_LICENSE, licenseCustom: 'GJSTU-20' } };
+	var said = answers.licence( typed, { 'GJSTU-20': false } );
+	assert.deepStrictEqual( [ said.changed, said.missing, state.pumps ],
+		[ true, [ 'GJSTU-20' ], 1 ], 'the file is held, and the queue looks again' );
+	said = answers.licence( typed, {} );
+	assert.deepStrictEqual( said.missing, [ 'GJSTU-20' ],
+		'an answer that never came leaves the verdict where it was' );
+	typed.meta.licenseCustom = 'GJSTU-2.0';
+	said = answers.licence( typed, { 'GJSTU-2.0': true } );
+	assert.deepStrictEqual( [ said.missing, state.pumps ], [ [], 2 ],
+		'and a corrected one lets it go' );
+	var named = { id: 't', state: lib.STATES.NEW, meta: { template: 'Informaton' } };
+	said = answers.template( named, { Informaton: false } );
+	assert.deepStrictEqual( [ said.changed, said.missing ], [ true, true ],
+		'a template Commons does not have holds the file too' );
+	said = answers.template( named, {} );
+	assert.strictEqual( said.missing, true, 'and no answer does not clear it' );
+	// Found in review the same day. A licence kept in the photographer's own
+	// user space was asked about as a template of that name, which Commons
+	// does not have, and the file was held for good. Only what MediaWiki looks
+	// up in the Template namespace is asked about or held.
+	var own = { id: 'u', state: lib.STATES.NEW, meta: { template: 'Information',
+		license: lib.CUSTOM_LICENSE, licenseCustom: '{' + '{User:Yann/License}}' } };
+	said = answers.licence( own, { 'User:Yann/License': false } );
+	assert.deepStrictEqual( said.missing, [], 'a licence in user space is never held' );
+	var prefixed = { id: 'p', state: lib.STATES.NEW, meta: { template: 'Information',
+		license: lib.CUSTOM_LICENSE, licenseCustom: '{' + '{Template:Cc-zero}}' } };
+	said = answers.licence( prefixed, { 'Cc-zero': false } );
+	assert.deepStrictEqual( said.missing, [ 'Cc-zero' ],
+		'while one written with its namespace is asked about under its own name' );
+	var elsewhere = { id: 'e', state: lib.STATES.NEW, templateMissing: true,
+		meta: { template: 'User:X/Info' } };
+	said = answers.template( elsewhere, { 'User:X/Info': false } );
+	assert.strictEqual( said.missing, false, 'and nor is a description template there' );
+	// The row is DOM, which no harness here builds, so this much is read: its
+	// two checks write through the functions run above, on lines of their own.
+	var form = source.slice( source.indexOf( 'Row.prototype.buildForm = function' ),
+		source.indexOf( 'Row.prototype.renderCategoriesUsed' ) );
+	assert.ok( /^\t+var missing = applyTemplateAnswer\( job, known \)\.missing;$/m.test( form ),
+		'the open row writes its template answer through them' );
+	assert.ok( /^\t+var answer = applyLicenceAnswer\( job, known \),$/m.test( form ),
+		'and its licence answer' );
+} );
+
+t( 'a template or a licence Commons does not have holds the file back', function () {
+	// Found 2026-10-17. A mistyped description template was looked up, shown
+	// in red on its row, and published anyway, a red link where the
+	// description, date, source and author should have been. A mistyped
+	// licence was looked up only in a row somebody had opened, kept nowhere
+	// but in that box, and published as a file with no licence at all. And a
+	// check after a reload that got no answer cleared a flag that was right.
+	var b = '{' + '{',
+		e = '}' + '}';
+
+	// Through the real queue. Held, stepped over, and nothing waits for it.
+	var typo = pumpFile( 'typo', { state: PUMP_STATES.STASHED, filekey: 'k',
+			templateMissing: true, templateChecked: 'Informaton' } ),
+		next = pumpFile( 'next', { state: PUMP_STATES.STASHED, filekey: 'k2' } );
+	typo.meta.template = 'Informaton';
+	var live = runPump( pumpState( [ typo, next ] ) );
+	assert.deepStrictEqual( live.published, [ 'next' ],
+		'THE BUG: the file whose page would be a red link was published' );
+	assert.strictEqual( live.goingUp( typo ), false, 'and the file below did not wait' );
+	// The verdict is about a name. A template copied on since, onto a row
+	// nobody has opened, is not held on what was said of the old one.
+	typo.meta.template = 'Information';
+	assert.strictEqual( live.eligible( typo ), true );
+	// A flag stored before the name was kept with it is still believed, and
+	// a page written by hand uses no template field at all.
+	var old = pumpFile( 'old', { state: PUMP_STATES.STASHED, filekey: 'k3',
+			templateMissing: true } ),
+		raw = pumpFile( 'raw', { state: PUMP_STATES.STASHED, filekey: 'k4',
+			templateMissing: true, templateChecked: 'Information' } );
+	raw.meta.raw = 'the whole page, written by hand';
+	assert.deepStrictEqual( [ live.eligible( old ), live.eligible( raw ) ], [ false, true ],
+		'an old flag holds, and a stale one on a hand-written page does not' );
+	// The licence, held on the licence it was found in and on no other.
+	var lic = pumpFile( 'lic', { state: PUMP_STATES.STASHED, filekey: 'k5',
+		licenseMissing: { licence: 'cc', names: [ 'GJSTU-20' ] } } );
+	assert.strictEqual( live.eligible( lic ), false,
+		'THE BUG: a licence that does not exist was published as one' );
+	lic.meta.licence = 'another';
+	assert.strictEqual( live.eligible( lic ), true,
+		'a licence changed by any route is not held on the old verdict' );
+
+	// The report and the summary say what holds them, with the real helpers.
+	var held = [
+		job( { id: 'g', templateMissing: true, templateChecked: 'Informaton',
+			meta: { template: 'Informaton' } } ),
+		job( { id: 'h', licenseMissing: { licence: b + 'GJSTU-20' + e,
+			names: [ 'GJSTU-20' ] },
+		meta: { license: lib.CUSTOM_LICENSE, licenseCustom: 'GJSTU-20' } } )
+	];
+	var report = lib.validateBatch( held, { g: 1, h: 1 } );
+	assert.deepStrictEqual( [ report.missingTemplate, report.missingLicence ],
+		[ [ held[ 0 ] ], [ held[ 1 ] ] ] );
+	assert.ok( /1 file names a licence template that does not exist/
+		.test( lib.describeReport( report ) ), lib.describeReport( report ) );
+	assert.strictEqual( lib.summaryText( { total: 3, done: 1, heldTemplates: 2 } ),
+		'3 files · 1 published · 2 held for templates that do not exist' );
+
+	// Asked and not answered changes nothing.
+	var stale = { id: 's', state: lib.STATES.STASHED, templateMissing: true,
+			templateChecked: 'Informaton', meta: { template: 'Informaton' } },
+		unlicensed = { id: 'l', state: lib.STATES.STASHED,
+			licenseMissing: { licence: b + 'GJSTU-20' + e, names: [ 'GJSTU-20' ] },
+			meta: { template: 'Information', license: lib.CUSTOM_LICENSE,
+				licenseCustom: 'GJSTU-20' } },
+		offline = { answer: function () {
+			return fakeDeferred().reject( 'http' ).promise();
+		} };
+	templateCheckHarness( offline )( [ stale, unlicensed ] );
+	assert.strictEqual( stale.templateMissing, true,
+		'THE BUG: a check that got no answer cleared a flag that was right' );
+	assert.deepStrictEqual( unlicensed.licenseMissing.names, [ 'GJSTU-20' ],
+		'and the same for a licence' );
+	assert.deepStrictEqual( offline.saved, [], 'and wrote nothing' );
+
+	// Answered, the template and every licence name go in one request, and
+	// what came back is kept with what it was about.
+	var answered = { answer: function ( titles ) {
+			return fakeDeferred().resolve( { query: { pages: titles.map( function ( t ) {
+				return { title: t, missing: /Informaton|GJSTU-20/.test( t ) };
+			} ) } } ).promise();
+		} },
+		copied = { id: 'c', state: lib.STATES.NEW, meta: { template: 'Informaton',
+			license: lib.CUSTOM_LICENSE,
+			licenseCustom: b + 'GJSTU-20' + e + b + 'Attribution|QZSS' + e } };
+	templateCheckHarness( answered )( [ copied ] );
+	assert.deepStrictEqual( answered.asked,
+		[ 'Template:Informaton|Template:GJSTU-20|Template:Attribution' ] );
+	assert.deepStrictEqual( [ copied.templateMissing, copied.templateChecked,
+		copied.licenseMissing ], [ true, 'Informaton',
+		{ licence: lib.licenseWikitext( copied.meta ), names: [ 'GJSTU-20' ] } ] );
+	assert.strictEqual( answered.pumps, 1, 'and the queue looks again, a verdict moved' );
+	// A licence the page could not use has no name worth asking about.
+	var broken = { id: 'x', state: lib.STATES.NEW, meta: { template: 'Information',
+		license: lib.CUSTOM_LICENSE, licenseCustom: b + 'A' + e + b + 'B|x}' } };
+	answered.asked = [];
+	templateCheckHarness( answered )( [ broken ] );
+	assert.deepStrictEqual( answered.asked, [ 'Template:Information' ] );
+
+	// Copying is one of the ways a template reaches a row nobody has opened,
+	// so the copy asks about what it wrote, and so does its undo.
+	var typed = { id: 'p1', state: lib.STATES.STASHED, meta: { filename: 'P 1.jpg',
+			description: 'A', license: lib.CUSTOM_LICENSE, licenseCustom: 'GJSTU-20',
+			categories: [ 'X' ] } },
+		unopened = { id: 'p2', state: lib.STATES.STASHED, meta: { filename: 'P 2.jpg',
+			description: 'B', categories: [] } },
+		copy = { jobs: [ typed, unopened ], ticks: [ 'license', 'licenseCustom' ] },
+		panel = copyPanelHarness( copy );
+	panel.panel.down = typed;
+	panel.panel.run();
+	assert.deepStrictEqual( [ unopened.meta.licenseCustom, copy.templatesAskedIds ],
+		[ 'GJSTU-20', [ 'p2' ] ], 'a copy asks about what it copied' );
+	copy.templatesAskedIds = null;
+	copy.undo();
+	assert.deepStrictEqual( copy.templatesAskedIds, [ 'p2' ], 'and so does its undo' );
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var apply = source.slice( source.indexOf( 'function applyPresetTo' ),
+		source.indexOf( 'function presetNamed' ) );
+	assert.strictEqual( ( apply.match( /checkTemplates\( targets \);/g ) || [] ).length, 2,
+		'and so does a preset, and its undo' );
+	var boot = source.slice( source.indexOf( 'jobs = stored;' ) );
+	assert.ok( /checkTitles\( restored \);[\s\S]{0,400}checkTemplates\( restored \);/
+		.test( boot ), 'and a queue that comes back' );
+} );
+
 t( 'a file being sent ahead of time is waited for, because it is coming', function () {
 	// The one case where "not ready" means "not yet": the bytes of the file
 	// above are on their way to the stash. It will be publishable the moment
@@ -5857,6 +10875,66 @@ t( 'a file being sent ahead of time is waited for, because it is coming', functi
 	live = runPump( live );
 	assert.deepStrictEqual( live.published, [ 'above' ], 'and it goes first' );
 } );
+
+t( 'a file being sent ahead of time gets one transfer, whatever its buttons say',
+	function () {
+		// Found 2026-10-17. A file was renamed while its bytes were going up
+		// and told the new name was taken, which shows "Publish anyway". The
+		// button put the row back to waiting under the transfer that was still
+		// running, and the queue started a second one. Two transfers of one
+		// file into one filekey, each writing the other's checkpoint, and the
+		// first to finish took the second's abort handle with it.
+		var taken = pumpFile( 'x', { state: PUMP_STATES.UPLOADING, filekey: 'fk1',
+				offset: 5000000, nameTaken: true, nameChecked: true } ),
+			live = pumpState( [ taken ], true, 1 );
+		live.prestash = true;
+		live.prestashing = { x: true };
+		live = runPump( live );
+		live.publishAnyway( taken );
+		assert.deepStrictEqual( [ taken.state, taken.offset, taken.ignorewarnings,
+			taken.publishNow ], [ PUMP_STATES.UPLOADING, 5000000, true, true ],
+		'the answer is kept and the file asked for, and its transfer left alone' );
+		live = runPump( live );
+		assert.deepStrictEqual( [ live.published, live.running ], [ [], 1 ],
+			'THE BUG: a second transfer of the same file started here' );
+		// When its bytes land it is published, once, with the answer given.
+		taken.state = PUMP_STATES.STASHED;
+		taken.offset = 0;
+		live.prestashing = {};
+		live.running = 0;
+		live = runPump( live );
+		assert.deepStrictEqual( live.published, [ 'x' ] );
+
+		// Whatever puts the row back to waiting first, nothing is started for
+		// a file whose transfer is still out, ready to publish or not.
+		[ { description: 'a photograph' }, { description: '' } ].forEach( function ( m ) {
+			var reset = pumpFile( 'y', { publishNow: true, ignorewarnings: true,
+					nameTaken: true, nameChecked: true } ),
+				again = pumpState( [ reset ], true, 1 );
+			reset.meta.description = m.description;
+			again.prestash = true;
+			again.prestashing = { y: true };
+			again = runPump( again );
+			assert.deepStrictEqual( [ again.published, again.running, reset.state ],
+				[ [], 1, PUMP_STATES.NEW ],
+				'neither a publish nor a second transfer, described: ' + !!m.description );
+		} );
+
+		// A publish already out keeps its state, and its request is its own.
+		var out = pumpFile( 'z', { state: PUMP_STATES.PUBLISHING, filekey: 'k',
+				nameTaken: true } ),
+			flight = runPump( pumpState( [ out ], true ) );
+		flight.publishAnyway( out );
+		assert.deepStrictEqual( [ out.state, out.ignorewarnings, !!out.publishNow ],
+			[ PUMP_STATES.PUBLISHING, true, false ] );
+		// And a file held before anything was sent still goes in one click.
+		var held = pumpFile( 'w', { state: PUMP_STATES.STASHED, filekey: 'k',
+				nameTaken: true } ),
+			waiting = runPump( pumpState( [ held ], true ) );
+		waiting.publishAnyway( held );
+		waiting = runPump( waiting );
+		assert.deepStrictEqual( waiting.published, [ 'w' ] );
+	} );
 
 t( 'the spare transports go on sending the rest of the batch ahead of time', function () {
 	// The whole reason publishing one at a time costs little. The publish call
@@ -5992,6 +11070,98 @@ t( 'a file just copied onto is waited for, not left behind', function () {
 	assert.strictEqual( s.paused, true );
 } );
 
+t( 'a file still being sent ahead of time is published by Publish, not called on its way',
+	function () {
+		// Found 2026-10-17 with one large panorama. Its bytes started going up
+		// the moment its name was checked, the description took a minute, and
+		// Publish was pressed while they were still on their way. eligible()
+		// refuses a file with a transfer, so the button ran the batch report
+		// instead, said "1 file is already on the way up" in green, and left
+		// the queue waiting. Nothing published it when the bytes landed.
+		// Ticked among others it was "already on the way", never asked for,
+		// and the files below it went first.
+		function sending( id ) {
+			return pumpFile( id, { state: PUMP_STATES.UPLOADING } );
+		}
+		var pano = sending( 'pano' ),
+			live = pumpState( [ pano ], true, 1 );
+		live.prestashing = { pano: true };
+		live = runPump( live );
+		assert.strictEqual( live.eligible( pano ), false,
+			'it still cannot be started, it has a transfer already' );
+		assert.strictEqual( live.eligibleSoon( pano ), true,
+			'THE BUG: it can go in a moment, which is what Publish asks' );
+		assert.strictEqual( live.notReadyReason( pano ), null,
+			'and it is not called on its way to Commons, which it is not' );
+		// A publish that is really out is, and is never asked for twice. It has
+		// its bytes, so that nothing else is what refuses it.
+		var out = sending( 'out' );
+		live.blobs.out = true;
+		assert.ok( /on the way up/.test( live.notReadyReason( out ) ) );
+		assert.strictEqual( live.eligibleSoon( out ), false );
+
+		// The press, as the button decides it. With nothing ticked and nothing
+		// stopped by the storage, it reports instead of starting the queue when
+		// no file can go soon, which it asks of eligibleSoon(), see below.
+		live.paused = !live.jobs.some( live.eligibleSoon );
+		live = runPump( live );
+		assert.deepStrictEqual( [ live.published, live.running, live.paused, live.notices ],
+			[ [], 1, false, [] ], 'nothing more is started, and the queue stays up' );
+		pano.state = PUMP_STATES.STASHED;
+		pano.filekey = 'k';
+		live.prestashing = {};
+		live.running = 0;
+		live = runPump( live );
+		assert.deepStrictEqual( live.published, [ 'pano' ], 'it goes when they land' );
+
+		// Ticked among others, it is asked for and waited for in its place.
+		var a = pumpFile( 'a', { state: PUMP_STATES.STASHED, filekey: 'ka' } ),
+			four = sending( 'four' ),
+			c = pumpFile( 'c', { state: PUMP_STATES.STASHED, filekey: 'kc' } ),
+			ticked = pumpState( [ a, four, c ], true, 1 );
+		ticked.prestashing = { four: true };
+		ticked = runPump( ticked );
+		var plan = lib.publishPlan( ticked.jobs, ticked.eligibleSoon, PUMP_STATES );
+		assert.deepStrictEqual( [ plan.going, plan.already ], [ [ a, four, c ], [] ],
+			'THE BUG: the file being sent ahead of time was "already on the way"' );
+		plan.going.forEach( function ( j ) {
+			j.publishNow = true;
+		} );
+		var order = [];
+		ticked = runPump( ticked );
+		order = order.concat( ticked.published );
+		a.state = PUMP_STATES.DONE;
+		ticked.running = 1;                  // its bytes are still going up
+		ticked = runPump( ticked );
+		assert.deepStrictEqual( ticked.published, [],
+			'the file below it waits, because the list is published in order' );
+		four.state = PUMP_STATES.STASHED;
+		four.filekey = 'k4';
+		ticked.prestashing = {};
+		ticked.running = 0;
+		// Each lands before the next is looked at, which is the queue's own pace.
+		[ 0, 1, 2 ].forEach( function () {
+			ticked = runPump( ticked );
+			order = order.concat( ticked.published );
+			ticked.published.forEach( function ( id ) {
+				( id === 'four' ? four : id === 'c' ? c : a ).state = PUMP_STATES.DONE;
+			} );
+			ticked.running = 0;
+		} );
+		assert.deepStrictEqual( order, [ 'a', 'four', 'c' ],
+			'all three published, in the order they are listed' );
+
+		// The button asks the same question, and its label counts the same files.
+		var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+		var click = source.slice( source.indexOf( "dlg.startButton.on( 'click'" ),
+			source.indexOf( 'dlg.publishSelectedButton = new' ) );
+		assert.ok( /if \( paused && jobs\.length && !jobs\.filter\( eligibleSoon \)\.length \) \{\s*reportWhyNothingGoes\(\);/
+			.test( click ), 'Publish reports only when nothing can go soon' );
+		assert.ok( /var readyToStart = jobs\.filter\( eligibleSoon \)\.length/.test( source ),
+			'and says how many will go, the same way' );
+	} );
+
 t( 'a standing request to publish does not survive a reload', function () {
 	// publishNow is an answer to a question asked a moment ago. setState saves
 	// the whole job, so it reaches storage whether or not anyone meant it to,
@@ -6004,6 +11174,50 @@ t( 'a standing request to publish does not survive a reload', function () {
 		source.indexOf( 'jobs = stored;' ) + 3000 );
 	assert.ok( /if \( job\.publishNow \) \{[\s\S]{0,120}delete job\.publishNow/.test( boot ),
 		'the flag is dropped when the queue comes back' );
+} );
+
+t( 'a file stopped half way carries on from its checkpoint after a reload', function () {
+	// Found 2026-10-16. The start-up pass dropped every filekey with no size
+	// recorded, a rule meant for records older than the size, and the
+	// checkpoint written after a middle chunk has no size by design. So a
+	// 700 MB file closed at 60% went again from its first byte. Run here, cut
+	// out of the source, over what IndexedDB holds when the page comes back.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var from = source.indexOf( '\t\tjobs.forEach( function ( job ) {\n' +
+			'\t\t\t// Files that inherited the empty sentinel' ),
+		to = source.indexOf( '\t\t// Before the interface, so that anything the mount' );
+	assert.ok( from !== -1 && to > from, 'could not cut the start-up pass' );
+	// The checkpoint after the third 32 MiB chunk of a 700 MiB video, as the
+	// tab was closed.
+	var half = { id: 'half', state: 'uploading', filekey: '1abc.def.webm',
+			offset: 100663296, stashedSize: 0, meta: { filename: 'Long.webm' } },
+		// What the version before the size was recorded could leave behind,
+		// a key for part of a file with its offset cleared, called finished.
+		old = { id: 'old', state: 'stashed', filekey: '1old.key.jpg', offset: 0,
+			stashedSize: 0, meta: { filename: 'Museu.jpg' } },
+		whole = { id: 'whole', state: 'stashed', filekey: '1all.key.jpg', offset: 0,
+			stashedSize: 1234, meta: { filename: 'Whole.jpg' } },
+		saved = [];
+	new Function( 'jobs', 'saved', 'lib', [
+		'var STATES = lib.STATES, CUSTOM_LICENSE = lib.CUSTOM_LICENSE,',
+		'	fullyStashed = lib.fullyStashed;',
+		'function saveJob( job ) { saved.push( job.id ); }',
+		// None of these carries a message about a login.
+		'function forgetSessionError() { return false; }',
+		source.slice( from, to )
+	].join( '\n' ) )( [ half, old, whole ], saved, lib );
+	assert.deepStrictEqual( [ half.filekey, half.offset ], [ '1abc.def.webm', 100663296 ],
+		'the checkpoint keeps its key and the byte it carries on from' );
+	assert.ok( !lib.fullyStashed( half ), 'and half a file is never a finished stash' );
+	assert.strictEqual( half.state, 'new', 'so it waits to be sent, not to be published' );
+	assert.deepStrictEqual( [ old.filekey, old.state ], [ null, 'new' ],
+		'a key with neither a size nor an offset is still not trusted, and the ' +
+		'file is sent again' );
+	assert.deepStrictEqual( [ whole.filekey, whole.state ], [ '1all.key.jpg', 'stashed' ],
+		'a finished stash stays as it is' );
+	assert.ok( saved.indexOf( 'whole' ) === -1 && saved.indexOf( 'half' ) !== -1,
+		'and only what changed is written back' );
 } );
 
 t( 'a dead session stops everything, once, and blames no file', function () {
@@ -6180,6 +11394,35 @@ t( 'nothing to say is written as nothing, not as an empty English template', fun
 		'the parameter is still offered, with nothing in it' );
 	assert.strictEqual( lib.buildWikitext( { meta: lib.fieldsFromWikitext( out, {} ).meta } ),
 		out, 'and reading it again changes nothing' );
+} );
+
+t( 'an empty description read back keeps the language the file already had', function () {
+	// Found 2026-10-16. An empty description is written as nothing, which says
+	// nothing about its language, and the reader answered English. So a
+	// Spanish file with no description yet went to the code tab and back, its
+	// language box came back as English, and the Spanish typed next was
+	// published as English.
+	var meta = { template: 'Information', lang: 'es',
+			descriptions: [ { lang: 'es', text: '' } ],
+			license: 'self|cc-by-sa-4.0', categories: [] },
+		page = lib.buildWikitext( { meta: meta } ),
+		back = lib.fieldsFromWikitext( page, meta );
+	assert.deepStrictEqual( { lang: back.meta.lang, descriptions: back.meta.descriptions },
+		{ lang: 'es', descriptions: [] },
+		'THE BUG: it came back as en, and nothing is invented to hold the language' );
+	assert.deepStrictEqual( lib.descriptionList( Object.assign( {}, meta, back.meta ) ),
+		[ { lang: 'es', text: '' } ], 'so the box the editor shows still says es' );
+	assert.strictEqual( lib.fieldsFromWikitext( page, { lang: ' ES ' } ).meta.lang, 'es',
+		'written the way every other language is' );
+	// Copying from a file on Commons reads with no metadata at all, and that
+	// still means English.
+	assert.strictEqual( lib.fieldsFromWikitext( page, {} ).meta.lang, 'en' );
+	// A description kept as written keeps its mark, and the language of the
+	// file is left where it was rather than turned into English.
+	var kept = lib.fieldsFromWikitext( page.replace( '|description=\n',
+		'|description=plain text\n' ), meta ).meta;
+	assert.deepStrictEqual( { lang: kept.lang, descriptions: kept.descriptions },
+		{ lang: 'es', descriptions: [ { lang: '', text: 'plain text' } ] } );
 } );
 
 t( 'a shift-click ticks a range and leaves no text selected behind it', function () {
@@ -6792,7 +12035,7 @@ function storageHarness( state ) {
 		'	indexedDB = state.idb, db = null, dbLive = false,',
 		'	jobs = state.jobs, blobs = state.blobs, rows = state.rows,',
 		'	STATES = state.STATES, storageFull = false,',
-		'	keepBytesWanted = state.keepBytesWanted !== false,',
+		'	keepBytesWanted = "keepBytesWanted" in state ? state.keepBytesWanted : true,',
 		'	navigator = state.navigator;',
 		'function ensureExif( list ) { state.exif = state.exif.concat( list ); }',
 		'function updateSummary() { state.summaries = ( state.summaries || 0 ) + 1; }',
@@ -6809,6 +12052,9 @@ function storageHarness( state ) {
 		'	restoreBytes: restoreBytes, keepBytes: keepBytes, byteRoom: byteRoom,',
 		'	settled: function () { return byteChain; },',
 		'	full: function () { return storageFull; },',
+		// The setting, switched while the copies are being written, which is
+		// when the user can untick it.
+		'	wantBytes: function ( value ) { keepBytesWanted = value; },',
 		'	closedByAnotherTab: function () { db.close(); dbLive = false; }',
 		'};'
 	].join( '\n' ) )( state );
@@ -6905,6 +12151,36 @@ ta( 'the bytes of a published file do not stay in the browser', function () {
 	} );
 } );
 
+ta( 'nothing is copied into the browser before the settings say whether to', function () {
+	// Found in review on 2026-10-17. The setting started as on, so a reload,
+	// or a tab left in the background where the workspace never mounts and
+	// the settings are never read, copied a whole batch into the browser for
+	// somebody who had switched that off.
+	var job = { id: 'w', name: 'w.jpg', size: 10, state: PUMP_STATES.NEW, meta: {} },
+		state = storageState( [ job ] );
+	state.keepBytesWanted = null;
+	var store = storageHarness( state );
+	return store.open().then( function () {
+		store.keepBytes( job );
+		return store.settled();
+	} ).then( function () {
+		return store.getBytes( 'w' );
+	} ).then( function ( kept ) {
+		assert.ok( !kept && !job.stored, 'not while the setting is unknown' );
+		store.wantBytes( true );
+		store.keepBytes( job );
+		return store.settled();
+	} ).then( function () {
+		return store.getBytes( 'w' );
+	} ).then( function ( kept ) {
+		assert.ok( kept && job.stored, 'and kept once the settings say so' );
+		var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+		assert.ok( /\n\t\tkeepBytesWanted = null,\n/.test( source ),
+			'which is how the script starts' );
+	} );
+} );
+
 ta( 'the bytes of a file still going up are kept', function () {
 	var job = { id: 'a', name: 'a.jpg', state: PUMP_STATES.UPLOADING, size: 100 },
 		state = storageState( [ job ] ),
@@ -6947,6 +12223,75 @@ ta( 'no room means no copy, and it is said once rather than thrown', function ()
 		assert.ok( !job.stored, 'and does not say it did' );
 		assert.strictEqual( state.warnings.length, 0,
 			'a full disk costs the resume, not an error in the console' );
+	} );
+} );
+
+ta( 'unticking the copy in the browser stops the copies still on their way', function () {
+	// Found 2026-10-16. The copies are written one file at a time, and the
+	// setting was asked only as each one was queued. Unticking "Keep a copy
+	// of the files in this browser" in the middle of a batch freed the copies
+	// already marked stored and then wrote every file still in line, the one
+	// being written included, though the help promises to keep the disk
+	// untouched.
+	var undone = { id: 'a', name: 'a.jpg', state: PUMP_STATES.NEW, size: 100 },
+		next = { id: 'b', name: 'b.jpg', state: PUMP_STATES.NEW, size: 100 },
+		last = { id: 'c', name: 'c.jpg', state: PUMP_STATES.NEW, size: 100 },
+		state = storageState( [ undone, next, last ] ),
+		measured = 0,
+		store = storageHarness( state );
+	// Measuring the room is the first thing a turn does once its guards have
+	// passed, so this is the box being unticked while the first copy is on
+	// its way and the other two are still waiting their turn.
+	state.navigator.storage.estimate = function () {
+		measured++;
+		store.wantBytes( false );
+		return Promise.resolve( { quota: 1e9, usage: 0 } );
+	};
+	return store.open().then( function () {
+		// The first one was put back with Undo, which saves its record still
+		// claiming the copy it had before it was removed.
+		undone.stored = true;
+		store.saveJob( undone );
+		undone.stored = false;
+		[ undone, next, last ].forEach( function ( job ) {
+			store.keepBytes( job );
+		} );
+		return store.settled();
+	} ).then( function () {
+		assert.ok( !store.full(), 'a copy the user said no to is not a full disk' );
+		assert.strictEqual( measured, 1, 'the copies still waiting are never started' );
+		return Promise.all( [ 'a', 'b', 'c' ].map( function ( id ) {
+			return store.getBytes( id );
+		} ) );
+	} ).then( function ( kept ) {
+		assert.deepStrictEqual( kept, [ null, null, null ],
+			'nothing is left on the disk, the copy that was on its way included' );
+		return store.loadJobs();
+	} ).then( function ( back ) {
+		var record = back.filter( function ( job ) {
+			return job.id === 'a';
+		} )[ 0 ];
+		assert.ok( record && !record.stored,
+			'the stored record says so too, or a reload goes looking for the copy' );
+		// Unticked and ticked again while a copy is on its way. The setting is
+		// asked when the copy lands, so that copy stays.
+		var again = { id: 'd', name: 'd.jpg', state: PUMP_STATES.NEW, size: 100 },
+			twice = storageState( [ again ] ),
+			other = storageHarness( twice );
+		twice.navigator.storage.estimate = function () {
+			other.wantBytes( false );
+			other.wantBytes( true );
+			return Promise.resolve( { quota: 1e9, usage: 0 } );
+		};
+		return other.open().then( function () {
+			other.keepBytes( again );
+			return other.settled();
+		} ).then( function () {
+			return other.getBytes( 'd' );
+		} ).then( function ( kept ) {
+			assert.ok( kept && again.stored,
+				'a box ticked again before the copy landed keeps the copy' );
+		} );
 	} );
 } );
 
