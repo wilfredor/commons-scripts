@@ -1680,6 +1680,97 @@ ta( 'a changed file picked up again is no longer held by the refusal it earned',
 		} );
 	} );
 
+ta( 'a changed file is taken by its name only when no other file has that name',
+	function () {
+		// Found 2026-10-23. The batch came from '2026-10 Museum', and an older
+		// one had left '2026-08 Trip' remembered before it. Both hold a
+		// DSC_0042.JPG, two different photographs, and the Museum one was
+		// exported again while it waited, with no copy kept. Reconnect reads
+		// every remembered folder and hands bindFiles() the lot, Trip first,
+		// and the Trip photograph was taken by its name for the Museum row.
+		// Publish would have put it on Commons under that row's title. A file
+		// another row holds was taken the same way, so one photograph would
+		// have gone up under two names.
+		var state = transferState(),
+			h = transferHarness( state ),
+			resolveObjectURL = require( 'buffer' ).resolveObjectURL;
+		function picture( fill, size, when ) {
+			return new NodeFile( [ geotaggedJpeg( { fill: fill, size: size } ) ],
+				'DSC_0042.JPG', { type: 'image/jpeg', lastModified: when } );
+		}
+		var museum = picture( 0x11, 64, 1 ),
+			exported = picture( 0x22, 90, 5 ),
+			trip = picture( 0x33, 120, 3 ),
+			groom = picture( 0x44, 150, 4 ),
+			x = { id: 'x', name: 'DSC_0042.JPG', identity: h.identity( museum ),
+				state: 'new', attempts: 0, bytesChanged: true,
+				meta: { filename: 'Musee 01.jpg', description: 'x', location: '' } },
+			y = { id: 'y', name: 'DSC_0042.JPG', identity: h.identity( groom ),
+				state: 'new', attempts: 0,
+				meta: { filename: 'Groom.jpg', description: 'y', location: '' } },
+			before = URL.createObjectURL( museum );
+		state.jobs.push( x, y );
+		state.blobs.y = groom;
+		// The row as bindThumb() leaves it, run as written.
+		var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+		state.rows.x = {
+			job: x,
+			objectUrl: before,
+			$thumb: { attr: function () {
+				return this;
+			}, show: function () {} },
+			bindThumb: new Function( 'blobs', [
+				'var Row = { prototype: {} };',
+				source.slice( source.indexOf( '\tRow.prototype.bindThumb = function () {' ),
+					source.indexOf( '\t// A removal takes with it the description' ) ),
+				'return Row.prototype.bindThumb;'
+			].join( '\n' ) )( state.blobs ),
+			refreshStatus: function () {
+				this.bindThumb();
+			},
+			syncForm: function () {},
+			updateNearbyVisibility: function () {}
+		};
+
+		assert.deepStrictEqual(
+			[ h.bindFiles( [ trip, exported ], true ), state.blobs.x, x.identity, state.notices ],
+			[ 0, undefined, h.identity( museum ), [] ],
+			'THE BUG: the Trip photograph was taken for the Museum row' );
+		assert.strictEqual( x.nameAmbiguous, true, 'and the row is told why it still waits' );
+		assert.deepStrictEqual( [ h.bindFiles( [ groom ], true ), state.blobs.x ],
+			[ 0, undefined ], 'THE BUG: the photograph of another row was taken for it' );
+
+		// The magnifier pointed at the Museum folder, which holds it alone.
+		assert.deepStrictEqual( [ h.bindFiles( [ exported ], false ), state.blobs.x === exported,
+			x.identity, x.bytesChanged, x.nameAmbiguous ],
+		[ 1, true, h.identity( exported ), false, false ],
+		'the version exported again is still taken, and the reason goes with it' );
+		assert.deepStrictEqual( [ resolveObjectURL( state.rows.x.objectUrl ).size,
+			resolveObjectURL( before ) ], [ exported.size, undefined ],
+		'THE BUG: the row went on showing the photograph it replaced' );
+
+		// Its own file back, after a file of the same name. Order does not
+		// decide, and a file put back exactly as it was owes nothing to names.
+		h.noteBytesChanged( x );
+		assert.deepStrictEqual( [ h.bindFiles( [ trip, exported ], false ),
+			state.blobs.x === exported, x.nameAmbiguous ], [ 1, true, false ],
+		'the file it was given is taken back whatever comes before it' );
+
+		// What the row says, which no harness here reaches. Reconnect would
+		// read the same folders again, so it is not offered.
+		var status = source.slice( source.indexOf( 'Row.prototype.refreshStatus = function' ),
+				source.indexOf( 'Row.prototype.refreshTitle' ) ),
+			branch = status.slice( status.indexOf( 'if ( job.bytesChanged && job.nameAmbiguous ) {' ),
+				status.indexOf( '} else if ( job.bytesChanged ) {' ) ),
+			said = branch.slice( branch.indexOf( 'notes.push(' ) );
+		assert.ok( branch.indexOf( 'if ( job.bytesChanged && job.nameAmbiguous ) {' ) === 0 &&
+			/^notes\.push\( 'This file changed on disk after it was picked, and ' \+\s*'its name was not enough to find it, since more than one file ' \+[\s\S]*'holds this file and no other of that name' \);\s*$/
+				.test( said ) && said.indexOf( 'Reconnect' ) === -1,
+		'the row says why it was left waiting, and points at the magnifier alone' );
+		return h.ensureExif( [] );
+	} );
+
 ta( 'a file mended in the middle of its retries keeps the attempts it has spent',
 	function () {
 		// The repair halfway through a transfer in the group above is held
@@ -2444,6 +2535,65 @@ t( 'the destination name is never copyable', function () {
 
 /* ---------------------------------------------------- adding the same twice */
 
+/*
+ * Adding files, run.
+ *
+ * Which row each file of a selection belongs to is decided inside addFiles(),
+ * and that is a behaviour, not a string. The expressions that used to read it
+ * held while a folder's second copy of a photograph was listed again on every
+ * choice. So it is cut out of the source with what it closes over, as the
+ * folder and transfer harnesses do. restoreRemoved() is the real one, and
+ * adoptBytes() is a stand-in that hands the job its file, which is all that
+ * addFiles() asks of it.
+ */
+function addFilesHarness( state ) {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	state.jobs = state.jobs || [];
+	state.blobs = state.blobs || {};
+	state.pending = state.pending || {};
+	state.notices = [];
+	return new Function( 'env', [
+		'var state = env.state, lib = env.lib, STATES = lib.STATES,',
+		'    jobs = state.jobs, blobs = state.blobs, rows = {}, aborters = {},',
+		'    pendingUndo = state.pending, dialog = null, flagsFromCheck = true,',
+		'    sanitizeTitle = lib.sanitizeTitle, plural = lib.plural,',
+		'    fullyStashed = lib.fullyStashed, heldFiles = null,',
+		'    mw = { notify: function ( text ) { state.notices.push( String( text ) ); } };',
+		'function defaultPreset() { return { name: \'Default\', isDefault: true, meta: {} }; }',
+		'function applyDefaults( meta ) { return meta; }',
+		'function saveJob() {}',
+		'function keepBytes() {}',
+		'function keepStorage() {}',
+		'function ensureExif() {}',
+		'function updateSummary() {}',
+		'function pump() {}',
+		'function checkTitles() {}',
+		'function checkTemplates() {}',
+		'function appendRow() {}',
+		'function adoptBytes( job, file ) {',
+		'    job.identity = identity( file );',
+		'    job.bytesChanged = false;',
+		'    blobs[ job.id ] = file;',
+		'}',
+		cut( '\tfunction identity( file ) {', '\t/**\n\t * Commons rejects a number of characters' ),
+		cut( '\tfunction restoreRemoved( id ) {', '\t/**\n\t * Take files out of the list' ),
+		cut( '\tfunction addFiles( fileList ) {', '\tfunction appendRow( job, index ) {' ),
+		'return { addFiles: addFiles };'
+	].join( '\n' ) )( { state: state, lib: lib } );
+}
+
+/** A file as addFiles() reads one, which is its name, size and date. */
+function photo( name, size, when ) {
+	return { name: name, size: size, lastModified: when || 1, type: 'image/jpeg' };
+}
+
 t( 'the same folder chosen twice does not list everything twice', function () {
 	// Reported: adding the same directory again duplicated every file. The
 	// guard that caused it was written for a real case, two copies of one
@@ -2452,17 +2602,19 @@ t( 'the same folder chosen twice does not list everything twice', function () {
 	// which is precisely what re-adding a folder produces, so a queue of two
 	// hundred became four hundred, each photograph publishing twice and then
 	// colliding with itself on the name.
-	var source = fs.readFileSync(
-		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
-	var add = source.slice( source.indexOf( 'function addFiles( fileList )' ),
-		source.indexOf( 'function appendRow' ) );
-
-	assert.ok( /firstHere = !seenNow\[ id \]/.test( add ) &&
-		/seenNow\[ id \] = true;/.test( add ),
-		'it has to know whether the match is with THIS selection or with the list' );
-	assert.ok( /if \( firstHere \) \{[\s\S]{0,400}?already\+\+;[\s\S]{0,60}?return;/.test( add ),
+	//
+	// Run since 2026-10-23 rather than read. The expressions that stood here
+	// held the shape of a check that still let a duplicate in on every choice.
+	var state = {},
+		h = addFilesHarness( state ),
+		folder = [ photo( 'A.jpg', 10 ), photo( 'B.jpg', 20 ) ];
+	h.addFiles( folder );
+	assert.strictEqual( state.jobs.length, 2, 'two files, two rows' );
+	h.addFiles( folder );
+	assert.strictEqual( state.jobs.length, 2,
 		'a file already listed with its bytes is left alone, not added again' );
-	assert.ok( add.indexOf( 'job = null' ) > add.indexOf( 'already++' ),
+	h.addFiles( [ photo( 'C.jpg', 30 ), photo( 'C.jpg', 30 ) ] );
+	assert.strictEqual( state.jobs.length, 4,
 		'and a second copy inside one selection still becomes its own file' );
 } );
 
@@ -2480,6 +2632,227 @@ t( 'adding a folder that is entirely known says so instead of nothing', function
 	assert.strictEqual( lib.plural( 1, 'file was', 'files were' ), '1 file was' );
 	assert.strictEqual( lib.plural( 12, 'file was', 'files were' ), '12 files were' );
 } );
+
+/** Each row's title, and the file it holds now. */
+function rowsHolding( state ) {
+	return state.jobs.map( function ( job ) {
+		var file = state.blobs[ job.id ];
+		return job.meta.filename + ' <- ' + ( file ? file.name + '|' + file.size : 'nothing' );
+	} );
+}
+
+t( 'a folder holding a photograph twice is not listed again each time it is chosen',
+	function () {
+		// Found 2026-10-23. Bridge.jpg and a copy of it in a subfolder, with the
+		// same size and date because a copy keeps the date, are two files and
+		// became two rows. Only the last row of an identity was matched, so
+		// choosing the folder again took the first copy as listed and the
+		// second as new, and every further choice added one more row. After a
+		// reload with no copy kept, only the last row got its bytes back.
+		var state = {},
+			h = addFilesHarness( state ),
+			folder = [ photo( 'Bridge.jpg', 50 ), photo( 'River.jpg', 60 ),
+				photo( 'Bridge.jpg', 50 ) ];
+		h.addFiles( folder );
+		h.addFiles( folder );
+		h.addFiles( folder );
+		assert.deepStrictEqual( [ state.jobs.length, state.notices.pop() ],
+			[ 3, '3 files were already in the list. Nothing new was added.' ],
+			'THE BUG: every choice of the folder added a row' );
+		// A reload with nothing kept in the browser. The rows came back and
+		// the bytes did not.
+		Object.keys( state.blobs ).forEach( function ( id ) {
+			delete state.blobs[ id ];
+		} );
+		h.addFiles( folder );
+		assert.deepStrictEqual( rowsHolding( state ),
+			[ 'Bridge.jpg <- Bridge.jpg|50', 'River.jpg <- River.jpg|60',
+				'Bridge.jpg <- Bridge.jpg|50' ],
+			'THE BUG: only the last row of the two copies was given its bytes back' );
+		// A copy more than there are rows is a file of its own.
+		h.addFiles( folder.concat( [ photo( 'Bridge.jpg', 50 ) ] ) );
+		assert.strictEqual( state.jobs.length, 4, 'one row more for the one copy more' );
+	} );
+
+t( 'adding another card does not give its photograph to a row whose file changed',
+	function () {
+		// Found 2026-10-23. The cathedral was DSC_0042.jpg on card A, and its
+		// file changed on disk, or the card came out, before a copy was kept,
+		// so its row waited for the version that is there now. Card B, or a
+		// second camera body, holds a DSC_0042.jpg of its own, a different
+		// photograph. Adding card B gave it to the cathedral's row by its name
+		// alone, under the cathedral's title, description and coordinates, and
+		// card B's own photograph never got a row.
+		function batch() {
+			var state = { jobs: [
+				{ id: 'x', name: 'DSC_0042.jpg', identity: 'DSC_0042.jpg|5000|1', size: 5000,
+					state: 'new', bytesChanged: true,
+					meta: { filename: 'Cathedral of Caracas west front.jpg' } },
+				{ id: 's', name: 'DSC_0041.jpg', identity: 'DSC_0041.jpg|4000|1', size: 4000,
+					state: 'new', meta: { filename: 'Nave.jpg' } }
+			], blobs: { s: photo( 'DSC_0041.jpg', 4000 ) } };
+			return { state: state, h: addFilesHarness( state ) };
+		}
+		var cathedral = 'Cathedral of Caracas west front.jpg <- ',
+			nave = 'Nave.jpg <- DSC_0041.jpg|4000',
+			b = batch();
+		b.h.addFiles( [ photo( 'DSC_0042.jpg', 6500, 2 ), photo( 'DSC_0043.jpg', 6600, 2 ) ] );
+		assert.deepStrictEqual( rowsHolding( b.state ), [ cathedral + 'nothing', nave,
+			'DSC 0042.jpg <- DSC_0042.jpg|6500', 'DSC 0043.jpg <- DSC_0043.jpg|6600' ],
+		'THE BUG: card B\'s photograph went to the cathedral, and had no row of its own' );
+
+		// The rescue the name is there for. The cathedral's own folder chosen
+		// again, with the photograph exported over itself beside files the
+		// list already holds.
+		b = batch();
+		b.h.addFiles( [ photo( 'DSC_0041.jpg', 4000 ), photo( 'DSC_0042.jpg', 5200, 3 ) ] );
+		assert.deepStrictEqual( rowsHolding( b.state ),
+			[ cathedral + 'DSC_0042.jpg|5200', nave ],
+			'the folder chosen again still mends the row, and lists nothing twice' );
+
+		// The same folder with another DSC_0042.jpg in a subfolder. Neither is
+		// known to be the cathedral's, so both are added as files.
+		b = batch();
+		b.h.addFiles( [ photo( 'DSC_0041.jpg', 4000 ), photo( 'DSC_0042.jpg', 5200, 3 ),
+			photo( 'DSC_0042.jpg', 900, 4 ) ] );
+		assert.deepStrictEqual( rowsHolding( b.state ), [ cathedral + 'nothing', nave,
+			'DSC 0042.jpg <- DSC_0042.jpg|5200', 'DSC 0042.jpg <- DSC_0042.jpg|900' ],
+		'two files of that name, so neither is taken for it' );
+
+		// A second copy of a photograph another row holds is not the
+		// cathedral's either.
+		b = batch();
+		b.state.jobs.push( { id: 'y', name: 'DSC_0042.jpg', identity: 'DSC_0042.jpg|7000|5',
+			size: 7000, state: 'new', meta: { filename: 'Groom.jpg' } } );
+		b.state.blobs.y = photo( 'DSC_0042.jpg', 7000, 5 );
+		b.h.addFiles( [ photo( 'DSC_0041.jpg', 4000 ), photo( 'DSC_0042.jpg', 7000, 5 ),
+			photo( 'DSC_0042.jpg', 7000, 5 ) ] );
+		assert.deepStrictEqual( rowsHolding( b.state ), [ cathedral + 'nothing', nave,
+			'Groom.jpg <- DSC_0042.jpg|7000', 'DSC 0042.jpg <- DSC_0042.jpg|7000' ],
+		'a copy of the groom is a file of its own, not the cathedral' );
+
+		// Nor is a file removed a moment ago and dragged straight back in.
+		b = batch();
+		b.state.pending.r = { index: 2, job: { id: 'r', name: 'DSC_0042.jpg',
+			identity: 'DSC_0042.jpg|8000|6', size: 8000, state: 'new', cancelled: true,
+			meta: { filename: 'Bride.jpg' } } };
+		b.h.addFiles( [ photo( 'DSC_0041.jpg', 4000 ), photo( 'DSC_0042.jpg', 8000, 6 ) ] );
+		assert.deepStrictEqual( rowsHolding( b.state ), [ cathedral + 'nothing', nave,
+			'Bride.jpg <- DSC_0042.jpg|8000' ],
+		'the bride comes back with her own photograph' );
+	} );
+
+/*
+ * addFiles() run rather than read, with the Default preset it starts each
+ * file from. The preset helpers and applyDefaults() are the real ones. The
+ * rows, the storage and the checks that follow an add are stand-ins that
+ * remember what they were asked.
+ */
+function heldFilesHarness( state ) {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	state.notices = [];
+	state.drawn = [];
+	return new Function( 'lib', 'state', [
+		'var jobs = state.jobs, presets = state.presets, blobs = {}, rows = {},',
+		'    pendingUndo = {}, flagsFromCheck = false, STATES = lib.STATES,',
+		'    COPYABLE = lib.COPYABLE, CUSTOM_LICENSE = lib.CUSTOM_LICENSE,',
+		'    syncDescriptionFields = lib.syncDescriptionFields,',
+		'    blankDescriptions = lib.blankDescriptions,',
+		'    sanitizeTitle = lib.sanitizeTitle, plural = lib.plural;',
+		'var mw = { notify: function ( text, options ) {',
+		'    state.notices.push( { text: String( text ), type: options && options.type,',
+		'        autoHide: options && options.autoHide } ); } };',
+		'function identity( file ) { return file.name + "|" + file.size; }',
+		'function restoreRemoved() { return false; }',
+		'function adoptBytes() {}',
+		'function keepBytes() {}',
+		'function keepStorage() {}',
+		'function saveJob() {}',
+		'function appendRow( job ) { state.drawn.push( job.name ); }',
+		'function updateSummary() {}',
+		'function pump() {}',
+		'function checkTitles() {}',
+		'function checkTemplates() {}',
+		'function ensureExif() {}',
+		cut( '\tfunction cloneValue( value ) {', '\t/**\n\t * The files below `source`' ),
+		cut( '\tfunction defaultPreset() {',
+			'\t/**\n\t * The presets there is any point in applying' ),
+		cut( '\tfunction applyPreset( meta, preset ) {',
+			'\t/**\n\t * Apply a preset to some files, with a way back.' ),
+		cut( '\tvar defaults = {',
+			'\t/* --------------------------------------------------------------- rows */' ),
+		cut( '\tvar heldFiles = null;', '\tfunction appendRow( job, index ) {' ),
+		'return { add: addFiles, letIn: addHeldFiles, blobs: blobs,',
+		'    wait: function () { heldFiles = []; } };'
+	].join( '\n' ) )( lib, state );
+}
+
+t( 'a file added before the Default preset is read waits for it, and none is given a guessed licence',
+	function () {
+		// Found 2026-10-23. The workspace is on screen before the presets
+		// page answers, and a file added in that moment was given the
+		// licence, source and author the tool ships with, which say own work
+		// by the uploader under CC BY-SA 4.0, in fields every row keeps
+		// folded. After a failed read it was every file for the rest of the
+		// session.
+		function file( name ) {
+			return { name: name, size: 10, lastModified: 0 };
+		}
+		function names( list ) {
+			return list.map( function ( job ) {
+				return job.name;
+			} );
+		}
+		var nasa = { name: 'Default', isDefault: true, meta: { license: 'PD-USGov',
+				source: 'https://images.nasa.gov/', author: 'NASA' } },
+			state = { jobs: [], presets: [] },
+			h = heldFilesHarness( state );
+		h.wait();                            // what mountWorkspace() does first
+		h.add( [ file( 'a.jpg' ), file( 'b.jpg' ) ] );
+		h.add( [ file( 'b.jpg' ), file( 'c.jpg' ) ] );
+		assert.deepStrictEqual( state.jobs, [],
+			'THE BUG: they were listed at once, as the uploader\'s own work' );
+		state.presets.push( nasa );          // the presets page answers
+		h.letIn();
+		assert.deepStrictEqual( [ names( state.jobs ), state.drawn ],
+			[ [ 'a.jpg', 'b.jpg', 'c.jpg' ], [ 'a.jpg', 'b.jpg', 'c.jpg' ] ],
+			'every one of them, once, in the order they came' );
+		assert.deepStrictEqual( state.jobs.map( function ( job ) {
+			return [ job.meta.license, job.meta.source, job.meta.author ];
+		} ), [ 0, 1, 2 ].map( function () {
+			return [ 'PD-USGov', 'https://images.nasa.gov/', 'NASA' ];
+		} ), 'and each starts from the Default preset' );
+		assert.ok( /1 file was already in the list\. 1 new file was added\./
+			.test( state.notices[ 0 ].text ), 'the second drop is told about the first' );
+
+		// The read failed. No file is listed with a licence nobody chose.
+		var failed = { jobs: [], presets: [] },
+			f = heldFilesHarness( failed );
+		f.wait();
+		f.add( [ file( 'd.jpg' ) ] );
+		f.letIn();
+		assert.deepStrictEqual( failed.jobs, [],
+			'THE BUG: it was listed as own work under CC BY-SA 4.0' );
+		assert.deepStrictEqual( failed.notices.map( function ( notice ) {
+			return [ notice.type, notice.autoHide,
+				/^1 file was not added[\s\S]*Reload the page and add it again\.$/
+					.test( notice.text ) ];
+		} ), [ [ 'error', false, true ] ], 'and it says so, until it is closed' );
+		// A file already on the list is still taken back, and keeps its fields.
+		failed.jobs.push( { id: 'e', identity: 'e.jpg|10', name: 'e.jpg', state: 'new',
+			meta: { license: 'Cc-by-4.0' } } );
+		f.add( [ file( 'e.jpg' ) ] );
+		assert.ok( f.blobs.e, 'its bytes are bound as before' );
+		assert.strictEqual( failed.jobs[ 0 ].meta.license, 'Cc-by-4.0' );
+		assert.strictEqual( failed.notices.length, 1, 'with nothing more to say' );
+	} );
 
 /* ------------------------------------------------- names, before sending */
 
@@ -3712,6 +4085,257 @@ t( 'the log answers what a slow or failed run actually raises', function () {
 	} );
 	assert.ok( /rate: /.test( source ) && /MiB\/s/.test( source ),
 		'and how fast it went, which is the question a slow batch raises' );
+} );
+
+/*
+ * Just enough of a browser for the log panel. It parses what it is handed,
+ * spans and text and nothing else, so what the panel holds afterwards can be
+ * read back line by line, and it counts the HTML it was given, which is the
+ * work a real browser has to do with it.
+ */
+function logPanelDom() {
+	var dom = { handed: 0 };
+	dom.decode = function ( text ) {
+		return text.replace( /&lt;/g, '<' ).replace( /&gt;/g, '>' )
+			.replace( /&quot;/g, '"' ).replace( /&amp;/g, '&' );
+	};
+	function parse( html ) {
+		var root = { childNodes: [] },
+			open = [ root ],
+			token = /<span(?: class="[\w-]+")?>|<\/span>|[^<]+/g,
+			at = 0,
+			m;
+		dom.handed += html.length;
+		while ( ( m = token.exec( html ) ) ) {
+			assert.strictEqual( m.index, at, 'only spans and text reach the panel' );
+			at = token.lastIndex;
+			if ( m[ 0 ] === '</span>' ) {
+				open.pop();
+			} else if ( m[ 0 ].charAt( 0 ) === '<' ) {
+				var span = element();
+				open[ open.length - 1 ].childNodes.push( span );
+				open.push( span );
+			} else {
+				open[ open.length - 1 ].childNodes.push( { text: dom.decode( m[ 0 ] ) } );
+			}
+		}
+		assert.ok( at === html.length && open.length === 1, 'and every span is closed' );
+		return root.childNodes;
+	}
+	function element() {
+		var el = { childNodes: [], scrollTop: 0, scrollHeight: 0 };
+		Object.defineProperty( el, 'firstChild', { get: function () {
+			return el.childNodes[ 0 ];
+		} } );
+		Object.defineProperty( el, 'lastChild', { get: function () {
+			return el.childNodes[ el.childNodes.length - 1 ];
+		} } );
+		Object.defineProperty( el, 'innerHTML', { set: function ( html ) {
+			el.childNodes = parse( html );
+		} } );
+		el.insertAdjacentHTML = function ( where, html ) {
+			assert.strictEqual( where, 'beforeend' );
+			Array.prototype.push.apply( el.childNodes, parse( html ) );
+		};
+		el.removeChild = function ( child ) {
+			var index = el.childNodes.indexOf( child );
+			assert.ok( index !== -1, 'only a node that is there can be taken out' );
+			el.childNodes.splice( index, 1 );
+			return child;
+		};
+		return el;
+	}
+	function text( node ) {
+		return node.text !== undefined ? node.text : node.childNodes.map( text ).join( '' );
+	}
+	dom.pre = element();
+	// The lines a reader sees. A newline at the very end makes no line.
+	dom.lines = function () {
+		var all = text( dom.pre ).split( '\n' );
+		if ( all[ all.length - 1 ] === '' ) {
+			all.pop();
+		}
+		return all;
+	};
+	return dom;
+}
+
+/**
+ * The log as it runs on the page. The real record, panel, settings and screen
+ * switch, cut out of the source, over the stand-in browser above, with the
+ * panel inside the queue screen and built hidden, as buildWorkspace does.
+ */
+function logHarness( settings ) {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	// Shown only if it and everything around it is shown.
+	function visible( box ) {
+		return !box || ( box.shown && visible( box.parent ) );
+	}
+	function box( shown, parent ) {
+		var b = { shown: shown, parent: parent || null };
+		b.toggle = function ( on ) {
+			b.shown = !!on;
+			return b;
+		};
+		b.show = function () {
+			return b.toggle( true );
+		};
+		b.hide = function () {
+			return b.toggle( false );
+		};
+		b.is = function ( what ) {
+			assert.strictEqual( what, ':visible' );
+			return visible( b );
+		};
+		return b;
+	}
+	var dom = logPanelDom(),
+		queue = box( true ),
+		dialog = {
+			$queue: queue,
+			$setup: box( false ),
+			$log: box( false, queue ),
+			$logText: { 0: dom.pre, html: function ( html ) {
+				dom.pre.innerHTML = html;
+			} },
+			setupButton: { setLabel: function () {}, setIcon: function () {},
+				$element: { find: function () {
+					return { attr: function () {} };
+				} } }
+		};
+	var env = new Function( 'dialog', 'settings', [
+		'var dlg = dialog, jobs = [], rows = {}, keepBytesWanted = null,',
+		'    storageFull = false, document = { documentElement: {} };',
+		'function $() { return { toggleClass: function () { return this; } }; }',
+		'function updateSummary() {}',
+		'function refreshCategoriesUsed() {}',
+		'function tidySoon() {}',
+		'function deleteBytes() {}',
+		'function saveJob() {}',
+		'function keepBytes() {}',
+		cut( '\tvar logLines = [],', '\t/**\n\t * What the run was, before what it did.' ),
+		cut( '\tfunction applySettings() {',
+			'\t/* -------------------------------------------------------------- presets */' ),
+		cut( '\t\tdlg.showScreen = function ( which ) {', "\t\tdlg.setupButton.on( 'click'" ),
+		'return { logEvent: logEvent, logProgress: logProgress,',
+		'    logProgressEnd: logProgressEnd, clearLog: clearLog,',
+		'    applySettings: applySettings, showScreen: dlg.showScreen,',
+		'    record: function () { return logLines; },',
+		'    live: function () { return logLive; } };'
+	].join( '\n' ) )( dialog, settings );
+	env.dialog = dialog;
+	env.dom = dom;
+	env.visible = visible;
+	// What the panel ought to show, read from the record and the transfers.
+	env.wanted = function () {
+		var live = env.live();
+		return env.record().map( function ( entry ) {
+			return dom.decode( entry.html.replace( /<[^>]*>/g, '' ) );
+		} ).concat( Object.keys( live ).map( function ( id ) {
+			return live[ id ];
+		} ) );
+	};
+	return env;
+}
+
+t( 'the log is on screen as soon as it is switched on, not after a reload', function () {
+	// Found 2026-10-23. Only applying the settings showed the panel or hid it,
+	// and the box is on the Settings screen, so ticking it always found
+	// Settings up and hid the panel. Going back to the files did not ask
+	// again, and nor did anything written afterwards. And somebody who had it
+	// ticked already never saw it if nothing had been written by the time the
+	// settings arrived, which is every page opened on an empty queue.
+	var settings = lib.parseSettings( '{}' ),
+		env = logHarness( settings );
+	env.logEvent( 'state uploading', {}, 'A.jpg' );   // written while it was off
+	env.showScreen( 'settings' );
+	settings.showLog = true;                          // the box, ticked
+	env.applySettings();
+	env.showScreen( 'queue' );
+	assert.ok( env.visible( env.dialog.$log ),
+		'THE BUG: back on the files, the log just switched on was hidden' );
+
+	var ticked = lib.parseSettings( '{"showLog":true}' ),
+		boot = logHarness( ticked );
+	boot.applySettings();
+	assert.ok( !boot.visible( boot.dialog.$log ),
+		'an empty record is not a panel, so it waits for a line' );
+	boot.logEvent( 'session' );
+	assert.ok( boot.visible( boot.dialog.$log ),
+		'THE BUG: ticked from the start, the first line written did not show it' );
+
+	// Unticking still takes it away, and what is written after that does not
+	// bring it back.
+	ticked.showLog = false;
+	boot.applySettings();
+	boot.logEvent( 'state stashed', {}, 'A.jpg' );
+	assert.ok( !boot.visible( boot.dialog.$log ), 'unticked, it stays hidden' );
+} );
+
+t( 'a new line in the log costs one line, not the whole record again', function () {
+	// Found 2026-10-23. Every line written, and every progress tick of every
+	// transfer, handed the whole record to the browser to parse again. Full,
+	// the record is four thousand lines and over a megabyte, so a long batch
+	// with the log on spent its time re-reading text nobody was reading, and
+	// typing a description during the upload lagged.
+	var settings = lib.parseSettings( '{"showLog":true}' ),
+		env = logHarness( settings ),
+		job = { id: 'a', meta: { filename: 'A.jpg' } },
+		i, before, record;
+	function size() {
+		return env.record().reduce( function ( sum, entry ) {
+			return sum + entry.html.length;
+		}, 0 );
+	}
+	env.applySettings();
+	for ( i = 0; i < 50; i++ ) {
+		env.logEvent( 'chunk', { from: i }, 'A.jpg' );
+	}
+	before = env.dom.handed;
+	env.logEvent( 'chunk', { from: 50 }, 'A.jpg' );
+	record = size();
+	assert.ok( ( env.dom.handed - before ) * 10 < record,
+		'THE BUG: one line handed the browser ' + ( env.dom.handed - before ) +
+		' characters, the whole record of ' + record );
+	before = env.dom.handed;
+	env.logProgress( job, 0.5, 5, 10, 1 );
+	assert.ok( ( env.dom.handed - before ) * 10 < record,
+		'THE BUG: a progress tick handed the browser ' + ( env.dom.handed - before ) +
+		' characters, the record again with the transfer under it' );
+	assert.deepStrictEqual( env.dom.lines(), env.wanted(),
+		'the transfer shows under the record, and the record is untouched' );
+	env.logProgressEnd( job );
+	assert.deepStrictEqual( env.dom.lines(), env.wanted(),
+		'and the transfer line goes when the transfer ends' );
+
+	// Past the cap, the oldest lines leave the panel as they leave the record.
+	for ( i = 51; i < 4010; i++ ) {
+		env.logEvent( 'chunk', { from: i }, 'A.jpg' );
+	}
+	assert.deepStrictEqual( env.dom.lines(), env.wanted(),
+		'the cap takes the oldest lines off the panel too' );
+	// Clear empties the panel, not only the record.
+	env.clearLog();
+	assert.deepStrictEqual( env.dom.lines(), env.wanted(),
+		'cleared, the panel holds the one line saying so' );
+	// Switched off, the record goes on and the panel does not. Switched on
+	// again, the panel is drawn from the record, so nothing written meanwhile
+	// is missing from it.
+	settings.showLog = false;
+	env.applySettings();
+	env.logEvent( 'state stashed', {}, 'A.jpg' );
+	env.logEvent( 'state publishing', {}, 'A.jpg' );
+	settings.showLog = true;
+	env.applySettings();
+	assert.deepStrictEqual( env.dom.lines(), env.wanted(),
+		'switched back on, it holds what was written while it was off' );
 } );
 
 t( 'a truncated stash is thrown away and sent again, not published', function () {
@@ -5536,6 +6160,75 @@ t( 'categories written by hand as one name still come out as categories', functi
 		.indexOf( cat + 'A]]\n' + cat + 'B]]' ) !== -1 );
 } );
 
+t( 'a location or any other field typed by hand in the wrong shape cannot stop the queue',
+	function () {
+		// Found 2026-10-23. Only the categories of a preset were read with
+		// care. A Location written as [ 46.81, -71.21 ], the way a map hands
+		// it out, reached every file the preset was applied to, and the
+		// coordinate reader called trim() on it. That row could not be
+		// published, and while its file waited to be sent ahead of time the
+		// queue threw on every pass, before sending any file of the batch.
+		var presets = lib.parsePresets( JSON.stringify( [
+			{ name: 'Old Port', meta: { location: [ 46.81, -71.21 ], author: 'W' } },
+			{ name: 'Numbers', meta: { date: 2026, template: 7, location: 46 } },
+			{ name: 'Quoted', meta: { location: [ '46.81', '-71.21' ] } },
+			{ name: 'Junk', meta: { raw: true, extra: { a: 1 }, source: null,
+				location: { lat: 46.81 }, descriptions: 'Sala', params: [ 'OTRS' ] } },
+			{ name: 'Lists', meta: {
+				descriptions: [ null, 'Sala', { lang: 'es', text: 'Sala' } ],
+				params: { permission: 'OTRS', number: 3, nested: { a: 1 } } } }
+		] ) );
+		assert.deepStrictEqual( presets.map( function ( preset ) {
+			return preset.meta;
+		} ), [
+			{ location: '46.81 -71.21', author: 'W' },
+			{ date: '2026', template: '7', location: '46' },
+			{ location: '46.81 -71.21' },
+			{},
+			{ descriptions: [ { lang: 'es', text: 'Sala' } ],
+				params: { permission: 'OTRS', number: '3' } }
+		], 'THE BUG: what can be read is made text, and what cannot is left out' );
+		var meta = { filename: 'Port.jpg' };
+		lib.applyPreset( meta, presets[ 0 ] );
+		assert.deepStrictEqual( lib.jobCoords( { meta: meta } ), { lat: 46.81, lon: -71.21 },
+			'and the pair is the place it was meant to be' );
+
+		// A file stored with the pair before this, which comes back from the
+		// browser and is never read through a preset again. The real
+		// stashEligible(), which asks for the coordinates on every pass.
+		var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+		function cut( from, to ) {
+			var a = source.indexOf( from ),
+				b = source.indexOf( to, a );
+			assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+			return source.slice( a, b );
+		}
+		var sendable = new Function( 'lib', [
+			'var sessionLost = false, STATES = lib.STATES, blobs = { a: {} },',
+			'    prestashing = {}, fullyStashed = lib.fullyStashed;',
+			'function prestashWanted() { return true; }',
+			'function editedRecently() { return false; }',
+			cut( '\tfunction jobCoords( job ) {',
+				'\t/**\n\t * The coordinates the file ought to carry' ),
+			cut( '\tfunction exifCoordEdits( job ) {',
+				'\t/**\n\t * Keep the file in step with the Location field.' ),
+			cut( '\tfunction stashEligible( job ) {', '\t/**\n\t * Send one file to the stash' ),
+			'return stashEligible;'
+		].join( '\n' ) )( lib );
+		var stored = { id: 'a', state: 'new', nameChecked: true,
+			meta: { filename: 'Port.jpg', location: [ 46.81, -71.21 ] } };
+		assert.strictEqual( sendable( stored ), true,
+			'THE BUG: this threw, so nothing in the batch was sent ahead' );
+		assert.ok( lib.buildWikitext( stored ).indexOf( '{' + '{Location|46.81|-71.21}}' ) !== -1,
+			'and it is published with its place' );
+		// Nothing that is not a clean pair is taken for one.
+		assert.deepStrictEqual( [ 5, [ 100, 200 ], [ 1, 2, 3 ], { lat: 1 }, true ]
+			.map( function ( location ) {
+				return lib.jobCoords( { meta: { location: location } } );
+			} ), [ null, null, null, null, null ] );
+	} );
+
 t( 'an edited preset that empties a field stops carrying it', function () {
 	// The editor builds through presetFromMeta, so clearing a box means
 	// "this preset no longer sets that", not "set it to empty".
@@ -6198,7 +6891,10 @@ t( 'nothing is sent ahead of time before the settings say whether to', function 
 	}
 	new Function( 'calls', 'now', [
 		'var dialog = null, settings = null, jobs = [], rows = {}, defaults = {},',
-		'	document = {};',
+		'	document = {}, heldFiles = null;',
+		// Files added before the Default preset is in wait for it. Since
+		// 2026-10-23, see the test on adding files before it is read.
+		"function addHeldFiles() { calls.push( heldFiles ? 'files let in' : 'nothing held' ); }",
 		'function $() {',
 		'	var self = { text: function () { return self; },',
 		'		empty: function () { return self; }, append: function () { return self; } };',
@@ -6219,8 +6915,9 @@ t( 'nothing is sent ahead of time before the settings say whether to', function 
 			'\t/** Everywhere else, the entry points are ordinary links to that page. */' ),
 		'mountWorkspace();'
 	].join( '\n' ) )( calls, now );
-	assert.deepStrictEqual( calls, [ 'applied', 'pumped' ],
-		'once the settings are applied, the queue is pumped' );
+	assert.deepStrictEqual( calls, [ 'applied', 'pumped', 'files let in' ],
+		'once the settings are applied, the queue is pumped, and the files ' +
+		'added meanwhile go in once the presets have been read' );
 
 	// And the one header a session gets is not written from the defaults,
 	// where it would now say that sending ahead of time is off.
@@ -8604,6 +9301,224 @@ t( 'a file never loses the licence it already carries', function () {
 	lib.setSettings( null );
 } );
 
+/*
+ * The licence list in Settings, run rather than read. renderLicenses() and
+ * openLicenseEditor() are cut out of buildWorkspace() with saveSettingsOr(),
+ * savePresetsOr() and defaultPreset(), all real. The widgets are stand-ins
+ * that remember their buttons, so a test can press them. The two pages
+ * answer what state.settingsOk and state.presetsOk say when the test calls
+ * answered(), which is later than the click, as a request's answer is.
+ */
+function licenceListHarness( state ) {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	state.buttons = [];
+	state.inputs = [];
+	state.notices = [];
+	state.written = [];
+	state.drawn = [];
+	state.waiting = [];
+	function el() {
+		var self = { parts: [] };
+		[ 'addClass', 'text', 'attr' ].forEach( function ( name ) {
+			self[ name ] = function () {
+				return self;
+			};
+		} );
+		self.append = function () {
+			self.parts = self.parts.concat( [].slice.call( arguments ) );
+			return self;
+		};
+		return self;
+	}
+	function Button( config ) {
+		this.config = config;
+		this.clicks = [];
+		this.$element = el();
+		state.buttons.push( this );
+	}
+	Button.prototype.on = function ( name, fn ) {
+		this.clicks.push( fn );
+	};
+	Button.prototype.setDisabled = function ( value ) {
+		this.config.disabled = value;
+	};
+	Button.prototype.press = function () {
+		assert.ok( !this.config.disabled, 'a disabled button cannot be pressed' );
+		this.clicks.forEach( function ( fn ) {
+			fn();
+		} );
+	};
+	function Input( config ) {
+		this.value = config.value;
+		this.$element = el();
+		state.inputs.push( this );
+	}
+	Input.prototype.getValue = function () {
+		return this.value;
+	};
+	function Layout() {
+		this.$element = el();
+	}
+	function answer( which, code ) {
+		var deferred = fakeDeferred();
+		state.waiting.push( function () {
+			if ( state[ which ] ) {
+				deferred.resolve();
+			} else {
+				deferred.reject( code );
+			}
+		} );
+		return deferred.promise();
+	}
+	var env = {
+		state: state,
+		lib: lib,
+		$: el,
+		OO: { ui: { ButtonWidget: Button, LabelWidget: Layout, TextInputWidget: Input,
+			FieldsetLayout: Layout, FieldLayout: Layout } },
+		answer: answer
+	};
+	return new Function( 'env', [
+		'var state = env.state, $ = env.$, OO = env.OO, settings = state.settings,',
+		'    presets = state.presets, CUSTOM_LICENSE = env.lib.CUSTOM_LICENSE,',
+		'    document = { createTextNode: function ( text ) { return text; } },',
+		'    editing = false,',
+		'    dlg = { $licenses: { data: function ( key, value ) {',
+		'        if ( value === undefined ) { return editing; }',
+		'        editing = value; return dlg.$licenses; },',
+		'        empty: function () { return dlg.$licenses; },',
+		'        append: function () { return dlg.$licenses; } } },',
+		'    dialog = { refreshPresetPanels: function () {} };',
+		'var mw = { notify: function ( message, options ) {',
+		'    state.notices.push( { type: options && options.type,',
+		'        text: typeof message === "string" ? message : message.parts.filter(',
+		'            function ( part ) { return typeof part === "string"; } ).join( "" ) } ); } };',
+		'function seedLicenses() {}',
+		'function refreshPresetPanels() {}',
+		'function refreshLicenseOptions() { state.drawn.push( settings.licenses.slice() ); }',
+		'function saveSettings() { state.written.push( "settings" );',
+		'    return env.answer( "settingsOk", "protectedpage" ); }',
+		'function savePresets() { state.written.push( "presets" );',
+		'    return env.answer( "presetsOk", "protectedpage" ); }',
+		cut( '\tfunction defaultPreset() {',
+			'\t/**\n\t * The presets there is any point in applying' ),
+		cut( '\tfunction saveSettingsOr( undo, done ) {',
+			'\t/**\n\t * Write the settings page a moment after the last change.' ),
+		cut( '\tfunction savePresetsOr( undo, done ) {', '\tfunction savePresets() {' ),
+		cut( '\t\tfunction renderLicenses() {',
+			'\t\t// Managing presets is not an action on a selection' ),
+		'return renderLicenses;'
+	].join( '\n' ) )( env );
+}
+
+t( 'a licence list the page refuses is put back as it was, and says so', function () {
+	// Found 2026-10-23. Adding, renaming and removing a licence, and the Undo
+	// of a removal, saved the settings page without asking how it went.
+	// After a settings page that could not be read, every one of them
+	// changed the list on screen and saved nothing, in silence, and the next
+	// visit brought the old list back.
+	function licence( data ) {
+		return { data: data, label: data };
+	}
+	function setUp( settingsOk ) {
+		var state = { settingsOk: settingsOk, presetsOk: true,
+			settings: { licenses: [ licence( 'PD-USGov' ), licence( 'Cc-by-4.0' ),
+				licence( 'self|cc-zero' ) ] },
+			presets: [ { name: 'Default', isDefault: true, meta: { license: 'PD-USGov' } } ] };
+		state.original = state.settings.licenses.slice();
+		licenceListHarness( state )();
+		return state;
+	}
+	// The nth button that says so, or the last one when n is not given.
+	function press( state, key, value, nth ) {
+		var found = state.buttons.filter( function ( b ) {
+			return b.config[ key ] === value;
+		} );
+		found[ nth === undefined ? found.length - 1 : nth ].press();
+	}
+	function answered( state ) {
+		while ( state.waiting.length ) {
+			state.waiting.shift()();
+		}
+	}
+	function said( state ) {
+		return state.notices.map( function ( notice ) {
+			return ( notice.type || 'notice' ) + ': ' + notice.text;
+		} );
+	}
+	function codes( list ) {
+		return list.map( function ( item ) {
+			return item.data;
+		} );
+	}
+
+	// Removing one, refused.
+	var removed = setUp( false );
+	press( removed, 'title', 'Remove from the list', 0 );
+	assert.deepStrictEqual( codes( removed.settings.licenses ), [ 'PD-USGov', 'self|cc-zero' ],
+		'gone from the screen while the page is asked' );
+	answered( removed );
+	assert.deepStrictEqual( removed.settings.licenses, removed.original,
+		'THE BUG: it stayed off a list that was never saved' );
+	assert.strictEqual( removed.settings.licenses[ 1 ], removed.original[ 1 ],
+		'the very same entry, back in its place' );
+	assert.deepStrictEqual( removed.drawn[ removed.drawn.length - 1 ], removed.original,
+		'and drawn again, in Settings and in the licence box of every row' );
+	assert.deepStrictEqual( said( removed ), [ 'error: Your licence list could not be ' +
+		'saved (protectedpage), so it is as it was.' ],
+	'THE BUG: nothing was said, and an Undo was offered for what never went' );
+
+	// Removing one that goes through, then an Undo the page refuses.
+	var undone = setUp( true );
+	press( undone, 'title', 'Remove from the list', 0 );
+	answered( undone );
+	assert.deepStrictEqual( said( undone ), [ 'notice: Removed Cc-by-4.0. ' ] );
+	undone.settingsOk = false;
+	press( undone, 'label', 'Undo' );
+	answered( undone );
+	assert.deepStrictEqual( codes( undone.settings.licenses ), [ 'PD-USGov', 'self|cc-zero' ],
+		'THE BUG: the Undo showed it back, and it was not' );
+	assert.strictEqual( said( undone ).length, 2, 'and that is said too' );
+
+	// Adding one, refused.
+	var added = setUp( false );
+	press( added, 'label', 'Add a licence…' );
+	added.inputs[ 0 ].value = 'GJSTU-2.0';
+	press( added, 'label', 'Add it' );
+	answered( added );
+	assert.deepStrictEqual( added.settings.licenses, added.original,
+		'THE BUG: the new licence stayed on a list that was never saved' );
+
+	// Renaming the default one, refused. The Default preset is not moved,
+	// in memory or on its page.
+	var renamed = setUp( false );
+	press( renamed, 'title', 'Rename this licence', 0 );
+	renamed.inputs[ 0 ].value = 'PD-USGov-NASA';
+	press( renamed, 'label', 'Save changes' );
+	answered( renamed );
+	assert.deepStrictEqual( [ renamed.settings.licenses[ 0 ] === renamed.original[ 0 ],
+		renamed.presets[ 0 ].meta.license, renamed.written ],
+	[ true, 'PD-USGov', [ 'settings' ] ],
+	'THE BUG: the Default was saved naming a licence the list did not keep' );
+
+	// Accepted, the list is written first and the Default follows it.
+	var moved = setUp( true );
+	press( moved, 'title', 'Rename this licence', 0 );
+	moved.inputs[ 0 ].value = 'PD-USGov-NASA';
+	press( moved, 'label', 'Save changes' );
+	answered( moved );
+	assert.deepStrictEqual( [ moved.settings.licenses[ 0 ].data,
+		moved.presets[ 0 ].meta.license, moved.written ],
+	[ 'PD-USGov-NASA', 'PD-USGov-NASA', [ 'settings', 'presets' ] ] );
+} );
+
 t( 'files dropped anywhere in the workspace are taken, not opened', function () {
 	// The dragover handler tells the browser a drop is allowed across the whole
 	// panel. Anything not claimed on drop is then handled by the browser, which
@@ -8780,9 +9695,11 @@ t( 'a presets page that could not be read is never written over', function () {
 	assert.ok( /undo\(\)/.test( or ) && /refreshPresetPanels\(\)/.test( or ) &&
 		/could not be saved/.test( or ),
 	'it undoes, redraws and says so' );
-	assert.strictEqual( ( source.match( /savePresets\(\)/g ) || [] ).length, 3,
-		'the definition, the guard inside savePresetsOr and ensureDefault; ' +
-		'every button goes through savePresetsOr' );
+	// Two since 2026-10-23, when ensureDefault stopped writing the page as the
+	// workspace opened. See the test after the one on the Settings language.
+	assert.strictEqual( ( source.match( /savePresets\(\)/g ) || [] ).length, 2,
+		'the definition and the guard inside savePresetsOr; every button goes ' +
+		'through savePresetsOr, and nothing writes on its own' );
 
 	// And the panels have to tell an empty list from one that could not be
 	// read. loadPresets() answers with an empty array either way, on purpose,
@@ -8810,6 +9727,216 @@ t( 'a settings page that could not be read is never written over', function () {
 	assert.ok( !/seedLicenses\(\)[\s\S]{0,60}saveSettings/.test( render ),
 		'seeding happens in memory; the next real change persists it' );
 } );
+
+/*
+ * The settings page and the presets page, read and written by the real
+ * loaders and savers, against a wiki that answers an edit the way Commons
+ * does. An edit given baserevid is refused when the page has a newer
+ * revision, even one by the same account, unless wiki.merges says the two
+ * edits could be put together, and createonly is refused when the page
+ * exists. Each answer comes a turn later, as a request's would.
+ */
+function ownPagesHarness( wiki ) {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	wiki.edits = [];
+	function answer( settle ) {
+		var deferred = jqDeferred();
+		setTimeout( function () {
+			settle( deferred );
+		}, 0 );
+		return deferred.promise();
+	}
+	var api = {
+		get: function ( params ) {
+			return answer( function ( deferred ) {
+				var page = wiki.pages[ params.titles ];
+				deferred.resolve( { query: { pages: [ page ? { title: params.titles,
+					revisions: [ { revid: page.rev, slots: { main: { content: page.text } } } ]
+				} : { title: params.titles, missing: true } ] } } );
+			} );
+		},
+		postWithEditToken: function ( params ) {
+			wiki.edits.push( params );
+			return answer( function ( deferred ) {
+				var page = wiki.pages[ params.title ];
+				if ( params.createonly && page ) {
+					deferred.reject( 'articleexists' );
+				} else if ( params.baserevid && ( !page || page.rev !== params.baserevid ) &&
+					!wiki.merges ) {
+					deferred.reject( 'editconflict' );
+				} else {
+					wiki.pages[ params.title ] = { rev: ++wiki.lastRev, text: params.text };
+					deferred.resolve( { edit: { result: 'Success',
+						oldrevid: page ? page.rev : 0, newrevid: wiki.lastRev } } );
+				}
+			} );
+		}
+	};
+	return new Function( 'lib', 'api', '$', [
+		'var settings = null, settingsUnread = false, SETTINGS_DEFAULTS = {},',
+		'    parseSettings = lib.parseSettings, parsePresets = lib.parsePresets;',
+		'var mw = { config: { get: function () { return "Someone"; } } };',
+		'function ensureDefault() { return presets; }',
+		cut( '\tfunction settingsPage() {',
+			'\t/**\n\t * Merge a stored settings object over the defaults' ),
+		cut( '\t/*\n\t * The revision of the settings page this tab read',
+			'\t/**\n\t * Write the settings page a moment after the last change.' ),
+		cut( '\tvar presets = [],', '\t/*\n\t * A preset gets a colour' ),
+		cut( '\tfunction presetPage() {', '\t/**\n\t * Read the presets page, surviving' ),
+		cut( '\tfunction loadPresets() {', '\t/**\n\t * Guarantee the one preset that must exist.' ),
+		cut( '\tfunction savePresets() {',
+			'\t/* ---------------------------------------------------------- batch setup */' ),
+		'return { loadSettings: loadSettings, saveSettings: saveSettings,',
+		'    loadPresets: loadPresets, savePresets: savePresets,',
+		'    settings: function () { return settings; },',
+		'    presets: function () { return presets; } };'
+	].join( '\n' ) )( lib, api, jqStandIn );
+}
+
+ta( 'a settings or presets page edited by hand after it was read is not written over',
+	function () {
+		// Found 2026-10-23. Both pages were read once and written whole from
+		// memory. A description template added to the settings page by hand,
+		// the only way to add one, or a preset added through "Edit the
+		// presets as JSON" in another tab, was erased by the next box ticked
+		// or preset saved in the tab that had been open all along.
+		var settingsTitle = 'User:Someone/commons-batch-uploader-settings.json',
+			presetsTitle = 'User:Someone/commons-batch-uploader-presets.json',
+			wiki = { lastRev: 20, pages: {} };
+		wiki.pages[ settingsTitle ] = { rev: 10, text: '{"showLog":false}' };
+		wiki.pages[ presetsTitle ] = { rev: 20, text: JSON.stringify( [ { name: 'Default',
+			isDefault: true, meta: { license: 'self|cc-zero' } } ] ) };
+		var h = ownPagesHarness( wiki ),
+			posted;
+		function outcome( promise ) {
+			return new Promise( function ( done ) {
+				promise.then( function () {
+					done( 'saved' );
+				}, function ( code ) {
+					done( 'refused: ' + code );
+				} );
+			} );
+		}
+		function names( title ) {
+			return JSON.parse( wiki.pages[ title ].text ).map( function ( preset ) {
+				return preset.name;
+			} );
+		}
+		return outcome( h.loadSettings() ).then( function () {
+			return outcome( h.loadPresets() );
+		} ).then( function () {
+			// Another tab, through the two "as JSON" links.
+			wiki.pages[ settingsTitle ] = { rev: ++wiki.lastRev, text: JSON.stringify( {
+				showLog: false, templates: { Artwork: { map: { description: 'description' } } }
+			} ) };
+			wiki.pages[ presetsTitle ] = { rev: ++wiki.lastRev, text: JSON.stringify(
+				JSON.parse( wiki.pages[ presetsTitle ].text ).concat( [
+					{ name: 'Quebec streets 2026', meta: { author: 'W' } } ] ) ) };
+			h.settings().showAllFields = true;
+			return outcome( h.saveSettings() );
+		} ).then( function ( result ) {
+			assert.ok( /^refused: your settings page was changed somewhere else after this tab read it/
+				.test( result ), result );
+			assert.ok( /Artwork/.test( wiki.pages[ settingsTitle ].text ),
+				'THE BUG: the template written by hand was gone' );
+			h.presets().push( { name: 'Old Port', meta: { author: 'W' }, isDefault: false } );
+			return outcome( h.savePresets() );
+		} ).then( function ( result ) {
+			assert.ok( /^refused: your presets page was changed somewhere else/.test( result ),
+				result );
+			assert.deepStrictEqual( names( presetsTitle ), [ 'Default', 'Quebec streets 2026' ],
+				'THE BUG: the preset made in the other tab was gone' );
+			// Out of date it stays, rather than trying again over the page.
+			posted = wiki.edits.length;
+			return outcome( h.saveSettings() );
+		} ).then( function ( result ) {
+			assert.ok( /^refused: /.test( result ) && wiki.edits.length === posted,
+				'nothing more is sent once the tab knows it is behind' );
+
+			// The tab's own changes do not refuse each other. Two in a row,
+			// the second sent before the first is answered, both land, and
+			// the page ends with the later one.
+			var fresh = { lastRev: 5, pages: {} };
+			fresh.pages[ settingsTitle ] = { rev: 5, text: '{}' };
+			var mine = ownPagesHarness( fresh );
+			return outcome( mine.loadSettings() ).then( function () {
+				return outcome( mine.loadPresets() );
+			} ).then( function () {
+				mine.settings().showLog = true;
+				var one = outcome( mine.saveSettings() );
+				mine.settings().showNearby = false;
+				return Promise.all( [ one, outcome( mine.saveSettings() ) ] );
+			} ).then( function ( results ) {
+				var page = JSON.parse( fresh.pages[ settingsTitle ].text );
+				assert.deepStrictEqual( [ results, page.showLog, page.showNearby ],
+					[ [ 'saved', 'saved' ], true, false ],
+					'one after the other, each over the revision the one before made' );
+				assert.deepStrictEqual( fresh.edits.map( function ( edit ) {
+					return edit.baserevid;
+				} ), [ 5, 6 ] );
+				// The presets page did not exist. It is created, and then
+				// written over the revision that made it.
+				mine.presets().push( { name: 'Default', isDefault: true, meta: {} } );
+				return outcome( mine.savePresets() );
+			} ).then( function ( result ) {
+				var created = fresh.edits[ fresh.edits.length - 1 ];
+				assert.deepStrictEqual( [ result, created.createonly, created.baserevid ],
+					[ 'saved', 1, undefined ] );
+				return outcome( mine.savePresets() );
+			} ).then( function ( result ) {
+				assert.deepStrictEqual( [ result, fresh.edits[ fresh.edits.length - 1 ].baserevid ],
+					[ 'saved', fresh.pages[ presetsTitle ].rev - 1 ] );
+
+				// And one that another tab created after this one found none
+				// is not written over either.
+				var late = { lastRev: 1, pages: {} };
+				late.pages[ settingsTitle ] = { rev: 1, text: '{}' };
+				var behind = ownPagesHarness( late );
+				return outcome( behind.loadPresets() ).then( function () {
+					late.pages[ presetsTitle ] = { rev: ++late.lastRev, text: JSON.stringify(
+						[ { name: 'Made elsewhere', meta: {} } ] ) };
+					behind.presets().push( { name: 'Default', isDefault: true, meta: {} } );
+					return outcome( behind.savePresets() );
+				} ).then( function ( result ) {
+					assert.ok( /^refused: your presets page was changed/.test( result ), result );
+					assert.deepStrictEqual( JSON.parse( late.pages[ presetsTitle ].text )[ 0 ].name,
+						'Made elsewhere' );
+					// While a page nobody else touched takes the edit, over
+					// the revision that was read.
+					var kept = { lastRev: 3, pages: {} };
+					kept.pages[ presetsTitle ] = { rev: 3, text: '[]' };
+					var reader = ownPagesHarness( kept );
+					return outcome( reader.loadPresets() ).then( function () {
+						reader.presets().push( { name: 'Default', isDefault: true, meta: {} } );
+						return outcome( reader.savePresets() );
+					} ).then( function ( saved ) {
+						assert.deepStrictEqual( [ saved, kept.edits[ 0 ].baserevid,
+							kept.edits[ 0 ].createonly ], [ 'saved', 3, undefined ] );
+						// Commons can put an edit made in between together
+						// with this one instead of refusing it. The page then
+						// holds more than the tab, which writes no more.
+						kept.merges = true;
+						kept.pages[ presetsTitle ].rev = ++kept.lastRev;
+						return outcome( reader.savePresets() );
+					} ).then( function ( merged ) {
+						var sent = kept.edits.length;
+						assert.strictEqual( merged, 'saved' );
+						return outcome( reader.savePresets() ).then( function ( after ) {
+							assert.ok( /^refused: your presets page was changed/.test( after ) &&
+								kept.edits.length === sent, after );
+						} );
+					} );
+				} );
+			} );
+		} );
+	} );
 
 t( 'an open editor survives a redraw of the panel around it', function () {
 	var source = fs.readFileSync(
@@ -9193,6 +10320,50 @@ t( 'the language chosen in Settings is the one a new file starts in', function (
 	'and the box shows the preset\'s language, filled and redrawn' );
 } );
 
+t( 'opening the workspace writes nothing, even when the Default preset has to be made',
+	function () {
+		// Found 2026-10-23. ensureDefault() saved the Default it had just
+		// made, so opening the workspace wrote the presets page with nobody
+		// pressing anything. It did on the first visit, and on the next one
+		// after any hand edit that left no preset marked as the default,
+		// which a page keyed by name cannot say at all. That page came back
+		// as a list, without the entry it could not read.
+		var first = { settings: { lang: '' }, presets: [] },
+			h = defaultsHarness( first );
+		assert.strictEqual( h.ensureDefault(), first.presets,
+			'what loadPresets() hands on is the list itself' );
+		assert.strictEqual( first.saves, undefined,
+			'THE BUG: the page was written as the workspace opened' );
+		assert.deepStrictEqual( first.presets.map( function ( preset ) {
+			return [ preset.name, preset.isDefault, preset.meta.license ];
+		} ), [ [ 'Default', true, 'self|cc-by-sa-4.0' ] ],
+		'and the Default is still there for the files added a second later' );
+
+		var keyed = { settings: { lang: '' }, presets: lib.parsePresets(
+				'{"Museo":{"author":"W"},"Broken":"oops"}' ) },
+			k = defaultsHarness( keyed );
+		k.ensureDefault();
+		assert.strictEqual( keyed.saves, undefined,
+			'THE BUG: a page keyed by name was rewritten as a list as it was read' );
+		assert.deepStrictEqual( keyed.presets.map( function ( preset ) {
+			return preset.name + ( preset.isDefault ? ' (default)' : '' );
+		} ), [ 'Default (default)', 'Museo' ] );
+
+		// The old batch settings reach it on every visit until something is
+		// saved, because nothing ever writes them again.
+		var old = { settings: { lang: '', batch: { license: 'PD-USGov',
+				source: 'https://images.nasa.gov/', author: 'NASA' } }, presets: [] },
+			o = defaultsHarness( old );
+		o.ensureDefault();
+		var meta = o.applyDefaults( { filename: 'Moon.jpg', description: '', categories: [] } );
+		assert.deepStrictEqual( [ meta.license, meta.source, meta.author, old.saves ],
+			[ 'PD-USGov', 'https://images.nasa.gov/', 'NASA', undefined ],
+			'carried over without a write' );
+		// And it is ensured once, not once per call.
+		o.ensureDefault();
+		assert.strictEqual( old.presets.length, 1 );
+	} );
+
 /*
  * The language box of Settings with the form around it, run rather than read.
  *
@@ -9217,6 +10388,7 @@ function settingsLanguageHarness( presetLang, storedLang ) {
 			'es-419': 'español de América Latina' },
 		h = languageBoxHarness( known ),
 		state = { known: known, cache: h.cache, notices: h.notices, timers: [], saves: [],
+			delays: [], written: 0,
 			settings: { theme: 'auto', lang: storedLang || '', chunkSize: 'big' },
 			defaults: { lang: storedLang || 'en' },
 			presets: [ { name: 'Default', isDefault: true,
@@ -9259,7 +10431,8 @@ function settingsLanguageHarness( presetLang, storedLang ) {
 			'    tidyBox = new Widget( false ), settingsSaved = { setLabel: function () {} },',
 			'    idle = { data: function () { return false; } },',
 			'    dlg = { $presets: idle, $presetsSetup: idle, $licenses: idle }, dialog = dlg;',
-			'function setTimeout( fn ) { state.timers.push( fn ); return state.timers.length; }',
+			'function setTimeout( fn, ms ) { state.timers.push( fn ); state.delays.push( ms );',
+			'    return state.timers.length; }',
 			'function clearTimeout( id ) { if ( id ) { state.timers[ id - 1 ] = null; } }',
 			'function uiLanguage() { return "en"; }',
 			'function settleDefaultLanguage() {}',
@@ -9267,7 +10440,7 @@ function settingsLanguageHarness( presetLang, storedLang ) {
 			'function renderLicenses() {}',
 			'function applySettings() {}',
 			'function settingsPage() { return "User:Example/batch-uploader.json"; }',
-			'function saveSettings() { return { then: function () {} }; }',
+			'function saveSettings() { state.written++; return { then: function () {} }; }',
 			'function savePresetsOr( undo, done ) {',
 			'    state.saves.push( presets[ 0 ].meta.lang || "" ); done(); }',
 			cut( '\tfunction cloneValue( value ) {', '\t/**\n\t * The files below `source`' ),
@@ -9282,10 +10455,10 @@ function settingsLanguageHarness( presetLang, storedLang ) {
 			cut( '\t\tfunction refreshPresetPanels() {',
 				'\t\t/**\n\t\t * Leave the editor and go back to the list.' ),
 			'dlg.refreshPresetPanels = refreshPresetPanels;',
-			cut( '\t\tvar filling = false,', '\t\tdlg.fillSettingsForm = fillSettingsForm;' ),
+			cut( '\t\tvar filling = false,', '\t\tvar settingsDone = new OO.ui.ButtonWidget( {' ),
 			'fillSettingsForm();',
 			'return { toggles: [ showLog, showAllFields, reuseCats, sortLangs, showNearby ],',
-			'    redraw: refreshPresetPanels };'
+			'    redraw: refreshPresetPanels, fromRow: dlg.scheduleSettingsSave };'
 		].join( '\n' ) )( lib, state, box, Widget );
 	return {
 		box: box,
@@ -9302,6 +10475,20 @@ function settingsLanguageHarness( presetLang, storedLang ) {
 		// What saving a preset in its editor, or a save refused, ends with.
 		redraw: function () {
 			form.redraw();
+		},
+		// The row's own toggle, which writes through the same timer.
+		fromRow: function () {
+			form.fromRow();
+		},
+		// How long each timer still waiting was set for, and how many times
+		// the settings page has been written.
+		waiting: function () {
+			return state.delays.filter( function ( ms, i ) {
+				return !!state.timers[ i ];
+			} );
+		},
+		written: function () {
+			return state.written;
 		},
 		// Two seconds go by, so whatever was waiting on a timer happens. Run
 		// in place, because a timer's number is where it sits in the list,
@@ -9485,6 +10672,39 @@ t( 'what the Settings language box is left saying reaches the Default preset, un
 	{ box: 'es-419', preset: 'es-419', saves: [], said: [] },
 	'nothing in the presets page changes unless the box was changed' );
 } );
+
+t( 'a box ticked in Settings is written at once, and only typing waits for the pause',
+	function () {
+		// Found 2026-10-23. Every change waited two seconds before the
+		// settings page was written, and nothing wrote it when the tab was
+		// closed in them. Switching off the copy kept in the browser freed
+		// the disk at once, and the next visit copied every file into it
+		// again, because the page still said to.
+		var h = settingsLanguageHarness( 'en' );
+		h.wait();
+		h.click( 0 );
+		assert.deepStrictEqual( h.waiting(), [ 0 ],
+			'THE BUG: a ticked box waited two seconds to be written' );
+		h.wait();
+		assert.strictEqual( h.written(), 1, 'and it is written, once' );
+		h.fromRow();
+		assert.deepStrictEqual( h.waiting(), [ 0 ],
+			'THE BUG: so did the row\'s own toggle, which shares the timer' );
+		h.wait();
+		assert.strictEqual( h.written(), 2 );
+		// A code being typed still waits for the pause, or every key would be
+		// an edit on Commons, which is why the pause is there at all.
+		h.box.fire( 'focus' );
+		h.box.type( 'fr' );
+		h.box.fire( 'blur' );
+		assert.ok( h.waiting().length && h.waiting().indexOf( 0 ) === -1,
+			'typing waits: ' + h.waiting() );
+		// And a box ticked while it waits takes the code along in one write.
+		h.click( 1 );
+		h.wait();
+		assert.deepStrictEqual( [ h.written(), h.settings.lang ], [ 3, 'fr' ],
+			'one write for both' );
+	} );
 
 
 t( 'presets are managed where the files are', function () {
@@ -11022,6 +12242,8 @@ function runPump( state ) {
 		// file leaves the list a few seconds after it lands.
 		'var publishedSinceStart = state.jobs.some( function ( j ) {',
 		'    return j.state === STATES.DONE; } );',
+		// What the tab title counts, emptied with that flag.
+		'var publishedThisRun = state.publishedThisRun || {};',
 		'function logEvent( t ) { state.log.push( t ); }',
 		'var mw = { notify: function ( t ) { state.notices.push( t ); } };',
 		'var setTimeout = function () { return 1; };',
@@ -11029,6 +12251,7 @@ function runPump( state ) {
 		'pump();',
 		'state.heldForOrder = heldForOrder;',
 		'state.paused = paused;',
+		'state.publishedThisRun = publishedThisRun;',
 		// Written back, so "it took a transport with it" is an assertion about
 		// what the queue did rather than about what the harness was handed.
 		'state.running = running;',
@@ -11513,6 +12736,119 @@ t( 'a finished batch leaves the queue waiting again', function () {
 		pump.indexOf( '!paused && idle' ) < pump.indexOf( 'tidySoon()' ),
 	'and it pauses before the done rows are taken off, since taking them ' +
 	'off first would leave nothing to prove the batch had run' );
+} );
+
+/**
+ * The tab title through a batch. The real setState, updateTitle, the sweep and
+ * the button the sweep presses, cut out of the source, with a clock that moves
+ * when the test says so.
+ */
+function titleHarness( settings ) {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	function Button() {
+		this.handlers = [];
+	}
+	Button.prototype.on = function ( event, fn ) {
+		this.handlers.push( fn );
+	};
+	Button.prototype.emit = function () {
+		var given = Array.prototype.slice.call( arguments, 1 );
+		this.handlers.forEach( function ( fn ) {
+			fn.apply( null, given );
+		} );
+	};
+	var timers = [];
+	var env = new Function( 'lib', 'settings', 'timers', 'Button', [
+		'var STATES = lib.STATES, TIDY_MS = 4000, jobs = [], rows = {}, blobs = {},',
+		'    tidyTimer = null, lastTicked = null, originalTitle = null,',
+		'    publishedSinceStart = false, publishedThisRun = {},',
+		'    document = { title: "Batch upload - Wikimedia Commons" },',
+		'    URL = { revokeObjectURL: function () {} },',
+		'    dialog = { clearButton: new Button() }, dlg = dialog;',
+		'var setTimeout = function ( fn ) { timers.push( fn ); return timers.length; };',
+		'function settingP18() { return false; }',
+		'function deleteBytes() {}',
+		'function deleteJob() {}',
+		'function logHeader() {}',
+		'function logEvent() {}',
+		'function saveJob() {}',
+		'function updateSummary() {}',
+		cut( '\tfunction updateTitle() {', '\t/*\n\t * A written record of what the tool did.' ),
+		cut( '\tfunction setState( job, state ) {',
+			'\t/**\n\t * Which metadata blocks a JPEG head actually carries.' ),
+		cut( '\tfunction tidySoon() {',
+			'\t/**\n\t * Whether a published row is still being used to set P18' ),
+		cut( "\t\tdlg.clearButton.on( 'click', function",
+			'\t\tdlg.summary = new OO.ui.LabelWidget' ),
+		'return { setState: setState, updateTitle: updateTitle,',
+		'    add: function ( job ) { jobs.push( job ); },',
+		'    title: function () { return document.title; } };'
+	].join( '\n' ) )( lib, settings, timers, Button );
+	// The sweeps that are due, run as the clock would run them.
+	env.wait = function () {
+		timers.splice( 0 ).forEach( function ( fn ) {
+			fn();
+		} );
+	};
+	// A batch of a hundred, described and waiting.
+	env.files = [];
+	for ( var i = 0; i < 100; i++ ) {
+		env.files.push( { id: 'f' + i, state: lib.STATES.NEW,
+			meta: { filename: 'F' + i + '.jpg' } } );
+		env.add( env.files[ i ] );
+	}
+	// One file after another lands while the next is going up, each taken
+	// off the list before the next one lands when tidying is on.
+	env.land = function ( count ) {
+		for ( var k = 0; k < count; k++ ) {
+			env.setState( env.files[ k + 1 ], lib.STATES.UPLOADING );
+			env.setState( env.files[ k ], lib.STATES.PUBLISHING );
+			env.setState( env.files[ k ], lib.STATES.DONE );
+			env.wait();
+		}
+	};
+	return env;
+}
+
+t( 'the tab title counts what this run published, not the rows still listed', function () {
+	// Found 2026-10-23. The title counted the published rows still on the
+	// list, and a published file leaves the list a few seconds after it lands.
+	// With the default settings a batch of a hundred read 1/100, 2/100, 1/98
+	// and so on, and 2/72 after thirty files, for the whole of the run. The
+	// title is how a batch is watched from another tab.
+	var tidy = titleHarness( lib.parseSettings( '{}' ) );
+	tidy.land( 30 );
+	assert.strictEqual( tidy.title(), '30/100 uploaded - batch upload',
+		'THE BUG: the files already taken off the list were forgotten' );
+
+	// Tidying off, so the published rows stay listed. A row already published
+	// on an earlier visit is not part of this run, and one published in it is
+	// counted once, however often it is told so.
+	var kept = titleHarness( lib.parseSettings( '{"tidyPublished":false}' ) );
+	kept.add( { id: 'earlier', state: lib.STATES.DONE, meta: { filename: 'Earlier.jpg' } } );
+	kept.land( 30 );
+	assert.strictEqual( kept.title(), '30/100 uploaded - batch upload',
+		'a published row still listed counts once, and an earlier one not at all' );
+	kept.setState( kept.files[ 29 ], lib.STATES.DONE );
+	assert.strictEqual( kept.title(), '30/100 uploaded - batch upload',
+		'a file told twice that it is published is one file' );
+
+	// And the count goes with the flag when the batch finishes, so a second
+	// batch on the same page starts from nothing.
+	var finished = runPump( {
+		jobs: [ { id: 'f0', state: lib.STATES.DONE, meta: { filename: 'F0.jpg' } } ],
+		paused: false, running: 0, STATES: lib.STATES, blobs: { f0: true },
+		publishedThisRun: { f0: true }
+	} );
+	assert.deepStrictEqual( [ finished.paused, finished.publishedThisRun ], [ true, {} ],
+		'a second batch on the same page would have started from the first one\'s count' );
 } );
 
 t( 'a button that says publish, publishes', function () {

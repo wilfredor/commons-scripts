@@ -602,6 +602,7 @@
 		job.size = file.size;
 		job.bytesLost = false;
 		job.bytesChanged = false;
+		job.nameAmbiguous = false;
 		job.filekey = null;
 		job.offset = 0;
 		job.stashedSize = 0;
@@ -630,6 +631,14 @@
 		forgetFileChanged( job );
 		saveJob( job );
 		if ( rows[ job.id ] ) {
+			// So does the picture on the row, and bindThumb() draws nothing
+			// while the row still holds one. Found 2026-10-23. A row that took
+			// the version exported since went on showing the one it replaced,
+			// so nothing on screen said which photograph it now held.
+			if ( rows[ job.id ].objectUrl ) {
+				URL.revokeObjectURL( rows[ job.id ].objectUrl );
+				rows[ job.id ].objectUrl = null;
+			}
 			rows[ job.id ].refreshStatus();
 		}
 		return 'repaired';
@@ -7153,6 +7162,7 @@
 		if ( !paused && idle && !held && !waking && publishedSinceStart && !unsettled ) {
 			paused = true;
 			publishedSinceStart = false;
+			publishedThisRun = {};
 			logEvent( 'batch finished, the queue is waiting again' );
 			mw.notify( 'Batch finished. The queue is waiting again, so you can ' +
 				'describe the next files without them going up as you type.' );
@@ -7212,8 +7222,16 @@
 	 * the useful number is how many files are done, not the bytes of one file.
 	 */
 	function updateTitle() {
-		var done = jobs.filter( function ( j ) {
-				return j.state === STATES.DONE;
+		// Found 2026-10-23. This counted the published files still on the
+		// list, and a published file leaves the list a few seconds after it
+		// lands, so with the default settings a batch of a hundred read 2/72
+		// after thirty. What this run published is counted apart from the
+		// list. A file it published counts once, whether its row is still
+		// there or not, and a file published before the run began is not part
+		// of the run at all.
+		var done = Object.keys( publishedThisRun ).length,
+			left = jobs.filter( function ( j ) {
+				return j.state !== STATES.DONE && !publishedThisRun[ j.id ];
 			} ).length,
 			busy = jobs.some( function ( j ) {
 				return j.state === STATES.UPLOADING || j.state === STATES.PUBLISHING;
@@ -7228,7 +7246,7 @@
 		if ( !originalTitle ) {
 			originalTitle = document.title;
 		}
-		document.title = done + '/' + jobs.length + ' uploaded - batch upload';
+		document.title = done + '/' + ( done + left ) + ' uploaded - batch upload';
 	}
 
 	/*
@@ -7242,7 +7260,10 @@
 		// keeps the summary; this keeps the suspense.
 		logLive = {},
 		logStarted = Date.now(),
-		logHeaderWritten = false;
+		logHeaderWritten = false,
+		// Whether the panel holds the record as it stands, so that the next
+		// line can go in on its own.
+		logDrawn = false;
 
 	function escapeHtml( text ) {
 		return String( text === undefined || text === null ? '' : text )
@@ -7290,17 +7311,61 @@
 			( eta !== null && eta > 0 ? '  eta ' + eta + 's' : '' );
 	}
 
-	function renderLog() {
+	/** One line of the record as the panel holds it, a single node per line. */
+	function logLineHtml( entry ) {
+		return '<span>' + entry.html + '\n</span>';
+	}
+
+	/**
+	 * Bring the panel up to date with the record and the transfers in flight.
+	 *
+	 * Found 2026-10-23. Every line, and every progress tick of every transfer,
+	 * used to hand the whole record to the browser as one string to parse
+	 * again. Once the record is full that is four thousand lines, over a
+	 * megabyte, several times a second, and a long batch with the log on
+	 * lagged while descriptions were being typed. The record now goes in
+	 * whole only when the panel does not hold it yet. After that a new line
+	 * is added on its own, and a tick rewrites only the transfer lines.
+	 *
+	 * @param {Object} [added] The entry just written to the record
+	 */
+	function renderLog( added ) {
 		if ( !dialog || !dialog.$logText || !settings || !settings.showLog ) {
+			// What is written meanwhile does not reach the panel, so the next
+			// time it is drawn, it is drawn from the record.
+			logDrawn = false;
 			return;
 		}
-		var live = Object.keys( logLive ).map( function ( id ) {
+		var pre = dialog.$logText[ 0 ],
+			over;
+		if ( added ) {
+			// A record with a line in it is a panel to show. Found 2026-10-23.
+			// Only the settings showed it, so ticking the box in Settings, or
+			// starting with it ticked and nothing written yet, left it hidden
+			// until the page was reloaded.
+			dialog.$log.show();
+		}
+		if ( !logDrawn ) {
+			// The record first, then the transfer lines in an element of
+			// their own after it, so a tick never touches the record.
+			pre.innerHTML = '<span>' + logLines.map( logLineHtml ).join( '' ) +
+				'</span><span></span>';
+			logDrawn = true;
+		} else if ( added ) {
+			pre.firstChild.insertAdjacentHTML( 'beforeend', logLineHtml( added ) );
+			// The cap and Clear both take lines off the front of the record.
+			// Following its length takes the same lines off the panel. Counted
+			// once, because a browser may count the nodes again every time it
+			// is asked after one has gone, and Clear takes four thousand.
+			over = pre.firstChild.childNodes.length - logLines.length;
+			for ( ; over > 0; over-- ) {
+				pre.firstChild.removeChild( pre.firstChild.firstChild );
+			}
+		}
+		pre.lastChild.innerHTML = Object.keys( logLive ).map( function ( id ) {
 			return '<span class="cbu-log-live">' + escapeHtml( logLive[ id ] ) + '</span>';
-		} );
-		dialog.$logText.html( logLines.map( function ( entry ) {
-			return entry.html;
-		} ).concat( live ).join( '\n' ) );
-		dialog.$logText[ 0 ].scrollTop = dialog.$logText[ 0 ].scrollHeight;
+		} ).join( '\n' );
+		pre.scrollTop = pre.scrollHeight;
 	}
 
 	/**
@@ -7397,11 +7462,12 @@
 			html += ' <span class="cbu-log-k">' + escapeHtml( key ) + '=</span>' +
 				'<span class="cbu-log-v">' + escapeHtml( value ) + '</span>';
 		} );
-		logLines.push( { plain: plain, html: html } );
+		var entry = { plain: plain, html: html };
+		logLines.push( entry );
 		if ( logLines.length > 4000 ) {
 			logLines.splice( 0, logLines.length - 4000 );
 		}
-		renderLog();
+		renderLog( entry );
 	}
 
 	/**
@@ -7556,6 +7622,8 @@
 		if ( state === STATES.DONE ) {
 			publishedSinceStart = true;      // the batch really did run
 			tidySoon();                      // it is finished, so it can go
+			// By id, so a file told twice that it is published counts once.
+			publishedThisRun[ job.id ] = true;
 		}
 		logHeader();
 		logEvent( 'state ' + state, {
@@ -7840,7 +7908,13 @@
 
 	/** Coordinates of a job, from its EXIF or from what was typed. */
 	function jobCoords( job ) {
-		var raw = ( job.meta.location || '' ).trim().split( /[\s,]+/ );
+		// Read as text whatever it is. Found 2026-10-23. A preset written by
+		// hand gave files a Location of two numbers in brackets, and a file
+		// stored with one threw here on every pass of the queue, before any
+		// file of the batch could be sent ahead of time. parsePresets() now
+		// turns such a pair into text, and this is for the files already
+		// stored with one.
+		var raw = String( job.meta.location || '' ).trim().split( /[\s,]+/ );
 		// An empty half is not a zero, though isFinite says it is. Found
 		// 2026-10-16. A latitude copied out of a spreadsheet with its comma,
 		// "10.4806,", was published at longitude 0 and written into the
@@ -8669,8 +8743,13 @@
 			// offered again, and the name is all that is left to match on.
 			// Matching on a name anywhere else would bind the DSC_0042.jpg from
 			// one memory card to the job holding the DSC_0042.jpg from another.
-			changed = {};
+			changed = {},
+			// Every file the list holds, bound, waiting or published, and the
+			// different files each name stands for among those offered here.
+			listed = {},
+			named = {};
 		jobs.forEach( function ( job ) {
+			listed[ job.identity ] = true;
 			if ( !blobs[ job.id ] && job.state !== STATES.DONE ) {
 				waiting[ job.identity ] = job;
 				if ( job.bytesChanged && !changed[ job.name ] ) {
@@ -8678,10 +8757,34 @@
 				}
 			}
 		} );
+		files.forEach( function ( file ) {
+			named[ file.name ] = named[ file.name ] || {};
+			named[ file.name ][ identity( file ) ] = true;
+		} );
 		var bound = 0;
 		files.forEach( function ( file ) {
 			var here = identity( file ),
-				job = waiting[ here ] || changed[ file.name ];
+				job = waiting[ here ],
+				mend = changed[ file.name ];
+			// The name is taken only when it can mean nothing else. Found
+			// 2026-10-23. Reconnect reads every remembered folder and binds
+			// their files in one go, so an older folder holding another
+			// photograph called DSC_0042.JPG, from another card or a counter
+			// that was reset, came first and was taken for the job whose own
+			// file had been exported again. That photograph would have gone to
+			// Commons under the job's title and description, with the date and
+			// coordinates read again from it. A file that another row holds,
+			// bound or published, was taken the same way, so one photograph
+			// went up under two names. Such a job is left waiting, and its row
+			// says why, since Reconnect would only read the same folders again.
+			if ( !job && mend && !blobs[ mend.id ] ) {
+				if ( !listed[ here ] && Object.keys( named[ file.name ] ).length === 1 ) {
+					job = mend;
+				} else if ( !mend.nameAmbiguous ) {
+					mend.nameAmbiguous = true;
+					saveJob( mend );
+				}
+			}
 			if ( job && !blobs[ job.id ] ) {
 				if ( job.identity === here ) {
 					blobs[ job.id ] = file;
@@ -8695,6 +8798,7 @@
 						// a file restored from a backup, or a copy overwritten
 						// and then written back.
 						job.bytesChanged = false;
+						job.nameAmbiguous = false;
 						saveJob( job );
 					}
 				} else {
@@ -9491,17 +9595,26 @@
 		return out;
 	}
 
+	/*
+	 * The revision of the settings page this tab read or last wrote there,
+	 * 0 when the page did not exist, and the write on its way. See
+	 * writeOwnPage().
+	 */
+	var settingsAt = { name: 'settings', page: settingsPage, rev: null,
+		writing: null, stale: false };
+
 	function loadSettings() {
 		if ( settings ) {
 			return $.Deferred().resolve( settings ).promise();
 		}
 		return api.get( {
 			action: 'query', prop: 'revisions', titles: settingsPage(),
-			rvprop: 'content', rvslots: 'main', formatversion: 2
+			rvprop: 'content|ids', rvslots: 'main', formatversion: 2
 		} ).then( function ( data ) {
 			var page = ( ( data.query || {} ).pages || [] )[ 0 ] || {};
 			settings = parseSettings( page.missing ? '{}' :
 				page.revisions[ 0 ].slots.main.content );
+			settingsAt.rev = page.missing ? 0 : page.revisions[ 0 ].revid;
 			return settings;
 		}, function () {
 			settings = $.extend( {}, SETTINGS_DEFAULTS );
@@ -9510,16 +9623,105 @@
 		} );
 	}
 
+	/**
+	 * Write one of the two pages this tool keeps in the user's space, but only
+	 * over the revision this tab read there or wrote itself.
+	 *
+	 * Found 2026-10-23. Both pages were read once and then written whole from
+	 * memory. A description template added to the settings page by hand,
+	 * which is the only way to add one, or a preset made through "Edit the
+	 * presets as JSON", in another tab or on another computer, was erased by
+	 * the next box ticked or preset saved in a tab opened before it, and
+	 * nothing said so. The revision now goes with the edit, and Commons
+	 * refuses the edit when the page has moved on since, even when the same
+	 * account moved it, which on these pages it always is. Given as a
+	 * timestamp it would let that through. A page that did not exist is only
+	 * created, never written over. Putting the two copies together would
+	 * mean guessing which change was meant, so the tab says it is out of
+	 * date instead, and a reload shows what the page says.
+	 *
+	 * One write at a time for each page, each sending what the tab holds when
+	 * its turn comes, so that two quick changes are not refused as a conflict
+	 * with each other and an older copy is never the one that lands last.
+	 *
+	 * @param {Object} at What is known about the page, see settingsAt
+	 * @param {Function} text Gives the text to write, once it is its turn
+	 * @param {string} summary
+	 * @return {jQuery.Promise} rejected with a sentence when the page was
+	 *  changed elsewhere, otherwise with the code Commons gave
+	 */
+	function writeOwnPage( at, text, summary ) {
+		// One sentence with no full stop inside, since it is shown in brackets
+		// in the middle of another one.
+		var changed = 'your ' + at.name + ' page was changed somewhere else ' +
+			'after this tab read it, so it is left as it is, and reloading the ' +
+			'page shows what it says now';
+		function write() {
+			if ( at.stale ) {
+				return $.Deferred().reject( changed ).promise();
+			}
+			var edit = {
+				action: 'edit', title: at.page(), text: text(),
+				contentmodel: 'json', summary: summary, formatversion: 2
+			};
+			if ( at.rev ) {
+				edit.baserevid = at.rev;
+			} else {
+				edit.createonly = 1;
+			}
+			return api.postWithEditToken( edit ).then( function ( data ) {
+				var answer = ( data && data.edit ) || {};
+				// Commons put an edit made in between together with this one,
+				// so the page now holds more than the tab does.
+				if ( at.rev && answer.oldrevid && answer.oldrevid !== at.rev ) {
+					at.stale = true;
+				}
+				at.rev = answer.newrevid || at.rev;
+				return data;
+			}, function ( code ) {
+				if ( code === 'editconflict' || code === 'articleexists' ) {
+					at.stale = true;
+					code = changed;
+				}
+				return $.Deferred().reject( code ).promise();
+			} );
+		}
+		at.writing = at.writing ? at.writing.then( write, write ) : write();
+		return at.writing;
+	}
+
 	function saveSettings() {
 		if ( settingsUnread ) {
 			return $.Deferred().reject( 'the settings page could not be read, ' +
 				'so nothing is written over it' ).promise();
 		}
-		return api.postWithEditToken( {
-			action: 'edit', title: settingsPage(),
-			text: JSON.stringify( settings, null, 1 ),
-			contentmodel: 'json', summary: 'Batch uploader settings',
-			formatversion: 2
+		return writeOwnPage( settingsAt, function () {
+			return JSON.stringify( settings, null, 1 );
+		}, 'Batch uploader settings' );
+	}
+
+	/**
+	 * Save the licence list, and put it back as it was if the page refuses.
+	 *
+	 * Found 2026-10-23. Adding, renaming or removing a licence in Settings,
+	 * and taking a removal back, saved without asking how the save went.
+	 * After a settings page that could not be read, which is never written
+	 * over, every one of them changed the list on screen and saved nothing,
+	 * and a refused edit was just as quiet, so the next visit brought the old
+	 * list back. The same contract as savePresetsOr(), for the same reason.
+	 *
+	 * @param {Function} undo Put the list back the way it was
+	 * @param {Function} [done] Ran when the edit really did go through
+	 * @return {jQuery.Promise}
+	 */
+	function saveSettingsOr( undo, done ) {
+		return saveSettings().then( done || function () {}, function ( code ) {
+			undo();
+			// The list in Settings and every licence box on the rows.
+			refreshLicenseOptions();
+			mw.notify( 'Your licence list could not be saved (' +
+				( code || 'no answer from Commons' ) + '), so it is as it was.',
+			{ type: 'error' } );
 		} );
 	}
 
@@ -9557,7 +9759,11 @@
 		// Whether anything has actually been published since the queue was
 		// last started. The end-of-batch pause used to ask the LIST, and the
 		// list no longer keeps published files.
-		publishedSinceStart = false;
+		publishedSinceStart = false,
+		// Which files those were, by id, for the count in the tab title. Kept
+		// apart from the list for the same reason, and emptied with the flag,
+		// so that a second batch on the same page counts from nothing.
+		publishedThisRun = {};
 
 	function tidySoon() {
 		if ( tidyTimer || !settings || settings.tidyPublished === false ) {
@@ -9632,8 +9838,11 @@
 			.toggleClass( 'cbu-dark', settings.theme === 'dark' )
 			.toggleClass( 'cbu-light', settings.theme === 'light' );
 		if ( dialog.$log ) {
-			dialog.$log.toggle( !!settings.showLog && logLines.length > 0 &&
-				!dialog.$setup.is( ':visible' ) );
+			// Whether Settings is up is not asked. Found 2026-10-23. The box is
+			// on that screen, so ticking it always found Settings up and hid
+			// the panel, and going back to the files did not ask again. The
+			// panel sits inside the queue screen, which Settings hides anyway.
+			dialog.$log.toggle( !!settings.showLog && logLines.length > 0 );
 			if ( settings.showLog && dialog.$logText ) {
 				renderLog();
 			}
@@ -9673,7 +9882,10 @@
 		// after it replaced a page of hand-built presets with that emptiness.
 		// The settings page has had this guard since the same thing nearly
 		// happened to it; the presets page never did, and it holds more.
-		presetsUnread = false;
+		presetsUnread = false,
+		// The revision read or last written, as settingsAt is for settings.
+		presetsAt = { name: 'presets', page: presetPage, rev: null,
+			writing: null, stale: false };
 
 	/*
 	 * A preset gets a colour so a batch can be read at a glance. Which files
@@ -9743,8 +9955,72 @@
 					delete preset.meta.categories;
 				}
 			}
+			presetFieldTypes( preset.meta );
 			return { name: preset.name, meta: preset.meta, isDefault: isDefault };
 		} );
+	}
+
+	/**
+	 * Give every other field a preset carries the kind of value files hold.
+	 *
+	 * Found 2026-10-23. Only the categories were read with care. A Location
+	 * written by hand as two numbers in brackets, the way a map hands them
+	 * out, was copied as it stood onto every file the preset reached, and the
+	 * coordinate reader called a text method on it. The row could not be
+	 * published, and while that file still waited to be sent ahead of time
+	 * the queue threw before sending any file of the batch. A number or a
+	 * true in any other text box, or a description list or a set of template
+	 * parameters of the wrong shape, failed or was published as rubbish
+	 * further on. What can be read is turned into text, so that the next
+	 * save, which writes the whole list, puts it back on the page readable
+	 * rather than losing it. What cannot is left out, as an empty box is.
+	 *
+	 * @param {Object} meta Modified in place
+	 */
+	function presetFieldTypes( meta ) {
+		[ 'template', 'description', 'date', 'source', 'author', 'license',
+			'licenseCustom', 'lang', 'location', 'extra', 'raw' ].forEach( function ( key ) {
+			var value = meta[ key ];
+			if ( value === undefined || typeof value === 'string' ) {
+				return;
+			}
+			if ( key === 'location' && Array.isArray( value ) && value.length === 2 &&
+				value.every( function ( half ) {
+					return typeof half === 'number' || typeof half === 'string';
+				} ) ) {
+				meta[ key ] = value.join( ' ' );
+			} else if ( typeof value === 'number' && isFinite( value ) ) {
+				meta[ key ] = String( value );
+			} else {
+				delete meta[ key ];
+			}
+		} );
+		if ( meta.descriptions !== undefined ) {
+			var list = Array.isArray( meta.descriptions ) ?
+				meta.descriptions.filter( function ( item ) {
+					return !!item && typeof item === 'object' && !Array.isArray( item );
+				} ) : [];
+			if ( list.length ) {
+				meta.descriptions = list;
+			} else {
+				delete meta.descriptions;
+			}
+		}
+		if ( meta.params !== undefined ) {
+			if ( !meta.params || typeof meta.params !== 'object' ||
+				Array.isArray( meta.params ) ) {
+				delete meta.params;
+				return;
+			}
+			Object.keys( meta.params ).forEach( function ( name ) {
+				var value = meta.params[ name ];
+				if ( typeof value === 'number' && isFinite( value ) ) {
+					meta.params[ name ] = String( value );
+				} else if ( typeof value !== 'string' ) {
+					delete meta.params[ name ];
+				}
+			} );
+		}
 	}
 
 	/**
@@ -9962,12 +10238,13 @@
 		}
 		return api.get( {
 			action: 'query', prop: 'revisions', titles: presetPage(),
-			rvprop: 'content', rvslots: 'main', formatversion: 2
+			rvprop: 'content|ids', rvslots: 'main', formatversion: 2
 		} ).then( function ( data ) {
 			var page = ( ( data.query || {} ).pages || [] )[ 0 ] || {},
 				text = page.missing ? '[]' :
 					page.revisions[ 0 ].slots.main.content;
 			presets = parsePresets( text );
+			presetsAt.rev = page.missing ? 0 : page.revisions[ 0 ].revid;
 			presetsLoaded = true;
 			return ensureDefault();
 		}, function () {
@@ -9985,11 +10262,21 @@
 	 * defaults into an ordinary preset, flagged, so the two ideas become one
 	 * without anyone losing what they had set.
 	 *
-	 * @return {jQuery.Promise<Object[]>}
+	 * In memory only. Found 2026-10-23. It was saved as well, so merely
+	 * opening the workspace wrote the presets page, on the first visit and
+	 * again after any hand edit that left no preset marked as the default,
+	 * which a page keyed by name cannot even say. The page came back
+	 * rewritten as a list, without whatever could not be read in it, and
+	 * nobody had pressed anything. The licence list waits for a real change
+	 * before it is written, and so does this. The next preset the user
+	 * saves writes it with the rest, and until then it is made again on
+	 * every visit, from the old batch settings when there are any.
+	 *
+	 * @return {Object[]} the presets
 	 */
 	function ensureDefault() {
 		if ( defaultPreset() ) {
-			return $.Deferred().resolve( presets ).promise();
+			return presets;
 		}
 		var carried = ( settings && settings.batch ) || defaults,
 			preset = presetFromMeta( 'Default', carried );
@@ -10011,11 +10298,7 @@
 		}
 		preset.isDefault = true;
 		presets.unshift( preset );
-		return savePresets().then( function () {
-			return presets;
-		}, function () {
-			return presets;                  // usable now, saved on the next edit
-		} );
+		return presets;
 	}
 
 	/**
@@ -10129,14 +10412,9 @@
 			return $.Deferred().reject( 'the presets page could not be read, ' +
 				'so nothing is written over it' ).promise();
 		}
-		return api.postWithEditToken( {
-			action: 'edit',
-			title: presetPage(),
-			text: JSON.stringify( presets, null, 1 ),
-			contentmodel: 'json',
-			summary: 'Batch uploader presets',
-			formatversion: 2
-		} );
+		return writeOwnPage( presetsAt, function () {
+			return JSON.stringify( presets, null, 1 );
+		}, 'Batch uploader presets' );
 	}
 
 	/* ---------------------------------------------------------- batch setup */
@@ -10974,7 +11252,17 @@
 				'The browser dropped its copy of this file. ' :
 				( !job.stored && storageFull ?
 					'No copy was kept: the browser storage was full. ' : '' );
-			if ( job.bytesChanged ) {
+			if ( job.bytesChanged && job.nameAmbiguous ) {
+				// Found 2026-10-23. The folders read for it held more than one
+				// file of its name, or only one that another row already holds,
+				// so bindFiles() took none. Reconnect reads the same folders
+				// again, so the way out is a folder chosen by hand.
+				notes.push( 'This file changed on disk after it was picked, and ' +
+					'its name was not enough to find it, since more than one file ' +
+					'of that name was found or the one found belongs to another ' +
+					'row. Press the magnifier in this row and choose a folder that ' +
+					'holds this file and no other of that name' );
+			} else if ( job.bytesChanged ) {
 				// Neither lost nor missing: the file is still where it was, and
 				// it is no longer the one the browser was handed. Saying "not
 				// on this computer any more" about it would send the user
@@ -13593,7 +13881,36 @@
 		return selectedJobs().filter( metaWritable );
 	}
 
+	/*
+	 * Files added while the Default preset is still being read, one list per
+	 * call in the order they came, or null when nothing is being waited for.
+	 *
+	 * Found 2026-10-23. A new file starts from the Default preset, and the
+	 * workspace is on screen a moment before that preset arrives. Files
+	 * dropped in that moment were given what the tool ships with instead,
+	 * own work by the uploader under CC BY-SA 4.0, in fields every row keeps
+	 * folded away, whatever the Default said. With a Default meant for
+	 * somebody else's work, NASA photographs under PD-USGov for instance,
+	 * they were published as the uploader's own. mountWorkspace() starts the
+	 * wait and addHeldFiles() ends it, each list going through addFiles() as
+	 * if it had just arrived, so a file dropped twice in the wait is still
+	 * listed once.
+	 */
+	var heldFiles = null;
+
+	function addHeldFiles() {
+		var lists = heldFiles || [];
+		heldFiles = null;
+		lists.forEach( function ( list ) {
+			addFiles( list );
+		} );
+	}
+
 	function addFiles( fileList ) {
+		if ( heldFiles ) {
+			heldFiles.push( Array.prototype.slice.call( fileList ) );
+			return;
+		}
 		var byIdentity = {},
 			// Same rule as bindFiles(): a job whose file was caught changing on
 			// disk cannot be recognised by identity any more, so it is matched
@@ -13603,7 +13920,11 @@
 			changed = {},
 			fresh = [];
 		jobs.forEach( function ( j ) {
-			byIdentity[ j.identity ] = j;
+			// Every job of an identity, in the order of the list.
+			if ( !byIdentity[ j.identity ] ) {
+				byIdentity[ j.identity ] = [];
+			}
+			byIdentity[ j.identity ].push( j );
 			if ( j.bytesChanged && !blobs[ j.id ] && j.state !== STATES.DONE &&
 				!changed[ j.name ] ) {
 				changed[ j.name ] = j;
@@ -13619,32 +13940,62 @@
 			byPending[ pendingUndo[ id ].job.identity ] = id;
 		} );
 
-		// What this call has dealt with already. Two entries in ONE selection
-		// that match each other really are two files: a folder can hold the
-		// same photograph twice, and identity is name, size and date with no
-		// path in it to tell those apart. Matching a job that was in the list
-		// BEFORE this call is a different thing, and is nearly always the same
-		// folder being chosen a second time.
+		// A name is enough only when nothing else could be meant by it, as in
+		// bindFiles(), and only in a selection that is plainly the batch's own
+		// folder chosen again. Found 2026-10-23. The memory card of a second
+		// camera, or the next card of the same one, holds its own DSC_0042.jpg,
+		// and adding it gave that photograph to the row whose file had changed
+		// on disk, under that row's title, description and coordinates, while
+		// the card's own photograph never got a row. A folder chosen again to
+		// rescue a changed file brings back files the list already holds, and
+		// a card new to the list brings back none, so that is what is asked.
+		// Anything else is added as a file of its own, and the changed row is
+		// left to its magnifier, where the user says which folder holds it.
+		var named = {},
+			known = false;
+		Array.prototype.forEach.call( fileList, function ( file ) {
+			var id = identity( file );
+			known = known || !!byIdentity[ id ];
+			named[ file.name ] = named[ file.name ] || {};
+			named[ file.name ][ id ] = true;
+		} );
+
+		// What this call has dealt with already, counted. Two entries in ONE
+		// selection that match each other really are two files, since a folder
+		// can hold the same photograph twice and identity is name, size and
+		// date with no path in it to tell those apart. Matching a job that was
+		// in the list BEFORE this call is a different thing, and is nearly
+		// always the same folder being chosen a second time. So the k-th entry
+		// of an identity goes to the k-th job of it, and only the entries
+		// beyond those are new files. Found 2026-10-23. Only the last job of
+		// each identity used to be looked at, so a folder holding Bridge.jpg
+		// and a copy of it with the same size and date listed both, as it
+		// should, and then one row more every time it was chosen again. After
+		// a reload only the last of them was given its bytes back.
 		var seenNow = {},
 			already = 0,
-			mended = 0;
+			mended = 0,
+			unread = 0;
 
 		Array.prototype.forEach.call( fileList, function ( file ) {
-			var id = identity( file ), job = byIdentity[ id ],
-				firstHere = !seenNow[ id ];
-			seenNow[ id ] = true;
-			if ( !job && changed[ file.name ] ) {
-				// The one case where a name is enough: this job's file was
+			var id = identity( file ),
+				listed = byIdentity[ id ] || [],
+				nth = seenNow[ id ] || 0,
+				job = listed[ nth ];
+			seenNow[ id ] = nth + 1;
+			if ( !listed.length && changed[ file.name ] && known && !byPending[ id ] &&
+				Object.keys( named[ file.name ] ).length === 1 ) {
+				// The one case where a name is enough. This job's file was
 				// caught changing on disk, and the new size and date are what
 				// it is being offered under now. Taken once, so a folder
-				// holding two files of that name still adds the second.
+				// holding two copies of that file still adds the second.
 				var mend = changed[ file.name ];
 				delete changed[ file.name ];
 				adoptBytes( mend, file );
 				mended++;
 				return;
 			}
-			if ( !job && byPending[ id ] && restoreRemoved( byPending[ id ] ) ) {
+			if ( !listed.length && byPending[ id ] && restoreRemoved( byPending[ id ] ) ) {
 				var back = jobs.filter( function ( j ) {
 					return j.identity === id;
 				} )[ 0 ];
@@ -13663,14 +14014,8 @@
 				// time, so a queue of two hundred became a queue of four
 				// hundred that would publish each photograph twice and then
 				// refuse itself on its own names.
-				if ( firstHere ) {
-					already++;
-					return;
-				}
-				// Only reached by a SECOND entry in this same selection, which
-				// is the case the old rule was written for. Two copies of one
-				// photograph are two files and must not collapse into one.
-				job = null;
+				already++;
+				return;
 			}
 			if ( job ) {
 				blobs[ job.id ] = file;       // re-bound after a reload
@@ -13678,6 +14023,17 @@
 				if ( rows[ job.id ] ) {
 					rows[ job.id ].refreshStatus();
 				}
+				return;
+			}
+			// No Default preset once the read is over means the presets page
+			// could not be read. Found 2026-10-23. Every file added after one
+			// failed request went out as the uploader's own work under CC
+			// BY-SA 4.0 for the rest of the session. Leaving the licence
+			// empty would not have held it, since an empty licence is written
+			// as that same one, so the file is left off the list, and the
+			// notice below says why.
+			if ( !defaultPreset() ) {
+				unread++;
 				return;
 			}
 			job = {
@@ -13734,6 +14090,15 @@
 			mw.notify( plural( mended, 'file that had changed on disk was',
 				'files that had changed on disk were' ) +
 				' taken again in the version that is there now.' );
+		}
+		if ( unread ) {
+			// Kept on screen until it is closed. Nothing on the list stands
+			// for these files, so nothing else would say they are missing.
+			mw.notify( plural( unread, 'file was', 'files were' ) + ' not added, ' +
+				'because your presets could not be read and a new file takes its ' +
+				'licence, source and author from your Default preset. Reload the ' +
+				'page and add ' + ( unread === 1 ? 'it' : 'them' ) + ' again.',
+			{ type: 'error', autoHide: false } );
 		}
 		updateSummary();
 		pump();                              // rebound files may be ready to go
@@ -15171,15 +15536,27 @@
 						}
 						list.splice( Math.min( at, list.length ), 0, removed );
 						undo.setDisabled( true );
-						saveSettings();
+						saveSettingsOr( function () {
+							var back = list.indexOf( removed );
+							if ( back !== -1 ) {
+								list.splice( back, 1 );
+							}
+						} );
 						renderLicenses();
 						refreshLicenseOptions();
 					} );
-					saveSettings();
+					// Said once the page has it, as a deleted preset is, so a
+					// refusal is not preceded by an Undo for what never went.
+					saveSettingsOr( function () {
+						if ( list.indexOf( removed ) === -1 ) {
+							list.splice( Math.min( at, list.length ), 0, removed );
+						}
+					}, function () {
+						mw.notify( $( '<span>' ).append( document.createTextNode(
+							'Removed ' + removed.label + '. ' ), undo.$element ) );
+					} );
 					renderLicenses();
 					refreshLicenseOptions();
-					mw.notify( $( '<span>' ).append( document.createTextNode(
-						'Removed ' + removed.label + '. ' ), undo.$element ) );
 				} );
 				dlg.$licenses.append( $( '<div>' ).addClass( 'cbu-nearby-item' )
 					.append( name.$element, code,
@@ -15234,23 +15611,43 @@
 						{ type: 'warn' } );
 					return;
 				}
-				var made = { data: data, label: fLabel.getValue().trim() || data };
-				if ( index === -1 ) {
-					settings.licenses.push( made );
-				} else {
+				var made = { data: data, label: fLabel.getValue().trim() || data },
+					was = index === -1 ? null : settings.licenses[ index ],
 					// The default is held by template name, so renaming the
 					// template has to carry the default with it.
-					var preset = defaultPreset();
-					if ( preset && preset.meta.license === settings.licenses[ index ].data ) {
-						var wasLicense = preset.meta.license;
-						preset.meta.license = made.data;
+					preset = defaultPreset(),
+					moved = was && preset && preset.meta.license === was.data ? preset : null;
+				if ( was ) {
+					settings.licenses[ index ] = made;
+				} else {
+					settings.licenses.push( made );
+				}
+				if ( moved ) {
+					moved.meta.license = made.data;
+				}
+				// The Default preset is saved only once the list holds the new
+				// name. Found 2026-10-23. The two were saved side by side, so a
+				// list the page refused left the Default naming a licence the
+				// stored list did not have. A refused list now takes the
+				// Default back with it. A refused preset is reported by
+				// savePresetsOr(), and new files keep the old name.
+				saveSettingsOr( function () {
+					var at = settings.licenses.indexOf( made );
+					if ( at !== -1 && was ) {
+						settings.licenses[ at ] = was;
+					} else if ( at !== -1 ) {
+						settings.licenses.splice( at, 1 );
+					}
+					if ( moved && moved.meta.license === made.data ) {
+						moved.meta.license = was.data;
+					}
+				}, function () {
+					if ( moved ) {
 						savePresetsOr( function () {
-							preset.meta.license = wasLicense;
+							moved.meta.license = was.data;
 						} );
 					}
-					settings.licenses[ index ] = made;
-				}
-				saveSettings();
+				} );
 				renderLicenses();
 				refreshLicenseOptions();
 			} );
@@ -16182,8 +16579,19 @@
 		 * One edit per keystroke was being posted to Commons. Shared with the
 		 * row toggle through dlg.scheduleSettingsSave, so there is one timer
 		 * and one write however the preference was changed.
+		 *
+		 * Only typing waits for the pause now. Found 2026-10-23. A box ticked
+		 * or a choice picked waited the same two seconds, and a tab closed in
+		 * them kept the old value on the page, though the tab had already
+		 * acted on the new one. Switching off the copy kept in the browser
+		 * freed the disk at once, and the next visit went back to copying
+		 * every file into it. Such a change is finished the moment it is
+		 * made, so it goes on the next turn, through the same timer, with
+		 * whatever typing was still waiting.
+		 *
+		 * @param {boolean} [now] Write at once rather than after the pause
 		 */
-		function scheduleSave() {
+		function scheduleSave( now ) {
 			settingsSaved.setLabel( 'Not saved yet…' );
 			clearTimeout( settingsTimer );
 			settingsTimer = setTimeout( function () {
@@ -16192,14 +16600,19 @@
 				}, function ( code ) {
 					settingsSaved.setLabel( 'Could not save: ' + code );
 				} );
-			}, 2000 );
+			}, now ? 0 : 2000 );
 		}
 
 		[ themeInput, showLog, showAllFields, reuseCats, sortLangs, showNearby,
 			keepBytesBox, prestashBox, inOrderBox, tidyBox, chunkInput
 			]
 			.forEach( function ( widget ) {
-				widget.on( 'change', readSettingsForm );
+				widget.on( 'change', function () {
+					readSettingsForm();
+					if ( !filling ) {
+						scheduleSave( true );
+					}
+				} );
 			} );
 		// Not in the list above: the language box empties itself when it is
 		// entered and fills itself back in when it is left, and every change
@@ -16276,7 +16689,10 @@
 				filling = false;
 			}
 		};
-		dlg.scheduleSettingsSave = scheduleSave;
+		// The row's toggle is a click as well, so it is written at once.
+		dlg.scheduleSettingsSave = function () {
+			scheduleSave( true );
+		};
 
 		var settingsDone = new OO.ui.ButtonWidget( {
 			icon: 'previous', framed: false, flags: [ 'progressive' ],
@@ -16855,6 +17271,9 @@
 		}
 		dialog = buildWorkspace();
 		updateFolderBar();                   // say which folders are on file
+		// Files added from now until the Default preset is in wait for it,
+		// and are let in however the reading ends. See heldFiles.
+		heldFiles = [];
 		loadSettings().then( function ( loaded ) {
 			if ( loaded.batch ) {
 				$.extend( defaults, loaded.batch );
@@ -16882,7 +17301,7 @@
 			if ( dialog && dialog.refreshPresetPanels ) {
 				dialog.refreshPresetPanels();
 			}
-		} );
+		} ).then( addHeldFiles, addHeldFiles );
 		$( '#firstHeading' ).text( 'Batch upload' );
 		document.title = 'Batch upload - Wikimedia Commons';
 		var $content = $( '#mw-content-text' );
