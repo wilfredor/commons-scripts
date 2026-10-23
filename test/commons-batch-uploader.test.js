@@ -1312,7 +1312,10 @@ function geotaggedJpeg( options ) {
 				{ tag: 0xA431, type: 2, count: 9, value: ascii( 'SN123456' ) }
 			],
 			gps: [] };
-	surgery.applyChanges( exif, { latitude: 45.508888, longitude: -73.561668 } );
+	// Where the camera put it, unless a test says somewhere else, or null for
+	// a photograph that carries no GPS at all.
+	surgery.applyChanges( exif, options.at === undefined ?
+		{ latitude: 45.508888, longitude: -73.561668 } : options.at || {} );
 	// applyChanges drops the MakerNote, which is what a rebuild does, so it
 	// goes back in after the GPS is written.
 	exif.exif.push( { tag: 0x927C, type: 7, count: maker.length, value: maker } );
@@ -1525,6 +1528,121 @@ ta( 'a file taken back after it changed on disk still gets the coordinates typed
 			assert.strictEqual( placeIn( sent ), '10.500000 -66.900000',
 				'and it went up with the coordinates typed for it as well' );
 			assert.strictEqual( handed.state, 'stashed', 'and it is on the server too' );
+		} );
+	} );
+
+ta( 'a photograph exported again goes up with the place its new bytes carry',
+	function () {
+		// Found 2026-10-23. A Location filled from the camera's GPS is never
+		// empty again, and the read of a photograph exported again over itself
+		// only filled an empty one. So a photograph whose author corrected its
+		// GPS, or took its location out, went to Commons at the old point, and
+		// that point was written back into the new bytes. A place typed for a
+		// file still stands, and still goes into whatever bytes it has.
+		var oracle = { exports: {} },
+			camera = geotaggedJpeg(),
+			corrected = geotaggedJpeg( { fill: 0x66,
+				at: { latitude: 46.799871, longitude: -71.250312 } } ),
+			removed = geotaggedJpeg( { fill: 0x67, at: null } ),
+			same = geotaggedJpeg( { fill: 0x68, maker: 9 } ),
+			state = transferState(),
+			h = transferHarness( state );
+		new Function( 'module', 'exports', fs.readFileSync(
+			path.join( __dirname, 'jpegmeta-oracle.js' ), 'utf8' ) )( oracle, oracle.exports );
+		// Where the bytes say the photograph was taken, read by MediaWiki's own
+		// reader, as the script reads a file that is added to the list.
+		function placeIn( bytes ) {
+			var binary = '', i;
+			for ( i = 0; i < bytes.length; i++ ) {
+				binary += String.fromCharCode( bytes[ i ] );
+			}
+			return lib.metaFromJpeg( oracle.exports( binary, 'sent.jpg' ) ).location;
+		}
+		function photograph( id ) {
+			var job = { id: id, name: id + '.jpg', state: 'new', attempts: 0,
+				meta: { filename: id + '.jpg', description: 'x', location: '' } };
+			state.jobs.push( job );
+			state.blobs[ id ] = new NodeFile( [ camera ], id + '.jpg',
+				{ type: 'image/jpeg', lastModified: 1 } );
+			job.identity = h.identity( state.blobs[ id ] );
+			return job;
+		}
+		// Exported again over itself, and taken back through its handle when
+		// the queue comes to send it. What went up is what is answered.
+		function exportedAgain( job, bytes ) {
+			var before = state.sent.length;
+			state.handles = [ { identity: job.identity, handle: {
+				queryPermission: function () {
+					return Promise.resolve( 'granted' );
+				},
+				getFile: function () {
+					return Promise.resolve( new NodeFile( [ bytes ], job.name,
+						{ type: 'image/jpeg', lastModified: 2 } ) );
+				}
+			} } ];
+			state.blobs[ job.id ] = changedOnDisk( state.blobs[ job.id ] );
+			h.prestashJob( job );
+			return eventually( h.idle, 'the transfer of ' + job.id ).then( function () {
+				assert.strictEqual( state.sent.length, before + 1, job.id + ' went up once' );
+				return bytesOf( state.sent[ before ] );
+			} );
+		}
+		var moved = photograph( 'moved' ),
+			hidden = photograph( 'hidden' ),
+			kept = photograph( 'kept' ),
+			typed = photograph( 'typed' ),
+			found = photograph( 'found' ),
+			unread = photograph( 'unread' ),
+			// A JPEG by its first two bytes, and nothing a reader can follow.
+			garbled = new Uint8Array( 64 );
+		garbled.fill( 0x20 );
+		garbled[ 0 ] = 0xFF;
+		garbled[ 1 ] = 0xD8;
+		return h.ensureExif( state.jobs ).then( function () {
+			state.jobs.forEach( function ( job ) {
+				assert.strictEqual( job.meta.location, '45.508888 -73.561668',
+					job.id + ' took its Location from the camera' );
+			} );
+			// Typed over it, and noted on the job as syncExifCoords() notes it.
+			typed.meta.location = '10.5 -66.9';
+			typed.exifEdits = h.exifCoordEdits( typed );
+			return exportedAgain( moved, corrected );
+		} ).then( function ( sent ) {
+			assert.strictEqual( moved.meta.location, '46.799871 -71.250312',
+				'THE BUG: the old place was kept over the corrected one' );
+			assert.ok( sameBytes( sent, corrected ),
+				'and the photograph went up exactly as it was exported again' );
+			return exportedAgain( hidden, removed );
+		} ).then( function ( sent ) {
+			assert.deepStrictEqual( [ hidden.meta.location, placeIn( sent ) ], [ '', undefined ],
+				'THE BUG: a location taken out of the photograph was put back into it' );
+			assert.ok( sameBytes( sent, removed ), 'it went up as it was exported' );
+			return exportedAgain( kept, same );
+		} ).then( function ( sent ) {
+			assert.strictEqual( kept.meta.location, '45.508888 -73.561668',
+				'a place exported again unchanged stays' );
+			assert.ok( sameBytes( sent, same ), 'and that photograph is not rebuilt either' );
+			return exportedAgain( typed, corrected );
+		} ).then( function ( sent ) {
+			assert.strictEqual( typed.meta.location, '10.5 -66.9',
+				'a place typed for a file is not replaced by the new export' );
+			assert.strictEqual( placeIn( sent ), '10.500000 -66.900000',
+				'and it is written into the new bytes' );
+			// The magnifier binds through bindFiles(), and there the read
+			// lands before anything is sent.
+			h.noteBytesChanged( found );
+			h.noteBytesChanged( unread );
+			assert.strictEqual( h.bindFiles( [
+				new NodeFile( [ removed ], 'found.jpg', { type: 'image/jpeg', lastModified: 2 } ),
+				new NodeFile( [ garbled ], 'unread.jpg', { type: 'image/jpeg', lastModified: 2 } )
+			], false ), 2, 'both found by their names' );
+			return h.ensureExif( [] );
+		} ).then( function () {
+			assert.strictEqual( found.meta.location, '',
+				'THE BUG: and so did a file found again with the magnifier' );
+			assert.strictEqual( unread.meta.location, '45.508888 -73.561668',
+				'bytes that cannot be read say nothing about the place, so it stays' );
+			assert.deepStrictEqual( state.uncaught, [], 'nothing threw on the way' );
 		} );
 	} );
 
@@ -3575,6 +3693,250 @@ t( 'attaching the bytes is what reads the EXIF, wherever they come from', functi
 		'and a restored batch must not open one reader per file at once' );
 } );
 
+/**
+ * The EXIF read as the script runs it, a file at a time, with MediaWiki's own
+ * jpegmeta as the reader once the test has it load. The size of every slice
+ * read goes into `state.reads`, in order. `wide` stands in for the widest
+ * window, so a file wider than it need not be megabytes long.
+ */
+function exifReadHarness( state, wide ) {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	var oracle = { exports: {} },
+		Reader = readerFor( state );
+	new Function( 'module', 'exports', fs.readFileSync(
+		path.join( __dirname, 'jpegmeta-oracle.js' ), 'utf8' ) )( oracle, oracle.exports );
+	function Counted() {}
+	Counted.prototype.readAsArrayBuffer = function ( blob ) {
+		state.reads.push( blob.size );
+		Reader.prototype.readAsArrayBuffer.call( this, blob );
+	};
+	state.jobs = state.jobs || [];
+	state.blobs = state.blobs || {};
+	state.reads = [];
+	state.uncaught = [];
+	return new Function( 'env', [
+		'var lib = env.lib, state = env.state, $ = env.$, FileReader = env.FileReader,',
+		'    STATES = lib.STATES, metaFromJpeg = lib.metaFromJpeg,',
+		'    EXIF_SLICE = env.slice, EXIF_HEAD_WIDE = env.wide,',
+		'    jobs = state.jobs, blobs = state.blobs, rows = {}, jpegmeta = null;',
+		'function saveJob() {}',
+		cut( '\tfunction segmentsInHead( bytes ) {',
+			'\t/*\n\t * Reading the EXIF was wired to ADDING files' ),
+		cut( '\tvar exifQueue = Promise.resolve(),',
+			'\t/* ------------------------------------------------------ nearby subjects */' ),
+		cut( '\tfunction jobCoords( job ) {', '\tvar nearbyCache = {},' ),
+		'return { ensureExif: ensureExif, asked: exifAsked, slice: EXIF_SLICE,',
+		'    load: function () { jpegmeta = env.oracle; } };'
+	].join( '\n' ) )( { lib: lib, state: state, $: jqStandIn, FileReader: Counted,
+		oracle: oracle.exports,
+		// Read from the source, so a window that grows grows here too.
+		slice: Number( /EXIF_SLICE = (\d+) \* 1024;/.exec( source )[ 1 ] ) * 1024,
+		wide: wide || Number( /EXIF_HEAD_WIDE = (\d+) \* 1024 \* 1024;/.exec( source )[ 1 ] ) *
+			1024 * 1024 } );
+}
+
+ta( 'a file whose EXIF could not be read yet is read once it can be', function () {
+	// Found 2026-10-23. ensureExif() marks a file before its read, so that two
+	// hundred restored files do not open two hundred readers, and applyExif()
+	// went back without reading when the bytes were not there or the reader
+	// had not loaded. The mark stayed. A file binned while the reads worked
+	// down the list and put back by Undo, and every file taken out of storage
+	// before the reader loaded, which in a tab opened in the background is
+	// all of them, kept the day of the file system and no place for the rest
+	// of the session.
+	var state = {},
+		h = exifReadHarness( state ),
+		shot = geotaggedJpeg(),
+		binned;
+	function photograph( id, type ) {
+		var job = { id: id, name: id + ( type ? '.tif' : '.jpg' ), state: 'new',
+			meta: { filename: id, date: '2026-10-01', location: '' } };
+		state.jobs.push( job );
+		state.blobs[ id ] = new NodeFile( [ shot ], job.name,
+			{ type: type || 'image/jpeg', lastModified: 1 } );
+		return job;
+	}
+	var restored = photograph( 'restored' ),
+		scan = photograph( 'scan', 'image/tiff' );
+	// Out of storage before the reader has loaded, and asked for twice over.
+	h.ensureExif( [ restored, scan ] );
+	h.ensureExif( [ restored, scan ] );
+	return h.ensureExif( [] ).then( function () {
+		assert.deepStrictEqual( [ state.reads, restored.exifNow ], [ [], undefined ],
+			'nothing could be read yet' );
+		assert.deepStrictEqual( [ h.asked.restored, h.asked.scan ], [ undefined, true ],
+			'so the photograph is left to be read, and the scan, which never needs ' +
+			'reading, is not asked for again' );
+		h.load();
+		// What startWorkspace() does once the reader is there, run below.
+		return h.ensureExif();
+	} ).then( function () {
+		assert.deepStrictEqual( [ restored.meta.date, restored.meta.location ],
+			[ '2026-09-01 10:00:00', '45.508888 -73.561668' ],
+			'THE BUG: a file restored before the reader loaded was never read' );
+		assert.deepStrictEqual( state.reads, [ shot.length ], 'read once, the scan never' );
+		// Binned while the reads worked down the list, which takes its bytes
+		// away, and put back by Undo once its turn had gone by.
+		binned = photograph( 'binned' );
+		h.ensureExif( [ photograph( 'first' ), binned ] );
+		delete state.blobs.binned;
+		return h.ensureExif( [] );
+	} ).then( function () {
+		assert.strictEqual( binned.exifNow, undefined, 'its turn came while it was gone' );
+		state.blobs.binned = new NodeFile( [ shot ], 'binned.jpg',
+			{ type: 'image/jpeg', lastModified: 1 } );
+		// What restoreRemoved() does with the bytes it puts back.
+		return h.ensureExif( [ binned ] );
+	} ).then( function () {
+		assert.strictEqual( binned.meta.date, '2026-09-01 10:00:00',
+			'THE BUG: a file put back by Undo was never read' );
+		assert.deepStrictEqual( [ state.reads.length, state.uncaught ], [ 3, [] ],
+			'every photograph read once, and nothing thrown' );
+
+		// startWorkspace() as written, with the modules answering at once.
+		var source = fs.readFileSync(
+				path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+			start = source.slice( source.indexOf( '\t\t\tfunction startWorkspace() {' ),
+				source.indexOf( '\t\t\tstartWorkspace();' ) );
+		function opened( loads ) {
+			var env = { calls: [], loads: loads };
+			new Function( 'env', [
+				'var jpegmeta = null, settled = false, UI_MODULES = [], $ = null,',
+				'    mw = { loader: { using: function () { return { then: function ( ok ) {',
+				'        ok( function ( name ) {',
+				'            if ( !env.loads ) { throw new Error( name + " did not load" ); }',
+				'            return function () {};',
+				'        } );',
+				'    } }; } } };',
+				'function ensureExif() {',
+				'    env.calls.push( jpegmeta ? "ensureExif with the reader" : "ensureExif" ); }',
+				'function mountWorkspace() { env.calls.push( "mountWorkspace" ); }',
+				start,
+				'startWorkspace();'
+			].join( '\n' ) )( env );
+			return env.calls;
+		}
+		assert.deepStrictEqual( opened( true ), [ 'ensureExif with the reader', 'mountWorkspace' ],
+			'THE BUG: nothing asked again for the files restored before the reader loaded' );
+		assert.deepStrictEqual( opened( false ), [ 'mountWorkspace' ],
+			'and a reader that did not load is not asked for' );
+	} );
+} );
+
+ta( 'a photograph with more metadata than the first read still gives its date and place',
+	function () {
+		// Found 2026-10-23. The EXIF is read from the head of a file, and
+		// jpegmeta refuses a head with no frame header in it. A photograph
+		// carrying the history Photoshop keeps, or a depth map, has more than
+		// that head of metadata before its frame, so it kept the day of the
+		// file system and no place, and the place it carried, typed in again,
+		// counted as an edit that rebuilt its EXIF.
+		var oracle = { exports: {} },
+			state = {},
+			h = exifReadHarness( state ),
+			shot = geotaggedJpeg(),
+			// SOI, then the EXIF segment, whose length is in its header.
+			exifEnd = 4 + ( ( shot[ 4 ] << 8 ) | shot[ 5 ] ),
+			name = 'http://ns.adobe.com/xap/1.0/',
+			parts = [],
+			size = 0,
+			narrow = {},
+			fatter = { id: 'fatter', name: 'fatter.jpg', state: 'new',
+				meta: { filename: 'fatter', date: '2026-10-01', location: '' } },
+			k;
+		new Function( 'module', 'exports', fs.readFileSync(
+			path.join( __dirname, 'jpegmeta-oracle.js' ), 'utf8' ) )( oracle, oracle.exports );
+		function binary( bytes ) {
+			var out = '', i;
+			for ( i = 0; i < bytes.length; i++ ) {
+				out += String.fromCharCode( bytes[ i ] );
+			}
+			return out;
+		}
+		// XMP after the EXIF, a segment at a time, until the head is full.
+		while ( size <= h.slice ) {
+			var part = new Uint8Array( 60000 );
+			part[ 0 ] = 0xFF;
+			part[ 1 ] = 0xE1;
+			part[ 2 ] = ( ( part.length - 2 ) >> 8 ) & 0xFF;
+			part[ 3 ] = ( part.length - 2 ) & 0xFF;
+			for ( k = 0; k < name.length; k++ ) {
+				part[ 4 + k ] = name.charCodeAt( k );
+			}
+			for ( k = 5 + name.length; k < part.length; k++ ) {
+				part[ k ] = 0x20;
+			}
+			parts.push( part );
+			size += part.length;
+		}
+		var fat = new Uint8Array( shot.length + size ),
+			at = exifEnd,
+			junk = new Uint8Array( h.slice + 1000 );
+		fat.set( shot.subarray( 0, exifEnd ), 0 );
+		parts.forEach( function ( piece ) {
+			fat.set( piece, at );
+			at += piece.length;
+		} );
+		fat.set( shot.subarray( exifEnd ), at );
+		// A JPEG by its type and its first two bytes, and nothing after them.
+		junk.fill( 0x20 );
+		junk[ 0 ] = 0xFF;
+		junk[ 1 ] = 0xD8;
+		assert.strictEqual( lib.metaFromJpeg( oracle.exports( binary( fat ), 'fat.jpg' ) ).location,
+			'45.508888 -73.561668', 'read whole by MediaWiki, the file says where it was taken' );
+		assert.throws( function () {
+			oracle.exports( binary( fat.subarray( 0, h.slice ) ), 'fat.jpg' );
+		}, /Invalid JPEG file/, 'and its head alone holds no frame' );
+
+		function photograph( id, bytes ) {
+			var job = { id: id, name: id + '.jpg', state: 'new',
+				meta: { filename: id, date: '2026-10-01', location: '' } };
+			state.jobs.push( job );
+			state.blobs[ id ] = new NodeFile( [ bytes ], job.name,
+				{ type: 'image/jpeg', lastModified: 1 } );
+			return job;
+		}
+		var plain = photograph( 'plain', shot ),
+			full = photograph( 'full', fat ),
+			broken = photograph( 'broken', junk ),
+			clipped = photograph( 'clipped', shot.subarray( 0, 100 ) );
+		h.load();
+		return h.ensureExif().then( function () {
+			assert.deepStrictEqual( [ full.meta.date, full.meta.location ],
+				[ '2026-09-01 10:00:00', '45.508888 -73.561668' ],
+				'THE BUG: its date and its place were thrown away' );
+			assert.deepStrictEqual( [ full.exifNow.coords, full.exifNow.xmp ],
+				[ '45.508888 -73.561668', true ],
+				'and what it carries is known, its XMP included' );
+			assert.strictEqual( plain.meta.date, '2026-09-01 10:00:00', 'the others as before' );
+			assert.deepStrictEqual( [ broken.meta.date, broken.exifNow.coords,
+				clipped.meta.date ], [ '2026-10-01', undefined, '2026-10-01' ],
+			'and a broken or a cut file is left as it was' );
+			assert.deepStrictEqual( state.reads,
+				[ shot.length, h.slice, fat.length, h.slice, 100 ],
+				'only the fat one is read again, wider, and only once' );
+			// Fatter still than the widest window, which here is a little wider
+			// than the first. Read twice, and then given up as before.
+			var again = exifReadHarness( narrow, h.slice + 10000 );
+			narrow.jobs.push( fatter );
+			narrow.blobs.fatter = new NodeFile( [ fat ], 'fatter.jpg',
+				{ type: 'image/jpeg', lastModified: 1 } );
+			again.load();
+			return again.ensureExif();
+		} ).then( function () {
+			assert.deepStrictEqual( [ narrow.reads, fatter.meta.date, fatter.exifNow.xmp ],
+				[ [ h.slice, h.slice + 10000 ], '2026-10-01', true ],
+				'a file fatter than the widest window is read twice and left as it was' );
+		} );
+	} );
+
 t( 'the file gets the coordinates the description was given', function () {
 	// Wilfredor, 2026-09-04: the EXIF editor is gone. Editing the date inside
 	// somebody's photograph is a claim about when the shutter fired, and the
@@ -3583,7 +3945,9 @@ t( 'the file gets the coordinates the description was given', function () {
 	// already asks where the photo was taken, and a file whose bytes say
 	// somewhere else, or say nothing, is wrong in the copy that travels off
 	// Commons. So the one field that already exists writes through to the file.
-	var carries = { exifNow: { coords: '46.811700 -71.204700' } };
+	// Named as photographs, since only a JPEG has coordinates written into it
+	// and a file whose bytes are not in hand is known by its name.
+	var carries = { name: 'photo.jpg', exifNow: { coords: '46.811700 -71.204700' } };
 	assert.strictEqual( lib.exifCoordEdits(
 		Object.assign( { meta: { location: '46.8117 -71.2047' } }, carries ) ), null,
 	'a description that only repeats the file is not an edit' );
@@ -3591,14 +3955,76 @@ t( 'the file gets the coordinates the description was given', function () {
 		Object.assign( { meta: { location: '46.8117 71.2047' } }, carries ) ),
 	{ latitude: 46.8117, longitude: 71.2047 },
 	'a corrected hemisphere reaches the file' );
-	assert.deepStrictEqual( lib.exifCoordEdits( { meta: { location: '10.5 -66.9' } } ),
-		{ latitude: 10.5, longitude: -66.9 },
-		'a camera that recorded nothing gets what the user typed' );
-	assert.strictEqual( lib.exifCoordEdits( { meta: {} } ), null, 'nothing typed' );
-	assert.strictEqual( lib.exifCoordEdits( { meta: { location: 'Quebec City' } } ), null,
-		'a place name is not a coordinate, and half of one is worse than none' );
-	assert.strictEqual( lib.exifCoordEdits( { meta: { location: '91 0' } } ), null,
-		'and a latitude past the pole never reaches the file' );
+	assert.deepStrictEqual( lib.exifCoordEdits( { name: 'photo.jpg',
+		meta: { location: '10.5 -66.9' } } ),
+	{ latitude: 10.5, longitude: -66.9 },
+	'a camera that recorded nothing gets what the user typed' );
+	assert.strictEqual( lib.exifCoordEdits( { name: 'photo.jpg', meta: {} } ), null,
+		'nothing typed' );
+	assert.strictEqual( lib.exifCoordEdits( { name: 'photo.jpg',
+		meta: { location: 'Quebec City' } } ), null,
+	'a place name is not a coordinate, and half of one is worse than none' );
+	assert.strictEqual( lib.exifCoordEdits( { name: 'photo.jpg',
+		meta: { location: '91 0' } } ), null,
+	'and a latitude past the pole never reaches the file' );
+} );
+
+t( 'a location on a file that is not a JPEG leaves its bytes and its stash alone', function () {
+	// Found 2026-10-23. Only a JPEG is rewritten on the way out, and the edit
+	// was worked out without asking what the file was. A Location typed,
+	// copied or set by a preset on a TIFF scan, a PNG or a video counted as
+	// coordinates to write into it, so its stash was dropped and the very
+	// same bytes went up again, three hundred megabytes a scan, while the row,
+	// the field and the log said the coordinates were written into the file.
+	var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+		blobs = {},
+		sent = null;
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	var h = new Function( 'env', [
+		'var blobs = env.blobs, $ = env.$, STATES = env.lib.STATES, exifReading = {};',
+		'function saveJob() {}',
+		cut( '\tfunction fileForUpload( job ) {', '\t// EXIF lives in the first segments of a JPEG' ),
+		cut( '\tfunction jobCoords( job ) {', '\tvar nearbyCache = {},' ),
+		'return { fileForUpload: fileForUpload, exifCoordEdits: exifCoordEdits,',
+		'    syncExifCoords: syncExifCoords };'
+	].join( '\n' ) )( { blobs: blobs, $: jqStandIn, lib: lib } );
+	function stashed( id, name, type ) {
+		blobs[ id ] = new NodeFile( [ new Uint8Array( 64 ) ], name, { type: type } );
+		return { id: id, name: name, state: 'stashed', filekey: 'K-' + id, offset: 0,
+			meta: { location: '' } };
+	}
+	var scan = stashed( 'scan', 'Scan 0001.tif', 'image/tiff' ),
+		photo = stashed( 'photo', 'DSC_0001.JPG', 'image/jpeg' );
+	[ scan, photo ].forEach( function ( job ) {
+		// Typed, copied down or set by a preset, which all end here.
+		job.meta.location = '46.8117 -71.2047';
+		h.syncExifCoords( job );
+	} );
+	assert.deepStrictEqual( [ scan.state, scan.filekey, scan.bytesGeneration, scan.exifEdits ],
+		[ 'stashed', 'K-scan', undefined, null ],
+		'THE BUG: the scan gave up its stash to be sent again unchanged' );
+	h.fileForUpload( scan ).done( function ( file ) {
+		sent = file;
+	} );
+	assert.strictEqual( sent, blobs.scan, 'it goes up as it is, which it always did' );
+	assert.deepStrictEqual( [ photo.state, photo.filekey, photo.bytesGeneration ],
+		[ 'new', null, 1 ], 'a photograph still goes again, with the coordinates in it' );
+	// After a reload, until the bytes are back, the name says what a file is.
+	assert.ok( h.exifCoordEdits( { id: 'later', name: 'DSC_0002.jpeg', state: 'new',
+		meta: { location: '46.8117 -71.2047' } } ), 'a restored photograph keeps its edit' );
+	assert.strictEqual( h.exifCoordEdits( { id: 'later', name: 'Scan 0002.tif', state: 'new',
+		meta: { location: '46.8117 -71.2047' } } ), null, 'and a restored scan has none' );
+	// With the bytes in hand their type decides, as it does in fileForUpload().
+	blobs.odd = new NodeFile( [ new Uint8Array( 64 ) ], 'odd.jpg', { type: '' } );
+	assert.strictEqual( h.exifCoordEdits( { id: 'odd', name: 'odd.jpg', state: 'new',
+		meta: { location: '46.8117 -71.2047' } } ), null,
+	'and a file that would not be rewritten is not promised a rewrite' );
 } );
 
 t( 'nothing is written into a photo without saying so first', function () {
@@ -3650,6 +4076,77 @@ t( 'a programmatic sync is not read as the user typing a date', function () {
 	assert.ok( handler.indexOf( 'row.syncing' ) < handler.indexOf( 'userTouchedDate' ),
 		'and before the date is marked as chosen by hand' );
 } );
+
+ta( 'a date the Default preset, a preset or a copy wrote stands when the EXIF lands',
+	function () {
+		// Found 2026-10-23. Only typing in the date box counted as choosing a
+		// date, and the EXIF read replaced any other. A Default preset dating a
+		// batch of scans 1930 had every scan published with the moment it was
+		// scanned, which is the DateTime a scanner writes, and a date copied
+		// down the batch or set by a preset went the same way whenever the
+		// read of that file landed after it, and again after a new export. The
+		// day the file system gives, and a date an earlier read gave, are still
+		// replaced, which is what the read is for.
+		var surgery = require( path.join( __dirname, '..', 'src', 'exif-surgery.js' ) ),
+			shot = geotaggedJpeg(),
+			// The same photograph exported again with its clock corrected.
+			corrected = surgery.rewriteExif( shot, { date: '2026:09:02 11:00:00' } ),
+			added = {},
+			adder = addFilesHarness( added ),
+			state = transferState(),
+			h = transferHarness( state ),
+			day = Date.UTC( 2026, 9, 1, 12 ),
+			jobs = {};
+		// Added as the script adds files, which dates them by the file system.
+		adder.addFiles( [ 'preset', 'copied', 'undone', 'typed', 'guessed', 'stored',
+			'again', 'kept' ].map( function ( name ) {
+			return photo( name + '.jpg', shot.length, day );
+		} ) );
+		added.jobs.forEach( function ( job ) {
+			assert.strictEqual( job.meta.date, '2026-10-01', job.name + ' has the day of the disk' );
+			jobs[ job.name.replace( '.jpg', '' ) ] = job;
+			state.jobs.push( job );
+			state.blobs[ job.id ] = new NodeFile( [ shot ], job.name,
+				{ type: 'image/jpeg', lastModified: day } );
+		} );
+		// What applyDefaults() does with a Default preset that dates the batch.
+		lib.applyPreset( jobs.preset.meta, { name: 'Scanned book', meta: { date: '1930' } } );
+		// What the copy panel does with its Date box ticked.
+		lib.copyFields( jobs.copied.meta, { date: '1931-05' }, [ 'date' ] );
+		// A preset applied and undone, the undo putting back what it took.
+		lib.applyPreset( jobs.undone.meta, { name: 'Scanned book', meta: { date: '1930' } } );
+		jobs.undone.meta.date = '2026-10-01';
+		// Typed in the box, which is the one way that always counted, even when
+		// what is typed is the very day the disk gave.
+		jobs.typed.meta.date = '2026-10-01';
+		jobs.typed.userTouchedDate = true;
+		// Stored by a version that did not remember the guess.
+		delete jobs.stored.dateGuess;
+		return h.ensureExif( state.jobs ).then( function () {
+			assert.strictEqual( jobs.preset.meta.date, '1930',
+				'THE BUG: the date of the Default preset became the scan time' );
+			assert.strictEqual( jobs.copied.meta.date, '1931-05',
+				'THE BUG: and so did a date copied down the batch' );
+			assert.deepStrictEqual( [ jobs.undone.meta.date, jobs.guessed.meta.date,
+				jobs.stored.meta.date, jobs.typed.meta.date ],
+			[ '2026-09-01 10:00:00', '2026-09-01 10:00:00', '2026-09-01 10:00:00', '2026-10-01' ],
+			'the day of the disk still gives way to the shutter time, whatever put it ' +
+				'back, and a typed date still stands' );
+			// A preset applied once the read had landed, and then both files
+			// exported again over themselves.
+			lib.applyPreset( jobs.kept.meta, { name: 'Archive', meta: { date: '1932' } } );
+			[ jobs.again, jobs.kept ].forEach( function ( job ) {
+				h.adoptBytes( job, new NodeFile( [ corrected ], job.name,
+					{ type: 'image/jpeg', lastModified: day + 1000 } ) );
+			} );
+			return h.ensureExif( [] );
+		} ).then( function () {
+			assert.strictEqual( jobs.again.meta.date, '2026-09-02 11:00:00',
+				'a date the old bytes gave is replaced by the one the new bytes give' );
+			assert.strictEqual( jobs.kept.meta.date, '1932',
+				'THE BUG: a date a preset wrote was replaced by a new export' );
+		} );
+	} );
 
 t( 'the calendar is driven by the API CalendarWidget actually has', function () {
 	// Copying metadata down the queue died on

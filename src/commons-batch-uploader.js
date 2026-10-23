@@ -629,6 +629,16 @@
 		// the version it replaced. applyExif() only fills fields the user has
 		// not touched, so re-reading costs nothing typed.
 		delete exifAsked[ job.id ];
+		// Where the replaced bytes said the photograph was taken, kept for the
+		// read of the new ones. Found 2026-10-23. A Location filled from the
+		// camera's GPS is never empty again, so the photograph exported again
+		// with its GPS corrected, or with its location taken out, went to
+		// Commons at the old point, and had that point written back into its
+		// bytes. Left alone when nothing was read, so a file taken twice
+		// before its read lands is still compared with the bytes that were.
+		if ( job.exifNow ) {
+			job.exifCoordsBefore = job.exifNow.coords || '';
+		}
 		delete job.exifNow;
 		ensureExif( [ job ] );
 		// The refusal the old bytes earned describes them too.
@@ -7927,22 +7937,27 @@
 	 */
 	function applyExif( job ) {
 		var file = blobs[ job.id ];
-		if ( !file || file.type !== 'image/jpeg' || !jpegmeta ) {
+		if ( file && file.type !== 'image/jpeg' ) {
+			return Promise.resolve();
+		}
+		// A file that was not read is not marked as read. Found 2026-10-23.
+		// The mark ensureExif() sets stayed on a file whose bytes were gone by
+		// its turn, binned and then put back by Undo, and on one taken out of
+		// storage before the reader had loaded, which is always the case in a
+		// tab opened in the background, and neither was read again in that
+		// session. Taken off only here, so a file is still queued only once.
+		if ( !file || !jpegmeta ) {
+			delete exifAsked[ job.id ];
 			return Promise.resolve();
 		}
 		return new Promise( function ( resolve ) {
-			var reader = new FileReader();
+			var reader = new FileReader(),
+				size = EXIF_SLICE;
 			reader.onerror = function () {
 				resolve();
 			};
 			reader.onload = function () {
 				var found = {}, bytes = new Uint8Array( reader.result );
-				// Settled before the work rather than after it, and nothing that
-				// waits on it runs any sooner for that, because a promise hands
-				// over only once this handler has returned. What it changes is
-				// that a throw further down cannot leave the read pending for
-				// ever, and with it the transfer fileForUpload() holds for it.
-				resolve();
 				try {
 					var binary = '', i;
 					for ( i = 0; i < bytes.byteLength; i++ ) {
@@ -7953,19 +7968,64 @@
 					meta._binary_data = null;
 					found = metaFromJpeg( meta );
 				} catch ( e ) {
+					// jpegmeta refuses a head with no frame header in it, and a
+					// fat XMP block, the history Photoshop keeps or a depth map,
+					// pushes that header past the window. Found 2026-10-23. Such
+					// a photograph kept the day of the file system and an empty
+					// Location, and the point it carried, typed in again, counted
+					// as an edit that rebuilt its EXIF. So it is read once more,
+					// wider, as fileForUpload() does, and only when the window
+					// ends inside whole segments, so that a broken file is not
+					// read twice. The File API lets a load handler start the
+					// next read on its own reader.
+					if ( size < EXIF_HEAD_WIDE && file.size > size &&
+						headEndsInMetadata( bytes ) ) {
+						size = EXIF_HEAD_WIDE;
+						reader.readAsArrayBuffer( file.slice( 0, size ) );
+						return;
+					}
 					found = {};              // truncated or exotic JPEG
 				}
+				// Settled before the work rather than after it, and nothing that
+				// waits on it runs any sooner for that, because a promise hands
+				// over only once this handler has returned. What it changes is
+				// that a throw further down cannot leave the read pending for
+				// ever, and with it the transfer fileForUpload() holds for it.
+				// It waits for the parse, which cannot throw, so that a wider
+				// read is waited for too.
+				resolve();
 				job.exifNow = $.extend( found.current || {}, segmentsInHead( bytes ) );
 				// The EXIF read is asynchronous, so by the time it lands the
 				// user may already have typed a date or pasted coordinates.
 				// Never overwrite that; the file only fills what is empty or
 				// still holds the guess taken from the file system.
-				if ( found.date && ( !job.userTouchedDate || !job.meta.date ) ) {
+				//
+				// A date written by a preset, the Default preset or a copy is
+				// not that guess either. Found 2026-10-23. Scans the Default
+				// preset dated 1930 were each published with the moment they
+				// were scanned, the DateTime the scanner wrote, because only
+				// typing in the box counted. So the guess is remembered, and
+				// replaced only while the date still holds it. A job stored
+				// before it was remembered keeps the old rule.
+				if ( found.date && ( !job.meta.date || ( !job.userTouchedDate &&
+					( job.dateGuess === undefined || job.meta.date === job.dateGuess ) ) ) ) {
 					job.meta.date = found.date;
 					job.exifDate = true;
+					job.dateGuess = found.date;
 				}
+				// A Location that only repeats what the replaced bytes said is
+				// theirs, and goes to the point the new ones carry, or to none.
+				// One typed, copied, read from a page or set by a preset names
+				// another point and stays. Bytes that could not be read say
+				// nothing, and leave it as it is. See adoptBytes().
+				var before = job.exifCoordsBefore,
+					at = jobCoords( job );
+				delete job.exifCoordsBefore;
 				if ( found.location && !job.meta.location ) {
 					job.meta.location = found.location;
+				} else if ( found.current && at &&
+					before === at.lat.toFixed( 6 ) + ' ' + at.lon.toFixed( 6 ) ) {
+					job.meta.location = found.location || '';
 				}
 				// Until this read landed there was nothing to compare the typed
 				// coordinates against, so anything typed in the meantime looked
@@ -7982,8 +8042,42 @@
 					}
 				}
 			};
-			reader.readAsArrayBuffer( file.slice( 0, EXIF_SLICE ) );
+			reader.readAsArrayBuffer( file.slice( 0, size ) );
 		} );
+	}
+
+	/**
+	 * Whether a JPEG head stops before its frame header, inside the segments
+	 * that come ahead of it.
+	 *
+	 * A head too short for a fat XMP block looks like that, and so does a
+	 * file that is broken or no JPEG at all, and only the first is worth a
+	 * wider read. So the answer is yes only when every segment was where the
+	 * one before it said and the bytes ran out before a frame or a scan began.
+	 *
+	 * @param {Uint8Array} bytes Head of the file
+	 * @return {boolean}
+	 */
+	function headEndsInMetadata( bytes ) {
+		var i = 2;
+		if ( bytes[ 0 ] !== 0xFF || bytes[ 1 ] !== 0xD8 ) {
+			return false;
+		}
+		while ( i + 3 < bytes.length ) {
+			var marker = bytes[ i + 1 ];
+			// C0 to CF are the frame headers, less C4, C8 and CC, which are a
+			// table, a reserved code and a table. DA starts the scan.
+			if ( bytes[ i ] !== 0xFF || marker === 0xDA || ( marker >= 0xC0 &&
+				marker <= 0xCF && marker !== 0xC4 && marker !== 0xC8 && marker !== 0xCC ) ) {
+				return false;
+			}
+			var length = ( bytes[ i + 2 ] << 8 ) | bytes[ i + 3 ];
+			if ( length < 2 ) {
+				return false;
+			}
+			i += 2 + length;
+		}
+		return true;
 	}
 
 	/* ------------------------------------------------------ nearby subjects */
@@ -8147,6 +8241,17 @@
 		// A published file's bytes are out of reach. Promising an edit to one
 		// would be a note nobody could act on.
 		if ( job.state === STATES.DONE ) {
+			return null;
+		}
+		// Only a JPEG is rewritten on the way out, by the test fileForUpload()
+		// makes, so nothing else has coordinates to receive. Found 2026-10-23.
+		// A Location typed or copied onto a TIFF scan dropped its stash, the
+		// same three hundred megabytes went up again untouched, and the row,
+		// the field and the log all said the coordinates were written into it.
+		// Until its bytes are in hand again a file is known by its name, so a
+		// restored JPEG keeps the edit it is waiting for.
+		var file = blobs[ job.id ];
+		if ( file ? file.type !== 'image/jpeg' : !/\.jpe?g$/i.test( job.name || '' ) ) {
 			return null;
 		}
 		var at = jobCoords( job );
@@ -14462,6 +14567,7 @@
 				unread++;
 				return;
 			}
+			var day = new Date( file.lastModified ).toISOString().slice( 0, 10 );
 			job = {
 				id: id + '|' + Math.random().toString( 36 ).slice( 2, 8 ),
 				identity: id,
@@ -14470,10 +14576,14 @@
 				state: STATES.NEW,
 				attempts: 0,
 				filekey: null,
+				// The date the file system gives, which the EXIF may replace
+				// for as long as the field still holds it. A Default preset
+				// that dates the batch writes over it. See applyExif().
+				dateGuess: day,
 				meta: applyDefaults( {
 					filename: sanitizeTitle( file.name ),
 					description: '',
-					date: new Date( file.lastModified ).toISOString().slice( 0, 10 ),
+					date: day,
 					categories: [],
 					location: '',
 					comment: 'Batch upload'
@@ -18327,6 +18437,11 @@
 						jpegmeta = require( 'mediawiki.libs.jpegmeta' );
 					} catch ( e ) {
 						jpegmeta = null;
+					}
+					// The files taken out of storage before the reader loaded
+					// were passed over, unread. See applyExif().
+					if ( jpegmeta ) {
+						ensureExif();
 					}
 					mountWorkspace();
 				}, function ( error ) {
