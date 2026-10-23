@@ -4937,12 +4937,34 @@
 	 * one way this button can do real damage, and it is an easy misclick on a
 	 * row that has not been filled in yet. So it is refused rather than undone.
 	 *
+	 * Only what differs from a new file counts. Found 2026-10-23. Every file
+	 * comes in through applyDefaults(), which gives it a template, a licence,
+	 * a language and a source, so every row in the queue passed this test.
+	 * The copy arrow pressed one row off, on a file nobody had described, then
+	 * copied its empty description, categories and other information over the
+	 * described files below it, with nothing on screen to say so. A licence,
+	 * an author or a template changed by hand on one row is still something to
+	 * copy down, because it differs from what the row was given.
+	 *
+	 * What the default preset gives every new file counts as given too. The
+	 * files below were given the same when they were added, so a row holding
+	 * only that has nothing to add to them, and copying it could only take
+	 * away what was written on them since.
+	 *
 	 * @param {Object} meta
 	 * @return {boolean}
 	 */
 	function hasCopyableMeta( meta ) {
+		var fresh = applyDefaults( {} );
 		return COPYABLE.some( function ( f ) {
 			var value = ( meta || {} )[ f.key ];
+			// The date and the location are read from each photograph, its
+			// clock and its GPS, so every file has its own and having them says
+			// nothing about whether anybody has described it.
+			if ( f.key === 'date' || f.key === 'location' ||
+				JSON.stringify( value ) === JSON.stringify( fresh[ f.key ] ) ) {
+				return false;
+			}
 			if ( Array.isArray( value ) ) {
 				// A list of descriptions with nothing written in it is the
 				// empty description this guard is for. See blankDescriptions.
@@ -13288,6 +13310,10 @@
 		// copying the fields across by hand, name the file and its page is read
 		// with the same parser the code tab uses.
 		this.external = null;
+		// Which read the panel is waiting for. Each read takes the next number,
+		// and anything that changes the question moves it on, so an answer that
+		// comes back to a question nobody is asking any more is dropped.
+		this.readTicket = 0;
 		this.fromCommons = new mw.widgets.TitleInputWidget( {
 			namespace: 6,
 			placeholder: 'a file already on Commons, e.g. Museo Alejandro Otero 01.jpg',
@@ -13308,10 +13334,11 @@
 		this.fromCommonsClear.toggle( false );
 		this.fromCommonsClear.on( 'click', function () {
 			self.external = null;
+			self.readTicket++;
 			self.fromCommons.setValue( '' );
 			self.fromCommonsClear.toggle( false );
-			// And the row goes back to being the source, so it leaves both
-			// destinations again.
+			// And the row leaves both destinations again. It is not the source
+			// either, and nothing is until another file has been read.
 			self.labelTargets();
 			self.pickDestination();
 			self.refreshLabels();
@@ -13383,8 +13410,10 @@
 			self.fromCommonsField.toggle( self.from === 'commons' );
 			if ( self.from === 'here' ) {
 				// Going back to this file means this file, not this file with
-				// a page read from Commons still standing behind it.
+				// a page read from Commons still standing behind it, nor one
+				// that is still on its way and would arrive behind it.
 				self.external = null;
+				self.readTicket++;
 				self.fromCommons.setValue( '' );
 				self.fromCommonsClear.toggle( false );
 			}
@@ -13447,6 +13476,10 @@
 		var name = String( filename || '' ).trim(),
 			dot = name.lastIndexOf( '.' ),
 			current = dot > 0 ? name.slice( 0, dot ) : name;
+		// A name that ends in a date or a year keeps it, see endsInDate().
+		if ( endsInDate( current ) ) {
+			return current;
+		}
 		// A name that is ONLY a number keeps it: "01" with the number taken off
 		// is nothing at all, and numbering files "1, 2, 3" is a real choice.
 		return current.replace( /[\s_-]*\d+$/, '' ).trim() || current;
@@ -13470,8 +13503,52 @@
 			current = dot > 0 ? name.slice( 0, dot ) : name,
 			m = /(\d+)$/.exec( current );
 		// A name that is ONLY a number keeps it, so it is not a counter and its
-		// width is not a padding to preserve. Same rule as seriesBase().
-		return ( m && current.replace( /[\s_-]*\d+$/, '' ).trim() ) ? m[ 1 ].length : 0;
+		// width is not a padding to preserve. Same rule as seriesBase(), and a
+		// date or a year at the end is not a counter either.
+		return ( m && !endsInDate( current ) &&
+			current.replace( /[\s_-]*\d+$/, '' ).trim() ) ? m[ 1 ].length : 0;
+	}
+
+	/**
+	 * Whether a name, without its extension, ends in a date or a year rather
+	 * than in a counter.
+	 *
+	 * Found 2026-10-23. The numbering took the digits at the end of a name for
+	 * its counter, and the end of "1220 Wien, OeBB CityShuttle 2023-12-14" is
+	 * the day. The file and the whole series came out as "... 2023-12 01",
+	 * one day short, which is the naming of the user whose request created
+	 * the numbering. A year went the same way, and "Caracas 2019" came out as
+	 * "Caracas 0001". The rename panel had the same fault with a typed pattern
+	 * and was mended by taking the pattern as given, see numberNames().
+	 *
+	 * A date here is a year, a month and a day joined by hyphens, or a year
+	 * and a month. A year alone counts only from 1800 to 2099, and only after
+	 * a space, a hyphen or an underscore, because a counter can be four digits
+	 * long too, and a postcode such as 1220 can end a name. Where the two
+	 * readings are both possible this keeps the name whole. A set already
+	 * numbered up to 1999 then gets a second counter after the first, which
+	 * can be seen and put right, where cutting off a year or a day could not.
+	 *
+	 * @param {string} current A name with its extension taken off
+	 * @return {boolean}
+	 */
+	function endsInDate( current ) {
+		return /(^|\D)\d{4}-(0[1-9]|1[0-2])(-(0[1-9]|[12]\d|3[01]))?$/.test( current ) ||
+			/[\s_-](1[89]\d\d|20\d\d)$/.test( current );
+	}
+
+	/**
+	 * The number a name's own counter has reached, by the rule seriesWidth()
+	 * uses to say whether it has one, or 0 when it has none.
+	 *
+	 * @param {string} filename
+	 * @return {number}
+	 */
+	function seriesNumber( filename ) {
+		var name = String( filename || '' ).trim(),
+			dot = name.lastIndexOf( '.' ),
+			current = dot > 0 ? name.slice( 0, dot ) : name;
+		return seriesWidth( filename ) ? parseInt( /(\d+)$/.exec( current )[ 1 ], 10 ) : 0;
 	}
 
 	/**
@@ -13488,10 +13565,13 @@
 	 * @param {Object[]} run The files to name, in the order they are numbered
 	 * @param {string} base The pattern, exactly as it was given
 	 * @param {number} [minWidth] Padding the caller wants kept
+	 * @param {number} [after] The number the run carries on from, so that the
+	 *  first file gets the next one. Left out, the first file is 1.
 	 */
-	function numberNames( run, base, minWidth ) {
+	function numberNames( run, base, minWidth, after ) {
+		var skip = after || 0;
 		run.forEach( function ( job, i ) {
-			job.meta.filename = nameFromPattern( base, i, run.length,
+			job.meta.filename = nameFromPattern( base, skip + i, skip + run.length,
 				extensionOf( job.meta.filename ), minWidth );
 			// The warnings were about the old name, and a name Commons refused
 			// must not keep the file out of the queue once it has changed.
@@ -13524,6 +13604,21 @@
 	 * @param {Object} [down] The file the panel is opened on
 	 */
 	CopyPanel.prototype.toggle = function ( show, down ) {
+		// A source read from Commons belongs to the copy that was being set
+		// up, not to the next one, and so does a read still on its way.
+		//
+		// Opening drops it as well as closing. Found 2026-10-23. Pressing the
+		// copy arrow on another row while a page was read reopened the panel
+		// on "This file", with the page still standing behind it, and Copy
+		// wrote the page over that row and the rows below it instead of
+		// copying the row. An answer that came back after Cancel, or after
+		// "This file" was chosen, set the page again in the same way. Done
+		// before anything is counted below, so the counts are not made with
+		// the row as one of the files written to.
+		this.readTicket++;
+		this.external = null;
+		this.fromCommons.setValue( '' );
+		this.fromCommonsClear.toggle( false );
 		if ( show ) {
 			this.down = down || null;
 			// Downwards unless there is nothing below, in which case the ticked
@@ -13543,11 +13638,6 @@
 			this.refreshLabels();
 		} else {
 			this.down = null;
-			// A source read from Commons belongs to the copy that was being set
-			// up, not to the next one.
-			this.external = null;
-			this.fromCommons.setValue( '' );
-			this.fromCommonsClear.toggle( false );
 		}
 		this.panel.$element.toggle( !!show );
 		if ( show ) {
@@ -13629,11 +13719,21 @@
 			mw.notify( 'Name a file on Commons first.', { type: 'warn' } );
 			return;
 		}
+		var ticket = ++this.readTicket;
 		this.fromCommonsLoad.setDisabled( true );
 		api.get( {
 			action: 'query', prop: 'revisions', rvprop: 'content', rvslots: 'main',
 			titles: 'File:' + typed, redirects: 1, formatversion: 2
 		} ).then( function ( data ) {
+			// The panel was closed or opened again since, "This file" or
+			// "Choose another file" was pressed, or another read was asked
+			// for. This answer is to none of the questions being asked now,
+			// see toggle(). Pressing Enter twice in the box sends two reads,
+			// and the one asked for last is the one that counts, whichever
+			// comes back first.
+			if ( ticket !== self.readTicket ) {
+				return;
+			}
 			var page = ( ( data.query || {} ).pages || [] )[ 0 ] || {},
 				rev = ( page.revisions || [] )[ 0 ] || {},
 				text = ( ( rev.slots || {} ).main || {} ).content;
@@ -13768,6 +13868,13 @@
 		if ( this.onto !== other ) {
 			this.onto = other;
 			this.ontoWhat.selectItemByData( other );
+			// The names Commons refuses were counted over the destination
+			// just left, and the numbering box is ticked from that count.
+			// Found 2026-10-23. The copy arrow on the last row, with refused
+			// names among the ticked files, counted the empty list below it,
+			// moved on to the ticked files and left the box unticked, so the
+			// copy went through and the names stayed refused.
+			this.labelTargets();
 		}
 	};
 
@@ -13807,6 +13914,15 @@
 					external: true },
 				targets: targets
 			};
+		}
+		// Asked for a file on Commons and none has been read, so there is no
+		// source yet. Found 2026-10-23. This fell through to the row, so Copy
+		// pressed before "Read it", after a read that failed or after "Choose
+		// another file" wrote the row over the files below it, and numbered
+		// them after the row's name, while the panel said the copy was to come
+		// from Commons.
+		if ( this.from === 'commons' ) {
+			return { source: null, targets: targets };
 		}
 		// An empty row is not a source. Copying nothing over three hundred
 		// described files is the one way this panel can do real damage, and
@@ -13850,10 +13966,13 @@
 				'", already on Commons' :
 			'A file already on Commons' );
 		// The source of a name is not always renamed by it. A file already on
-		// Commons keeps its own name and only lends it.
+		// Commons keeps its own name and only lends it, and so does a row that
+		// has been published, or is being published, see run().
 		this.nameSeriesField.setLabel( this.external ?
 			'Name them after this file, numbered 1, 2, 3\u2026' :
-			'Name, numbered: this file becomes 1 and the rest follow' );
+			plan.source && !renamable( plan.source ) ?
+				'Name, numbered: this file keeps its name and the rest carry on from it' :
+				'Name, numbered: this file becomes 1 and the rest follow' );
 		// Beside the box it is about, and only while it is true. Read from the
 		// box rather than assumed, because it can be unticked by hand.
 		this.nameSeriesField.setNotices( this.refusedNames ? [
@@ -13864,6 +13983,8 @@
 		] : [] );
 		// Why Copy cannot work yet, said where the missing answer is given.
 		this.fromField.setNotices( plan.source ? [] : [
+			this.from === 'commons' ?
+				'Nothing has been read from Commons yet. Name the file and press "Read it".' :
 			this.down && !hasCopyableMeta( this.down.meta ) ?
 				'There is nothing on this file to copy yet. Describe it, or ' +
 					'take the other answer and name a file on Commons.' :
@@ -13891,8 +14012,10 @@
 				return c.field.key;
 			} );
 		if ( !source ) {
-			mw.notify( 'There is nothing on this file to keep yet. Describe it, ' +
-				'or name a file already on Commons above and press "Read it".',
+			mw.notify( this.from === 'commons' ?
+				'Nothing has been read from Commons yet. Name the file and press "Read it".' :
+				'There is nothing on this file to keep yet. Describe it, ' +
+					'or name a file already on Commons above and press "Read it".',
 				{ type: 'warn' } );
 			return;
 		}
@@ -13928,8 +14051,10 @@
 			source = plan.source,
 			targets = plan.targets;
 		if ( !source ) {
-			mw.notify( 'There is nothing on this file to copy yet. Describe it, ' +
-				'or name a file already on Commons above and press "Read it".',
+			mw.notify( this.from === 'commons' ?
+				'Nothing has been read from Commons yet. Name the file and press "Read it".' :
+				'There is nothing on this file to copy yet. Describe it, ' +
+					'or name a file already on Commons above and press "Read it".',
 				{ type: 'warn' } );
 			return;
 		}
@@ -13988,8 +14113,16 @@
 		// A source already on Commons is not in the queue and cannot be
 		// renamed, so only the files copied onto are numbered. Otherwise the
 		// source is the 1 of "1, 2, 3" and is numbered with the rest.
-		var run = ( numbering && !source.external ) ?
-				[ source ].concat( targets ) : targets,
+		//
+		// Not a row that has been published or is being published, nor one
+		// taken out of the list while the panel was open. Found 2026-10-23.
+		// Such a row went up under the name it had, and renaming its record
+		// to "... 1" spent the 1 on a name Commons never got. On the last row
+		// of a published series it renamed "... 05" to "... 01" and gave the
+		// rest 02 and 03, names the series already holds there. Asked now,
+		// at the press, because the list changes while the panel is open.
+		var renamed = numbering && !source.external && renamable( source ),
+			run = renamed ? [ source ].concat( targets ) : targets,
 			// Overwriting the metadata of a hundred files is a big move to make
 			// from one button, so what they held is kept and one click puts it
 			// back. The names go in the same snapshot. Numbering overwrites
@@ -14015,7 +14148,13 @@
 			var from = source.external ?
 				String( source.name || '' ).replace( /^File:/i, '' ) :
 				source.meta.filename;
-			numberNames( run, seriesBase( from ), seriesWidth( from ) );
+			// A row that keeps its name keeps its number too, so the rest carry
+			// on after it, "... 06" after "... 05", in the padding it has, and
+			// start at 1 when it has no counter. A file read from Commons is
+			// left as it was, and the files named after it start at 1 whatever
+			// its name ends in.
+			numberNames( run, seriesBase( from ), seriesWidth( from ),
+				renamed || source.external ? 0 : seriesNumber( from ) );
 		}
 		var $undo = $( '<a>' ).attr( 'href', '#' ).text( 'Undo' )
 			.on( 'click', function ( e ) {
@@ -14039,9 +14178,12 @@
 			( fields.length ?
 				'Copied ' + plural( fields.length, 'field' ) + ' to ' +
 					plural( targets.length, 'file' ) + '. ' : '' ) +
+			// From `from`, with the "File:" of a page read from Commons taken off
+			// before the counter is looked for. Found 2026-10-23. The whole
+			// title went in, and the notice named the series with "File:" in
+			// front of it.
 			( numbering ? 'Numbered ' + plural( run.length, 'file' ) + ' after "' +
-				seriesBase( source.external ? source.name : source.meta.filename ) +
-				'". ' : '' ),
+				seriesBase( from ) + '". ' : '' ),
 			$undo
 		) );
 		this.toggle( false );
@@ -14072,6 +14214,21 @@
 	 */
 	function metaWritable( job ) {
 		return job.state !== STATES.DONE && job.state !== STATES.PUBLISHING;
+	}
+
+	/**
+	 * Whether the numbering in the copy panel may rename the file it copies
+	 * from, as well as the files it copies onto.
+	 *
+	 * Not once it has been sent, for the reason above, and not once it has
+	 * left the list. One rule for the renaming and for the sentence beside
+	 * the box that offers it, so the two cannot say different things.
+	 *
+	 * @param {Object} job
+	 * @return {boolean}
+	 */
+	function renamable( job ) {
+		return metaWritable( job ) && jobs.indexOf( job ) !== -1;
 	}
 
 	/** The ticked files that can still be written to. */
@@ -18216,7 +18373,11 @@
 			setSettings: function ( value ) {
 				settings = value;            // the tests drive the licence list
 			},
+			setPresets: function ( value ) {
+				presets = value;             // and the default preset
+			},
 			usableLicense: usableLicense,
+			applyDefaults: applyDefaults,
 			parseSettings: parseSettings,
 			descriptionWikitext: descriptionWikitext,
 			descriptionList: descriptionList,
@@ -18266,6 +18427,7 @@
 			deletedVersions: deletedVersions,
 			seriesBase: seriesBase,
 			seriesWidth: seriesWidth,
+			seriesNumber: seriesNumber,
 			templateSpec: templateSpec,
 			canonicalTemplate: canonicalTemplate,
 			splitTemplateParts: splitTemplateParts,
