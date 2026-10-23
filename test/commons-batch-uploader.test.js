@@ -3526,6 +3526,38 @@ t( 'a file added before the Default preset is read waits for it, and none is giv
 		assert.strictEqual( failed.notices.length, 1, 'with nothing more to say' );
 	} );
 
+t( 'a new file is dated by the day on this computer, not by the day in UTC', function () {
+	// Found 2026-10-23. A file started with the day of its modification time
+	// in UTC. A scan saved at 21:30 in Toronto was dated the next day, and a
+	// screenshot taken at 07:30 in Tokyo the day before. A PNG, a PDF, a video
+	// or a JPEG whose EXIF gives no date keeps that day and is published with
+	// it. The day is also the guess the EXIF may replace, so the two are read
+	// together, and a month and a day of one digit keep the shape the date
+	// box and the calendar read.
+	var zone = process.env.TZ;
+	function addedIn( where, when ) {
+		process.env.TZ = where;
+		var state = {};
+		addFilesHarness( state ).addFiles( [
+			{ name: 'Scan.png', size: 10, lastModified: when, type: 'image/png' } ] );
+		return { date: state.jobs[ 0 ].meta.date, guess: state.jobs[ 0 ].dateGuess };
+	}
+	try {
+		assert.deepStrictEqual( addedIn( 'America/Toronto', Date.UTC( 2026, 9, 16, 1, 30 ) ),
+			{ date: '2026-10-15', guess: '2026-10-15' },
+			'THE BUG: saved at 21:30 on the 15th in Toronto, it was dated the 16th' );
+		assert.deepStrictEqual( addedIn( 'Asia/Tokyo', Date.UTC( 2026, 2, 4, 22, 30 ) ),
+			{ date: '2026-03-05', guess: '2026-03-05' },
+			'THE BUG: saved at 07:30 on 5 March in Tokyo, it was dated the 4th' );
+	} finally {
+		if ( zone === undefined ) {
+			delete process.env.TZ;
+		} else {
+			process.env.TZ = zone;
+		}
+	}
+} );
+
 /* ------------------------------------------------- names, before sending */
 
 t( 'a name that is taken or contested stops the file leaving the browser', function () {
@@ -4154,7 +4186,9 @@ ta( 'a date the Default preset, a preset or a copy wrote stands when the EXIF la
 			adder = addFilesHarness( added ),
 			state = transferState(),
 			h = transferHarness( state ),
-			day = Date.UTC( 2026, 9, 1, 12 ),
+			// Noon on this computer's calendar, which is the day the disk
+			// gives wherever the suite is run.
+			day = new Date( 2026, 9, 1, 12 ).getTime(),
 			jobs = {};
 		// Added as the script adds files, which dates them by the file system.
 		adder.addFiles( [ 'preset', 'copied', 'undone', 'typed', 'guessed', 'stored',
@@ -4243,7 +4277,9 @@ t( 'the calendar is driven by the API CalendarWidget actually has', function () 
  * setOptions hands it back the value it held, which is what OOUI 0.54.2 does.
  * The language boxes are the real ones, out of languageBoxHarness(). The
  * fields no part is cut for are boxes that hold a value, which is all
- * syncFields asks of them.
+ * syncFields asks of them. A widget OOUI gives a menu or a popup puts it in
+ * state.overlay as it is made, which is what OOUI 0.54.2 does with the
+ * overlay the page shares, and it leaves when it is taken out of the page.
  */
 function formHarness() {
 	var source = fs.readFileSync(
@@ -4254,7 +4290,7 @@ function formHarness() {
 		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
 		return source.slice( a, b );
 	}
-	var state = { saved: 0, notices: [] },
+	var state = { saved: 0, notices: [], overlay: [] },
 		langs = languageBoxHarness( { en: 'English', es: 'español', fr: 'français' } ),
 		made = 0;
 	function element() {
@@ -4308,6 +4344,26 @@ function formHarness() {
 	function $() {
 		return element();
 	}
+	// A menu or a popup, in the overlay from the moment its widget is made.
+	function overlaid() {
+		var part = { $element: element() };
+		part.$element.detach = part.$element.remove = function () {
+			var at = state.overlay.indexOf( part );
+			if ( at !== -1 ) {
+				state.overlay.splice( at, 1 );
+			}
+			return part.$element;
+		};
+		state.overlay.push( part );
+		return part;
+	}
+	function menuOf( widget ) {
+		var menu = overlaid();
+		widget.getMenu = function () {
+			return menu;
+		};
+		return widget;
+	}
 	// As jQuery's does, a key whose value is undefined is skipped.
 	$.extend = function ( target, patch ) {
 		Object.keys( patch ).forEach( function ( key ) {
@@ -4359,6 +4415,7 @@ function formHarness() {
 		Box.call( this, {} );
 		this.options = config.options;
 		this.value = this.offered( clean( config.value ) );
+		this.dropdownWidget = menuOf( {} );
 	}
 	Dropdown.prototype = Object.create( Box.prototype );
 	Dropdown.prototype.offered = function ( value ) {
@@ -4407,7 +4464,7 @@ function formHarness() {
 		return this.data;
 	};
 	function language( initial ) {
-		var box = langs.box( initial );
+		var box = menuOf( langs.box( initial ) );
 		box.$element = element();
 		box.focus = function () {
 			box.fire( 'focus' );
@@ -4415,21 +4472,26 @@ function formHarness() {
 		return box;
 	}
 	function fields( row, m ) {
+		var popup = overlaid();
 		row.fName = new Box( { value: m.filename } );
 		row.fDate = new Box( { value: m.date } );
 		row.fCalendar = { setDate: function ( day ) {
 			this.day = day;
 		} };
+		row.fDatePick = { getPopup: function () {
+			return popup;
+		} };
+		row.fNewParam = menuOf( new Box( {} ) );
 		row.fSource = new Box( { value: m.source } );
 		row.fAuthor = new Box( { value: m.author } );
 		row.fLicenseCustom = new Box( { value: m.licenseCustom } );
 		row.licenseCustomField = new Box( {} );
 		row.checkCustomLicense = function () {};
-		row.fCats = new Box( { value: m.categories || [] } );
+		row.fCats = menuOf( new Box( { value: m.categories || [] } ) );
 		row.fLocation = new Box( { value: m.location } );
 		row.refreshMapLinks = function () {};
 		row.fExtra = new Box( { value: m.extra } );
-		row.fTemplate = new Box( { value: lib.templateFor( row.job ) } );
+		row.fTemplate = menuOf( new Box( { value: lib.templateFor( row.job ) } ) );
 		row.paramWidgets = {};
 		Object.keys( m.params || {} ).forEach( function ( param ) {
 			row.paramWidgets[ param ] = new Box( { value: m.params[ param ] } );
@@ -4699,6 +4761,87 @@ t( 'a copied licence an open row does not offer is kept, not the first of the li
 		assert.deepStrictEqual( { stored: open.job.meta.license, saved: h.state.saved - saves },
 			{ stored: 'self|cc-by-4.0', saved: 1 }, 'a pick is not a sync' );
 		lib.setSettings( null );
+	} );
+
+t( 'a form built again or taken off the list leaves none of its menus in the page',
+	function () {
+		// Found 2026-10-23. OOUI puts the menus of the combo boxes, of the
+		// licence dropdown and of the category box, and the popup of the
+		// calendar button, in the overlay the whole page shares, not in the
+		// row. Building a form again emptied the row and left all of them
+		// there, and so did a language taken out of the description and a row
+		// taken off the list, by its bin or by the sweep of published files.
+		// Each kept its widget, the row and the file in memory until the tab
+		// was closed, and a batch described one file after another left a set
+		// behind for every build.
+		var h = formHarness(),
+			overlay = h.state.overlay;
+		function own( name ) {
+			return { filename: name + '.jpg', template: 'Information', lang: 'en',
+				license: 'self|cc-by-sa-4.0', descriptions: [ { lang: 'en', text: name },
+					{ lang: 'es', text: name + ' en la tarde' } ] };
+		}
+		// What OOUI put in the page for a row as its form was built.
+		function built( meta ) {
+			var had = overlay.slice(),
+				row = h.row( meta );
+			row.parts = overlay.filter( function ( part ) {
+				return had.indexOf( part ) === -1;
+			} );
+			return row;
+		}
+		function rebuilt( row ) {
+			var had = overlay.slice();
+			row.rebuildForm();
+			row.parts = overlay.filter( function ( part ) {
+				return had.indexOf( part ) === -1;
+			} );
+		}
+		function inPage( parts ) {
+			return parts.filter( function ( part ) {
+				return overlay.indexOf( part ) !== -1;
+			} ).length;
+		}
+		function listed( row, list ) {
+			list.rows[ row.job.id ] = row;
+			list.jobs.push( row.job );
+			row.panel = { $element: { remove: function () {} } };
+		}
+		var tower = built( own( 'Tower' ) ),
+			bridge = built( own( 'Bridge' ) ),
+			first = bridge.parts;
+		rebuilt( bridge );
+		rebuilt( bridge );
+		assert.deepStrictEqual( [ first.length, inPage( first ), overlay.length ], [ 7, 0, 14 ],
+			'THE BUG: every build left behind the menus of both languages, the template, ' +
+			'the new parameter, the licence and the categories, and the calendar' );
+
+		// A language taken out of the description, by its bin, which is the
+		// third thing on its line.
+		var spanish = bridge.descRows[ 1 ];
+		spanish.$element.kids[ 0 ].kids[ 2 ].widget.press();
+		assert.deepStrictEqual( [ inPage( [ spanish.lang.getMenu() ] ), inPage( bridge.parts ) ],
+			[ 0, 6 ], 'THE BUG: its menu of languages stayed, and the rest of the form keeps its own' );
+
+		// The bridge binned while the tower stays on the list.
+		var shown = { jobs: [], rows: {} };
+		listed( tower, shown );
+		listed( bridge, shown );
+		undoHarness( shown ).removeJobs( [ bridge.job ], 'Bridge.jpg' );
+		assert.deepStrictEqual( [ inPage( bridge.parts ), inPage( tower.parts ) ], [ 0, 7 ],
+			'THE BUG: the bin left the menus of the row it took, and the row still listed ' +
+			'keeps its own' );
+
+		// A published file tidied away a few seconds after it lands.
+		var env = nearbyHarness(),
+			dome = built( own( 'Dome' ) );
+		dome.job.state = lib.STATES.DONE;
+		listed( tower, { jobs: env.jobs(), rows: env.state.rows } );
+		listed( dome, { jobs: env.jobs(), rows: env.state.rows } );
+		env.tidySoon();
+		env.wait();
+		assert.deepStrictEqual( [ env.state.deleted, inPage( dome.parts ), inPage( tower.parts ) ],
+			[ [ dome.job.id ], 0, 7 ], 'THE BUG: and so did the sweep' );
 	} );
 
 /* ---------------------------------------------------------------- EXIF */
@@ -10501,6 +10644,9 @@ function nearbyHarness( settings ) {
 		'function Row( job ) { this.job = job; }',
 		'Row.prototype.refreshStatus = function () {};',
 		'Row.prototype.rebuildForm = function () { build( this ); };',
+		// What the bins ask of a row, the real one. These rows draw no menus.
+		cut( '\tRow.prototype.dropMenus = function () {',
+			'\t/**\n\t * Offer the mirrored coordinates' ),
 		// What buildForm does to the strip, the reset at its top included.
 		'function build( row ) { var job = row.job; ( function () {',
 		cut( '\t\t// A rebuild makes a fresh, empty $nearby;', '\t\tvar row = this,' ),
@@ -12603,7 +12749,8 @@ t( 'a removal that is taken back comes back whole', function () {
  * register they share. Each Undo button is a stand-in kept in state.offers,
  * pressed through its click handler, every timer goes to state.timers to be
  * run when the test says, and saveJob() keeps the record as it was at the
- * call, which is what IndexedDB writes.
+ * call, which is what IndexedDB writes. The rows on screen are state.rows,
+ * when a test has any.
  */
 function undoHarness( state ) {
 	var source = fs.readFileSync(
@@ -12621,7 +12768,8 @@ function undoHarness( state ) {
 	state.copies = [];
 	return new Function( 'state', 'lib', [
 		'var STATES = lib.STATES, fullyStashed = lib.fullyStashed,',
-		'    jobs = state.jobs, blobs = state.blobs || {}, rows = {}, aborters = {},',
+		'    jobs = state.jobs, blobs = state.blobs || {}, rows = state.rows || {},',
+		'    aborters = {},',
 		'    noteLines = {}, dialog = null, lastTicked = null,',
 		'    mw = { notify: function ( text ) { state.notices.push( text ); } },',
 		'    document = { createTextNode: function ( text ) { return text; } },',

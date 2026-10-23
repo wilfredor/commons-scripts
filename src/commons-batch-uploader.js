@@ -11220,6 +11220,8 @@
 				if ( rows[ job.id ].objectUrl ) {
 					URL.revokeObjectURL( rows[ job.id ].objectUrl );
 				}
+				// Its menus are not inside the panel. See dropMenus().
+				rows[ job.id ].dropMenus();
 				rows[ job.id ].panel.$element.remove();
 				delete rows[ job.id ];
 			}
@@ -12134,6 +12136,8 @@
 			drop.on( 'click', function () {
 				entry.removed = true;
 				entry.$element.remove();
+				// Its menu of languages is not inside the line. See dropMenus().
+				entry.lang.getMenu().$element.detach();
 				readDescriptions();
 			} );
 			entry.lang.onRealChange( readDescriptions );
@@ -13206,12 +13210,52 @@
 		var openSections = {
 			preview: this.$preview && this.$preview.is( ':visible' )
 		};
+		// Their menus are not in the row, so emptying it leaves them in the
+		// page. Taken out first, while the widgets are still the old ones.
+		this.dropMenus();
 		this.built = false;
 		this.body.$element.empty();
 		this.buildForm();
 		if ( openSections.preview ) {
 			this.$preview.text( buildWikitext( this.job ) ).show();
 		}
+	};
+
+	/**
+	 * Take the menus of this form, and the popup of its calendar, out of the
+	 * page.
+	 *
+	 * OOUI does not draw them inside the row. The combo boxes, the licence
+	 * dropdown and the category box put their menu, and the calendar button
+	 * its popup, in the overlay the whole page shares, so that the list does
+	 * not cut them off as it scrolls. Found 2026-10-23. Emptying the row to
+	 * build its form again, or taking the row off the list, left every one of
+	 * them there, hidden, and each kept its widget, the row and the file in
+	 * memory for as long as the tab stayed open. Every build added another
+	 * set, with a language menu for each line of the description. They are
+	 * only taken out of the page, not torn down, because a template chosen
+	 * from its menu builds the form again from inside that menu's own event,
+	 * and the menu goes on to close itself once the event is over.
+	 */
+	Row.prototype.dropMenus = function () {
+		if ( !this.built ) {
+			return;                          // never drawn, so nothing went there
+		}
+		var parts = ( this.descRows || [] ).map( function ( entry ) {
+			return entry.lang.getMenu();
+		} );
+		parts.push(
+			this.fTemplate && this.fTemplate.getMenu(),
+			this.fNewParam && this.fNewParam.getMenu(),
+			this.fLicense && this.fLicense.dropdownWidget.getMenu(),
+			this.fCats && this.fCats.getMenu(),
+			this.fDatePick && this.fDatePick.getPopup()
+		);
+		parts.forEach( function ( part ) {
+			if ( part ) {
+				part.$element.detach();
+			}
+		} );
 	};
 
 	/**
@@ -14587,7 +14631,16 @@
 				unread++;
 				return;
 			}
-			var day = new Date( file.lastModified ).toISOString().slice( 0, 10 );
+			// The day on this computer's calendar, not the day in UTC. Found
+			// 2026-10-23. A scan saved at half past nine in the evening in
+			// Toronto started as the next day, and a screenshot taken before nine
+			// in the morning in Tokyo as the day before. A PNG, a PDF, a video or
+			// a JPEG whose EXIF gives no date keeps this one, and was published a
+			// day out unless somebody noticed.
+			var saved = new Date( file.lastModified ),
+				day = saved.getFullYear() + '-' +
+					( '0' + ( saved.getMonth() + 1 ) ).slice( -2 ) + '-' +
+					( '0' + saved.getDate() ).slice( -2 );
 			job = {
 				id: id + '|' + Math.random().toString( 36 ).slice( 2, 8 ),
 				identity: id,
@@ -17012,6 +17065,8 @@
 					if ( rows[ j.id ].objectUrl ) {
 						URL.revokeObjectURL( rows[ j.id ].objectUrl );
 					}
+					// And its menus, which are not inside the panel.
+					rows[ j.id ].dropMenus();
 					rows[ j.id ].panel.$element.remove();
 					delete rows[ j.id ];
 				}
