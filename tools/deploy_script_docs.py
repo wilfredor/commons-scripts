@@ -274,6 +274,12 @@ PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[U
 * A file that changed on disk is matched again by its name only when no other file could be meant, so the photograph of another camera with the same name is not given its title and description.
 * Choosing a folder again no longer adds another row for a photograph the folder holds two copies of.
 * The running log appears as soon as it is ticked, and the tab title counts every file published, also those tidied off the list.
+* A copy, or its Undo, now reaches the descriptions and the code tab of a row that is open, and a line taken out in the code tab empties its field.
+* In the copy panel, "A file already on Commons" copies nothing until its page has been read, and a page read for one copy is not used for the next.
+* "Name, numbered" no longer renames a file that is published or being published, and the files after it carry on from its number. A name that ends in a date or a year keeps it.
+* Once a file's publish has been sent, the bin leaves it on the list and says why, since Commons finishes it anyway. Each Undo puts back what its own removal took, even when the same file was removed twice.
+* A category written inside nowiki or pre, as an example in a description, is no longer read as a category of the file.
+* A language box beside a description, emptied by hand, puts back the code it showed while it was empty.
 
 == 17 October 2026 ==
 A thorough review of the tool found a long list of defects. The ones closest to a wrong file page or a lost upload are fixed in this release, and the rest will follow.
