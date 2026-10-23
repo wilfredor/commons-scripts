@@ -436,22 +436,42 @@ t( 'a database row is not proof that the file arrived', function () {
 		'a HEAD that fails for its own reasons must not cause a second upload' );
 } );
 
-t( 'the copy arrow comes off when there is nothing below it', function () {
+t( 'the only file has no copy button, and the arrow is only where a file is below', function () {
 	// Reported 28 September 2026: "mismo con una sola imagen en la lista, el
-	// boton de copiar hacia abajo esta habilitado". A down arrow beside the
-	// only file in the queue says there is a file under it.
-	//
-	// The button stays, because the panel does more than copy downwards: with
-	// a file already on Commons named as the source, the row itself becomes
-	// the destination, which is belowHere() adding `this.down` to the targets
-	// when `external` is set. Only the arrow is a lie, so only the arrow goes.
+	// boton de copiar hacia abajo esta habilitado". The arrow came off then
+	// and the button stayed, for the panel's other source, a file already on
+	// Commons. Asked again on 2026-10-23: the button was still there beside
+	// the only file, and the panel's "Copy from" has gone with that source,
+	// so the button goes too. Run, with a stand-in for the OOUI button.
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
-	var fn = source.slice( source.indexOf( 'Row.prototype.refreshCopyDown =' ),
-		source.indexOf( 'Row.prototype.refreshStatus =' ) );
-	assert.ok( /jobs\.length < 2 \? 0 : null/.test( fn ),
-		'one file in the queue means nothing is below it' );
-	assert.ok( /setLabel\( null \)/.test( fn ), 'and the arrow comes off' );
+	var fn = source.slice( source.indexOf( '\tRow.prototype.refreshCopyDown =' ),
+		source.indexOf( '\tRow.prototype.refreshStatus =' ) );
+	var list = { jobs: [ { id: 'a' } ] },
+		Row = new Function( 'list', 'plural', [
+			'var jobs = list.jobs;',
+			'function Row() {',
+			'    this.copyDown = { shown: true, label: "x", $element: { attr: function () {} },',
+			'        toggle: function ( on ) { this.shown = on; },',
+			'        setLabel: function ( label ) { this.label = label; },',
+			'        setTitle: function ( title ) { this.title = title; } };',
+			'}',
+			fn,
+			'return Row;'
+		].join( '\n' ) )( list, lib.plural ),
+		row = new Row();
+	row.refreshCopyDown();
+	assert.strictEqual( row.copyDown.shown, false,
+		'THE BUG: the only file in the list had a copy button' );
+	list.jobs.push( { id: 'b' } );
+	row.refreshCopyDown();
+	assert.deepStrictEqual( [ row.copyDown.shown, row.copyDown.label ], [ true, '\u2193' ],
+		'with a second file the button is back, arrow and all' );
+	// The hover on the last row counts nothing below it. The button stays
+	// for the files above that can be ticked, and only the arrow goes.
+	row.refreshCopyDown( 0 );
+	assert.deepStrictEqual( [ row.copyDown.shown, row.copyDown.label ], [ true, null ],
+		'the last row keeps the button without the arrow' );
 	// Counting the files below every row on every refresh is quadratic in the
 	// length of the queue, so the refresh asks the free question and the hover
 	// pays for the exact count, which is where it was already being paid.
@@ -2596,7 +2616,7 @@ t( 'asking for a file on Commons copies nothing until it has been read', functio
 	assert.deepStrictEqual( {
 		source: h.panel.plan().source,
 		button: h.panel.apply.label,
-		notice: h.panel.fromField.notices
+		notice: h.panel.ontoField.notices
 	}, {
 		source: null,
 		button: 'Copy',
@@ -2621,65 +2641,54 @@ t( 'asking for a file on Commons copies nothing until it has been read', functio
 	h.panel.nameSeries.setSelected( false );
 	h.panel.refreshLabels();
 	assert.deepStrictEqual( [ h.panel.plan().source, h.panel.apply.label,
-		h.panel.fromField.notices ], [ jobs[ 0 ], 'Copy onto 2 files below it', [] ],
+		h.panel.ontoField.notices ], [ jobs[ 0 ], 'Copy onto 2 files below it', [] ],
 	'"This file" still copies this file' );
 } );
 
-t( 'the only file in the list is not offered a copy downwards', function () {
-	// Asked on 2026-10-23, and on 28 September before it: with one image in
-	// the list, why can it be copied down? The button is there for the two
-	// things one file can still do, take the description of a file already on
-	// Commons or keep its fields as a preset. The panel it opens asked where
-	// to copy to, with both answers empty, offered to number a series, and
-	// Copy answered "Tick the files to copy onto" in a list with nothing else
-	// to tick.
-	var only = { id: 'a', state: lib.STATES.NEW, meta: { filename: 'Plaza.jpg',
-			description: 'Plaza Bolívar', lang: 'es',
-			descriptions: [ { lang: 'es', text: 'Plaza Bolívar' } ] } },
-		state = { jobs: [ only ], ticks: [ 'description' ] },
+t( 'the copy panel copies from the row it was opened on, and asks nothing about it', function () {
+	// Asked on 2026-10-23: the panel is opened from a row, so what it copies
+	// is always that row's file, and "Copy from" was a question in the way.
+	// Its other answer, a file already on Commons, is no longer offered. And
+	// a panel left open while the list goes down to one file is closed, as
+	// that file has no copy button and nothing to copy onto.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var ctor = source.slice( source.indexOf( 'function CopyPanel()' ),
+		source.indexOf( 'function seriesBase' ) );
+	assert.ok( ctor.indexOf( 'this.fromField.$element' ) === -1 &&
+		ctor.indexOf( 'this.fromCommonsField.$element' ) === -1,
+		'THE BUG: the panel asked where it copies from' );
+	// Asked the same day: "Save these fields as a preset" could be just
+	// "Save as preset", on the panel and on the row's form alike.
+	assert.deepStrictEqual( [ ( source.match( /label: 'Save as preset'/g ) || [] ).length,
+		/Save these fields as a preset/.test( source ) ], [ 2, false ] );
+	var summary = source.slice( source.indexOf( '\tfunction updateSummary() {' ),
+		source.indexOf( '\tfunction onWorkspacePage() {' ) );
+	var shown = summary.slice( summary.indexOf( 'dialog.copyPanel.panel.$element.is' ) );
+	assert.ok( /if \( jobs\.length < 2 \) \{\s*dialog\.copyPanel\.toggle\( false \);/
+		.test( shown ), 'an open panel closes when one file is left' );
+	var resume = source.slice( source.indexOf( 'CopyPanel.prototype.resume' ),
+		source.indexOf( 'CopyPanel.prototype.loadExternal' ) );
+	assert.ok( /jobs\.length < 2 \) \{\s*this\.toggle\( false \);/.test( resume ),
+		'and is not opened again after a detour that left one file' );
+
+	// Why Copy cannot work yet is said at the top, where the question was.
+	var empty = { id: 'e', state: lib.STATES.NEW, meta: { filename: 'Empty.jpg' } },
+		other = { id: 'o', state: lib.STATES.NEW, meta: { filename: 'Other.jpg',
+			description: 'Plaza', lang: 'es', descriptions: [ { lang: 'es', text: 'Plaza' } ] } },
+		state = { jobs: [ empty, other ], ticks: [ 'description' ] },
 		h = copyPanelHarness( state ),
-		panel = h.panel;
-	panel.down = only;
-	panel.nameSeries.setSelected( true );  // as a read from Commons ticks it
-	panel.labelTargets();
-	panel.refreshLabels();
-	assert.deepStrictEqual( {
-		onto: panel.ontoField.shown, series: panel.nameSeriesField.shown,
-		numbering: panel.nameSeries.isSelected(), copy: panel.apply.disabled,
-		said: panel.fromField.notices
-	}, {
-		onto: false, series: false, numbering: false, copy: true,
-		said: [ 'This is the only file in the list, so there is nothing to copy ' +
-			'it onto. Its fields can be kept as a preset, or a file already on ' +
-			'Commons can be copied onto it.' ]
-	}, 'THE BUG: it asked where to copy to, and Copy could be pressed' );
-
-	// A page read from Commons is what Copy writes onto this file, and the
-	// button says so.
-	panel.from = 'commons';
-	panel.external = { title: 'File:Plaza Bolívar de Caracas 01.jpg',
-		meta: { description: 'Plaza Bolívar de Caracas', lang: 'es',
-			descriptions: [ { lang: 'es', text: 'Plaza Bolívar de Caracas' } ] } };
-	panel.labelTargets();
-	panel.refreshLabels();
-	assert.deepStrictEqual( { copy: panel.apply.disabled, label: panel.apply.label,
-		said: panel.fromField.notices },
-	{ copy: false, label: 'Copy onto this file', said: [] } );
-	panel.run();
-	assert.deepStrictEqual( [ only.meta.description, only.meta.filename ],
-		[ 'Plaza Bolívar de Caracas', 'Plaza.jpg' ],
-	'the description arrives and the name stays as it was' );
-
-	// A second file in the list brings both questions back.
-	state.jobs.push( { id: 'b', state: lib.STATES.NEW, meta: { filename: 'Two.jpg' } } );
-	panel.external = null;
-	panel.from = 'here';
-	panel.labelTargets();
-	panel.refreshLabels();
-	assert.deepStrictEqual( { onto: panel.ontoField.shown,
-		series: panel.nameSeriesField.shown, copy: panel.apply.disabled,
-		label: panel.apply.label },
-	{ onto: true, series: true, copy: false, label: 'Copy onto 1 file below it' } );
+		nothing = 'There is nothing on this file to copy yet. Describe it first.';
+	h.panel.down = empty;
+	h.panel.labelTargets();
+	h.panel.refreshLabels();
+	assert.deepStrictEqual( h.panel.ontoField.notices, [ nothing ],
+		'no word of a file on Commons, which is not offered' );
+	h.panel.run();
+	assert.deepStrictEqual( [ state.notices.map( function ( notice ) {
+		return notice.text;
+	} ), other.meta.description ], [ [ nothing ], 'Plaza' ],
+	'and Copy says the same, writing nothing' );
 } );
 
 t( 'copying from a page on Commons leaves alone what the page does not say', function () {
@@ -2980,9 +2989,8 @@ t( 'a file that holds only what every new file is given is not a source', functi
 	h.panel.labelTargets();
 	h.panel.refreshLabels();
 	assert.deepStrictEqual( [ h.panel.plan().source, h.panel.apply.label,
-		h.panel.fromField.notices ], [ null, 'Copy', [ 'There is nothing on this ' +
-		'file to copy yet. Describe it, or take the other answer and name a file ' +
-		'on Commons.' ] ], 'the panel says so before anything is pressed' );
+		h.panel.ontoField.notices ], [ null, 'Copy', [ 'There is nothing on this ' +
+		'file to copy yet. Describe it first.' ] ], 'the panel says so before anything is pressed' );
 	h.panel.run();
 	assert.deepStrictEqual( [ JSON.stringify( jobs ), state.notices[ 0 ].type ],
 		[ was, 'warn' ], 'and Copy writes nothing over the described files' );
@@ -16410,15 +16418,11 @@ t( 'the copy panel asks two questions and both look like questions', function ()
 	assert.ok( /label: 'Copy from', align: 'top'/.test( ctor ) &&
 		/label: 'Copy onto', align: 'top'/.test( ctor ),
 		'two questions, asked the same way' );
-	// Order on screen: from where, then onto what, then which fields.
-	var fromAt = ctor.indexOf( 'this.fromField.$element' ),
-		ontoAt = ctor.indexOf( 'this.ontoField.$element' ),
+	// Order on screen: onto what, then which fields. The question of where it
+	// copies from was taken off on 2026-10-23, see the test of that name.
+	var ontoAt = ctor.indexOf( 'this.ontoField.$element' ),
 		fieldsAt = ctor.indexOf( 'this.fieldset.$element' );
-	assert.ok( fromAt !== -1 && ontoAt > fromAt && fieldsAt > ontoAt,
-		'the source, then the destination, then the fields' );
-	assert.ok( ctor.indexOf( 'this.fromCommonsField.$element' ) > fromAt &&
-		ctor.indexOf( 'this.fromCommonsField.$element' ) < ontoAt,
-		'and the name box sits with the answer it belongs to' );
+	assert.ok( ontoAt !== -1 && fieldsAt > ontoAt, 'the destination, then the fields' );
 	// Opening it is always about the row it was opened on.
 	var toggle = source.slice( source.indexOf( 'CopyPanel.prototype.toggle' ),
 		source.indexOf( 'CopyPanel.prototype.loadExternal' ) );
@@ -16450,8 +16454,8 @@ t( 'nothing restates the controls in a sentence above them', function () {
 		.test( labels ), 'what Copy will do is written on Copy' );
 	assert.ok( /this\.fromRow\.setLabel\([\s\S]{0,120}named/.test( labels ),
 		'the source names the file it means, on the answer that means it' );
-	assert.ok( /this\.fromField\.setNotices\(/.test( labels ),
-		'and why it cannot work yet is said where the answer is given' );
+	assert.ok( /this\.ontoField\.setNotices\(/.test( labels ),
+		'and why it cannot work yet is said at the top of the panel' );
 } );
 
 t( 'everything that opens the preset panel says where', function () {

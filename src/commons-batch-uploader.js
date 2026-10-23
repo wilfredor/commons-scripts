@@ -11383,16 +11383,26 @@
 	 *  whole queue.
 	 */
 	Row.prototype.refreshCopyDown = function ( counted ) {
-		var below = counted === undefined ?
-			( jobs.length < 2 ? 0 : null ) : counted;
+		// Not there at all beside the only file in the list. Asked again on
+		// 2026-10-23, after the arrow alone had come off on 28 September. With
+		// one image there is nothing to copy it onto, and the panel no longer
+		// reads a file already on Commons, which is what kept the button
+		// there. Its fields can still be kept as a preset from its own form.
+		var alone = jobs.length < 2;
+		this.copyDown.toggle( !alone );
+		if ( alone ) {
+			return;
+		}
+		var below = counted === undefined ? null : counted;
 		if ( below === 0 ) {
-			// null, not '': OOUI takes null as "no label at all" and leaves
-			// the icon standing on its own.
+			// The last row, with files above it that can be ticked. null, not
+			// '': OOUI takes null as "no label at all" and leaves the icon
+			// standing on its own.
 			this.copyDown.setLabel( null );
-			this.copyDown.setTitle( 'Copy metadata into this file from a file ' +
-				'already on Commons, or save its fields as a preset' );
+			this.copyDown.setTitle( 'Copy metadata from this file onto the files ' +
+				'you tick, choosing which fields' );
 			this.copyDown.$element.attr( 'aria-label',
-				'Copy metadata into this file from another file' );
+				'Copy metadata from this file to others' );
 			return;
 		}
 		this.copyDown.setLabel( '\u2193' );
@@ -12623,7 +12633,7 @@
 		// and knowing that only the first tick counted. The fields it saves
 		// are on this screen, under this button, on the file being looked at.
 		var presetFromThis = new OO.ui.ButtonWidget( {
-			label: 'Save these fields as a preset', framed: false, icon: 'bookmark',
+			label: 'Save as preset', framed: false, icon: 'bookmark',
 			title: 'Open a new preset filled in from this file. Nothing is ' +
 				'saved until you name it and press Save, and the file itself ' +
 				'is not changed.'
@@ -13298,7 +13308,7 @@
 		// whole file cannot do: "just the licence and the author" is a useful
 		// preset and "everything this photograph happens to say" is not.
 		this.keep = new OO.ui.ButtonWidget( {
-			label: 'Save these fields as a preset', framed: false, icon: 'bookmark',
+			label: 'Save as preset', framed: false, icon: 'bookmark',
 			title: 'Open a new preset holding the fields ticked above, taken ' +
 				'from the file this panel is copying from. Nothing is saved ' +
 				'until you name it and press Save.'
@@ -13455,9 +13465,13 @@
 		// panel take the focus when it opens so the next Tab is inside it and
 		// a screen reader reads it out.
 		this.panel.$element.attr( 'tabindex', '-1' );
+		// No "Copy from". Asked on 2026-10-23: the panel is opened from a row,
+		// so what it copies is always that row's file, and a question with one
+		// answer that matters is a question in the way. Reading a file already
+		// on Commons was its other answer, and fromField, fromCommonsField and
+		// loadExternal() behind it are left in place, unused, until it is
+		// decided whether that comes back as an action of its own.
 		this.panel.$element.append(
-			this.fromField.$element,
-			this.fromCommonsField.$element,
 			this.ontoField.$element,
 			this.$tick,
 			this.fieldset.$element,
@@ -13684,7 +13698,7 @@
 	CopyPanel.prototype.resume = function () {
 		// A file taken out of the queue during the detour is not a file to
 		// come back to, and the panel has nothing left to be about.
-		if ( this.down && jobs.indexOf( this.down ) === -1 ) {
+		if ( this.down && jobs.indexOf( this.down ) === -1 || jobs.length < 2 ) {
 			this.toggle( false );
 			return;
 		}
@@ -13963,22 +13977,7 @@
 	CopyPanel.prototype.refreshLabels = function () {
 		var plan = this.plan(),
 			here = this.down && this.down.meta,
-			named = here && ( this.down.meta.filename || this.down.name ),
-			// The only file in the list. Found 2026-10-23, when it was asked
-			// why one image could still be copied down. With nothing else in
-			// the list there is nowhere to copy it to, and the panel is there
-			// for the two things one file can still do: take the description
-			// of a file already on Commons, or keep its fields as a preset.
-			// So where to copy to and the numbering of a series are not
-			// asked, and Copy waits for a page read from Commons, which it
-			// copies onto this file.
-			alone = !!this.down && jobs.length === 1 && jobs[ 0 ] === this.down;
-		this.ontoField.toggle( !alone );
-		this.nameSeriesField.toggle( !alone );
-		if ( alone ) {
-			this.nameSeries.setSelected( false );
-		}
-		this.apply.setDisabled( alone && !plan.targets.length );
+			named = here && ( this.down.meta.filename || this.down.name );
 		// The answer names the file it means. "This file" alone is true but
 		// makes you look up to check which file that is.
 		this.fromRow.setLabel( named ?
@@ -14003,17 +14002,13 @@
 			( this.nameSeries.isSelected() ? ', which this fixes.' :
 				', so this is worth ticking.' )
 		] : [] );
-		// Why Copy cannot work yet, said where the missing answer is given.
-		this.fromField.setNotices( plan.source ? ( alone && !plan.targets.length ? [
-			'This is the only file in the list, so there is nothing to copy it ' +
-				'onto. Its fields can be kept as a preset, or a file already on ' +
-				'Commons can be copied onto it.'
-		] : [] ) : [
+		// Why Copy cannot work yet, said at the top of the panel, which is where
+		// the question of what it copies from used to be.
+		this.ontoField.setNotices( plan.source ? [] : [
 			this.from === 'commons' ?
 				'Nothing has been read from Commons yet. Name the file and press "Read it".' :
 			this.down && !hasCopyableMeta( this.down.meta ) ?
-				'There is nothing on this file to copy yet. Describe it, or ' +
-					'take the other answer and name a file on Commons.' :
+				'There is nothing on this file to copy yet. Describe it first.' :
 				'Nothing to copy from.'
 		] );
 		// What pressing it will do, on the thing that will do it.
@@ -14040,8 +14035,7 @@
 		if ( !source ) {
 			mw.notify( this.from === 'commons' ?
 				'Nothing has been read from Commons yet. Name the file and press "Read it".' :
-				'There is nothing on this file to keep yet. Describe it, ' +
-					'or name a file already on Commons above and press "Read it".',
+				'There is nothing on this file to keep yet. Describe it first.',
 				{ type: 'warn' } );
 			return;
 		}
@@ -14079,8 +14073,7 @@
 		if ( !source ) {
 			mw.notify( this.from === 'commons' ?
 				'Nothing has been read from Commons yet. Name the file and press "Read it".' :
-				'There is nothing on this file to copy yet. Describe it, ' +
-					'or name a file already on Commons above and press "Read it".',
+				'There is nothing on this file to copy yet. Describe it first.',
 				{ type: 'warn' } );
 			return;
 		}
@@ -14808,8 +14801,14 @@
 		// destination and says how many there are. A count written when it
 		// opened would be a lie by the time anybody pressed Copy.
 		if ( dialog.copyPanel && dialog.copyPanel.panel.$element.is( ':visible' ) ) {
-			dialog.copyPanel.labelTargets();
-			dialog.copyPanel.refreshLabels();
+			// Closed once a single file is left, which has nothing to copy
+			// onto and no copy button beside it, see refreshCopyDown().
+			if ( jobs.length < 2 ) {
+				dialog.copyPanel.toggle( false );
+			} else {
+				dialog.copyPanel.labelTargets();
+				dialog.copyPanel.refreshLabels();
+			}
 		}
 		if ( dialog.publishSelectedButton ) {
 			dialog.publishSelectedButton.setDisabled( !selected );
@@ -15541,8 +15540,8 @@
 			// applying one, and the default preset is never in it. Found
 			// 2026-10-23, when it was asked why someone with no presets was
 			// shown an empty list of them. Presets are made in Settings, with
-			// "New preset", and out of a described file, with "Save these
-			// fields as a preset" in its copy panel.
+			// "New preset", and out of a described file, with "Save as preset"
+			// in its form.
 			var applicable = !dlg.presetButton || applicablePresets().length > 0;
 			if ( dlg.presetButton ) {
 				dlg.presetButton.toggle( applicable );
@@ -16278,8 +16277,8 @@
 							'shown and nothing will be written over them. ' +
 							'Reload the page to try again.' :
 						'You have none to apply yet. Describe one file the way ' +
-							'you like it, open it, and press "Save these fields ' +
-							'as a preset" under its fields, or press + above to ' +
+							'you like it, open it, and press "Save as preset" ' +
+							'under its fields, or press + above to ' +
 							'write one from scratch. The default one is not here ' +
 							'because every new file already starts from it.' ) );
 			}
