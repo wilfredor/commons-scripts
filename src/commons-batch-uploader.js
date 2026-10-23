@@ -1868,6 +1868,30 @@
 	}
 
 	/**
+	 * Whether a file waits for a description before it can be published.
+	 *
+	 * In every state it can wait in, and not only before its bytes are sent.
+	 * Found 2026-10-23. Sending ahead of time takes a file to the server
+	 * described or not, and the row and the summary asked this only of a file
+	 * not sent yet. Ten files nobody had described read as "10 waiting to be
+	 * published" once their bytes were up, every row said nothing, and Publish
+	 * said nothing was ready rather than that they needed describing. The
+	 * test is the one eligible() makes, so a page written by hand counts as
+	 * described.
+	 *
+	 * @param {Object} job
+	 * @return {boolean}
+	 */
+	function needsDescription( job ) {
+		if ( job.cancelled || hasDescription( job.meta ) || ( job.meta.raw || '' ).trim() ) {
+			return false;
+		}
+		return job.state === STATES.NEW || job.state === STATES.STASHED ||
+			job.state === STATES.ERROR ||
+			( job.state === STATES.UPLOADING && !!prestashing[ job.id ] );
+	}
+
+	/**
 	 * Whether a list of descriptions says nothing in any language.
 	 *
 	 * Such a list is not empty to a test that only counts entries, and it is
@@ -10832,6 +10856,45 @@
 		}
 	}
 
+	/*
+	 * How many loops over the rows are changing ticks right now, and whether
+	 * a tick inside one of them asked for the summary to be drawn again.
+	 *
+	 * Every tick draws the summary, and drawing it reads the whole list
+	 * several times over. Found 2026-10-23. The box above the list, a
+	 * shift-click, the naming remedy in the bar and the filter unticking the
+	 * rows it hides each changed one row at a time, so ticking a thousand
+	 * files drew the summary a thousand times and the page stood still for
+	 * seconds. A loop draws it once, after its last row.
+	 */
+	var ticksHeld = 0,
+		summaryOwed = false;
+
+	/**
+	 * Change the ticks of many rows, and draw the summary once afterwards.
+	 *
+	 * Drawn before this returns rather than on a timer, since what runs next
+	 * may read it. The naming remedy in the bar opens the naming panel
+	 * straight after its ticks, and the count above the list and the naming
+	 * button have to agree with them by then. A loop inside another draws
+	 * nothing of its own, and a change that throws still has what it changed
+	 * drawn. A single box ticked by hand draws at once, as it always did.
+	 *
+	 * @param {Function} change
+	 */
+	function ticksAtOnce( change ) {
+		ticksHeld++;
+		try {
+			change();
+		} finally {
+			ticksHeld--;
+			if ( !ticksHeld && summaryOwed ) {
+				summaryOwed = false;
+				updateSummary();
+			}
+		}
+	}
+
 	/**
 	 * One file in the batch. The metadata form is built on first expansion:
 	 * a 300-file batch would otherwise mean building 2000 widgets up front,
@@ -10859,7 +10922,12 @@
 				row.job.publishNow = false;
 				saveJob( row.job );
 			}
-			updateSummary();                 // the toolbar depends on the selection
+			// Once for a whole loop of ticks, see ticksAtOnce().
+			if ( ticksHeld ) {
+				summaryOwed = true;
+			} else {
+				updateSummary();             // the toolbar depends on the selection
+			}
 		} );
 		// Shift-click ticks everything between the last click and this one.
 		this.check.$input.on( 'click', function ( e ) {
@@ -10872,16 +10940,18 @@
 					// re-reads the input before answering. Checked against the
 					// deployed OOUI on 2026-08-27.
 					state = row.check.isSelected();
-				jobs.slice( from, to + 1 ).forEach( function ( j ) {
-					// Only the rows on screen. Found 2026-10-23. With the
-					// filter showing three rows, a shift-click from the first
-					// to the last ticked the hundred and fifteen hidden between
-					// them too, and the next Publish, rename or bin took them
-					// all. A hidden row is never ticked, which is why the
-					// filter unticks the rows it hides.
-					if ( rows[ j.id ] && shownByFilter( j ) ) {
-						rows[ j.id ].check.setSelected( state );
-					}
+				ticksAtOnce( function () {
+					jobs.slice( from, to + 1 ).forEach( function ( j ) {
+						// Only the rows on screen. Found 2026-10-23. With the
+						// filter showing three rows, a shift-click from the first
+						// to the last ticked the hundred and fifteen hidden between
+						// them too, and the next Publish, rename or bin took them
+						// all. A hidden row is never ticked, which is why the
+						// filter unticks the rows it hides.
+						if ( rows[ j.id ] && shownByFilter( j ) ) {
+							rows[ j.id ].check.setSelected( state );
+						}
+					} );
 				} );
 				// A shift-click across a list also selects the text in it,
 				// which looks like something went wrong.
@@ -11596,9 +11666,23 @@
 		return null;
 	}
 
-	/** How many files each cause is holding up, counted once per redraw. */
+	/**
+	 * How many files each cause is holding up, counted once per redraw.
+	 *
+	 * And the rows whose line has just come to be said by enough rows to
+	 * collapse, or has just stopped being, are drawn again. A row decides
+	 * when it is drawn, on the count of the redraw before, and nothing else
+	 * draws the others. Found 2026-10-23. Four files stopped by one error,
+	 * one after another, each saw three or fewer and kept the whole sentence
+	 * under a bar saying the rows no longer repeat it, and when one of four
+	 * collapsed rows was removed the bar dropped the sentence while the other
+	 * three went on saying only "Stopped". Only those rows, since this runs
+	 * on every redraw. A row drawn here because something changed it without
+	 * drawing it may come out saying something else, and the next redraw
+	 * counts that.
+	 */
 	function tallyCauses() {
-		var out = {}, lines = {};
+		var out = {}, lines = {}, before = lineCounts;
 		jobs.forEach( function ( job ) {
 			var c = causeOf( job );
 			if ( c ) {
@@ -11611,6 +11695,13 @@
 		} );
 		sharedCauses = out;
 		lineCounts = lines;
+		jobs.forEach( function ( job ) {
+			var line = noteLines[ job.id ];
+			if ( line && rows[ job.id ] && ( before[ line ] >= SHARED_CAUSE_MIN ) !==
+				( lines[ line ] >= SHARED_CAUSE_MIN ) ) {
+				rows[ job.id ].refreshStatus();
+			}
+		} );
 	}
 
 	/**
@@ -11737,13 +11828,16 @@
 		}
 		if ( !bound && fullyStashed( job ) && job.state !== STATES.DONE ) {
 			// Commons keeps a stashed file for two days. Saying so is the
-			// difference between "no rush" and losing the transfer.
-			notes.push( 'Already uploaded, waiting to be published' );
+			// difference between "no rush" and losing the transfer. Not
+			// "waiting to be published" of a file that waits for its
+			// description first, which the next note says.
+			notes.push( needsDescription( job ) ? 'Already uploaded, not published yet' :
+				'Already uploaded, waiting to be published' );
 		}
 		// The queue silently refuses to start a file with no description, which
-		// looks like a broken Publish button. Say so instead.
-		if ( job.state === STATES.NEW && !hasDescription( job.meta ) &&
-			!( job.meta.raw || '' ).trim() ) {
+		// looks like a broken Publish button. Say so instead, and also once its
+		// bytes have gone ahead of time, see needsDescription().
+		if ( needsDescription( job ) ) {
 			notes.push( 'Needs a description' );
 		}
 		// The chip already says "not sent yet"; repeating it in words next to it
@@ -15019,14 +15113,24 @@
 			count[ STATES[ k ] ] = 0;
 		} );
 		var unbound = 0, undescribed = 0, heldNames = 0, refused = 0, unlicensed = 0,
-			heldTemplates = 0;
+			heldTemplates = 0,
+			// Of the files sent ahead of time, those that wait for a description.
+			sentUndescribed = { uploading: 0, stashed: 0 };
 		jobs.forEach( function ( j ) {
 			count[ j.state ] = ( count[ j.state ] || 0 ) + 1;
 			if ( !blobs[ j.id ] && j.state !== STATES.DONE && !fullyStashed( j ) ) {
 				unbound++;
 			}
-			if ( j.state === STATES.NEW && !hasDescription( j.meta ) ) {
+			// Wherever its bytes are, see needsDescription(), and said once, as
+			// the thing it waits for. A file whose bytes are up or going up is
+			// left out of "waiting to be published" and "uploading", or the
+			// clauses add up to more files than the list holds, and a stopped
+			// one is under "need attention" already.
+			if ( needsDescription( j ) && j.state !== STATES.ERROR ) {
 				undescribed++;
+				if ( j.state !== STATES.NEW ) {
+					sentUndescribed[ j.state ]++;
+				}
 			}
 			// Held the way eligible() holds it, a yes given over a file that is
 			// not the user's own included.
@@ -15038,9 +15142,11 @@
 			// What eligible() still refuses in a file that none of the counts
 			// above has taken, so that no file is counted twice. A stopped file
 			// is under "need attention" already, and one sent ahead of time
-			// under "waiting to be published".
+			// under "waiting to be published". A page written by hand is not
+			// waiting for a description, so it is counted here when its name
+			// is refused, rather than nowhere.
 			if ( j.state === STATES.NEW && !j.cancelled && !heldByName &&
-				hasDescription( j.meta ) && ( blobs[ j.id ] || fullyStashed( j ) ) ) {
+				!needsDescription( j ) && ( blobs[ j.id ] || fullyStashed( j ) ) ) {
 				if ( j.nameProblem ) {
 					refused++;
 				} else if ( !licenseWikitext( j.meta ) && !( j.meta.raw || '' ).trim() ) {
@@ -15055,8 +15161,8 @@
 		var totals = {
 			total: jobs.length,
 			done: count.done,
-			inFlight: count.uploading + count.publishing,
-			stashed: count.stashed,
+			inFlight: count.uploading + count.publishing - sentUndescribed.uploading,
+			stashed: count.stashed - sentUndescribed.stashed,
 			error: count.error,
 			undescribed: undescribed,
 			unbound: unbound,
@@ -15215,16 +15321,41 @@
 			if ( sharedCauses[ key ] < SHARED_CAUSE_MIN ) {
 				return;
 			}
-			var one = null;
+			// What its rows stopped saying, which is a line four rows or more
+			// say word for word, see refreshStatus(), and each such line once.
+			// Found 2026-10-23. This quoted the whole line of the first file
+			// with the cause, and a line carries whatever else is true of that
+			// one file. Ten files nobody had described were all said to be sent
+			// ahead of time while one was, or to have a name deleted twice
+			// before because one had, and once the first had nothing else to
+			// say the group left the bar while nine rows still named it. A
+			// cause whose rows all still explain it is left to them.
+			var lines = [],
+				label = '';
 			jobs.forEach( function ( job ) {
-				var c = causeOf( job );
-				if ( !one && c && c.key === key ) {
-					one = job;
+				var c = causeOf( job ) || {},
+					line = noteLines[ job.id ];
+				if ( c.key !== key ) {
+					return;
+				}
+				label = c.label;
+				if ( line && lineCounts[ line ] >= SHARED_CAUSE_MIN &&
+					lines.indexOf( line ) === -1 ) {
+					lines.push( line );
 				}
 			} );
-			if ( one && noteLines[ one.id ] ) {
-				shared.push( { key: key, n: sharedCauses[ key ],
-					text: noteLines[ one.id ] } );
+			if ( lines.length ) {
+				shared.push( { key: key, n: sharedCauses[ key ], text: lines.join( ' / ' ),
+					named: true } );
+			} else if ( remedyFor( key ) ) {
+				// Unless the group has a way out. Two files that want one name,
+				// or a name taken on Commons, each say which name and whose, so
+				// no two rows say the same and none collapsed. Left to them, the
+				// group left the bar with the one button that names them all.
+				// It stays, under the name of its cause, which is true of them
+				// all.
+				shared.push( { key: key, n: sharedCauses[ key ], text: label,
+					named: false } );
 			}
 		} );
 		shared.sort( function ( a, b ) {
@@ -15240,7 +15371,9 @@
 		} else if ( shared.length ) {
 			notice = { type: 'warn', groups: shared, text: shared.map( function ( g ) {
 				return plural( g.n, 'file' ) + ': ' + g.text;
-			} ).join( '  ·  ' ) + '  The rows name it rather than repeating it.' };
+			} ).join( '  ·  ' ) + ( shared.some( function ( g ) {
+				return g.named;
+			} ) ? '  The rows name it rather than repeating it.' : '' ) };
 		} else if ( count.error ) {
 			// "3 need attention" is a count, not a reason. The bar says what
 			// KIND of attention, because the three kinds have three different
@@ -15360,13 +15493,16 @@
 								return ( causeOf( j ) || {} ).key === g.key;
 							} );
 							// As the tool, so a file asked for by Publish
-							// stays asked for when its tick goes.
-							asTool( function () {
-								jobs.forEach( function ( j ) {
-									if ( rows[ j.id ] ) {
-										rows[ j.id ].check
-											.setSelected( mine.indexOf( j ) !== -1 );
-									}
+							// stays asked for when its tick goes. Drawn once
+							// for them all, before the panel opens on them.
+							ticksAtOnce( function () {
+								asTool( function () {
+									jobs.forEach( function ( j ) {
+										if ( rows[ j.id ] ) {
+											rows[ j.id ].check
+												.setSelected( mine.indexOf( j ) !== -1 );
+										}
+									} );
 								} );
 							} );
 							mw.notify( 'Ticked ' + plural( mine.length, 'file' ) +
@@ -16951,7 +17087,7 @@
 			var on = dlg.onlyProblems.getValue(),
 				// What is being typed into, when the marking asks, see below.
 				focused = keepFocused && document.activeElement;
-			jobs.forEach( function ( job ) {
+			function showOrHide( job ) {
 				if ( !rows[ job.id ] ) {
 					return;
 				}
@@ -17004,6 +17140,11 @@
 						rows[ job.id ].check.setSelected( false );
 					} );
 				}
+			}
+			// The rows it unticks are drawn into the summary once, after the
+			// last of them, see ticksAtOnce().
+			ticksAtOnce( function () {
+				jobs.forEach( showOrHide );
 			} );
 			// The copy panel counts only the rows shown, so what it says it
 			// will write to changes with them. Switching the filter does not
@@ -17815,14 +17956,17 @@
 				dlg.unaskRemoveList();       // a question nobody is answering
 			}
 			var on = dlg.headSelectAll.isSelected();
-			jobs.forEach( function ( job ) {
-				// Only what is on screen: with the filter on, this box means
-				// "these", not "the three hundred behind them".
-				if ( rows[ job.id ] && rows[ job.id ].panel.$element.is( ':visible' ) ) {
-					rows[ job.id ].check.setSelected( on );
-				}
+			// The summary is drawn once, when the last row has changed, see
+			// ticksAtOnce().
+			ticksAtOnce( function () {
+				jobs.forEach( function ( job ) {
+					// Only what is on screen: with the filter on, this box means
+					// "these", not "the three hundred behind them".
+					if ( rows[ job.id ] && rows[ job.id ].panel.$element.is( ':visible' ) ) {
+						rows[ job.id ].check.setSelected( on );
+					}
+				} );
 			} );
-			updateSummary();
 		} );
 		// The bin stands beside the select-all box, in the same column as the
 		// per-row bins, so it acts on what is TICKED, the rule every list with

@@ -3772,16 +3772,22 @@ t( 'a held file is counted, so a queue that stops says why', function () {
  * The line updateSummary() writes, from the counting it really does. Cut out
  * of the source up to where the line is set, because everything after that
  * is buttons. The three helpers it calls are the simplest true versions.
+ * needsDescription() is the real one, which the rows ask too, and
+ * `prestashing` names the files being sent ahead of time.
  */
-function summaryLine( jobs, blobs ) {
+function summaryLine( jobs, blobs, prestashing ) {
 	var source = fs.readFileSync(
 			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
 		from = source.indexOf( '\tfunction updateSummary() {' ),
-		to = source.indexOf( '\t\tdialog.summary.setLabel( summaryText( totals ) );' );
+		to = source.indexOf( '\t\tdialog.summary.setLabel( summaryText( totals ) );' ),
+		needs = source.indexOf( '\tfunction needsDescription( job ) {' ),
+		needsEnd = source.indexOf( '\t/**\n\t * Whether a list of descriptions says nothing', needs );
 	assert.ok( from !== -1 && to > from, 'could not cut updateSummary' );
-	return new Function( 'jobs', 'blobs', 'lib', [
+	assert.ok( needs !== -1 && needsEnd > needs, 'could not cut needsDescription' );
+	return new Function( 'jobs', 'blobs', 'lib', 'prestashing', [
 		'var dialog = { summary: {} }, STATES = lib.STATES, summaryText = lib.summaryText,',
 		'    copyAlone = true, rows = {};',
+		source.slice( needs, needsEnd ),
 		'function fullyStashed( job ) { return !!job.filekey && !job.offset; }',
 		'function hasDescription( meta ) { return !!meta.description; }',
 		'function licenseWikitext( meta ) { return meta.licence || \'\'; }',
@@ -3793,7 +3799,7 @@ function summaryLine( jobs, blobs ) {
 		source.slice( from, to ),
 		'return summaryText( totals ); }',
 		'return updateSummary();'
-	].join( '\n' ) )( jobs, blobs, lib );
+	].join( '\n' ) )( jobs, blobs, lib, prestashing || {} );
 }
 
 t( 'a batch that nothing can start is not called ready to upload', function () {
@@ -3845,6 +3851,95 @@ t( 'a batch that nothing can start is not called ready to upload', function () {
 		'1 held until its name changes · 1 would be refused by Commons' );
 	assert.strictEqual( lib.summaryText( { total: 2, refused: 2, unlicensed: 1 } ),
 		'2 files · 2 would be refused by Commons · 1 still needs a licence' );
+} );
+
+t( 'a file sent ahead of time without a description still says it needs one', function () {
+	// Found 2026-10-23. Sending ahead of time is on by default and takes a
+	// file to the server described or not, and only a file not sent yet was
+	// counted, or told on its row, as needing a description. Ten files
+	// nobody had described read "10 files · 10 waiting to be published" once
+	// their bytes were up, every row said nothing, no bar said anything, and
+	// Publish said nothing was ready instead of asking for descriptions.
+	function file( id, state, extra ) {
+		var job = { id: id, state: state, filekey: state === 'new' ? null : 'k-' + id,
+			meta: { licence: 'cc-zero' } };
+		Object.keys( extra || {} ).forEach( function ( key ) {
+			job[ key ] = extra[ key ];
+		} );
+		return job;
+	}
+	var ten = [], bound = {};
+	for ( var i = 0; i < 10; i++ ) {
+		ten.push( file( 'f' + i, 'stashed' ) );
+		bound[ 'f' + i ] = true;
+	}
+	assert.strictEqual( summaryLine( ten, bound ), '10 files · 10 still need a description',
+		'THE BUG: it said "10 waiting to be published"' );
+
+	// Each file said once, under the one thing it waits for, so the clauses
+	// never add up to more files than the list holds.
+	var described = { description: 'Plaza Bolivar', licence: 'cc-zero' },
+		byHand = { raw: '== a page written by hand ==' },
+		list = [
+			file( 'sending', 'uploading' ),
+			file( 'going', 'uploading', { meta: described } ),
+			file( 'publish', 'uploading' ),
+			file( 'ready', 'stashed', { meta: described } ),
+			file( 'bare', 'stashed' ),
+			file( 'stopped', 'error', { error: 'Commons could not store the file' } ),
+			file( 'fresh', 'new' ),
+			file( 'written', 'new', { meta: byHand } ),
+			file( 'refused', 'new', { meta: byHand, nameProblem: 'Commons refuses this name' } )
+		],
+		all = {};
+	list.forEach( function ( job ) {
+		all[ job.id ] = true;
+	} );
+	assert.strictEqual( summaryLine( list, all, { sending: true, going: true } ),
+		'9 files · 2 uploading · 1 waiting to be published · 1 needs attention · ' +
+		'3 still need a description · 1 would be refused by Commons',
+		'one being sent ahead of time is counted as needing a description, one ' +
+		'whose publish is going up is not, and a page written by hand is described' );
+
+	// The rows say it, and so do the bar and Publish, which read the same
+	// test. See causesHarness() further down.
+	var h = causesHarness( { jobs: ten.map( function ( job ) {
+		job.meta.filename = 'Plaza Bolivar ' + job.id + '.jpg';
+		return job;
+	} ), blobs: bound } );
+	h.drawAll();
+	h.summary();
+	assert.deepStrictEqual( ten.map( function ( job ) {
+		return h.line( job.id );
+	} ), ten.map( function () {
+		return 'Needs a description';
+	} ), 'THE BUG: every row said nothing' );
+	assert.deepStrictEqual( [ h.dialog.summary.label, h.dialog.startButton.title,
+		h.dialog.notice.shown, h.dialog.notice.label ],
+	[ '10 files · 10 still need a description',
+		'A file needs a description before it can be sent', true,
+		'10 files: Needs a description  The rows name it rather than repeating it.' ],
+	'THE BUG: Publish said nothing was ready, and no bar said why' );
+
+	// A row with no copy of its file on this computer says its bytes are up,
+	// without saying it waits only to be published.
+	var away = file( 'away', 'stashed', { meta: { filename: 'Away.jpg' } } ),
+		gone = file( 'gone', 'stashed', { meta: { filename: 'Gone.jpg',
+			description: 'Plaza Bolivar' } } ),
+		up = file( 'up', 'uploading', { meta: { filename: 'Up.jpg' } } ),
+		page = file( 'page', 'stashed', { meta: { filename: 'Page.jpg',
+			raw: '== a page written by hand ==' } } ),
+		g = causesHarness( { jobs: [ away, gone, up, page ], blobs: { up: true },
+			prestashing: { up: true } } );
+	g.drawAll();
+	assert.deepStrictEqual( [ g.line( 'away' ), g.line( 'gone' ), g.line( 'up' ),
+		g.line( 'page' ) ], [
+		'Already uploaded, not published yet · Needs a description',
+		'Already uploaded, waiting to be published',
+		'Needs a description · Sending the file ahead of time, nothing is published ' +
+			'until you press Publish',
+		'Already uploaded, waiting to be published · Page written by hand' ],
+	'each row says what it waits for, and a page written by hand waits for nothing' );
 } );
 
 /* ------------------------------------------------------- default language */
@@ -9750,6 +9845,400 @@ t( 'one problem holding up many files says itself once', function () {
 		'and says so, since changing a selection under somebody has to be told' );
 } );
 
+/**
+ * The rows' notes, the causes they are counted under and the bar above the
+ * list, run rather than read.
+ *
+ * Row.prototype.refreshStatus(), causeOf(), tallyCauses(), the whole of
+ * updateSummary(), needsDescription() and removeJobs() are cut out of the
+ * source. A row is made of stand-ins that keep what they were last given,
+ * the notes line, its title, whether it is the short form and the row's
+ * aria attributes, and the bar and the buttons keep their labels and
+ * titles. What the notes would ask of the wiki is answered "nothing to
+ * say", except the coordinates, which a job asks for with `coordsEdited`.
+ * `drawn` counts the rows drawn, and setState() draws as the real one
+ * does, the row first and the summary after it.
+ */
+function causesHarness( state ) {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	// A node that keeps what it is given and gives itself back, which is all
+	// the rows and the bar ask of jQuery here.
+	function el() {
+		var node = { textValue: '', attrs: {}, classes: {}, shown: true, appended: [] };
+		node.text = function ( value ) {
+			node.textValue = value;
+			return node;
+		};
+		node.attr = function ( name, value ) {
+			if ( typeof name === 'object' ) {
+				Object.keys( name ).forEach( function ( key ) {
+					node.attrs[ key ] = name[ key ];
+				} );
+			} else {
+				node.attrs[ name ] = value;
+			}
+			return node;
+		};
+		node.toggleClass = function ( name, on ) {
+			node.classes[ name ] = !!on;
+			return node;
+		};
+		node.addClass = function ( name ) {
+			node.classes[ name ] = true;
+			return node;
+		};
+		node.removeClass = function () {
+			return node;
+		};
+		node.toggle = function ( on ) {
+			node.shown = !!on;
+			return node;
+		};
+		node.hide = function () {
+			node.shown = false;
+			return node;
+		};
+		node.remove = function () {
+			node.removed = true;
+			return node;
+		};
+		node.append = function () {
+			node.appended = node.appended.concat( [].slice.call( arguments ) );
+			return node;
+		};
+		node.find = function ( selector ) {
+			return { remove: function () {
+				node.appended = node.appended.filter( function ( child ) {
+					return !child || '.' + child.cls !== selector;
+				} );
+			} };
+		};
+		return node;
+	}
+	// And the same for a widget, whose setFlags and setType give nothing
+	// back, as OOUI's do not.
+	function widget() {
+		var w = { shown: true, title: '', label: '', $element: el() };
+		w.toggle = function ( on ) {
+			w.shown = on === undefined ? !w.shown : !!on;
+			return w;
+		};
+		w.setTitle = function ( title ) {
+			w.title = title;
+			return w;
+		};
+		w.setLabel = function ( label ) {
+			w.label = label;
+			return w;
+		};
+		w.setDisabled = function ( off ) {
+			w.disabled = !!off;
+			return w;
+		};
+		w.setFlags = function () {};
+		w.setType = function ( type ) {
+			w.type = type;
+		};
+		w.on = function () {
+			return w;
+		};
+		return w;
+	}
+	state.drawn = [];
+	var env = { lib: lib, state: state, el: el, widget: widget };
+	var h = new Function( 'env', [
+		'var lib = env.lib, state = env.state, STATES = lib.STATES,',
+		'    jobs = state.jobs, blobs = state.blobs || {},',
+		'    prestashing = state.prestashing || {},',
+		'    rows = {}, aborters = {}, lastTicked = null, paused = true,',
+		'    sessionLost = false, storageFull = false, keepBytesWanted = null,',
+		'    folderResumeAvailable = false, heldForOrder = null, noticeDismissed = null,',
+		'    STATE_LABEL = {}, CUSTOM_LICENSE = lib.CUSTOM_LICENSE,',
+		'    fullyStashed = lib.fullyStashed, hasDescription = lib.hasDescription,',
+		'    licenseWikitext = lib.licenseWikitext, customLicence = lib.customLicence,',
+		'    missingLanguages = lib.missingLanguages,',
+		'    languageTemplateProblem = lib.languageTemplateProblem,',
+		'    genericName = lib.genericName, overridable = lib.overridable,',
+		'    plural = lib.plural, summaryText = lib.summaryText,',
+		'    mw = { notify: function () {}, util: { getUrl: function () { return ""; } } },',
+		'    document = { createTextNode: function ( text ) { return text; } },',
+		'    setTimeout = function () { return 0; },',
+		'    OO = { ui: { ButtonWidget: function ( config ) {',
+		'        var button = env.widget();',
+		'        button.label = config.label;',
+		'        button.$element.cls = ( config.classes || [] )[ 0 ];',
+		'        button.$element.label = config.label;',
+		'        return button; } } };',
+		'function $() { return env.el(); }',
+		'function exifCoordEdits( job ) { return job.coordsEdited ? {} : null; }',
+		'function templateHeld( job ) { return !!job.templateMissing; }',
+		'function missingLicences() { return []; }',
+		'function templateFor() { return "Information"; }',
+		'function templateSpec() { return {}; }',
+		'function publishedSource() { return ""; }',
+		'function sourceMissing() { return false; }',
+		'function beyondRecall() { return false; }',
+		'function markHeldBack() {}',
+		'function eligibleSoon( job ) { return !!job.ok; }',
+		'function selectedJobs() { return []; }',
+		'function goesWhenTicked() { return false; }',
+		'function saveJob() {}',
+		'function deleteJob() {}',
+		'function keepBytes() {}',
+		'function ensureExif() {}',
+		'function appendRow() {}',
+		'function refreshCategoriesUsed() {}',
+		'function pump() {}',
+		'function Row() {}',
+		'Row.prototype.hideProgressWhenIdle = function () {};',
+		'Row.prototype.bindThumb = function () {};',
+		'Row.prototype.refreshPresetTag = function () {};',
+		'Row.prototype.refreshTitle = function () {};',
+		'Row.prototype.applyVisibility = function () {};',
+		// What a removal does with the menus a row's form put in the page,
+		// once the form has been built, which none is here.
+		'Row.prototype.dropMenus = function () {};',
+		cut( '\tfunction needsDescription( job ) {',
+			'\t/**\n\t * Whether a list of descriptions says nothing' ),
+		cut( '\tvar tickedByTool = false;', '\t/**\n\t * One file in the batch.' ),
+		cut( '\tfunction markNameClashes( list ) {', '\t/**\n\t * Look over the whole batch at once' ),
+		cut( '\tvar UNDO_MS = 12000;', '\tRow.prototype.removeJob = function' ),
+		cut( '\tvar SHARED_CAUSE_MIN = 4,', '\tRow.prototype.refreshTitle = function () {' ),
+		cut( '\tvar copyAlone = true;', '\t/*\n\t * The workspace is built into a REAL PAGE' ),
+		'var dialog = { summary: env.widget(), startButton: env.widget(),',
+		'    content: env.widget(), notice: env.widget() };',
+		'var draw = Row.prototype.refreshStatus;',
+		'Row.prototype.refreshStatus = function () {',
+		'    state.drawn.push( this.job.id );',
+		'    return draw.apply( this, arguments ); };',
+		'jobs.forEach( function ( job ) {',
+		'    var row = new Row();',
+		'    row.job = job;',
+		'    [ "status", "panel", "progress", "retry", "force", "remove", "toggle",',
+		'        "locate", "copyDown" ].forEach( function ( name ) {',
+		'        row[ name ] = env.widget(); } );',
+		'    row.$notes = env.el();',
+		'    rows[ job.id ] = row; } );',
+		'function setState( job, to ) {',
+		'    job.state = to;',
+		'    rows[ job.id ].refreshStatus();',
+		'    updateSummary(); }',
+		'return { rows: rows, dialog: dialog, summary: updateSummary, setState: setState,',
+		'    removeJobs: removeJobs,',
+		'    drawAll: function () {',
+		'        Object.keys( rows ).forEach( function ( id ) { rows[ id ].refreshStatus(); } ); },',
+		'    listed: function () { return jobs; } };'
+	].join( '\n' ) )( env );
+	// The whole line a row would say, which its chip keeps as a title.
+	h.line = function ( id ) {
+		return h.rows[ id ].status.$element.attrs.title;
+	};
+	// What the row shows, and what it points at.
+	h.shows = function ( id ) {
+		var row = h.rows[ id ];
+		return { text: row.$notes.textValue, short: !!row.$notes.classes[ 'cbu-note-short' ],
+			describedBy: row.panel.$element.attrs[ 'aria-describedby' ] || null };
+	};
+	// The bar as somebody sees it, or null when it is not shown.
+	h.bar = function () {
+		return h.dialog.notice.shown ? h.dialog.notice.label : null;
+	};
+	return h;
+}
+
+/** Files named Plaza 0.jpg and on, none of them described yet, with `extra` on each. */
+function causeFiles( n, extra ) {
+	var list = [], bound = {};
+	for ( var i = 0; i < n; i++ ) {
+		var job = { id: 'p' + i, state: 'new', meta: { filename: 'Plaza ' + i + '.jpg' } };
+		Object.keys( extra || {} ).forEach( function ( key ) {
+			job[ key ] = extra[ key ];
+		} );
+		list.push( job );
+		bound[ job.id ] = true;
+	}
+	return { jobs: list, blobs: bound };
+}
+
+t( 'a group whose rows each say it in their own words keeps its way out in the bar', function () {
+	// Found reviewing the fix below on 2026-10-23. Names a camera gives are
+	// refused, and each row says so naming its own file, so no two rows said
+	// the same, none collapsed, and the group was left to its rows, taking
+	// with it "Name them from one pattern", the one button that names them
+	// all. It stays, under the name of its cause, which is true of them all.
+	var refused = causeFiles( 6 );
+	refused.jobs.forEach( function ( job, i ) {
+		job.meta.description = 'Plaza Bolivar';
+		job.nameProblem = 'Commons refuses "DSC_' + ( 1000 + i ) + '.jpg" as a title';
+	} );
+	var r = causesHarness( refused );
+	r.drawAll();
+	r.summary();
+	assert.deepStrictEqual( [ r.bar(), r.shows( 'p0' ).short ],
+		[ '6 files: Name refused', false ],
+		'THE BUG: the group left the bar, and its button with it' );
+	// A group with no way out is still left to its rows, see the test below.
+} );
+
+t( 'the bar says what the files of a group share, not what the first of them says', function () {
+	// Found 2026-10-23. A group in the bar is counted by cause, and its
+	// sentence was the whole notes line of the first file with that cause,
+	// which carries whatever else is true of that one file. Ten files nobody
+	// had described were all said to be sent ahead of time while the first
+	// was, and all said to have a name deleted twice before because the
+	// first had, under "The rows name it rather than repeating it".
+	var ahead = causeFiles( 10 );
+	ahead.jobs[ 0 ].state = 'uploading';
+	ahead.prestashing = { p0: true };
+	var h = causesHarness( ahead );
+	h.drawAll();
+	h.summary();
+	assert.strictEqual( h.bar(),
+		'10 files: Needs a description  The rows name it rather than repeating it.',
+		'THE BUG: the bar said all ten were being sent ahead of time' );
+	assert.deepStrictEqual( [ h.shows( 'p0' ).short, h.shows( 'p1' ).short ], [ false, true ],
+		'the file with something of its own to say keeps its sentence' );
+
+	var deleted = causeFiles( 10 );
+	deleted.jobs[ 0 ].deletedBefore = 2;
+	var d = causesHarness( deleted );
+	d.drawAll();
+	d.summary();
+	assert.strictEqual( d.bar(),
+		'10 files: Needs a description  The rows name it rather than repeating it.',
+		'THE BUG: all ten were said to have been deleted twice before' );
+
+	// Five files not on this computer, the first with a deletion history of
+	// its own. Four rows name the cause, and the bar carries their sentence.
+	var away = causeFiles( 5, { meta: null } );
+	away.jobs.forEach( function ( job, i ) {
+		job.meta = { filename: 'Plaza ' + i + '.jpg', description: 'Plaza Bolivar' };
+	} );
+	away.jobs[ 0 ].deletedBefore = 3;
+	away.blobs = {};
+	var a = causesHarness( away );
+	a.drawAll();
+	a.summary();
+	assert.strictEqual( a.bar(), '5 files: Not on this computer any more: press the ' +
+		'magnifier in this row to find it in a folder  The rows name it rather than ' +
+		'repeating it.', 'THE BUG: all five were said to have been deleted before' );
+
+	// Names that say nothing give every row a sentence of its own, so no row
+	// stops explaining and the bar has nothing to say for them. It said the
+	// first file's sentence of all ten, and that the rows did not repeat it.
+	var generic = causeFiles( 10 );
+	generic.jobs.forEach( function ( job, i ) {
+		job.meta.filename = ( 1000 + i ) + '.jpg';
+	} );
+	var g = causesHarness( generic );
+	g.drawAll();
+	g.summary();
+	assert.deepStrictEqual( [ g.bar(), g.shows( 'p0' ).short ], [ null, false ],
+		'THE BUG: "10 files: Needs a description · "1000" says nothing about the picture"' );
+
+	// Two causes side by side are each said once, with their own sentence,
+	// and a cause whose rows say it two ways carries both, so every row
+	// that names it is described in the bar.
+	var mixed = causeFiles( 12 );
+	mixed.jobs.slice( 6, 10 ).forEach( function ( job ) {
+		job.coordsEdited = true;
+	} );
+	mixed.jobs.slice( 10 ).forEach( function ( job ) {
+		job.meta.description = 'Plaza Bolivar';
+		job.meta.license = lib.CUSTOM_LICENSE;
+	} );
+	mixed.jobs.push( { id: 'q0', state: 'new', meta: { filename: 'Plaza q0.jpg',
+		description: 'Plaza Bolivar', license: lib.CUSTOM_LICENSE } } );
+	mixed.jobs.push( { id: 'q1', state: 'new', meta: { filename: 'Plaza q1.jpg',
+		description: 'Plaza Bolivar', license: lib.CUSTOM_LICENSE } } );
+	mixed.blobs.q0 = mixed.blobs.q1 = true;
+	var m = causesHarness( mixed );
+	m.drawAll();
+	m.summary();
+	assert.strictEqual( m.bar(), '10 files: Needs a description / Needs a description · ' +
+		'Coordinates will be written into the file  ·  4 files: Needs a licence template' +
+		'  The rows name it rather than repeating it.',
+	'every line a row stopped saying is in the bar, under its own cause' );
+	assert.deepStrictEqual( [ m.shows( 'p0' ), m.shows( 'p6' ), m.shows( 'q0' ) ], [
+		{ text: 'Needs a description', short: true, describedBy: 'cbu-shared-problem' },
+		{ text: 'Needs a description', short: true, describedBy: 'cbu-shared-problem' },
+		{ text: 'Needs a licence', short: true, describedBy: 'cbu-shared-problem' } ],
+	'and each of those rows points at it' );
+} );
+
+t( 'a row names a shared problem exactly while four rows say it, and says it again when fewer do',
+	function () {
+		// Found 2026-10-23. A row decided whether to name its problem when it
+		// was drawn, from the count of the redraw before, and nothing drew the
+		// others when the count moved. Four files stopped one after another by
+		// one error each saw three or fewer and kept the whole sentence, under
+		// a bar saying the rows no longer repeat it. Once rows had collapsed,
+		// taking one away dropped the bar's sentence while the three left went
+		// on saying only "Stopped".
+		var stopped = causeFiles( 6, { meta: null } );
+		stopped.jobs.forEach( function ( job, i ) {
+			job.meta = { filename: 'Plaza ' + i + '.jpg', description: 'Plaza Bolivar' };
+		} );
+		var why = 'Commons could not store the file. It will be sent again by itself.',
+			h = causesHarness( stopped ),
+			files = h.listed();
+		h.drawAll();
+		h.summary();
+		[ 0, 1, 2, 3 ].forEach( function ( i ) {
+			files[ i ].error = why;
+			h.setState( files[ i ], 'error' );
+		} );
+		assert.deepStrictEqual( [ 0, 1, 2, 3 ].map( function ( i ) {
+			return h.shows( 'p' + i );
+		} ).concat( [ h.bar() ] ), [ 0, 1, 2, 3 ].map( function () {
+			return { text: 'Stopped', short: true, describedBy: 'cbu-shared-problem' };
+		} ).concat( [ '4 files: ' + why + '  The rows name it rather than repeating it.' ] ),
+		'THE BUG: the four rows went on repeating what the bar said' );
+
+		// A fifth draws its own row and nothing else.
+		stopped.drawn.length = 0;
+		files[ 4 ].error = why;
+		h.setState( files[ 4 ], 'error' );
+		assert.deepStrictEqual( [ stopped.drawn, h.shows( 'p4' ).short ], [ [ 'p4' ], true ],
+			'a row is drawn again only when its count crosses the line' );
+
+		// Two taken away, and the three left say it in full again, as the bar
+		// stops carrying it.
+		h.removeJobs( [ files[ 0 ] ], 'Plaza 0.jpg' );
+		h.removeJobs( [ files[ 1 ] ], 'Plaza 1.jpg' );
+		assert.deepStrictEqual( [ 'p2', 'p3', 'p4' ].map( h.shows ).concat( [ h.bar() ] ),
+			[ 'p2', 'p3', 'p4' ].map( function () {
+				return { text: why, short: false, describedBy: null };
+			} ).concat( [ '3 files stopped: 3 stopped for another reason, written on the row.' ] ),
+			'THE BUG: they kept "Stopped", pointing at a bar that no longer said why' );
+
+		// Retry is the other way out of the group, and its rows say it again too.
+		var retried = causeFiles( 5, { meta: null } );
+		retried.jobs.forEach( function ( job, i ) {
+			job.meta = { filename: 'Plaza ' + i + '.jpg', description: 'Plaza Bolivar' };
+			job.state = 'error';
+			job.error = why;
+		} );
+		var r = causesHarness( retried );
+		r.drawAll();
+		r.summary();
+		assert.strictEqual( r.shows( 'p4' ).short, true, 'five stopped rows name it' );
+		[ 0, 1 ].forEach( function ( i ) {
+			retried.jobs[ i ].error = null;
+			r.setState( retried.jobs[ i ], 'new' );
+		} );
+		assert.deepStrictEqual( [ r.shows( 'p2' ), r.shows( 'p0' ).text ],
+			[ { text: why, short: false, describedBy: null }, '' ],
+			'and three left after two Retries say it in full' );
+	} );
+
 t( 'a category read out of a field is taken out of it', function () {
 	// A file page often carries a category glued to the end of its description
 	// block, inside the {{Information}}. Reading it into the category list and
@@ -13596,7 +14085,9 @@ function filterHarness( state ) {
 		'function eligibleSoon( job ) { return !!job.ok; }',
 		'function causeOf( job ) { return job.cause ? { key: job.cause } : null; }',
 		'function saveJob( job ) { state.saved.push( job.id ); }',
-		'function updateSummary() { markHeldBack(); }',
+		// Counted, since how often it is drawn is a cost of its own.
+		'function updateSummary() { state.summaries = ( state.summaries || 0 ) + 1;',
+		'    markHeldBack(); }',
 		'function focusJob( job ) { state.focusedJob = job.id; }',
 		'function checkTemplates() {}',
 		'function validateBatch() { return state.report; }',
@@ -13636,7 +14127,7 @@ function filterHarness( state ) {
 		'}',
 		'jobs.forEach( function ( job ) { rows[ job.id ] = new Row( job ); } );',
 		'return { dlg: dlg, rows: rows, redraw: markHeldBack, report: reportWhyNothingGoes,',
-		'    group: group, remedy: remedy,',
+		'    group: group, remedy: remedy, ticksAtOnce: ticksAtOnce,',
 		'    fromCheck: function () { return flagsFromCheck; } };'
 	].join( '\n' ) )( env );
 	function ids( test ) {
@@ -18038,6 +18529,75 @@ t( 'a tick the tool takes away leaves a file Publish was asked for still asked f
 		assert.deepStrictEqual( [ h.ticked(), h.asked() ], [ [], [] ],
 			'and the box above the list unticked by hand' );
 	} );
+
+t( 'ticking many rows at once draws the summary once', function () {
+	// Found 2026-10-23. Every tick drew the summary again, and drawing it
+	// reads the whole list several times over. The box above the list, a
+	// shift-click, the naming remedy in the bar and the filter unticking
+	// what it hides all changed the rows one at a time, so ticking a
+	// thousand files drew it a thousand times and the page stood still for
+	// seconds.
+	var state = { jobs: filterJobs( 40, { 30: 'name', 31: 'name', 32: 'nodesc' } ) },
+		h = filterHarness( state );
+	h.redraw();
+	function draws( act ) {
+		var before = state.summaries || 0;
+		act();
+		return ( state.summaries || 0 ) - before;
+	}
+	assert.deepStrictEqual( [ draws( h.dlg.headSelectAll.press ), h.ticked().length ],
+		[ 1, 40 ], 'THE BUG: the box above the list drew it once for every row' );
+	assert.strictEqual( draws( h.dlg.headSelectAll.press ), 1, 'and unticking them' );
+
+	// A hand on one box still draws at once. A shift-click draws for the box
+	// it pressed, which is read before the range is ticked, and once for
+	// the range.
+	assert.strictEqual( draws( function () {
+		h.rows.j0.check.press();
+	} ), 1, 'one box' );
+	assert.deepStrictEqual( [ draws( function () {
+		h.rows.j20.check.press( true );
+	} ), h.ticked().length ], [ 2, 21 ], 'THE BUG: a shift-click drew it once a row' );
+
+	// The remedy draws once, before it opens the naming panel on the files.
+	var drawnWhenOpened = null;
+	h.dlg.renameButton.emit = function () {
+		drawnWhenOpened = state.summaries;
+	};
+	var before = state.summaries;
+	h.remedy( 'name' );
+	assert.deepStrictEqual( [ state.summaries - before, drawnWhenOpened, h.ticked() ],
+		[ 1, before + 1, [ 'j30', 'j31' ] ],
+		'THE BUG: naming two files drew it once for each of the twenty one it unticked' );
+
+	// The filter unticks what it hides in one go, and the box above the list
+	// it then resets in another.
+	h.dlg.headSelectAll.press();
+	assert.deepStrictEqual( [ draws( function () {
+		h.dlg.onlyProblems.setValue( true );
+	} ), h.shown(), h.ticked() ], [ 2, [ 'j30', 'j31', 'j32' ], [] ],
+	'THE BUG: switching the filter on drew it once for every row it hid' );
+
+	// A loop inside another draws nothing of its own, and one that throws
+	// half way still has what it changed drawn.
+	assert.strictEqual( draws( function () {
+		h.ticksAtOnce( function () {
+			h.rows.j30.check.setSelected( true );
+			h.ticksAtOnce( function () {
+				h.rows.j31.check.setSelected( true );
+			} );
+			h.rows.j32.check.setSelected( true );
+		} );
+	} ), 1, 'nested, it is drawn once, when the outer loop ends' );
+	assert.strictEqual( draws( function () {
+		assert.throws( function () {
+			h.ticksAtOnce( function () {
+				h.rows.j30.check.setSelected( false );
+				throw new Error( 'half way' );
+			} );
+		}, /half way/ );
+	} ), 1, 'and a loop that throws is drawn as far as it got' );
+} );
 
 t( 'nothing opens the whole batch at once', function () {
 	// A mass-expand only ever existed because something else opened every
