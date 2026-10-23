@@ -13551,10 +13551,8 @@
 			self.readTicket++;
 			self.fromCommons.setValue( '' );
 			self.fromCommonsClear.toggle( false );
-			// And the row leaves both destinations again. It is not the source
-			// either, and nothing is until another file has been read.
+			// Nothing is the source until another file has been read.
 			self.labelTargets();
-			self.pickDestination();
 			self.refreshLabels();
 		} );
 		// Where it writes. Copying used to be three doors, and which files were
@@ -13599,48 +13597,14 @@
 		} );
 		this.fromCommonsField.toggle( false );
 
-		// Where it reads. The sentence at the top of the panel says "Copy from
-		// 0001.jpg", and underneath it sat a field headed "Or copy from a file
-		// already on Commons", so the panel named its source and then offered
-		// a different one in the next line. Reported 2026-09-20.
-		//
-		// The destination below is a question with two answers and the source
-		// was a question with one answer and a loose alternative hanging off
-		// it. It is the same shape as the destination now, and the box for the
-		// name appears only once that is what you asked for.
+		// Where it reads, which is not asked. Opened from a row the panel
+		// copies that row's file, and opened with "Copy from Commons" in the
+		// toolbar it copies a file already on Commons onto the ticked files.
+		// Asked for on 2026-10-23. A "Copy from" question with both answers
+		// in one panel opened from a row was a question in the way, since
+		// from a row the answer is that row, and the file on Commons came back
+		// as an action of its own. See toggle() and openFromCommons().
 		this.from = 'here';
-		this.fromRow = new OO.ui.RadioOptionWidget( {
-			data: 'here', label: 'This file'
-		} );
-		this.fromElsewhere = new OO.ui.RadioOptionWidget( {
-			data: 'commons', label: 'A file already on Commons'
-		} );
-		this.fromWhat = new OO.ui.RadioSelectWidget( {
-			classes: [ 'cbu-copy-onto' ],
-			items: [ this.fromRow, this.fromElsewhere ]
-		} );
-		this.fromWhat.on( 'choose', function ( item ) {
-			self.from = item.getData();
-			self.fromCommonsField.toggle( self.from === 'commons' );
-			if ( self.from === 'here' ) {
-				// Going back to this file means this file, not this file with
-				// a page read from Commons still standing behind it, nor one
-				// that is still on its way and would arrive behind it.
-				self.external = null;
-				self.readTicket++;
-				self.fromCommons.setValue( '' );
-				self.fromCommonsClear.toggle( false );
-			}
-			self.labelTargets();
-			self.pickDestination();
-			self.refreshLabels();
-			if ( self.from === 'commons' ) {
-				self.fromCommons.focus();
-			}
-		} );
-		this.fromField = new OO.ui.FieldLayout( this.fromWhat, {
-			label: 'Copy from', align: 'top'
-		} );
 
 		// Two columns. The argument against multi-column forms is about fields
 		// competing for the reading path, one answer leading to the next, and
@@ -13662,13 +13626,10 @@
 		// panel take the focus when it opens so the next Tab is inside it and
 		// a screen reader reads it out.
 		this.panel.$element.attr( 'tabindex', '-1' );
-		// No "Copy from". Asked on 2026-10-23: the panel is opened from a row,
-		// so what it copies is always that row's file, and a question with one
-		// answer that matters is a question in the way. Reading a file already
-		// on Commons was its other answer, and fromField, fromCommonsField and
-		// loadExternal() behind it are left in place, unused, until it is
-		// decided whether that comes back as an action of its own.
+		// The name of a file on Commons is asked only by the toolbar's action,
+		// and where to copy to only from a row, so each shows one of the two.
 		this.panel.$element.append(
+			this.fromCommonsField.$element,
 			this.ontoField.$element,
 			this.$tick,
 			this.fieldset.$element,
@@ -13842,8 +13803,8 @@
 			// Downwards unless there is nothing below, in which case the ticked
 			// files are the only thing this press could have meant.
 			this.from = 'here';
-			this.fromWhat.selectItemByData( 'here' );
 			this.fromCommonsField.toggle( false );
+			this.ontoField.toggle( true );
 			this.onto = 'below';
 			this.ontoWhat.selectItemByData( 'below' );
 			this.labelTargets();
@@ -13872,6 +13833,31 @@
 	};
 
 	/**
+	 * Open the panel on a file already on Commons, to copy onto the ticked files.
+	 *
+	 * An action of its own, the toolbar's "Copy from Commons", since
+	 * 2026-10-23, when it was asked for back as one after the question of
+	 * where a copy reads from had gone from the row's panel. The best
+	 * description for a new batch is often one written months ago on a file
+	 * already on Commons, and its fields can also be kept as a preset with
+	 * nothing ticked. The name is asked for at the top, the files it writes
+	 * onto are the ticked ones, and Copy says how many.
+	 */
+	CopyPanel.prototype.openFromCommons = function () {
+		this.toggle( true, null );
+		this.from = 'commons';
+		this.fromCommonsField.toggle( true );
+		this.ontoField.toggle( false );
+		this.onto = 'ticked';
+		this.ontoWhat.selectItemByData( 'ticked' );
+		// Ticked by a page that is read, see loadExternal(), and not before.
+		this.nameSeries.setSelected( false );
+		this.labelTargets();
+		this.refreshLabels();
+		this.fromCommons.focus();
+	};
+
+	/**
 	 * Step out of the way without forgetting anything.
 	 *
 	 * toggle( false ) is how the panel is CLOSED, and it drops the file it
@@ -13895,7 +13881,7 @@
 	CopyPanel.prototype.resume = function () {
 		// A file taken out of the queue during the detour is not a file to
 		// come back to, and the panel has nothing left to be about.
-		if ( this.down && jobs.indexOf( this.down ) === -1 || jobs.length < 2 ) {
+		if ( this.down && ( jobs.indexOf( this.down ) === -1 || jobs.length < 2 ) ) {
 			this.toggle( false );
 			return;
 		}
@@ -13970,9 +13956,8 @@
 			// as much as its description, and this used to be ticked by the
 			// door that no longer exists.
 			self.nameSeries.setSelected( true );
-			// The row the panel was opened on has just stopped being the source
-			// and become one of the files written to, so both destinations hold
-			// one more file than they did a moment ago.
+			// There is a source now, so what it writes onto is counted again
+			// and Copy says how many.
 			self.labelTargets();
 			self.pickDestination();
 			self.refreshLabels();
@@ -14079,7 +14064,8 @@
 	 * destination that was empty now holds one file, itself.
 	 */
 	CopyPanel.prototype.pickDestination = function () {
-		if ( this.targetsNow().length ) {
+		// The Commons action has one destination, the ticked files.
+		if ( this.from === 'commons' || this.targetsNow().length ) {
 			return;
 		}
 		var other = this.onto === 'ticked' ? 'below' : 'ticked';
@@ -14173,21 +14159,12 @@
 	 */
 	CopyPanel.prototype.refreshLabels = function () {
 		var plan = this.plan(),
-			here = this.down && this.down.meta,
-			named = here && ( this.down.meta.filename || this.down.name );
-		// The answer names the file it means. "This file" alone is true but
-		// makes you look up to check which file that is.
-		this.fromRow.setLabel( named ?
-			'This file, "' + named + '"' : 'This file' );
-		this.fromElsewhere.setLabel( this.external ?
-			'"' + String( this.external.title ).replace( /^File:/i, '' ) +
-				'", already on Commons' :
-			'A file already on Commons' );
+			commons = this.from === 'commons';
 		// The source of a name is not always renamed by it. A file already on
 		// Commons keeps its own name and only lends it, and so does a row that
 		// has been published, or is being published, see run().
-		this.nameSeriesField.setLabel( this.external ?
-			'Name them after this file, numbered 1, 2, 3\u2026' :
+		this.nameSeriesField.setLabel( commons ?
+			'Name them after the file on Commons, numbered 1, 2, 3\u2026' :
 			plan.source && !renamable( plan.source ) ?
 				'Name, numbered: this file keeps its name and the rest carry on from it' :
 				'Name, numbered: this file becomes 1 and the rest follow' );
@@ -14199,15 +14176,18 @@
 			( this.nameSeries.isSelected() ? ', which this fixes.' :
 				', so this is worth ticking.' )
 		] : [] );
-		// Why Copy cannot work yet, said at the top of the panel, which is where
-		// the question of what it copies from used to be.
-		this.ontoField.setNotices( plan.source ? [] : [
-			this.from === 'commons' ?
+		// Why Copy cannot work yet, said at the top of the panel, under the
+		// name of the file on Commons or over the files a row copies onto.
+		var why = commons ?
+			( !plan.source ?
 				'Nothing has been read from Commons yet. Name the file and press "Read it".' :
-			this.down && !hasCopyableMeta( this.down.meta ) ?
+				!plan.targets.length ?
+					'Tick the files to copy it onto, or keep its fields as a preset.' : '' ) :
+			( plan.source ? '' : this.down && !hasCopyableMeta( this.down.meta ) ?
 				'There is nothing on this file to copy yet. Describe it first.' :
-				'Nothing to copy from.'
-		] );
+				'Nothing to copy from.' );
+		this.fromCommonsField.setNotices( commons && why ? [ why ] : [] );
+		this.ontoField.setNotices( !commons && why ? [ why ] : [] );
 		// What pressing it will do, on the thing that will do it.
 		this.apply.setLabel( plan.source && plan.targets.length ?
 			'Copy onto ' + this.destinationText( this.onto, plan.targets.length ) :
@@ -15038,8 +15018,9 @@
 		// opened would be a lie by the time anybody pressed Copy.
 		if ( dialog.copyPanel && dialog.copyPanel.panel.$element.is( ':visible' ) ) {
 			// Closed once a single file is left, which has nothing to copy
-			// onto and no copy button beside it, see refreshCopyDown().
-			if ( jobs.length < 2 ) {
+			// onto and no copy button beside it, see refreshCopyDown(). Not
+			// the Commons action, which writes onto a single ticked file too.
+			if ( jobs.length < 2 && dialog.copyPanel.down ) {
 				dialog.copyPanel.toggle( false );
 			} else {
 				dialog.copyPanel.labelTargets();
@@ -15752,6 +15733,25 @@
 		} );
 
 		dlg.copyPanel = new CopyPanel();
+
+		// Copying from a file already on Commons, an action of its own since
+		// 2026-10-23, see openFromCommons(). The panel goes to the top of the
+		// list, in the page, as the preset editor does, because it is too
+		// tall for the strip under the toolbar. Pressed again, it closes.
+		dlg.copyFromCommonsButton = new OO.ui.ButtonWidget( {
+			label: 'Copy from Commons\u2026', icon: 'download',
+			title: 'Read a file already on Commons and copy its fields onto the ' +
+				'ticked files, or keep them as a preset'
+		} );
+		dlg.copyFromCommonsButton.on( 'click', function () {
+			var copy = dlg.copyPanel;
+			if ( copy.from === 'commons' && copy.panel.$element.is( ':visible' ) ) {
+				copy.toggle( false );
+				return;
+			}
+			dlg.$listHead.before( copy.panel.$element );
+			copy.openFromCommons();
+		} );
 
 		dlg.setupButton = new OO.ui.ButtonWidget( {
 			label: 'Settings', icon: 'settings'
@@ -17052,6 +17052,7 @@
 			items: [
 				dlg.startButton,
 				dlg.renameButton,
+				dlg.copyFromCommonsButton,
 				dlg.presetButton,
 				dlg.onlyProblems,
 				new OO.ui.Widget( { classes: [ 'cbu-toolbar-gap' ] } ),

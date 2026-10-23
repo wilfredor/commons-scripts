@@ -2222,7 +2222,10 @@ function copyPanelHarness( state ) {
 			toggle: function ( on ) {
 				this.shown = on;
 			},
-			selectItemByData: function () {}
+			selectItemByData: function () {},
+			focus: function () {
+				this.focused = true;
+			}
 		};
 	}
 	var panel = new made.CopyPanel();
@@ -2232,8 +2235,7 @@ function copyPanelHarness( state ) {
 		} } };
 	} );
 	[ 'nameSeries', 'nameSeriesField', 'ontoBelow', 'ontoTicked', 'ontoWhat',
-		'ontoField', 'fromRow', 'fromElsewhere', 'fromField', 'apply', 'fromCommons',
-		'fromCommonsLoad', 'fromCommonsClear', 'fromWhat',
+		'ontoField', 'apply', 'fromCommons', 'fromCommonsLoad', 'fromCommonsClear',
 		'fromCommonsField' ].forEach( function ( name ) {
 		panel[ name ] = widget();
 	} );
@@ -2527,42 +2529,39 @@ t( 'a hash typed into the name box is explained, not silently eaten', function (
 	assert.ok( /this\.hashTyped = false/.test( fields ) );
 } );
 
-t( 'copying is one door, and its two questions are asked inside', function () {
+t( 'copying has two doors, a row and a file on Commons, and neither asks where it reads', function () {
 	// It was three doors, and which files got written to depended on which one
 	// you came through: the row button meant downwards, one menu entry meant
 	// "the first ticked file onto the rest", and a third meant "a file on
-	// Commons onto the ticked ones". The middle rule needed a notification to
-	// explain itself, which is how you know it was not a rule anybody held in
-	// their head. One door now, and both questions are fields in the panel.
+	// Commons onto the ticked ones". Then one door, the row, with "Copy from"
+	// asked inside. Asked on 2026-10-23: from a row the answer is that row, so
+	// the question went, and the file on Commons came back as an action of its
+	// own in the toolbar. Two doors, each with its source given.
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	assert.ok( !/data: 'copyCommons'/.test( source ) && !/data: 'copy'/.test( source ),
-		'neither copy lives in the selection menu any more' );
+		'neither copy lives in the selection menu' );
 	assert.ok( source.indexOf( 'copyCommonsButton' ) === -1 &&
 		source.indexOf( 'dlg.copyButton' ) === -1,
-		'and the buttons they stood for are gone, not just hidden' );
+		'and the buttons of the old doors are gone, not just hidden' );
 	var opens = source.match( /copyPanel\.toggle\( true/g ) || [];
-	assert.strictEqual( opens.length, 1, 'exactly one thing opens the copy panel' );
+	assert.strictEqual( opens.length, 1, 'one thing opens the panel on a row' );
 	assert.ok( /function copyDownFrom[\s\S]{0,1200}copyPanel\.toggle\( true, source \)/
 		.test( source ), 'and it is the button on the row' );
+	var toolbar = source.slice( source.indexOf( "dlg.copyFromCommonsButton.on( 'click'" ),
+		source.indexOf( 'dlg.setupButton = new' ) );
+	assert.ok( /copy\.openFromCommons\(\);/.test( toolbar ),
+		'the toolbar opens it on a file on Commons' );
+	assert.ok( /dlg\.renameButton,\s*dlg\.copyFromCommonsButton,/.test( source ),
+		'beside the other action on the ticked files' );
 	var ctor = source.slice( source.indexOf( 'function CopyPanel()' ),
 		source.indexOf( 'function seriesBase' ) );
 	assert.ok( /data: 'below'/.test( ctor ) && /data: 'ticked'/.test( ctor ),
 		'the destination is a question in the panel, not a choice of door' );
-	assert.ok( /data: 'here'/.test( ctor ) && /data: 'commons'/.test( ctor ),
-		'the source is a question with two answers, like the destination' );
-	// It used to be a field headed "Or copy from a file already on Commons"
-	// standing under a sentence that had just named the source, so the panel
-	// named one source and offered another in the next line. The box for the
-	// name belongs to the answer that needs it.
+	assert.ok( !/data: 'here'/.test( ctor ) && !/label: 'Copy from'/.test( ctor ),
+		'THE BUG: where it reads was asked, with one answer that mattered' );
 	assert.ok( !/Or copy from a file already on Commons/.test( source ),
-		'nothing dangles an alternative off a source already chosen' );
-	var chooseFrom = source.slice( source.indexOf( "this.fromWhat.on( 'choose'" ),
-		source.indexOf( 'this.fromField = new' ) );
-	assert.ok( /fromCommonsField\.toggle\( self\.from === 'commons' \)/.test( chooseFrom ),
-		'the name box appears only once that is what was asked for' );
-	assert.ok( /self\.external = null/.test( chooseFrom ),
-		'and going back to this file drops the page read from Commons' );
+		'nothing dangles an alternative off a source already given' );
 } );
 
 t( 'the copy panel refuses nothing at the door', function () {
@@ -2736,7 +2735,7 @@ t( 'asking for a file on Commons copies nothing until it has been read', functio
 	assert.deepStrictEqual( {
 		source: h.panel.plan().source,
 		button: h.panel.apply.label,
-		notice: h.panel.ontoField.notices
+		notice: h.panel.fromCommonsField.notices
 	}, {
 		source: null,
 		button: 'Copy',
@@ -2768,16 +2767,19 @@ t( 'asking for a file on Commons copies nothing until it has been read', functio
 t( 'the copy panel copies from the row it was opened on, and asks nothing about it', function () {
 	// Asked on 2026-10-23: the panel is opened from a row, so what it copies
 	// is always that row's file, and "Copy from" was a question in the way.
-	// Its other answer, a file already on Commons, is no longer offered. And
-	// a panel left open while the list goes down to one file is closed, as
-	// that file has no copy button and nothing to copy onto.
+	// Its other answer, a file already on Commons, is the toolbar's action
+	// now, and the name box is shown only there. And a panel left open on a
+	// row while the list goes down to one file is closed, as that file has
+	// no copy button and nothing to copy onto.
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	var ctor = source.slice( source.indexOf( 'function CopyPanel()' ),
 		source.indexOf( 'function seriesBase' ) );
-	assert.ok( ctor.indexOf( 'this.fromField.$element' ) === -1 &&
-		ctor.indexOf( 'this.fromCommonsField.$element' ) === -1,
-		'THE BUG: the panel asked where it copies from' );
+	var toggle = source.slice( source.indexOf( 'CopyPanel.prototype.toggle' ),
+		source.indexOf( 'CopyPanel.prototype.openFromCommons' ) );
+	assert.ok( ctor.indexOf( 'this.fromField' ) === -1 &&
+		/this\.fromCommonsField\.toggle\( false \);\s*this\.ontoField\.toggle\( true \);/
+			.test( toggle ), 'THE BUG: the panel asked where it copies from' );
 	// Asked the same day: "Save these fields as a preset" could be just
 	// "Save as preset", on the panel and on the row's form alike.
 	assert.deepStrictEqual( [ ( source.match( /label: 'Save as preset'/g ) || [] ).length,
@@ -2785,12 +2787,12 @@ t( 'the copy panel copies from the row it was opened on, and asks nothing about 
 	var summary = source.slice( source.indexOf( '\tfunction updateSummary() {' ),
 		source.indexOf( '\tfunction onWorkspacePage() {' ) );
 	var shown = summary.slice( summary.indexOf( 'dialog.copyPanel.panel.$element.is' ) );
-	assert.ok( /if \( jobs\.length < 2 \) \{\s*dialog\.copyPanel\.toggle\( false \);/
-		.test( shown ), 'an open panel closes when one file is left' );
+	assert.ok( /if \( jobs\.length < 2 && dialog\.copyPanel\.down \) \{\s*dialog\.copyPanel\.toggle\( false \);/
+		.test( shown ), 'a panel open on a row closes when one file is left' );
 	var resume = source.slice( source.indexOf( 'CopyPanel.prototype.resume' ),
 		source.indexOf( 'CopyPanel.prototype.loadExternal' ) );
-	assert.ok( /jobs\.length < 2 \) \{\s*this\.toggle\( false \);/.test( resume ),
-		'and is not opened again after a detour that left one file' );
+	assert.ok( /this\.down && \( jobs\.indexOf\( this\.down \) === -1 \|\| jobs\.length < 2 \) \) \{\s*this\.toggle\( false \);/
+		.test( resume ), 'and is not opened again after a detour that left one file' );
 
 	// Why Copy cannot work yet is said at the top, where the question was.
 	var empty = { id: 'e', state: lib.STATES.NEW, meta: { filename: 'Empty.jpg' } },
@@ -2809,6 +2811,65 @@ t( 'the copy panel copies from the row it was opened on, and asks nothing about 
 		return notice.text;
 	} ), other.meta.description ], [ [ nothing ], 'Plaza' ],
 	'and Copy says the same, writing nothing' );
+} );
+
+t( 'copying from a file on Commons is an action of its own, onto the ticked files', function () {
+	// Asked for back on 2026-10-23 as an action of its own, once the row's
+	// panel had stopped asking where it reads. The toolbar opens the panel on
+	// a file already on Commons: its name is asked at the top, the ticked
+	// files are what it writes onto, and its fields can be kept as a preset
+	// with nothing ticked.
+	function file( id ) {
+		return { id: id, state: lib.STATES.NEW,
+			meta: { filename: id + '.jpg', description: '', categories: [] } };
+	}
+	var a = file( 'A' ),
+		b = file( 'B' ),
+		state = { jobs: [ a, b ], ticks: [ 'categories' ], ticked: [], realToggle: true },
+		h = copyPanelHarness( state ),
+		panel = h.panel;
+	panel.openFromCommons();
+	assert.deepStrictEqual( {
+		from: panel.from, onto: panel.onto, down: panel.down,
+		name: panel.fromCommonsField.shown, where: panel.ontoField.shown,
+		caret: !!panel.fromCommons.focused, said: panel.fromCommonsField.notices,
+		button: panel.apply.label, series: panel.nameSeriesField.label
+	}, {
+		from: 'commons', onto: 'ticked', down: null, name: true, where: false,
+		caret: true, said: [ 'Nothing has been read from Commons yet. Name the file ' +
+			'and press "Read it".' ], button: 'Copy',
+		series: 'Name them after the file on Commons, numbered 1, 2, 3\u2026'
+	}, 'the name is asked, where it copies to is not' );
+
+	// A page read and nothing ticked yet. Copy waits, a preset does not.
+	panel.external = { title: 'File:Museo Alejandro Otero 01.jpg',
+		meta: { categories: [ 'Museo Alejandro Otero' ] } };
+	panel.labelTargets();
+	panel.refreshLabels();
+	assert.deepStrictEqual( [ panel.fromCommonsField.notices, panel.apply.label,
+		panel.nameSeriesField.label ],
+	[ [ 'Tick the files to copy it onto, or keep its fields as a preset.' ], 'Copy',
+		'Name them after the file on Commons, numbered 1, 2, 3\u2026' ] );
+	// Coming back from the preset editor with nothing ticked, it still writes
+	// onto the ticked files, and not onto the files below a row it has not got.
+	panel.suspend();
+	panel.resume();
+	assert.strictEqual( panel.onto, 'ticked', 'the detour keeps the destination' );
+	state.ticked = [ a, b ];
+	panel.labelTargets();
+	panel.refreshLabels();
+	assert.deepStrictEqual( [ panel.fromCommonsField.notices, panel.apply.label ],
+		[ [], 'Copy onto 2 ticked files' ] );
+	panel.run();
+	assert.deepStrictEqual( [ a.meta.categories, b.meta.categories ],
+		[ [ 'Museo Alejandro Otero' ], [ 'Museo Alejandro Otero' ] ],
+	'both ticked files are given what the page says' );
+
+	// The row's button still means that row, asking where to and no name.
+	panel.toggle( true, a );
+	assert.deepStrictEqual( { from: panel.from, name: panel.fromCommonsField.shown,
+		where: panel.ontoField.shown, read: panel.external },
+	{ from: 'here', name: false, where: true, read: null } );
 } );
 
 t( 'copying from a page on Commons leaves alone what the page does not say', function () {
@@ -2999,18 +3060,14 @@ t( 'a page read from Commons does not outlive the copy it was read for', functio
 	assert.strictEqual( h.panel.external && h.panel.external.title,
 		'File:Museo Alejandro Otero 01.jpg', 'the earlier read cannot overwrite the later' );
 
-	// Choosing "This file" and "Choose another file" change the question
-	// too. They live in the constructor, which needs OOUI, so they are read.
+	// "Choose another file" changes the question too. It lives in the
+	// constructor, which needs OOUI, so it is read.
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
-	var chooseFrom = source.slice( source.indexOf( "this.fromWhat.on( 'choose'" ),
-		source.indexOf( 'this.fromField = new' ) );
-	assert.ok( /if \( self\.from === 'here' \) \{[^}]*\n\t+self\.external = null;\n\t+self\.readTicket\+\+;\n/
-		.test( chooseFrom ), '"This file" drops a read on its way as well as one read' );
 	var clear = source.slice( source.indexOf( "this.fromCommonsClear.on( 'click'" ),
 		source.indexOf( 'this.ontoBelow = new' ) );
 	assert.ok( /\n\t+self\.external = null;\n\t+self\.readTicket\+\+;\n/.test( clear ),
-		'and so does "Choose another file"' );
+		'"Choose another file" drops a read on its way as well as one read' );
 } );
 
 t( 'copying down asks which fields, in the same panel as copying to selected', function () {
@@ -17736,14 +17793,17 @@ t( 'the copy panel asks two questions and both look like questions', function ()
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	var ctor = source.slice( source.indexOf( 'function CopyPanel()' ),
 		source.indexOf( 'function seriesBase' ) );
-	assert.ok( /label: 'Copy from', align: 'top'/.test( ctor ) &&
-		/label: 'Copy onto', align: 'top'/.test( ctor ),
-		'two questions, asked the same way' );
-	// Order on screen: onto what, then which fields. The question of where it
-	// copies from was taken off on 2026-10-23, see the test of that name.
-	var ontoAt = ctor.indexOf( 'this.ontoField.$element' ),
+	assert.ok( /label: 'Copy onto', align: 'top'/.test( ctor ) &&
+		/label: 'Its name on Commons', align: 'top'/.test( ctor ),
+		'the destination, and the name of a file on Commons, asked the same way' );
+	// Order on screen: the name on Commons, onto what, then which fields. Only
+	// one of the first two is shown at a time. The question of where it
+	// copies from was taken off on 2026-10-23, see the test of the two doors.
+	var nameAt = ctor.indexOf( 'this.fromCommonsField.$element' ),
+		ontoAt = ctor.indexOf( 'this.ontoField.$element' ),
 		fieldsAt = ctor.indexOf( 'this.fieldset.$element' );
-	assert.ok( ontoAt !== -1 && fieldsAt > ontoAt, 'the destination, then the fields' );
+	assert.ok( nameAt !== -1 && ontoAt > nameAt && fieldsAt > ontoAt,
+		'the name, then the destination, then the fields' );
 	// Opening it is always about the row it was opened on.
 	var toggle = source.slice( source.indexOf( 'CopyPanel.prototype.toggle' ),
 		source.indexOf( 'CopyPanel.prototype.loadExternal' ) );
@@ -17773,8 +17833,6 @@ t( 'nothing restates the controls in a sentence above them', function () {
 		source.indexOf( 'CopyPanel.prototype.savePreset' ) );
 	assert.ok( /this\.apply\.setLabel\( plan\.source && plan\.targets\.length \?\s*'Copy onto ' \+ this\.destinationText/
 		.test( labels ), 'what Copy will do is written on Copy' );
-	assert.ok( /this\.fromRow\.setLabel\([\s\S]{0,120}named/.test( labels ),
-		'the source names the file it means, on the answer that means it' );
 	assert.ok( /this\.ontoField\.setNotices\(/.test( labels ),
 		'and why it cannot work yet is said at the top of the panel' );
 } );
