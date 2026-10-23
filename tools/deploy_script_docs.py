@@ -201,6 +201,10 @@ chosen inside. With a single file in the list there is nothing to copy onto, and
 button. "None" clears the field boxes in one press when only one field should move, \
 and the set you leave stands the next time the panel opens. The same panel will keep \
 those fields as a preset instead of copying them, with '''Save as preset'''.
+* '''Copy from Commons''' in the toolbar reads a file that is already on Commons and \
+copies its fields onto the files you have ticked, or keeps them as a preset, which is \
+how a file page written properly months ago becomes the starting point for a new \
+batch.
 * '''The categories this queue already uses''' appear as buttons under the \
 '''Categories''' box, most recently used first. A category box cannot be pasted \
 into, so naming the same three people across a shoot otherwise means typing each \
@@ -282,6 +286,7 @@ PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[U
 * With only one file in the list there is no copy button, since there is nothing to copy it onto. The copy panel no longer asks what it copies from, as it always copies the file it was opened on, and "Save these fields as a preset" is now "Save as preset".
 * The Presets button appears once you have a preset to apply, instead of opening an empty list. Presets are made in Settings, or from a described file.
 * The button that adds a language stays under the languages.
+* A "Copy from Commons" button in the toolbar reads a file already on Commons and copies its fields onto the ticked files, or keeps them as a preset.
 * With files ticked, Publish sends again only the ticked files the storage stopped, and its count includes them.
 * After you log in again, pressing Publish takes the banner away and the files go up ahead of time again, even when nothing can be published yet.
 * Removing one of two files that wanted the same name lets the other one go.
