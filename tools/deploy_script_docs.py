@@ -293,6 +293,11 @@ PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[U
 * A photograph exported again goes up with the place its new GPS gives, and a date set by a preset or a copy is no longer replaced by the camera's.
 * A location on a file that is not a JPEG no longer sends it again, and a JPEG with a lot of metadata keeps its date and place.
 * With the problem filter on, the file you are fixing stays on screen while you type in it, the filter switches itself off once nothing is left to show, and a shift-click no longer ticks the rows it hides.
+* A file with no date in its EXIF is dated by the day on your computer, not by the day in UTC.
+* A form left open while its file is published can no longer be typed into, and can still be folded.
+* A TIFF the browser cannot draw no longer shows a broken image, and a stopped file you fix by editing it says at once that it can go.
+* Files sent ahead of time without a description are counted as needing one, and the bar no longer quotes one file's problem as if every file in the group had it.
+* Ticking a whole long list, or a range with shift-click, is quick again.
 
 == 17 October 2026 ==
 A thorough review of the tool found a long list of defects. The ones closest to a wrong file page or a lost upload are fixed in this release, and the rest will follow.
