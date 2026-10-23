@@ -268,6 +268,12 @@ PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[U
 * Removing a row stops its transfer at once.
 * Folders dropped together are all remembered, Reconnect says when nothing matched, and hidden files such as .DS_Store no longer become rows.
 * A published row stays on the list while you are choosing a Wikidata item for it.
+* Your settings and presets are no longer written over when they were changed in another tab or by hand on the page. The tool asks you to reload instead.
+* Opening the tool no longer edits your presets page.
+* Files added while your presets are still loading wait for your Default preset, instead of starting as your own work under CC BY-SA 4.0.
+* A file that changed on disk is matched again by its name only when no other file could be meant, so the photograph of another camera with the same name is not given its title and description.
+* Choosing a folder again no longer adds another row for a photograph the folder holds two copies of.
+* The running log appears as soon as it is ticked, and the tab title counts every file published, also those tidied off the list.
 
 == 17 October 2026 ==
 A thorough review of the tool found a long list of defects. The ones closest to a wrong file page or a lost upload are fixed in this release, and the rest will follow.
