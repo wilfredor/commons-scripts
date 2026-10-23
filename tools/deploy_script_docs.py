@@ -280,6 +280,9 @@ PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[U
 * Once a file's publish has been sent, the bin leaves it on the list and says why, since Commons finishes it anyway. Each Undo puts back what its own removal took, even when the same file was removed twice.
 * A category written inside nowiki or pre, as an example in a description, is no longer read as a category of the file.
 * A language box beside a description, emptied by hand, puts back the code it showed while it was empty.
+* With only one file in the list, its copy button no longer offers to copy it down. It brings in the description of a file already on Commons, and its arrow follows the list as files are added and removed.
+* The Presets button appears once you have a preset to apply, instead of opening an empty list. Presets are made in Settings, or from a described file.
+* The button that adds a language stays under the languages.
 
 == 17 October 2026 ==
 A thorough review of the tool found a long list of defects. The ones closest to a wrong file page or a lost upload are fixed in this release, and the rest will follow.
