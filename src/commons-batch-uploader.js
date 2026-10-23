@@ -13963,7 +13963,22 @@
 	CopyPanel.prototype.refreshLabels = function () {
 		var plan = this.plan(),
 			here = this.down && this.down.meta,
-			named = here && ( this.down.meta.filename || this.down.name );
+			named = here && ( this.down.meta.filename || this.down.name ),
+			// The only file in the list. Found 2026-10-23, when it was asked
+			// why one image could still be copied down. With nothing else in
+			// the list there is nowhere to copy it to, and the panel is there
+			// for the two things one file can still do: take the description
+			// of a file already on Commons, or keep its fields as a preset.
+			// So where to copy to and the numbering of a series are not
+			// asked, and Copy waits for a page read from Commons, which it
+			// copies onto this file.
+			alone = !!this.down && jobs.length === 1 && jobs[ 0 ] === this.down;
+		this.ontoField.toggle( !alone );
+		this.nameSeriesField.toggle( !alone );
+		if ( alone ) {
+			this.nameSeries.setSelected( false );
+		}
+		this.apply.setDisabled( alone && !plan.targets.length );
 		// The answer names the file it means. "This file" alone is true but
 		// makes you look up to check which file that is.
 		this.fromRow.setLabel( named ?
@@ -13989,7 +14004,11 @@
 				', so this is worth ticking.' )
 		] : [] );
 		// Why Copy cannot work yet, said where the missing answer is given.
-		this.fromField.setNotices( plan.source ? [] : [
+		this.fromField.setNotices( plan.source ? ( alone && !plan.targets.length ? [
+			'This is the only file in the list, so there is nothing to copy it ' +
+				'onto. Its fields can be kept as a preset, or a file already on ' +
+				'Commons can be copied onto it.'
+		] : [] ) : [
 			this.from === 'commons' ?
 				'Nothing has been read from Commons yet. Name the file and press "Read it".' :
 			this.down && !hasCopyableMeta( this.down.meta ) ?
@@ -14634,9 +14653,26 @@
 		}, 2000 );
 	}
 
+	/*
+	 * Whether the list held fewer than two files when the copy buttons were
+	 * last drawn. See updateSummary().
+	 */
+	var copyAlone = true;
+
 	function updateSummary() {
 		if ( !dialog || !dialog.summary ) {
 			return;
+		}
+		// A row's copy button shows the arrow only when there is another file
+		// to copy to, and a list going from one file to two, or back to one,
+		// changes that for the rows already drawn. Found 2026-10-23. The file
+		// left alone after the others were removed kept the arrow that copies
+		// down, and a first file kept the plain button once a second came.
+		if ( ( jobs.length < 2 ) !== copyAlone ) {
+			copyAlone = jobs.length < 2;
+			Object.keys( rows ).forEach( function ( id ) {
+				rows[ id ].refreshCopyDown();
+			} );
 		}
 		var count = {};
 		Object.keys( STATES ).forEach( function ( k ) {
@@ -15501,8 +15537,22 @@
 			Object.keys( rows ).forEach( function ( id ) {
 				rows[ id ].refreshPresetTag();
 			} );
+			// And so is the toolbar's Presets button. The bar it opens is for
+			// applying one, and the default preset is never in it. Found
+			// 2026-10-23, when it was asked why someone with no presets was
+			// shown an empty list of them. Presets are made in Settings, with
+			// "New preset", and out of a described file, with "Save these
+			// fields as a preset" in its copy panel.
+			var applicable = !dlg.presetButton || applicablePresets().length > 0;
+			if ( dlg.presetButton ) {
+				dlg.presetButton.toggle( applicable );
+			}
 			if ( !dlg.$presets.data( 'cbu-editing' ) ) {
 				renderPresets( dlg.$presets, true );
+				// Put away with its button, unless an editor is open in it.
+				if ( !applicable ) {
+					dlg.$presets.hide();
+				}
 			}
 			if ( !dlg.$presetsSetup.data( 'cbu-editing' ) ) {
 				renderPresets( dlg.$presetsSetup, false );
@@ -16039,6 +16089,9 @@
 		// you had selected files you did not need. Applying one still lives in
 		// the selection menu; the manager belongs with the other settings.
 		dlg.presetButton = new OO.ui.ButtonWidget( { label: 'Presets…', icon: 'bookmark' } );
+		// Until the presets have been read there is none to apply, and
+		// refreshPresetPanels() shows it once there is.
+		dlg.presetButton.toggle( false );
 
 		dlg.presetButton.on( 'click', function () {
 			if ( dlg.$presets.is( ':visible' ) ) {

@@ -461,11 +461,46 @@ t( 'the copy arrow comes off when there is nothing below it', function () {
 	// hides are left out of it as they are left out of the copy.
 	assert.ok( /refreshCopyDown\( copyDownTargets\( jobs, row\.job \)\s*\.filter\( shownByFilter \)\.length \)/
 		.test( source ), 'the hover passes the exact count' );
-	// And it is kept up to date as files arrive and leave, not only drawn once.
+	// It is drawn again with the row, not only once.
 	var status = source.slice( source.indexOf( 'Row.prototype.refreshStatus =' ),
 		source.indexOf( 'Row.prototype.refreshStatus =' ) + 900 );
 	assert.ok( /this\.refreshCopyDown\(\);/.test( status ),
-		'the row keeps it right when the queue changes' );
+		'the row keeps it right whenever it is redrawn' );
+
+	// And it follows the list as files arrive and leave. Asked again on
+	// 2026-10-23. Removing the other files left the arrow on the one that
+	// stayed, since nothing drew the rows that were left again, and a first
+	// file kept the plain button once a second came. updateSummary() runs
+	// after every change to the list, so it is cut out with what it starts
+	// with and run.
+	var from = source.indexOf( '\tvar copyAlone = true;' ),
+		to = source.indexOf( '\t\tvar count = {};', from ),
+		drawn = [],
+		state = { jobs: [ { id: 'a' } ], rows: {} };
+	[ 'a', 'b' ].forEach( function ( id ) {
+		state.rows[ id ] = { refreshCopyDown: function () {
+			drawn.push( id );
+		} };
+	} );
+	assert.ok( from !== -1 && to > from, 'could not cut the start of updateSummary' );
+	var summary = new Function( 'state', [
+		'var jobs = state.jobs, rows = state.rows, dialog = { summary: {} };',
+		source.slice( from, to ),
+		'}',
+		'return updateSummary;'
+	].join( '\n' ) )( state );
+	summary();
+	assert.deepStrictEqual( drawn, [], 'one file was drawn without its arrow already' );
+	state.jobs.push( { id: 'b' } );
+	summary();
+	assert.deepStrictEqual( drawn, [ 'a', 'b' ], 'a second file gives the first its arrow' );
+	summary();
+	assert.strictEqual( drawn.length, 2, 'and nothing is drawn again while the count stays' );
+	state.jobs.pop();
+	delete state.rows.b;
+	summary();
+	assert.deepStrictEqual( drawn, [ 'a', 'b', 'a' ],
+		'THE BUG: the file left alone kept the arrow that copies down' );
 } );
 
 t( 'a storage backend having a bad moment is sent again', function () {
@@ -2042,7 +2077,11 @@ function copyPanelHarness( state ) {
 			getValue: function () {
 				return this.value;
 			},
-			toggle: function () {},
+			// Whether it is on screen, which the panel decides for a file
+			// that is alone in the list.
+			toggle: function ( on ) {
+				this.shown = on;
+			},
 			selectItemByData: function () {}
 		};
 	}
@@ -2053,7 +2092,7 @@ function copyPanelHarness( state ) {
 		} } };
 	} );
 	[ 'nameSeries', 'nameSeriesField', 'ontoBelow', 'ontoTicked', 'ontoWhat',
-		'fromRow', 'fromElsewhere', 'fromField', 'apply', 'fromCommons',
+		'ontoField', 'fromRow', 'fromElsewhere', 'fromField', 'apply', 'fromCommons',
 		'fromCommonsLoad', 'fromCommonsClear', 'fromWhat',
 		'fromCommonsField' ].forEach( function ( name ) {
 		panel[ name ] = widget();
@@ -2584,6 +2623,63 @@ t( 'asking for a file on Commons copies nothing until it has been read', functio
 	assert.deepStrictEqual( [ h.panel.plan().source, h.panel.apply.label,
 		h.panel.fromField.notices ], [ jobs[ 0 ], 'Copy onto 2 files below it', [] ],
 	'"This file" still copies this file' );
+} );
+
+t( 'the only file in the list is not offered a copy downwards', function () {
+	// Asked on 2026-10-23, and on 28 September before it: with one image in
+	// the list, why can it be copied down? The button is there for the two
+	// things one file can still do, take the description of a file already on
+	// Commons or keep its fields as a preset. The panel it opens asked where
+	// to copy to, with both answers empty, offered to number a series, and
+	// Copy answered "Tick the files to copy onto" in a list with nothing else
+	// to tick.
+	var only = { id: 'a', state: lib.STATES.NEW, meta: { filename: 'Plaza.jpg',
+			description: 'Plaza Bolívar', lang: 'es',
+			descriptions: [ { lang: 'es', text: 'Plaza Bolívar' } ] } },
+		state = { jobs: [ only ], ticks: [ 'description' ] },
+		h = copyPanelHarness( state ),
+		panel = h.panel;
+	panel.down = only;
+	panel.nameSeries.setSelected( true );  // as a read from Commons ticks it
+	panel.labelTargets();
+	panel.refreshLabels();
+	assert.deepStrictEqual( {
+		onto: panel.ontoField.shown, series: panel.nameSeriesField.shown,
+		numbering: panel.nameSeries.isSelected(), copy: panel.apply.disabled,
+		said: panel.fromField.notices
+	}, {
+		onto: false, series: false, numbering: false, copy: true,
+		said: [ 'This is the only file in the list, so there is nothing to copy ' +
+			'it onto. Its fields can be kept as a preset, or a file already on ' +
+			'Commons can be copied onto it.' ]
+	}, 'THE BUG: it asked where to copy to, and Copy could be pressed' );
+
+	// A page read from Commons is what Copy writes onto this file, and the
+	// button says so.
+	panel.from = 'commons';
+	panel.external = { title: 'File:Plaza Bolívar de Caracas 01.jpg',
+		meta: { description: 'Plaza Bolívar de Caracas', lang: 'es',
+			descriptions: [ { lang: 'es', text: 'Plaza Bolívar de Caracas' } ] } };
+	panel.labelTargets();
+	panel.refreshLabels();
+	assert.deepStrictEqual( { copy: panel.apply.disabled, label: panel.apply.label,
+		said: panel.fromField.notices },
+	{ copy: false, label: 'Copy onto this file', said: [] } );
+	panel.run();
+	assert.deepStrictEqual( [ only.meta.description, only.meta.filename ],
+		[ 'Plaza Bolívar de Caracas', 'Plaza.jpg' ],
+	'the description arrives and the name stays as it was' );
+
+	// A second file in the list brings both questions back.
+	state.jobs.push( { id: 'b', state: lib.STATES.NEW, meta: { filename: 'Two.jpg' } } );
+	panel.external = null;
+	panel.from = 'here';
+	panel.labelTargets();
+	panel.refreshLabels();
+	assert.deepStrictEqual( { onto: panel.ontoField.shown,
+		series: panel.nameSeriesField.shown, copy: panel.apply.disabled,
+		label: panel.apply.label },
+	{ onto: true, series: true, copy: false, label: 'Copy onto 1 file below it' } );
 } );
 
 t( 'copying from a page on Commons leaves alone what the page does not say', function () {
@@ -3332,7 +3428,8 @@ function summaryLine( jobs, blobs ) {
 		to = source.indexOf( '\t\tdialog.summary.setLabel( summaryText( totals ) );' );
 	assert.ok( from !== -1 && to > from, 'could not cut updateSummary' );
 	return new Function( 'jobs', 'blobs', 'lib', [
-		'var dialog = { summary: {} }, STATES = lib.STATES, summaryText = lib.summaryText;',
+		'var dialog = { summary: {} }, STATES = lib.STATES, summaryText = lib.summaryText,',
+		'    copyAlone = true, rows = {};',
 		'function fullyStashed( job ) { return !!job.filekey && !job.offset; }',
 		'function hasDescription( meta ) { return !!meta.description; }',
 		'function licenseWikitext( meta ) { return meta.licence || \'\'; }',
@@ -11042,6 +11139,58 @@ ta( 'a settings or presets page edited by hand after it was read is not written 
 			} );
 		} );
 	} );
+
+t( 'with no preset to apply the toolbar does not offer an empty list of them', function () {
+	// Asked on 2026-10-23: with no presets, why is an empty list of them
+	// shown? The toolbar's Presets button opens the bar that applies one, and
+	// the default preset is never in it, so for someone who has only that the
+	// bar was a heading over nothing. The button is there once there is one
+	// to apply. Presets are made in Settings, or from a described file.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	function panel() {
+		return { editing: false, shown: true,
+			data: function () {
+				return this.editing;
+			},
+			hide: function () {
+				this.shown = false;
+			} };
+	}
+	var state = { presets: [ { name: 'Default', isDefault: true, meta: {} } ] },
+		dlg = { presetButton: { shown: true, toggle: function ( on ) {
+			this.shown = on;
+		} }, $presets: panel(), $presetsSetup: panel(), $licenses: panel() };
+	var refresh = new Function( 'state', 'dlg', [
+		'var presets = state.presets, rows = {};',
+		'function renderPresets() {}',
+		'function renderLicenses() {}',
+		cut( '\tfunction applicablePresets() {', '\t/**\n\t * Move the default flag' ),
+		cut( '\t\tfunction refreshPresetPanels() {',
+			'\t\t/**\n\t\t * Leave the editor and go back to the list.' ),
+		'return refreshPresetPanels;'
+	].join( '\n' ) )( state, dlg );
+	refresh();
+	assert.deepStrictEqual( { button: dlg.presetButton.shown, bar: dlg.$presets.shown },
+		{ button: false, bar: false }, 'THE BUG: the button opened a bar with nothing in it' );
+	state.presets.push( { name: 'NASA', isDefault: false, meta: { license: 'PD-USGov' } } );
+	refresh();
+	assert.strictEqual( dlg.presetButton.shown, true, 'the first one to apply brings it back' );
+	// A bar holding the editor of a preset being written is not put away
+	// from under it.
+	state.presets.pop();
+	dlg.$presets.shown = true;
+	dlg.$presets.editing = true;
+	refresh();
+	assert.deepStrictEqual( { button: dlg.presetButton.shown, bar: dlg.$presets.shown },
+		{ button: false, bar: true } );
+} );
 
 t( 'an open editor survives a redraw of the panel around it', function () {
 	var source = fs.readFileSync(
