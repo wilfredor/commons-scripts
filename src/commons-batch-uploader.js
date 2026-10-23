@@ -4236,9 +4236,40 @@
 			patch.template = canonicalTemplate( info.name );
 			var spec = templateSpec( patch.template ),
 				core = coreParams( spec ),
-				params = {};
+				params = {},
+				given = templateParams( info.parts ),
+				carried = {},
+				emptied = [];
 			read.push( 'the {{' + patch.template + '}} block' );
-			templateParams( info.parts ).forEach( function ( p ) {
+			// A field the block does not carry was taken out of the page, when
+			// the fields held something the page would have carried. Found
+			// 2026-10-23. Deleting the date line in the code tab, or the author,
+			// the source or the description, put the old value back on the way
+			// to the fields, because a line that is not there was never read,
+			// and the notice said nothing about it. It is read as the line
+			// written with nothing in it, which already emptied the field. A
+			// copy from a file on Commons is read with no fields at all, so
+			// there a missing line still means nothing to copy.
+			given.forEach( function ( p ) {
+				if ( core[ p.name.toLowerCase() ] ) {
+					carried[ core[ p.name.toLowerCase() ] ] = true;
+				}
+			} );
+			Object.keys( core ).forEach( function ( param ) {
+				var field = core[ param ],
+					had = field === 'description' ? hasDescription( meta || {} ) :
+						String( ( meta || {} )[ field ] || '' ).trim() !== '';
+				if ( had && !carried[ field ] ) {
+					given.push( { name: param, value: '', positional: false } );
+					emptied.push( param );
+				}
+			} );
+			if ( emptied.length ) {
+				read.push( 'no ' + emptied.join( ' or ' ) + ', so ' +
+					( emptied.length === 1 ? 'that field was' : 'those fields were' ) +
+					' emptied' );
+			}
+			given.forEach( function ( p ) {
 				var field = core[ p.name.toLowerCase() ];
 				// A categorisation written inside a field is taken out of it
 				// before the field is read, because it is held in the category
@@ -11736,6 +11767,8 @@
 			// Kept in step for anything that still reads the old pair.
 			m.description = ( m.descriptions[ 0 ] || {} ).text || '';
 			m.lang = ( m.descriptions[ 0 ] || {} ).lang || 'en';
+			// What the boxes say now, so syncFields can tell this from a copy.
+			row.descDrawn = JSON.stringify( descriptionList( m ) );
 			clearError( job );
 			job.editedAt = Date.now();
 			saveJob( job );
@@ -11825,6 +11858,8 @@
 		descriptionList( m ).forEach( function ( item, i ) {
 			addDescription( item, i > 0 );
 		} );
+		// What the boxes were drawn from. See syncFields().
+		this.descDrawn = JSON.stringify( descriptionList( m ) );
 
 		var addLang = new OO.ui.ButtonWidget( {
 			label: 'Add another language', framed: false, icon: 'add'
@@ -11992,6 +12027,15 @@
 			$overlay: overlay || true
 		} );
 		this.fLicense.on( 'change', function () {
+			// syncFields writes the dropdown from the metadata, and OOUI answers
+			// a licence its list does not offer by choosing the first entry and
+			// saying so. Found 2026-10-23. A licence kept from a file that is no
+			// longer in the list, copied onto open rows, was written back on
+			// each of them as the first licence of the list, which was neither
+			// theirs nor the copied one. syncFields does the rest of this itself.
+			if ( row.syncing ) {
+				return;
+			}
 			m.license = row.fLicense.getValue();
 			row.licenseCustomField.toggle( m.license === CUSTOM_LICENSE );
 			job.editedAt = Date.now();
@@ -12977,8 +13021,25 @@
 		// files" comes through here, and it is the very thing the note asks
 		// the reader to go and press.
 		this.hashTyped = false;
+		// The description boxes and the code box are drawn from the metadata
+		// when the form is built, and nothing below sets them. Found
+		// 2026-10-23. A copy, or its Undo, that changed the descriptions or the
+		// whole page of an open row left the row showing the old ones, on the
+		// old tab. The next keystroke in a description wrote the old text back
+		// over the copy, and changing tab read the old page into the fields.
+		// So the form is built again, as it is for a new template. The
+		// descriptions are compared with what the boxes were drawn from or
+		// last wrote, not with what they show, so a box just clicked or just
+		// added is not taken from under the caret when an EXIF read lands. The
+		// code box is compared as its own change handler stores it, so a page
+		// emptied by hand does not send the row back to the fields.
+		var raw = m.raw || '';
+		if ( ( this.codeMode ? this.fRaw.getValue() !== raw : !!raw.trim() ) ||
+			JSON.stringify( descriptionList( m ) ) !== this.descDrawn ) {
+			this.rebuildForm();
+			return;
+		}
 		this.fName.setValue( m.filename );
-		// The description editor is rebuilt rather than set. It is a list.
 		this.fDate.setValue( m.date || '' );
 		if ( this.fCalendar ) {
 			this.syncingCalendar = true;
@@ -12990,6 +13051,9 @@
 		}
 		this.fSource.setValue( m.source || '' );
 		this.fAuthor.setValue( m.author || '' );
+		// Offered first, as buildForm offers it, or the dropdown shows the
+		// first licence of the list in place of the one the file now holds.
+		this.fLicense.setOptions( licenseOptionsFor( m.license ) );
 		this.fLicense.setValue( m.license || '' );
 		if ( this.fLicenseCustom ) {
 			this.fLicenseCustom.setValue( m.licenseCustom || '' );

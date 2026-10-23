@@ -3178,6 +3178,471 @@ t( 'the calendar is driven by the API CalendarWidget actually has', function () 
 		'setDate() emits change too, so the sync must not be read as a pick' );
 } );
 
+/*
+ * An open row, run rather than read.
+ *
+ * What a copy, its Undo, an EXIF read or a rename does to a row whose form is
+ * already drawn is decided by syncForm, syncFields and rebuildForm, and by
+ * what buildForm wires into the description boxes, the licence dropdown and
+ * the two tabs. None of that loads under Node, so those parts are cut out of
+ * the source and run on stand-ins for the widgets. A box says change only
+ * when its value moves, as the OOUI ones do. The licence dropdown, handed a
+ * value its list does not offer, takes the first entry and says so, and its
+ * setOptions hands it back the value it held, which is what OOUI 0.54.2 does.
+ * The language boxes are the real ones, out of languageBoxHarness(). The
+ * fields no part is cut for are boxes that hold a value, which is all
+ * syncFields asks of them.
+ */
+function formHarness() {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	var state = { saved: 0, notices: [] },
+		langs = languageBoxHarness( { en: 'English', es: 'español', fr: 'français' } ),
+		made = 0;
+	function element() {
+		var el = { kids: [], shown: true, toggled: {} };
+		el.addClass = el.attr = el.prepend = function () {
+			return el;
+		};
+		el.append = function () {
+			el.kids = el.kids.concat( Array.prototype.slice.call( arguments ) );
+			return el;
+		};
+		el.hide = function () {
+			el.shown = false;
+			return el;
+		};
+		el.show = function () {
+			el.shown = true;
+			return el;
+		};
+		el.toggle = function ( on ) {
+			el.shown = !!on;
+			return el;
+		};
+		el.is = function () {
+			return el.shown;
+		};
+		el.text = function ( words ) {
+			el.words = words;
+			return el;
+		};
+		el.remove = function () {
+			el.removed = true;
+			return el;
+		};
+		el.empty = function () {
+			el.kids = [];
+			return el;
+		};
+		// Which of the two tabs applyMode() shows.
+		el.find = function ( selector ) {
+			return { toggle: function ( on ) {
+				el.toggled[ selector ] = !!on;
+			} };
+		};
+		return el;
+	}
+	function $() {
+		return element();
+	}
+	// As jQuery's does, a key whose value is undefined is skipped.
+	$.extend = function ( target, patch ) {
+		Object.keys( patch ).forEach( function ( key ) {
+			if ( patch[ key ] !== undefined ) {
+				target[ key ] = patch[ key ];
+			}
+		} );
+		return target;
+	};
+	function clean( value ) {
+		if ( value === undefined || value === null ) {
+			return '';
+		}
+		return typeof value === 'object' ? value : String( value );
+	}
+	function Box( config ) {
+		this.value = clean( ( config || {} ).value );
+		this.label = ( config || {} ).label;
+		this.handlers = {};
+		this.$element = element();
+		this.$element.widget = this;
+	}
+	Box.prototype.on = function ( name, fn ) {
+		( this.handlers[ name ] = this.handlers[ name ] || [] ).push( fn );
+	};
+	Box.prototype.emit = function ( name ) {
+		var given = Array.prototype.slice.call( arguments, 1 );
+		( this.handlers[ name ] || [] ).forEach( function ( fn ) {
+			fn.apply( null, given );
+		} );
+	};
+	Box.prototype.getValue = function () {
+		return this.value;
+	};
+	Box.prototype.setValue = function ( value ) {
+		value = clean( value );
+		if ( value !== this.value ) {
+			this.value = value;
+			this.emit( 'change', value );
+		}
+	};
+	Box.prototype.toggle = function ( on ) {
+		this.shown = !!on;
+	};
+	Box.prototype.press = function () {
+		this.emit( 'click' );
+	};
+	function Dropdown( config ) {
+		Box.call( this, {} );
+		this.options = config.options;
+		this.value = this.offered( clean( config.value ) );
+	}
+	Dropdown.prototype = Object.create( Box.prototype );
+	Dropdown.prototype.offered = function ( value ) {
+		var data = this.options.map( function ( option ) {
+			return option.data;
+		} );
+		return data.indexOf( value ) !== -1 ? value : data[ 0 ];
+	};
+	Dropdown.prototype.setValue = function ( value ) {
+		Box.prototype.setValue.call( this, this.offered( clean( value ) ) );
+	};
+	Dropdown.prototype.setOptions = function ( options ) {
+		this.options = options;
+		this.setValue( this.value );
+	};
+	Dropdown.prototype.chosenLabel = function () {
+		var value = this.value;
+		return this.options.filter( function ( option ) {
+			return option.data === value;
+		} )[ 0 ].label;
+	};
+	function Plain() {
+		this.$element = element();
+	}
+	function Tabs( config ) {
+		Box.call( this, {} );
+		this.items = config.items;
+		this.selected = null;
+	}
+	Tabs.prototype = Object.create( Box.prototype );
+	Tabs.prototype.selectItemByData = function ( data ) {
+		this.selected = data;
+	};
+	// A click on one of them, which OOUI reports as choose.
+	Tabs.prototype.choose = function ( data ) {
+		var item = this.items.filter( function ( one ) {
+			return one.getData() === data;
+		} )[ 0 ];
+		this.selected = data;
+		this.emit( 'choose', item );
+	};
+	function Tab( config ) {
+		this.data = config.data;
+	}
+	Tab.prototype.getData = function () {
+		return this.data;
+	};
+	function language( initial ) {
+		var box = langs.box( initial );
+		box.$element = element();
+		box.focus = function () {
+			box.fire( 'focus' );
+		};
+		return box;
+	}
+	function fields( row, m ) {
+		row.fName = new Box( { value: m.filename } );
+		row.fDate = new Box( { value: m.date } );
+		row.fCalendar = { setDate: function ( day ) {
+			this.day = day;
+		} };
+		row.fSource = new Box( { value: m.source } );
+		row.fAuthor = new Box( { value: m.author } );
+		row.fLicenseCustom = new Box( { value: m.licenseCustom } );
+		row.licenseCustomField = new Box( {} );
+		row.checkCustomLicense = function () {};
+		row.fCats = new Box( { value: m.categories || [] } );
+		row.fLocation = new Box( { value: m.location } );
+		row.refreshMapLinks = function () {};
+		row.fExtra = new Box( { value: m.extra } );
+		row.fTemplate = new Box( { value: lib.templateFor( row.job ) } );
+		row.paramWidgets = {};
+		Object.keys( m.params || {} ).forEach( function ( param ) {
+			row.paramWidgets[ param ] = new Box( { value: m.params[ param ] } );
+		} );
+	}
+	var env = new Function( 'lib', 'state', 'stand', [
+		'var OO = { ui: { TextInputWidget: stand.Box, MultilineTextInputWidget: stand.Box,',
+		'        DropdownInputWidget: stand.Dropdown, ButtonWidget: stand.Box,',
+		'        Widget: stand.Plain, MessageWidget: stand.Plain, FieldLayout: stand.Plain,',
+		'        FieldsetLayout: stand.Plain, ButtonSelectWidget: stand.Tabs,',
+		'        ButtonOptionWidget: stand.Tab } },',
+		'    $ = stand.$, overlay = null, rows = {}, knownLanguages = null,',
+		'    CUSTOM_LICENSE = lib.CUSTOM_LICENSE, makeLanguageInput = stand.language,',
+		'    mw = { notify: function ( text ) { state.notices.push( String( text ) ); } },',
+		'    languageProblem = lib.languageProblem, descriptionList = lib.descriptionList,',
+		'    blankDescriptions = lib.blankDescriptions, copyFields = lib.copyFields,',
+		'    syncDescriptionFields = lib.syncDescriptionFields,',
+		'    licenseOptionsFor = lib.licenseOptionsFor, isoDate = lib.isoDate,',
+		'    templateFor = lib.templateFor, buildWikitext = lib.buildWikitext,',
+		'    buildWikitextFromFields = lib.buildWikitextFromFields,',
+		'    fieldsFromWikitext = lib.fieldsFromWikitext;',
+		'function saveJob() { state.saved++; }',
+		'function syncExifCoords() {}',
+		'function clearError() {}',
+		'function pump() {}',
+		'function updateSummary() {}',
+		'function refreshCategoriesUsed() {}',
+		'function loadLanguages() { return { then: function ( fn ) { fn(); } }; }',
+		'function Row( job ) { this.job = job; this.body = { $element: $() };',
+		'    this.$preview = $().hide(); }',
+		'Row.prototype.refreshStatus = function () {};',
+		// The parts of buildForm a sync can reach, in their order there.
+		'Row.prototype.buildForm = function () {',
+		'    var row = this, job = this.job, m = job.meta;',
+		'    stand.fields( this, m );',
+		cut( '\t\t// One description per language, added and removed here',
+			'\t\t// A calendar cannot express' ),
+		cut( '\t\tthis.fLicense = new OO.ui.DropdownInputWidget( {',
+			'\t\tthis.fLicenseCustom = new OO.ui.TextInputWidget( {' ),
+		cut( '\t\tthis.fRaw = new OO.ui.MultilineTextInputWidget( {',
+			'\t\t// Three columns, and not one of them is a stretched form.' ),
+		'    this.built = true;',
+		'    this.applyMode();',
+		'};',
+		cut( '\tRow.prototype.rebuildForm = function () {',
+			'\t/**\n\t * Offer the mirrored coordinates' ),
+		cut( '\tRow.prototype.refreshPreview = function () {',
+			'\tRow.prototype.refreshPageState = function () {' ),
+		cut( '\tRow.prototype.syncForm = function () {',
+			'\tRow.prototype.isSelected = function () {' ),
+		cut( '\tfunction applyCopiedMeta( job, meta, fields ) {',
+			'\t/**\n\t * Copy one file\'s metadata onto the files below it in the queue.' ),
+		'return { Row: Row, rows: rows, applyCopiedMeta: applyCopiedMeta };'
+	].join( '\n' ) )( lib, state, { $: $, Box: Box, Dropdown: Dropdown, Plain: Plain,
+		Tabs: Tabs, Tab: Tab, language: language, fields: fields } );
+	return {
+		state: state,
+		applyCopiedMeta: env.applyCopiedMeta,
+		// A row as it is once it has been opened, or one nobody has opened yet.
+		row: function ( meta, shut ) {
+			made++;
+			var job = { id: 'row' + made, state: lib.STATES.NEW, meta: meta },
+				row = new env.Row( job );
+			env.rows[ job.id ] = row;
+			if ( !shut ) {
+				row.buildForm();
+			}
+			return row;
+		},
+		// What the description list on screen holds, in order. Each box as its
+		// language, its text and whether it has a bin, then the button that adds
+		// a language.
+		drawn: function ( row ) {
+			return row.$descList.kids.filter( function ( el ) {
+				return !el.removed;
+			} ).map( function ( el ) {
+				if ( el.widget ) {
+					return el.widget.label;
+				}
+				var entry = row.descRows.filter( function ( one ) {
+					return one.$element === el;
+				} )[ 0 ];
+				return [ entry.lang.settledValue(), entry.text.getValue(),
+					!!el.kids[ 0 ].kids[ 2 ].widget.shown ];
+			} );
+		},
+		addLanguage: function ( row ) {
+			row.$descList.kids[ row.$descList.kids.length - 1 ].widget.press();
+		}
+	};
+}
+
+t( 'a copy or its undo reaches the description boxes of an open row', function () {
+	// Found 2026-10-23. Every field of an open row followed a copy except the
+	// descriptions, which are drawn only when the form is built. The boxes
+	// went on showing the row's own text while the page carried the copied
+	// one, and fixing a typo in the box on screen wrote the old text back over
+	// the copy. The Undo did the same to a row opened after the copy.
+	var h = formHarness(),
+		ticked = [ 'description', 'descriptions', 'lang' ],
+		from = { lang: 'en', description: 'Orinoco river at dusk',
+			descriptions: [ { lang: 'en', text: 'Orinoco river at dusk' } ] };
+	function own( name, list ) {
+		return { filename: name + '.jpg', template: 'Information', lang: list[ 0 ].lang,
+			description: list[ 0 ].text, descriptions: list, license: 'self|cc-by-sa-4.0' };
+	}
+	function type( box, more ) {
+		box.setValue( box.getValue() + more );
+	}
+	var open = h.row( own( 'B', [ { lang: 'en', text: 'old text' },
+			{ lang: 'es', text: 'texto viejo' } ] ) ),
+		shut = h.row( own( 'C', [ { lang: 'en', text: 'C, its own description' } ] ), true ),
+		before = [ open, shut ].map( function ( row ) {
+			return lib.copyFields( {}, row.job.meta, ticked );
+		} );
+	h.applyCopiedMeta( open.job, from, ticked );
+	h.applyCopiedMeta( shut.job, from, ticked );
+	assert.deepStrictEqual( h.drawn( open ), [ [ 'en', 'Orinoco river at dusk', false ],
+		'Add another language' ], 'THE BUG: the boxes kept the old text in both languages' );
+	type( open.descRows[ 0 ].text, ', from the bridge' );
+	assert.deepStrictEqual( lib.descriptionList( open.job.meta ),
+		[ { lang: 'en', text: 'Orinoco river at dusk, from the bridge' } ],
+		'so the edit made on screen keeps the copy' );
+
+	// Nothing about the descriptions moves when an EXIF read lands or a name
+	// is numbered, so the boxes stay as they are, with a language box just
+	// clicked into, which empties itself, and one just added.
+	var boxes = open.descRows;
+	open.descRows[ 0 ].lang.focus();
+	h.addLanguage( open );
+	open.syncForm();
+	assert.strictEqual( open.descRows, boxes, 'a sync that moved nothing builds nothing' );
+	assert.deepStrictEqual( h.drawn( open ), [
+		[ 'en', 'Orinoco river at dusk, from the bridge', false ], 'Add another language',
+		[ '', '', true ] ], 'and nothing that was on screen is lost' );
+
+	h.applyCopiedMeta( open.job, before[ 0 ], ticked );
+	assert.deepStrictEqual( h.drawn( open ), [ [ 'en', 'old text', false ],
+		[ 'es', 'texto viejo', true ], 'Add another language' ],
+	'the Undo puts both languages back on screen too' );
+	type( open.descRows[ 1 ].text, ', corregido' );
+	assert.deepStrictEqual( lib.descriptionList( open.job.meta ), [ { lang: 'en', text: 'old text' },
+		{ lang: 'es', text: 'texto viejo, corregido' } ], 'and the next edit keeps them' );
+
+	// The row opened after the copy is drawn from it, and the Undo reaches it.
+	shut.buildForm();
+	h.applyCopiedMeta( shut.job, before[ 1 ], ticked );
+	assert.deepStrictEqual( h.drawn( shut ), [ [ 'en', 'C, its own description', false ],
+		'Add another language' ], 'THE BUG: the Undo left the copied text in its box' );
+	type( shut.descRows[ 0 ].text, '.' );
+	assert.strictEqual( shut.job.meta.description, 'C, its own description.',
+		'and an edit there keeps its own' );
+} );
+
+t( 'a copied or undone whole page puts an open row on the tab that publishes it',
+	function () {
+		// Found 2026-10-23. Which tab a row shows was decided only when its form
+		// was built. A whole page copied onto a row open on Fields was what got
+		// published, while the row stayed on Fields with its own page in the
+		// code box, so pressing Edit code put that page back over the copy. And
+		// the Undo left a row opened after the copy on the code tab with the
+		// copied page, so pressing Fields read another file's page into its
+		// fields.
+		var h = formHarness(),
+			ticked = [ 'raw' ],
+			painting = lib.buildWikitext( { meta: { template: 'Artwork',
+				descriptions: [ { lang: 'en', text: 'The SOURCE painting' } ],
+				author: 'Someone else', license: 'PD-old-100-expired', categories: [] } } );
+		function own( name ) {
+			return { filename: name + '.jpg', template: 'Information', lang: 'en',
+				description: name + ', its own', author: 'Wilfredor',
+				descriptions: [ { lang: 'en', text: name + ', its own' } ],
+				license: 'self|cc-by-sa-4.0', categories: [] };
+		}
+		var open = h.row( own( 'D' ) ),
+			shut = h.row( own( 'E' ), true ),
+			before = [ open, shut ].map( function ( row ) {
+				return lib.copyFields( {}, row.job.meta, ticked );
+			} );
+		h.applyCopiedMeta( open.job, { raw: painting }, ticked );
+		h.applyCopiedMeta( shut.job, { raw: painting }, ticked );
+		assert.deepStrictEqual( {
+			mode: open.codeMode, tab: open.tabs.selected, box: open.fRaw.getValue(),
+			shown: open.body.$element.toggled
+		}, {
+			mode: true, tab: 'code', box: painting,
+			shown: { '.cbu-tab-fields': false, '.cbu-tab-code': true }
+		}, 'THE BUG: the row stayed on Fields, with its own page in the code box' );
+		open.tabs.choose( 'code' );
+		assert.strictEqual( lib.buildWikitext( open.job ), painting,
+			'so pressing Edit code keeps the copied page' );
+
+		// A sync that moved nothing, an EXIF read landing, builds nothing, or the
+		// caret would leave the code mid-word. The page ends in a line break,
+		// which the box holds as the page does.
+		var box = open.fRaw;
+		open.syncForm();
+		assert.strictEqual( open.fRaw, box, 'the copied page is what the box holds' );
+		box.setValue( '' );
+		open.syncForm();
+		assert.deepStrictEqual( { same: open.fRaw === box, mode: open.codeMode },
+			{ same: true, mode: true }, 'and a page emptied by hand stays on the code tab' );
+
+		shut.buildForm();
+		h.applyCopiedMeta( shut.job, before[ 1 ], ticked );
+		assert.deepStrictEqual( {
+			mode: shut.codeMode, tab: shut.tabs.selected, box: shut.fRaw.getValue()
+		}, {
+			mode: false, tab: 'fields', box: lib.buildWikitextFromFields( shut.job )
+		}, 'THE BUG: the Undo left it on the code tab, holding the copied page' );
+		shut.tabs.choose( 'fields' );
+		assert.deepStrictEqual( {
+			template: shut.job.meta.template, author: shut.job.meta.author,
+			license: shut.job.meta.license
+		}, { template: 'Information', author: 'Wilfredor', license: 'self|cc-by-sa-4.0' },
+		'so pressing Fields reads nothing of the other file' );
+
+		// A copy that leaves the page alone leaves the tab and the box alone.
+		var fieldsBox = shut.fRaw;
+		h.applyCopiedMeta( shut.job, { categories: [ 'Rivers' ] }, [ 'categories' ] );
+		assert.strictEqual( shut.fRaw, fieldsBox, 'copying other fields builds nothing' );
+	} );
+
+t( 'a copied licence an open row does not offer is kept, not the first of the list',
+	function () {
+		// Found 2026-10-23. A licence taken off the list stays on the files that
+		// carry it, and copying one of them onto rows already opened handed
+		// their dropdowns a licence they did not offer. OOUI took the first
+		// entry instead, the change handler wrote that back, and every open row
+		// was published under the first licence of the list, which was neither
+		// its own nor the copied one.
+		lib.setSettings( { licenses: [ { data: 'self|cc-by-sa-4.0', label: 'CC BY-SA 4.0' },
+			{ data: 'self|cc-by-4.0', label: 'CC BY 4.0' } ], licensesSeeded: true } );
+		function own( name ) {
+			return { filename: name + '.jpg', template: 'Information', lang: 'en',
+				descriptions: [ { lang: 'en', text: name } ], license: 'self|cc-zero' };
+		}
+		var h = formHarness(),
+			open = h.row( own( 'B' ) ),
+			shut = h.row( own( 'C' ), true ),
+			ticked = [ 'license' ],
+			before = [ open, shut ].map( function ( row ) {
+				return lib.copyFields( {}, row.job.meta, ticked );
+			} );
+		h.applyCopiedMeta( open.job, { license: 'Cc-by-sa-3.0' }, ticked );
+		h.applyCopiedMeta( shut.job, { license: 'Cc-by-sa-3.0' }, ticked );
+		assert.deepStrictEqual( {
+			stored: open.job.meta.license, shown: open.fLicense.getValue()
+		}, { stored: 'Cc-by-sa-3.0', shown: 'Cc-by-sa-3.0' },
+		'THE BUG: both became self|cc-by-sa-4.0, the first of the list' );
+		// Opened after the copy, the row offers the copied licence and not its
+		// own, so the Undo hands it one its list does not have either.
+		shut.buildForm();
+		h.applyCopiedMeta( shut.job, before[ 1 ], ticked );
+		assert.deepStrictEqual( {
+			stored: shut.job.meta.license, shown: shut.fLicense.getValue(),
+			label: shut.fLicense.chosenLabel()
+		}, {
+			stored: 'self|cc-zero', shown: 'self|cc-zero',
+			label: 'self|cc-zero (kept from this file)'
+		}, 'and the Undo puts back the one the file kept' );
+		// A licence chosen by hand is still written down at once.
+		var saves = h.state.saved;
+		open.fLicense.setValue( 'self|cc-by-4.0' );
+		assert.deepStrictEqual( { stored: open.job.meta.license, saved: h.state.saved - saves },
+			{ stored: 'self|cc-by-4.0', saved: 1 }, 'a pick is not a sync' );
+		lib.setSettings( null );
+	} );
+
 /* ---------------------------------------------------------------- EXIF */
 
 t( 'reads the EXIF timestamp format and keeps the time', function () {
@@ -8192,6 +8657,79 @@ t( 'the coordinates follow the page read back, heading and all', function () {
 	assert.deepStrictEqual(
 		locations( lib.buildWikitext( { meta: lib.fieldsFromWikitext( notreDame, {} ).meta } ) ),
 		[ open + 'Location|48|51|29.6|N|2|17|40.2|E}}' ] );
+} );
+
+t( 'a line taken out in the code tab empties its field', function () {
+	// Found 2026-10-23. Deleting the date line in the code tab, or the author,
+	// the source or the description, put the old value back on the way to the
+	// fields, since a line that is not there was never read, and the notice
+	// named only what was read. The coordinates had the same fault and are
+	// tested above. Built rather than written, for the reason given there.
+	var open = '{' + '{',
+		meta = { template: 'Information', lang: 'es',
+			descriptions: [ { lang: 'es', text: 'Una casa' } ], date: '2026-07-10',
+			source: 'Own words', author: 'W', license: 'self|cc-by-sa-4.0',
+			categories: [ 'Houses' ] },
+		page = lib.buildWikitext( { meta: meta } );
+	function without( text, starts ) {
+		return text.split( '\n' ).filter( function ( line ) {
+			return !starts.some( function ( start ) {
+				return line.indexOf( start ) === 0;
+			} );
+		} ).join( '\n' );
+	}
+	// What the tab does with the result, see the test above.
+	function extended( patch ) {
+		var target = JSON.parse( JSON.stringify( meta ) );
+		Object.keys( patch ).forEach( function ( key ) {
+			if ( patch[ key ] !== undefined ) {
+				target[ key ] = patch[ key ];
+			}
+		} );
+		return target;
+	}
+	var back = lib.fieldsFromWikitext( without( page, [ '|date=', '|author=' ] ), meta );
+	assert.deepStrictEqual( {
+		date: back.meta.date, author: back.meta.author, source: back.meta.source
+	}, { date: '', author: '', source: 'Own words' },
+	'THE BUG: the date and the author that were taken out came back' );
+	assert.ok( back.read.indexOf( 'no date or author, so those fields were emptied' ) !== -1,
+		'and the notice says so: ' + back.read.join( ', ' ) );
+	assert.deepStrictEqual( back.lost, [], 'as something read, not as something lost' );
+	var out = lib.buildWikitext( { meta: extended( back.meta ) } ).split( '\n' );
+	assert.ok( out.indexOf( '|date=' ) !== -1 && out.indexOf( '|author=' ) !== -1,
+		'so the page goes out with both empty: ' + out.join( ' / ' ) );
+	// The description goes the way one emptied by hand goes, its language
+	// kept, so the file is held for having none.
+	var bare = lib.fieldsFromWikitext( without( page, [ '|description=' ] ), meta ).meta;
+	assert.deepStrictEqual( {
+		descriptions: bare.descriptions, description: bare.description, lang: bare.lang
+	}, { descriptions: [], description: '', lang: 'es' }, 'the description line taken out' );
+	assert.strictEqual( lib.hasDescription( extended( bare ) ), false,
+		'leaves no description' );
+	// Which line carries which field is the template's own. Artwork calls the
+	// author the artist.
+	var art = page.replace( open + 'Information', open + 'Artwork' )
+		.replace( '|author=W', '|artist=W' );
+	assert.strictEqual( lib.fieldsFromWikitext( art, meta ).meta.author, 'W',
+		'an artist line is where the author is' );
+	// A copy from a file on Commons is read with no fields at all, and there a
+	// missing line is still nothing to copy.
+	assert.strictEqual(
+		lib.fieldsFromWikitext( without( page, [ '|date=' ] ), {} ).meta.date, undefined,
+		'a copy from Commons reads a missing line as nothing' );
+
+	// And through the tab itself, which is where it happens.
+	var h = formHarness(),
+		row = h.row( JSON.parse( JSON.stringify( meta ) ) );
+	row.tabs.choose( 'code' );
+	row.fRaw.setValue( without( row.fRaw.getValue(), [ '|date=' ] ) );
+	row.tabs.choose( 'fields' );
+	assert.deepStrictEqual( {
+		stored: row.job.meta.date, shown: row.fDate.getValue(), tab: row.tabs.selected
+	}, { stored: '', shown: '', tab: 'fields' }, 'the box comes back empty' );
+	assert.ok( /no date, so that field was emptied/.test( h.state.notices.join( '\n' ) ),
+		h.state.notices.join( '\n' ) );
 } );
 
 t( 'a description in several languages comes back as several languages', function () {
