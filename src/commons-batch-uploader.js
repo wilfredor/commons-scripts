@@ -378,6 +378,10 @@
 		// brought back a file that claimed for ever to be uploading, next to
 		// the error that had actually stopped it.
 		prestashing = {},
+		// Which files have had their publish request sent, in memory only, for
+		// beyondRecall(). Like `prestashing`, it is not a thing to keep on the
+		// job, where saveJob would write it to the database.
+		publishSent = {},
 		// The file the queue is waiting for before it publishes the next one.
 		// Held only so the log says it once instead of on every keystroke.
 		heldForOrder = null,
@@ -946,8 +950,8 @@
 					// help promises to keep the disk untouched. Read now and
 					// not when the copy was queued, so a box unticked and
 					// ticked again during the copy keeps it. The record is
-					// written again because Undo puts a removed file back with
-					// its old claim to a copy still on it.
+					// written again, so that it cannot go on claiming a copy,
+					// as Undo left it doing until 2026-10-23.
 					if ( !keepBytesWanted ) {
 						deleteBytes( job.id );
 						saveJob( job );
@@ -5909,12 +5913,23 @@
 			job.publishNow = false;
 			saveJob( job );
 		}
+		// This attempt has sent nothing yet, so while its stash is checked the
+		// row can still be binned. See beyondRecall().
+		delete publishSent[ job.id ];
 		setState( job, fullyStashed( job ) ? STATES.PUBLISHING : STATES.UPLOADING );
 
 		// Which version of this file's bytes we are about to put on Commons.
 		// syncExifCoords bumps it when the photograph itself has to change.
 		var sentGeneration = job.bytesGeneration || 0;
-		var chain;
+		var chain,
+			// This attempt's own word that its row was binned, which Undo cannot
+			// take back. `cancelled` alone was not enough, because Undo clears
+			// it. Found 2026-10-23. A row binned while its stash was being
+			// checked and put back with Undo before the answer came was then
+			// published by the attempt it had been taken from, while the queue
+			// started a second attempt for the same file. Once it is set,
+			// nothing this attempt hears afterwards is acted on.
+			stopped = false;
 		if ( fullyStashed( job ) ) {
 			chain = verifyStash( job ).then( function () {
 				return { filekey: job.filekey, warnings: job.warnings };
@@ -5923,10 +5938,16 @@
 			chain = stash( job );
 		}
 		// stash() wraps the whole preparation, not just the transfer, so this
-		// is the handle that can stop a job during the EXIF rewrite too.
-		if ( chain.abort ) {
-			aborters[ job.id ] = chain.abort;
-		}
+		// is the handle that can stop a job during the EXIF rewrite too. It is
+		// put in place even with nothing to abort, as while the stash is being
+		// checked, because it is also what tells this attempt it was stopped.
+		var stop = function () {
+			stopped = true;
+			if ( chain.abort ) {
+				chain.abort();
+			}
+		};
+		aborters[ job.id ] = stop;
 
 		// Telling Commons to ignore its warnings tells it to publish over
 		// whatever holds the name, and the warnings saved from the transfer
@@ -5949,7 +5970,7 @@
 				return res;
 			} );
 		} ).then( function ( res ) {
-			if ( job.cancelled ) {
+			if ( job.cancelled || stopped ) {
 				return $.Deferred().reject( 'cancelled' ).promise();
 			}
 			if ( ( job.bytesGeneration || 0 ) !== sentGeneration ) {
@@ -5991,6 +6012,9 @@
 				setState( job, STATES.ERROR );
 				return $.Deferred().reject( 'warnings' ).promise();
 			}
+			// Before the row is drawn as publishing, so that its bin is already
+			// out of reach when the request leaves. See beyondRecall().
+			publishSent[ job.id ] = true;
 			setState( job, STATES.PUBLISHING );
 			var publishBegan = Date.now();
 			logEvent( 'publish start', {
@@ -6027,7 +6051,7 @@
 			setState( job, STATES.DONE );
 		} ).fail( function ( code, result ) {
 			if ( code === 'warnings' || code === 'cancelled' ||
-				code === 'restaged' || job.cancelled ) {
+				code === 'restaged' || job.cancelled || stopped ) {
 				return;                       // already reported, or gone
 			}
 			if ( code === 'exif-failed' ) {
@@ -6113,9 +6137,38 @@
 			}
 		} ).always( function () {
 			running--;
-			delete aborters[ job.id ];
+			// Only this attempt's own handle. A stopped attempt can outlive the
+			// Undo that put its row back, and the attempt the queue started
+			// then has a handle of its own, which the bin needs.
+			if ( !stopped || aborters[ job.id ] === stop ) {
+				delete aborters[ job.id ];
+			}
 			pump();
 		} );
+	}
+
+	/**
+	 * Whether this file's publish has gone where the bin cannot reach it.
+	 *
+	 * Found 2026-10-23. Binning a row whose publish request had already been
+	 * sent said "Removed", deleted its record and aborted the request, and
+	 * the file landed on Commons all the same, with no row, no link and no
+	 * published state. Aborting stops only the browser listening for the
+	 * answer. MediaWiki finishes a publish it has received, and one over
+	 * 100 MiB is handed to its job queue before the answer comes back. So
+	 * from the moment the request leaves until the row has its answer, the
+	 * bin leaves it alone and says why. While the stash is still being
+	 * checked nothing has been sent, and binning still stops the file.
+	 *
+	 * The mark lasts while a publish that lost its answer is checked against
+	 * Commons, since nobody knows yet whether that file landed, and every
+	 * answer moves the row out of PUBLISHING. A new attempt clears it.
+	 *
+	 * @param {Object} job
+	 * @return {boolean}
+	 */
+	function beyondRecall( job ) {
+		return job.state === STATES.PUBLISHING && !!publishSent[ job.id ];
 	}
 
 	/**
@@ -10902,11 +10955,17 @@
 		}
 		var at = Math.min( entry.index, jobs.length );
 		jobs.splice( at, 0, job );
-		saveJob( job );
 		// The record went out of the database when it was removed, and so did
 		// its bytes. Putting the row back has to put both back, or the file
 		// survives this session and asks to be picked again after a reload.
+		//
+		// The flag goes before the record is written, since the database keeps
+		// the job as it is at that call. Found 2026-10-23. Written first, the
+		// record went on claiming the copy the removal had deleted, and a
+		// reload before the copy was made again, or with no room for it, said
+		// the browser had dropped its copy of this file, which it had not.
 		job.stored = false;
+		saveJob( job );
 		keepBytes( job );
 		if ( dialog ) {
 			appendRow( job, at );
@@ -10926,9 +10985,15 @@
 		if ( !doomed.length ) {
 			return;
 		}
+		// The entries this removal makes, so that the end of its offer and its
+		// Undo touch those and nothing newer. Found 2026-10-23. A file binned,
+		// put back with Undo and binned again had its second offer deleted when
+		// the first one ran out, and the Undo on screen answered "Too late"
+		// while its description, categories and name were lost with it.
+		var offered = {};
 		doomed.forEach( function ( job ) {
 			var index = jobs.indexOf( job );
-			pendingUndo[ job.id ] = {
+			pendingUndo[ job.id ] = offered[ job.id ] = {
 				job: job, file: blobs[ job.id ],
 				index: index === -1 ? jobs.length : index
 			};
@@ -10974,13 +11039,19 @@
 		// The offer itself still runs out, so the memory is not held for ever.
 		setTimeout( function () {
 			ids.forEach( function ( id ) {
-				delete pendingUndo[ id ];
+				if ( pendingUndo[ id ] === offered[ id ] ) {
+					delete pendingUndo[ id ];
+				}
 			} );
 		}, UNDO_MS );
 
 		var undo = new OO.ui.ButtonWidget( { label: 'Undo', framed: false } );
 		undo.on( 'click', function () {
-			var back = ids.filter( restoreRemoved ).length;
+			// Only what this removal took. A file put back some other way and
+			// binned again belongs to the newer offer, and its own Undo.
+			var back = ids.filter( function ( id ) {
+				return pendingUndo[ id ] === offered[ id ] && restoreRemoved( id );
+			} ).length;
 			undo.setDisabled( true );        // one offer, one use
 			if ( !back ) {
 				mw.notify( 'Too late, those files are gone from the list.',
@@ -11612,9 +11683,15 @@
 		// there the entry has done its work. Hiding the button left the list
 		// growing for ever with rows nobody could get rid of.
 		this.remove.toggle( true );
+		// But not while Commons is publishing it. See beyondRecall().
+		this.remove.setDisabled( beyondRecall( job ) );
 		this.remove.setTitle( job.state === STATES.DONE ?
 			'Take this row off the list. The file stays on Commons.' :
-			'Remove from the queue' );
+			beyondRecall( job ) ?
+				'Being published, and a publish that has been sent cannot be ' +
+					'called back. The row can be taken off the list once Commons ' +
+					'has answered.' :
+				'Remove from the queue' );
 		this.toggle.toggle( job.state !== STATES.DONE );
 		this.locate.toggle( !bound && job.state !== STATES.DONE &&
 			!fullyStashed( job ) );
@@ -14557,11 +14634,13 @@
 			// files AND a "Remove all 18" beside the count, and the two read
 			// as the same offer twice: "el link de Remove all 18 tambien es
 			// redundante con el otro boton a la derecha" (2026-09-25).
+			// Neither counts a file Commons is already publishing, which the
+			// bin leaves where it is. See beyondRecall().
 			var removable = selectedJobs().filter( function ( j ) {
-					return j.state !== STATES.DONE;
+					return j.state !== STATES.DONE && !beyondRecall( j );
 				} ).length,
 				inList = jobs.filter( function ( j ) {
-					return j.state !== STATES.DONE;
+					return j.state !== STATES.DONE && !beyondRecall( j );
 				} ).length;
 			dialog.headRemoveAll.setDisabled( !inList );
 			dialog.headRemoveAll.setTitle( !inList ?
@@ -17094,6 +17173,19 @@
 			updateSummary();
 		}
 		dlg.unaskRemoveList = unaskRemoveList;
+		// The files of `list` that the bin leaves because Commons is already
+		// publishing them, see beyondRecall(). Said, as the published ones
+		// are, or their rows look as if the bin had missed them.
+		function stayedPublishing( list ) {
+			var stayed = list.filter( beyondRecall ).length;
+			if ( stayed ) {
+				mw.notify( plural( stayed, 'file' ) + ' being published stayed. ' +
+					'A publish that has been sent cannot be called back, so ' +
+					( stayed === 1 ? 'its row stays' : 'their rows stay' ) +
+					' until Commons has answered.' );
+			}
+			return stayed;
+		}
 		dlg.headRemoveAll.on( 'click', function () {
 			var ticked = selectedJobs();
 			if ( !ticked.length ) {
@@ -17102,7 +17194,7 @@
 				// it asks twice. Undo is offered afterwards as well, but a
 				// toast you have to catch is not a substitute for being asked.
 				var whole = jobs.filter( function ( job ) {
-					return job.state !== STATES.DONE;
+					return job.state !== STATES.DONE && !beyondRecall( job );
 				} );
 				if ( !whole.length ) {
 					return;
@@ -17115,6 +17207,7 @@
 				}
 				unaskRemoveList();
 				removeJobs( whole, 'the whole list, ' + plural( whole.length, 'file' ) );
+				stayedPublishing( jobs );
 				// Published rows are not part of this. They leave on their own
 				// a few seconds after they land, and the one thing worse than
 				// a list that will not empty is one that empties the receipts.
@@ -17122,8 +17215,11 @@
 			}
 			unaskRemoveList();
 			var doomed = ticked.filter( function ( job ) {
-				return job.state !== STATES.DONE;
-			} );
+					return job.state !== STATES.DONE && !beyondRecall( job );
+				} ),
+				// Said before anything is removed, because a bin that finds
+				// nothing else to take returns without a word.
+				publishing = stayedPublishing( ticked );
 			if ( !doomed.length ) {
 				return;
 			}
@@ -17131,7 +17227,7 @@
 			// Published files are not removed here, they have their own action,
 			// and saying nothing about them left their rows ticked on screen
 			// as if the bin had missed them.
-			var kept = ticked.length - doomed.length;
+			var kept = ticked.length - doomed.length - publishing;
 			if ( kept ) {
 				mw.notify( plural( kept, 'published file' ) + ' stayed. They go ' +
 					'on their own a few seconds after they land, or with the ' +

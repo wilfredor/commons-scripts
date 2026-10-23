@@ -723,6 +723,8 @@ function processHarness( state ) {
 		'var running = 0, aborters = {}, STATES = lib.STATES,',
 		// The EXIF reads still in flight, which fileForUpload waits for.
 		'    exifReading = {},',
+		// Which files have their publish request out, for beyondRecall().
+		'    publishSent = {},',
 		'    BACKOFF = [ 5000, 15000, 60000, 180000 ],',
 		'    EXIF_HEAD = 256 * 1024, EXIF_HEAD_WIDE = 8 * 1024 * 1024,',
 		'    blobs = state.blobs || {}, $ = { Deferred: fakeDeferred },',
@@ -737,7 +739,9 @@ function processHarness( state ) {
 		'function sessionCode() { return false; }',
 		'function sessionDied() { state.died = true; }',
 		'function pump() { state.pumps++; }',
-		'function verifyStash() { return fakeDeferred().resolve().promise(); }',
+		// Answered at once, unless a test holds the check open.
+		'function verifyStash( job ) { return state.verifyStash ?',
+		'    state.verifyStash( job ) : fakeDeferred().resolve().promise(); }',
 		'function stash( job ) { return state.stash( job ); }',
 		'function publish( job, over ) { return state.publish( job, over ); }',
 		'function alreadyPublished( job ) { return state.alreadyPublished( job ); }',
@@ -751,7 +755,11 @@ function processHarness( state ) {
 			'\t/**\n\t * Put a stopped file back in the queue, asked for by name.' ),
 		cut( '\tfunction fileForUpload( job ) {',
 			'\t// EXIF lives in the first segments of a JPEG' ),
-		'return { processJob: processJob, fileForUpload: fileForUpload };'
+		// The abort handles are the map itself, so a test can press the bin
+		// the way removeJobs does and Undo the way restoreRemoved does.
+		'return { processJob: processJob, fileForUpload: fileForUpload,',
+		'    beyondRecall: beyondRecall, aborters: aborters,',
+		'    running: function () { return running; } };'
 	].join( '\n' ) )( state, lib, fakeDeferred );
 }
 
@@ -1138,7 +1146,7 @@ function transferHarness( state ) {
 		'    EXIF_SLICE = 512 * 1024,',
 		'    jobs = state.jobs, blobs = state.blobs, rows = state.rows,',
 		'    aborters = {}, prestashing = {}, running = 0, paused = true,',
-		'    publishedSinceStart = false,',
+		'    publishedSinceStart = false, publishSent = {},',
 		'    retryable = lib.retryable, uploadErrorText = lib.uploadErrorText,',
 		'    stashNotFound = lib.stashNotFound,',
 		'    fullyStashed = lib.fullyStashed, metaFromJpeg = lib.metaFromJpeg,',
@@ -11390,6 +11398,124 @@ t( 'a removal that is taken back comes back whole', function () {
 		'the definition and exactly three callers' );
 } );
 
+/**
+ * Taking files off the list and putting them back, run rather than read.
+ *
+ * removeJobs() and restoreRemoved() are cut out of the source with the
+ * register they share. Each Undo button is a stand-in kept in state.offers,
+ * pressed through its click handler, every timer goes to state.timers to be
+ * run when the test says, and saveJob() keeps the record as it was at the
+ * call, which is what IndexedDB writes.
+ */
+function undoHarness( state ) {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	state.offers = [];
+	state.timers = [];
+	state.notices = [];
+	state.saved = [];
+	state.copies = [];
+	return new Function( 'state', 'lib', [
+		'var STATES = lib.STATES, fullyStashed = lib.fullyStashed,',
+		'    jobs = state.jobs, blobs = state.blobs || {}, rows = {}, aborters = {},',
+		'    noteLines = {}, dialog = null, lastTicked = null,',
+		'    mw = { notify: function ( text ) { state.notices.push( text ); } },',
+		'    document = { createTextNode: function ( text ) { return text; } },',
+		'    OO = { ui: { ButtonWidget: function () {',
+		'        var button = this;',
+		'        button.on = function ( name, fn ) { button.press = fn; };',
+		'        button.setDisabled = function () {};',
+		'        state.offers.push( button ); } } };',
+		'var setTimeout = function ( fn ) {',
+		'    state.timers.push( fn ); return state.timers.length; };',
+		'function $() { return { append: function () { return this; } }; }',
+		'function saveJob( job ) { if ( !job.cancelled ) {',
+		'    state.saved.push( JSON.parse( JSON.stringify( job ) ) ); } }',
+		'function deleteJob() {}',
+		// A job that still claims a copy is never copied again, so what the
+		// copy was asked for with is the thing to keep.
+		'function keepBytes( job ) {',
+		'    state.copies.push( job.stored ? "claims a copy" : job.id ); }',
+		'function ensureExif() {}',
+		'function appendRow() {}',
+		'function updateSummary() {}',
+		'function refreshCategoriesUsed() {}',
+		'function pump() {}',
+		cut( '\tvar UNDO_MS = 12000;', '\tRow.prototype.removeJob = function' ),
+		'return { removeJobs: removeJobs, restoreRemoved: restoreRemoved,',
+		'    listed: function () {',
+		'        return jobs.map( function ( job ) { return job.id; } ); },',
+		'    pending: function () { return Object.keys( pendingUndo ); } };'
+	].join( '\n' ) )( state, lib );
+}
+
+/** What the Undo of an offer that has nothing left to put back says. */
+function tooLate( notice ) {
+	return notice === 'Too late, those files are gone from the list.';
+}
+
+t( 'an Undo offer running out does not take a later one for the same file', function () {
+	// Found 2026-10-23. A file binned by mistake, put back with Undo and
+	// binned again had its second offer deleted when the first one ran out.
+	// The Undo still on screen answered "Too late", and the description, the
+	// categories and the name went with the record the removal had deleted.
+	var job = { id: 'a', name: 'a.jpg', state: lib.STATES.NEW,
+			meta: { filename: 'A.jpg' } },
+		state = { jobs: [ job ] },
+		h = undoHarness( state );
+	h.removeJobs( [ job ], 'a.jpg' );
+	state.offers[ 0 ].press();
+	assert.deepStrictEqual( h.listed(), [ 'a' ], 'the first Undo puts it back' );
+	h.removeJobs( [ job ], 'a.jpg' );
+	state.timers[ 0 ]();                     // the first offer runs out
+	state.offers[ 1 ].press();
+	assert.deepStrictEqual( [ h.listed(), state.notices.filter( tooLate ) ], [ [ 'a' ], [] ],
+		'THE BUG: the second Undo was too late inside its own time' );
+	// An offer left alone still lets go of what it held.
+	h.removeJobs( [ job ], 'a.jpg' );
+	state.timers[ 2 ]();
+	assert.deepStrictEqual( h.pending(), [], 'the end of an offer frees its memory' );
+
+	// Nor does an old offer still on screen undo a newer removal. Dropping
+	// the file back in puts it back without that offer's button.
+	var b = { id: 'b', name: 'b.jpg', state: lib.STATES.NEW, meta: { filename: 'B.jpg' } },
+		again = { jobs: [ b ] },
+		g = undoHarness( again );
+	g.removeJobs( [ b ], 'b.jpg' );
+	g.restoreRemoved( 'b' );
+	g.removeJobs( [ b ], 'b.jpg' );
+	again.offers[ 0 ].press();
+	assert.deepStrictEqual( [ g.listed(), again.notices.filter( tooLate ).length ], [ [], 1 ],
+		'the old offer has nothing of its own left to put back' );
+	again.offers[ 1 ].press();
+	assert.deepStrictEqual( g.listed(), [ 'b' ], 'which the newer offer still has' );
+} );
+
+t( 'a file put back with Undo does not claim the copy its removal deleted', function () {
+	// Found 2026-10-23. Removing a file deletes its record and the copy of its
+	// bytes kept in the browser, and Undo wrote the record back before it
+	// cleared the flag that says there is a copy. The database keeps the job
+	// as it is at the call, so a reload before the copy was made again, or
+	// with no room for it, said "The browser dropped its copy of this file".
+	var job = { id: 'k', name: 'k.jpg', state: lib.STATES.STASHED, filekey: 'K',
+			offset: 0, stored: true, meta: { filename: 'K.jpg' } },
+		state = { jobs: [ job ], blobs: { k: { name: 'k.jpg', size: 10 } } },
+		h = undoHarness( state );
+	h.removeJobs( [ job ], 'k.jpg' );
+	state.offers[ 0 ].press();
+	assert.deepStrictEqual( state.saved.map( function ( record ) {
+		return record.stored;
+	} ), [ false ], 'THE BUG: the record written back still claimed the deleted copy' );
+	assert.deepStrictEqual( state.copies, [ 'k' ],
+		'and the copy is asked for again, by a job that no longer claims one' );
+} );
+
 t( 'a template written on the settings page is actually used', function () {
 	// parseSettings has always validated these, with a whole block checking
 	// the shape of each one, and nothing ever read them. A template written
@@ -12046,9 +12172,225 @@ t( 'a file removed while publishing is really stopped', function () {
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	assert.ok( /setState\( job, STATES\.PUBLISHING \);[\s\S]{0,900}aborters\[ job\.id \] = request\.abort/
 		.test( source ),
-		'publishing is a separate request and needs its own abort handle, ' +
-		'or a binned file still lands on Commons' );
+		'publishing is a separate request with an abort handle of its own, though ' +
+		'once it is sent the bin leaves the file alone, see beyondRecall()' );
 } );
+
+/**
+ * The bin above the list, run rather than read.
+ *
+ * Its click handler is cut out of the workspace with the two functions
+ * beside it that it calls, and with the real beyondRecall(), whose map of
+ * the requests that are out is state.sent. removeJobs() is a stand-in that
+ * takes the files off the list and keeps the label it was given, and the
+ * ticks are the test's to set in state.ticked.
+ */
+function headBinHarness( state ) {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	state.removed = [];
+	state.notices = [];
+	state.ticked = state.ticked || [];
+	return new Function( 'state', 'lib', [
+		'var STATES = lib.STATES, plural = lib.plural, jobs = state.jobs,',
+		'    publishSent = state.sent, handler = null,',
+		'    dlg = { headRemoveAll: { on: function ( name, fn ) { handler = fn; } } },',
+		'    mw = { notify: function ( text ) { state.notices.push( String( text ) ); } };',
+		'var setTimeout = function () { return 1; }, clearTimeout = function () {};',
+		'function selectedJobs() { return state.ticked; }',
+		'function updateSummary() {}',
+		'function removeJobs( doomed, label ) {',
+		'    state.removed.push( label );',
+		'    jobs = jobs.filter( function ( job ) { return doomed.indexOf( job ) === -1; } );',
+		'    state.jobs = jobs; }',
+		cut( '\tfunction beyondRecall( job ) {', '\t/**\n\t * What went wrong, in words.' ),
+		cut( '\t\tdlg.headRemoveAll.confirming = false;',
+			'\t\t/*\n\t\t * Report a problem, from inside the thing that has it.' ),
+		'return { press: function () { handler(); } };'
+	].join( '\n' ) )( state, lib );
+}
+
+t( 'a file Commons is already publishing stays on the list', function () {
+	// Found 2026-10-23. The bin was offered on a row whose publish request had
+	// already gone, and pressing it said "Removed", deleted the record and
+	// aborted a request the wiki finishes anyway. The file landed on Commons
+	// with no row, no link and nothing to say it had. A sent publish cannot be
+	// called back, so from the moment it leaves the row stays, and says why.
+	var verifying = [], sending = [], asking = [];
+	function held( list ) {
+		return function () {
+			var answer = fakeDeferred();
+			list.push( answer );
+			return answer.promise();
+		};
+	}
+	var h = processHarness( { verifyStash: held( verifying ), publish: held( sending ),
+			alreadyPublished: held( asking ) } ),
+		job = { id: 'p', state: lib.STATES.STASHED, filekey: 'K', offset: 0,
+			stashedSize: 10, meta: { filename: 'P.jpg' } };
+	h.processJob( job );
+	assert.deepStrictEqual( [ job.state, h.beyondRecall( job ) ], [ 'publishing', false ],
+		'while the stash is checked nothing has been sent, and the bin still stops it' );
+	verifying[ 0 ].resolve();
+	assert.deepStrictEqual( [ sending.length, h.beyondRecall( job ) ], [ 1, true ],
+		'THE BUG: the request had left and the bin still took the row' );
+	// The answer is lost, so Commons is asked whether the file landed.
+	sending[ 0 ].reject( 'http' );
+	assert.deepStrictEqual( [ asking.length, job.state, h.beyondRecall( job ) ],
+		[ 1, 'publishing', true ], 'nobody knows yet whether it landed, so it stays' );
+	asking[ 0 ].resolve( false );
+	assert.deepStrictEqual( [ job.state, h.beyondRecall( job ) ], [ 'stashed', false ],
+		'once the row has its answer the bin is back' );
+	h.processJob( job );
+	assert.deepStrictEqual( [ job.state, h.beyondRecall( job ) ], [ 'publishing', false ],
+		'the next attempt has sent nothing while its stash is checked' );
+	verifying[ 1 ].resolve();
+	sending[ 1 ].resolve( { upload: { result: 'Success', filename: 'P.jpg' } } );
+	assert.deepStrictEqual( [ job.state, h.beyondRecall( job ) ], [ 'done', false ],
+		'and a published row can be taken off the list, as before' );
+
+	// The bin above the list takes the rest, says which stayed and why, and
+	// does not count the one that is being published among the published.
+	var out = { id: 'o', state: 'publishing' },
+		checking = { id: 'c', state: 'publishing' },
+		waiting = { id: 'w', state: 'stashed' },
+		done = { id: 'd', state: 'done' },
+		state = { jobs: [ out, checking, waiting, done ], sent: { o: true, d: true } },
+		bin = headBinHarness( state );
+	state.ticked = [ out, waiting, done ];
+	bin.press();
+	assert.deepStrictEqual( state.removed, [ '1 file from the list' ],
+		'the ticked files that can still be stopped, and only those' );
+	assert.deepStrictEqual( state.notices, [ '1 file being published stayed. A publish ' +
+		'that has been sent cannot be called back, so its row stays until Commons ' +
+		'has answered.', '1 published file stayed. They go on their own a few seconds ' +
+		'after they land, or with the button in the bar above that counts them.' ],
+	'the one that stayed is said, with why, and is not called published' );
+	// Nothing ticked is the whole list, asked for twice.
+	state.ticked = [];
+	state.notices = [];
+	bin.press();
+	bin.press();
+	assert.deepStrictEqual( [ state.removed[ 1 ], state.notices ], [ 'the whole list, 1 file',
+		[ '1 file being published stayed. A publish that has been sent cannot be ' +
+			'called back, so its row stays until Commons has answered.' ] ],
+	'the whole list takes what can still be stopped, and says which stayed' );
+
+	// Two things only the page can show. The row's own bin is out of reach
+	// for the same files, and the counts on the bin above leave them out.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var status = source.slice( source.indexOf( 'Row.prototype.refreshStatus = function' ),
+		source.indexOf( 'Row.prototype.refreshTitle = function' ) );
+	assert.ok( /\t\tthis\.remove\.setDisabled\( beyondRecall\( job \) \);\n/.test( status ),
+		'the bin on the row is out of reach for the same files' );
+	var counts = source.slice( source.indexOf( 'var removable = selectedJobs()' ),
+		source.indexOf( 'dialog.headRemoveAll.setDisabled' ) );
+	assert.strictEqual( ( counts.match(
+		/\t\t\t\t\treturn j\.state !== STATES\.DONE && !beyondRecall\( j \);\n/g ) ||
+		[] ).length, 2, 'and "take all N" counts only what it takes' );
+} );
+
+t( 'a row put back with Undo is not published by the attempt it was taken from',
+	function () {
+		// Found 2026-10-23. Binning a row while its stash was being checked
+		// stopped nothing but a flag, and Undo pressed before Commons answered
+		// put that flag back. The attempt the row had been taken from then
+		// published it, the queue started a second attempt for the same file,
+		// and the first one took the second one's abort handle with it.
+		var verifying = [], published = [],
+			h = processHarness( {
+				verifyStash: function () {
+					var answer = fakeDeferred();
+					verifying.push( answer );
+					return answer.promise();
+				},
+				publish: function ( job ) {
+					published.push( job.id );
+					return fakeDeferred().resolve( { upload: { result: 'Success',
+						filename: job.meta.filename } } ).promise();
+				}
+			} ),
+			job = { id: 'p', state: lib.STATES.STASHED, filekey: 'K', offset: 0,
+				stashedSize: 10, meta: { filename: 'P.jpg' } };
+		h.processJob( job );
+		// The bin, the way removeJobs presses it.
+		job.cancelled = true;
+		if ( h.aborters.p ) {
+			h.aborters.p();
+		}
+		// Undo, the way restoreRemoved does it, and the queue picking it up.
+		if ( h.aborters.p ) {
+			h.aborters.p();
+		}
+		delete h.aborters.p;
+		job.cancelled = false;
+		job.state = lib.STATES.STASHED;
+		h.processJob( job );
+		var second = h.aborters.p;
+		verifying[ 0 ].resolve();
+		assert.deepStrictEqual( published, [],
+			'THE BUG: the attempt the row was taken from published it' );
+		assert.ok( second && h.aborters.p === second,
+			'and the new attempt keeps the handle the bin needs' );
+		verifying[ 1 ].resolve();
+		assert.deepStrictEqual( [ published, job.state, h.aborters.p, h.running() ],
+			[ [ 'p' ], 'done', undefined, 0 ],
+		'the new attempt publishes it once, and both give their transport back' );
+
+		// Nor does the old attempt act on a failure it hears of after the Undo.
+		// Told its stash had gone, it dropped the filekey and asked whether the
+		// file had landed, under the new attempt that was still checking it.
+		var checks = [], asked = 0,
+			g = processHarness( {
+				verifyStash: function () {
+					var answer = fakeDeferred();
+					checks.push( answer );
+					return answer.promise();
+				},
+				alreadyPublished: function () {
+					asked++;
+					return fakeDeferred().promise();
+				}
+			} ),
+			other = { id: 'q', state: lib.STATES.STASHED, filekey: 'K', offset: 0,
+				stashedSize: 10, meta: { filename: 'Q.jpg' } };
+		g.processJob( other );
+		other.cancelled = true;
+		if ( g.aborters.q ) {
+			g.aborters.q();
+		}
+		if ( g.aborters.q ) {
+			g.aborters.q();
+		}
+		delete g.aborters.q;
+		other.cancelled = false;
+		other.state = lib.STATES.STASHED;
+		g.processJob( other );
+		checks[ 0 ].reject( 'uploadstash-file-not-found' );
+		assert.deepStrictEqual( [ other.filekey, other.state, asked ], [ 'K', 'publishing', 0 ],
+			'the row belongs to the new attempt, and is left to it' );
+
+		// A file whose bytes are still going up is stopped by its transfer, as
+		// before.
+		var aborted = 0,
+			up = processHarness( { stash: function () {
+				return fakeDeferred().promise( { abort: function () {
+					aborted++;
+				} } );
+			} } ),
+			sending = { id: 's', state: lib.STATES.NEW, meta: { filename: 'S.jpg' } };
+		up.processJob( sending );
+		sending.cancelled = true;
+		up.aborters.s();
+		assert.strictEqual( aborted, 1, 'binning it still reaches the transfer' );
+	} );
 
 t( 'nothing in the workspace is used before it is created', function () {
 	// This has now cost the preset manager twice: a panel handed to a layout
@@ -16041,8 +16383,8 @@ ta( 'unticking the copy in the browser stops the copies still on their way', fun
 		return Promise.resolve( { quota: 1e9, usage: 0 } );
 	};
 	return store.open().then( function () {
-		// The first one was put back with Undo, which saves its record still
-		// claiming the copy it had before it was removed.
+		// The first one has a record still claiming the copy it had before it
+		// was removed, as Undo wrote it until 2026-10-23.
 		undone.stored = true;
 		store.saveJob( undone );
 		undone.stored = false;
