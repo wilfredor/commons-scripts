@@ -3599,8 +3599,12 @@ function formHarness() {
 		el.addClass = el.attr = el.prepend = function () {
 			return el;
 		};
+		// As the DOM does, appending what is already there moves it to the end.
 		el.append = function () {
-			el.kids = el.kids.concat( Array.prototype.slice.call( arguments ) );
+			var added = Array.prototype.slice.call( arguments );
+			el.kids = el.kids.filter( function ( kid ) {
+				return added.indexOf( kid ) === -1;
+			} ).concat( added );
 			return el;
 		};
 		el.hide = function () {
@@ -3895,9 +3899,11 @@ t( 'a copy or its undo reaches the description boxes of an open row', function (
 	h.addLanguage( open );
 	open.syncForm();
 	assert.strictEqual( open.descRows, boxes, 'a sync that moved nothing builds nothing' );
+	// The button that adds a language stays under the languages. Found
+	// 2026-10-23: the new box went in below it.
 	assert.deepStrictEqual( h.drawn( open ), [
-		[ 'en', 'Orinoco river at dusk, from the bridge', false ], 'Add another language',
-		[ '', '', true ] ], 'and nothing that was on screen is lost' );
+		[ 'en', 'Orinoco river at dusk, from the bridge', false ], [ '', '', true ],
+		'Add another language' ], 'and nothing that was on screen is lost' );
 
 	h.applyCopiedMeta( open.job, before[ 0 ], ticked );
 	assert.deepStrictEqual( h.drawn( open ), [ [ 'en', 'old text', false ],

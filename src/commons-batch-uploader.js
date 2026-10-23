@@ -11951,6 +11951,13 @@
 			);
 			row.descRows.push( entry );
 			row.$descList.append( entry.$element );
+			// The button that adds a language stays under the languages.
+			// Found 2026-10-23. A language added with it went in below it, so
+			// the button sat between the languages until the form was built
+			// again. Appended again, it moves back to the end of the list.
+			if ( addLang ) {
+				row.$descList.append( addLang.$element );
+			}
 			return entry;
 		}
 
