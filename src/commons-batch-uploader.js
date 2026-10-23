@@ -3606,6 +3606,17 @@
 	var COMMENT_OPEN = '<!' + '--',
 		COMMENT_CLOSE = '--' + '>';
 
+	/*
+	 * The tags whose content MediaWiki keeps as text, so a category link
+	 * written inside one categorises nothing. Asked of Commons on 2026-10-23
+	 * with action=parse. A link inside ref, references or poem does
+	 * categorise the page, and so does one in a gallery caption or after a
+	 * nowiki left unclosed, so those are read like the rest of the page.
+	 */
+	var LITERAL_TAG = new RegExp( '^<(nowiki|pre|syntaxhighlight|source|math|chem|ce' +
+		'|score|timeline|graph|mapframe|maplink|templatestyles|inputbox|charinsert' +
+		'|hiero|categorytree)\\b', 'i' );
+
 	/**
 	 * If an extension tag or a comment opens at `i`, where the text after it
 	 * resumes.
@@ -3669,9 +3680,11 @@
 	 * @param {Function} change Takes and returns a piece of the text that is
 	 *  outside every comment
 	 * @param {boolean} [drop] Leave the comments out instead of keeping them
+	 * @param {boolean} [literal] Keep as it is, as well, what a tag holds whose
+	 *  content MediaWiki keeps as text, see LITERAL_TAG
 	 * @return {string}
 	 */
-	function outsideComments( text, change, drop ) {
+	function outsideComments( text, change, drop, literal ) {
 		var s = String( text === undefined || text === null ? '' : text ),
 			out = '',
 			from = 0,
@@ -3684,6 +3697,9 @@
 			}
 			if ( s.slice( i, i + COMMENT_OPEN.length ) === COMMENT_OPEN ) {
 				out += change( s.slice( from, i ) ) + ( drop ? '' : s.slice( i, past ) );
+				from = past;
+			} else if ( literal && LITERAL_TAG.test( s.slice( i, past ) ) ) {
+				out += change( s.slice( from, i ) ) + s.slice( i, past );
 				from = past;
 			}
 			i = s.indexOf( '<', past );
@@ -4332,13 +4348,21 @@
 		// File:Geigerzähler2.jpg, which carries one switched off on purpose,
 		// and copying from it put that category back on every file of the
 		// batch. The comment itself stays in the page, link and all.
+		//
+		// Nor does one inside nowiki, pre and the other tags that keep their
+		// content as text, which is how a description shows somebody the way
+		// to write a category. Found in review on 2026-10-23. Copying from
+		// such a page gave its example to every file of the batch as a real
+		// category. The comments still go first, since MediaWiki takes them
+		// out before it reads a link.
 		var cats = [];
-		withoutComments( source )
-			.replace( /\[\[\s*Category\s*:\s*([^\]|]+)(?:\|[^\]]*)?\]\]/gi,
+		outsideComments( withoutComments( source ), function ( part ) {
+			return part.replace( /\[\[\s*Category\s*:\s*([^\]|]+)(?:\|[^\]]*)?\]\]/gi,
 				function ( all, name ) {
 					cats.push( name.trim() );
 					return all;
 				} );
+		}, false, true );
 		patch.categories = cats;
 		if ( cats.length ) {
 			read.push( plural( cats.length, 'category', 'categories' ) );
@@ -4356,7 +4380,7 @@
 		} );
 		leftover = outsideComments( leftover, function ( part ) {
 			return part.replace( /\[\[\s*Category\s*:[^\]]*\]\]/gi, '' );
-		} )
+		}, false, true )
 			.replace( /^\s*==+[^\n]*==+\s*$/gm, '' )
 			.replace( /\n{3,}/g, '\n\n' )
 			.trim();
@@ -4377,7 +4401,8 @@
 	 *
 	 * So is one inside a comment, for the same reason. The category list does
 	 * not read it either, so taking it out here would leave the comment empty
-	 * and the link nowhere on the page.
+	 * and the link nowhere on the page. The same goes for one inside nowiki,
+	 * pre or another tag that keeps its content as text (LITERAL_TAG).
 	 *
 	 * @param {string} text
 	 * @return {string}
@@ -4387,7 +4412,7 @@
 			return part.replace( /\[\[\s*Category\s*:[^\]]*\]\]/gi, function ( all ) {
 				return /\[\[\s*:/.test( all ) ? all : '';
 			} );
-		} )
+		}, false, true )
 			.replace( /[ \t]+$/gm, '' );
 	}
 

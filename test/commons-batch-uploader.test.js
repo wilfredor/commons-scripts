@@ -7727,6 +7727,48 @@ t( 'a comment marker written inside nowiki hides no category', function () {
 		C0 + ' ' + CAT + 'X]] ' + C1 );
 } );
 
+t( 'a category written inside nowiki or pre is text, and categorises nothing', function () {
+	// Asked of Commons on 2026-10-23 with action=parse. A category link inside
+	// nowiki, pre, syntaxhighlight, math and the other tags that keep their
+	// content as text does not categorise the page. One inside ref or poem,
+	// or after a nowiki left unclosed, does. The reader counted all of them,
+	// so copying from a page that shows how to write a category gave that
+	// category to every file of the batch, and took the example out of the
+	// text that showed it. Built from pieces, like the tests above.
+	var O = '{' + '{',
+		CAT = '[' + '[Category:',
+		NW0 = '<' + 'nowiki>',
+		NW1 = '<' + '/nowiki>',
+		PRE0 = '<' + 'pre>',
+		PRE1 = '<' + '/pre>',
+		REF0 = '<' + 'ref>',
+		REF1 = '<' + '/ref>';
+	var example = 'Write ' + NW0 + CAT + 'Bridges]]' + NW1 + ' to file a bridge.',
+		code = PRE0 + CAT + 'Tunnels]]' + PRE1,
+		page = [ '==' + O + 'int:filedesc}}==', O + 'Information',
+			'|description=' + O + 'en|1=' + example + '}}', '|date=2020-05-01',
+			'|source=' + O + 'own}}', '|author=Someone', '|permission=', '|other versions=',
+			'}}', '', '==' + O + 'int:license-header}}==', O + 'GFDL}}', '', code, '',
+			CAT + 'Rivers]]' ].join( '\n' );
+	var back = lib.fieldsFromWikitext( page, {} );
+	assert.deepStrictEqual( back.meta.categories, [ 'Rivers' ],
+		'THE BUG: Bridges and Tunnels were read as categories of the file' );
+	assert.strictEqual( back.meta.extra, code, 'the example in pre stays whole' );
+	assert.deepStrictEqual( back.meta.descriptions, [ { lang: 'en', text: example } ],
+		'and so does the one in the description' );
+	assert.strictEqual( lib.buildWikitext( { meta: back.meta } ), page,
+		'so the page comes back as it went in' );
+	assert.strictEqual(
+		lib.withoutCategoryLinks( NW0 + CAT + 'X]]' + NW1 + ' ' + CAT + 'Y]]' ),
+		NW0 + CAT + 'X]]' + NW1, 'a field keeps the one in nowiki and drops the live one' );
+
+	// What Commons does count is still read.
+	var more = lib.fieldsFromWikitext( page + '\n' + REF0 + CAT + 'In a reference]]' + REF1 +
+		'\n' + NW0 + CAT + 'After an open nowiki]]', {} );
+	assert.deepStrictEqual( more.meta.categories,
+		[ 'Rivers', 'In a reference', 'After an open nowiki' ] );
+} );
+
 t( 'a maintenance banner is not mistaken for the description block', function () {
 	// "The first top-level template with a named parameter" was too generous.
 	// Commons puts its banners at the top of a file page and most carry a
