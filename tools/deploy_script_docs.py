@@ -196,12 +196,11 @@ things for that shape:
 
 * '''Copy the fields of one file''' onto the files below it or onto the files you \
 have ticked, choosing which fields travel. The copy button on the row opens the \
-panel under that row, and both the file it copies from and the files it copies onto \
-are chosen inside: the source can also be a file already on Commons, named there. \
-"None" clears the field boxes in one press when only one field should move, and the \
-set you leave stands the next time the panel opens. The same panel will keep those \
-fields as a preset instead of copying them, which is how a file page written \
-properly months ago becomes the starting point for a new batch.
+panel under that row, which copies from that file, and the files it copies onto are \
+chosen inside. With a single file in the list there is nothing to copy onto, and no \
+button. "None" clears the field boxes in one press when only one field should move, \
+and the set you leave stands the next time the panel opens. The same panel will keep \
+those fields as a preset instead of copying them, with '''Save as preset'''.
 * '''The categories this queue already uses''' appear as buttons under the \
 '''Categories''' box, most recently used first. A category box cannot be pasted \
 into, so naming the same three people across a shoot otherwise means typing each \
@@ -280,7 +279,7 @@ PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[U
 * Once a file's publish has been sent, the bin leaves it on the list and says why, since Commons finishes it anyway. Each Undo puts back what its own removal took, even when the same file was removed twice.
 * A category written inside nowiki or pre, as an example in a description, is no longer read as a category of the file.
 * A language box beside a description, emptied by hand, puts back the code it showed while it was empty.
-* With only one file in the list, its copy button no longer offers to copy it down. It brings in the description of a file already on Commons, and its arrow follows the list as files are added and removed.
+* With only one file in the list there is no copy button, since there is nothing to copy it onto. The copy panel no longer asks what it copies from, as it always copies the file it was opened on, and "Save these fields as a preset" is now "Save as preset".
 * The Presets button appears once you have a preset to apply, instead of opening an empty list. Presets are made in Settings, or from a described file.
 * The button that adds a language stays under the languages.
 
