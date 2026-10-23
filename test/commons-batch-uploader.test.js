@@ -11069,44 +11069,35 @@ function pumpState( jobs, paused, running ) {
 		STATES: PUMP_STATES, blobs: blobs };
 }
 
-t( 'a half sent file is finished first, and only so many wait in the stash', function () {
-	// Asked for on 2026-10-23. Commons clears its stash some hours after a
-	// file was sent, so what was half sent when the computer was switched
-	// off, and what was sent far ahead of its publish, is sent twice.
+t( 'a half sent file is finished before another is started', function () {
+	// Asked for on 2026-10-23, so that closing the tab leaves as little half
+	// sent as possible.
 	function undescribed( id, extra ) {
 		var job = pumpFile( id, extra );
 		job.meta = { filename: id + '.jpg' };
 		job.nameChecked = true;
 		return job;
 	}
+	// One transport free, so which file takes it is the whole question.
 	var later = undescribed( 'later', { filekey: 'K', offset: 5 } ),
-		s = pumpState( [ undescribed( 'first' ), later ], true );
+		s = pumpState( [ undescribed( 'first' ), later ], true, 2 );
 	s.prestash = true;
-	s.settings = { prestash: true };
 	s = runPump( s );
-	assert.ok( s.prestashing.later, 'the half sent file goes up first' );
+	assert.deepStrictEqual( Object.keys( s.prestashing ), [ 'later' ],
+		'the half sent file goes up first, though it is lower in the list' );
 
+	// And there is no limit on how many wait in the stash. One came in the
+	// same day for a stash that was thought to last six hours; Commons keeps
+	// it for two days, and the limit kept most of a batch from going up as
+	// it was being described.
 	var stashed = [];
-	for ( var i = 0; i < 12; i++ ) {
+	for ( var i = 0; i < 20; i++ ) {
 		stashed.push( undescribed( 's' + i, { state: PUMP_STATES.STASHED, filekey: 'k' + i } ) );
 	}
-	var full = pumpState( stashed.concat( [ undescribed( 'next' ),
-		undescribed( 'half', { filekey: 'H', offset: 3 } ) ] ), true );
-	full.prestash = true;
-	full = runPump( full );
-	assert.deepStrictEqual( Object.keys( full.prestashing ), [ 'half' ],
-		'with twelve waiting in the stash no new one starts, but a half sent one is finished' );
-
-	// And a running queue whose rest is only held back by that limit still
-	// knows its batch is over.
-	var done = stashed.slice( 0, 12 ).map( function ( j ) {
-		return undescribed( j.id, { state: PUMP_STATES.STASHED, filekey: j.filekey } );
-	} );
-	var over = pumpState( [ pumpFile( 'pub', { state: PUMP_STATES.DONE } ) ]
-		.concat( done, [ undescribed( 'rest' ) ] ), false );
-	over.prestash = true;
-	over = runPump( over );
-	assert.strictEqual( over.paused, true, 'the finished batch still leaves it waiting' );
+	var many = pumpState( stashed.concat( [ undescribed( 'next' ) ] ), true );
+	many.prestash = true;
+	many = runPump( many );
+	assert.ok( many.prestashing.next, 'twenty waiting in the stash do not hold the next one back' );
 } );
 
 t( 'the reported second batch, run through the real queue', function () {

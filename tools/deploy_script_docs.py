@@ -175,7 +175,7 @@ still typing.
 These four are what the tool says on its own first screen, and they are the reasons to use it rather than [[Special:UploadWizard]]:
 
 * '''Describe first, publish when you choose.''' UploadWizard only lets you type once every file has finished transporting. Here the form is there from the moment you pick them, and nothing reaches Commons until you press '''Publish'''.
-* '''The batch survives the tab closing.''' The list, the descriptions and the half sent files are kept in this browser. UploadWizard keeps them on the server for six hours and loses the session with them.
+* '''The batch survives the tab closing.''' The list, the descriptions and the half sent files are kept in this browser. UploadWizard keeps the files on the server for two days and loses the session with them.
 * '''No limit of fifty files.''' That is UploadWizard's cap for anyone without the [[Special:ListGroupRights|mass-upload]] right. A batch here is as long as you like.
 * '''Describe one file and copy it down the batch''', or save it as a preset for the next one. Names, dates and coordinates can be fixed for a whole group at once, before anything is sent.
 
@@ -262,7 +262,8 @@ PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[U
 
 == 23 October 2026 ==
 * "Publish anyway" on a name that is already taken is offered only when the file there is one you uploaded. A file by somebody else is held back until you rename yours.
-* A file that was half sent is finished before another one is started, and no more than twelve files wait on Commons ahead of their publishing. Commons clears what waits there after some hours, so less has to be sent twice after a night with the computer off.
+* A file that was half sent is finished before another one is started.
+* Commons keeps the files sent ahead of time for two days, not six hours as the tool used to say. A batch paused in the evening and taken up again the next day carries on where it stopped, without sending anything twice.
 * A large file is no longer published twice, or reported as failed, when one answer from Commons is lost while it assembles the file.
 * Removing a row stops its transfer at once.
 * Folders dropped together are all remembered, Reconnect says when nothing matched, and hidden files such as .DS_Store no longer become rows.
@@ -271,7 +272,7 @@ PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[U
 == 17 October 2026 ==
 A thorough review of the tool found a long list of defects. The ones closest to a wrong file page or a lost upload are fixed in this release, and the rest will follow.
 * A file that was half sent when the page was closed now carries on where it stopped after a reload, instead of starting again.
-* A file whose upload Commons cleared away after some hours is sent again, instead of failing every time it is retried.
+* A file whose upload Commons cleared away after two days is sent again, instead of failing every time it is retried.
 * A description template or a licence template that does not exist on Commons now holds the file back, and its row says why. Before, the file was published with a red link where its description should be, or with no licence at all. A licence kept in your own user space is not affected.
 * An empty Source box is no longer published as your own work. Copying from a file on Commons whose licence the tool cannot read no longer gives every file your default licence.
 * Copying only the description keeps the other languages of the files you copy to, and a preset that only sets a language no longer empties descriptions.

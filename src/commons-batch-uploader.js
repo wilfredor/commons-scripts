@@ -8,9 +8,10 @@
  * you open the Describe step. Uw.controller.Step.showNext() only reveals the
  * Next button when okCount === uploads.length, with finishState 'stashed'. So a
  * 300-file batch means staring at a progress bar before any metadata can be
- * typed. Worse, UploadWizard keeps the bytes in the stash while you type, and
- * $wgUploadStashMaxAge is 6 hours: a long description session can outlive the
- * very files it describes.
+ * typed. And what UploadWizard has sent lives only in the stash and in the
+ * open tab, so closing the tab loses the session and everything typed.
+ * Commons keeps a stashed file for 48 hours, not the 6 of other wikis
+ * ($wgUploadStashMaxAge, raised for UploadWizard in wmf-config).
  *
  * This gadget inverts the order. Files are picked and described immediately,
  * nothing is transported yet, and a background queue uploads and publishes
@@ -170,7 +171,9 @@
 		 *
 		 * Every line is a difference that can be checked, not a boast. The
 		 * fifty file cap is UploadWizard's own config (maxUploads, 50 without
-		 * the mass-upload right); the six hours is $wgUploadStashMaxAge; the
+		 * the mass-upload right); the 48 hours is $wgUploadStashMaxAge on
+		 * Commons, checked in wmf-config on 2026-10-23 after this said six,
+		 * which is the default of other wikis; the
 		 * waiting is uw.controller.Step.showNext, which reveals the Next
 		 * button only once every file has finished transporting.
 		 */
@@ -181,8 +184,8 @@
 				'them, and nothing reaches Commons until you press Publish.' ],
 			[ 'The batch survives the tab closing.',
 				'The list, the descriptions and the half sent files are kept in ' +
-				'this browser. UploadWizard keeps them on the server for six ' +
-				'hours and loses the session with them.' ],
+				'this browser. UploadWizard keeps the files on the server for ' +
+				'two days and loses the session with them.' ],
 			[ 'No limit of fifty files.',
 				'That is UploadWizard\'s cap for anyone without the mass-upload ' +
 				'right. A batch here is as long as you like.' ],
@@ -5703,7 +5706,7 @@
 	/**
 	 * Whether Commons says the stash this file was sent to is not there.
 	 *
-	 * Its cleanup clears the stash some hours after a file was sent to it,
+	 * Its cleanup clears the stash two days after a file was sent to it,
 	 * and that is the answer a publish or a resume gets afterwards. Found
 	 * 2026-10-17. No list here knew the code, so the dead filekey was kept,
 	 * and every Retry published it again and got the same answer. Older
@@ -5942,7 +5945,7 @@
 			if ( code === 'stashfailed' || code === 'stashnosuchfilekey' ||
 				code === 'stasherror' || code === 'badtoken' ||
 				code === 'stashtruncated' || stashNotFound( code ) ) {
-				// The stash expired ($wgUploadStashMaxAge, 6 h) or the session
+				// The stash expired ($wgUploadStashMaxAge, 48 h on Commons) or the session
 				// rotated: drop the filekey AND the byte offset it refers to,
 				// then send the file again from the start.
 				job.filekey = null;
@@ -7025,16 +7028,6 @@
 		return null;
 	}
 
-	/**
-	 * How many files may sit in the stash, sent ahead and not yet published.
-	 *
-	 * Commons clears the stash some hours after a file was sent to it, so a
-	 * file sent far ahead of its publish is often sent twice: once now, and
-	 * again after a night with the computer off. Asked for on 2026-10-23.
-	 * Enough to keep Publish busy while the next ones go up.
-	 */
-	var PRESTASH_AHEAD = 12;
-
 	/** Whether a file was part sent, with a key to carry on into. */
 	function halfSent( job ) {
 		return !!job.filekey && ( job.offset || 0 ) > 0;
@@ -7044,25 +7037,18 @@
 	 * The file to send ahead of time next, or null.
 	 *
 	 * A file already part sent is finished before another is started, so
-	 * that closing the tab leaves as little half sent as possible, and half
-	 * sent is what is lost when Commons clears the stash overnight. A new one
-	 * is started only while fewer than PRESTASH_AHEAD wait in the stash.
+	 * that closing the tab leaves as little half sent as possible. Asked for
+	 * on 2026-10-23. A limit on how many files may wait in the stash came in
+	 * the same day and went out again within hours: it was meant for a stash
+	 * that Commons clears after six hours, and Commons keeps it for two days
+	 * ($wgUploadStashMaxAge, raised for UploadWizard), while the limit kept
+	 * most of a batch from going up as it was being described.
 	 *
 	 * @return {Object|null}
 	 */
 	function nextPrestash() {
 		var waiting = jobs.filter( stashEligible );
-		if ( !waiting.length ) {
-			return null;
-		}
-		var resumed = waiting.filter( halfSent )[ 0 ];
-		if ( resumed ) {
-			return resumed;
-		}
-		var ahead = jobs.filter( function ( j ) {
-			return j.state === STATES.STASHED && !j.cancelled;
-		} ).length + Object.keys( prestashing ).length;
-		return ahead < PRESTASH_AHEAD ? waiting[ 0 ] : null;
+		return waiting.filter( halfSent )[ 0 ] || waiting[ 0 ] || null;
 	}
 
 	function pump() {
@@ -11008,7 +10994,7 @@
 			}
 		}
 		if ( !bound && fullyStashed( job ) && job.state !== STATES.DONE ) {
-			// Commons keeps a stashed file for about six hours. Saying so is the
+			// Commons keeps a stashed file for two days. Saying so is the
 			// difference between "no rush" and losing the transfer.
 			notes.push( 'Already uploaded, waiting to be published' );
 		}
@@ -16445,8 +16431,8 @@
 						'this computer again, a reload, a closed tab or a full ' +
 						'disk stop mattering. It costs your upstream bandwidth ' +
 						'before you have decided anything, and Commons keeps a ' +
-						'stashed file for about six hours, after which it is ' +
-						'simply sent again.'
+						'stashed file for two days, after which it is simply ' +
+						'sent again.'
 				} ),
 				new OO.ui.FieldLayout( inOrderBox, {
 					label: 'Publish the files in the order they are listed',
