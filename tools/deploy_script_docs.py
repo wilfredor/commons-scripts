@@ -149,7 +149,7 @@ PAGES['User:Wilfredor/commons-batch-uploader'] = doc(
     'commons-batch-uploader',
     infobox('commons-batch-uploader',
             'Describe a batch of files first, upload them in a background queue',
-            '[[User:Wilfredor|Wilfredor]]', 'Experimental', '2026-10-17',
+            '[[User:Wilfredor|Wilfredor]]', 'Experimental', '2026-10-23',
             SHOT % ('Batch upload user script on Wikimedia Commons, metadata form.jpg',
                     'The form of one queued file')),
     """== Overview ==
@@ -259,6 +259,14 @@ file is touched.
 # purpose: what a user can notice, not how it was done. One entry per release,
 # newest first, dated by when it went live.
 PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[User:Wilfredor/commons-batch-uploader|Batch upload]] that you may notice, newest first. A new version reaches your browser after a hard reload, {{key press|Ctrl|Shift|R}}.
+
+== 23 October 2026 ==
+* "Publish anyway" on a name that is already taken is offered only when the file there is one you uploaded. A file by somebody else is held back until you rename yours.
+* A file that was half sent is finished before another one is started, and no more than twelve files wait on Commons ahead of their publishing. Commons clears what waits there after some hours, so less has to be sent twice after a night with the computer off.
+* A large file is no longer published twice, or reported as failed, when one answer from Commons is lost while it assembles the file.
+* Removing a row stops its transfer at once.
+* Folders dropped together are all remembered, Reconnect says when nothing matched, and hidden files such as .DS_Store no longer become rows.
+* A published row stays on the list while you are choosing a Wikidata item for it.
 
 == 17 October 2026 ==
 A thorough review of the tool found a long list of defects. The ones closest to a wrong file page or a lost upload are fixed in this release, and the rest will follow.

@@ -988,11 +988,31 @@
 		deleteBytes( id );
 	}
 
+	/**
+	 * Resolves once the write has landed, so the turn that made it ends with
+	 * it, and never rejects. A folder that could not be remembered is still
+	 * read, and its files are still added.
+	 *
+	 * @return {Promise<boolean>} whether it was written
+	 */
 	function putHandle( key, handle ) {
 		if ( !dbLive ) {
-			return;
+			return Promise.resolve( false );
 		}
-		db.transaction( HANDLES, 'readwrite' ).objectStore( HANDLES ).put( handle, key );
+		return new Promise( function ( resolve ) {
+			try {
+				var req = db.transaction( HANDLES, 'readwrite' ).objectStore( HANDLES )
+					.put( handle, key );
+				req.onsuccess = function () {
+					resolve( true );
+				};
+				req.onerror = function () {
+					resolve( false );
+				};
+			} catch ( e ) {
+				resolve( false );
+			}
+		} );
 	}
 
 	function getHandle( key ) {
@@ -1008,6 +1028,26 @@
 				resolve( null );
 			};
 		} );
+	}
+
+	/*
+	 * Changes to the handles store, made one after another.
+	 *
+	 * Each of them reads a list, works out the new one and writes it back.
+	 * Found 2026-10-16. Three folders dropped in one gesture each read the
+	 * list before any of them had written it, so the last write won and one
+	 * folder of the three was remembered. After a reload the files of the
+	 * other two were not rebound. A turn ends when its write has landed, and
+	 * one that failed does not hold up the turns behind it.
+	 */
+	var handleTurns = Promise.resolve();
+
+	function inHandleTurn( step ) {
+		var turn = handleTurns.then( step ).then( null, function () {
+			return null;
+		} );
+		handleTurns = turn;
+		return turn;
 	}
 
 	/* -------------------------------------------------------------- utils */
@@ -4945,13 +4985,15 @@
 	 *
 	 * @param {string} filekey
 	 * @param {Function} [onStage] Called with 'queued' | 'assembling' | 'publishing'
+	 * @param {Object} [job]
+	 * @param {Function} [halted] True once whoever asked has stopped listening
 	 * @return {jQuery.Promise} the final answer, or a rejection to retry on
 	 */
-	function pollUpload( filekey, onStage, job ) {
+	function pollUpload( filekey, onStage, job, halted ) {
 		var deferred = $.Deferred(),
 			until = Date.now() + POLL_LIMIT_MS;
 		function ask() {
-			if ( job && job.cancelled ) {
+			if ( ( job && job.cancelled ) || ( halted && halted() ) ) {
 				// Binning a row aborts the transfer, but the abort handle
 				// points at the chunk request, and this poll is not one. It
 				// went on asking every three seconds for twenty minutes about a
@@ -4978,6 +5020,21 @@
 				}
 				setTimeout( ask, POLL_MS );
 			}, function ( code, result ) {
+				// A question that got no answer is not an answer. Found in
+				// review on 2026-10-17. One dropped connection while a file
+				// over 100 MiB was being published ended the wait, the queue
+				// published the same stash a second time, Commons refused that
+				// because the first was still running, and the row stayed in
+				// error for a file that then landed. The server goes on with
+				// its job whatever happens to one poll, so it is asked again,
+				// up to the same limit. A refusal of the question itself, a
+				// login that is gone or a job that failed, is still the answer.
+				if ( ( code === 'http' || code === 'ratelimited' || code === 'maxlag' ||
+					code === 'readonly' || /^(0|5\d\d)$/.test( String( code ) ) ) &&
+					Date.now() <= until ) {
+					setTimeout( ask, POLL_MS );
+					return;
+				}
 				deferred.reject( code, result );
 			} );
 		}
@@ -5023,7 +5080,18 @@
 			current = null,
 			// The bytes this transfer sends. A checkpoint is only good for the
 			// bytes it was written for, see the guard below and landed().
-			generation = job.bytesGeneration || 0;
+			generation = job.bytesGeneration || 0,
+			// Set by abort(), and read at every point where the transfer would
+			// carry on by itself. Found in review on 2026-10-17. Removing a row
+			// while mediawiki.api was sending a chunk again after a dropped
+			// connection aborted only the first try, which had already failed,
+			// and the retry it cannot reach landed and sent every chunk left
+			// for a row that was gone, holding a transport the whole time.
+			aborted = false,
+			// How many times in a row the server has refused a chunk and said
+			// where it really is. Two, and then the file is sent again as
+			// before, so a server that keeps disagreeing cannot keep this going.
+			resyncs = 0;
 
 		if ( start >= file.size || ( start > 0 && !filekey ) ||
 			// Or one written for bytes of another size. A checkpoint lasts
@@ -5064,6 +5132,13 @@
 
 			function landed( result ) {
 				var up = ( result && result.upload ) || {};
+				if ( aborted ) {
+					// Before anything is written. Undo hands the same job back
+					// to the queue, and a transfer started then owns its
+					// checkpoint, so this one may not write it or go on.
+					return;
+				}
+				resyncs = 0;
 				logEvent( 'chunk', {
 					from: start,
 					to: end,
@@ -5115,8 +5190,13 @@
 				file, $.extend( { stash: true }, sendData ), start, end, filekey,
 				CHUNK_RETRIES
 			);
-			current.progress( function () {
-				deferred.notify( end / file.size );
+			// The fraction of the whole file, which mediawiki.api has already
+			// worked out from where this chunk starts and ends. Found in review
+			// on 2026-10-17. Reporting the end of the chunk instead put the bar
+			// at the end of each chunk the moment it began, 80% for half a
+			// minute on a 40 MiB file, and left the log with no rate to show.
+			current.progress( function ( fraction ) {
+				deferred.notify( fraction );
 			} );
 			current.done( function ( result ) {
 				var up = ( result && result.upload ) || {};
@@ -5125,14 +5205,22 @@
 					// finished until it says so.
 					pollUpload( up.filekey || filekey, function ( stage ) {
 						logEvent( job.meta.filename + ': server is ' + stage );
-					}, job ).then( landed, function ( code, result2 ) {
+					}, job, function () {
+						return aborted;
+					} ).then( landed, function ( code, result2 ) {
 						deferred.reject( code, result2 );
 					} );
 					return;
 				}
 				landed( result );
 			} ).fail( function ( code, result ) {
-				var up = result && result.upload;
+				var up = result && result.upload,
+					// Where the server says the file has got to, given when it
+					// refuses a chunk sent to the wrong place.
+					said = Number( result && result.error && result.error.offset );
+				if ( aborted ) {
+					return;
+				}
 				if ( up && up.filekey && end >= file.size ) {
 					// A warning raised by the FINAL chunk still means every byte
 					// arrived. Clear the checkpoint, or "Publish anyway" would
@@ -5154,6 +5242,32 @@
 					job.stashGeneration = generation;
 					job.stashedSize = 0;
 					saveJob( job );
+				} else if ( code === 'stashfailed' && filekey && resyncs < 2 &&
+					said > start && said <= end && said < file.size ) {
+					// The chunk was stored and its answer lost, so sending it
+					// again at the same place is refused with "Invalid chunk
+					// offset" and the place the server has really reached. That
+					// is the lost answer the re-sync in landed() was meant for,
+					// and it never saw it, because a refusal is not a success.
+					// Found in review on 2026-10-17. The file was sent again
+					// from its first byte while a good session sat on the
+					// server, 75 MiB sent for a 40 MiB file. Only ever forward,
+					// never past what this transfer has sent, and never to the
+					// last byte, because a finished file has to say so itself.
+					resyncs++;
+					logEvent( 'chunk offset re-synced', { from: start, to: said },
+						job.meta.filename );
+					start = said;
+					if ( ( job.bytesGeneration || 0 ) === generation ) {
+						job.filekey = filekey;
+						job.offset = start;
+						job.stashTotal = file.size;
+						job.stashGeneration = generation;
+					}
+					job.stashedSize = 0;
+					saveJob( job );
+					step();
+					return;
 				}
 				deferred.reject( code, result );
 			} );
@@ -5161,9 +5275,16 @@
 		step();
 
 		return deferred.promise( { abort: function () {
+			// The flag first, since aborting the request can answer at once.
+			// Then the rejection, so the transfer ends even when the request
+			// being aborted had already failed and mediawiki.api is sending it
+			// again out of reach, where aborting it does nothing. The
+			// checkpoint is left as it is, still good for the chunks stored.
+			aborted = true;
 			if ( current && current.abort ) {
 				current.abort();
 			}
+			deferred.reject( 'aborted' );
 		} } );
 	}
 
@@ -5242,7 +5363,12 @@
 		} else {
 			promise = api.upload( file, $.extend( { stash: true }, data ) );
 		}
-		aborters[ job.id ] = promise.abort;
+		// Not put in aborters. processJob and prestashJob keep stash()'s abort
+		// there, which reaches this one through inner.abort and also frees
+		// the transport. Found in review on 2026-10-17. This line replaced it
+		// once the bytes were ready, so removing a row reached only the
+		// transfer, and a chunk mediawiki.api was sending again went on with
+		// the rest of the file while the queue slot stayed taken.
 		logHeader();
 		logEvent( 'stash start', {
 			size: humanBytes( file.size ),
@@ -5268,7 +5394,10 @@
 			var now = Date.now(),
 				done = Math.round( fraction * file.size );
 			if ( now - lastTick > 400 ) {
-				rate = ( done - lastDone ) / ( ( now - lastTick ) / 1000 );
+				// Not below zero. A chunk sent again may report from its own
+				// first byte again, and a bar that steps back is honest, but a
+				// negative rate in the log is not.
+				rate = Math.max( 0, ( done - lastDone ) / ( ( now - lastTick ) / 1000 ) );
 				lastTick = now;
 				lastDone = done;
 				logProgress( job, fraction, done, file.size, rate );
@@ -5391,13 +5520,19 @@
 		} );
 	}
 
-	function publish( job ) {
+	/**
+	 * @param {Object} job
+	 * @param {boolean} [overWarnings] Whether Commons is to be told to ignore
+	 *  its warnings, which processJob decides just before, see there
+	 * @return {jQuery.Promise}
+	 */
+	function publish( job, overWarnings ) {
 		var big = ( job.stashedSize || 0 ) > ASYNC_BYTES,
 			params = {
 				filename: job.meta.filename,
 				text: buildWikitext( job ),
 				comment: job.meta.comment || 'Batch upload',
-				ignorewarnings: !!job.ignorewarnings
+				ignorewarnings: !!overWarnings
 			};
 		if ( big ) {
 			// Publishing a multi-gigabyte file out of the stash is the other
@@ -5427,7 +5562,21 @@
 		if ( !big ) {
 			return guarded;
 		}
-		var chain = guarded.then( function ( result ) {
+		var chain = guarded.then( null, function ( code, result ) {
+			// Commons answers publishfailed when a publish of this same stash
+			// is still running, which is what a publish sent again after its
+			// answer was lost meets. Found in review on 2026-10-17. It was
+			// taken as a refusal, the row stopped in error, and the first
+			// publish then put the file on Commons. Waiting on the same
+			// filekey is the answer, and checkstatus says if there is no such
+			// publish, which ends the wait the usual way.
+			if ( code === 'publishfailed' ) {
+				logEvent( 'a publish of this file is already running, waiting for it',
+					{}, job.meta.filename );
+				return { upload: { result: 'Poll' } };
+			}
+			return $.Deferred().reject( code, result ).promise();
+		} ).then( function ( result ) {
 			var up = ( result && result.upload ) || {};
 			if ( up.result !== 'Poll' ) {
 				return result;
@@ -5592,7 +5741,16 @@
 		return stashGone || backendRetryable( code ) ||
 			( code === 'uploadstash-exception' && stashExceptionRetryable( info ) ) ||
 			code === 'ratelimited' || code === 'http' ||
-			code === 'internal_api_error' || code === 'maxlag' || code === 'readonly' ||
+			// By its start. MediaWiki puts the class of what was thrown after
+			// it, so the bare code never arrives. Found in review on
+			// 2026-10-17. A chunk that hit the same Swift hiccup as
+			// backend-fail-internal came back as
+			// internal_api_error_MediaWiki\Upload\Exception\UploadChunkFileException,
+			// and a database lock as internal_api_error_DBQueryError, and both
+			// stopped the file at the first try. Sent again within the usual
+			// number of tries, like any other failure of the wiki's own.
+			/^internal_api_error/.test( String( code ) ) ||
+			code === 'maxlag' || code === 'readonly' ||
 			/^(0|5\d\d)$/.test( String( code ) );
 	}
 
@@ -5670,7 +5828,27 @@
 			aborters[ job.id ] = chain.abort;
 		}
 
+		// Telling Commons to ignore its warnings tells it to publish over
+		// whatever holds the name, and the warnings saved from the transfer
+		// say nothing about a name taken since. So who holds it is asked
+		// here, just before, and only a free name or a file that is the
+		// user's own lets the answer through. A question that gets no
+		// answer lets Commons ask its own instead. Not asked for bytes that
+		// are no longer the file's, which the next step sends again at once.
 		chain.then( function ( res ) {
+			if ( !job.ignorewarnings || job.cancelled ||
+				( job.bytesGeneration || 0 ) !== sentGeneration ) {
+				return res;
+			}
+			var name = job.meta.filename;
+			return titleHolder( name ).then( function ( holder ) {
+				res.holder = holder;
+				res.holderOf = name;
+				return res;
+			}, function () {
+				return res;
+			} );
+		} ).then( function ( res ) {
 			if ( job.cancelled ) {
 				return $.Deferred().reject( 'cancelled' ).promise();
 			}
@@ -5695,16 +5873,34 @@
 				setState( job, STATES.ERROR );
 				return $.Deferred().reject( 'warnings' ).promise();
 			}
+			// The answer counts for the name the file still has, and while the
+			// user still says yes. Without one, Commons is not told to ignore
+			// anything and asks its own questions.
+			var over = !!job.ignorewarnings && res.holderOf === job.meta.filename;
+			if ( over && res.holder === 'other' ) {
+				// Found in review on 2026-10-17. "Publish anyway" on a taken
+				// name uploaded a new version over a stranger's photograph,
+				// and a yes given to a duplicate went over a file that took
+				// the name afterwards. Only a new name gets this file past it.
+				job.nameTaken = true;
+				job.takenOwn = false;
+				job.warnings = { exists: job.meta.filename };
+				job.error = 'Needs a decision, ' + warningText( job.warnings ) +
+					', and somebody else uploaded it';
+				clearStaleCode( job );
+				setState( job, STATES.ERROR );
+				return $.Deferred().reject( 'warnings' ).promise();
+			}
 			setState( job, STATES.PUBLISHING );
 			var publishBegan = Date.now();
 			logEvent( 'publish start', {
 				title: job.meta.filename,
 				bytes: humanBytes( job.stashedSize || 0 ),
-				ignorewarnings: job.ignorewarnings ? 'yes' : undefined,
+				ignorewarnings: over ? 'yes' : undefined,
 				page: buildWikitext( job ).length + 'B'
 			}, job.meta.filename );
 			job.publishBegan = publishBegan;
-			var request = publish( job );
+			var request = publish( job, over );
 			// Publishing is a SEPARATE request from the transfer. Without this
 			// the handle still pointed at the stash chain that had just
 			// finished, so binning a row while it published aborted nothing and
@@ -5932,8 +6128,18 @@
 		// it is Commons failing to file the bytes away in its own storage, and
 		// the photograph has nothing to do with it.
 		if ( /^backend-fail-/.test( String( code ) ) ||
-			code === 'uploadstash-exception' ) {
+			code === 'uploadstash-exception' ||
+			/^internal_api_error_.*(UploadChunkFileException|UploadStash)/.test( String( code ) ) ) {
 			return 'Commons could not store the file in its own file storage. ' +
+				'This is the wiki having trouble, not a problem with your file' +
+				( retryable( code, info ) ?
+					', and it will be sent again by itself.' : '.' ) +
+				( info ? ' The wiki said: ' + info : '' );
+		}
+		// Anything else the wiki throws is a database lock or a fault of its
+		// own. Not the storage, and still not the file.
+		if ( /^internal_api_error/.test( String( code ) ) ) {
+			return 'Commons ran into an error of its own while taking this file. ' +
 				'This is the wiki having trouble, not a problem with your file' +
 				( retryable( code, info ) ?
 					', and it will be sent again by itself.' : '.' ) +
@@ -6006,8 +6212,10 @@
 		}
 		// Sending ahead of time is a courtesy to the user, not a commitment:
 		// bytes spent on a name that cannot be published are bytes spent twice,
-		// once now and again after the rename.
-		if ( job.nameClash || ( job.nameTaken && !job.ignorewarnings ) ) {
+		// once now and again after the rename. A name held by a file that is
+		// not known to be the user's own is one of those, see eligible().
+		if ( job.nameClash || ( job.nameTaken && !job.ignorewarnings ) ||
+			( job.nameTaken && job.takenOwn !== true ) ) {
 			return false;
 		}
 		if ( job.state !== STATES.NEW || fullyStashed( job ) ) {
@@ -6407,6 +6615,14 @@
 		if ( job.nameTaken && !job.ignorewarnings ) {
 			// Overridable: a new version of a file already on Commons is a
 			// real thing to want, and "Publish anyway" is how it is said.
+			return false;
+		}
+		if ( job.nameTaken && job.takenOwn !== true ) {
+			// But only of a file of the user's own. Found in review on
+			// 2026-10-17. Every taken name was offered "Publish anyway", and
+			// one press uploaded a new version over somebody else's
+			// photograph. A file whose owner is not known yet, one restored
+			// from before this was asked included, counts as not the user's.
 			return false;
 		}
 		if ( !licenseWikitext( job.meta ) && !( job.meta.raw || '' ).trim() ) {
@@ -6809,6 +7025,46 @@
 		return null;
 	}
 
+	/**
+	 * How many files may sit in the stash, sent ahead and not yet published.
+	 *
+	 * Commons clears the stash some hours after a file was sent to it, so a
+	 * file sent far ahead of its publish is often sent twice: once now, and
+	 * again after a night with the computer off. Asked for on 2026-10-23.
+	 * Enough to keep Publish busy while the next ones go up.
+	 */
+	var PRESTASH_AHEAD = 12;
+
+	/** Whether a file was part sent, with a key to carry on into. */
+	function halfSent( job ) {
+		return !!job.filekey && ( job.offset || 0 ) > 0;
+	}
+
+	/**
+	 * The file to send ahead of time next, or null.
+	 *
+	 * A file already part sent is finished before another is started, so
+	 * that closing the tab leaves as little half sent as possible, and half
+	 * sent is what is lost when Commons clears the stash overnight. A new one
+	 * is started only while fewer than PRESTASH_AHEAD wait in the stash.
+	 *
+	 * @return {Object|null}
+	 */
+	function nextPrestash() {
+		var waiting = jobs.filter( stashEligible );
+		if ( !waiting.length ) {
+			return null;
+		}
+		var resumed = waiting.filter( halfSent )[ 0 ];
+		if ( resumed ) {
+			return resumed;
+		}
+		var ahead = jobs.filter( function ( j ) {
+			return j.state === STATES.STASHED && !j.cancelled;
+		} ).length + Object.keys( prestashing ).length;
+		return ahead < PRESTASH_AHEAD ? waiting[ 0 ] : null;
+	}
+
 	function pump() {
 		// NOT wrapped in a check on `paused`. ready() already holds that check,
 		// and it holds the exception to it: a file asked for by name with
@@ -6845,7 +7101,7 @@
 		// behind one that is only being sent ahead of time. What is left of the
 		// three transports carries the rest of the batch up in the background.
 		while ( running < CONCURRENCY ) {
-			var early = jobs.filter( stashEligible )[ 0 ];
+			var early = nextPrestash();
 			if ( !early ) {
 				break;
 			}
@@ -6877,7 +7133,7 @@
 		// batch, one rate limit away. A queue with a file it is waiting for has
 		// not finished, whatever the clocks say.
 		var idle = running === 0 && ( !!held || !jobs.some( ready ) ) &&
-				!jobs.some( stashEligible ),
+				!nextPrestash(),
 			waking = jobs.some( function ( j ) {
 				return ( j.retryAt && j.retryAt > Date.now() ) || editedRecently( j );
 			} ),
@@ -7511,6 +7767,21 @@
 	}
 
 	/**
+	 * How many items stand within a radius, with a picture or without one.
+	 *
+	 * @param {number} lat
+	 * @param {number} lon
+	 * @param {number} radiusKm
+	 * @return {string} SPARQL
+	 */
+	function aroundCountQuery( lat, lon, radiusKm ) {
+		return 'SELECT (COUNT(DISTINCT ?item) AS ?n) WHERE {' +
+			' SERVICE wikibase:around { ?item wdt:P625 ?loc .' +
+			' bd:serviceParam wikibase:center "Point(' + lon + ' ' + lat + ')"^^geo:wktLiteral .' +
+			' bd:serviceParam wikibase:radius "' + radiusKm + '" . } }';
+	}
+
+	/**
 	 * Flatten a SPARQL result into something the interface can list.
 	 *
 	 * @param {Object} data
@@ -7544,6 +7815,15 @@
 	 * of the point, and of its mirror. Finding nothing here and something there
 	 * is not proof, but it is worth telling the user before it reaches Commons.
 	 *
+	 * Everything is counted, not only what still lacks a picture. Found
+	 * 2026-10-17. The count borrowed the query of the suggestion list, which
+	 * leaves out every item that has an image, so a village whose church and
+	 * castle were both illustrated counted as empty. One item with no image at
+	 * the mirrored longitude was then enough for the row to say that nothing at
+	 * all stood here, and to offer to write the wrong hemisphere into the
+	 * description and into the photograph. The mirror is counted the same way,
+	 * since the warning says how many items stand there.
+	 *
 	 * @param {Object} at { lat, lon }
 	 * @return {jQuery.Promise<Object|null>} the better guess, or null
 	 */
@@ -7551,11 +7831,14 @@
 		function count( lat, lon ) {
 			return $.ajax( {
 				url: WDQS,
-				data: { query: nearbyQuery( lat, lon, 1 ), format: 'json' },
+				data: { query: aroundCountQuery( lat, lon, 1 ), format: 'json' },
 				dataType: 'json',
 				headers: { Accept: 'application/sparql-results+json' }
 			} ).then( function ( data ) {
-				return parseSparqlItems( data ).length;
+				var n = ( ( ( ( data || {} ).results || {} ).bindings || [] )[ 0 ] || {} ).n;
+				// An answer that names no number is no more a zero than a
+				// request that failed.
+				return n && /^\d+$/.test( n.value ) ? Number( n.value ) : -1;
 			}, function () {
 				return -1;                   // unknown, not zero
 			} );
@@ -7661,7 +7944,10 @@
 
 	var nearbyCache = {},
 		// Items a file in this batch has already been given to.
-		imagedItems = {};
+		imagedItems = {},
+		// Items a P18 write is on its way to. Until Wikidata answers, nobody
+		// knows whether the item has an image, so no other row may send one.
+		p18Writing = {};
 
 	/**
 	 * One item, one image, across the whole batch.
@@ -7675,6 +7961,12 @@
 	 * one place is the ordinary case for this tool, which is what made it easy
 	 * to hit.
 	 *
+	 * A button whose write failed goes too, not only the untouched ones. Found
+	 * 2026-10-17. It said "Failed, try again" and stayed live, the test on the
+	 * label passed it over, and pressing it once another row had set the item
+	 * added the second claim after all. A button still writing is left to its
+	 * own answer, and the button whose write called this is one of those.
+	 *
 	 * @param {string} qid
 	 */
 	function markItemImaged( qid ) {
@@ -7683,15 +7975,38 @@
 			( rows[ id ].nearbyButtons || [] ).forEach( function ( button ) {
 				// The label is how refreshStatus() tells an untouched button
 				// from a spent one, so it is read the same way here.
-				if ( button.cbuQid === qid &&
-					button.getLabel() === 'Use this file as its image' ) {
-					button.setDisabled( true )
-						.setLabel( 'Already has an image' )
-						.setTitle( 'Another file in this batch was just set as ' +
-							'its image on Wikidata' );
+				var label = button.getLabel();
+				if ( button.cbuQid === qid && ( label === 'Use this file as its image' ||
+					label === 'Failed, try again' ) ) {
+					alreadyImaged( button );
 				}
 			} );
 		} );
+	}
+
+	/**
+	 * Put a button out of use for an item that has been given its image.
+	 *
+	 * Its new label is not the one refreshStatus() wakes up when a file is
+	 * published, so it stays spent.
+	 *
+	 * @param {OO.ui.ButtonWidget} button
+	 */
+	function alreadyImaged( button ) {
+		button.setDisabled( true )
+			.setLabel( 'Already has an image' )
+			.setTitle( 'Another file in this batch was just set as ' +
+				'its image on Wikidata' );
+	}
+
+	/**
+	 * Which point a nearby answer is about, rounded the way the cache rounds.
+	 *
+	 * @param {Object|null} at { lat, lon }
+	 * @return {string} Empty when there is no point
+	 */
+	function nearbyKey( at ) {
+		return at ? at.lat.toFixed( 3 ) + '|' + at.lon.toFixed( 3 ) : '';
 	}
 
 	function findNearby( job ) {
@@ -7700,7 +8015,7 @@
 			return $.Deferred().resolve( [] ).promise();
 		}
 		// Photographs of the same spot share one query.
-		var key = at.lat.toFixed( 3 ) + '|' + at.lon.toFixed( 3 );
+		var key = nearbyKey( at );
 		if ( nearbyCache[ key ] ) {
 			return nearbyCache[ key ];
 		}
@@ -7777,32 +8092,40 @@
 	}
 
 	function rememberFolder( handle ) {
-		return getFolders().then( function ( list ) {
-			return Promise.all( list.map( function ( known ) {
-				return known.isSameEntry ? known.isSameEntry( handle ) : false;
-			} ) ).then( function ( same ) {
-				if ( same.indexOf( true ) !== -1 ) {
-					return list;                 // the same folder twice is one folder
-				}
-				var next = list.concat( [ handle ] );
-				putHandle( 'folders', next );
-				return next;
+		return inHandleTurn( function () {
+			return getFolders().then( function ( list ) {
+				return Promise.all( list.map( function ( known ) {
+					return known.isSameEntry ? known.isSameEntry( handle ) : false;
+				} ) ).then( function ( same ) {
+					if ( same.indexOf( true ) !== -1 ) {
+						return list;                 // the same folder twice is one folder
+					}
+					var next = list.concat( [ handle ] );
+					return putHandle( 'folders', next ).then( function () {
+						return next;
+					} );
+				} );
 			} );
 		} );
 	}
 
 	function forgetFolder( handle ) {
-		return getFolders().then( function ( list ) {
-			return Promise.all( list.map( function ( known ) {
-				return known === handle || ( known.isSameEntry ?
-					known.isSameEntry( handle ) : false );
-			} ) ).then( function ( same ) {
-				var next = list.filter( function ( known, i ) {
-					return !same[ i ];
+		return inHandleTurn( function () {
+			return getFolders().then( function ( list ) {
+				return Promise.all( list.map( function ( known ) {
+					return known === handle || ( known.isSameEntry ?
+						known.isSameEntry( handle ) : false );
+				} ) ).then( function ( same ) {
+					var next = list.filter( function ( known, i ) {
+						return !same[ i ];
+					} );
+					return Promise.all( [
+						putHandle( 'folders', next ),
+						putHandle( 'lastFolder', null )  // the old single slot is retired
+					] ).then( function () {
+						return next;
+					} );
 				} );
-				putHandle( 'folders', next );
-				putHandle( 'lastFolder', null );  // the old single slot is retired
-				return next;
 			} );
 		} );
 	}
@@ -7838,12 +8161,45 @@
 			return files;
 		}
 		return files.filter( function ( file ) {
-			return allowed.indexOf( extensionOf( file.name ) ) !== -1;
+			// The extension the file really has, and no default. Found
+			// 2026-10-16. extensionOf() answers 'jpg' for a name without one,
+			// which is right for a title being typed and wrong here, so the
+			// .DS_Store that Finder leaves in every folder, an Android
+			// .nomedia and a README each became a row that could only be
+			// refused. The '._' files are what a Mac writes beside every file
+			// on a card it touched, a few kilobytes of its own under the
+			// photograph's name and extension.
+			var name = String( file.name || '' ),
+				dot = name.lastIndexOf( '.' );
+			if ( dot <= 0 || name.indexOf( '._' ) === 0 ) {
+				return false;
+			}
+			return allowed.indexOf( name.slice( dot + 1 ).toLowerCase() ) !== -1;
 		} );
 	}
 
+	/**
+	 * uploadable(), once the list it goes by has had its chance to arrive.
+	 *
+	 * Found 2026-10-16. Nothing asked for that list before the first files of
+	 * a session were added, so a card folder dropped on an empty queue kept
+	 * every raw file, sidecar and video in it, each one a row that could only
+	 * be refused and each one copied into the browser. A list that cannot be
+	 * had still blocks nothing, as before.
+	 *
+	 * @param {File[]} files
+	 * @return {Promise<File[]>}
+	 */
+	function uploadableWhenKnown( files ) {
+		var list = Array.prototype.slice.call( files || [] );
+		function filter() {
+			return uploadable( list );
+		}
+		return Promise.resolve().then( loadSiteLimits ).then( filter, filter );
+	}
+
 	function pickFolderByInput() {
-		return new Promise( function ( resolve ) {
+		return new Promise( function ( resolve, reject ) {
 			var input = document.createElement( 'input' );
 			input.type = 'file';
 			input.multiple = true;
@@ -7852,15 +8208,23 @@
 			input.style.display = 'none';
 			function done( files ) {
 				input.remove();
-				resolve( uploadable( files ) );
+				if ( files ) {
+					resolve( uploadable( files ) );
+				} else {
+					reject( 'cancelled' );
+				}
 			}
 			input.addEventListener( 'change', function () {
 				done( Array.prototype.slice.call( input.files || [] ) );
 			} );
 			// Without this a cancelled picker leaves the input in the document
-			// and the promise pending for as long as the page lives.
+			// and the promise pending for as long as the page lives. It is a
+			// refusal, the answer Chrome's folder picker gives, and not an
+			// empty list. Found 2026-10-16. Closing this dialog in Firefox or
+			// Safari warned that nothing in that folder matched, about a
+			// folder nobody had chosen.
 			input.addEventListener( 'cancel', function () {
-				done( [] );
+				done( null );
 			} );
 			document.body.appendChild( input );
 			input.click();
@@ -7950,7 +8314,8 @@
 	 * button, because requestPermission() needs a user gesture.
 	 *
 	 * @param {boolean} [ask] Prompt for permission (only from a click)
-	 * @return {Promise<string>} 'bound' | 'needs-permission' | 'unavailable'
+	 * @return {Promise<string>} 'bound' | 'partly-bound' | 'needs-permission' |
+	 *  'no-match' | 'unavailable'
 	 */
 	function resumeFromFolders( ask ) {
 		if ( !folderPickingSupported() ) {
@@ -7997,8 +8362,16 @@
 			}, Promise.resolve() ).then( function () {
 				if ( files.length ) {
 					// Only a reconnect the user asked for says so out loud.
-					bindFiles( files, !!ask );
-					return missed ? 'partly-bound' : 'bound';
+					if ( bindFiles( files, !!ask ) ) {
+						return missed ? 'partly-bound' : 'bound';
+					}
+					// Found 2026-10-16. Files read back that match nothing the
+					// list waits for, because they were exported again while
+					// the tab was closed, were called bound. Reconnect then
+					// stayed on screen and did nothing, in silence, at every
+					// press. A folder still waiting for its permission may
+					// hold them, so it keeps the button.
+					return missed ? 'needs-permission' : 'no-match';
 				}
 				return missed ? 'needs-permission' : 'unavailable';
 			} );
@@ -8063,20 +8436,25 @@
 		if ( !fresh.length ) {
 			return Promise.resolve();
 		}
-		return getFileHandles().then( function ( list ) {
-			var byIdentity = {};
-			list.concat( fresh ).forEach( function ( entry ) {
-				if ( entry && entry.identity ) {
-					byIdentity[ entry.identity ] = entry;
-				}
-			} );
-			var merged = Object.keys( byIdentity ).map( function ( key ) {
-				return byIdentity[ key ];
-			} );
-			// Oldest first, so the cap drops the batches you have stopped
-			// working on rather than the one you are working on now.
-			putHandle( 'fileHandles', merged.slice( -MAX_FILE_HANDLES ) );
-		} ).catch( function () {} );
+		// In turn with the folders, for the same reason. Two transfers that
+		// mend their files at once each write back the list they read, and
+		// the handle one of them had just learned would be lost.
+		return inHandleTurn( function () {
+			return getFileHandles().then( function ( list ) {
+				var byIdentity = {};
+				list.concat( fresh ).forEach( function ( entry ) {
+					if ( entry && entry.identity ) {
+						byIdentity[ entry.identity ] = entry;
+					}
+				} );
+				var merged = Object.keys( byIdentity ).map( function ( key ) {
+					return byIdentity[ key ];
+				} );
+				// Oldest first, so the cap drops the batches you have stopped
+				// working on rather than the one you are working on now.
+				return putHandle( 'fileHandles', merged.slice( -MAX_FILE_HANDLES ) );
+			} ).catch( function () {} );
+		} );
 	}
 
 	/** Pick files through the API that can hand them back later. */
@@ -8099,12 +8477,13 @@
 				} );
 			} );
 		} ).then( function ( files ) {
-			var ok = uploadable( files );
-			if ( ok.length ) {
-				addFiles( ok );
-			} else if ( files.length ) {
-				mw.notify( 'Commons does not take that kind of file.', { type: 'warn' } );
-			}
+			return uploadableWhenKnown( files ).then( function ( ok ) {
+				if ( ok.length ) {
+					addFiles( ok );
+				} else if ( files.length ) {
+					mw.notify( 'Commons does not take that kind of file.', { type: 'warn' } );
+				}
+			} );
 		} ).catch( function () {} );   // the picker was closed without choosing
 	}
 
@@ -8116,7 +8495,8 @@
 	 * by file would be pestering.
 	 *
 	 * @param {boolean} [ask] Prompt for permission (only from a click)
-	 * @return {Promise<string>} 'bound' | 'partly-bound' | 'needs-permission' | 'unavailable'
+	 * @return {Promise<string>} 'bound' | 'partly-bound' | 'needs-permission' |
+	 *  'no-match' | 'unavailable'
 	 */
 	function resumeFromFileHandles( ask ) {
 		if ( !filePickingSupported() ) {
@@ -8183,8 +8563,14 @@
 				} );
 			}, Promise.resolve() ).then( function () {
 				if ( files.length ) {
-					bindFiles( files, !!ask );
-					return missed ? 'partly-bound' : 'bound';
+					// What bindFiles took, not what was read, as with folders.
+					// A file exported again since it was picked is read back
+					// through its handle under a size and date the list does
+					// not know.
+					if ( bindFiles( files, !!ask ) ) {
+						return missed ? 'partly-bound' : 'bound';
+					}
+					return missed ? 'needs-permission' : 'no-match';
 				}
 				return missed ? 'needs-permission' : 'unavailable';
 			} );
@@ -8210,8 +8596,11 @@
 						states.indexOf( 'needs-permission' ) !== -1 ?
 						'partly-bound' : 'bound';
 				}
+				// A route still waiting for its permission comes before one
+				// that read everything it had and matched none of it.
 				return states.indexOf( 'needs-permission' ) !== -1 ?
-					'needs-permission' : 'unavailable';
+					'needs-permission' :
+					( states.indexOf( 'no-match' ) !== -1 ? 'no-match' : 'unavailable' );
 			} );
 		} );
 	}
@@ -8660,6 +9049,7 @@
 	function forgetNameVerdicts( job ) {
 		job.nameTaken = false;
 		job.takenVersion = '';
+		job.takenOwn = null;                 // whose file holds it, see checkTitles
 		job.nameClash = false;
 		job.nameProblem = null;
 		job.deletedBefore = 0;
@@ -8836,7 +9226,8 @@
 					( data.query.normalized || [] ).forEach( function ( n ) {
 						canonical[ n.from ] = n.to;
 					} );
-					var invalid = {};
+					var invalid = {},
+						held = [];
 					( data.query.pages || [] ).forEach( function ( p ) {
 						if ( p.invalid ) {
 							// We asked the server and then used to throw away
@@ -8857,6 +9248,11 @@
 						var title = canonical[ asked ] || asked;
 						job.nameTaken = !!taken[ title ];
 						job.takenVersion = job.nameTaken ? version[ title ] : '';
+						if ( job.nameTaken ) {
+							held.push( job );
+						} else {
+							job.takenOwn = null;
+						}
 						if ( invalid[ asked ] ) {
 							job.nameProblem = String( invalid[ asked ] ).replace( /^.*?:\s*/, '' );
 						}
@@ -8869,6 +9265,31 @@
 					// files at all, so a name that came back free has to set
 					// them going rather than wait for the next thing to happen.
 					pump();
+					// Whose file holds each taken name, one name at a time like
+					// the question about its past. "Publish anyway" is offered
+					// only over a file of the user's own, and a taken name is
+					// rare enough in a batch for this to cost almost nothing.
+					if ( !held.length ) {
+						return;
+					}
+					return held.reduce( function ( wait, job ) {
+						return wait.then( function () {
+							var name = job.meta.filename;
+							return titleHolder( name ).then( function ( holder ) {
+								if ( name !== job.meta.filename || !job.nameTaken ) {
+									return;  // renamed while we were asking
+								}
+								// Free by now is not known either way.
+								job.takenOwn = holder === 'free' ? null : holder === 'own';
+								saveJob( job );
+								if ( rows[ job.id ] ) {
+									rows[ job.id ].refreshStatus();
+								}
+							}, function () {} );
+						} );
+					}, $.Deferred().resolve().promise() ).then( function () {
+						pump();
+					} );
 				}, function ( code ) {
 					// One chunk failing must not take the rest of the batch
 					// with it. Without this the rejection travelled down the
@@ -8880,6 +9301,48 @@
 				} );
 			} );
 		}, $.Deferred().resolve().promise() );
+	}
+
+	/**
+	 * Whether a new version over this file would go over the user's work only.
+	 *
+	 * Both its first upload and the version on show now have to be the user's.
+	 * The first alone would let a version somebody else put over yours be
+	 * overwritten, and the latest alone would let a file somebody else
+	 * started be taken over by whoever uploaded over it last. Commons' own
+	 * filter on overwriting goes by who created the page, which is the first.
+	 *
+	 * @param {Object[]} versions imageinfo as the API lists it, newest first
+	 * @param {string} user
+	 * @return {boolean}
+	 */
+	function ownVersions( versions, user ) {
+		var list = versions || [];
+		return !!user && list.length > 0 && list[ 0 ].user === user &&
+			list[ list.length - 1 ].user === user;
+	}
+
+	/**
+	 * Who holds this title on Commons right now.
+	 *
+	 * Asked fresh by processJob just before it publishes, because a name that
+	 * was free when it was checked may have been taken since, by anybody.
+	 *
+	 * @param {string} filename
+	 * @return {jQuery.Promise<string>} 'free', 'own' or 'other'
+	 */
+	function titleHolder( filename ) {
+		return api.get( {
+			action: 'query', titles: 'File:' + filename, prop: 'imageinfo',
+			iiprop: 'user', iilimit: 'max', formatversion: 2
+		} ).then( function ( data ) {
+			var page = ( ( data.query || {} ).pages || [] )[ 0 ] || {};
+			if ( page.missing ) {
+				return 'free';
+			}
+			return ownVersions( page.imageinfo, mw.config.get( 'wgUserName' ) ) ?
+				'own' : 'other';
+		} );
 	}
 
 	/* ------------------------------------------------------------- settings */
@@ -9117,13 +9580,43 @@
 		tidyTimer = setTimeout( function () {
 			tidyTimer = null;
 			var done = jobs.filter( function ( j ) {
-				return j.state === STATES.DONE;
+				return j.state === STATES.DONE && !settingP18( j );
 			} );
 			if ( done.length && dialog && dialog.clearButton ) {
 				logEvent( 'taking published files off the list', { files: done.length } );
-				dialog.clearButton.emit( 'click' );
+				// Told that it is the sweep, so that it leaves the rows still
+				// in use. Pressed by hand it takes every published file.
+				dialog.clearButton.emit( 'click', true );
 			}
 		}, TIDY_MS );
+	}
+
+	/**
+	 * Whether a published row is still being used to set P18 on Wikidata.
+	 *
+	 * Its nearby strip is open and one of its buttons can still be pressed, or
+	 * is still writing. Those buttons come alive only once the file has been
+	 * published, which is exactly when the sweep comes for the row. Found
+	 * 2026-10-17. With the default settings the button lived four seconds at
+	 * most, less for a file that landed while an earlier landing's sweep was
+	 * already armed, and nothing else in the tool can set P18 for a file. An
+	 * open strip is somebody using it. A row folded shut is not, and a
+	 * published row cannot be unfolded again. Nor is a strip left open when
+	 * Settings switched the lookup off, since that hides the toggle that
+	 * would close it. Closing the strip, or the answer to a write, asks for
+	 * the sweep again, so the row does not stay for ever.
+	 *
+	 * @param {Object} job
+	 * @return {boolean}
+	 */
+	function settingP18( job ) {
+		var row = rows[ job.id ];
+		return job.state === STATES.DONE && !!settings && settings.showNearby !== false &&
+			!!row && !!row.expanded && !!row.$nearby &&
+			row.$nearby.css( 'display' ) !== 'none' &&
+			( row.nearbyButtons || [] ).some( function ( button ) {
+				return !button.isDisabled() || button.getLabel() === 'Writing…';
+			} );
 	}
 
 	/** Everything the settings decide about what is on screen. */
@@ -10322,7 +10815,7 @@
 		if ( job.nameClash ) {
 			return { key: 'clash', label: 'Name clash' };
 		}
-		if ( job.nameTaken && !job.ignorewarnings ) {
+		if ( job.nameTaken && ( !job.ignorewarnings || job.takenOwn !== true ) ) {
 			return { key: 'taken', label: 'Name taken' };
 		}
 		if ( job.state === STATES.ERROR && job.error ) {
@@ -10579,12 +11072,26 @@
 			// "Name already taken on Commons" described the wiki and said
 			// nothing about what the queue was going to do about it, which
 			// until now was: publish it anyway and let the server object.
-			notes.push( job.ignorewarnings ?
-				'Name already taken on Commons. It will be published as a new ' +
-					'version over the file that is there.' :
-				'Name already taken on Commons, so this one is held back. ' +
-					'Rename it, or press "Publish anyway" to upload a new ' +
-					'version over the file that is there.' );
+			//
+			// And whose file it is, since only a file of the user's own may be
+			// given a new version from here. Found in review on 2026-10-17. The
+			// note offered a new version over any file that held the name.
+			if ( job.takenOwn === false ) {
+				notes.push( 'Name already taken on Commons by a file somebody else ' +
+					'uploaded, so this one is held back. Rename it, since a new ' +
+					'version would go over their work.' );
+			} else if ( job.takenOwn !== true ) {
+				// Not known yet, which is not the same as known to be yours.
+				notes.push( 'Name already taken on Commons, so this one is held ' +
+					'back. Rename it.' );
+			} else {
+				notes.push( job.ignorewarnings ?
+					'Name already taken on Commons by a file you uploaded. It will ' +
+						'be published as a new version of it.' :
+					'Name already taken on Commons by a file you uploaded, so this ' +
+						'one is held back. Rename it, or press "Publish anyway" to ' +
+						'upload a new version of yours.' );
+			}
 		}
 		// What the queue does about it, as the note on a taken name says, and
 		// not only what the page would look like.
@@ -10647,9 +11154,12 @@
 				'both are held back. One would be published over the other, ' +
 				'and neither name can be the right one for both files.' );
 		}
+		// A name held by a file not known to be the user's own takes the
+		// button away, whatever else Commons asked, see the toggle below.
+		var notOurs = !!job.nameTaken && job.takenOwn !== true;
 		if ( job.error ) {
 			notes.push( job.error );
-			if ( job.warnings && overridable( job.warnings ) ) {
+			if ( job.warnings && overridable( job.warnings ) && !notOurs ) {
 				// What happened is only half of it. The other half is the way
 				// out, and it is a button in this very row.
 				notes.push( 'Press "Publish anyway" to send it as it is, or ' +
@@ -10726,11 +11236,15 @@
 		// The second half is new: a file held back BEFORE it was sent never
 		// reaches ERROR and never collects a warning, so the button that says
 		// yes to it was not on screen and the row was a dead end.
-		this.force.toggle(
+		//
+		// Neither half over somebody else's file. Found in review on
+		// 2026-10-17. The second half offered it for every taken name, and
+		// the yes uploaded a new version over a stranger's photograph.
+		this.force.toggle( !notOurs && (
 			( job.state === STATES.ERROR && !!job.warnings &&
 				overridable( job.warnings ) ) ||
 			( !!job.nameTaken && !job.nameClash && !job.ignorewarnings &&
-				job.state !== STATES.DONE ) );
+				job.state !== STATES.DONE ) ) );
 		// A published file may be taken off the list too. Nothing is deleted on
 		// Commons by it: the row is a queue entry, and once the file is up
 		// there the entry has done its work. Hiding the button left the list
@@ -10786,8 +11300,10 @@
 
 	Row.prototype.buildForm = function () {
 		// A rebuild makes a fresh, empty $nearby; without this the toggle would
-		// open a blank strip and never ask Wikidata again.
+		// open a blank strip and never ask Wikidata again. The buttons of the
+		// old strip are off the screen with it.
 		this.nearbyLoaded = false;
+		this.nearbyButtons = [];
 		var row = this,
 			job = this.job,
 			m = job.meta;
@@ -11353,20 +11869,32 @@
 		nearbyToggle.on( 'click', function () {
 			if ( row.$nearby.is( ':visible' ) ) {
 				row.$nearby.hide();
+				// A published row kept on the list for this strip can go now.
+				tidySoon();
 				return;
 			}
 			row.$nearby.show();
 			if ( row.nearbyLoaded ) {
 				return;
 			}
+			// The point the answer is about. One that arrives after the
+			// location has moved belongs to a list nobody asked for any more.
+			var asked = nearbyKey( jobCoords( job ) );
 			row.nearbyLoaded = true;
+			row.nearbyFor = asked;
 			row.$nearby.text( 'Asking Wikidata…' );
 			findNearby( job ).then( function ( items ) {
+				if ( !row.nearbyLoaded || row.nearbyFor !== asked ) {
+					return;
+				}
 				row.renderNearby( items );
 				if ( !items.length ) {
 					row.checkHemisphere();
 				}
 			}, function () {
+				if ( !row.nearbyLoaded || row.nearbyFor !== asked ) {
+					return;
+				}
 				row.nearbyLoaded = false;    // let the next click try again
 				row.$nearby.text( 'The Wikidata query service did not answer. ' +
 					'Try again in a moment.' );
@@ -11859,8 +12387,21 @@
 		if ( !this.nearbyToggle ) {
 			return;
 		}
-		var has = !!jobCoords( this.job );
+		var at = jobCoords( this.job ),
+			has = !!at;
 		this.nearbyToggle.toggle( has );
+		// What the strip holds was asked about one point. Found 2026-10-17. A
+		// location typed over another, or copied in from another row, left the
+		// old point's list on screen, reopening the strip showed it again
+		// without asking, and its buttons offered this photograph to items
+		// near a place it was not taken. Nothing is asked here, since this
+		// runs on every keystroke. The next opening asks. Compared the way the
+		// cache is keyed, so that an edit too small to move the answer keeps it.
+		if ( this.nearbyLoaded && this.nearbyFor !== nearbyKey( at ) ) {
+			this.$nearby.hide().empty();
+			this.nearbyLoaded = false;
+			this.nearbyButtons = [];
+		}
 		if ( !has ) {
 			this.$nearby.hide();
 			this.nearbyLoaded = false;       // look again if coordinates appear
@@ -11877,6 +12418,9 @@
 		var row = this,
 			job = this.job;
 		this.$nearby.empty();
+		// Emptying the strip took its buttons off the screen, an empty answer
+		// included.
+		this.nearbyButtons = [];
 		// An item a file in this batch has just been given to is no longer an
 		// item without an image, whatever the cached answer still says.
 		items = ( items || [] ).filter( function ( item ) {
@@ -11893,7 +12437,6 @@
 			plural( items.length, 'nearby item' ) + ' within ' +
 			( NEARBY_RADIUS_KM * 1000 ) + ' m ' +
 			( items.length === 1 ? 'has' : 'have' ) + ' no image on Wikidata:' ) );
-		this.nearbyButtons = [];
 		items.forEach( function ( item ) {
 			var use = new OO.ui.ButtonWidget( {
 				label: 'Use this file as its image',
@@ -11909,14 +12452,32 @@
 			use.cbuQid = item.qid;
 			row.nearbyButtons.push( use );
 			use.on( 'click', function () {
+				// Asked again as it is pressed, not only when the list was
+				// drawn. Found 2026-10-17. A retry pressed after another row
+				// had set the item added a second P18 claim, and so did a
+				// second row pressed while the first one's write was on its way.
+				if ( imagedItems[ item.qid ] ) {
+					alreadyImaged( use );
+					return;
+				}
+				if ( p18Writing[ item.qid ] ) {
+					mw.notify( 'Another file in this batch is being set as the image ' +
+						'of ' + item.label + ' right now.' );
+					return;
+				}
+				p18Writing[ item.qid ] = true;
 				use.setDisabled( true ).setLabel( 'Writing…' );
 				setP18( item.qid, job.pageTitle || job.meta.filename ).then( function () {
+					delete p18Writing[ item.qid ];
 					// First, so that this button's own label is still 'Writing…'
 					// and it is left for the line below to finish.
 					markItemImaged( item.qid );
 					use.setLabel( 'Done, P18 set' );
 					mw.notify( item.label + ' now points at this file.' );
+					// A published row kept on the list for this may go now.
+					tidySoon();
 				}, function ( code ) {
+					delete p18Writing[ item.qid ];
 					use.setDisabled( false ).setLabel( 'Failed, try again' );
 					mw.notify( 'Wikidata refused the edit: ' + code, { type: 'error' } );
 				} );
@@ -11975,15 +12536,33 @@
 		if ( !at ) {
 			return;
 		}
+		var asked = nearbyKey( at );
 		suspectHemisphere( at ).then( function ( better ) {
-			if ( !better ) {
+			// Dropped, as a late list is, once the strip is about another
+			// point. It warned about coordinates the file no longer had.
+			if ( !better || !row.nearbyLoaded || row.nearbyFor !== asked ) {
 				return;
 			}
+			// A file already sent cannot be corrected from here. Found
+			// 2026-10-17. On a published row whose form was still open, the
+			// button rewrote only the copy kept in this browser and said
+			// "Corrected in the description and in the file itself", while the
+			// page and the photograph on Commons kept the wrong hemisphere.
+			var sent = !metaWritable( job );
 			var fix = new OO.ui.ButtonWidget( {
 				label: 'Use ' + better.lat.toFixed( 6 ) + ' ' + better.lon.toFixed( 6 ),
 				flags: [ 'progressive' ]
 			} );
 			fix.on( 'click', function () {
+				// Asked again as it is pressed, because the warning is usually
+				// drawn before the file goes and is still there after.
+				if ( !metaWritable( job ) ) {
+					fix.setDisabled( true );
+					mw.notify( 'This file has already been published, so nothing was ' +
+						'changed. Its page and the photograph on Commons have to be ' +
+						'corrected there.', { type: 'warn' } );
+					return;
+				}
 				var lat = Number( better.lat.toFixed( 6 ) ),
 					lon = Number( better.lon.toFixed( 6 ) );
 				job.meta.location = lat + ' ' + lon;
@@ -12003,10 +12582,16 @@
 				new OO.ui.MessageWidget( { type: 'warning', label:
 					'There is nothing at all within a kilometre of these coordinates, ' +
 					'but ' + plural( better.found, 'item' ) + ' sit at the mirrored ' +
-					'longitude. The file most likely records the wrong hemisphere.'
-				} ).$element,
-				$( '<div>' ).addClass( 'cbu-nearby-item' ).append( fix.$element )
+					'longitude. The file most likely records the wrong hemisphere.' +
+					( sent ? ' It has already been published, so its page and the ' +
+						'photograph on Commons are unchanged and have to be ' +
+						'corrected there.' : '' )
+				} ).$element
 			);
+			if ( !sent ) {
+				row.$nearby.append(
+					$( '<div>' ).addClass( 'cbu-nearby-item' ).append( fix.$element ) );
+			}
 		} );
 	};
 
@@ -13354,7 +13939,10 @@
 			if ( j.state === STATES.NEW && !hasDescription( j.meta ) ) {
 				undescribed++;
 			}
-			var heldByName = j.nameClash || ( j.nameTaken && !j.ignorewarnings );
+			// Held the way eligible() holds it, a yes given over a file that is
+			// not the user's own included.
+			var heldByName = j.nameClash ||
+				( j.nameTaken && ( !j.ignorewarnings || j.takenOwn !== true ) );
 			if ( j.state !== STATES.DONE && !j.cancelled && heldByName ) {
 				heldNames++;
 			}
@@ -13751,6 +14339,11 @@
 		dlg.$licenses = $( '<div>' ).addClass( 'cbu-manager' );
 
 
+		// Asked for as the workspace opens, so that the first files added are
+		// filtered without waiting for it. It used to be asked for beside the
+		// folder button and went with it on 2026-09-25, and from then on
+		// nothing asked for it before the first files of a session arrived.
+		loadSiteLimits();
 		dlg.picker = new OO.ui.SelectFileInputWidget( {
 			multiple: true,
 			droppable: true,
@@ -13769,8 +14362,30 @@
 		}
 		dlg.picker.on( 'change', function ( files ) {
 			if ( files && files.length ) {
-				addFiles( files );
+				// Through the same filter as every other way in. Found
+				// 2026-10-16. This is the picker in Firefox and Safari, and
+				// everything in a camera folder chosen through it kept the raw
+				// files and the videos, which the widget's own list of types
+				// lets by. A file a row already stands for is taken whatever
+				// it is, so choosing the files again after a reload binds
+				// every one.
+				var chosen = Array.prototype.slice.call( files );
 				dlg.picker.setValue( [] );
+				uploadableWhenKnown( chosen ).then( function ( ok ) {
+					var listed = {};
+					jobs.forEach( function ( job ) {
+						listed[ job.identity ] = true;
+					} );
+					var taken = chosen.filter( function ( file ) {
+						return listed[ identity( file ) ] || ok.indexOf( file ) !== -1;
+					} );
+					if ( taken.length ) {
+						addFiles( taken );
+					} else {
+						mw.notify( 'Commons does not take that kind of file.',
+							{ type: 'warn' } );
+					}
+				} );
 			}
 		} );
 
@@ -13830,9 +14445,10 @@
 						return rememberFileHandles( got.map( function ( entry ) {
 							return { identity: identity( entry.file ), handle: entry.handle };
 						} ) ).then( function () {
-							var ok = uploadable( got.map( function ( entry ) {
+							return uploadableWhenKnown( got.map( function ( entry ) {
 								return entry.file;
 							} ) );
+						} ).then( function ( ok ) {
 							if ( ok.length ) {
 								addFiles( ok );
 							} else if ( got.length ) {
@@ -13852,14 +14468,17 @@
 				// took the whole workspace with it.
 				event.preventDefault();
 				event.stopPropagation();
-				var dropped = uploadable( Array.prototype.slice.call(
-					transfer.files || [] ) );
-				if ( dropped.length ) {
-					addFiles( dropped );
-				} else if ( transfer.files && transfer.files.length ) {
-					mw.notify( 'Commons does not take that kind of file.',
-						{ type: 'warn' } );
-				}
+				// Copied now, since the list is emptied once this returns,
+				// and filtered once the wiki has said what it takes.
+				var plain = Array.prototype.slice.call( transfer.files || [] );
+				uploadableWhenKnown( plain ).then( function ( dropped ) {
+					if ( dropped.length ) {
+						addFiles( dropped );
+					} else if ( plain.length ) {
+						mw.notify( 'Commons does not take that kind of file.',
+							{ type: 'warn' } );
+					}
+				} );
 				return;
 			}
 			event.preventDefault();
@@ -13869,6 +14488,7 @@
 			if ( dlg.picker && dlg.picker.onDragLeave ) {
 				dlg.picker.onDragLeave();
 			}
+			var loose = [];
 			var reads = items.map( function ( item, i ) {
 				if ( !entries[ i ] ) {
 					return Promise.resolve( [] );
@@ -13880,6 +14500,13 @@
 						}
 						if ( handle.kind !== 'directory' ) {
 							return handle.getFile().then( function ( file ) {
+								// Found 2026-10-16. A photograph dropped together
+								// with a folder lost its handle here, so after a
+								// reload Reconnect could not find it, where the
+								// same file dropped alone was found. Only these
+								// loose ones, since a folder's own files are
+								// found again through the folder.
+								loose.push( { identity: identity( file ), handle: handle } );
 								return [ file ];
 							} );
 						}
@@ -13895,10 +14522,16 @@
 				return readDroppedEntry( entries[ i ], 2 );
 			} );
 			Promise.all( reads ).then( function ( groups ) {
-				var files = [];
+				var found = [];
 				groups.forEach( function ( group ) {
-					files = files.concat( uploadable( group ) );
+					found = found.concat( group );
 				} );
+				// Before they are added, as the drop of files alone does, so a
+				// reload straight after still has them.
+				return rememberFileHandles( loose ).then( function () {
+					return uploadableWhenKnown( found );
+				} );
+			} ).then( function ( files ) {
 				if ( files.length ) {
 					addFiles( files );
 					updateFolderBar();
@@ -13974,6 +14607,16 @@
 					mw.notify( 'Some of them could not be read. They may have been ' +
 						'moved or renamed since; add those again by hand.',
 						{ type: 'warn' } );
+				} else if ( state === 'no-match' ) {
+					// Everything remembered was read, and pressing again reads
+					// the same files, so the button goes and the rows point at
+					// the magnifier instead.
+					folderResumeAvailable = false;
+					mw.notify( 'Nothing that was remembered matches the files still ' +
+						'waiting. A file is matched by its name, its size and its ' +
+						'date, so a re-exported copy counts as a different file.',
+						{ type: 'warn' } );
+					updateSummary();
 				} else if ( state !== 'bound' ) {
 					mw.notify( 'Nothing could be read back. Select the files by hand.',
 						{ type: 'warn' } );
@@ -15233,10 +15876,13 @@
 		dlg.clearButton = new OO.ui.ButtonWidget( {
 			label: 'Remove the published files from this list'
 		} );
-		dlg.clearButton.on( 'click', function () {
-			jobs.filter( function ( j ) {
-				return j.state === STATES.DONE;
-			} ).forEach( function ( j ) {
+		dlg.clearButton.on( 'click', function ( sweeping ) {
+			// Only the automatic sweep says `sweeping`, and only it spares a
+			// row that is still being used to set P18.
+			var gone = jobs.filter( function ( j ) {
+				return j.state === STATES.DONE && !( sweeping && settingP18( j ) );
+			} );
+			gone.forEach( function ( j ) {
 				// Marked before the record goes: saveJob refuses a cancelled
 				// job, and without this any later write to the same object,
 				// the undo of an "overwrite these fields", a title check,
@@ -15256,8 +15902,9 @@
 				delete blobs[ j.id ];
 			} );
 			lastTicked = null;               // the indexes just moved
+			// The same list, so that a row left on screen keeps its job.
 			jobs = jobs.filter( function ( j ) {
-				return j.state !== STATES.DONE;
+				return gone.indexOf( j ) === -1;
 			} );
 			updateSummary();
 		} );
@@ -16933,6 +17580,7 @@
 			fullyStashed: fullyStashed,
 			suspectHemisphere: suspectHemisphere,
 			overridable: overridable,
+			ownVersions: ownVersions,
 			escapeTemplateValue: escapeTemplateValue,
 			unescapeTemplateValue: unescapeTemplateValue,
 			titleProblem: titleProblem,
@@ -17180,7 +17828,9 @@
 				return !blobs[ job.id ] && job.state !== STATES.DONE;
 			} ) ) {
 				return resumeFromRemembered( false ).then( function ( state ) {
-					folderResumeAvailable = state !== 'unavailable';
+					// Not offered for files that were read and matched nothing,
+					// since pressing it would read the same files again.
+					folderResumeAvailable = state !== 'unavailable' && state !== 'no-match';
 					updateSummary();
 					// The rows were drawn before any of this was known, and
 					// what they say about a missing file depends on it.

@@ -422,7 +422,7 @@ t( 'a database row is not proof that the file arrived', function () {
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	var fn = source.slice( source.indexOf( 'function alreadyPublished( job )' ),
-		source.indexOf( 'function publish( job )' ) );
+		source.indexOf( 'function publish( job, overWarnings )' ) );
 	assert.ok( /iiprop: 'user\|timestamp\|url'/.test( fn ),
 		'it has to ask for the url it is going to check' );
 	assert.ok( /fetch\( info\.url, \{ method: 'HEAD'/.test( fn ),
@@ -558,6 +558,46 @@ t( 'the same failure wrapped in a stash exception is sent again too', function (
 		source.indexOf( "code === 'stashfailed'" ) + 260 );
 	assert.ok( clearing.indexOf( 'uploadstash-exception' ) === -1,
 		'a stash exception does not throw away the chunks already sent' );
+} );
+
+t( 'an error the wiki throws is sent again, whatever class it names', function () {
+	// Found in review on 2026-10-17. MediaWiki answers an exception it did not
+	// expect with internal_api_error followed by the class of it, and the code
+	// was compared with the bare name, which never arrives. The Swift hiccup
+	// the two tests above send again comes this way in the middle of a file,
+	// as UploadChunkFileException, and a database lock as DBQueryError. Both
+	// stopped the file at the first try, with the class name as its message,
+	// and Publish took the user to a row nobody could fix.
+	var chunkFailed = 'internal_api_error_MediaWiki\\Upload\\Exception\\UploadChunkFileException',
+		info = '[c58acc8d] Caught exception of type ' +
+			'MediaWiki\\Upload\\Exception\\UploadChunkFileException';
+	[ chunkFailed, 'internal_api_error_UploadChunkFileException',
+		'internal_api_error_DBQueryError', 'internal_api_error' ].forEach( function ( code ) {
+		assert.ok( lib.retryable( code, info ), 'THE BUG: ' + code + ' was not sent again' );
+		assert.ok( lib.serverStopped( { state: lib.STATES.ERROR, errorCode: code,
+			errorInfo: info } ), 'so Publish sends it again itself: ' + code );
+	} );
+	// Said as what it is. Only the classes about storing the file are about
+	// storage, and what the wiki said is kept either way.
+	var stored = lib.uploadErrorText( chunkFailed, { error: { info: info } } );
+	assert.ok( /could not store the file/.test( stored ) &&
+		/sent again by itself/.test( stored ) && /Caught exception/.test( stored ), stored );
+	var locked = lib.uploadErrorText( 'internal_api_error_DBQueryError',
+		{ error: { info: '[x] A database query error has occurred.' } } );
+	assert.ok( /an error of its own/.test( locked ) && !/storage/.test( locked ) &&
+		/sent again by itself/.test( locked ) && /database query/.test( locked ), locked );
+	// And it is sent again from where it stopped. The chunk that threw is the
+	// one that was not stored, so the checkpoint stands, as for the stash
+	// exception above.
+	var job = { id: 'i', state: lib.STATES.NEW, attempts: 0, filekey: 'K', offset: 10,
+		stashedSize: 0, meta: { filename: 'I.jpg' } };
+	processHarness( { stash: function () {
+		return fakeDeferred().reject( chunkFailed, { error: { code: chunkFailed,
+			info: info } } ).promise();
+	} } ).processJob( job );
+	assert.deepStrictEqual( [ job.state, job.filekey, job.offset, job.attempts ],
+		[ lib.STATES.NEW, 'K', 10, 1 ], 'waiting to go again, not stopped' );
+	assert.ok( job.retryAt > Date.now(), 'after the usual wait' );
 } );
 
 /*
@@ -699,8 +739,11 @@ function processHarness( state ) {
 		'function pump() { state.pumps++; }',
 		'function verifyStash() { return fakeDeferred().resolve().promise(); }',
 		'function stash( job ) { return state.stash( job ); }',
-		'function publish( job ) { return state.publish( job ); }',
+		'function publish( job, over ) { return state.publish( job, over ); }',
 		'function alreadyPublished( job ) { return state.alreadyPublished( job ); }',
+		// Who holds the name, asked only for a file published over warnings.
+		'function titleHolder( name ) { return state.titleHolder ?',
+		'    state.titleHolder( name ) : fakeDeferred().resolve( "free" ).promise(); }',
 		'function exifCoordEdits() { return state.edits || null; }',
 		'function loadExifTool() { return state.loadExifTool(); }',
 		cut( '\tfunction processJob( job ) {', '\t/**\n\t * What went wrong, in words.' ),
@@ -3016,7 +3059,7 @@ t( 'a file too big to assemble in one request goes through the job queue', funct
 	assert.ok( /Date\.now\(\) > until[\s\S]{0,160}'stashfailed'/.test( poll ),
 		'polling has to end: a status that never updates is a known bug, and ' +
 		'the answer to it is to send the file again' );
-	var pubAt = source.indexOf( 'function publish( job )' );
+	var pubAt = source.indexOf( 'function publish( job, overWarnings )' );
 	var pub = source.slice( pubAt, source.indexOf( 'function overridable' ) );
 	assert.ok( pub.length > 800, 'the slice must still hold publish()' );
 	assert.ok( /params\.async = 1/.test( pub ),
@@ -3041,6 +3084,101 @@ t( 'a file too big to assemble in one request goes through the job queue', funct
 		/result\.upload\.warnings[\s\S]{0,160}reject/.test( pub ),
 	'including turning a warning into a rejection, which the queue reads' );
 } );
+
+ta( 'one lost answer while the server finishes a file does not end the wait',
+	function () {
+		// Found in review on 2026-10-17. A file over 100 MiB is published by a
+		// job on the server, and the wait for it ended at the first poll that
+		// got no answer. The queue then published the same stash again, Commons
+		// refused that because the first was still running, the row stopped in
+		// error, and the first publish put the file on Commons anyway.
+		var state = { chunk: 5, file: { size: 10 } },
+			h = chunkHarness( state ),
+			job = { id: 'b', state: 'publishing', filekey: 'KB',
+				stashedSize: 200 * 1024 * 1024, meta: { filename: 'Big.tif' } },
+			first, second;
+		/** What a promise ended with, once it has. */
+		function heard( promise ) {
+			var into = { said: null };
+			promise.then( function ( result ) {
+				into.said = [ 'published', result.upload.filename ];
+			}, function ( code ) {
+				into.said = [ 'refused', code ];
+			} );
+			return into;
+		}
+		function polls() {
+			return state.posts.filter( function ( post ) {
+				return post.params.checkstatus;
+			} ).length;
+		}
+		first = heard( h.publish( job, false ) );
+		state.posts[ 0 ].answer.resolve( { upload: { result: 'Poll', stage: 'queued' } } );
+		return eventually( function () {
+			return polls() === 1;
+		}, 'the first poll' ).then( function () {
+			state.posts[ 1 ].answer.reject( 'http', { textStatus: 'error' } );
+			return eventually( function () {
+				return state.timers.length === 1 || first.said;
+			}, 'what the dropped poll leads to' );
+		} ).then( function () {
+			assert.strictEqual( first.said, null, 'THE BUG: one dropped poll ended the wait' );
+			state.timers.shift().fn();
+			assert.deepStrictEqual( [ polls(), state.posts[ 2 ].params.filekey ], [ 2, 'KB' ],
+				'it asks again about the same stash' );
+			state.posts[ 2 ].answer.resolve( { upload: { result: 'Success',
+				filename: 'Big.tif' } } );
+			return eventually( function () {
+				return first.said;
+			}, 'the answer' );
+		} ).then( function () {
+			assert.deepStrictEqual( first.said, [ 'published', 'Big.tif' ] );
+			assert.strictEqual( state.posts.length, 3, 'and nothing was published twice' );
+			// A publish sent again while the first is still running is refused
+			// with publishfailed. That is the first one still at work, so its
+			// stash is waited on, and nothing is sent a third time.
+			second = heard( h.publish( job, false ) );
+			state.posts[ 3 ].answer.reject( 'publishfailed', { error: { code: 'publishfailed',
+				info: 'Upload from stash already in progress.' } } );
+			return eventually( function () {
+				return polls() === 3 || second.said;
+			}, 'what the refusal leads to' );
+		} ).then( function () {
+			assert.strictEqual( second.said, null,
+				'THE BUG: the publish still running was taken for a failure' );
+			assert.strictEqual( state.posts[ 4 ].params.filekey, 'KB' );
+			state.posts[ 4 ].answer.resolve( { upload: { result: 'Success',
+				filename: 'Big.tif' } } );
+			return eventually( function () {
+				return second.said;
+			}, 'the answer about the first' );
+		} ).then( function () {
+			assert.deepStrictEqual( second.said, [ 'published', 'Big.tif' ] );
+			assert.strictEqual( state.posts.length, 5 );
+			// What still ends the wait at once. A login that is gone, which has
+			// to pause the queue, a job the server says failed, and a question
+			// that has gone unanswered for as long as the wait lasts.
+			var cases = [ [ 'assertuserfailed', 0 ], [ 'stashfailed', 0 ],
+				[ 'http', 20 * 60 * 1000 + 1 ] ];
+			return cases.reduce( function ( wait, item ) {
+				return wait.then( function () {
+					var before = state.posts.length,
+						asked;
+					state.now = 0;
+					asked = heard( h.pollUpload( 'KC', null, job ) );
+					state.now = item[ 1 ];
+					state.posts[ before ].answer.reject( item[ 0 ], {} );
+					return eventually( function () {
+						return asked.said;
+					}, item[ 0 ] ).then( function () {
+						assert.deepStrictEqual( asked.said, [ 'refused', item[ 0 ] ] );
+						assert.strictEqual( state.timers.length, 0,
+							item[ 0 ] + ' is not asked again' );
+					} );
+				} );
+			}, Promise.resolve() );
+		} );
+	} );
 
 t( 'one request carries as much as Commons will take', function () {
 	// Measured against Commons on 2026-08-24 with a 24.3 MiB photograph:
@@ -3116,7 +3254,8 @@ t( 'a checkpoint written for bytes of another size is not resumed into', functio
 	assert.deepStrictEqual( calls[ 2 ], { start: 4, filekey: 'K' },
 		'and so does a checkpoint written before the size was kept' );
 	var fn = source.slice( at, source.indexOf( '\n\t}\n', at ) );
-	assert.strictEqual( ( fn.match( /job\.stashTotal = file\.size;/g ) || [] ).length, 2,
+	// Three since the server's own offset is taken from a refused chunk too.
+	assert.strictEqual( ( fn.match( /job\.stashTotal = file\.size;/g ) || [] ).length, 3,
 		'every checkpoint written says which size it was for' );
 
 	// Nor into bytes rewritten since, which are the same size. Found in review
@@ -3158,6 +3297,350 @@ t( 'a filekey from a chunk half way through is not a finished stash', function (
 		'a warning at the end still means the whole file arrived' );
 	assert.strictEqual( lib.partialStash( null, size ), false );
 } );
+
+/**
+ * The transfer itself, run rather than read.
+ *
+ * pollUpload, resumableChunkedStash, stash, stashFile and publish are cut out
+ * of the source with prestashJob to drive them, and the wiki is the test's to
+ * answer one request at a time. Every chunk sent is kept in state.chunks with
+ * the Deferred that answers it, every other request in state.posts, and every
+ * timer the code sets in state.timers, to be run when the test says. The
+ * clock is state.now. A file is only its size here, since nothing reads it.
+ */
+function chunkHarness( state ) {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	state.chunks = [];
+	state.posts = [];
+	state.timers = [];
+	state.log = [];
+	state.rates = [];
+	state.now = state.now || 0;
+	state.rows = state.rows || {};
+	state.api = state.api || {
+		uploadChunk: function ( file, data, start, end, filekey ) {
+			var answer = jqDeferred(),
+				call = { start: start, end: end, filekey: filekey, answer: answer,
+					aborted: false };
+			state.chunks.push( call );
+			// What mediawiki.api hands back. Its abort reaches the first try
+			// only, so once that try has failed and the chunk is being sent
+			// again, aborting it changes nothing.
+			return answer.promise( { abort: function () {
+				call.aborted = true;
+			} } );
+		},
+		postWithEditToken: function ( params ) {
+			var answer = jqDeferred();
+			state.posts.push( { params: params, answer: answer } );
+			return answer.promise( { abort: function () {} } );
+		}
+	};
+	var body = [
+		cut( '\tvar ASYNC_BYTES = 100 * 1024 * 1024,',
+			'\t/**\n\t * Has this file already landed on Commons?' ),
+		cut( '\tfunction publish( job, overWarnings ) {',
+			'\t/**\n\t * Warnings the user may legitimately wave through.' ),
+		cut( '\tfunction prestashJob( job ) {', '\t/** Everything except the paused flag.' )
+	].join( '\n' );
+	var clock = { now: function () {
+		return state.now;
+	} };
+	return new Function( 'state', 'lib', '$', 'Date', [
+		'var STATES = lib.STATES, BACKOFF = [ 5000, 15000, 60000, 180000 ],',
+		'    CHUNK_RETRIES = 2, MAX_REQUEST_BYTES = 100 * 1024 * 1024,',
+		'    CHUNK_CHOICES = { big: state.chunk }, DEFAULT_CHUNK = "big", settings = {},',
+		'    api = state.api, aborters = {}, prestashing = {}, running = 0,',
+		'    paused = true, rows = state.rows, blobs = {},',
+		'    retryable = lib.retryable, stashNotFound = lib.stashNotFound,',
+		'    uploadErrorText = lib.uploadErrorText;',
+		'var setTimeout = function ( fn, ms ) {',
+		'    state.timers.push( { fn: fn, ms: ms } ); return state.timers.length; };',
+		'function saveJob() {}',
+		'function logEvent( text, data ) {',
+		'    state.log.push( text + ( data ? " " + JSON.stringify( data ) : "" ) ); }',
+		'function logHeader() {}',
+		'function logProgress( job, fraction, done, total, rate ) { state.rates.push( rate ); }',
+		'function logProgressEnd() {}',
+		'function humanBytes( n ) { return n + " B"; }',
+		'function exifCoordEdits() { return null; }',
+		'function usableBytes() { return $.Deferred().resolve( "ok" ).promise(); }',
+		'function fileForUpload() { return $.Deferred().resolve( state.file ).promise(); }',
+		'function classifyStashFailure( job, sent, code, result, deferred ) {',
+		'    deferred.reject( code, result ); }',
+		'function noteBytesChanged() {}',
+		'function buildWikitext() { return ""; }',
+		'function hasDescription() { return true; }',
+		// The real one leaves a removed file alone.
+		'function setState( job, to ) { if ( !job.cancelled ) { job.state = to; } }',
+		'function sessionCode( code ) { return code === "assertuserfailed"; }',
+		'function sessionDied() {}',
+		'function pump() {}',
+		body,
+		'return { prestashJob: prestashJob, pollUpload: pollUpload, publish: publish,',
+		'    abort: function ( id ) { aborters[ id ](); },',
+		'    idle: function () { return running === 0; } };'
+	].join( '\n' ) )( state, lib, jqStandIn, clock );
+}
+
+/** A file of `size` going up in pieces of `chunk`, through prestashJob. */
+function chunkedTransfer( size, chunk, extra ) {
+	var state = { chunk: chunk, file: { size: size, name: 'p.png', type: 'image/png' } };
+	Object.keys( extra || {} ).forEach( function ( key ) {
+		state[ key ] = extra[ key ];
+	} );
+	var h = chunkHarness( state ),
+		job = { id: 'p', name: 'p.png', state: 'new', attempts: 0,
+			meta: { filename: 'P.png', description: 'x' } };
+	h.prestashJob( job );
+	return eventually( function () {
+		return state.chunks.length === 1;
+	}, 'the first chunk' ).then( function () {
+		return { state: state, h: h, job: job,
+			last: function () {
+				return state.chunks[ state.chunks.length - 1 ];
+			},
+			land: function ( offset ) {
+				state.chunks[ state.chunks.length - 1 ].answer.resolve( { upload: {
+					result: offset >= size ? 'Success' : 'Continue',
+					filekey: 'K', offset: offset } } );
+			},
+			refuse: function ( offset ) {
+				state.chunks[ state.chunks.length - 1 ].answer.reject( 'stashfailed',
+					{ error: { code: 'stashfailed', info: 'Invalid chunk offset',
+						offset: offset } } );
+			},
+			starts: function () {
+				return state.chunks.map( function ( call ) {
+					return call.start;
+				} );
+			} };
+	} );
+}
+
+ta( 'a chunk whose answer was lost carries on from where the server says it is',
+	function () {
+		// Found in review on 2026-10-17. Commons stored a chunk and its answer
+		// never arrived, so the same chunk went again and was refused with
+		// stashfailed, "Invalid chunk offset" and the offset the server had
+		// really reached. Nothing read that offset. The file was sent again
+		// from its first byte while a good session sat on the server, 75 MiB
+		// for a 40 MiB file, and a few of those used up every retry.
+		return chunkedTransfer( 40, 5 ).then( function ( run ) {
+			run.land( 5 );
+			run.land( 10 );
+			run.refuse( 15 );
+			assert.deepStrictEqual( [ run.last().start, run.last().filekey ], [ 15, 'K' ],
+				'THE BUG: the file started again from its first byte' );
+			assert.deepStrictEqual( [ run.job.filekey, run.job.offset, run.job.stashedSize ],
+				[ 'K', 15, 0 ], 'and the checkpoint says so before the next chunk leaves' );
+			// Twice at most for one chunk, and a chunk that lands starts the
+			// count again, so a long file can meet this more than twice.
+			run.land( 20 );
+			run.refuse( 25 );
+			assert.strictEqual( run.last().start, 25 );
+			run.land( 30 );
+			run.refuse( 35 );
+			assert.strictEqual( run.last().start, 35, 'a third time, chunks apart' );
+			run.land( 40 );
+			return eventually( run.h.idle, 'the last chunk' ).then( function () {
+				assert.deepStrictEqual( run.starts(), [ 0, 5, 10, 15, 20, 25, 30, 35 ],
+					'every byte sent once' );
+				assert.deepStrictEqual( [ run.job.state, run.job.filekey, run.job.offset,
+					run.job.stashedSize ], [ 'stashed', 'K', 0, 40 ] );
+			} );
+		} ).then( function () {
+			// What is not taken. A refusal that names no offset, an offset past
+			// what was sent, the last byte, which only a finished answer may
+			// claim, and a third refusal in a row, each start the file again.
+			var cases = [
+				[ 'no offset', function ( run ) {
+					run.refuse( undefined );
+				} ],
+				[ 'past what was sent', function ( run ) {
+					run.refuse( 25 );
+				} ],
+				[ 'the last byte', function ( run ) {
+					run.land( 15 );
+					run.land( 20 );
+					run.land( 25 );
+					run.land( 30 );
+					run.land( 35 );
+					run.refuse( 40 );
+				} ],
+				[ 'a server that keeps disagreeing', function ( run ) {
+					run.refuse( 15 );
+					run.refuse( 20 );
+					run.refuse( 25 );
+				} ]
+			];
+			return cases.reduce( function ( wait, item ) {
+				return wait.then( function () {
+					return chunkedTransfer( 40, 5 ).then( function ( run ) {
+						run.land( 5 );
+						run.land( 10 );
+						item[ 1 ]( run );
+						return eventually( run.h.idle, item[ 0 ] ).then( function () {
+							assert.deepStrictEqual( [ run.job.filekey, run.job.offset,
+								run.job.state ], [ null, 0, 'new' ],
+							item[ 0 ] + ' starts the file again, as before' );
+							assert.ok( run.job.retryAt > 0, item[ 0 ] );
+						} );
+					} );
+				} );
+			}, Promise.resolve() );
+		} );
+	} );
+
+ta( 'a file removed while a chunk is being sent again stops at the next chunk',
+	function () {
+		// Found in review on 2026-10-17. A chunk lost its connection, and
+		// mediawiki.api sends it again a second later through a request the
+		// caller cannot reach. Removing the row in that second called the abort
+		// stashFile had put in place of the queue's own, which reached only the
+		// first try, already failed. The retry landed, every chunk left was
+		// sent for a row that no longer existed, and the transport stayed
+		// taken until the last of them.
+		return chunkedTransfer( 40, 5 ).then( function ( run ) {
+			run.land( 5 );
+			run.land( 10 );
+			// The chunk at 10 got no answer, and mediawiki.api is sending it
+			// again. The row is removed, as removeJobs does it.
+			var retried = run.last();
+			run.job.cancelled = true;
+			run.h.abort( 'p' );
+			assert.ok( retried.aborted, 'the request within reach is asked to stop' );
+			return eventually( run.h.idle, 'THE BUG, the transport given back at once' )
+				.then( function () {
+					retried.answer.resolve( { upload: { result: 'Continue', filekey: 'K',
+						offset: 15 } } );
+					assert.deepStrictEqual( run.starts(), [ 0, 5, 10 ],
+						'and the retry landing sends nothing after it' );
+					assert.deepStrictEqual( [ run.job.filekey, run.job.offset ], [ 'K', 10 ],
+						'nor writes over the checkpoint, which is still good for Undo' );
+					assert.ok( run.state.log.some( function ( line ) {
+						return /^stash failed .*"code":"aborted"/.test( line );
+					} ), 'and the transfer itself ends, rather than waiting for ever' );
+				} );
+		} ).then( function () {
+			// The chunk sent again was stored the first time, so it comes back
+			// refused with the offset the server has reached. Followed after the
+			// removal, that offset sent the rest of the file all the same.
+			return chunkedTransfer( 40, 5 ).then( function ( run ) {
+				run.land( 5 );
+				run.land( 10 );
+				run.job.cancelled = true;
+				run.h.abort( 'p' );
+				run.refuse( 15 );
+				assert.deepStrictEqual( run.starts(), [ 0, 5, 10 ],
+					'a refusal after the removal is not followed either' );
+				assert.strictEqual( run.job.offset, 10 );
+				return eventually( run.h.idle, 'the transport given back' );
+			} );
+		} ).then( function () {
+			// Through the fallback, api.chunkedUpload, which is used should
+			// uploadChunk ever go. Its own abort reaches only the chunk in
+			// flight, so it is the queue's handle that has to free the slot.
+			var sent = [],
+				state = { chunk: 5, file: { size: 40, name: 'f.png', type: 'image/png' },
+					api: { chunkedUpload: function () {
+						var answer = jqDeferred();
+						sent.push( answer );
+						return answer.promise( { abort: function () {} } );
+					} } },
+				h = chunkHarness( state ),
+				job = { id: 'f', name: 'f.png', state: 'new', attempts: 0,
+					meta: { filename: 'F.png', description: 'x' } };
+			h.prestashJob( job );
+			return eventually( function () {
+				return sent.length === 1;
+			}, 'the fallback transfer' ).then( function () {
+				job.cancelled = true;
+				h.abort( 'f' );
+				return eventually( h.idle,
+					'THE BUG, the transport given back by the fallback as well' );
+			} );
+		} ).then( function () {
+			// Stopped while the server was putting a big file together, and the
+			// answer saying it has finished comes after. The job may belong to
+			// another transfer by then, so nothing is written into it.
+			var big = 150 * 1024 * 1024;
+			return chunkedTransfer( big, 100 * 1024 * 1024 ).then( function ( run ) {
+				run.land( 100 * 1024 * 1024 );
+				run.last().answer.resolve( { upload: { result: 'Poll', filekey: 'K2' } } );
+				run.job.cancelled = true;
+				run.h.abort( 'p' );
+				run.job.cancelled = false;
+				run.state.posts[ 0 ].answer.resolve( { upload: { result: 'Success',
+					filekey: 'K3', offset: big } } );
+				return eventually( run.h.idle, 'the transport given back' ).then( function () {
+					return new Promise( function ( resolve ) {
+						setTimeout( resolve, 20 );
+					} );
+				} ).then( function () {
+					assert.deepStrictEqual( [ run.job.filekey, run.job.offset,
+						run.job.stashedSize ], [ 'K', 100 * 1024 * 1024, 0 ],
+					'the late answer is not written over the checkpoint' );
+				} );
+			} );
+		} ).then( function () {
+			// A file big enough to be put together by the server's job queue,
+			// removed while it waits for that, and taken back with Undo before
+			// the next question. The wait read only the row, which is back.
+			var big = 150 * 1024 * 1024;
+			return chunkedTransfer( big, 100 * 1024 * 1024 ).then( function ( run ) {
+				run.land( 100 * 1024 * 1024 );
+				run.last().answer.resolve( { upload: { result: 'Poll', filekey: 'K2' } } );
+				assert.strictEqual( run.state.posts.length, 1, 'the server is asked' );
+				run.job.cancelled = true;
+				run.h.abort( 'p' );
+				run.job.cancelled = false;
+				run.state.posts[ 0 ].answer.resolve( { upload: { result: 'Poll',
+					stage: 'assembling' } } );
+				return eventually( function () {
+					return run.state.timers.length === 1;
+				}, 'the next question' ).then( function () {
+					run.state.timers.shift().fn();
+					assert.strictEqual( run.state.posts.length, 1,
+						'and a transfer that was stopped asks nothing more' );
+				} );
+			} );
+		} );
+	} );
+
+ta( 'a chunked transfer shows how much of the file has gone, not where the chunk ends',
+	function () {
+		// Found in review on 2026-10-17. Every tick of a chunk reported the
+		// end of that chunk, so the bar jumped there as it began and sat at
+		// 80% for half a minute on a 40 MiB file, and the rate in the log was
+		// one spike and then nothing, with no time left to show.
+		var bar = [];
+		return chunkedTransfer( 40, 20, { rows: { p: { setProgress: function ( percent ) {
+			bar.push( percent );
+		} } } } ).then( function ( run ) {
+			var call = run.last();
+			// What mediawiki.api reports, already taken onto the whole file.
+			run.state.now = 1000;
+			call.answer.notify( 5 / 40 );
+			run.state.now = 2000;
+			call.answer.notify( 10 / 40 );
+			assert.deepStrictEqual( bar, [ 12.5, 25 ],
+				'THE BUG: the bar sat at the end of the chunk from the first tick' );
+			assert.deepStrictEqual( run.state.rates, [ 5, 5 ], 'a steady rate in the log' );
+			// A chunk sent again reports from its own first byte.
+			run.state.now = 3000;
+			call.answer.notify( 0 );
+			assert.strictEqual( run.state.rates[ 2 ], 0,
+				'and a step back is no rate at all, not a negative one' );
+		} );
+	} );
 
 t( 'no string or array method newer than ES5 is called unguarded', function () {
 	// The syntax is checked elsewhere; a method is not syntax, and a browser
@@ -4556,6 +5039,8 @@ function nameListsHarness( answers, jobs ) {
 	return new Function( 'state', 'jobs', 'lib', '$', 'api', 'backoff', [
 		'var blobs = {}, rows = {}, STATES = lib.STATES, BACKOFF = backoff,',
 		'    titleBlacklist = null;',
+		// Whose file a taken name holds is judged against the user asking.
+		'var mw = { config: { get: function () { return state.user || null; } } };',
 		'var setTimeout = function ( fn, ms ) {',
 		'    var timer = { fn: fn, ms: ms }; state.timers.push( timer ); return timer; };',
 		'var clearTimeout = function ( timer ) {',
@@ -4641,6 +5126,117 @@ ta( 'a siteinfo request that failed is asked again, not kept as the answer',
 		} );
 	} );
 
+ta( 'the first files of a session are filtered, though nothing had asked for the list',
+	function () {
+		// Found 2026-10-16. Only the name check asked Commons which types it
+		// takes, and that check runs once files are in the list, so the first
+		// card folder of a session kept its raw files, its sidecars and its
+		// videos, each a row that could only be refused and each one copied
+		// into the browser. The widget, the picker of Firefox and Safari,
+		// never filtered at all.
+		var card = [ fakeFile( 'DSC_0001.JPG', 1 ), fakeFile( 'DSC_0001.NEF', 2 ),
+			fakeFile( 'DSC_0001.xmp', 3 ), fakeFile( 'clip.MOV', 4 ) ];
+		function session( extra ) {
+			var state = { siteinfo: [ COMMONS_TYPES ] };
+			Object.keys( extra || {} ).forEach( function ( key ) {
+				state[ key ] = extra[ key ];
+			} );
+			return { state: state, h: folderHarness( state ) };
+		}
+		function added( s ) {
+			return eventually( function () {
+				return s.state.added.length || s.state.notices.length;
+			}, 'the files added' ).then( function () {
+				return s.state.added.length ? s.state.added[ 0 ].names : [];
+			} );
+		}
+		function bare() {
+			return { kind: 'file', webkitGetAsEntry: function () {
+				return { isFile: true, isDirectory: false };
+			} };
+		}
+		// Bare files dropped beside the box, as Firefox and Safari hand them.
+		var plain = session();
+		plain.h.onFolderDrop( dropEvent( card.map( bare ), card ) );
+		// A folder, and the files themselves, dropped in Chrome.
+		var folder = session();
+		folder.h.onFolderDrop( dropEvent( [ dropItem( fakeFolder( 'Card', card ) ) ] ) );
+		var loose = session();
+		loose.h.onFolderDrop( dropEvent( card.map( function ( file ) {
+			return dropItem( fakeFileHandle( file ) );
+		} ) ) );
+		// The picker that hands back handles, and the widget.
+		var picked = session( { window: { showOpenFilePicker: function () {
+			return Promise.resolve( card.map( function ( file ) {
+				return fakeFileHandle( file );
+			} ) );
+		} } } );
+		picked.h.pickFilesWithHandles();
+		var widget = session();
+		widget.h.pickerChange( card );
+		// A row already standing for a raw file still gets its file back.
+		var rebind = session( { jobs: [ { id: 'r', identity: 'DSC_0001.NEF|2|1',
+			name: 'DSC_0001.NEF', state: 'new', meta: {} } ] } );
+		rebind.h.pickerChange( card );
+		var refused = session();
+		refused.h.pickerChange( [ card[ 1 ] ] );
+		// And a list that cannot be had blocks nothing, as before.
+		var down = session( { siteinfo: [ new Error( 'lost' ) ] } );
+		down.h.onFolderDrop( dropEvent( card.map( bare ), card ) );
+		return Promise.all( [ plain, folder, loose, picked, widget ].map( added ) )
+			.then( function ( got ) {
+				got.forEach( function ( names, i ) {
+					assert.deepStrictEqual( names, [ 'DSC_0001.JPG' ],
+						'THE BUG: way in ' + i + ' kept what Commons refuses' );
+				} );
+				assert.strictEqual( plain.state.asked, 1, 'the add asked for the list itself' );
+				assert.deepStrictEqual( widget.state.cleared, [], 'the widget is still emptied' );
+				return Promise.all( [ rebind, refused, down ].map( added ) );
+			} ).then( function ( got ) {
+				assert.deepStrictEqual( got[ 0 ], [ 'DSC_0001.JPG', 'DSC_0001.NEF' ],
+					'a file the list already holds is bound whatever it is' );
+				assert.deepStrictEqual( got[ 1 ], [] );
+				assert.deepStrictEqual( refused.state.notices, [ { type: 'warn',
+					text: 'Commons does not take that kind of file.' } ],
+				'and a choice of nothing Commons takes says so' );
+				assert.strictEqual( got[ 2 ].length, 4, 'unknown blocks nothing' );
+				var source = fs.readFileSync(
+					path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+				var ws = source.slice( source.indexOf( 'function buildWorkspace()' ),
+					source.indexOf( 'function mountWorkspace()' ) );
+				assert.ok( /\n\t\tloadSiteLimits\(\);\n/.test( ws ),
+					'and the workspace asks as it opens, so the first add need not wait' );
+			} );
+	} );
+
+ta( 'a file with no extension of its own is not taken for a photograph', function () {
+	// Found 2026-10-16. The filter read the type through extensionOf(), which
+	// answers 'jpg' for a name without an extension, so every folder Finder
+	// had opened brought its .DS_Store in as a photograph, with Android's
+	// .nomedia and any README. Each became a row that could only be refused,
+	// its bytes copied into the browser.
+	var wiki = nameListsHarness( { siteinfo: [ SITEINFO ] } ),
+		folder = [ 'DSC_0042.JPG', '.DS_Store', '.nomedia', 'Icon\r', 'README',
+			'._DSC_0042.JPG', 'photo.', '.hidden.png', 'x.png' ].map( function ( name ) {
+			return { name: name };
+		} );
+	function names( files ) {
+		return files.map( function ( file ) {
+			return file.name;
+		} );
+	}
+	assert.strictEqual( wiki.uploadable( folder ).length, folder.length,
+		'before the list has come nothing is dropped, as before' );
+	return wiki.loadSiteLimits().then( function () {
+		assert.deepStrictEqual( names( wiki.uploadable( folder ) ),
+			[ 'DSC_0042.JPG', '.hidden.png', 'x.png' ],
+			'THE BUG: the names with no extension went through as jpg, and so did ' +
+			'what a Mac writes beside a photograph on a card' );
+		assert.strictEqual( lib.extensionOf( 'README' ), 'jpg',
+			'the default a destination name gets is another question, and stays' );
+	} );
+} );
+
 /* --------------------------------------------------- overwriting other files */
 
 t( 'a taken name is never waved through', function () {
@@ -4661,6 +5257,170 @@ t( 'a taken name is never waved through', function () {
 t( 'a mix of warnings is blocked if any of them is blocking', function () {
 	assert.strictEqual( lib.overridable( {
 		duplicate: [ 'File:Same.jpg' ], exists: 'File:Taken.jpg' } ), false );
+} );
+
+ta( '"Publish anyway" never puts a new version over somebody else\'s file', function () {
+	// Found in review on 2026-10-17. A photograph was named "Church of Saint
+	// Mary.jpg", a title another user's photograph already held. The row
+	// offered "Publish anyway" to upload a new version over the file that is
+	// there, and the press did exactly that, since nothing between it and
+	// Commons asked whose file it was and an account allowed to reupload is
+	// let through. A yes given to a duplicate did the same to a file that took
+	// the name afterwards. A new version of a file of the user's own is still
+	// what the button is for, so that has to go on working.
+
+	// Whose it is. The first upload and the one on show both have to be his.
+	assert.strictEqual( lib.ownVersions( [ { user: 'Tester' } ], 'Tester' ), true );
+	assert.strictEqual( lib.ownVersions( [ { user: 'Tester' }, { user: 'Other' } ],
+		'Tester' ), false, 'a file somebody else started, uploaded over by him last' );
+	assert.strictEqual( lib.ownVersions( [ { user: 'Other' }, { user: 'Tester' } ],
+		'Tester' ), false, 'his own with somebody else\'s version on show' );
+	assert.strictEqual( lib.ownVersions( [ {} ], 'Tester' ), false, 'a hidden name' );
+	assert.strictEqual( lib.ownVersions( [], 'Tester' ), false );
+
+	// The publish, which asks who holds the name just before it goes.
+	function stashed( extra ) {
+		var job = { id: 'c', state: lib.STATES.STASHED, filekey: 'k', offset: 0,
+			stashedSize: 10, attempts: 0, ignorewarnings: true,
+			meta: { filename: 'Church of Saint Mary.jpg' } };
+		Object.keys( extra || {} ).forEach( function ( key ) {
+			job[ key ] = extra[ key ];
+		} );
+		return job;
+	}
+	function publishOver( holder, job ) {
+		var run = { sent: [], asked: [] };
+		processHarness( {
+			titleHolder: function ( name ) {
+				run.asked.push( name );
+				return holder === null ? fakeDeferred().reject( 'http', {} ).promise() :
+					fakeDeferred().resolve( holder ).promise();
+			},
+			publish: function ( published, over ) {
+				run.sent.push( over );
+				return fakeDeferred().resolve( { upload: { result: 'Success',
+					filename: published.meta.filename } } ).promise();
+			}
+		} ).processJob( job );
+		return run;
+	}
+	var theirs = stashed( { warnings: { exists: 'Church_of_Saint_Mary.jpg' } } ),
+		run = publishOver( 'other', theirs );
+	assert.deepStrictEqual( run.sent, [], 'THE BUG: published over a stranger\'s photograph' );
+	assert.deepStrictEqual( run.asked, [ 'Church of Saint Mary.jpg' ] );
+	assert.deepStrictEqual( [ theirs.state, theirs.nameTaken, theirs.takenOwn ],
+		[ lib.STATES.ERROR, true, false ], 'stopped, and the row knows why' );
+	assert.ok( /already exists, and somebody else uploaded it/.test( theirs.error ),
+		theirs.error );
+	assert.strictEqual( lib.serverStopped( theirs ), false, 'a decision for the user' );
+	assert.strictEqual( lib.overridable( theirs.warnings ), false,
+		'and not one the button answers' );
+	assert.deepStrictEqual( publishOver( 'other',
+		stashed( { warnings: { duplicate: [ 'Old.jpg' ] } } ) ).sent, [],
+	'nor a yes to a duplicate over a name somebody took since' );
+	// What still goes. His own file, which the half landed repair writes over
+	// too, and a free name.
+	assert.deepStrictEqual( publishOver( 'own',
+		stashed( { warnings: { exists: 'Church_of_Saint_Mary.jpg' } } ) ).sent, [ true ],
+	'a new version of his own file' );
+	assert.deepStrictEqual( publishOver( 'free',
+		stashed( { warnings: { duplicate: [ 'Old.jpg' ] } } ) ).sent, [ true ],
+	'a duplicate he said yes to' );
+	assert.deepStrictEqual( publishOver( null, stashed() ).sent, [ false ],
+		'with no answer, Commons is left to ask its own questions' );
+	var plain = publishOver( 'other', stashed( { ignorewarnings: false } ) );
+	assert.deepStrictEqual( [ plain.asked, plain.sent ], [ [], [ false ] ],
+		'and nothing is asked when nothing is to be ignored' );
+	// The request itself says only what it was told.
+	var wire = { chunk: 5, file: { size: 10 } },
+		h = chunkHarness( wire ),
+		told = stashed();
+	h.publish( told, false );
+	h.publish( told, true );
+	assert.deepStrictEqual( wire.posts.map( function ( post ) {
+		return post.params.ignorewarnings;
+	} ), [ false, true ], 'whatever the row once said yes to' );
+
+	// The queue holds such a file, and does not send it ahead of time either,
+	// while a file of his own goes on the yes.
+	var held = pumpFile( 'h', { state: PUMP_STATES.STASHED, filekey: 'k',
+			nameTaken: true, ignorewarnings: true } ),
+		live = runPump( pumpState( [ held ] ) );
+	assert.deepStrictEqual( live.published, [], 'whose file it is not known, so not his' );
+	var mine = pumpFile( 'm', { state: PUMP_STATES.STASHED, filekey: 'k2',
+		nameTaken: true, ignorewarnings: true, takenOwn: true } );
+	assert.deepStrictEqual( runPump( pumpState( [ mine ] ) ).published, [ 'm' ] );
+	[ [ false, 0 ], [ true, 1 ] ].forEach( function ( item ) {
+		var ahead = pumpFile( 'a', { nameTaken: true, ignorewarnings: true,
+				takenOwn: item[ 0 ], nameChecked: true } ),
+			queue = pumpState( [ ahead ], true );
+		queue.prestash = true;
+		assert.strictEqual( runPump( queue ).running, item[ 1 ],
+			'sent ahead of time only over his own: ' + item[ 0 ] );
+	} );
+
+	// The row offers the button only over his own file, and says why not.
+	var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+		status = source.slice( source.indexOf( 'Row.prototype.refreshStatus = function' ),
+			source.indexOf( 'Row.prototype.refreshTitle = function' ) );
+	assert.ok( /var notOurs = !!job\.nameTaken && job\.takenOwn !== true;/.test( status ) &&
+		/this\.force\.toggle\( !notOurs && \(/.test( status ),
+	'no "Publish anyway" over a name held by a file that is not his' );
+	assert.ok( /overridable\( job\.warnings \) && !notOurs/.test( status ),
+		'nor a note telling him to press it' );
+	assert.ok( status.indexOf( 'over the file that is there' ) === -1 &&
+		status.indexOf( "'Name already taken on Commons by a file somebody else '" ) !== -1,
+	'the note asks for a new name instead' );
+	var cause = source.slice( source.indexOf( '\tfunction causeOf( job ) {' ),
+		source.indexOf( '\tfunction causeOf( job ) {' ) + 900 );
+	assert.ok( /job\.nameTaken && \( !job\.ignorewarnings \|\| job\.takenOwn !== true \)/
+		.test( cause ), 'and the shared bar names the cause it shares' );
+	// The count says it is held, as the queue holds it.
+	assert.strictEqual( summaryLine( [ { id: 'h', state: 'new', nameTaken: true,
+		ignorewarnings: true, meta: { description: 'x', licence: 'cc' } } ], { h: true } ),
+	'1 file · 1 held until its name changes' );
+	// A new name is asked about afresh, its owner with it.
+	var forget = new Function( [
+		source.slice( source.indexOf( '\tfunction forgetNameVerdicts( job ) {' ),
+			source.indexOf( '\t/*\n\t * A look at the names that is booked' ) ),
+		'return forgetNameVerdicts;'
+	].join( '\n' ) )(),
+		renamed = { nameTaken: true, takenOwn: true };
+	forget( renamed );
+	assert.deepStrictEqual( [ renamed.nameTaken, renamed.takenOwn ], [ false, null ] );
+
+	// And checking the names finds out whose file holds each taken one.
+	var own = { id: 'o', state: 'new', meta: { filename: 'Sunset.jpg' } },
+		other = { id: 't', state: 'new', meta: { filename: 'Church.jpg' } },
+		gone = { id: 'g', state: 'new', meta: { filename: 'Gone.jpg' } },
+		free = { id: 'f', state: 'new', takenOwn: true, meta: { filename: 'Free.jpg' } },
+		wiki = nameListsHarness( { siteinfo: [ SITEINFO ], blacklist: [ BLACKLIST ],
+			titles: [
+				{ query: { pages: [
+					{ title: 'File:Sunset.jpg', imageinfo: [ { timestamp: 'T1' } ] },
+					{ title: 'File:Church.jpg', imageinfo: [ { timestamp: 'T2' } ] },
+					{ title: 'File:Gone.jpg', imageinfo: [ { timestamp: 'T3' } ] },
+					{ title: 'File:Free.jpg', missing: true } ] } },
+				{ query: { pages: [ { title: 'File:Sunset.jpg',
+					imageinfo: [ { user: 'Tester' } ] } ] } },
+				{ query: { pages: [ { title: 'File:Church.jpg',
+					imageinfo: [ { user: 'Tester' }, { user: 'Someone' } ] } ] } },
+				{ query: { pages: [ { title: 'File:Gone.jpg', missing: true } ] } }
+			] }, [ own, other, gone, free ] );
+	wiki.user = 'Tester';
+	wiki.checkTitles( [ own, other, gone, free ] );
+	return settle().then( function () {
+		assert.deepStrictEqual( [ own.nameTaken, own.takenOwn ], [ true, true ],
+			'his own file' );
+		assert.deepStrictEqual( [ other.nameTaken, other.takenOwn ], [ true, false ],
+			'one he only uploaded over' );
+		assert.deepStrictEqual( [ gone.nameTaken, gone.takenOwn ], [ true, null ],
+			'one deleted between the two questions is not known either way' );
+		assert.deepStrictEqual( [ free.nameTaken, free.takenOwn ], [ false, null ],
+			'and a name that is free says nothing about whose it was' );
+		assert.strictEqual( wiki.asked.titles, 4, 'one question for each taken name' );
+	} );
 } );
 
 /* --------------------------------------------------------------- presets */
@@ -5386,8 +6146,7 @@ t( 'the bytes go up before the file has been described', function () {
 		'it stops at the stash' );
 	var pump = source.slice( source.indexOf( 'function pump()' ),
 		source.indexOf( 'function updateTitle' ) );
-	assert.ok( pump.indexOf( 'jobs.filter( ready )' ) <
-		pump.indexOf( 'jobs.filter( stashEligible )' ),
+	assert.ok( pump.indexOf( 'jobs.filter( ready )' ) < pump.indexOf( 'nextPrestash()' ),
 		'a file that can be finished must not wait behind one sent ahead' );
 } );
 
@@ -7031,6 +7790,514 @@ t( 'survives an empty or malformed answer', function () {
 	] } } ), [], 'anything that is not a Q-id is dropped' );
 } );
 
+/**
+ * Run the real suspectHemisphere() against a query service made of a list of
+ * places. Like WDQS it reads the centre, the radius and any filter on P18 out
+ * of the query it is sent, and it answers a COUNT with a number and anything
+ * else with the items it found, so it tells the truth whichever query it is
+ * asked. `odd` may answer a request itself, the way a failing service would.
+ */
+function hemisphereCheck( places, odd ) {
+	var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+		// From the constants, so that the address asked is the script's own.
+		from = source.indexOf( '\tvar WDQS = ' ),
+		to = source.indexOf( '\t/** Coordinates of a job, from its EXIF or from what was typed. */' ),
+		urls = [];
+	assert.ok( from !== -1 && to > from, 'could not cut the hemisphere check' );
+	// Great-circle distance in kilometres, which is what wikibase:around measures.
+	function km( a, b ) {
+		var rad = Math.PI / 180,
+			h = Math.pow( Math.sin( ( b.lat - a.lat ) * rad / 2 ), 2 ) +
+				Math.cos( a.lat * rad ) * Math.cos( b.lat * rad ) *
+				Math.pow( Math.sin( ( b.lon - a.lon ) * rad / 2 ), 2 );
+		return 12742 * Math.asin( Math.sqrt( h ) );
+	}
+	var $ = {
+		ajax: function ( options ) {
+			var query = options.data.query,
+				point = /Point\(([-\d.]+) ([-\d.]+)\)/.exec( query ),
+				centre = { lon: Number( point[ 1 ] ), lat: Number( point[ 2 ] ) },
+				radius = Number( /wikibase:radius "([\d.]+)"/.exec( query )[ 1 ] ),
+				imageless = /FILTER NOT EXISTS \{ \?item wdt:P18 /.test( query ),
+				found = places.filter( function ( place ) {
+					return km( centre, place ) <= radius && !( imageless && place.image );
+				} ),
+				instead = odd && odd( centre );
+			urls.push( options.url );
+			if ( instead ) {
+				return instead;
+			}
+			return fakeDeferred().resolve( /COUNT\(/.test( query ) ?
+				{ results: { bindings: [ { n: { type: 'literal',
+					value: String( found.length ) } } ] } } :
+				{ results: { bindings: found.map( function ( place ) {
+					return { item: { value: 'http://www.wikidata.org/entity/' + place.qid } };
+				} ) } } ).promise();
+		},
+		// As much of $.when as two counts need, each answered with one value.
+		when: function () {
+			var all = Array.prototype.slice.call( arguments ),
+				together = fakeDeferred(),
+				values = [],
+				left = all.length;
+			all.forEach( function ( promise, i ) {
+				promise.then( function ( value ) {
+					values[ i ] = value;
+					left--;
+					if ( !left ) {
+						together.resolve.apply( null, values );
+					}
+				}, together.reject );
+			} );
+			return together.promise();
+		}
+	};
+	var suspect = new Function( '$', [
+		source.slice( from, to ),
+		'return suspectHemisphere;'
+	].join( '\n' ) )( $ );
+	return function ( at ) {
+		var answer = 'no answer';
+		suspect( at ).then( function ( better ) {
+			answer = better;
+		} );
+		assert.ok( urls.length === 2 && urls.every( function ( url ) {
+			return url === 'https://query.wikidata.org/sparql';
+		} ), 'two questions, both to the query service and nowhere else' );
+		return answer;
+	};
+}
+
+t( 'the hemisphere check counts what stands there, not only what still lacks a picture',
+	function () {
+		// Found 2026-10-17. The count borrowed the query of the suggestion
+		// list, which leaves out every item with an image, so a village whose
+		// items were all illustrated counted as empty. One item with no image
+		// at the mirrored longitude was then enough for the row to say that
+		// nothing at all stood there, and to offer to write the wrong
+		// hemisphere into the description and into the photograph.
+		var village = [
+			{ qid: 'Q1', lat: 43.6004, lon: -3.8770, image: true },
+			{ qid: 'Q2', lat: 43.5998, lon: -3.8779, image: true },
+			{ qid: 'Q3', lat: 43.6010, lon: -3.8760, image: true },
+			{ qid: 'Q4', lat: 43.6003, lon: 3.8775 }
+		];
+		assert.strictEqual( hemisphereCheck( village )( { lat: 43.6002, lon: -3.8772 } ),
+			null, 'THE BUG: a village whose items all have a picture is not an empty place' );
+
+		// What the check is for. A park in Quebec written with E where W was
+		// meant puts the photograph where nothing stands at all, and its
+		// mirror is counted whole, a picture or none, as the warning says.
+		var park = [
+				{ qid: 'Q5', lat: 46.7925, lon: -71.2511, image: true },
+				{ qid: 'Q6', lat: 46.7931, lon: -71.2502 }
+			],
+			wrong = { lat: 46.7928, lon: 71.2507 };
+		assert.deepStrictEqual( hemisphereCheck( park )( wrong ),
+			{ lat: 46.7928, lon: -71.2507, found: 2 },
+			'a point with nothing around it is still offered its mirror' );
+
+		// Not knowing is not zero, however the not knowing arrives.
+		assert.strictEqual( hemisphereCheck( park, function ( centre ) {
+			return centre.lon > 0 ? fakeDeferred().reject( 'http' ).promise() : null;
+		} )( wrong ), null, 'a request that failed counts as unknown' );
+		assert.strictEqual( hemisphereCheck( park, function ( centre ) {
+			return centre.lon > 0 ?
+				fakeDeferred().resolve( { results: { bindings: [] } } ).promise() : null;
+		} )( wrong ), null, 'and so does an answer that names no number' );
+	} );
+
+/*
+ * One row's nearby strip, its P18 buttons, the hemisphere warning and the
+ * sweep that takes published rows off the list, cut out of the source and run
+ * against stand-ins for OOUI, jQuery and the two services. Nothing answers
+ * until a test says so, which is how an answer can be made to land after the
+ * location has moved.
+ */
+function nearbyHarness( settings ) {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	// What an element says and holds, and whether it is shown. That is all
+	// the strip needs of how it looks.
+	function element() {
+		var el = { shown: true, words: '', kids: [] };
+		el.addClass = el.attr = function () {
+			return el;
+		};
+		el.hide = function () {
+			el.shown = false;
+			return el;
+		};
+		el.show = function () {
+			el.shown = true;
+			return el;
+		};
+		el.is = function ( what ) {
+			return what === ':visible' && el.shown;
+		};
+		el.css = function ( name ) {
+			return name === 'display' && !el.shown ? 'none' : 'block';
+		};
+		el.text = function ( words ) {
+			el.words = words;
+			el.kids = [];
+			return el;
+		};
+		el.empty = function () {
+			return el.text( '' );
+		};
+		el.append = function () {
+			el.kids = el.kids.concat( Array.prototype.slice.call( arguments ) );
+			return el;
+		};
+		return el;
+	}
+	function Button( config ) {
+		this.label = config.label;
+		this.disabled = !!config.disabled;
+		this.title = config.title || '';
+		this.handlers = [];
+		this.$element = { button: this };
+	}
+	Button.prototype.on = function ( event, fn ) {
+		this.handlers.push( fn );
+		return this;
+	};
+	Button.prototype.emit = function () {
+		var given = Array.prototype.slice.call( arguments, 1 );
+		this.handlers.forEach( function ( fn ) {
+			fn.apply( null, given );
+		} );
+	};
+	// What a pointer can do. OOUI emits nothing for a disabled button.
+	Button.prototype.press = function () {
+		if ( !this.disabled ) {
+			this.emit( 'click' );
+		}
+	};
+	Button.prototype.setDisabled = function ( disabled ) {
+		this.disabled = !!disabled;
+		return this;
+	};
+	Button.prototype.isDisabled = function () {
+		return this.disabled;
+	};
+	Button.prototype.setLabel = function ( label ) {
+		this.label = label;
+		return this;
+	};
+	Button.prototype.getLabel = function () {
+		return this.label;
+	};
+	Button.prototype.setTitle = function ( title ) {
+		this.title = title;
+		return this;
+	};
+	Button.prototype.toggle = function () {
+		return this;
+	};
+	function Message( config ) {
+		this.$element = { message: config.label };
+	}
+	var state = { rows: {}, timers: [], asked: [], hemisphere: [], writes: [],
+		notices: [], synced: [], deleted: [], log: [] };
+	var env = new Function( 'state', 'lib', 'fakeDeferred', 'settings', 'stand', [
+		'var STATES = lib.STATES, rows = state.rows, jobs = [], blobs = {},',
+		'    TIDY_MS = 4000, NEARBY_RADIUS_KM = 0.4, tidyTimer = null,',
+		'    lastTicked = null, imagedItems = {}, p18Writing = {},',
+		'    jobCoords = lib.jobCoords, plural = lib.plural, $ = stand.$,',
+		'    OO = { ui: { ButtonWidget: stand.Button, MessageWidget: stand.Message } },',
+		'    URL = { revokeObjectURL: function () {} },',
+		'    mw = { notify: function ( text ) { state.notices.push( String( text ) ); } },',
+		'    dialog = { clearButton: new stand.Button( {} ) }, dlg = dialog;',
+		// The sweep waits for the test, not for the clock.
+		'var setTimeout = function ( fn ) {',
+		'    state.timers.push( fn ); return state.timers.length; };',
+		'function logEvent( text ) { state.log.push( text ); }',
+		'function updateSummary() {}',
+		'function saveJob() {}',
+		'function deleteJob( id ) { state.deleted.push( id ); }',
+		'function syncExifCoords( job ) { state.synced.push( job.id ); }',
+		// Wikidata and the query service answer when the test says so.
+		'function findNearby( job ) { var answer = fakeDeferred();',
+		'    state.asked.push( { where: job.meta.location, answer: answer } );',
+		'    return answer.promise(); }',
+		'function suspectHemisphere( at ) { var answer = fakeDeferred();',
+		'    state.hemisphere.push( { at: at, answer: answer } );',
+		'    return answer.promise(); }',
+		'function setP18( qid, filename ) { var answer = fakeDeferred();',
+		'    state.writes.push( { qid: qid, filename: filename, answer: answer } );',
+		'    return answer.promise(); }',
+		'function Row( job ) { this.job = job; }',
+		'Row.prototype.refreshStatus = function () {};',
+		'Row.prototype.rebuildForm = function () { build( this ); };',
+		// What buildForm does to the strip, the reset at its top included.
+		'function build( row ) { var job = row.job; ( function () {',
+		cut( '\t\t// A rebuild makes a fresh, empty $nearby;', '\t\tvar row = this,' ),
+		cut( "\t\tthis.$nearby = $( '<div>' ).addClass( 'cbu-nearby' ).hide();",
+			'\t\tvar dateGroup = new OO.ui.Widget' ),
+		'}.call( row ) ); }',
+		cut( '\tfunction markItemImaged(', '\tfunction findNearby( job ) {' ),
+		cut( '\tfunction tidySoon() {',
+			'\t/** Everything the settings decide about what is on screen. */' ),
+		cut( '\tfunction metaWritable( job ) {',
+			'\t/** The ticked files that can still be written to. */' ),
+		cut( '\tRow.prototype.updateNearbyVisibility = function () {',
+			'\t/**\n\t * Lay the EXIF section out again' ),
+		cut( '\tRow.prototype.checkHemisphere = function () {',
+			'\t/**\n\t * Keep the page panel honest.' ),
+		cut( "\t\tdlg.clearButton.on( 'click', function",
+			'\t\tdlg.summary = new OO.ui.LabelWidget' ),
+		'return { Row: Row, build: build, tidySoon: tidySoon, imagedItems: imagedItems,',
+		'    clearButton: dialog.clearButton, jobs: function () { return jobs; } };'
+	].join( '\n' ) )( state, lib, fakeDeferred, settings || lib.parseSettings( '{}' ),
+		{ $: element, Button: Button, Message: Message } );
+	env.state = state;
+	// A row as the user leaves it before publishing, drawn and unfolded,
+	// with its strip built but shut.
+	env.row = function ( id, location, status ) {
+		var job = { id: id, state: status || lib.STATES.NEW,
+				meta: { filename: id + '.jpg', location: location } },
+			row = new env.Row( job );
+		row.expanded = true;
+		row.panel = { $element: { remove: function () {} } };
+		env.build( row );
+		state.rows[ id ] = row;
+		env.jobs().push( job );
+		return row;
+	};
+	// The strip opened, and Wikidata's answer about the point arrived.
+	env.open = function ( row, items ) {
+		var before = state.asked.length;
+		row.nearbyToggle.press();
+		assert.strictEqual( state.asked.length, before + 1, 'opening the strip asks Wikidata' );
+		state.asked[ before ].answer.resolve( items );
+		return row;
+	};
+	// The sweeps that are due, run as the clock would run them.
+	env.wait = function () {
+		var due = state.timers;
+		state.timers = [];
+		due.forEach( function ( fn ) {
+			fn();
+		} );
+	};
+	return env;
+}
+
+/** Everything a stand-in element says, the labels of its buttons included. */
+function said( el ) {
+	if ( el.button ) {
+		return el.button.label;
+	}
+	if ( el.message !== undefined ) {
+		return el.message;
+	}
+	return [ el.words ].concat( el.kids.map( said ) ).join( ' ' );
+}
+
+/** The buttons a stand-in element holds. */
+function buttonsIn( el ) {
+	if ( el.button ) {
+		return [ el.button ];
+	}
+	return ( el.kids || [] ).reduce( function ( all, kid ) {
+		return all.concat( buttonsIn( kid ) );
+	}, [] );
+}
+
+t( 'the nearby strip forgets a list asked about a point the file has left', function () {
+	// Found 2026-10-17. Typing another location, or copying one in from
+	// another row, left the old point's list on screen, and closing and
+	// reopening the strip showed it again without asking, so its buttons
+	// offered this photograph to items near a place it was not taken.
+	var env = nearbyHarness(),
+		asked = env.state.asked,
+		row = env.open( env.row( 'a', '10.5 -66.9' ), [
+			{ qid: 'Q1', label: 'Old place A', metres: 50 },
+			{ qid: 'Q2', label: 'Old place B', metres: 100 }
+		] );
+	assert.ok( /Old place A/.test( said( row.$nearby ) ), 'the strip lists the first point' );
+	assert.strictEqual( row.nearbyButtons.length, 2, 'one button for each item' );
+
+	row.job.meta.location = '46.8122 -71.2050';
+	row.updateNearbyVisibility();            // what the Location box runs on a change
+	assert.ok( !/Old place/.test( said( row.$nearby ) ) && !row.$nearby.shown,
+		'THE BUG: the old list goes once the point moves' );
+	assert.deepStrictEqual( row.nearbyButtons, [],
+		'and so do its buttons, which markItemImaged and refreshStatus would go on touching' );
+	assert.strictEqual( asked.length, 1, 'nothing is asked while the location is typed' );
+	env.open( row, [ { qid: 'Q3', label: 'New place', metres: 20 } ] );
+	assert.strictEqual( asked[ 1 ].where, '46.8122 -71.2050', 'reopening asks about the new point' );
+	assert.ok( /New place/.test( said( row.$nearby ) ), 'and draws the answer' );
+
+	// A move the cache cannot tell apart keeps the list, since asking again
+	// would only draw the same one.
+	row.job.meta.location = '46.81221 -71.20502';
+	row.updateNearbyVisibility();
+	assert.ok( /New place/.test( said( row.$nearby ) ) && row.$nearby.shown,
+		'an edit too small to move the answer is not a new point' );
+
+	// An answer that lands after the point moved is about the old one.
+	row.job.meta.location = '10.5 -66.9';
+	row.updateNearbyVisibility();
+	row.nearbyToggle.press();
+	var late = asked[ asked.length - 1 ];
+	row.job.meta.location = '46.8122 -71.2050';
+	row.updateNearbyVisibility();
+	late.answer.resolve( [ { qid: 'Q1', label: 'Old place A', metres: 50 } ] );
+	assert.ok( !/Old place/.test( said( row.$nearby ) ),
+		'a late list for the old point is not drawn' );
+	assert.deepStrictEqual( row.nearbyButtons, [], 'nor are its buttons kept' );
+
+	// Nor does the old question failing late undo the answer to the new one.
+	row.job.meta.location = '10.5 -66.9';
+	row.updateNearbyVisibility();
+	row.nearbyToggle.press();
+	var failing = asked[ asked.length - 1 ];
+	row.job.meta.location = '46.8122 -71.2050';
+	row.updateNearbyVisibility();
+	env.open( row, [ { qid: 'Q3', label: 'New place', metres: 20 } ] );
+	failing.answer.reject( 'http' );
+	assert.ok( /New place/.test( said( row.$nearby ) ) && row.nearbyLoaded,
+		'a late failure about the old point leaves the new list alone' );
+	// Drawing keeps the buttons in step with what is drawn, an empty answer
+	// included, whatever was drawn before it.
+	row.renderNearby( [] );
+	assert.deepStrictEqual( row.nearbyButtons, [],
+		'an empty answer drawn over a list leaves none of its buttons behind' );
+
+	// Nor is a late warning about the hemisphere of the old point drawn.
+	var other = env.open( env.row( 'b', '46.8 71.2' ), [] );
+	other.job.meta.location = '46.8 -71.2';
+	other.updateNearbyVisibility();
+	env.state.hemisphere[ 0 ].answer.resolve( { lat: 46.8, lon: -71.2, found: 3 } );
+	assert.ok( !/hemisphere/.test( said( other.$nearby ) ),
+		'a late warning about coordinates already replaced is dropped' );
+
+	// And a strip built again has no buttons left from the old one.
+	var rebuilt = env.open( env.row( 'c', '46.8122 -71.2050' ),
+		[ { qid: 'Q3', label: 'New place', metres: 20 } ] );
+	rebuilt.rebuildForm();
+	assert.deepStrictEqual( rebuilt.nearbyButtons, [],
+		'a rebuilt row keeps no buttons from the strip it threw away' );
+} );
+
+t( 'a published file is never told its coordinates were corrected here', function () {
+	// Found 2026-10-17. The hemisphere warning offered its button on a
+	// published row whose form was still open, and pressing it, there or on
+	// a warning drawn before the file went, rewrote only the copy kept in
+	// this browser and said "Corrected in the description and in the file
+	// itself". The page and the photograph on Commons were unchanged.
+	var env = nearbyHarness();
+	function warned( id, status ) {
+		var row = env.open( env.row( id, '46.8 71.2', status ), [] ),
+			hemisphere = env.state.hemisphere;
+		hemisphere[ hemisphere.length - 1 ].answer.resolve( { lat: 46.8, lon: -71.2, found: 2 } );
+		return row;
+	}
+	function fixIn( row ) {
+		return buttonsIn( row.$nearby ).filter( function ( button ) {
+			return /^Use /.test( button.label );
+		} )[ 0 ];
+	}
+
+	var published = warned( 'published', lib.STATES.DONE );
+	assert.ok( /wrong hemisphere/.test( said( published.$nearby ) ),
+		'the warning itself still stands' );
+	assert.ok( /photograph on Commons are unchanged and have to be corrected there/
+		.test( said( published.$nearby ) ), 'and says where the correction has to be made' );
+	assert.strictEqual( fixIn( published ), undefined,
+		'with no button that could only change the copy in this browser' );
+
+	// Drawn while the file was waiting, pressed once it had gone.
+	[ lib.STATES.DONE, lib.STATES.PUBLISHING ].forEach( function ( status ) {
+		var row = warned( 'early ' + status ),
+			fix = fixIn( row ),
+			synced = env.state.synced.length;
+		assert.ok( fix, 'a file not sent yet is offered the fix' );
+		row.job.state = status;
+		env.state.notices = [];
+		fix.press();
+		assert.strictEqual( row.job.meta.location, '46.8 71.2',
+			'THE BUG: a ' + status + ' file keeps what went to Commons' );
+		assert.strictEqual( env.state.synced.length, synced, 'and nothing is sent again' );
+		assert.ok( !/Corrected/.test( env.state.notices.join( ' ' ) ),
+			'it is not told it was corrected' );
+		assert.ok( /already been published, so nothing was changed/
+			.test( env.state.notices.join( ' ' ) ), 'it is told why nothing happened' );
+	} );
+
+	// Before publishing, the fix still reaches the description and the file.
+	var waiting = warned( 'waiting' ),
+		before = env.state.synced.length;
+	env.state.notices = [];
+	fixIn( waiting ).press();
+	assert.strictEqual( waiting.job.meta.location, '46.8 -71.2',
+		'before publishing the fix still reaches the description' );
+	assert.strictEqual( env.state.synced.length, before + 1,
+		'syncExifCoords sends the corrected EXIF up again' );
+	assert.deepStrictEqual( env.state.notices,
+		[ 'Corrected in the description and in the file itself.' ], 'and says so' );
+} );
+
+t( 'an item another row has set is never written again, whatever its button says',
+	function () {
+		// Found 2026-10-17. markItemImaged put out only the buttons that
+		// still said "Use this file as its image", so a write that had failed
+		// and said "Failed, try again" stayed live, and pressing it after
+		// another row had set the item added a second P18 claim.
+		var env = nearbyHarness(),
+			writes = env.state.writes;
+		function offer( id, qid, label ) {
+			return env.open( env.row( id, '46.8122 -71.2050', lib.STATES.DONE ),
+				[ { qid: qid, label: label, metres: 40 } ] ).nearbyButtons[ 0 ];
+		}
+		var a = offer( 'a', 'Q1', 'Church' ),
+			b = offer( 'b', 'Q1', 'Church' );
+		a.press();
+		writes[ 0 ].answer.reject( 'maxlag' );
+		assert.strictEqual( a.getLabel(), 'Failed, try again',
+			'a write that failed offers to try again' );
+		b.press();
+		assert.strictEqual( writes.length, 2,
+			'a write that failed holds nothing back from another row' );
+		writes[ 1 ].answer.resolve();
+		assert.strictEqual( b.getLabel(), 'Done, P18 set', 'the row that wrote it says so' );
+		assert.ok( !/Another file/.test( b.title ), 'and is not told another file did' );
+		assert.ok( a.isDisabled() && a.getLabel() === 'Already has an image',
+			'THE BUG: the button that had failed is put out of use too' );
+		a.press();
+		assert.strictEqual( writes.length, 2, 'so it can write nothing more' );
+
+		// A second row pressed while the first one's write is on its way.
+		var c = offer( 'c', 'Q2', 'Tower' ),
+			d = offer( 'd', 'Q2', 'Tower' );
+		c.press();
+		d.press();
+		assert.strictEqual( writes.length, 3, 'the second row sends no second claim' );
+		assert.ok( /being set as the image of Tower/.test( env.state.notices.join( ' ' ) ),
+			'and says why' );
+		writes[ 2 ].answer.resolve();
+		assert.ok( d.isDisabled() && d.getLabel() === 'Already has an image',
+			'once the first has landed, the second is out of use' );
+
+		// And a button nothing else reached still asks before it writes.
+		var g = offer( 'g', 'Q4', 'Well' );
+		env.imagedItems.Q4 = true;
+		g.press();
+		assert.strictEqual( writes.length, 3, 'the press itself asks whether the item was set' );
+		assert.strictEqual( g.getLabel(), 'Already has an image',
+			'and says the item already has one' );
+	} );
+
 /* ----------------------------------------------------------- sessions */
 
 function shot( id, stamp, coords ) {
@@ -7363,7 +8630,7 @@ t( 'a new version of your own file is not mistaken for this upload landing',
 		var source = fs.readFileSync(
 			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 		var fn = source.slice( source.indexOf( 'function alreadyPublished' ),
-			source.indexOf( 'function publish( job )' ) );
+			source.indexOf( 'function publish( job, overWarnings )' ) );
 		assert.ok( /job\.takenVersion && info\.timestamp === job\.takenVersion[\s\S]{0,300}return false/
 			.test( fn ),
 		'the version that was already there is not evidence of anything' );
@@ -8844,6 +10111,72 @@ t( 'published files are never quietly written back', function () {
 		'clearing has to mark the job, or a later save resurrects it' );
 } );
 
+t( 'a published row whose P18 button is still to be pressed stays until it is done with',
+	function () {
+		// Found 2026-10-17. The button that sets P18 comes alive only once the
+		// file is published, and with the default settings the sweep took the
+		// row away four seconds later at most, sooner for a file that landed
+		// while an earlier landing's sweep was armed. Nothing else in the tool
+		// can set P18 for a file.
+		var settings = lib.parseSettings( '{}' ),
+			env = nearbyHarness( settings ),
+			rows = env.state.rows;
+		function opened( id, qid ) {
+			return env.open( env.row( id, '46.8122 -71.2050', lib.STATES.DONE ),
+				[ { qid: qid, label: 'Item ' + qid, metres: 40 } ] );
+		}
+		var using = opened( 'using', 'Q1' ),
+			folded = opened( 'folded', 'Q2' );
+		env.row( 'plain', '46.8122 -71.2050', lib.STATES.DONE );
+		folded.expanded = false;             // shut over an open strip, out of reach
+		env.tidySoon();
+		env.wait();
+		assert.ok( rows.using && env.jobs().indexOf( using.job ) !== -1 &&
+			!using.job.cancelled,
+		'THE BUG: the row with a P18 button to press stays, and keeps its job' );
+		assert.deepStrictEqual( env.state.deleted, [ 'folded', 'plain' ],
+			'the rows nobody is using still go a few seconds after they land' );
+		var logged = env.state.log.length;
+		env.tidySoon();
+		env.wait();
+		assert.strictEqual( env.state.log.length, logged,
+			'a sweep with nothing to take says nothing in the log' );
+
+		// Pressed, it stays while the write is out, and goes once it is spent.
+		using.nearbyButtons[ 0 ].press();
+		env.tidySoon();
+		env.wait();
+		assert.ok( rows.using, 'a write still on its way is a row in use' );
+		env.state.writes[ 0 ].answer.resolve();
+		env.wait();
+		assert.ok( !rows.using && env.jobs().indexOf( using.job ) === -1,
+			'and once it has landed the row goes by itself' );
+
+		// Closing the strip lets it go as well.
+		var closing = opened( 'closing', 'Q3' );
+		env.tidySoon();
+		env.wait();
+		assert.ok( rows.closing, 'kept while its strip is open' );
+		closing.nearbyToggle.press();
+		env.wait();
+		assert.ok( !rows.closing, 'and gone once it is closed' );
+
+		// Switching the lookup off in Settings hides the toggle and leaves the
+		// strip, so nothing could close it, and the row must not wait on it.
+		opened( 'orphan', 'Q5' );
+		settings.showNearby = false;
+		env.tidySoon();
+		env.wait();
+		assert.ok( !rows.orphan, 'a strip the settings switched off does not hold its row' );
+		settings.showNearby = true;
+
+		// The button pressed by hand still takes every published file.
+		var kept = opened( 'kept', 'Q4' );
+		env.clearButton.emit( 'click' );
+		assert.ok( !rows.kept && env.jobs().indexOf( kept.job ) === -1,
+			'removing the published files by hand means all of them' );
+	} );
+
 t( 'the filter never hides a ticked file from the user who ticks it', function () {
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
@@ -9028,6 +10361,314 @@ t( 'a folder can hand back a batch nothing remembered', function () {
 		'long before row two hundred, where the message is actually read' );
 } );
 
+/*
+ * The folder region, run.
+ *
+ * Cut out of the source with what it closes over. The handles store is a
+ * stand-in that answers every request in a turn of its own, in the order the
+ * requests were made, which is what IndexedDB does for transactions over one
+ * store and what lets two writers read the same list before either of them
+ * has written it. The types Commons takes are asked of a wiki that answers
+ * what the test queued. The drop handler, the widget's change handler, the
+ * Reconnect button and the end of start-up are cut out of the places they
+ * are written in, so what runs here is what runs in the workspace.
+ */
+function folderHarness( state ) {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	state.rows = state.rows || {};
+	state.jobs = state.jobs || [];
+	state.blobs = state.blobs || {};
+	state.window = state.window || {};
+	state.added = [];
+	state.notices = [];
+	state.inputs = [];
+	state.asked = 0;
+	state.summaries = 0;
+	function request( run ) {
+		var req = { result: undefined, onsuccess: null, onerror: null };
+		setTimeout( function () {
+			try {
+				req.result = run();
+			} catch ( e ) {
+				if ( req.onerror ) {
+					req.onerror();
+				}
+				return;
+			}
+			if ( req.onsuccess ) {
+				req.onsuccess();
+			}
+		}, 1 );
+		return req;
+	}
+	var db = { transaction: function () {
+		return { objectStore: function () {
+			return {
+				put: function ( value, key ) {
+					return request( function () {
+						if ( state.failPuts ) {
+							throw new Error( 'QuotaExceededError' );
+						}
+						state.rows[ key ] = value;
+					} );
+				},
+				get: function ( key ) {
+					return request( function () {
+						return state.rows[ key ];
+					} );
+				}
+			};
+		} };
+	} };
+	// A native promise dressed as the jQuery one loadSiteLimits expects.
+	function jq( p ) {
+		return {
+			then: function ( ok, fail ) {
+				return jq( p.then( ok, fail ) );
+			},
+			always: function ( fn ) {
+				p.then( fn, fn );
+				return this;
+			}
+		};
+	}
+	var $ = { Deferred: function () {
+		var value;
+		return {
+			resolve: function ( v ) {
+				value = v;
+				return this;
+			},
+			promise: function () {
+				return jq( Promise.resolve( value ) );
+			}
+		};
+	} };
+	var api = { get: function () {
+		var next = ( state.siteinfo || [] ).shift();
+		state.asked++;
+		return jq( next && !( next instanceof Error ) ?
+			Promise.resolve( next ) : Promise.reject( 'http' ) );
+	} };
+	// The control the folder dialog opens through, and what the person at
+	// the dialog does a moment later, which is to choose a folder or to
+	// close the dialog without one.
+	var document = {
+		createElement: function () {
+			var input = { style: {}, listeners: {}, removed: false,
+				addEventListener: function ( name, fn ) {
+					input.listeners[ name ] = fn;
+				},
+				remove: function () {
+					input.removed = true;
+				},
+				click: function () {
+					setTimeout( function () {
+						if ( state.choose ) {
+							input.files = state.choose;
+							input.listeners.change();
+						} else {
+							input.listeners.cancel();
+						}
+					}, 0 );
+				}
+			};
+			state.inputs.push( input );
+			return input;
+		},
+		body: { appendChild: function () {} }
+	};
+	function Button() {
+		this.handlers = {};
+	}
+	Button.prototype.on = function ( name, fn ) {
+		this.handlers[ name ] = fn;
+	};
+	Button.prototype.toggle = function () {};
+	var dlg = { picker: {
+		handlers: {},
+		$element: [ { contains: function () {
+			return !!state.insidePicker;
+		} } ],
+		on: function ( name, fn ) {
+			this.handlers[ name ] = fn;
+		},
+		setValue: function ( value ) {
+			state.cleared = value;
+		},
+		onDragLeave: function () {}
+	} };
+	var body = [
+		cut( '\tvar siteLimits = null,', '\t/*\n\t * The name Commons refuses before it refuses it.' ),
+		cut( '\tfunction putHandle( key, handle ) {',
+			'\t/* -------------------------------------------------------------- utils */' ),
+		cut( '\tfunction identity( file ) {', '\t/**\n\t * Commons rejects a number of characters' ),
+		cut( '\tfunction folderPickingSupported() {',
+			'\t/* ------------------------------------------------------------ sessions */' ),
+		cut( '\tfunction extensionOf( filename ) {',
+			'\t/* --------------------------------------------------------- validation */' ),
+		cut( '\t\tfunction onFolderDrop( event ) {',
+			'\t\t// The way back that needs nothing to have been remembered' ),
+		cut( "\t\tdlg.picker.on( 'change', function ( files ) {", '\t\t// Dropping folders.' ),
+		cut( '\t\tdlg.reconnectButton = new OO.ui.ButtonWidget( {',
+			'\t\tdlg.startButton = new OO.ui.ButtonWidget( {' ),
+		'function bootResume() {',
+		cut( '\t\treturn restoreBytes().then( function () {',
+			"\t} ).catch( function ( error ) {\n\t\tmw.log.error( '[commons-batch-uploader] could not start'" ),
+		'}'
+	].join( '\n' );
+	return new Function( 'env', [
+		'var state = env.state, lib = env.lib, $ = env.$, api = env.api, db = env.db,',
+		'    document = env.document, dlg = env.dlg, OO = env.OO, window = state.window,',
+		"    HANDLES = 'handles', STATES = lib.STATES, CATS_USED_MAX = 12,",
+		'    dbLive = state.dbLive !== false, jobs = state.jobs, blobs = state.blobs,',
+		'    rows = {}, folderResumeAvailable = !!state.available,',
+		'    mw = { notify: function ( text, options ) {',
+		'        state.notices.push( { text: String( text ), type: ( options || {} ).type } ); } };',
+		'function keepBytes() {}',
+		'function ensureExif() {}',
+		'function saveJob() {}',
+		'function pump() {}',
+		'function batchCategories() { return []; }',
+		'function forgetFileChanged() { return false; }',
+		'function fullyStashed( job ) { return lib.fullyStashed( job ); }',
+		'function plural( n, one, many ) { return lib.plural( n, one, many ); }',
+		'function adoptBytes( job, file ) { blobs[ job.id ] = file; }',
+		'function updateSummary() { state.summaries++; }',
+		'function updateFolderBar() {}',
+		'function restoreBytes() { return Promise.resolve(); }',
+		// What the store held when the files were added, which is what a
+		// reload straight after would find.
+		'function addFiles( files ) { state.added.push( {',
+		'    names: files.map( function ( file ) { return file.name; } ),',
+		'    handles: ( state.rows.fileHandles || [] ).map( function ( entry ) {',
+		'        return entry.identity; } ) } ); }',
+		body,
+		'return {',
+		'    rememberFolder: rememberFolder, forgetFolder: forgetFolder, getFolders: getFolders,',
+		'    rememberFileHandles: rememberFileHandles, getFileHandles: getFileHandles,',
+		'    findFilesInFolder: findFilesInFolder, pickFilesWithHandles: pickFilesWithHandles,',
+		'    resumeFromFolders: resumeFromFolders, resumeFromFileHandles: resumeFromFileHandles,',
+		'    resumeFromRemembered: resumeFromRemembered, onFolderDrop: onFolderDrop,',
+		'    pickerChange: function ( files ) { dlg.picker.handlers.change( files ); },',
+		'    reconnect: function () { dlg.reconnectButton.handlers.click(); },',
+		'    boot: bootResume,',
+		'    available: function () { return folderResumeAvailable; }',
+		'};'
+	].join( '\n' ) )( { state: state, lib: lib, $: $, api: api, db: db,
+		document: document, dlg: dlg, OO: { ui: { ButtonWidget: Button } } } );
+}
+
+/** A folder as the File System Access API hands one over. */
+function fakeFolder( name, files, permission ) {
+	return {
+		kind: 'directory',
+		name: name,
+		// A folder dropped again is a new handle on the same entry.
+		isSameEntry: function ( other ) {
+			return Promise.resolve( !!other && other.name === name );
+		},
+		queryPermission: function () {
+			return Promise.resolve( permission || 'granted' );
+		},
+		requestPermission: function () {
+			return Promise.resolve( 'granted' );
+		},
+		values: function () {
+			var at = 0;
+			return { next: function () {
+				return Promise.resolve( at < files.length ?
+					{ done: false, value: fakeFileHandle( files[ at++ ] ) } : { done: true } );
+			} };
+		}
+	};
+}
+
+/** A file as the same API hands one over. */
+function fakeFileHandle( file, permission ) {
+	return {
+		kind: 'file',
+		name: file.name,
+		getFile: function () {
+			return Promise.resolve( file );
+		},
+		queryPermission: function () {
+			return Promise.resolve( permission || 'granted' );
+		},
+		requestPermission: function () {
+			return Promise.resolve( 'granted' );
+		}
+	};
+}
+
+/** One dragged item as Chrome carries it, with the handle behind it. */
+function dropItem( handle ) {
+	return {
+		kind: 'file',
+		webkitGetAsEntry: function () {
+			return { isDirectory: handle.kind === 'directory', isFile: handle.kind === 'file' };
+		},
+		getAsFileSystemHandle: function () {
+			return Promise.resolve( handle );
+		}
+	};
+}
+
+/** A drop of these items, and of these bare files where the browser has them. */
+function dropEvent( items, files ) {
+	return {
+		dataTransfer: { items: items, files: files || [] },
+		target: {},
+		preventDefault: function () {},
+		stopPropagation: function () {}
+	};
+}
+
+/** What Commons answered on 2026-10-17 when asked which types it takes. */
+var COMMONS_TYPES = { query: {
+	fileextensions: [ 'tiff', 'tif', 'png', 'gif', 'jpg', 'jpeg', 'webp', 'xcf', 'pdf',
+		'mid', 'ogg', 'ogv', 'svg', 'djvu', 'stl', 'oga', 'flac', 'opus', 'wav', 'webm',
+		'mp3', 'midi', 'mpg', 'mpeg' ].map( function ( ext ) {
+		return { ext: ext };
+	} ),
+	general: { maxuploadsize: 5368709120 }
+} };
+
+ta( 'closing the folder dialog without choosing a folder says nothing', function () {
+	// Found 2026-10-16. Where no folder picker can hand a folder back, the
+	// magnifier opens the directory control, and closing its dialog was
+	// answered as an empty folder, with a warning that nothing in that folder
+	// matched, about a folder nobody had chosen. Chrome's own picker refuses
+	// on a close and says nothing.
+	var state = { jobs: [ { id: 'a', identity: 'a.jpg|10|1', name: 'a.jpg',
+			state: 'new', meta: {} } ] },
+		h = folderHarness( state );
+	return h.findFilesInFolder().then( function ( bound ) {
+		assert.strictEqual( bound, 0 );
+		assert.deepStrictEqual( state.notices, [],
+			'THE BUG: a warning about a folder nobody chose' );
+		assert.ok( state.inputs[ 0 ].removed, 'and the control is taken out of the page' );
+		state.choose = [ fakeFile( 'other.jpg', 3 ) ];
+		return h.findFilesInFolder();
+	} ).then( function () {
+		assert.strictEqual( state.notices.length, 1,
+			'a folder that was chosen and holds nothing that matches still says so' );
+		assert.strictEqual( state.notices[ 0 ].type, 'warn' );
+		assert.ok( /^Nothing in that folder matches/.test( state.notices[ 0 ].text ) );
+		state.choose = [];
+		return h.findFilesInFolder();
+	} ).then( function () {
+		assert.strictEqual( state.notices.length, 2, 'and so does an empty one' );
+	} );
+} );
+
 t( 'the row that complains carries the button that fixes it', function () {
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
@@ -9069,6 +10710,34 @@ t( 'a file picked or dropped is remembered, not just its bytes', function () {
 		'start-up may look, but only a click may ask' );
 } );
 
+ta( 'a file dropped together with a folder is remembered as one dropped alone is',
+	function () {
+		// Found 2026-10-16. Dropped beside a folder, a loose photograph was
+		// read through its handle and the handle thrown away, so after a
+		// reload Reconnect could not find it, and a change on disk could not
+		// be read again through it, where the same file dropped alone could.
+		var inside = fakeFile( 'a.jpg', 1 ),
+			loose = fakeFile( 'loose.jpg', 4 ),
+			state = {},
+			h = folderHarness( state );
+		h.onFolderDrop( dropEvent( [ dropItem( fakeFolder( 'Day 1', [ inside ] ) ),
+			dropItem( fakeFileHandle( loose ) ) ] ) );
+		return eventually( function () {
+			return state.added.length;
+		}, 'the files added' ).then( function () {
+			assert.deepStrictEqual( state.added[ 0 ].names, [ 'a.jpg', 'loose.jpg' ] );
+			assert.deepStrictEqual( state.added[ 0 ].handles, [ 'loose.jpg|4|1' ],
+				'THE BUG: nothing was remembered for it. It is remembered before ' +
+				'it is added, and the folder\'s own files are not, since the folder ' +
+				'finds them' );
+			return h.getFolders();
+		} ).then( function ( folders ) {
+			assert.deepStrictEqual( folders.map( function ( folder ) {
+				return folder.name;
+			} ), [ 'Day 1' ], 'the folder is remembered as before' );
+		} );
+	} );
+
 t( 'the queue runs where the workspace is, and nowhere else', function () {
 	// It was restoring bytes, sending files ahead of time and registering
 	// beforeunload on EVERY page of Commons, so reading an article asked
@@ -9096,6 +10765,73 @@ t( 'the resume asks for nothing before it has tried storage', function () {
 	assert.ok( /resumeFromRemembered\( false \)/.test( boot ),
 		'nothing at start-up may ask for a permission on its own' );
 } );
+
+ta( 'Reconnect says why when nothing it reads matches, and is not offered for it again',
+	function () {
+		// Found 2026-10-16. A photograph picked through the file picker, its
+		// bytes not kept, was exported again while the tab was closed. Its
+		// handle still opens it, under a size and a date the list does not
+		// know, so nothing was bound, and both routes said bound anyway.
+		// Reconnect stayed on screen and did nothing, in silence, at every
+		// press.
+		var again = { name: 'a.jpg', size: 12, lastModified: 2 },
+			both = { showDirectoryPicker: function () {}, showOpenFilePicker: function () {} };
+		function waiting() {
+			return [ { id: 'a', identity: 'a.jpg|10|1', name: 'a.jpg', state: 'new', meta: {} } ];
+		}
+		function handles( permission ) {
+			return [ { identity: 'a.jpg|10|1', handle: fakeFileHandle( again, permission ) } ];
+		}
+		var start = { jobs: waiting(), window: both, rows: { fileHandles: handles() } },
+			click = { jobs: waiting(), window: both, rows: { fileHandles: handles() },
+				available: true },
+			atStart = folderHarness( start ),
+			pressed = folderHarness( click );
+		return atStart.resumeFromFileHandles( true ).then( function ( answer ) {
+			assert.strictEqual( answer, 'no-match',
+				'THE BUG: it was called bound, with nothing bound' );
+			return atStart.boot();
+		} ).then( function () {
+			assert.strictEqual( atStart.available(), false,
+				'start-up does not offer a button that would read the same files again' );
+			assert.deepStrictEqual( start.notices, [], 'and says nothing, as start-up never does' );
+			pressed.reconnect();
+			return eventually( function () {
+				return click.notices.length;
+			}, 'what the press says' );
+		} ).then( function () {
+			assert.strictEqual( click.notices[ 0 ].type, 'warn' );
+			assert.ok( /its name, its size and its date/.test( click.notices[ 0 ].text ),
+				'the press says why, as the magnifier does: ' + click.notices[ 0 ].text );
+			assert.strictEqual( pressed.available(), false, 'and the button goes' );
+			assert.ok( click.summaries > 0, 'redrawn, which is what takes it away' );
+			// A route that bound files still answers for both.
+			var other = fakeFile( 'x.jpg', 5 ),
+				mixed = { window: both,
+					jobs: waiting().concat( [ { id: 'x', identity: 'x.jpg|5|1', name: 'x.jpg',
+						state: 'new', meta: {} } ] ),
+					rows: { folders: [ fakeFolder( 'Day 1', [ other ] ) ],
+						fileHandles: handles() } };
+			return folderHarness( mixed ).resumeFromRemembered( true );
+		} ).then( function ( answer ) {
+			assert.strictEqual( answer, 'bound',
+				'files bound through the folder are not hidden by handles that matched nothing' );
+			// And a handle still waiting for its permission keeps the button,
+			// beside a folder that matched nothing.
+			var asking = { window: both, jobs: waiting(),
+					rows: { folders: [ fakeFolder( 'Day 1', [ fakeFile( 'other.jpg', 7 ) ] ) ],
+						fileHandles: handles( 'prompt' ) } },
+				h = folderHarness( asking );
+			return h.resumeFromRemembered( false ).then( function ( state ) {
+				assert.strictEqual( state, 'needs-permission',
+					'a folder that matched nothing does not hide a handle still to ask for' );
+				return h.boot();
+			} ).then( function () {
+				assert.strictEqual( h.available(), true,
+					'the button stays for the handle that can still be asked for' );
+			} );
+		} );
+	} );
 
 t( 'a dropped folder never reaches the file widget', function () {
 	// OOUI's filterFiles() allows any file whose MIME type is empty, and a
@@ -9131,6 +10867,76 @@ t( 'folders are remembered as a list, not one at a time', function () {
 		source.indexOf( 'function resumeFromFolder(' ) === -1,
 		'nothing may still resume from a single folder' );
 } );
+
+ta( 'folders dropped together are all remembered, and nothing else is lost to a race',
+	function () {
+		// Found 2026-10-16. Each folder of one drop read the list of folders
+		// before any of them had written it, and the last write won, so three
+		// day folders came back after a reload as one, and the files of the
+		// other two were not rebound.
+		var state = {},
+			h = folderHarness( state );
+		function names() {
+			return h.getFolders().then( function ( list ) {
+				return list.map( function ( folder ) {
+					return folder.name;
+				} );
+			} );
+		}
+		h.onFolderDrop( dropEvent( [ 'Day 1', 'Day 2', 'Day 3' ].map( function ( name ) {
+			return dropItem( fakeFolder( name, [ fakeFile( name + '.jpg', name.length ) ] ) );
+		} ) ) );
+		return eventually( function () {
+			return state.added.length;
+		}, 'the drop added' ).then( names ).then( function ( kept ) {
+			assert.deepStrictEqual( kept, [ 'Day 1', 'Day 2', 'Day 3' ],
+				'THE BUG: only the last folder of the drop was remembered' );
+			// A folder forgotten while others are being remembered, one of
+			// them a folder already on the list.
+			return Promise.all( [ h.rememberFolder( fakeFolder( 'Day 4', [] ) ),
+				h.forgetFolder( fakeFolder( 'Day 1', [] ) ),
+				h.rememberFolder( fakeFolder( 'Day 2', [] ) ) ] );
+		} ).then( names ).then( function ( kept ) {
+			assert.deepStrictEqual( kept, [ 'Day 2', 'Day 3', 'Day 4' ],
+				'the forget and the new folder both land, and a folder twice is one' );
+			assert.strictEqual( state.rows.lastFolder, null, 'the old single slot is retired' );
+			// Two transfers that mend their files at once.
+			return Promise.all( [
+				h.rememberFileHandles( [ { identity: 'a.jpg|1|1', handle: {} } ] ),
+				h.rememberFileHandles( [ { identity: 'b.jpg|2|1', handle: {} } ] )
+			] );
+		} ).then( function () {
+			return h.getFileHandles();
+		} ).then( function ( list ) {
+			assert.deepStrictEqual( list.map( function ( entry ) {
+				return entry.identity;
+			} ), [ 'a.jpg|1|1', 'b.jpg|2|1' ], 'neither handle is lost' );
+			// A turn that fails costs that turn and no other, and the folder
+			// it was for is still read.
+			var flaky = state.rows.folders[ 0 ],
+				failed = false;
+			flaky.isSameEntry = function ( other ) {
+				if ( !failed ) {
+					failed = true;
+					return Promise.reject( new Error( 'NotFoundError' ) );
+				}
+				return Promise.resolve( other.name === flaky.name );
+			};
+			state.failPuts = true;
+			return Promise.all( [ h.rememberFolder( fakeFolder( 'Card', [] ) ),
+				h.rememberFolder( fakeFolder( 'Lost', [] ) ) ] );
+		} ).then( function ( settled ) {
+			assert.strictEqual( settled[ 0 ], null,
+				'a turn that failed settles, so the drop still reads its folder' );
+			assert.ok( Array.isArray( settled[ 1 ] ),
+				'the turn behind it runs, and a write that fails does not reject either' );
+			state.failPuts = false;
+			return h.rememberFolder( fakeFolder( 'Day 5', [] ) );
+		} ).then( names ).then( function ( kept ) {
+			assert.deepStrictEqual( kept, [ 'Day 2', 'Day 3', 'Day 4', 'Day 5' ],
+				'and nothing written since is lost to either of them' );
+		} );
+	} );
 
 /**
  * Run the real pump() against a state, by cutting the queue functions out of
@@ -9262,6 +11068,46 @@ function pumpState( jobs, paused, running ) {
 	return { jobs: jobs, paused: !!paused, running: running || 0,
 		STATES: PUMP_STATES, blobs: blobs };
 }
+
+t( 'a half sent file is finished first, and only so many wait in the stash', function () {
+	// Asked for on 2026-10-23. Commons clears its stash some hours after a
+	// file was sent, so what was half sent when the computer was switched
+	// off, and what was sent far ahead of its publish, is sent twice.
+	function undescribed( id, extra ) {
+		var job = pumpFile( id, extra );
+		job.meta = { filename: id + '.jpg' };
+		job.nameChecked = true;
+		return job;
+	}
+	var later = undescribed( 'later', { filekey: 'K', offset: 5 } ),
+		s = pumpState( [ undescribed( 'first' ), later ], true );
+	s.prestash = true;
+	s.settings = { prestash: true };
+	s = runPump( s );
+	assert.ok( s.prestashing.later, 'the half sent file goes up first' );
+
+	var stashed = [];
+	for ( var i = 0; i < 12; i++ ) {
+		stashed.push( undescribed( 's' + i, { state: PUMP_STATES.STASHED, filekey: 'k' + i } ) );
+	}
+	var full = pumpState( stashed.concat( [ undescribed( 'next' ),
+		undescribed( 'half', { filekey: 'H', offset: 3 } ) ] ), true );
+	full.prestash = true;
+	full = runPump( full );
+	assert.deepStrictEqual( Object.keys( full.prestashing ), [ 'half' ],
+		'with twelve waiting in the stash no new one starts, but a half sent one is finished' );
+
+	// And a running queue whose rest is only held back by that limit still
+	// knows its batch is over.
+	var done = stashed.slice( 0, 12 ).map( function ( j ) {
+		return undescribed( j.id, { state: PUMP_STATES.STASHED, filekey: j.filekey } );
+	} );
+	var over = pumpState( [ pumpFile( 'pub', { state: PUMP_STATES.DONE } ) ]
+		.concat( done, [ undescribed( 'rest' ) ] ), false );
+	over.prestash = true;
+	over = runPump( over );
+	assert.strictEqual( over.paused, true, 'the finished batch still leaves it waiting' );
+} );
 
 t( 'the reported second batch, run through the real queue', function () {
 	// One page, never reloaded. The first batch is described and published,
@@ -10884,8 +12730,11 @@ t( 'a file being sent ahead of time gets one transfer, whatever its buttons say'
 		// running, and the queue started a second one. Two transfers of one
 		// file into one filekey, each writing the other's checkpoint, and the
 		// first to finish took the second's abort handle with it.
+		//
+		// Every name here is taken by a file of the user's own, the only kind
+		// "Publish anyway" is offered over since 2026-10-17.
 		var taken = pumpFile( 'x', { state: PUMP_STATES.UPLOADING, filekey: 'fk1',
-				offset: 5000000, nameTaken: true, nameChecked: true } ),
+				offset: 5000000, nameTaken: true, takenOwn: true, nameChecked: true } ),
 			live = pumpState( [ taken ], true, 1 );
 		live.prestash = true;
 		live.prestashing = { x: true };
@@ -10909,7 +12758,7 @@ t( 'a file being sent ahead of time gets one transfer, whatever its buttons say'
 		// a file whose transfer is still out, ready to publish or not.
 		[ { description: 'a photograph' }, { description: '' } ].forEach( function ( m ) {
 			var reset = pumpFile( 'y', { publishNow: true, ignorewarnings: true,
-					nameTaken: true, nameChecked: true } ),
+					nameTaken: true, takenOwn: true, nameChecked: true } ),
 				again = pumpState( [ reset ], true, 1 );
 			reset.meta.description = m.description;
 			again.prestash = true;
@@ -10922,14 +12771,14 @@ t( 'a file being sent ahead of time gets one transfer, whatever its buttons say'
 
 		// A publish already out keeps its state, and its request is its own.
 		var out = pumpFile( 'z', { state: PUMP_STATES.PUBLISHING, filekey: 'k',
-				nameTaken: true } ),
+				nameTaken: true, takenOwn: true } ),
 			flight = runPump( pumpState( [ out ], true ) );
 		flight.publishAnyway( out );
 		assert.deepStrictEqual( [ out.state, out.ignorewarnings, !!out.publishNow ],
 			[ PUMP_STATES.PUBLISHING, true, false ] );
 		// And a file held before anything was sent still goes in one click.
 		var held = pumpFile( 'w', { state: PUMP_STATES.STASHED, filekey: 'k',
-				nameTaken: true } ),
+				nameTaken: true, takenOwn: true } ),
 			waiting = runPump( pumpState( [ held ], true ) );
 		waiting.publishAnyway( held );
 		waiting = runPump( waiting );
