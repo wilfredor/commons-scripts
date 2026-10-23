@@ -282,6 +282,12 @@ PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[U
 * With only one file in the list there is no copy button, since there is nothing to copy it onto. The copy panel no longer asks what it copies from, as it always copies the file it was opened on, and "Save these fields as a preset" is now "Save as preset".
 * The Presets button appears once you have a preset to apply, instead of opening an empty list. Presets are made in Settings, or from a described file.
 * The button that adds a language stays under the languages.
+* With files ticked, Publish sends again only the ticked files the storage stopped, and its count includes them.
+* After you log in again, pressing Publish takes the banner away and the files go up ahead of time again, even when nothing can be published yet.
+* Removing one of two files that wanted the same name lets the other one go.
+* A photograph exported again goes up with the place its new GPS gives, and a date set by a preset or a copy is no longer replaced by the camera's.
+* A location on a file that is not a JPEG no longer sends it again, and a JPEG with a lot of metadata keeps its date and place.
+* With the problem filter on, the file you are fixing stays on screen while you type in it, the filter switches itself off once nothing is left to show, and a shift-click no longer ticks the rows it hides.
 
 == 17 October 2026 ==
 A thorough review of the tool found a long list of defects. The ones closest to a wrong file page or a lost upload are fixed in this release, and the rest will follow.
