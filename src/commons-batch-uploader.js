@@ -7058,6 +7058,43 @@
 		return plan;
 	}
 
+	/**
+	 * Whether pressing Publish with this file ticked sends it.
+	 *
+	 * What the button counts, so it has to be what the press does. A ticked
+	 * file the storage stopped is put back in the queue by the press before
+	 * anything else is decided, so it is asked about as sendAgain() leaves
+	 * it, waiting again and without a stash Commons said is gone. Found
+	 * 2026-10-23. Such a file was sent by the press and left out of the
+	 * count, so the button said "Publish 2 ticked files" and published
+	 * three. Asked of a copy, as goingUp() asks, because drawing a label
+	 * must not move a file.
+	 *
+	 * @param {Object} job
+	 * @return {boolean}
+	 */
+	function goesWhenTicked( job ) {
+		if ( !serverStopped( job ) ) {
+			return eligibleSoon( job );
+		}
+		var back = {};
+		Object.keys( job ).forEach( function ( key ) {
+			back[ key ] = job[ key ];
+		} );
+		// Everything sendAgain() changes, so the two cannot drift apart.
+		if ( stashNotFound( job.errorCode ) ) {
+			back.filekey = null;
+			back.offset = 0;
+			back.stashedSize = 0;
+		}
+		back.attempts = 0;
+		back.retryAt = 0;
+		back.error = back.errorCode = back.errorInfo = null;
+		back.prestashFailed = false;
+		back.state = fullyStashed( back ) ? STATES.STASHED : STATES.NEW;
+		return eligibleSoon( back );
+	}
+
 	function ready( job ) {
 		// `publishNow` is one file the user has just asked for by name, with
 		// Retry, with "Publish anyway" or among the files ticked for "Publish
@@ -10977,6 +11014,14 @@
 		}
 		var at = Math.min( entry.index, jobs.length );
 		jobs.splice( at, 0, job );
+		// And putting one back can make a pair, or break one. Found
+		// 2026-10-23. A file binned, another renamed to its name while it was
+		// gone, and Undo listed the two under one name with neither held back,
+		// so both would go and Commons would stop the second over the name
+		// the first had just taken. A file that came back still carried the
+		// flag of a pair whose other half had been renamed away meanwhile.
+		// Before its row is drawn and the queue looks at it.
+		markNameClashes( jobs );
 		// The record went out of the database when it was removed, and so did
 		// its bytes. Putting the row back has to put both back, or the file
 		// survives this session and asks to be picked again after a reload.
@@ -11038,6 +11083,13 @@
 		jobs = jobs.filter( function ( job ) {
 			return doomed.indexOf( job ) === -1;
 		} );
+		// A clash is a property of a pair, so taking one of the two away
+		// changes the other. Found 2026-10-23. Two rows wanting the same name
+		// were both held back, the duplicate was binned, and the one left went
+		// on saying another file wanted its name while Publish stepped over
+		// it. After the rows are gone, so only the files still listed are
+		// redrawn, and before the summary counts what is held.
+		markNameClashes( jobs );
 		lastTicked = null;                   // shift-click anchors on a position
 		updateSummary();
 
@@ -15034,7 +15086,7 @@
 		// is the number that differs from "all of them" and the one people are
 		// surprised by afterwards.
 		var tickedGo = paused && selected ?
-			selectedJobs().filter( eligibleSoon ).length : 0;
+			selectedJobs().filter( goesWhenTicked ).length : 0;
 		dialog.startButton
 			.setLabel( !paused ? 'Pause' :
 				selected ?
@@ -15386,8 +15438,16 @@
 			// user has nothing to correct, and being taken to the row to read
 			// the failure again is not an answer. Only while the queue is
 			// waiting, because while it runs this button means Pause.
+			//
+			// And only the ticked ones while files are ticked, because then the
+			// press publishes those and nothing else. Found 2026-10-23. With two
+			// files stopped by the storage and two others ticked, the button
+			// said "Publish 2 ticked files" and published four, under a notice
+			// saying the rest of the queue was untouched.
 			if ( paused ) {
-				var again = jobs.filter( serverStopped );
+				var ticked = selectedJobs(),
+					again = ticked.length ? ticked.filter( serverStopped ) :
+						jobs.filter( serverStopped );
 				if ( again.length ) {
 					again.forEach( sendAgain );
 					mw.notify( 'Sending ' + plural( again.length, 'file', 'files' ) +
@@ -15405,6 +15465,17 @@
 				dlg.publishSelectedButton.emit( 'click' );
 				return;
 			}
+			// The banner about a dead session says to log in again and press
+			// Publish, so the press is the answer even when nothing can go yet.
+			// Found 2026-10-23. It was answered only once the queue started, so
+			// with no file ready the report below returned first, the banner
+			// stayed, and nothing was sent ahead of time again. Only while the
+			// queue waits, which a dead session always leaves it doing, because
+			// a press while it runs is Pause. The ticked files answer it in
+			// their own handler, below.
+			if ( paused ) {
+				sessionBack();
+			}
 			// A disabled primary action at the end of a long form tells the user
 			// nothing. If nothing can start, say why and open the offending
 			// rows. This is what the "Check batch" button used to be for, and
@@ -15418,12 +15489,13 @@
 			// moment of the press, too.
 			if ( paused && jobs.length && !jobs.filter( eligibleSoon ).length ) {
 				reportWhyNothingGoes();
+				// Nothing is published while the queue waits, but what a dead
+				// session held back is sent ahead of time again, and the banner
+				// about it goes.
+				pump();
 				return;
 			}
 			paused = !paused;
-			if ( !paused ) {
-				sessionBack();
-			}
 			pump();
 		} );
 
@@ -15447,6 +15519,13 @@
 			label: 'Publish the ticked files'
 		} );
 		dlg.publishSelectedButton.on( 'click', function () {
+			// The user is asking for work again, so the banner about a dead
+			// session is answered by the asking, exactly as Publish answers it,
+			// and before the plan, whether or not anything can go. Found
+			// 2026-10-23. It was answered only once a ticked file went, so with
+			// none of them ready the banner stayed and nothing was sent ahead
+			// of time again.
+			sessionBack();
 			var plan = publishPlan( selectedJobs(), eligibleSoon, STATES ),
 				going = plan.going,
 				held = plan.held;
@@ -15464,14 +15543,14 @@
 						' marked below, with the reason on the row.' :
 					'Those files are on their way up or published already.',
 				{ type: 'warn' } );
+				// None of them goes, but what a dead session held back is sent
+				// ahead of time again, and the banner about it goes.
+				pump();
 				return;
 			}
 			going.forEach( function ( job ) {
 				job.publishNow = true;
 			} );
-			// The user is asking for work again, so the banner about a dead
-			// session is answered by the asking, exactly as Publish answers it.
-			sessionBack();
 			logEvent( 'publishing the ticked files', { files: going.length,
 				already: plan.already.length, held: held.length,
 				queuePaused: paused } );

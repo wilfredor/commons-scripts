@@ -3068,6 +3068,8 @@ function addFilesHarness( state ) {
 		'function updateSummary() {}',
 		'function pump() {}',
 		'function checkTitles() {}',
+		// Undo asks it, and the clash pass is not what is run here.
+		'function markNameClashes() {}',
 		'function checkTemplates() {}',
 		'function appendRow() {}',
 		'function adoptBytes( job, file ) {',
@@ -12084,13 +12086,19 @@ function undoHarness( state ) {
 		'    state.copies.push( job.stored ? "claims a copy" : job.id ); }',
 		'function ensureExif() {}',
 		'function appendRow() {}',
-		'function updateSummary() {}',
+		// The files the summary counts as held for a clash, as they stand
+		// when it is drawn.
+		'function updateSummary() { state.counted = jobs.filter( function ( job ) {',
+		'    return job.nameClash; } ).map( function ( job ) { return job.id; } ); }',
 		'function refreshCategoriesUsed() {}',
 		'function pump() {}',
+		cut( '\tfunction markNameClashes( list ) {', '\t/**\n\t * Look over the whole batch at once' ),
 		cut( '\tvar UNDO_MS = 12000;', '\tRow.prototype.removeJob = function' ),
 		'return { removeJobs: removeJobs, restoreRemoved: restoreRemoved,',
 		'    listed: function () {',
 		'        return jobs.map( function ( job ) { return job.id; } ); },',
+		// The pass over the whole list that a rename runs, in checkTitles().
+		'    clashPass: function () { markNameClashes( jobs ); },',
 		'    pending: function () { return Object.keys( pendingUndo ); } };'
 	].join( '\n' ) )( state, lib );
 }
@@ -12155,6 +12163,77 @@ t( 'a file put back with Undo does not claim the copy its removal deleted', func
 	assert.deepStrictEqual( state.copies, [ 'k' ],
 		'and the copy is asked for again, by a job that no longer claims one' );
 } );
+
+t( 'binning one of two files that want the same name lets the other go, and Undo asks again',
+	function () {
+		// Found 2026-10-23. Two rows both wanting "Quebec 01.jpg" were held
+		// back as a clash, and the duplicate was binned. The one left went on
+		// saying another file in the batch wanted its name, the queue refused
+		// it and Publish stepped over it without a word, until a rename or a
+		// reload happened to look at the names again.
+		function described( id ) {
+			return { id: id, name: id + '.jpg', state: lib.STATES.NEW,
+				meta: { filename: id + '.jpg', description: 'a photograph', licence: 'cc' } };
+		}
+		// Asked of the real eligible(), with the bytes of every file in hand.
+		function eligibleAmong( job, list ) {
+			var bound = {};
+			list.forEach( function ( each ) {
+				bound[ each.id ] = true;
+			} );
+			return runPump( { jobs: list, paused: true, running: 0, STATES: lib.STATES,
+				blobs: bound } ).eligible( job );
+		}
+		var a = described( 'a' ),
+			dupe = described( 'dupe' ),
+			other = described( 'other' );
+		a.meta.filename = dupe.meta.filename = 'Quebec 01.jpg';
+		var state = { jobs: [ a, dupe, other ] },
+			h = undoHarness( state );
+		h.clashPass();
+		assert.deepStrictEqual( [ a.nameClash, dupe.nameClash, other.nameClash ],
+			[ true, true, false ], 'both are held while both are listed' );
+		h.removeJobs( [ dupe ], 'dupe.jpg' );
+		assert.strictEqual( a.nameClash, false, 'THE BUG: the one left still clashed' );
+		assert.deepStrictEqual( state.counted, [],
+			'and the summary the removal draws no longer counts it as held' );
+		assert.strictEqual( eligibleAmong( a, [ a, other ] ), true, 'so the queue takes it' );
+		// Undo puts the pair back, and with it the reason neither may go.
+		state.offers[ 0 ].press();
+		assert.deepStrictEqual( [ a.nameClash, dupe.nameClash, state.counted ],
+			[ true, true, [ 'a', 'dupe' ] ], 'the pair is back, and held before it is drawn' );
+		assert.strictEqual( eligibleAmong( a, [ a, dupe, other ] ), false,
+			'or the first would go and Commons stop the second' );
+
+		// A file renamed to the name of one that is gone, and Undo. The pass
+		// the rename ran could not see the binned file.
+		var b = described( 'b' ),
+			c = described( 'c' ),
+			undo = { jobs: [ b, c ] },
+			g = undoHarness( undo );
+		g.removeJobs( [ b ], 'b.jpg' );
+		c.meta.filename = b.meta.filename;
+		g.clashPass();
+		undo.offers[ 0 ].press();
+		assert.deepStrictEqual( [ b.nameClash, c.nameClash, undo.counted ],
+			[ true, true, [ 'b', 'c' ] ], 'THE BUG: the two shared a name with neither held' );
+
+		// And a file that comes back after the other half of its pair was
+		// renamed away does not bring the old clash with it.
+		var x = described( 'x' ),
+			y = described( 'y' ),
+			apart = { jobs: [ x, y ] },
+			k = undoHarness( apart );
+		x.meta.filename = y.meta.filename = 'Same.jpg';
+		k.clashPass();
+		k.removeJobs( [ x ], 'x.jpg' );
+		y.meta.filename = 'Elsewhere.jpg';
+		k.clashPass();
+		apart.offers[ 0 ].press();
+		assert.deepStrictEqual( [ x.nameClash, y.nameClash, apart.counted ], [ false, false, [] ],
+			'THE BUG: it came back held for a clash nobody had any more' );
+		assert.strictEqual( eligibleAmong( x, [ x, y ] ), true );
+	} );
 
 t( 'a template written on the settings page is actually used', function () {
 	// parseSettings has always validated these, with a whole block checking
@@ -15796,6 +15875,164 @@ t( 'the ticked files action is wired to that plan and to nothing else',
 			'and clears what it left on the rows' );
 	} );
 
+/*
+ * Pressing Publish, run.
+ *
+ * Publish and the "Publish the ticked files" it hands the ticked files to
+ * are click handlers inside buildWorkspace(), which no harness reached, so
+ * what a press sends was only ever read off the source. They are cut out of
+ * it here with the queue they drive, the cuts runPump() makes, and a press
+ * runs the real handlers on the real queue. A publish lands at once, so a
+ * press is followed to the end of what it asked for. The screen is stand-ins
+ * that remember the notices, the batch report, and whether the login was
+ * lost each time the summary was drawn, since that is where the banner about
+ * it is drawn.
+ */
+function pressHarness( state ) {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	state.notices = [];
+	state.published = [];
+	state.drawn = [];
+	state.reported = 0;
+	return new Function( 'state', 'lib', [
+		'var jobs = state.jobs, blobs = state.blobs, paused = state.paused,',
+		'    sessionLost = !!state.sessionLost, running = 0, CONCURRENCY = 3,',
+		'    SETTLE_MS = 1500, STATES = lib.STATES, settings = {}, dialog = null,',
+		'    pumpTimer = null, heldForOrder = null, prestashing = {}, rows = {},',
+		'    publishedSinceStart = false, publishedThisRun = {},',
+		'    retryable = lib.retryable, stashNotFound = lib.stashNotFound,',
+		'    fullyStashed = lib.fullyStashed, plural = lib.plural,',
+		'    setTimeout = function () { return 1; },',
+		'    mw = { notify: function ( text ) { state.notices.push( String( text ) ); } };',
+		'function prestashWanted() { return !!state.prestash; }',
+		'function exifCoordEdits() { return false; }',
+		'function licenseWikitext( meta ) { return meta.licence || meta.raw; }',
+		'function hasDescription( meta ) { return !!meta.description; }',
+		'function missingLanguages() { return []; }',
+		'function setState( job, to ) { job.state = to; }',
+		'function saveJob() {}',
+		'function logEvent() {}',
+		'function tidySoon() {}',
+		'function updateSummary() {',
+		'    state.drawn.push( sessionLost ? "logged out" : "logged in" ); }',
+		'function processJob( job ) { state.published.push( job.id );',
+		'    job.publishNow = false; job.state = STATES.DONE; }',
+		'function prestashJob( job ) { running++; prestashing[ job.id ] = true;',
+		'    job.state = STATES.UPLOADING; }',
+		'function selectedJobs() { return jobs.filter( function ( job ) {',
+		'    return ( state.ticked || [] ).indexOf( job.id ) !== -1; } ); }',
+		'function reportWhyNothingGoes() { state.reported++; }',
+		'function markOffenders() {}',
+		'function focusJob() {}',
+		// A button keeps the handler it is given, and emitting runs it.
+		'var OO = { ui: { ButtonWidget: function () {',
+		'    var button = this;',
+		'    button.on = function ( name, fn ) { button.press = fn; };',
+		'    button.emit = function () { button.press(); }; } } };',
+		'var dlg = { startButton: new OO.ui.ButtonWidget() };',
+		cut( '\tfunction stashEligible( job ) {', '\t/**\n\t * Send one file to the stash' ),
+		cut( '\tfunction notReadyReason( job ) {', '\tfunction ready( job ) {' ),
+		cut( '\tfunction ready( job ) {', '\tfunction pump() {' ),
+		cut( '\tfunction pump() {', '\t/**\n\t * Show the batch progress in the tab title.' ),
+		cut( '\tfunction templateFor( job ) {', '\t/**\n\t * What the form knows about a template.' ),
+		cut( '\tfunction templateKey( name ) {',
+			'\t/**\n\t * Ask Commons which of these templates exist' ),
+		cut( '\tfunction clearError( job ) {', '\tfunction setState( job, state ) {' ),
+		cut( '\t\tdlg.startButton.on( \'click\', function () {',
+			'\t\tdlg.copyPanel = new CopyPanel();' ),
+		'return { press: function () { dlg.startButton.emit( "click" ); },',
+		'    goesWhenTicked: goesWhenTicked,',
+		'    paused: function () { return paused; },',
+		'    sessionLost: function () { return sessionLost; },',
+		'    sentAhead: function () { return Object.keys( prestashing ); } };'
+	].join( '\n' ) )( state, lib );
+}
+
+/** A file the storage stopped in an earlier run, waiting in ERROR. */
+function storageStopped( id, extra ) {
+	var job = pumpFile( id, { state: PUMP_STATES.ERROR, errorCode: 'backend-fail-internal',
+		error: 'Commons could not store the file' } );
+	Object.keys( extra || {} ).forEach( function ( key ) {
+		job[ key ] = extra[ key ];
+	} );
+	return job;
+}
+
+t( 'Publish with files ticked sends again only the ticked files the storage stopped',
+	function () {
+		// Found 2026-10-23. Two files had been stopped by the storage in an
+		// earlier run and the queue was waiting. Two others were ticked and the
+		// button said "Publish 2 ticked files". The press sent every file the
+		// storage had stopped again, ticked or not, and four went to Commons
+		// under a notice saying the rest of the queue was untouched.
+		var batch = pumpState( [ storageStopped( 's0' ), storageStopped( 's1' ),
+				pumpFile( 'f2' ), pumpFile( 't3' ), pumpFile( 't4' ) ], true ),
+			h = pressHarness( batch );
+		batch.ticked = [ 't3', 't4' ];
+		h.press();
+		assert.deepStrictEqual( batch.published, [ 't3', 't4' ],
+			'THE BUG: the two stopped files nobody ticked went with them' );
+		assert.deepStrictEqual( [ batch.jobs[ 0 ].state, batch.jobs[ 1 ].state, h.paused() ],
+			[ 'error', 'error', true ],
+			'they wait for an unticked Publish or their own Retry, and so does the queue' );
+		assert.deepStrictEqual( batch.notices,
+			[ 'Publishing 2 ticked files. The rest of the queue is untouched.' ],
+			'and nothing says that anything else was sent again' );
+
+		// A ticked file the storage stopped is one of the ticked files. It is
+		// sent again and it goes, and the button counted it before the press.
+		var mine = storageStopped( 'm' ),
+			plain = pumpFile( 'p' ),
+			theirs = storageStopped( 'o' ),
+			ticked = pumpState( [ theirs, mine, plain ], true ),
+			g = pressHarness( ticked );
+		ticked.ticked = [ 'm', 'p' ];
+		assert.strictEqual( [ mine, plain ].filter( g.goesWhenTicked ).length, 2,
+			'THE BUG: the button said "Publish 1 ticked file"' );
+		g.press();
+		assert.deepStrictEqual( [ ticked.published, theirs.state ], [ [ 'm', 'p' ], 'error' ],
+			'the two it counted are the two that went' );
+		assert.ok( /^Sending 1 file again that Commons could not store/.test( ticked.notices[ 0 ] ) &&
+			/^Publishing 2 ticked files\. The rest of the queue is untouched\.$/
+				.test( ticked.notices[ 1 ] ), ticked.notices.join( ' | ' ) );
+		// It is counted as it will be once it is back in the queue, so one that
+		// will still be held then is not counted. Neither is a file whose stash
+		// Commons said is gone when its bytes are not in hand to send again.
+		var clash = storageStopped( 'c', { nameClash: true } ),
+			gone = storageStopped( 'g', { errorCode: 'uploadstash-file-not-found',
+				filekey: 'dead', offset: 0 } ),
+			asked = pumpState( [ clash, gone ], true ),
+			k = pressHarness( asked );
+		delete asked.blobs.g;
+		assert.deepStrictEqual( [ k.goesWhenTicked( clash ), k.goesWhenTicked( gone ) ],
+			[ false, false ], 'a press would put them back and still hold them' );
+		asked.blobs.g = true;
+		assert.strictEqual( k.goesWhenTicked( gone ), true, 'with its bytes in hand it goes' );
+		assert.deepStrictEqual( [ clash.state, gone.state, gone.filekey ], [ 'error', 'error', 'dead' ],
+			'and counting moved nothing' );
+		var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+		assert.ok( /var tickedGo = paused && selected \?\s*selectedJobs\(\)\.filter\( goesWhenTicked \)\.length : 0;/
+			.test( source ), 'the button counts with that question' );
+
+		// With nothing ticked, Publish still sends every one of them again,
+		// as it has since 28 September, and starts the queue.
+		var whole = pumpState( [ storageStopped( 'w0' ), storageStopped( 'w1' ),
+				pumpFile( 'w2' ) ], true ),
+			all = pressHarness( whole );
+		all.press();
+		assert.deepStrictEqual( [ whole.published, all.paused() ], [ [ 'w0', 'w1', 'w2' ], false ] );
+		assert.ok( /^Sending 2 files again that Commons could not store/.test( whole.notices[ 0 ] ),
+			whole.notices.join( ' | ' ) );
+	} );
+
 t( 'a file just copied onto is waited for, not left behind', function () {
 	// The action is pressed straight after copying a description down a group,
 	// and that copy stamps editedAt on every file it wrote to. Asking
@@ -16085,6 +16322,68 @@ t( 'and the queue really does stop sending', function () {
 	} ), [], 'and not one of them moves once the login is gone' );
 	assert.deepStrictEqual( dead.published, [] );
 } );
+
+t( 'pressing Publish after logging in again answers the banner even when nothing can go',
+	function () {
+		// Found 2026-10-23. The banner says "Log in again in another tab, come
+		// back and press Publish". With no file ready yet, none of them
+		// described, the press ran the batch report and returned before the
+		// queue started, which was the only place the dead session was
+		// answered. The banner stayed, and nothing was sent ahead of time again
+		// until a later press happened to start the queue.
+		function undescribed( id ) {
+			var job = pumpFile( id, { nameChecked: true } );
+			job.meta.description = '';
+			return job;
+		}
+		function lastDrawn( state ) {
+			return state.drawn[ state.drawn.length - 1 ];
+		}
+		var told = undescribed( 'a' );
+		told.sessionError = true;
+		told.error = 'Paused, you are no longer logged in';
+		var back = pumpState( [ told, undescribed( 'b' ) ], true );
+		back.sessionLost = true;
+		back.prestash = true;
+		var h = pressHarness( back );
+		h.press();
+		assert.strictEqual( h.sessionLost(), false, 'THE BUG: the login was still called lost' );
+		assert.deepStrictEqual( [ lastDrawn( back ), told.error, h.sentAhead() ],
+			[ 'logged in', null, [ 'a', 'b' ] ],
+			'the banner goes, the row stops saying it, and the files go up ahead of time again' );
+		assert.deepStrictEqual( [ h.paused(), back.reported, back.published ], [ true, 1, [] ],
+			'while the queue still waits, the report says why, and nothing is published' );
+
+		// The ticked files answer it the same way when none of them can go.
+		var ticked = pumpState( [ undescribed( 'c' ), undescribed( 'd' ) ], true );
+		ticked.sessionLost = true;
+		ticked.prestash = true;
+		ticked.ticked = [ 'c' ];
+		var g = pressHarness( ticked );
+		g.press();
+		assert.deepStrictEqual(
+			[ g.sessionLost(), lastDrawn( ticked ), g.sentAhead(), g.paused(), ticked.published ],
+			[ false, 'logged in', [ 'c', 'd' ], true, [] ],
+			'THE BUG: only a ticked file that could go answered it' );
+		assert.ok( /^None of the ticked files can go yet/.test( ticked.notices[ 0 ] ),
+			ticked.notices.join( ' | ' ) );
+
+		// A press that starts the queue answers it as it always did.
+		var ready = pumpState( [ pumpFile( 'e' ) ], true );
+		ready.sessionLost = true;
+		var go = pressHarness( ready );
+		go.press();
+		assert.deepStrictEqual( [ go.sessionLost(), go.paused(), ready.published ],
+			[ false, false, [ 'e' ] ] );
+
+		// While the queue runs the press is Pause, and answers nothing. A dead
+		// session always leaves the queue waiting, so this is set up by hand.
+		var running = pumpState( [ pumpFile( 'f' ) ], false );
+		running.sessionLost = true;
+		var pause = pressHarness( running );
+		pause.press();
+		assert.deepStrictEqual( [ pause.paused(), pause.sessionLost() ], [ true, true ] );
+	} );
 
 t( 'and it publishes while the queue is waiting, which is the whole point',
 	function () {
