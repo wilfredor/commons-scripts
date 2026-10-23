@@ -5306,14 +5306,32 @@ t( 'a language Commons has no template for is not offered, and is taken back', f
 		value: 'es', written: [],
 		notice: 'A description needs a language code, so es was put back.'
 	}, 'THE BUG: the box stayed empty and the file went out as English' );
-	// Typed into and emptied again, the file is given the last real code
-	// while the box is empty, and that is the one that comes back.
+	// Typed into and emptied again, the box goes back to the code its
+	// placeholder showed all along, and the file, given fr on the way, is
+	// given that code again. Found in review on 2026-10-23, when fr came
+	// back while the box had been saying es.
 	lang.fire( 'focus' );
+	var promised = lang.$input.attr( 'placeholder' );
 	lang.type( 'fr' );
 	lang.setValue( '' );
 	lang.fire( 'blur' );
-	assert.deepStrictEqual( { value: lang.getValue(), lastGood: lang.lastGood },
-		{ value: 'fr', lastGood: 'fr' }, 'the box and the file agree' );
+	assert.deepStrictEqual( { promised: promised, value: lang.getValue(),
+		file: said[ said.length - 1 ], notice: row.notices[ row.notices.length - 1 ] },
+	{ promised: 'es', value: 'es', file: 'es',
+		notice: 'A description needs a language code, so es was put back.' },
+	'THE BUG: the box said es while it was empty, and fr came back' );
+	// Unless Commons has turned that code down. Then the last good one the
+	// edit took stays, as before.
+	var refused = languageBoxHarness( { es: 'español', fr: 'français',
+			'es-419': 'español de América Latina' } ),
+		gone = refused.box( 'es-419' );
+	gone.needsCode = true;
+	refused.answer( { Es: true, Fr: true, 'Es-419': false } );
+	gone.fire( 'focus' );
+	gone.type( 'fr' );
+	gone.setValue( '' );
+	gone.fire( 'blur' );
+	assert.strictEqual( gone.getValue(), 'fr', 'no going back to a red link' );
 	// In Settings and in a preset an empty box is an answer, and stays.
 	var settingsBox = row.box( 'es' );
 	settingsBox.fire( 'focus' );
@@ -5355,7 +5373,8 @@ t( 'a code Commons turns down after the box took it is still taken back when the
 	}, 'THE BUG: the box stayed on es-419 under a warning that suggested es' );
 
 	// Emptied by hand instead, the file was given es-419 while the box was
-	// empty. What is put back is the good code, and it is written.
+	// empty. What is put back is the code the box started from, which its
+	// placeholder showed, and it is written.
 	var e = languageBoxHarness( spanish ),
 		given = [],
 		emptied = e.box( 'en' );
@@ -5372,8 +5391,8 @@ t( 'a code Commons turns down after the box took it is still taken back when the
 		value: emptied.getValue(), file: given.slice( -2 ),
 		said: e.notices[ e.notices.length - 1 ]
 	}, {
-		value: 'es', file: [ 'es-419', 'es' ],
-		said: 'A description needs a language code, so es was put back.'
+		value: 'en', file: [ 'es-419', 'en' ],
+		said: 'A description needs a language code, so en was put back.'
 	}, 'nor is a code Commons turned down put back into an emptied box' );
 
 	// Where empty is an answer, a code picked out of an empty box goes back
@@ -5402,6 +5421,21 @@ t( 'a code Commons turns down after the box took it is still taken back when the
 	fresh.fire( 'blur' );
 	assert.deepStrictEqual( { value: fresh.getValue(), said: d.notices },
 		{ value: 'es-419', said: [] }, 'nothing to go back to, so nothing is promised' );
+
+	// A box clicked and left without a key keeps the codes of the edit
+	// before, whatever is written into it afterwards. Found in review on
+	// 2026-10-23: the click alone started the list again.
+	var r = languageBoxHarness( spanish ),
+		clicked = r.box( 'en' );
+	clicked.fire( 'focus' );
+	clicked.type( 'es-419' );
+	clicked.fire( 'blur' );
+	clicked.fire( 'focus' );
+	clicked.fire( 'blur' );
+	clicked.setValue( 'xx' );              // written into it, not typed
+	r.answer( answered );
+	assert.strictEqual( clicked.takeBackTo(), 'es',
+		'THE BUG: there was nothing left to go back to' );
 } );
 
 /* ------------------------------------------------------------------ log */
@@ -10688,8 +10722,10 @@ t( 'what the Settings language box is left saying reaches the Default preset, un
 	{ carried: 'es-419', preset: 'es', stored: 'es' },
 	'a late answer takes back a code the preset already has' );
 	// And an answer that lands while the caret is back in the box is acted
-	// on when the box is left, typed in or not. Nothing good was held
-	// before es-419 this time, so the box goes back to empty.
+	// on when the box is left, typed in or not, going back to the same es
+	// as in every case above. Found in review on 2026-10-23. The click had
+	// started the list of codes again with es-419 alone, so the box went to
+	// empty and the Default preset lost its language.
 	var refocused = settingsLanguageHarness( 'en' );
 	refocused.box.fire( 'focus' );
 	refocused.box.type( 'es-419' );
@@ -10700,8 +10736,9 @@ t( 'what the Settings language box is left saying reaches the Default preset, un
 	refocused.box.fire( 'blur' );
 	refocused.wait();
 	assert.deepStrictEqual( { box: refocused.box.getValue(),
-		named: 'lang' in refocused.preset.meta, stored: refocused.settings.lang },
-	{ box: '', named: false, stored: '' }, 'an answer that lands under the caret is not lost' );
+		preset: refocused.preset.meta.lang, stored: refocused.settings.lang },
+	{ box: 'es', preset: 'es', stored: 'es' },
+	'THE BUG: the box went to empty and the preset lost its language' );
 
 	// Only a code chosen here. A preset given es-419 somewhere else is shown
 	// and marked, and not rewritten by the answer.

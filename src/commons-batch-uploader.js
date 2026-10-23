@@ -1299,14 +1299,33 @@
 		// something else", so there it stays allowed.
 		input.needsCode = false;
 		var askTimer = null,
-			// What the box held when it took the caret, then every code it
-			// took while it had it, oldest first. See takeBackTo().
-			held = [ input.getValue() ];
+			// What the box held when the edit began, then every code it took
+			// since, oldest first. See takeBackTo().
+			held = [ input.getValue() ],
+			// The caret came in and nothing has been typed yet. See begin().
+			restart = false;
 
 		function move( value ) {
 			input.moving = true;
 			input.setValue( value );
 			input.moving = false;
+		}
+
+		/**
+		 * Start the list of codes again, at the first key and not at the click.
+		 *
+		 * Found in review on 2026-10-23. Commons can answer about a code after
+		 * the box was left and clicked again. The click had started the list
+		 * again with that code alone, so there was nothing to go back to, and
+		 * the box in Settings went to empty, which took the language out of
+		 * the Default preset. A box clicked and left without a key is where
+		 * the last edit left it, and so are the codes that edit went through.
+		 */
+		function begin() {
+			if ( restart ) {
+				restart = false;
+				held = [ input.restoreTo ];
+			}
 		}
 
 		/** Whether a code is one the box may go back to, as far as is known now. */
@@ -1477,6 +1496,7 @@
 				// it was given, so leaving it is a decision rather than a
 				// change of mind and nothing is put back.
 				input.touched = true;
+				begin();
 			}
 			// Typed, not chosen: a code has no spaces, no capitals and no
 			// punctuation beyond the hyphen, so none of that gets in.
@@ -1518,7 +1538,7 @@
 			input.editing = true;
 			input.touched = false;
 			input.restoreTo = input.getValue();
-			held = [ input.restoreTo ];
+			restart = true;
 			if ( input.restoreTo ) {
 				input.wasPlaceholder = input.$input.attr( 'placeholder' );
 				move( '' );
@@ -1538,6 +1558,7 @@
 		} );
 		input.$input.on( 'blur', function () {
 			input.editing = false;
+			restart = false;
 			if ( input.wasPlaceholder !== undefined ) {
 				input.$input.attr( 'placeholder', input.wasPlaceholder );
 				input.wasPlaceholder = undefined;
@@ -1583,7 +1604,18 @@
 					// took it, and the edit went through a good one. That one
 					// goes back instead, and is written, since the file was
 					// given the other while the box was empty.
+					//
+					// And first of all the code the box held when it took the
+					// caret, which its placeholder showed for the whole edit.
+					// Found in review on 2026-10-23. Clicked on es, typed fr
+					// and erased it, the box was left with fr, because the
+					// file had been given fr on the way, while the box had
+					// been saying es. Erasing what was typed now takes the
+					// box back to where it was, and that is written.
 					var put = back && !good( input.lastGood ) ? back : input.lastGood;
+					if ( good( input.restoreTo ) ) {
+						put = input.restoreTo;
+					}
 					mw.notify( 'A description needs a language code, so ' +
 						put + ' was put back.', { type: 'warn' } );
 					if ( put === input.lastGood ) {
