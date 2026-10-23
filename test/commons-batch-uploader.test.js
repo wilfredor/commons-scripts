@@ -2187,7 +2187,9 @@ function copyPanelHarness( state ) {
 			'\tfunction selectedJobs() {' ),
 		cut( '\tfunction metaWritable( job ) {',
 			'\t/** The ticked files that can still be written to. */' ),
-		cut( '\t\tdlg.applyProblemFilter = function () {',
+		// The filter unticks what it hides through this.
+		cut( '\tvar tickedByTool = false;', '\t/**\n\t * One file in the batch.' ),
+		cut( '\t\tdlg.applyProblemFilter = function ( keepFocused ) {',
 			'\t\tdlg.onlyProblems.on( \'change\'' ),
 		'return { CopyPanel: CopyPanel, dlg: dlg,',
 		'    showCause: function ( key ) { causeShown = key; } };'
@@ -12875,8 +12877,10 @@ t( 'the files that will not go are marked without being asked for', function () 
 		'a file being typed into is not called a problem while it settles' );
 	// Shown only when it would actually hide something: on a fresh batch every
 	// file is held, because nothing has been described yet, so it used to
-	// appear in the first second and filter to the whole list.
-	assert.ok( /onlyProblems\.toggle\( held\.length > 0 && held\.length < jobs\.length \)/
+	// appear in the first second and filter to the whole list. Or while it is
+	// on, since 2026-10-23, because a filter hidden while on cannot be
+	// switched off. The groups after this one run it.
+	assert.ok( /onlyProblems\.toggle\( dialog\.onlyProblems\.getValue\(\) \|\|\s*\( held\.length > 0 && held\.length < jobs\.length \) \)/
 		.test( mark ) && /'file that will not go'/.test( mark ),
 	'the filter appears by itself, saying how many, and only when it filters' );
 	// Run from updateSummary, which already runs on everything worth noticing.
@@ -12884,10 +12888,12 @@ t( 'the files that will not go are marked without being asked for', function () 
 		source.indexOf( 'function onWorkspacePage' ) );
 	assert.ok( /markHeldBack\(\);/.test( sum ) );
 	// The report Publish runs when nothing can go may take the flags over,
-	// because it marks cautions the continuous rule does not, such as a file
-	// with no categories at all. It gives them back when the filter is
-	// switched off or the batch changes. The duplicate check was the other
-	// one, and it went with the Find menu on 2026-09-25.
+	// and its filter with them, which it offers even when every file is held.
+	// It never marked the files with no categories, which is what this said
+	// until 2026-10-23. It gives the flags back when the filter is switched
+	// off, when files are added, and at the first redraw that would mark
+	// other files, which the group after this one runs. The duplicate check
+	// was the other one, and it went with the Find menu on 2026-09-25.
 	assert.strictEqual( ( source.match( /flagsFromCheck = true;/g ) || [] ).length, 1,
 		'the report Publish runs, and nothing else' );
 	assert.ok( /if \( !on \)[\s\S]{0,200}flagsFromCheck = false/.test( source ),
@@ -12895,6 +12901,364 @@ t( 'the files that will not go are marked without being asked for', function () 
 	assert.ok( /flagsFromCheck = false;\s*\/\/ a check's answer is about the old list/
 		.test( source ), 'and so does adding files' );
 } );
+
+/*
+ * The problem filter and the ticks under it, run rather than read.
+ *
+ * Which rows the filter shows, which ticks it takes away, when it switches
+ * itself off and what a shift-click ticks are decided by markHeldBack(),
+ * markOffenders(), applyProblemFilter() and the toggle's change handler, by
+ * the report Publish gives when nothing can go, by the group and naming
+ * buttons in the bar, by the box above the list and by the box on each row.
+ * All of them are cut out of the source. The widgets are stand-ins that do
+ * what OOUI does where it matters here. A box and the toggle emit 'change'
+ * only when their value changes, a box reads its input again before saying
+ * whether it is ticked, and toggle() is whether a widget is seen, not
+ * whether it is pressed.
+ *
+ * eligibleSoon reads `ok` off the job, so a test says which files are held,
+ * and the bar's cause is read off `cause`. updateSummary() runs
+ * markHeldBack(), which is the part of it these depend on. Where the focus
+ * is, and when a row's timer fires, are the test's to decide.
+ */
+function filterHarness( state ) {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	function emitter( target ) {
+		var handlers = {};
+		target.on = function ( type, fn ) {
+			( handlers[ type ] = handlers[ type ] || [] ).push( fn );
+			return target;
+		};
+		target.emit = function ( type ) {
+			var args = [].slice.call( arguments, 1 );
+			( handlers[ type ] || [] ).slice().forEach( function ( fn ) {
+				fn.apply( target, args );
+			} );
+			return target;
+		};
+		return target;
+	}
+	function checkbox() {
+		var box = emitter( { selected: false, input: false, clicks: [] } );
+		box.$input = { on: function ( type, fn ) {
+			box.clicks.push( fn );
+		} };
+		box.$element = {};
+		box.setSelected = function ( on ) {
+			box.input = !!on;
+			if ( box.selected !== !!on ) {
+				box.selected = !!on;
+				box.emit( 'change', box.selected );
+			}
+			return box;
+		};
+		box.isSelected = function () {
+			if ( box.selected !== box.input ) {
+				box.setSelected( box.input );
+			}
+			return box.selected;
+		};
+		// A hand on the box. The input flips, the click handlers run, and
+		// OOUI reads the input again from a timeout.
+		box.press = function ( shift ) {
+			box.input = !box.input;
+			box.clicks.forEach( function ( fn ) {
+				fn( { shiftKey: !!shift } );
+			} );
+			box.setSelected( box.input );
+		};
+		return box;
+	}
+	function toggleButton() {
+		var button = emitter( { value: false, visible: false, label: '' } );
+		button.getValue = function () {
+			return button.value;
+		};
+		button.setValue = function ( value ) {
+			if ( button.value !== !!value ) {
+				button.value = !!value;
+				button.emit( 'change', button.value );
+			}
+			return button;
+		};
+		button.toggle = function ( show ) {
+			button.visible = show === undefined ? !button.visible : !!show;
+			return button;
+		};
+		button.setLabel = function ( label ) {
+			button.label = label;
+			return button;
+		};
+		return button;
+	}
+	// A row's panel. The node knows which panel it belongs to, which is all
+	// contains() is asked here, and `left` is what it does on focusout.
+	function panel() {
+		var el = { shown: true, left: null };
+		el[ 0 ] = { contains: function ( node ) {
+			return !!node && node.inside === el;
+		} };
+		el.toggle = function ( on ) {
+			el.shown = !!on;
+			return el;
+		};
+		el.is = function ( what ) {
+			return what === ':visible' && el.shown;
+		};
+		el.toggleClass = function () {
+			return el;
+		};
+		el.on = function ( type, fn ) {
+			el.left = fn;
+			return el;
+		};
+		el.off = function () {
+			el.left = null;
+			return el;
+		};
+		return el;
+	}
+	state.saved = [];
+	state.notices = [];
+	state.timers = [];
+	state.expanded = [];
+	state.document = { activeElement: null };
+	var env = {
+		lib: lib, state: state, panel: panel, checkbox: checkbox,
+		toggleButton: toggleButton, emitter: emitter,
+		OO: { ui: { CheckboxInputWidget: function () {
+			return checkbox();
+		} } },
+		window: { getSelection: function () {
+			return { removeAllRanges: function () {} };
+		} },
+		mw: { notify: function ( text ) {
+			state.notices.push( String( text ) );
+		} },
+		setTimeout: function ( fn ) {
+			state.timers.push( fn );
+		}
+	};
+	var h = new Function( 'env', [
+		'var lib = env.lib, state = env.state, OO = env.OO, window = env.window,',
+		'    document = state.document, setTimeout = env.setTimeout, mw = env.mw,',
+		'    jobs = state.jobs, rows = {}, blobs = {}, STATES = lib.STATES,',
+		'    plural = lib.plural, publishPlan = lib.publishPlan,',
+		'    describeReport = lib.describeReport, causeShown = "",',
+		'    lastTicked = null, dialog = null;',
+		'function eligibleSoon( job ) { return !!job.ok; }',
+		'function causeOf( job ) { return job.cause ? { key: job.cause } : null; }',
+		'function saveJob( job ) { state.saved.push( job.id ); }',
+		'function updateSummary() { markHeldBack(); }',
+		'function focusJob( job ) { state.focusedJob = job.id; }',
+		'function checkTemplates() {}',
+		'function validateBatch() { return state.report; }',
+		cut( '\tvar tickedByTool = false;', '\t/**\n\t * One file in the batch.' ),
+		cut( '\tfunction shownByFilter( job ) {',
+			'\t/**\n\t * Whether a file has anything worth copying onto other files.' ),
+		'function Row( job ) {',
+		'    var row = this;',
+		'    this.job = job;',
+		cut( '\t\tthis.check = new OO.ui.CheckboxInputWidget( { selected: false } );',
+			'\t\tthis.title = new OO.ui.LabelWidget( { label: job.name } );' ),
+		'    this.panel = { $element: env.panel() };',
+		'    this.setExpanded = function () { state.expanded.push( job.id ); };',
+		'}',
+		cut( '\tfunction markHeldBack() {',
+			'\t/** Scroll a row into view and let it catch the eye for a moment. */' ),
+		'var dlg = dialog = { onlyProblems: env.toggleButton(),',
+		'    headSelectAll: env.checkbox(),',
+		'    renameButton: { emit: function () { state.naming = true; } } };',
+		cut( '\t\tdlg.applyProblemFilter = function ( keepFocused ) {',
+			'\t\tdlg.clearButton = new OO.ui.ButtonWidget( {' ),
+		cut( '\t\tdlg.headSelectAll.on( \'change\', function () {',
+			'\t\t// The bin stands beside the select-all box' ),
+		// The bar's "Show these N", and its "Name them from one pattern".
+		'function group( key ) {',
+		'    var button = env.emitter( {} ), g = { key: key };',
+		cut( '\t\t\t\tbutton.on( \'click\', function () {',
+			'\t\t\t\tdialog.notice.$element.append( button.$element );' ),
+		'    button.emit( "click" );',
+		'}',
+		'function remedy( key ) {',
+		'    var doIt = env.emitter( {} ), g = { key: key },',
+		'        fix = { ticks: true, button: "renameButton" };',
+		cut( '\t\t\t\t\tdoIt.on( \'click\', function () {',
+			'\t\t\t\t\tdialog.notice.$element.append( doIt.$element );' ),
+		'    doIt.emit( "click" );',
+		'}',
+		'jobs.forEach( function ( job ) { rows[ job.id ] = new Row( job ); } );',
+		'return { dlg: dlg, rows: rows, redraw: markHeldBack, report: reportWhyNothingGoes,',
+		'    group: group, remedy: remedy,',
+		'    fromCheck: function () { return flagsFromCheck; } };'
+	].join( '\n' ) )( env );
+	function ids( test ) {
+		return state.jobs.filter( test ).map( function ( job ) {
+			return job.id;
+		} );
+	}
+	h.job = function ( id ) {
+		return state.jobs.filter( function ( job ) {
+			return job.id === id;
+		} )[ 0 ];
+	};
+	h.shown = function () {
+		return ids( function ( job ) {
+			return h.rows[ job.id ].panel.$element.shown;
+		} );
+	};
+	h.flagged = function () {
+		return ids( function ( job ) {
+			return !!job.flagged;
+		} );
+	};
+	h.ticked = function () {
+		return ids( function ( job ) {
+			return h.rows[ job.id ].check.isSelected();
+		} );
+	};
+	h.asked = function () {
+		return ids( function ( job ) {
+			return !!job.publishNow;
+		} );
+	};
+	// A file put right, which is a keystroke, a pump and then a redraw.
+	h.describe = function ( id ) {
+		h.job( id ).ok = true;
+		h.job( id ).cause = null;
+		h.redraw();
+	};
+	// The focus goes into a row, or out of all of them with null. The row it
+	// leaves hears it as a browser tells it, and the timers then run.
+	h.focus = function ( id ) {
+		var was = state.document.activeElement,
+			$left = was && was.inside;
+		state.document.activeElement = { inside: id ? h.rows[ id ].panel.$element : null };
+		if ( $left && $left.left ) {
+			$left.left();
+		}
+		state.timers.splice( 0 ).forEach( function ( fn ) {
+			fn();
+		} );
+	};
+	return h;
+}
+
+/** Files j0 to jN, every one ready but those `held` names, with their cause. */
+function filterJobs( n, held ) {
+	var list = [];
+	for ( var i = 0; i < n; i++ ) {
+		list.push( { id: 'j' + i, state: 'new', meta: {}, ok: !held[ i ],
+			cause: held[ i ] || null } );
+	}
+	return list;
+}
+
+/** A report from validateBatch() with only the lists given filled in. */
+function reportOf( lists ) {
+	var report = { noDescription: [], nameTaken: [], noCategories: [],
+		notLoaded: [], clashing: [], unacceptable: [], noLicense: [],
+		missingTemplate: [], missingLanguage: [], missingLicence: [],
+		noSource: [], deletedName: [], notReady: [] };
+	Object.keys( lists ).forEach( function ( key ) {
+		report[ key ] = lists[ key ];
+	} );
+	return report;
+}
+
+t( 'describing the last file the filter shows brings the list back, and the filter is never hidden while on',
+	function () {
+		// Found 2026-10-23. Ten files, eight described, so the filter offered
+		// the two that would not go and the user pressed it. Describing the
+		// second unmarked the last one, so the filter, still on, hid every
+		// row, and markHeldBack then hid the filter while it was pressed.
+		// The list stayed empty with no control to bring it back, though
+		// Publish still offered ten files.
+		var state = { jobs: filterJobs( 10, { 8: 'nodesc', 9: 'nodesc' } ) },
+			h = filterHarness( state );
+		h.redraw();
+		assert.deepStrictEqual( [ h.dlg.onlyProblems.visible, h.dlg.onlyProblems.label ],
+			[ true, 'Show only the 2 files that will not go' ] );
+		h.dlg.onlyProblems.setValue( true );
+		assert.deepStrictEqual( h.shown(), [ 'j8', 'j9' ] );
+		h.describe( 'j8' );
+		assert.deepStrictEqual( h.shown(), [ 'j9' ], 'a file put right leaves the filter' );
+		h.describe( 'j9' );
+		assert.deepStrictEqual( [ h.shown().length, h.dlg.onlyProblems.getValue(),
+			h.dlg.onlyProblems.visible ], [ 10, false, false ],
+		'THE BUG: no row was shown, and the filter was hidden while still on' );
+
+		// The bar's groups switch it on even when every file is held, which is
+		// when the filter is not offered, and it then stayed hidden while on.
+		var all = { jobs: filterJobs( 6, { 0: 'nodesc', 1: 'nodesc', 2: 'nodesc',
+				3: 'nodesc', 4: 'nolicence', 5: 'nolicence' } ) },
+			g = filterHarness( all );
+		g.redraw();
+		assert.strictEqual( g.dlg.onlyProblems.visible, false,
+			'a fresh batch, every file held, is not accused of anything while it is off' );
+		g.group( 'nodesc' );
+		g.redraw();
+		assert.deepStrictEqual( [ g.shown(), g.dlg.onlyProblems.getValue(),
+			g.dlg.onlyProblems.visible ], [ [ 'j0', 'j1', 'j2', 'j3' ], true, true ],
+		'THE BUG: on and hidden, with no way back to the whole list' );
+		[ 'j0', 'j1', 'j2', 'j3', 'j4', 'j5' ].forEach( g.describe );
+		assert.deepStrictEqual( [ g.shown().length, g.dlg.onlyProblems.getValue(),
+			g.dlg.onlyProblems.visible ], [ 6, false, false ],
+		'and once nothing is held the whole list is back' );
+	} );
+
+t( 'the flags a check took go back to the continuous rule once the batch changes',
+	function () {
+		// Found 2026-10-23. Publish found nothing to send in ten files with no
+		// description, said why and marked all ten. Seven were then described,
+		// and all ten stayed marked under a filter still offering ten, with
+		// Publish saying it would send seven, because only adding files or
+		// switching the filter off gave the flags back.
+		var none = {};
+		for ( var i = 0; i < 10; i++ ) {
+			none[ i ] = 'nodesc';
+		}
+		var state = { jobs: filterJobs( 10, none ) },
+			h = filterHarness( state );
+		state.report = reportOf( { noDescription: state.jobs.slice() } );
+		h.report();
+		h.redraw();
+		assert.deepStrictEqual( [ h.flagged().length, h.dlg.onlyProblems.visible,
+			h.dlg.onlyProblems.label ], [ 10, true, 'Show only the 10 files needing attention' ],
+		'its answer stands while nothing has changed' );
+		[ 'j0', 'j1', 'j2', 'j3', 'j4', 'j5', 'j6' ].forEach( h.describe );
+		assert.deepStrictEqual( [ h.flagged(), h.dlg.onlyProblems.label, h.fromCheck() ],
+			[ [ 'j7', 'j8', 'j9' ], 'Show only the 3 files that will not go', false ],
+			'THE BUG: all ten stayed marked, and the filter offered ten' );
+
+		// Publish pressed while a copied description was still settling. The
+		// report found nothing, hid the filter and took the flags all the same,
+		// so nothing was marked again for the rest of the session, and a group
+		// pressed in the bar later showed an empty list.
+		var quiet = { jobs: filterJobs( 10, {} ) },
+			q = filterHarness( quiet );
+		quiet.report = reportOf( {} );
+		q.report();
+		q.redraw();
+		[ 'j1', 'j2', 'j3', 'j4' ].forEach( function ( id ) {
+			q.job( id ).ok = false;
+			q.job( id ).cause = 'nodesc';
+		} );
+		q.redraw();
+		assert.deepStrictEqual( [ q.flagged(), q.dlg.onlyProblems.visible ],
+			[ [ 'j1', 'j2', 'j3', 'j4' ], true ],
+			'THE BUG: none of them was marked and no filter was offered' );
+		q.group( 'nodesc' );
+		assert.deepStrictEqual( q.shown(), [ 'j1', 'j2', 'j3', 'j4' ],
+			'THE BUG: the group showed an empty list' );
+	} );
 
 t( 'the toolbar says the four things it can do, and nothing twice', function () {
 	// Reported 2026-09-25, all of it the same complaint: a control that says
@@ -13381,6 +13745,45 @@ t( 'the filter never hides a ticked file from the user who ticks it', function (
 		source.indexOf( "dlg.headSelectAll.on( 'change'" ) + 700 );
 	assert.ok( /is\( ':visible' \)/.test( all ),
 		'select-all means the rows on screen, not the ones behind the filter' );
+} );
+
+t( 'the row being typed into stays on screen until the focus leaves it', function () {
+	// Found 2026-10-23. With the filter on, one keystroke into the
+	// description of a file held only for lacking one was enough for it to
+	// stop being held, and the marking hid its row under the caret. A field
+	// that is hidden loses the focus, so the rest of the sentence went
+	// nowhere and the file kept a description one letter long.
+	var state = { jobs: filterJobs( 10, { 3: 'nodesc', 8: 'nodesc', 9: 'nodesc' } ) },
+		h = filterHarness( state );
+	h.redraw();
+	h.dlg.onlyProblems.setValue( true );
+	h.rows.j8.check.press();
+	h.focus( 'j8' );
+	h.describe( 'j8' );                      // the first keystroke
+	assert.deepStrictEqual( [ h.shown(), h.rows.j8.filteredOut, h.rows.j8.check.isSelected() ],
+		[ [ 'j3', 'j8', 'j9' ], false, true ],
+		'THE BUG: the row went from under the caret, and its tick with it' );
+	h.redraw();                              // the keystrokes after it move nothing
+	h.focus( 'j8' );                         // from one of its fields to the next
+	assert.deepStrictEqual( h.shown(), [ 'j3', 'j8', 'j9' ],
+		'it stays while it is being worked in' );
+	// A file that comes to need attention still shows at once, which is
+	// what making the filter follow the flags was for.
+	h.job( 'j5' ).ok = false;
+	h.redraw();
+	assert.deepStrictEqual( h.shown(), [ 'j3', 'j5', 'j8', 'j9' ],
+		'a row that starts to need attention is shown at once' );
+	// Leaving it is when it goes, by the rule it was kept from.
+	h.focus( 'j9' );
+	assert.deepStrictEqual( [ h.shown(), h.rows.j8.filteredOut, h.rows.j8.check.isSelected() ],
+		[ [ 'j3', 'j5', 'j9' ], true, false ], 'and it goes when the focus leaves it' );
+	// Pressing the filter, or a group in the bar, is the whole rule wherever
+	// the focus happens to be.
+	h.describe( 'j9' );
+	assert.deepStrictEqual( h.shown(), [ 'j3', 'j5', 'j9' ], 'kept while it has the focus' );
+	h.dlg.applyProblemFilter();
+	assert.deepStrictEqual( h.shown(), [ 'j3', 'j5' ],
+		'a press of the filter applies all of it' );
 } );
 
 t( 'a file removed while publishing is really stopped', function () {
@@ -17008,6 +17411,94 @@ t( 'a shift-click ticks a range and leaves no text selected behind it', function
 		'shift-clicking across a list also selects the text in it' );
 } );
 
+t( 'a shift-click ticks only the rows the filter is showing', function () {
+	// Found 2026-10-23. With the filter showing three rows, ticking the first
+	// and shift-clicking the last ticked every hidden file between them too,
+	// and the next Publish, rename or bin acted on all of them.
+	var state = { jobs: filterJobs( 10, { 0: 'nodesc', 5: 'nodesc', 9: 'nodesc' } ) },
+		h = filterHarness( state );
+	h.redraw();
+	h.dlg.onlyProblems.setValue( true );
+	h.rows.j0.check.press();
+	h.rows.j9.check.press( true );
+	assert.deepStrictEqual( h.ticked(), [ 'j0', 'j5', 'j9' ],
+		'THE BUG: the seven hidden between them were ticked as well' );
+	// And back the same way, which leaves the hidden rows as they were.
+	h.rows.j0.check.press();
+	h.rows.j9.check.press( true );
+	assert.deepStrictEqual( h.ticked(), [], 'a shift-click unticks the range it shows' );
+	// With the filter off every row is on screen, so the range is all of it.
+	h.dlg.onlyProblems.setValue( false );
+	h.rows.j2.check.press();
+	h.rows.j6.check.press( true );
+	assert.deepStrictEqual( h.ticked(), [ 'j2', 'j3', 'j4', 'j5', 'j6' ],
+		'with the filter off, the whole range' );
+} );
+
+t( 'a tick the tool takes away leaves a file Publish was asked for still asked for',
+	function () {
+		// Found 2026-10-23. Thirty files ticked and Publish pressed with the
+		// queue waiting. They go one after another, so the files after the
+		// first waited with the request on them, and opening the filter to
+		// look at the two that could not go unticked the rest. Each untick
+		// went through the handler that takes the request back, so once the
+		// first file had landed nothing more went, and nothing said why.
+		var state = { jobs: filterJobs( 10, { 8: 'name', 9: 'name' } ) },
+			h = filterHarness( state ),
+			going = [ 'j0', 'j1', 'j2', 'j3', 'j4', 'j5', 'j6', 'j7' ];
+		h.redraw();
+		state.jobs.forEach( function ( job ) {
+			h.rows[ job.id ].check.press();
+		} );
+		// What "Publish the ticked files" does with the eight that can go.
+		going.forEach( function ( id ) {
+			h.job( id ).publishNow = true;
+		} );
+		h.dlg.onlyProblems.setValue( true );
+		assert.deepStrictEqual( [ h.ticked(), h.asked() ], [ [ 'j8', 'j9' ], going ],
+			'THE BUG: hiding the eight unticked them, and that withdrew all eight' );
+
+		// The bar's naming remedy ticks the files of its cause and unticks
+		// every other one, which is not a refusal either.
+		h.dlg.onlyProblems.setValue( false );
+		going.forEach( function ( id ) {
+			h.rows[ id ].check.press();
+		} );
+		h.remedy( 'name' );
+		assert.deepStrictEqual( [ h.ticked(), h.asked(), !!state.naming ],
+			[ [ 'j8', 'j9' ], going, true ], 'THE BUG: naming two files withdrew eight' );
+
+		// Switching the filter resets the box above the list, which unticks
+		// every row on screen when it was ticked. A file asked for whose name
+		// was then refused is one of those rows.
+		h.job( 'j7' ).ok = false;
+		h.job( 'j7' ).cause = 'name';
+		h.redraw();
+		h.dlg.onlyProblems.setValue( true );
+		h.dlg.headSelectAll.press();
+		assert.deepStrictEqual( h.ticked(), [ 'j7', 'j8', 'j9' ] );
+		h.dlg.onlyProblems.setValue( false );
+		assert.deepStrictEqual( [ h.ticked(), h.asked() ], [ [], going ],
+			'THE BUG: switching the filter off withdrew it' );
+
+		// A hand still says no, on one box, across a shift-click range and on
+		// the box above the list.
+		h.rows.j0.check.press();
+		h.rows.j0.check.press();
+		assert.strictEqual( h.job( 'j0' ).publishNow, false, 'one box unticked by hand' );
+		[ 'j1', 'j2', 'j3' ].forEach( function ( id ) {
+			h.rows[ id ].check.press();
+		} );
+		h.rows.j1.check.press();
+		h.rows.j3.check.press( true );
+		assert.deepStrictEqual( h.asked(), [ 'j4', 'j5', 'j6', 'j7' ],
+			'a range unticked with a shift-click' );
+		h.dlg.headSelectAll.press();
+		h.dlg.headSelectAll.press();
+		assert.deepStrictEqual( [ h.ticked(), h.asked() ], [ [], [] ],
+			'and the box above the list unticked by hand' );
+	} );
+
 t( 'nothing opens the whole batch at once', function () {
 	// A mass-expand only ever existed because something else opened every
 	// offending row: first "Check batch", then the report that replaced it.
@@ -17029,6 +17520,40 @@ t( 'nothing opens the whole batch at once', function () {
 		'it opens the row it focuses, so the advice and the screen agree' );
 	assert.ok( report.indexOf( 'focusJob( offenders[ 0 ] )' ) !== -1,
 		'and it still takes the user there' );
+} );
+
+t( 'the report Publish gives counts a file with two problems once', function () {
+	// Found 2026-10-23. A camera folder of six files whose names Commons
+	// refuses, none of them described yet. Each was in two of the report's
+	// lists, so the filter offered the 12 files needing attention in a list
+	// of six.
+	var six = {};
+	for ( var i = 0; i < 6; i++ ) {
+		six[ i ] = 'name';
+	}
+	var state = { jobs: filterJobs( 6, six ) },
+		h = filterHarness( state );
+	state.report = reportOf( { unacceptable: state.jobs.slice( 4 ),
+		noDescription: state.jobs.slice() } );
+	h.report();
+	assert.deepStrictEqual( [ h.dlg.onlyProblems.label, h.flagged().length ],
+		[ 'Show only the 6 files needing attention', 6 ],
+		'THE BUG: it said 12 over six marked rows' );
+	// Each in the place its first problem gives it, since the first is the
+	// row the user is taken to and the only one opened.
+	assert.deepStrictEqual( [ state.expanded, state.focusedJob ], [ [ 'j4' ], 'j4' ],
+		'the first refused name is the row opened, as before' );
+
+	// One file with two problems is one file, and a filter for one file is
+	// not offered. It was, saying 2, and left on if it was on.
+	var one = { jobs: filterJobs( 1, { 0: 'nolicence' } ) },
+		o = filterHarness( one );
+	one.report = reportOf( { noLicense: one.jobs.slice(), noDescription: one.jobs.slice() } );
+	o.dlg.onlyProblems.setValue( true );
+	o.report();
+	assert.deepStrictEqual( [ o.dlg.onlyProblems.getValue(), o.dlg.onlyProblems.visible,
+		o.dlg.onlyProblems.label ], [ false, false, 'Show only the 1 file needing attention' ],
+	'THE BUG: a filter offered for two files, still on' );
 } );
 
 t( 'the copy panel opens where it was asked for', function () {

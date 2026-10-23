@@ -10790,6 +10790,39 @@
 
 	/* --------------------------------------------------------------- rows */
 
+	/*
+	 * Whether the ticks are being changed by the tool rather than by a hand.
+	 *
+	 * Unticking a file takes back the request to publish it, which is right
+	 * for a hand on the box. Found 2026-10-23. The tool unticks rows as well,
+	 * and each of those went through the same handler. The problem filter
+	 * unticks every row it hides, switching it resets the box above the list,
+	 * and the naming remedy in the bar unticks every file outside its cause.
+	 * With the queue waiting and twenty-seven ticked files still to publish
+	 * one after another, opening the filter to look at the two that could not
+	 * go withdrew the other twenty-seven, and nothing said so.
+	 */
+	var tickedByTool = false;
+
+	/**
+	 * Change ticks as the tool, see tickedByTool.
+	 *
+	 * The old value is put back rather than false, because unticking a row
+	 * redraws, a redraw can filter the list again, and that inner change must
+	 * not end the outer one half way through its rows.
+	 *
+	 * @param {Function} change
+	 */
+	function asTool( change ) {
+		var was = tickedByTool;
+		tickedByTool = true;
+		try {
+			change();
+		} finally {
+			tickedByTool = was;
+		}
+	}
+
 	/**
 	 * One file in the batch. The metadata form is built on first expansion:
 	 * a 300-file batch would otherwise mean building 2000 widgets up front,
@@ -10811,8 +10844,9 @@
 			// down leaves the whole group waiting out its settle window, and
 			// noticing a mistake in that moment and unticking the file is the
 			// clearest way there is of saying no. Without this the file went
-			// up a few seconds later anyway.
-			if ( !row.check.isSelected() && row.job.publishNow ) {
+			// up a few seconds later anyway. Only a hand says it, see
+			// tickedByTool.
+			if ( !row.check.isSelected() && row.job.publishNow && !tickedByTool ) {
 				row.job.publishNow = false;
 				saveJob( row.job );
 			}
@@ -10830,7 +10864,13 @@
 					// deployed OOUI on 2026-08-27.
 					state = row.check.isSelected();
 				jobs.slice( from, to + 1 ).forEach( function ( j ) {
-					if ( rows[ j.id ] ) {
+					// Only the rows on screen. Found 2026-10-23. With the
+					// filter showing three rows, a shift-click from the first
+					// to the last ticked the hundred and fifteen hidden between
+					// them too, and the next Publish, rename or bin took them
+					// all. A hidden row is never ticked, which is why the
+					// filter unticks the rows it hides.
+					if ( rows[ j.id ] && shownByFilter( j ) ) {
 						rows[ j.id ].check.setSelected( state );
 					}
 				} );
@@ -14723,10 +14763,37 @@
 	 * called a problem for the six seconds its metadata is settling.
 	 */
 	function markHeldBack() {
-		if ( !jobs.length || flagsFromCheck ) {
-			return;                          // a check is showing its own answer
+		if ( !jobs.length ) {
+			return;
 		}
 		var held = publishPlan( jobs, eligibleSoon, STATES ).held;
+		// A check's answer stays only while it is still the answer. Found
+		// 2026-10-23. Publish explained why nothing could go and marked ten
+		// files with no description, and once seven had been described all
+		// ten were still marked and the filter still offered ten, because
+		// only adding files or switching the filter off gave the flags back.
+		// A report that found nothing hid the filter and took the flags all
+		// the same, so nothing more was marked for the rest of the session.
+		// So the first redraw that would mark other files than the marked
+		// ones gives the flags back to this rule.
+		if ( flagsFromCheck && held.every( function ( job ) {
+			return job.flagged;
+		} ) && held.length === jobs.filter( function ( job ) {
+			return job.flagged;
+		} ).length ) {
+			return;                          // a check is showing its own answer
+		}
+		flagsFromCheck = false;
+		// Nothing is held back now, so the filter has nothing left to show.
+		// Found 2026-10-23. With it on, describing the last file it showed
+		// hid every row and then hid the filter while it was still pressed,
+		// so the list stayed empty with no control to bring it back. It is
+		// switched off before the flags move, so the rows come back rather
+		// than being hidden and unticked on the way.
+		if ( !held.length && dialog && dialog.onlyProblems &&
+			dialog.onlyProblems.getValue() ) {
+			dialog.onlyProblems.setValue( false );
+		}
 		markOffenders( held );
 		if ( dialog && dialog.onlyProblems ) {
 			// Only when it would actually hide something. On a fresh batch every
@@ -14735,7 +14802,13 @@
 			// that will not go" and filtered to all 150. A filter whose result
 			// is the whole list is not a filter, it is an accusation, and the
 			// ordinary state of a new batch is not a fault.
-			dialog.onlyProblems.toggle( held.length > 0 && held.length < jobs.length );
+			//
+			// And never while it is on. ToggleButtonWidget#toggle changes
+			// whether it is seen, not whether it is pressed, and a group in
+			// the bar switches it on while every file is held, so hiding it
+			// then left no way to switch it off.
+			dialog.onlyProblems.toggle( dialog.onlyProblems.getValue() ||
+				( held.length > 0 && held.length < jobs.length ) );
 			dialog.onlyProblems.setLabel( 'Show only the ' +
 				plural( held.length, 'file that will not go',
 					'files that will not go' ) );
@@ -14785,10 +14858,11 @@
 		} );
 		// The filter shows the flagged rows, so changing which rows are
 		// flagged has to change which rows are shown. Only when something
-		// actually moved, because this runs on every redraw.
+		// actually moved, because this runs on every redraw. The row being
+		// typed into stays until the focus leaves it, see applyProblemFilter.
 		if ( moved && dialog && dialog.applyProblemFilter &&
 			dialog.onlyProblems.getValue() ) {
-			dialog.applyProblemFilter();
+			dialog.applyProblemFilter( true );
 		}
 	}
 
@@ -15173,11 +15247,15 @@
 							var mine = jobs.filter( function ( j ) {
 								return ( causeOf( j ) || {} ).key === g.key;
 							} );
-							jobs.forEach( function ( j ) {
-								if ( rows[ j.id ] ) {
-									rows[ j.id ].check
-										.setSelected( mine.indexOf( j ) !== -1 );
-								}
+							// As the tool, so a file asked for by Publish
+							// stays asked for when its tick goes.
+							asTool( function () {
+								jobs.forEach( function ( j ) {
+									if ( rows[ j.id ] ) {
+										rows[ j.id ].check
+											.setSelected( mine.indexOf( j ) !== -1 );
+									}
+								} );
 							} );
 							mw.notify( 'Ticked ' + plural( mine.length, 'file' ) +
 								'. Type one title for them; a number is added ' +
@@ -16738,8 +16816,10 @@
 		 * marking became continuous this morning the flags change on every
 		 * redraw, so the photograph was stale almost at once.
 		 */
-		dlg.applyProblemFilter = function () {
-			var on = dlg.onlyProblems.getValue();
+		dlg.applyProblemFilter = function ( keepFocused ) {
+			var on = dlg.onlyProblems.getValue(),
+				// What is being typed into, when the marking asks, see below.
+				focused = keepFocused && document.activeElement;
 			jobs.forEach( function ( job ) {
 				if ( !rows[ job.id ] ) {
 					return;
@@ -16750,6 +16830,35 @@
 				// checkable rather than something to take on trust.
 				var mine = !causeShown || ( causeOf( job ) || {} ).key === causeShown,
 					shown = ( !on && !causeShown ) || ( !!job.flagged && mine );
+				// The row the user is typing in stays. Found 2026-10-23. With
+				// the filter on, one keystroke into the description of a file
+				// held only for lacking one was enough for it to stop being
+				// held, and its row was hidden under the caret, which took the
+				// focus and the rest of the sentence with it. Only the
+				// continuous marking asks for this, so pressing the filter or a
+				// group in the bar still applies the whole rule. The row goes
+				// once the focus has left it, which is asked a moment later,
+				// because going from one of its fields to the next leaves the
+				// first one too. Long enough a moment for a click to finish,
+				// since the rows below move up when this one goes, and a
+				// button that moves between its press and its release is not
+				// clicked at all.
+				if ( !shown && focused &&
+					rows[ job.id ].panel.$element[ 0 ].contains( focused ) ) {
+					var $panel = rows[ job.id ].panel.$element;
+					shown = true;
+					$panel.off( 'focusout.cbuKept' )
+						.on( 'focusout.cbuKept', function () {
+							setTimeout( function () {
+								if ( !$panel[ 0 ].contains( document.activeElement ) ) {
+									$panel.off( 'focusout.cbuKept' );
+									if ( dlg.onlyProblems.getValue() ) {
+										dlg.applyProblemFilter( true );
+									}
+								}
+							}, 300 );
+						} );
+				}
 				rows[ job.id ].panel.$element.toggle( shown );
 				// Kept on the row too, because copying down must leave out
 				// exactly the rows this hides. See shownByFilter.
@@ -16757,9 +16866,12 @@
 				// A tick you cannot see is a tick you cannot take back. With
 				// the filter on, the select-all box sat directly above three
 				// visible rows and the bin beside it removed all three
-				// hundred.
+				// hundred. Taken as the tool, so that a file Publish was asked
+				// for is still asked for, see tickedByTool.
 				if ( !shown ) {
-					rows[ job.id ].check.setSelected( false );
+					asTool( function () {
+						rows[ job.id ].check.setSelected( false );
+					} );
 				}
 			} );
 			// The copy panel counts only the rows shown, so what it says it
@@ -16780,7 +16892,11 @@
 				causeShown = '';
 			}
 			dlg.applyProblemFilter();
-			dlg.headSelectAll.setSelected( false );
+			// As the tool. With the box above the list ticked, resetting it
+			// unticks every row on screen, and that is not the user saying no.
+			asTool( function () {
+				dlg.headSelectAll.setSelected( false );
+			} );
 			if ( on ) {
 				var first = jobs.filter( function ( job ) {
 					return job.flagged;
@@ -16835,6 +16951,18 @@
 				// "see the rows" without being told which. Its row is where the
 				// Retry button is.
 				stopped );
+			// Each file once, where its first problem puts it, because the
+			// first is the row the user is taken to. Found 2026-10-23. Six
+			// files with refused names and no description were each counted
+			// twice, so the filter offered the 12 files needing attention in a
+			// list of six, and one file with two problems was given a filter
+			// that is only offered for more than one.
+			var counted = {};
+			offenders = offenders.filter( function ( job ) {
+				var first = !counted[ job.id ];
+				counted[ job.id ] = true;
+				return first;
+			} );
 			markOffenders( offenders );
 			// Only the row it takes you to. Opening all of them meant that a
 			// batch where every file lacked a licence answered one press of
