@@ -7808,13 +7808,22 @@
 	 * explain it. The two belong together: a reason that no longer applies
 	 * cannot go on blocking the file.
 	 *
+	 * The move is written to the log, as setState() writes every other one,
+	 * but only when there is a move, since this runs on every keystroke.
+	 * Found 2026-10-23. The record went from a file stopped to that file
+	 * being published, with nothing in between to say how it was let go.
+	 *
 	 * @param {Object} job
+	 * @return {boolean} whether the file was stopped, so its row is out of date
 	 */
 	function clearError( job ) {
 		job.error = null;
 		if ( job.state === STATES.ERROR ) {
 			job.state = fullyStashed( job ) ? STATES.STASHED : STATES.NEW;
+			logEvent( 'state ' + job.state, null, job.meta.filename );
+			return true;
 		}
+		return false;
 	}
 
 	function setState( job, state ) {
@@ -10897,6 +10906,14 @@
 		} );
 		this.toggle.on( 'click', function () {
 			row.setExpanded( !row.expanded );
+			// A published row shows this button only while its form is open,
+			// see refreshStatus, so the press has folded it for good and the
+			// redraw takes the button away. Like closing its nearby list, that
+			// tells the sweep the row is no longer in use. See settingP18().
+			if ( row.job.state === STATES.DONE ) {
+				row.refreshStatus();
+				tidySoon();
+			}
 		} );
 
 		// Sitting between "edit" and "remove" because that is where the eye
@@ -10985,6 +11002,12 @@
 		// The bytes are already in memory, so this costs one object URL and no
 		// request at all, the file does not need to be on the server yet.
 		this.$thumb = $( '<img>' ).addClass( 'cbu-thumb' ).hide();
+		// Bound once, here, so that every picture the row is given later is
+		// watched by the same handler and never by a second one. See
+		// dropThumb().
+		this.$thumb.on( 'error', function () {
+			row.dropThumb();
+		} );
 
 		// The controls sit in a column of their own on the right, so their
 		// position is the same in every row instead of being a function of how
@@ -11101,12 +11124,38 @@
 			return;
 		}
 		this.objectUrl = URL.createObjectURL( file );
+		// Bytes taken again are a picture of their own, and may draw where
+		// the last ones did not. See dropThumb().
+		this.thumbFailed = false;
 		this.$thumb.attr( 'src', this.objectUrl ).show();
 		if ( this.$big ) {
 			this.$big.attr( 'src', this.objectUrl ).show();
 		}
 		if ( this.$imageCol ) {
 			this.$imageCol.removeClass( 'cbu-no-image' );
+		}
+	};
+
+	/**
+	 * Take the picture off the row when the browser cannot draw it.
+	 *
+	 * Found 2026-10-23. Commons takes TIFF scans and maps, and Chrome and
+	 * Firefox give a .tif the type image/tiff and then cannot draw it, so
+	 * such a row showed the broken-image sign, and its open form kept a
+	 * column for a picture that never came. Safari draws them, which is why
+	 * the browser failing decides and the type does not. The address is
+	 * kept, so bindThumb() does not make another one on every refresh only
+	 * for it to fail again, and the flag is what a form built after this
+	 * reads to leave the column out.
+	 */
+	Row.prototype.dropThumb = function () {
+		this.thumbFailed = true;
+		this.$thumb.hide();
+		if ( this.$big ) {
+			this.$big.hide();
+		}
+		if ( this.$imageCol ) {
+			this.$imageCol.addClass( 'cbu-no-image' );
 		}
 	};
 
@@ -11332,6 +11381,21 @@
 		if ( 'inert' in HTMLElement.prototype ) {
 			this.body.$element[ 0 ].inert = sealed;
 		}
+		// Published, the same is true of every field, and what is typed there
+		// is saved on the file and copied from it. Found 2026-10-23. A row
+		// left open while its file was published took typing again the moment
+		// it was, since only PUBLISHING sealed it. The fields alone this time
+		// and not the body, which also holds the nearby list and the strip
+		// that opens it, and those buttons come alive only once the file is
+		// published.
+		var spent = this.job.state === STATES.DONE;
+		[ this.tabs.$element, this.fieldset.$element, this.$moreBox,
+			this.codePanel.$element ].forEach( function ( $part ) {
+			$part.toggleClass( 'cbu-sealed', spent );
+			if ( 'inert' in HTMLElement.prototype ) {
+				$part[ 0 ].inert = spent;
+			}
+		} );
 		if ( !settings ) {
 			return;
 		}
@@ -11923,7 +11987,12 @@
 					'called back. The row can be taken off the list once Commons ' +
 					'has answered.' :
 				'Remove from the queue' );
-		this.toggle.toggle( job.state !== STATES.DONE );
+		// A published file has nothing left to edit, so its form is not
+		// opened again. But one that was open when it was published stays
+		// open, sealed by applyVisibility, and this button is the only way to
+		// fold it. Found 2026-10-23. Taken away with the rest, it left the
+		// form open for as long as the row was listed.
+		this.toggle.toggle( job.state !== STATES.DONE || !!this.expanded );
 		this.locate.toggle( !bound && job.state !== STATES.DONE &&
 			!fullyStashed( job ) );
 		this.refreshTitle();
@@ -11991,7 +12060,7 @@
 					return;
 				}
 				m[ key ] = getter();
-				clearError( job );
+				var moved = clearError( job );
 				job.editedAt = Date.now();
 				if ( key === 'date' ) {
 					job.userTouchedDate = true;
@@ -12020,6 +12089,15 @@
 					// the first # of a session it waited for the network.
 					row.refreshStatus();
 					checkTitles( [ job ] );
+				}
+				// The edit let a stopped file go, and nothing else redraws its
+				// row while the queue is paused. Found 2026-10-23. A file an
+				// abuse filter had refused over its Source, corrected there,
+				// went on showing "needs attention", the old reason and Retry,
+				// while the summary counted it as waiting to be published.
+				// After the name's block, which takes the warnings off first.
+				if ( moved ) {
+					row.refreshStatus();
 				}
 				if ( key === 'categories' ) {
 					// A name typed on one file is offered to the rest.
@@ -12946,7 +13024,7 @@
 		// photograph being described, and the wikitext about to be published.
 		this.$big = $( '<img>' ).addClass( 'cbu-big-thumb' ).hide();
 		this.$imageCol = $( '<div>' ).addClass( 'cbu-col-image' );
-		if ( this.objectUrl ) {
+		if ( this.objectUrl && !this.thumbFailed ) {
 			this.$big.attr( 'src', this.objectUrl ).show();
 		} else {
 			this.$imageCol.addClass( 'cbu-no-image' );

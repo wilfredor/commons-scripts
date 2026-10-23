@@ -1952,6 +1952,139 @@ ta( 'a changed file is taken by its name only when no other file has that name',
 		return h.ensureExif( [] );
 	} );
 
+t( 'a picture the browser cannot draw is taken off the row and out of its form',
+	function () {
+		// Found 2026-10-23. Commons takes TIFF scans and maps, and Chrome and
+		// Firefox give a .tif the type image/tiff and cannot draw it, so its
+		// row showed the broken-image sign and the open form kept a column
+		// for it. Safari draws them, so what decides is the browser failing,
+		// which is the img's error event here. The row's own lines are cut
+		// out of the script and run on stand-in elements, and the bytes are
+		// taken again through the real adoptBytes().
+		var source = fs.readFileSync(
+				path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+			resolveObjectURL = require( 'buffer' ).resolveObjectURL,
+			state = transferState(),
+			h = transferHarness( state ),
+			made = 0;
+		function cut( from, to ) {
+			var a = source.indexOf( from ),
+				b = source.indexOf( to, a );
+			assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+			return source.slice( a, b );
+		}
+		// An img or a div, as much of one as these lines use.
+		function element() {
+			var el = { shown: true, src: null, classes: {}, handlers: [] };
+			el.addClass = function ( name ) {
+				el.classes[ name ] = true;
+				return el;
+			};
+			el.removeClass = function ( name ) {
+				delete el.classes[ name ];
+				return el;
+			};
+			el.hide = function () {
+				el.shown = false;
+				return el;
+			};
+			el.show = function () {
+				el.shown = true;
+				return el;
+			};
+			el.attr = function ( name, value ) {
+				el[ name ] = value;
+				return el;
+			};
+			el.on = function ( name, fn ) {
+				el.handlers.push( { name: name, fn: fn } );
+				return el;
+			};
+			// What the browser does once it has tried to draw it and failed.
+			el.fail = function () {
+				el.handlers.forEach( function ( handler ) {
+					if ( handler.name === 'error' ) {
+						handler.fn.call( el );
+					}
+				} );
+			};
+			return el;
+		}
+		var Row = new Function( '$', 'URL', 'blobs', [
+			'function Row( job ) {',
+			'    var row = this;',
+			'    this.job = job;',
+			cut( "\t\tthis.$thumb = $( '<img>' ).addClass( 'cbu-thumb' )",
+				'\t\t// The controls sit in a column of their own' ),
+			'    this.bindThumb();',
+			'}',
+			cut( '\tRow.prototype.bindThumb = function () {',
+				'\t// A removal takes with it the description' ),
+			// The picture's part of buildForm, and nothing else of it.
+			'Row.prototype.build = function () {',
+			cut( "\t\tthis.$big = $( '<img>' ).addClass( 'cbu-big-thumb' )",
+				'\t\tthis.body.$element.append(' ),
+			'};',
+			// All a redraw does to the picture.
+			'Row.prototype.refreshStatus = function () { this.bindThumb(); };',
+			'return Row;'
+		].join( '\n' ) )( element, {
+			createObjectURL: function ( file ) {
+				made++;
+				return URL.createObjectURL( file );
+			}
+		}, state.blobs );
+		function tiff( name, when ) {
+			return new NodeFile( [ 'II*' + name ], name,
+				{ type: 'image/tiff', lastModified: when } );
+		}
+		// The row's picture, the form's picture, and whether its column is put away.
+		function looks( row ) {
+			return [ row.$thumb.shown, row.$big.shown,
+				!!row.$imageCol.classes[ 'cbu-no-image' ] ];
+		}
+		// How many bytes an address still points at, or null for none.
+		function bytesAt( url ) {
+			var blob = url ? resolveObjectURL( url ) : null;
+			return blob ? blob.size : null;
+		}
+
+		// Open already when the browser gives up.
+		state.blobs.open = tiff( 'Map 1891.tif', 1 );
+		var open = new Row( { id: 'open' } );
+		open.build();
+		assert.deepStrictEqual( looks( open ), [ true, true, false ],
+			'offered to the browser like any picture, since Safari draws it' );
+		open.$thumb.fail();
+		assert.deepStrictEqual( looks( open ), [ false, false, true ],
+			'THE BUG: the open form went on showing the broken picture' );
+
+		// Shut when it gives up, and opened afterwards.
+		state.blobs.scan = tiff( 'Map 1890.tif', 2 );
+		var job = { id: 'scan', name: 'Map 1890.tif', state: 'new', attempts: 0,
+				identity: h.identity( state.blobs.scan ), meta: { filename: 'Map 1890.tif' } },
+			scan = state.rows.scan = new Row( job ),
+			first = scan.objectUrl;
+		state.jobs.push( job );
+		scan.$thumb.fail();
+		scan.refreshStatus();
+		assert.deepStrictEqual( [ made, scan.objectUrl ], [ 2, first ],
+			'no redraw makes another address only for it to fail again' );
+		scan.build();
+		assert.deepStrictEqual( looks( scan ), [ false, false, true ],
+			'THE BUG: the broken-image sign stayed, and the form opened later kept a column for it' );
+
+		// Taken again in the version on disk now, which draws, as a TIFF does
+		// in Safari. adoptBytes() drops the old address and the redraw makes
+		// the next one, and the form built after it shows that one.
+		var again = tiff( 'Map 1890.tif', 9 );
+		h.adoptBytes( job, again );
+		scan.build();
+		assert.deepStrictEqual( [ looks( scan ), bytesAt( scan.$big.src ), bytesAt( first ) ],
+			[ [ true, true, false ], again.size, null ],
+			'THE BUG: new bytes were held to the failure of the old ones' );
+	} );
+
 ta( 'a file mended in the middle of its retries keeps the attempts it has spent',
 	function () {
 		// The repair halfway through a transfer in the group above is held
@@ -8228,6 +8361,131 @@ t( 'a file being published cannot be edited, one being uploaded can', function (
 	assert.ok( /inert/.test( fn ), 'and the keyboard has to be shut out too' );
 } );
 
+t( 'a form open when its file is published can be folded, and not typed into',
+	function () {
+		// Found 2026-10-23. A row left open while its file was published took
+		// typing again the moment it was, since only PUBLISHING sealed it,
+		// and what was typed was saved on the file and copied from it. The
+		// button that folds a form was taken off every published row, so the
+		// form stayed open for as long as the row was listed. Run, with the
+		// row's own lines cut out of the script and stand-ins for the rest.
+		var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+		function cut( from, to ) {
+			var a = source.indexOf( from ),
+				b = source.indexOf( to, a );
+			assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+			return source.slice( a, b );
+		}
+		// A part of the form, as much of one as these lines use.
+		function part() {
+			var el = { 0: { inert: false }, sealed: false, shown: true };
+			el.toggleClass = function ( name, on ) {
+				if ( name === 'cbu-sealed' ) {
+					el.sealed = !!on;
+				}
+				return el;
+			};
+			el.toggle = function ( on ) {
+				el.shown = !!on;
+				return el;
+			};
+			return el;
+		}
+		function Button() {
+			var button = { shown: true, handlers: [] };
+			button.on = function ( name, fn ) {
+				button.handlers.push( fn );
+			};
+			button.toggle = function ( on ) {
+				button.shown = !!on;
+			};
+			button.press = function () {
+				button.handlers.forEach( function ( fn ) {
+					fn();
+				} );
+			};
+			return button;
+		}
+		var swept = 0,
+			Row = new Function( 'STATES', 'OO', 'HTMLElement', 'tidySoon', 'part', [
+				// Before the settings have come, which is the harder case.
+				'var settings = null;',
+				'function Row( job ) {',
+				'    var row = this;',
+				'    this.job = job;',
+				'    this.built = true;',
+				'    this.body = { $element: part() };',
+				'    this.tabs = { $element: part() };',
+				'    this.fieldset = { $element: part() };',
+				'    this.$moreBox = part();',
+				'    this.codePanel = { $element: part() };',
+				cut( '\t\tthis.toggle = new OO.ui.ButtonWidget( {',
+					'\t\t// Sitting between "edit" and "remove"' ),
+				'}',
+				cut( '\tRow.prototype.applyVisibility = function () {',
+					'\tRow.prototype.refreshPresetTag = function () {' ),
+				cut( '\tRow.prototype.setExpanded = function ( expanded ) {',
+					'\tRow.prototype.buildForm = function () {' ),
+				// Of a redraw, the button and the seal.
+				'Row.prototype.refreshStatus = function () {',
+				'    var job = this.job;',
+				cut( '\t\tthis.toggle.toggle(', '\t\tthis.locate.toggle(' ),
+				'    this.applyVisibility();',
+				'};',
+				'return Row;'
+			].join( '\n' ) )( lib.STATES, { ui: { ButtonWidget: Button } },
+				{ prototype: { inert: false } }, function () {
+					swept++;
+				}, part );
+		// Whether each part that writes to the file is shut, as a pointer and
+		// as a keyboard see it.
+		function shut( row ) {
+			return [ row.tabs.$element, row.fieldset.$element, row.$moreBox,
+				row.codePanel.$element ].map( function ( $part ) {
+				return $part.sealed && $part[ 0 ].inert;
+			} );
+		}
+
+		var never = new Row( { state: lib.STATES.DONE } );
+		never.refreshStatus();
+		assert.strictEqual( never.toggle.shown, false,
+			'a published file that was not open is not opened' );
+
+		var job = { state: lib.STATES.NEW },
+			row = new Row( job );
+		row.toggle.press();
+		job.state = lib.STATES.PUBLISHING;
+		row.refreshStatus();
+		job.state = lib.STATES.DONE;
+		row.refreshStatus();
+		assert.deepStrictEqual( shut( row ), [ true, true, true, true ],
+			'THE BUG: every field took typing again once the file was published' );
+		assert.deepStrictEqual( [ row.body.$element.sealed, row.body.$element[ 0 ].inert ],
+			[ false, false ],
+			'but not the whole body, which holds the nearby list whose buttons work now' );
+		assert.strictEqual( row.toggle.shown, true,
+			'THE BUG: the one button that folds the form was taken away' );
+		row.toggle.press();
+		assert.deepStrictEqual( [ row.expanded, row.body.$element.shown, row.toggle.shown,
+			swept ], [ false, false, false, 1 ],
+		'folded, it is not opened again, and the sweep is told it may take the row' );
+
+		// Sending ahead of time needs the form open while the bytes go.
+		[ 'new', 'uploading', 'stashed', 'error' ].forEach( function ( state ) {
+			var open = new Row( { state: state } );
+			open.refreshStatus();
+			var offered = open.toggle.shown;
+			open.toggle.press();
+			open.refreshStatus();
+			assert.deepStrictEqual( [ offered, shut( open ) ],
+				[ true, [ false, false, false, false ] ],
+				state + ' can still be opened and typed into' );
+			open.toggle.press();
+		} );
+		assert.strictEqual( swept, 1, 'and folding a file not published tells the sweep nothing' );
+	} );
+
 t( 'being sent ahead of time is not something a database remembers', function () {
 	// It was stored on the job, so a reload brought back a file that claimed
 	// for ever to be uploading, next to the error that had really stopped it.
@@ -8261,6 +8519,83 @@ t( 'a stopped file always says what stopped it', function () {
 	assert.ok( /kinds\.join\( '; ' \)/.test( source ),
 		'the bar has to break the count down into the kinds of attention' );
 } );
+
+t( 'an edit that lets a stopped file go redraws its row, and the log says it once',
+	function () {
+		// Found 2026-10-23. A file an abuse filter had refused over its Source
+		// waited in ERROR in a paused queue. Correcting the Source let it go
+		// to STASHED, but only a new name redrew the row, so it went on
+		// showing "needs attention", the old reason and Retry while the
+		// summary counted it as waiting to be published, and the log never
+		// said it had moved. The row's handler and clearError() are cut out
+		// of the script and run.
+		var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+		function cut( from, to ) {
+			var a = source.indexOf( from ),
+				b = source.indexOf( to, a );
+			assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+			return source.slice( a, b );
+		}
+		var log = [],
+			handlerFor = new Function( 'lib', 'log', [
+				'var STATES = lib.STATES, fullyStashed = lib.fullyStashed;',
+				'function logEvent( text, facts, subject ) { log.push( subject + " " + text ); }',
+				'function saveJob() {}',
+				'function forgetNameVerdicts() {}',
+				'function checkTitles() {}',
+				'function refreshCategoriesUsed() {}',
+				'function pump() {}',
+				cut( '\tfunction clearError( job ) {', '\tfunction setState( job, state ) {' ),
+				'return function ( row, job ) {',
+				'    var m = job.meta;',
+				cut( '\t\tfunction onChange( key, getter ) {',
+					'\t\t// The box is being created from m.filename' ),
+				'    return onChange;',
+				'};'
+			].join( '\n' ) )( lib, log );
+		// A file stopped after its bytes were all sent, and its row, which
+		// notes what each redraw found.
+		function stopped( name, warnings ) {
+			var job = { id: name, state: lib.STATES.ERROR, filekey: 'K1', offset: 0,
+					error: 'The abuse filter refused it', warnings: warnings || null,
+					meta: { filename: name, source: 'from the camera' } },
+				row = { syncing: false, drawn: [], refreshPreview: function () {} };
+			row.refreshStatus = function () {
+				row.drawn.push( job.state + ( job.warnings ? ' warned' : '' ) +
+					( job.error ? ' stopped' : '' ) );
+			};
+			return { job: job, row: row, on: handlerFor( row, job ) };
+		}
+
+		var file = stopped( 'Bridge.jpg' ),
+			typed = '',
+			typing = file.on( 'source', function () {
+				return typed;
+			} );
+		typed = 'Own work';
+		typing();
+		assert.deepStrictEqual( [ file.job.state, file.row.drawn ], [ 'stashed', [ 'stashed' ] ],
+			'THE BUG: the row went on saying the file was stopped' );
+		assert.deepStrictEqual( log, [ 'Bridge.jpg state stashed' ],
+			'THE BUG: and the log never said it had moved' );
+		typed = 'Own work, from the camera';
+		typing();
+		assert.deepStrictEqual( [ file.row.drawn.length, log.length ], [ 1, 1 ],
+			'and only once, since the next key finds nothing stopped and neither ' +
+			'redraws nor writes' );
+
+		// A new name redraws the row by itself. The redraw for the move comes
+		// after the warnings about the old name have gone, never before.
+		var renamed = stopped( 'Old.jpg', { exists: 'Old.jpg' } );
+		renamed.on( 'filename', function () {
+			return 'New.jpg';
+		} )();
+		assert.ok( renamed.row.drawn.length > 0 && renamed.row.drawn.every( function ( seen ) {
+			return seen === 'stashed';
+		} ), 'a redraw with the old warnings would offer "Publish anyway", and ' +
+			'these saw ' + renamed.row.drawn.join( ', ' ) );
+	} );
 
 t( 'the cure for a refused name is offered where the problem is', function () {
 	// It used to be a second button on the bar, beside the one that names the
