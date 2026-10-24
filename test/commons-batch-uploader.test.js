@@ -8656,6 +8656,7 @@ t( 'a preset that sets only the language leaves every description alone', functi
 	assert.ok( from !== -1 && to > from, 'could not cut the editor save' );
 	// The editor's own Save, from the form to the preset it is about to keep.
 	var save = new Function( 'meta', 'typed', 'syncDescriptionFields', '$',
+		'blankDescriptions', 'descriptionList',
 		'var base;\n' + source.slice( from, to ) + '\nreturn base;' );
 	var jq = { extend: function ( target ) {
 		[].slice.call( arguments, 1 ).forEach( function ( more ) {
@@ -8672,7 +8673,8 @@ t( 'a preset that sets only the language leaves every description alone', functi
 			author: '', license: '', licenseCustom: '', lang: '', categories: [],
 			location: '', extra: '' }, typed );
 		return lib.presetFromMeta( 'Museo Alejandro Otero',
-			save( meta, form, lib.syncDescriptionFields, jq ) ).meta;
+			save( meta, form, lib.syncDescriptionFields, jq, lib.blankDescriptions,
+				lib.descriptionList ) ).meta;
 	}
 	assert.deepStrictEqual( [
 		saved( {}, { lang: 'es', categories: [ 'Museo Alejandro Otero' ] } ),
@@ -13038,6 +13040,604 @@ t( 'two presets cannot be given one name', function () {
 	lib.applyPreset( meta, presets[ 0 ] );
 	assert.strictEqual( meta.author, 'Me',
 		'a name that means two presets is a name that means nothing' );
+} );
+
+/*
+ * The preset editor, run rather than read.
+ *
+ * openPresetEditor() builds its form of OOUI widgets inside buildWorkspace(),
+ * so it is cut out of the source with closePresetEditor(), savePresetsOr()
+ * and presetNamed(), all real, and run on stand-ins for the widgets. They do
+ * what OOUI 0.54.2 does where the editor went wrong. A dropdown handed a value
+ * its list does not hold takes the first entry, and a button says click on
+ * every press, with no debounce, unless it is disabled. A box says change only
+ * when its value moves. The presets page answers when the test calls answer(),
+ * later than the press, as a request's answer comes. A panel redrawn while no
+ * editor is open in it is emptied, as renderPresets() empties it to draw the
+ * list there.
+ */
+function presetEditorHarness( state ) {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	state.notices = [];
+	state.waiting = [];
+	// Enough of a jQuery element for the editor. A child appended elsewhere
+	// leaves the one it was in, as a node of the page does.
+	function element() {
+		var el = { kids: [], up: null, stored: {}, classes: [] };
+		el[ 0 ] = el;
+		el.scrollIntoView = function () {};
+		el.addClass = function ( name ) {
+			el.classes.push( name );
+			return el;
+		};
+		el.hasClass = function ( name ) {
+			return el.classes.indexOf( name ) !== -1;
+		};
+		el.parent = function () {
+			return el.up || element();
+		};
+		el.append = function () {
+			[].slice.call( arguments ).forEach( function ( kid ) {
+				if ( kid.up ) {
+					kid.up.kids.splice( kid.up.kids.indexOf( kid ), 1 );
+				}
+				kid.up = el;
+				el.kids.push( kid );
+			} );
+			return el;
+		};
+		el.empty = function () {
+			el.kids.forEach( function ( kid ) {
+				kid.up = null;
+			} );
+			el.kids = [];
+			return el;
+		};
+		el.data = function ( key, value ) {
+			if ( value === undefined ) {
+				return el.stored[ key ];
+			}
+			el.stored[ key ] = value;
+			return el;
+		};
+		el.removeData = function ( key ) {
+			delete el.stored[ key ];
+			return el;
+		};
+		el.hide = el.show = function () {
+			return el;
+		};
+		return el;
+	}
+	function $() {
+		return element();
+	}
+	// As jQuery's, a key whose value is undefined is skipped.
+	$.extend = function ( target ) {
+		[].slice.call( arguments, 1 ).forEach( function ( more ) {
+			Object.keys( more ).forEach( function ( key ) {
+				if ( more[ key ] !== undefined ) {
+					target[ key ] = more[ key ];
+				}
+			} );
+		} );
+		return target;
+	};
+	$.contains = function ( outer, inner ) {
+		var at;
+		for ( at = inner.up; at; at = at.up ) {
+			if ( at === outer ) {
+				return true;
+			}
+		}
+		return false;
+	};
+	function Widget( config ) {
+		this.config = config || {};
+		this.handlers = {};
+		this.$element = element();
+		this.$element.widget = this;
+		this.$input = element();
+		this.$input.on = function () {};
+	}
+	Widget.prototype.on = function ( name, fn ) {
+		( this.handlers[ name ] = this.handlers[ name ] || [] ).push( fn );
+	};
+	Widget.prototype.emit = function ( name ) {
+		var given = [].slice.call( arguments, 1 );
+		( this.handlers[ name ] || [] ).forEach( function ( fn ) {
+			fn.apply( null, given );
+		} );
+	};
+	Widget.prototype.setValidityFlag = function () {};
+	function Box( config ) {
+		Widget.call( this, config );
+		this.value = '';
+		this.setValue( this.config.value );
+	}
+	Box.prototype = Object.create( Widget.prototype );
+	Box.prototype.getValue = function () {
+		return this.value;
+	};
+	Box.prototype.setValue = function ( value ) {
+		value = value === undefined || value === null ? '' : String( value );
+		if ( value !== this.value ) {
+			this.value = value;
+			this.emit( 'change', value );
+		}
+	};
+	function Dropdown( config ) {
+		this.options = config.options;
+		Box.call( this, config );
+	}
+	Dropdown.prototype = Object.create( Box.prototype );
+	Dropdown.prototype.offered = function () {
+		return this.options.map( function ( option ) {
+			return option.data;
+		} );
+	};
+	Dropdown.prototype.setValue = function ( value ) {
+		var offered = this.offered();
+		Box.prototype.setValue.call( this,
+			offered.indexOf( value ) !== -1 ? value : offered[ 0 ] );
+	};
+	function Button( config ) {
+		Widget.call( this, config );
+		this.disabled = false;
+	}
+	Button.prototype = Object.create( Widget.prototype );
+	Button.prototype.setDisabled = function ( disabled ) {
+		this.disabled = !!disabled;
+		return this;
+	};
+	Button.prototype.press = function () {
+		if ( !this.disabled ) {
+			this.emit( 'click' );
+		}
+	};
+	function Field( widget, config ) {
+		this.widget = widget;
+		this.config = config;
+		this.$element = element();
+	}
+	Field.prototype.toggle = function ( on ) {
+		this.shown = !!on;
+		return this;
+	};
+	Field.prototype.setNotices = function ( notices ) {
+		this.notices = notices;
+		return this;
+	};
+	function Fieldset( config ) {
+		this.config = config;
+		this.$element = element();
+		this.$element.widget = this;
+	}
+	function Categories() {
+		Widget.call( this );
+		this.value = [];
+	}
+	Categories.prototype = Object.create( Widget.prototype );
+	Categories.prototype.setValue = function ( value ) {
+		this.value = ( value || [] ).slice();
+	};
+	Categories.prototype.getValue = function () {
+		return this.value.slice();
+	};
+	// The language box as the editor reads it once it has settled.
+	function language( initial ) {
+		var box = new Box( { value: initial } );
+		box.settledValue = function () {
+			return box.getValue();
+		};
+		box.problemNow = function () {
+			return null;
+		};
+		return box;
+	}
+	function request() {
+		var deferred = fakeDeferred();
+		state.waiting.push( deferred );
+		return deferred.promise();
+	}
+	var page = element(),
+		panels = [];
+	state.redrawn = 0;
+	function redraw() {
+		state.redrawn++;
+		panels.forEach( function ( panel ) {
+			if ( !panel.data( 'cbu-editing' ) ) {
+				panel.empty();
+			}
+		} );
+	}
+	var open = new Function( 'lib', 'state', 'stand', [
+		'var OO = { ui: { TextInputWidget: stand.Box, MultilineTextInputWidget: stand.Box,',
+		'        DropdownInputWidget: stand.Dropdown, ButtonWidget: stand.Button,',
+		'        FieldLayout: stand.Field, FieldsetLayout: stand.Fieldset } },',
+		'    mw = { notify: function ( text, options ) {',
+		'        state.notices.push( ( ( options && options.type ) || "notice" ) + ": " + text );',
+		'    }, widgets: { CategoryMultiselectWidget: stand.Categories },',
+		'    Api: function () {} },',
+		'    $ = stand.$, dlg = { $listHead: stand.$(), $stickyPanels: stand.$() },',
+		'    presets = state.presets, dialog = { refreshPresetPanels: stand.redraw },',
+		'    CUSTOM_LICENSE = lib.CUSTOM_LICENSE, TEMPLATES = lib.TEMPLATES,',
+		'    presetFromMeta = lib.presetFromMeta, customLicence = lib.customLicence,',
+		'    syncDescriptionFields = lib.syncDescriptionFields,',
+		'    descriptionList = lib.descriptionList, blankDescriptions = lib.blankDescriptions,',
+		'    licenseOptionsFor = lib.licenseOptionsFor, templateFor = lib.templateFor,',
+		'    templateOptionsFor = lib.templateOptionsFor, templateKey = lib.templateKey,',
+		'    dateProblem = lib.dateProblem, makeLanguageInput = stand.language;',
+		'function refreshPresetPanels() { stand.redraw(); }',
+		'function restrictDateInput() {}',
+		'function loadLanguages() { return { then: function ( fn ) { fn(); } }; }',
+		'function savePresets() { return stand.request(); }',
+		cut( '\tfunction presetNamed( name ) {', '\tfunction loadPresets() {' ),
+		cut( '\tfunction savePresetsOr( undo, done ) {', '\tfunction savePresets() {' ),
+		cut( '\t\tfunction closePresetEditor( $into ) {',
+			'\t\t/**\n\t\t * @param {Object|null} preset The preset being edited, or a draft' ),
+		cut( '\t\tfunction openPresetEditor( preset, $into, seeded ) {',
+			'\t\t/**\n\t\t * The licence list, managed the way presets are.' ),
+		'return openPresetEditor;'
+	].join( '\n' ) )( lib, state, { $: $, Box: Box, Dropdown: Dropdown, Button: Button,
+		Field: Field, Fieldset: Fieldset, Categories: Categories, language: language,
+		request: request, redraw: redraw } );
+	return {
+		// The editor on a preset, a draft or nothing, in a panel of its own
+		// or in the one given, and its fields by their labels.
+		open: function ( preset, seeded, panel ) {
+			if ( !panel ) {
+				panel = element();
+				page.append( panel );
+				panels.push( panel );
+			}
+			open( preset, panel, seeded );
+			var fieldset = panel.kids[ 0 ].widget,
+				actions = panel.kids[ 1 ].kids,
+				form = { panel: panel, heading: fieldset.config.label,
+					save: actions[ 0 ].widget, cancel: actions[ 1 ].widget };
+			form.box = function ( label ) {
+				return fieldset.config.items.filter( function ( field ) {
+					return field.config.label === label;
+				} )[ 0 ].widget;
+			};
+			// On screen, with what was typed into it.
+			form.isOpen = function () {
+				return panel.data( 'cbu-editing' ) === true &&
+					panel.kids.indexOf( fieldset.$element ) !== -1;
+			};
+			return form;
+		},
+		answer: function ( ok, code ) {
+			var deferred = state.waiting.shift();
+			if ( deferred && ok ) {
+				deferred.resolve();
+			} else if ( deferred ) {
+				deferred.reject( code );
+			}
+		}
+	};
+}
+
+t( 'the preset editor keeps a template it does not offer, and the parameters with it',
+	function () {
+		// Found 2026-10-24. The template box offered the four built-in
+		// templates and nothing else, and OOUI answers a value its list does
+		// not hold with the first entry, which there is "leave as it is". A
+		// preset made from a row described with Art Photo was saved without
+		// its template but with the parameters read from it, and every file
+		// it was given published the artist, the title and the institution
+		// inside Information, which shows none of them. Saving the Default
+		// after a hand edit lost its template the same way.
+		var b = '{' + '{',
+			row = lib.fieldsFromWikitext( b + 'Art Photo\n |artist = Alejandro Otero\n' +
+				' |title = Coloritmo 1\n |institution = Museo Alejandro Otero\n' +
+				' |description = ' + b + 'en|1=A painting}}\n |date = 1955\n}}\n',
+			{ lang: 'en' } ).meta,
+			state = { presets: [] },
+			h = presetEditorHarness( state );
+		function named( name ) {
+			return state.presets.filter( function ( preset ) {
+				return preset.name === name;
+			} )[ 0 ];
+		}
+		function save( form ) {
+			form.save.press();
+			h.answer( true );
+		}
+		lib.setSettings( { licenses: [], templates: {} } );
+		var form = h.open( lib.presetFromMeta( '', row ), true );
+		assert.strictEqual( form.box( 'Description template' ).getValue(), 'Art Photo',
+			'THE BUG: the box read leave as it is' );
+		form.box( 'Name' ).setValue( 'Otero paintings' );
+		save( form );
+		var file = { meta: { template: 'Information', description: 'Hall' } };
+		lib.applyPreset( file.meta, named( 'Otero paintings' ) );
+		assert.deepStrictEqual( [ lib.templateFor( file ), file.meta.params ],
+			[ 'Art Photo', row.params ],
+			'THE BUG: a file it was given published them inside Information' );
+
+		// A preset that already holds one keeps it through an edit of any
+		// other field, the Default included.
+		var stored = { name: 'Default', isDefault: true, meta: { template: 'Art Photo',
+			params: { institution: 'Museo Alejandro Otero' }, author: 'Wilfredor',
+			license: 'self|cc-by-sa-4.0' } };
+		state.presets.push( stored );
+		form = h.open( stored );
+		form.box( 'Author' ).setValue( 'Wilfredo Rodríguez' );
+		save( form );
+		assert.deepStrictEqual( named( 'Default' ), { name: 'Default', isDefault: true,
+			meta: { template: 'Art Photo', params: { institution: 'Museo Alejandro Otero' },
+				author: 'Wilfredo Rodríguez', license: 'self|cc-by-sa-4.0' } },
+		'THE BUG: changing its author took its template away' );
+
+		// Whatever its case, and the templates of the settings page too,
+		// which are offered beside the four. A name is cleaned as the page
+		// will use it.
+		lib.setSettings( { licenses: [], templates: { 'Museum photo': {
+			label: 'Museum photo', map: { description: 'description' }, labels: {},
+			tail: [] } } } );
+		assert.deepStrictEqual( h.open( null ).box( 'Description template' ).offered(),
+			[ '', 'Information', 'Photograph', 'Artwork', 'Book', 'Museum photo' ],
+			'the templates of the settings page are offered' );
+		[ 'artwork', 'Museum photo', 'Art Photo}}' ].forEach( function ( name, i ) {
+			form = h.open( lib.presetFromMeta( '', { template: name, author: 'Z' } ), true );
+			form.box( 'Name' ).setValue( 'Kept ' + i );
+			save( form );
+		} );
+		assert.deepStrictEqual( [ 0, 1 ].map( function ( i ) {
+			return named( 'Kept ' + i ).meta.template;
+		} ), [ 'artwork', 'Museum photo' ], 'THE BUG: either of them was dropped' );
+		assert.strictEqual( named( 'Kept 2' ).meta.template, 'Art Photo',
+			'a name written by hand is cleaned' );
+		lib.setSettings( null );
+
+		// "Leave as it is" still sets no template, and parameters held with
+		// no template have none to be measured against.
+		form = h.open( lib.presetFromMeta( '', { params: { room: '4' }, author: 'Z' } ),
+			true );
+		form.box( 'Name' ).setValue( 'Untemplated' );
+		save( form );
+		assert.deepStrictEqual( named( 'Untemplated' ).meta,
+			{ params: { room: '4' }, author: 'Z' }, '"leave as it is" sets no template' );
+		form = h.open( named( 'Untemplated' ) );
+		form.box( 'Description template' ).setValue( 'Artwork' );
+		form.box( 'Name' ).setValue( 'Templated' );
+		save( form );
+		assert.deepStrictEqual( [ named( 'Templated' ).meta, state.presets.filter(
+			function ( preset ) {
+				return preset.name === 'Untemplated';
+			} ).length ], [ { template: 'Artwork', params: { room: '4' }, author: 'Z' }, 0 ],
+		'a preset that gave no template keeps its parameters when it is given one' );
+
+		// Changed on purpose, the parameters go with the template they were
+		// read with, and the notice says so. The case of the first letter is
+		// not a change.
+		state.presets.push( { name: 'Art', meta: { template: 'Art Photo',
+			params: { artist: 'Alejandro Otero' }, author: 'Z' } } );
+		state.notices = [];
+		form = h.open( named( 'Art' ) );
+		form.box( 'Description template' ).setValue( 'Information' );
+		save( form );
+		assert.deepStrictEqual( [ named( 'Art' ).meta, state.notices ],
+			[ { template: 'Information', author: 'Z' },
+				[ 'notice: Saved, without the parameters it held for Art Photo.' ] ],
+			'parameters read with one template are not published inside another' );
+		state.presets.push( { name: 'Low', meta: { template: 'artwork',
+			params: { medium: 'oil on canvas' } } } );
+		form = h.open( named( 'Low' ) );
+		form.box( 'Description template' ).setValue( 'Artwork' );
+		save( form );
+		assert.deepStrictEqual( named( 'Low' ).meta,
+			{ template: 'Artwork', params: { medium: 'oil on canvas' } },
+			'and artwork is Artwork, so they stay' );
+	} );
+
+t( 'a preset is not saved with "Another template" chosen and its box empty', function () {
+	// Found 2026-10-24. customLicence() finds nothing wrong with an empty
+	// box, which on a row means the template is still to be typed, and the
+	// editor let it through. The Default preset of somebody uploading NASA
+	// photographs was saved that way, and from then on usableLicense() gave
+	// every new file CC BY-SA 4.0 as the uploader's own work, beside NASA as
+	// the source and the author. Any other preset spread the empty choice
+	// over a batch and held every file it reached.
+	var nasa = { name: 'Default', isDefault: true, meta: { template: 'Information',
+			source: 'https://images.nasa.gov', author: 'NASA', license: 'PD-USGov' } },
+		mine = { name: 'NASA archive', meta: { license: 'PD-USGov' } },
+		state = { presets: [ nasa, mine ] },
+		h = presetEditorHarness( state ),
+		form = h.open( nasa );
+	form.box( 'Licence' ).setValue( lib.CUSTOM_LICENSE );
+	form.save.press();
+	assert.deepStrictEqual( { asked: state.waiting.length, kept: state.presets[ 0 ],
+		open: form.isOpen(), said: state.notices }, { asked: 0, kept: nasa, open: true,
+		said: [ 'warn: Type the licence template, or choose a licence from the list.' ] },
+	'THE BUG: it was saved, and every new file became the uploader\'s own work' );
+	form = h.open( mine );
+	form.box( 'Licence' ).setValue( lib.CUSTOM_LICENSE );
+	form.save.press();
+	assert.deepStrictEqual( [ state.waiting.length, state.presets[ 1 ] ], [ 0, mine ],
+		'nor is any other preset' );
+	// Typed in, it is a licence like any other.
+	form.box( 'Licence template' ).setValue( 'PD-USGov-NASA' );
+	form.save.press();
+	h.answer( true );
+	assert.deepStrictEqual( state.presets[ 1 ].meta,
+		{ license: lib.CUSTOM_LICENSE, licenseCustom: 'PD-USGov-NASA' },
+		'a template typed in is saved' );
+	// And one the row would refuse is still refused, for its own reason.
+	var braces = '{' + '{PD-USGov-NASA}} {' + '{Cc-by-sa-4.0}';
+	state.notices = [];
+	form = h.open( nasa );
+	form.box( 'Licence' ).setValue( lib.CUSTOM_LICENSE );
+	form.box( 'Licence template' ).setValue( braces );
+	form.save.press();
+	assert.deepStrictEqual( [ state.waiting.length, state.presets[ 0 ], state.notices ],
+		[ 0, nasa, [ 'warn: ' + lib.customLicence( braces ).problem ] ],
+		'braces that do not match are refused as before' );
+} );
+
+t( 'the preset editor keeps the languages it does not show', function () {
+	// Found 2026-10-24. The editor shows one description, the first, and
+	// whenever it or its language was changed the whole list was written
+	// again from that one box. A preset made from a file described in
+	// English and Spanish lost the Spanish for good once its English was
+	// made general, which is the usual edit, and so did every file it was
+	// given afterwards.
+	var b = '{' + '{',
+		en = 'Museo Alejandro Otero, main hall',
+		es = 'Museo Alejandro Otero, sala principal',
+		state = { presets: [] },
+		h = presetEditorHarness( state );
+	function both() {
+		return { template: 'Information', description: en, lang: 'en',
+			descriptions: [ { lang: 'en', text: en }, { lang: 'es', text: es } ] };
+	}
+	function saved( name, meta, edit ) {
+		var form = h.open( lib.presetFromMeta( '', meta ), true );
+		form.box( 'Name' ).setValue( name );
+		edit( form );
+		form.save.press();
+		h.answer( true );
+		return state.presets[ state.presets.length - 1 ].meta;
+	}
+	var edited = saved( 'Edited', both(), function ( form ) {
+		form.box( 'Description' ).setValue( 'Museo Alejandro Otero, main exhibition hall' );
+	} );
+	assert.deepStrictEqual( edited.descriptions, [
+		{ lang: 'en', text: 'Museo Alejandro Otero, main exhibition hall' },
+		{ lang: 'es', text: es }
+	], 'THE BUG: the Spanish went with the edit' );
+	assert.deepStrictEqual( saved( 'Relabelled', both(), function ( form ) {
+		form.box( 'Description language' ).setValue( 'en-gb' );
+	} ).descriptions, [ { lang: 'en-gb', text: en }, { lang: 'es', text: es } ],
+	'THE BUG: and with a change of its language alone' );
+	// Moved to the language of one it keeps, the box takes that one's place,
+	// as a copy does. One text per language.
+	assert.deepStrictEqual( saved( 'Spanish', both(), function ( form ) {
+		form.box( 'Description language' ).setValue( 'es' );
+	} ).descriptions, [ { lang: 'es', text: en } ], 'one text per language' );
+	// A preset holding one description and no list is saved as it always was.
+	assert.deepStrictEqual( saved( 'Plain', { description: 'Plaza', lang: 'es' },
+		function ( form ) {
+			form.box( 'Description' ).setValue( 'Plaza Bolívar' );
+		} ), { description: 'Plaza Bolívar', lang: 'es',
+		descriptions: [ { lang: 'es', text: 'Plaza Bolívar' } ] },
+	'a description with no list behind it' );
+	// And a file it is given publishes both.
+	var file = { description: 'Hall', lang: 'en', descriptions: [ { lang: 'en', text: 'Hall' } ] };
+	lib.applyPreset( file, { name: 'Edited', meta: edited } );
+	assert.strictEqual( lib.descriptionWikitext( file ),
+		b + 'en|1=Museo Alejandro Otero, main exhibition hall}}\n' + b + 'es|1=' + es + '}}',
+		'a file the preset is given is described in both' );
+} );
+
+t( 'a double click on Save in the preset editor saves once', function () {
+	// Found 2026-10-24. Nothing stopped a second press while the first save
+	// was out, and the preset it had just replaced in the list was no longer
+	// there to be found. The second click of a double click said the preset
+	// had been deleted and closed the form, so when the save was refused the
+	// edit was lost with it, and on a new preset it reported a clash with
+	// itself.
+	var museum = { name: 'Museum', meta: { author: 'Old author' } },
+		state = { presets: [ { name: 'Default', isDefault: true,
+			meta: { license: 'self|cc-by-sa-4.0' } }, museum ] },
+		h = presetEditorHarness( state ),
+		form = h.open( museum );
+	function names() {
+		return state.presets.map( function ( preset ) {
+			return preset.name;
+		} );
+	}
+	form.box( 'Author' ).setValue( 'New author' );
+	form.save.press();
+	form.save.press();
+	assert.deepStrictEqual( { asked: state.waiting.length, said: state.notices,
+		open: form.isOpen() }, { asked: 1, said: [], open: true },
+	'THE BUG: the second click said it had been deleted and closed the form' );
+	h.answer( false, 'editconflict' );
+	assert.deepStrictEqual( { author: state.presets[ 1 ].meta.author, open: form.isOpen(),
+		said: state.notices }, { author: 'Old author', open: true, said: [ 'error: Your ' +
+		'presets could not be saved (editconflict), so the list is as it was.' ] },
+	'THE BUG: a refused save had already lost the form' );
+	form.save.press();
+	h.answer( true );
+	assert.deepStrictEqual( [ state.presets[ 1 ].meta.author, form.isOpen() ],
+		[ 'New author', false ], 'and after a refusal Save can be pressed again' );
+
+	// A new one, made from a file, is not a clash with itself.
+	state.notices = [];
+	form = h.open( lib.presetFromMeta( '', { author: 'A' } ), true );
+	form.box( 'Name' ).setValue( 'From a file' );
+	form.save.press();
+	form.save.press();
+	h.answer( true );
+	assert.deepStrictEqual( [ names(), state.notices ],
+		[ [ 'Default', 'Museum', 'From a file' ], [ 'notice: Saved.' ] ],
+		'THE BUG: a clash with itself' );
+
+	// A save that lands after Cancel closes nothing, not even the form
+	// opened in the same panel since. The lists are still drawn again.
+	form = h.open( state.presets[ 1 ] );
+	form.box( 'Author' ).setValue( 'Third author' );
+	form.save.press();
+	form.cancel.press();
+	var next = h.open( state.presets[ 0 ], false, form.panel ),
+		redrawn = state.redrawn;
+	next.box( 'Author' ).setValue( 'Half typed' );
+	h.answer( true );
+	assert.deepStrictEqual( [ state.presets[ 1 ].meta.author, next.isOpen() ],
+		[ 'Third author', true ], 'the form opened since is left as it is' );
+	assert.ok( state.redrawn > redrawn, 'and the lists show what was saved' );
+
+	// A preset really deleted while its form was open is still said to be.
+	state.notices = [];
+	form = h.open( state.presets[ 2 ] );
+	state.presets.splice( 2, 1 );
+	form.save.press();
+	assert.deepStrictEqual( [ state.waiting.length, state.notices, form.isOpen() ],
+		[ 0, [ 'warn: That preset was deleted while this was open, so it was not ' +
+			'saved back.' ], false ], 'a deletion is still a deletion' );
+} );
+
+t( 'a preset made from a file opens as a new preset, not as an edit', function () {
+	// Found 2026-10-24. Saving the fields of a file as a preset, the usual
+	// way one is made, opened a form headed Editing "" with a button saying
+	// Save changes, for a preset that did not exist yet.
+	var state = { presets: [ { name: 'Default', isDefault: true, meta: {} },
+			{ name: 'Museum', meta: { author: 'A' } } ] },
+		h = presetEditorHarness( state );
+	function labels( form ) {
+		return [ form.heading, form.save.config.label ];
+	}
+	var form = h.open( lib.presetFromMeta( '', { author: 'B' } ), true );
+	assert.deepStrictEqual( labels( form ), [ 'New preset', 'Create preset' ],
+		'THE BUG: Editing "" and Save changes' );
+	assert.deepStrictEqual( [ labels( h.open( null ) ), labels( h.open( state.presets[ 1 ] ) ),
+		labels( h.open( state.presets[ 0 ] ) ) ], [ [ 'New preset', 'Create preset' ],
+		[ 'Editing "Museum"', 'Save changes' ],
+		[ 'Editing "Default", what every new file starts from', 'Save changes' ] ],
+	'the blank form and an existing preset are labelled as they were' );
+	// And it is still added, never written over the preset of that name.
+	form.box( 'Name' ).setValue( 'Museum' );
+	form.save.press();
+	assert.deepStrictEqual( [ state.waiting.length, state.notices ], [ 0, [ 'warn: You ' +
+		'already have a preset called Museum. Give this one a different name.' ] ],
+	'a name already taken is refused' );
+	form.box( 'Name' ).setValue( 'Museum 2' );
+	form.save.press();
+	h.answer( true );
+	assert.deepStrictEqual( state.presets.map( function ( preset ) {
+		return [ preset.name, preset.meta.author ];
+	} ), [ [ 'Default', undefined ], [ 'Museum', 'A' ], [ 'Museum 2', 'B' ] ],
+	'and a new name is a new preset' );
 } );
 
 t( 'a presets page that could not be read is never written over', function () {

@@ -15153,6 +15153,42 @@
 		} ] );
 	}
 
+	/**
+	 * The templates the preset editor offers, the one the preset gives among them.
+	 *
+	 * Found 2026-10-24. The editor offered the four built-in templates and
+	 * nothing else, and OOUI answers a value its list does not hold with the
+	 * first entry, which there is "leave as it is". A preset made from a row
+	 * described with Art Photo was saved without its template but with the
+	 * parameters read from it, and every file it was applied to published
+	 * them inside its own Information template, which shows none of them.
+	 * The licences had the same fallback, see licenseOptionsFor(). The
+	 * templates of the user's settings page are offered as well, because
+	 * templateSpec() honours them.
+	 *
+	 * @param {string} current The template the preset gives, cleaned the way
+	 *  templateFor() cleans it, or '' when it gives none
+	 * @return {Object[]}
+	 */
+	function templateOptionsFor( current ) {
+		var options = Object.keys( TEMPLATES ).map( function ( key ) {
+				return { data: key, label: TEMPLATES[ key ].label };
+			} ),
+			mine = ( settings && settings.templates ) || {};
+		function offer( name, label ) {
+			if ( name && !options.some( function ( option ) {
+				return option.data === name;
+			} ) ) {
+				options.push( { data: name, label: label } );
+			}
+		}
+		Object.keys( mine ).forEach( function ( name ) {
+			offer( templateFor( { meta: { template: name } } ), mine[ name ].label || name );
+		} );
+		offer( current, current + ' (kept from this preset)' );
+		return options;
+	}
+
 	function refreshLicenseOptions() {
 		if ( dialog && dialog.refreshPresetPanels ) {
 			dialog.refreshPresetPanels();    // their licence lists are built fresh
@@ -16449,15 +16485,17 @@
 			}
 			var meta = ( preset && preset.meta ) || {},
 				leave = { data: '', label: 'leave as it is' },
+				// Cleaned as the page will use it, and offered whatever it is,
+				// so that a save which did not touch the box writes it back.
+				// See templateOptionsFor().
+				heldTemplate = meta.template ? templateFor( { meta: meta } ) : '',
 				fName = new OO.ui.TextInputWidget( {
 					value: preset ? preset.name : '',
 					placeholder: 'e.g. Museo Alejandro Otero'
 				} ),
 				fTemplate = new OO.ui.DropdownInputWidget( {
-					options: [ leave ].concat( Object.keys( TEMPLATES ).map( function ( key ) {
-						return { data: key, label: TEMPLATES[ key ].label };
-					} ) ),
-					value: meta.template || ''
+					options: [ leave ].concat( templateOptionsFor( heldTemplate ) ),
+					value: heldTemplate
 				} ),
 				fLicense = new OO.ui.DropdownInputWidget( {
 					options: [ leave ].concat( licenseOptionsFor( meta.license ) ),
@@ -16526,8 +16564,11 @@
 			checkPresetLanguage();
 			checkPresetDate();
 
+			// A draft made from a file is not in the list yet, so saving it
+			// makes a preset rather than changing one. Found 2026-10-24. It
+			// opened headed Editing "" with a button saying Save changes.
 			var save = new OO.ui.ButtonWidget( {
-					label: preset ? 'Save changes' : 'Create preset',
+					label: preset && !seeded ? 'Save changes' : 'Create preset',
 					flags: [ 'progressive' ]
 				} ),
 				cancel = new OO.ui.ButtonWidget( { label: 'Cancel' } );
@@ -16594,10 +16635,45 @@
 					base = $.extend( {}, meta, typed );
 				if ( typed.description !== ( meta.description || '' ) ||
 					typed.lang !== ( meta.lang || '' ) ) {
+					// The form shows the first language only, so only the first
+					// is rewritten, as applyCopiedMeta() does for a copy. Found
+					// 2026-10-24. The list followed the one text, and a preset
+					// made from a file described in English and Spanish lost the
+					// Spanish for good once its English was edited, and so did
+					// every file it was applied to afterwards.
+					var others = Array.isArray( meta.descriptions ) &&
+						!blankDescriptions( meta.descriptions ) ?
+						descriptionList( meta ).slice( 1 ) : [];
 					syncDescriptionFields( base, [ 'description' ] );
+					var first = base.descriptions[ 0 ];
+					base.descriptions = [ first ].concat( others.filter( function ( item ) {
+						return item.lang !== first.lang && item.text.trim();
+					} ) );
 				}
 				var made = presetFromMeta( name, base ),
-					before = at === -1 ? null : presets[ at ];
+					before = at === -1 ? null : presets[ at ],
+					// The parameters were read with the template the preset gave,
+					// and inside another one they are unknown names the file page
+					// does not show. So they go when the template is changed, and
+					// stay whenever it is not. A preset that gave no template has
+					// none to measure them against, and keeps them.
+					dropped = !!( heldTemplate && made.meta.params &&
+						templateKey( typed.template ) !== templateKey( heldTemplate ) );
+				if ( dropped ) {
+					delete made.meta.params;
+				}
+				// customLicence() finds nothing wrong with an empty box, which on
+				// a row only means the template is still to be typed, and the row
+				// holds the file until it is. Found 2026-10-24. Saved in a preset,
+				// the choice with nothing behind it reached every file the preset
+				// was given to, and in the Default preset usableLicense() turned
+				// it into CC BY-SA 4.0 as the uploader's own work on every new
+				// file, whatever its source and author said.
+				if ( typed.license === CUSTOM_LICENSE && !typed.licenseCustom ) {
+					mw.notify( 'Type the licence template, or choose a licence from ' +
+						'the list.', { type: 'warn' } );
+					return;
+				}
 				if ( licenceProblem ) {
 					mw.notify( licenceProblem, { type: 'warn' } );
 					return;
@@ -16617,7 +16693,15 @@
 				// attempt would otherwise add a second copy of the same
 				// preset, which the name guard would then refuse as a clash
 				// with the ghost the first attempt left behind.
+				//
+				// And no second press while this one is out. Found 2026-10-24.
+				// The second click of a double-click found the preset already
+				// replaced in the list, said it had been deleted, closed the
+				// form and lost the edit when the first save was refused, and
+				// on a new preset it reported a clash with itself.
+				save.setDisabled( true );
 				savePresetsOr( function () {
+					save.setDisabled( false );
 					var now = presets.indexOf( made );
 					if ( now === -1 ) {
 						return;
@@ -16628,8 +16712,18 @@
 						presets.splice( now, 1 );
 					}
 				}, function () {
-					mw.notify( 'Saved.' );
-					closePresetEditor( $into );
+					mw.notify( dropped ? 'Saved, without the parameters it held for ' +
+						heldTemplate + '.' : 'Saved.' );
+					// Only while this form is still the one in the panel. Cancel
+					// may have closed it while the save was out, and another
+					// form may have been opened in its place since. The lists
+					// are redrawn either way, and a panel holding a form is
+					// left alone by that.
+					if ( $.contains( $into[ 0 ], save.$element[ 0 ] ) ) {
+						closePresetEditor( $into );
+					} else {
+						refreshPresetPanels();
+					}
 				} );
 			} );
 			cancel.on( 'click', function () {
@@ -16637,7 +16731,7 @@
 			} );
 
 			$into.data( 'cbu-editing', true ).empty().append( new OO.ui.FieldsetLayout( {
-				label: preset ?
+				label: preset && !seeded ?
 					'Editing "' + preset.name + '"' +
 						( preset.isDefault ?
 							', what every new file starts from' : '' ) :
@@ -19572,6 +19666,7 @@
 			customLicence: customLicence,
 			licenseOptions: licenseOptions,
 			licenseOptionsFor: licenseOptionsFor,
+			templateOptionsFor: templateOptionsFor,
 			seedLicenses: seedLicenses,
 			setSettings: function ( value ) {
 				settings = value;            // the tests drive the licence list
