@@ -304,6 +304,9 @@ PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[U
 * A file that was being published when the page was closed is checked on Commons first, so it is not uploaded a second time.
 * A file left on "Another template…" with its box still empty is no longer turned into your own work under CC BY-SA 4.0 when a page loads.
 * The help in the presets bar and in Settings is no longer cut to one line, and in the dark theme a button that is pressed or disabled looks it.
+* "Copy from Commons" no longer copies the source file's Quality image, Featured picture or Picture of the day seals, its assessments, or requests to rename or delete it, and it reads a camera location written as Camera location.
+* A JPEG with no EXIF is given the coordinates typed for it, instead of being refused.
+* A photograph whose EXIF would grow too large to rewrite is refused instead of going up damaged, and a whole minute is no longer written as sixty seconds.
 
 == 17 October 2026 ==
 A thorough review of the tool found a long list of defects. The ones closest to a wrong file page or a lost upload are fixed in this release, and the rest will follow.
