@@ -12144,9 +12144,15 @@
 		// one image there is nothing to copy it onto, and the panel no longer
 		// reads a file already on Commons, which is what kept the button
 		// there. Its fields can still be kept as a preset from its own form.
-		var alone = jobs.length < 2;
-		this.copyDown.toggle( !alone );
-		if ( alone ) {
+		//
+		// Nor beside a file with nothing to copy yet. Asked on 2026-10-24. The
+		// panel opened on an undescribed row asked where to copy to and said
+		// in the same breath that there was nothing to copy. The button comes
+		// as soon as the file holds something a new file is not given anyway,
+		// see hasCopyableMeta(), and every edit of the row asks again.
+		var none = jobs.length < 2 || !hasCopyableMeta( this.job.meta );
+		this.copyDown.toggle( !none );
+		if ( none ) {
 			return;
 		}
 		var below = counted === undefined ? null : counted;
@@ -12563,6 +12569,8 @@
 				}
 				saveJob( job );
 				row.refreshPreview();
+				// The copy button comes and goes with what there is to copy.
+				row.refreshCopyDown();
 				if ( key === 'filename' ) {
 					// The warnings were about the old name; keeping them left
 					// the job stuck in ERROR no matter what it was renamed to.

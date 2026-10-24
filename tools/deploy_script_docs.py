@@ -197,8 +197,8 @@ things for that shape:
 * '''Copy the fields of one file''' onto the files below it or onto the files you \
 have ticked, choosing which fields travel. The copy button on the row opens the \
 panel under that row, which copies from that file, and the files it copies onto are \
-chosen inside. With a single file in the list there is nothing to copy onto, and no \
-button. "None" clears the field boxes in one press when only one field should move, \
+chosen inside. With a single file in the list, or beside a file that has nothing to \
+copy yet, there is no button. "None" clears the field boxes in one press when only one field should move, \
 and the set you leave stands the next time the panel opens. The same panel will keep \
 those fields as a preset instead of copying them, with '''Save as preset'''.
 * '''Copy from Commons''' in the toolbar reads a file that is already on Commons and \
@@ -262,6 +262,9 @@ file is touched.
 # purpose: what a user can notice, not how it was done. One entry per release,
 # newest first, dated by when it went live.
 PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[User:Wilfredor/commons-batch-uploader|Batch upload]] that you may notice, newest first. A new version reaches your browser after a hard reload, {{key press|Ctrl|Shift|R}}.
+
+== 24 October 2026 ==
+* A file that has nothing to copy yet has no copy button. It appears as soon as the file is described.
 
 == 23 October 2026 ==
 * "Publish anyway" on a name that is already taken is offered only when the file there is one you uploaded. A file by somebody else is held back until you rename yours.

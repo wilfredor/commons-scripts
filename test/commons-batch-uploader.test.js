@@ -436,7 +436,7 @@ t( 'a database row is not proof that the file arrived', function () {
 		'a HEAD that fails for its own reasons must not cause a second upload' );
 } );
 
-t( 'the only file has no copy button, and the arrow is only where a file is below', function () {
+t( 'a copy button only beside a file with something to copy and somewhere to copy it', function () {
 	// Reported 28 September 2026: "mismo con una sola imagen en la lista, el
 	// boton de copiar hacia abajo esta habilitado". The arrow came off then
 	// and the button stayed, for the panel's other source, a file already on
@@ -447,10 +447,12 @@ t( 'the only file has no copy button, and the arrow is only where a file is belo
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	var fn = source.slice( source.indexOf( '\tRow.prototype.refreshCopyDown =' ),
 		source.indexOf( '\tRow.prototype.refreshStatus =' ) );
-	var list = { jobs: [ { id: 'a' } ] },
-		Row = new Function( 'list', 'plural', [
+	var described = { id: 'a', meta: { description: 'Plaza Bolivar' } },
+		list = { jobs: [ described ] },
+		Row = new Function( 'list', 'plural', 'hasCopyableMeta', [
 			'var jobs = list.jobs;',
-			'function Row() {',
+			'function Row( job ) {',
+			'    this.job = job;',
 			'    this.copyDown = { shown: true, label: "x", $element: { attr: function () {} },',
 			'        toggle: function ( on ) { this.shown = on; },',
 			'        setLabel: function ( label ) { this.label = label; },',
@@ -458,15 +460,27 @@ t( 'the only file has no copy button, and the arrow is only where a file is belo
 			'}',
 			fn,
 			'return Row;'
-		].join( '\n' ) )( list, lib.plural ),
-		row = new Row();
+		].join( '\n' ) )( list, lib.plural, lib.hasCopyableMeta ),
+		row = new Row( described );
 	row.refreshCopyDown();
 	assert.strictEqual( row.copyDown.shown, false,
 		'THE BUG: the only file in the list had a copy button' );
-	list.jobs.push( { id: 'b' } );
+	list.jobs.push( { id: 'b', meta: {} } );
 	row.refreshCopyDown();
 	assert.deepStrictEqual( [ row.copyDown.shown, row.copyDown.label ], [ true, '\u2193' ],
 		'with a second file the button is back, arrow and all' );
+
+	// Nor beside a file with nothing to copy yet. Asked on 2026-10-24: the
+	// panel opened on an undescribed row asked where to copy to and said in
+	// the same breath that there was nothing to copy. The button comes as
+	// soon as the file is described.
+	var empty = new Row( list.jobs[ 1 ] );
+	empty.refreshCopyDown();
+	assert.strictEqual( empty.copyDown.shown, false,
+		'THE BUG: an undescribed file offered to copy its nothing' );
+	list.jobs[ 1 ].meta.description = 'A street in Maracaibo';
+	empty.refreshCopyDown();
+	assert.strictEqual( empty.copyDown.shown, true, 'described, it has one' );
 	// The hover on the last row counts nothing below it. The button stays
 	// for the files above that can be ticked, and only the arrow goes.
 	row.refreshCopyDown( 0 );
@@ -9149,7 +9163,10 @@ t( 'an edit that lets a stopped file go redraws its row, and the log says it onc
 			var job = { id: name, state: lib.STATES.ERROR, filekey: 'K1', offset: 0,
 					error: 'The abuse filter refused it', warnings: warnings || null,
 					meta: { filename: name, source: 'from the camera' } },
-				row = { syncing: false, drawn: [], refreshPreview: function () {} };
+				row = { syncing: false, drawn: [], copyAsked: 0, refreshPreview: function () {},
+					refreshCopyDown: function () {
+						row.copyAsked++;
+					} };
 			row.refreshStatus = function () {
 				row.drawn.push( job.state + ( job.warnings ? ' warned' : '' ) +
 					( job.error ? ' stopped' : '' ) );
@@ -9173,6 +9190,9 @@ t( 'an edit that lets a stopped file go redraws its row, and the log says it onc
 		assert.deepStrictEqual( [ file.row.drawn.length, log.length ], [ 1, 1 ],
 			'and only once, since the next key finds nothing stopped and neither ' +
 			'redraws nor writes' );
+		// Every edit asks again whether the file has something to copy, since
+		// its copy button is only there when it has. See refreshCopyDown().
+		assert.strictEqual( file.row.copyAsked, 2, 'each key asks about the copy button' );
 
 		// A new name redraws the row by itself. The redraw for the move comes
 		// after the warnings about the old name have gone, never before.
@@ -10479,6 +10499,7 @@ function causesHarness( state ) {
 		'function publishedSource() { return ""; }',
 		'function sourceMissing() { return false; }',
 		'function beyondRecall() { return false; }',
+		'function hasCopyableMeta( meta ) { return lib.hasCopyableMeta( meta ); }',
 		'function markHeldBack() {}',
 		'function eligibleSoon( job ) { return !!job.ok; }',
 		'function selectedJobs() { return []; }',
@@ -20382,7 +20403,8 @@ t( 'a file unticked by hand while it is being sent is not asked for again by its
 				cut( '\tfunction clearError( job ) {', '\tfunction setState( job, state ) {' ),
 				'return function ( job, name ) {',
 				'    var m = job.meta, row = { syncing: false,',
-				'        refreshPreview: function () {}, refreshStatus: function () {} };',
+				'        refreshPreview: function () {}, refreshStatus: function () {},',
+				'        refreshCopyDown: function () {} };',
 				cut( '\t\tfunction onChange( key, getter ) {',
 					'\t\t// The box is being created from m.filename' ),
 				'    onChange( "filename", function () { return name; } )();',
