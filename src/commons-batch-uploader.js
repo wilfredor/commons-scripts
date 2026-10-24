@@ -16478,24 +16478,10 @@
 
 		dlg.copyPanel = new CopyPanel();
 
-		// Copying from a file already on Commons, an action of its own since
-		// 2026-10-23, see openFromCommons(). The panel goes to the top of the
-		// list, in the page, as the preset editor does, because it is too
-		// tall for the strip under the toolbar. Pressed again, it closes.
-		dlg.copyFromCommonsButton = new OO.ui.ButtonWidget( {
-			label: 'Copy from Commons\u2026', icon: 'download',
-			title: 'Read a file already on Commons and copy its fields onto the ' +
-				'ticked files, or keep them as a preset'
-		} );
-		dlg.copyFromCommonsButton.on( 'click', function () {
-			var copy = dlg.copyPanel;
-			if ( copy.from === 'commons' && copy.panel.$element.is( ':visible' ) ) {
-				copy.toggle( false );
-				return;
-			}
-			dlg.$listHead.before( copy.panel.$element );
-			copy.openFromCommons();
-		} );
+		// No action copies from a file already on Commons. Asked on 2026-10-24,
+		// after it had come back to the toolbar as one of its own: he has no
+		// use for it, and a button nobody wants is one more thing to read.
+		// The panel copies from the row it is opened on, see copyDownFrom().
 
 		dlg.setupButton = new OO.ui.ButtonWidget( {
 			label: 'Settings', icon: 'settings'
@@ -17812,7 +17798,6 @@
 			items: [
 				dlg.startButton,
 				dlg.renameButton,
-				dlg.copyFromCommonsButton,
 				dlg.presetButton,
 				dlg.onlyProblems,
 				new OO.ui.Widget( { classes: [ 'cbu-toolbar-gap' ] } ),

@@ -201,10 +201,6 @@ chosen inside. With a single file in the list, or beside a file that has nothing
 copy yet, there is no button. "None" clears the field boxes in one press when only one field should move, \
 and the set you leave stands the next time the panel opens. The same panel will keep \
 those fields as a preset instead of copying them, with '''Save as preset'''.
-* '''Copy from Commons''' in the toolbar reads a file that is already on Commons and \
-copies its fields onto the files you have ticked, or keeps them as a preset, which is \
-how a file page written properly months ago becomes the starting point for a new \
-batch.
 * '''The categories this queue already uses''' appear as buttons under the \
 '''Categories''' box, most recently used first. A category box cannot be pasted \
 into, so naming the same three people across a shoot otherwise means typing each \
@@ -265,6 +261,7 @@ PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[U
 
 == 24 October 2026 ==
 * A file that has nothing to copy yet has no copy button. It appears as soon as the file is described.
+* The "Copy from Commons" button is gone from the toolbar.
 
 == 23 October 2026 ==
 * "Publish anyway" on a name that is already taken is offered only when the file there is one you uploaded. A file by somebody else is held back until you rename yours.

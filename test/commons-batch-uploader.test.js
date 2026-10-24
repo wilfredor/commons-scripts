@@ -2787,39 +2787,32 @@ t( 'a hash typed into the name box is explained, not silently eaten', function (
 	assert.ok( /this\.hashTyped = false/.test( fields ) );
 } );
 
-t( 'copying has two doors, a row and a file on Commons, and neither asks where it reads', function () {
+t( 'copying has one door, the row, and nothing copies from a file on Commons', function () {
 	// It was three doors, and which files got written to depended on which one
 	// you came through: the row button meant downwards, one menu entry meant
 	// "the first ticked file onto the rest", and a third meant "a file on
 	// Commons onto the ticked ones". Then one door, the row, with "Copy from"
-	// asked inside. Asked on 2026-10-23: from a row the answer is that row, so
-	// the question went, and the file on Commons came back as an action of its
-	// own in the toolbar. Two doors, each with its source given.
+	// asked inside. Asked on 2026-10-23: from a row the answer is that row,
+	// so the question went, and the file on Commons came back as a button of
+	// its own. Asked on 2026-10-24: that button is not wanted either.
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	assert.ok( !/data: 'copyCommons'/.test( source ) && !/data: 'copy'/.test( source ),
 		'neither copy lives in the selection menu' );
 	assert.ok( source.indexOf( 'copyCommonsButton' ) === -1 &&
+		source.indexOf( 'copyFromCommonsButton' ) === -1 &&
 		source.indexOf( 'dlg.copyButton' ) === -1,
-		'and the buttons of the old doors are gone, not just hidden' );
+		'THE BUG: a button to copy from a file on Commons was in the toolbar' );
 	var opens = source.match( /copyPanel\.toggle\( true/g ) || [];
-	assert.strictEqual( opens.length, 1, 'one thing opens the panel on a row' );
+	assert.strictEqual( opens.length, 1, 'one thing opens the panel' );
 	assert.ok( /function copyDownFrom[\s\S]{0,1200}copyPanel\.toggle\( true, source \)/
 		.test( source ), 'and it is the button on the row' );
-	var toolbar = source.slice( source.indexOf( "dlg.copyFromCommonsButton.on( 'click'" ),
-		source.indexOf( 'dlg.setupButton = new' ) );
-	assert.ok( /copy\.openFromCommons\(\);/.test( toolbar ),
-		'the toolbar opens it on a file on Commons' );
-	assert.ok( /dlg\.renameButton,\s*dlg\.copyFromCommonsButton,/.test( source ),
-		'beside the other action on the ticked files' );
 	var ctor = source.slice( source.indexOf( 'function CopyPanel()' ),
 		source.indexOf( 'function seriesBase' ) );
 	assert.ok( /data: 'below'/.test( ctor ) && /data: 'ticked'/.test( ctor ),
 		'the destination is a question in the panel, not a choice of door' );
 	assert.ok( !/data: 'here'/.test( ctor ) && !/label: 'Copy from'/.test( ctor ),
-		'THE BUG: where it reads was asked, with one answer that mattered' );
-	assert.ok( !/Or copy from a file already on Commons/.test( source ),
-		'nothing dangles an alternative off a source already given' );
+		'where it reads is not asked' );
 } );
 
 t( 'the copy panel refuses nothing at the door', function () {
