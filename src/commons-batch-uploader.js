@@ -4361,9 +4361,7 @@
 		 * most of them carry a named parameter, so a page opening with
 		 * {{Rename|reason=typo|1=New name.jpg}} handed the reason and the new
 		 * name to the fields as if they were the description block, and the
-		 * real description was never read at all. Measured on 2026-09-20; it
-		 * is reached through "copy metadata from a file already on Commons",
-		 * where the file being read is exactly the sort that carries a banner.
+		 * real description was never read at all. Measured on 2026-09-20.
 		 *
 		 * Two passes. A template that actually names a description parameter
 		 * wins outright, whatever its own name is, which is what makes an
@@ -4416,9 +4414,7 @@
 			// the source or the description, put the old value back on the way
 			// to the fields, because a line that is not there was never read,
 			// and the notice said nothing about it. It is read as the line
-			// written with nothing in it, which already emptied the field. A
-			// copy from a file on Commons is read with no fields at all, so
-			// there a missing line still means nothing to copy.
+			// written with nothing in it, which already emptied the field.
 			given.forEach( function ( p ) {
 				if ( core[ p.name.toLowerCase() ] ) {
 					carried[ core[ p.name.toLowerCase() ] ] = true;
@@ -4622,192 +4618,6 @@
 		}
 
 		return { meta: patch, read: read, lost: lost };
-	}
-
-	/*
-	 * What a file page says about that file and not about the picture, by
-	 * the name of the template that says it.
-	 *
-	 * Found 2026-10-23. Copying from a file already on Commons gave every
-	 * file of the batch the source's Quality image seal, as part of the
-	 * licence when the seal sat on the line under it, and its assessments
-	 * block and Picture of the day box as other information, with the
-	 * categories that file it among featured and quality pictures. With the
-	 * ticks the panel starts with, 99 of 100 of the user's own assessed pages
-	 * did it. A rename request or a deletion tag at the top of the source
-	 * went to every file the same way. None of it is true of another
-	 * photograph.
-	 *
-	 * The assessments are the templates of Category:Assessment templates
-	 * that file pages use, with the pictures of the day and week of other
-	 * wikis and two contest juries found on real pages. The requests are the
-	 * rename, deletion, supersession and cleanup tags of
-	 * Category:Problem tags and Category:Media cleanup templates. Each comes
-	 * with every name Commons redirects to it, all read with the API on
-	 * 2026-10-23, and a name that redirects there is that template wherever
-	 * it is written.
-	 * A licence review, Personality rights and Panorama are not here. The
-	 * first asks for the review the next file needs as well, and the other
-	 * two are as true of the next photograph of a shoot as of this one.
-	 */
-	var FILE_NOTICES = [
-		// The assessments and seals of Commons and of its photo challenges,
-		// and the juries of two contests.
-		'Quality image|QualityImage|Quality Image|Assessments|Featured picture mul|' +
-		'Picture of the day|Picture of thee day|Valued image|VI|VI-former|VIS|' +
-		'Media of the day|Featured picture on|Photo challenge winner|' +
-		'Photo Challenge Gold|Photo Challenge Winner|Photo Challenge Silver|' +
-		'Photo Challenge Bronze|POTY 2007-finalist|WikinewsPOTY|WikinewsPOTY2007|' +
-		'WLM finalist or winner image|WLE finalist or winner image',
-		// The picture of the day, week, month or year of other wikis and portals.
-		'Månadens bästa bild|Årets bästa bild|Argazki nabarmendua|POTD viwiki|' +
-		'Picture of the day Gujarati Wikipedia|Picture of the day Nepali Wikipedia|' +
-		'Potdnewp|Picture of the day Odia Wikipedia|' +
-		'Picture of the Day Odia Wikipedia|POTDORWP|Potdorwp|POTDOWP|' +
-		'Picture of the day on the Karachay-Balkar Wikipedia|' +
-		'Picture of the day on the Ossetian Wikipedia|' +
-		'Picture of week on the Arabic Wikipedia|' +
-		'Picture of week on the Czech Wikipedia|Picture of week on Czech Wikipedia|' +
-		'Picture of week on the Luxembourgish Wikipedia|' +
-		'Picture of week on the Malay Wikipedia|' +
-		'Picture of week on the Persian Wikipedia|' +
-		'Picture of week on the Farsi Wikipedia|' +
-		'Picture of the month on the Japanese Wikipedia|' +
-		'Picture of the month on the Neapolitan Wikisource|POTW Indonesia|' +
-		'BdM im Portal Dänemark|PoDaSP|PoFrFP|SP India UP|SP Japan|SP Poland|' +
-		'SP Tokyo|POTW Tokyo|Thailandportal',
-		// A request to rename it.
-		'Rename|Rename image|Rename media|RenameRequested|Rename Media|' +
-		'Rename-request|Rename meda|Datei umbenennen|RENAME',
-		// A request or a tag that asks for it to be deleted.
-		'Delete|Deletebecause|Puf|Ffd|Grise|Fshije|Nfd|অপসারণ|Prod|' +
-		'Proposed Deletion|Proposed deletion|Deletion request|شطب|Cancellazione|' +
-		'Speedydelete|Ókeypis vefkort|Del|Ek|Speedy delete|Speedy|快速删除|' +
-		'Speedydeletion|Speedy deletion|SpeedyDeletion|Speedy Deletion|MosNews|' +
-		'SpeedyDelete|Spd|Sdelete|Löschen|Speedilydelete|QD|Удалить|Ficha de actor|' +
-		'Speedy delete text|Speedy-delete|SLA|Spdel|Cancella subito|Sla|Csd|Db|' +
-		'삭제 신청|Copypaste|Destruir|即時削除|Suppression Immédiate|PleaseDelete|快速刪除|Sil|' +
-		'দ্রুত অপসারণ|Aviso borrar|Suppression immédiate|SPEEDY|Db-reason|Nuweg|' +
-		'삭제 요청|Cancellasubito|Schnelllöschen|DB|Delete/speedy|Qd|SD|SI|CSD|' +
-		'Suppression rapide|Copyvio|Copyrighted|Ordnance Survey Copyright|' +
-		'Members of the Riksdag|PD-US-mugshot|Mugshot|Copyright|' +
-		'PD-UK-photo-pre-1945|Cover|Logo-Germany|Pokémon|Pokemon|' +
-		'FrenchMinistryOfForeignAffairs|Trainweb|IRFCA|RomanianGovernmentCopyright|' +
-		'Non-free 3D art|Db-copyvio|Money-REAL|FIDES|Non-free video cover|' +
-		'French Foreign Ministry|Mid.ru|Copyright violation|Db-f9|' +
-		'Attribution-PresidentofIndonesia|Attribution-Ubisoft|DVD cover|' +
-		'Non-free DVD cover|PATHELIN GC MEDIA|Copyviol|Facebook|' +
-		'Non-free use rationale video game cover|Violation|Vio|COP|Nonlibera|F1|' +
-		'RU-MID|Db-f1|Official Cartoon Network India YouTube channel|Duplicate|' +
-		'Dupe|Dup|Duplicated|F8|Exact duplicate|Db-duplicate|Out of scope|' +
-		'Infobox musical artist|Infobox writer|Infobox company|Autobiography',
-		// Its permission, source or licence asked for or disputed.
-		'No permission since|No permission|Permission missing|Di-no permission|' +
-		'Permission needed|No source since|No source|Di-no source|No license since|' +
-		'No license|Dw no source since|Di-dw no source|No VRTS permission since|' +
-		'OTRS needed|OTRS missing|No OTRS|Missing OTRS permission|' +
-		'No OTRS permission since|Wrong license|Wrong-licence|Wrong-license|Wl|' +
-		'Wrong licence',
-		// Another file to be used instead of it.
-		'Superseded|Obsolete|Bitmap version available|Superseded-Image|Bva|' +
-		'Bitmap available|PNG available|Bitmap version|Rva|' +
-		'Raster version available|Bitmap|RVA|Use instead|Raster|Bmp|Replaced|' +
-		'Superseded by SVG|SupersededSVG|Superseded by svg|SupersededbySVG|' +
-		'Superseded by JPG|SupersededJPEG|Superseded by JPEG|SupersededJPG|' +
-		'Superseded by PNG|PNG version available|Superseded PNG|NowPNG|' +
-		'SupersededPNG|Superseded2|PDF version available|Pva|Converted to PDF|' +
-		'PDF available|NowPDF|Vector version available|Vva|SVG available|NowSVG|' +
-		'Svg available|VVA|SVG version available|Svg version available|Now SVG|' +
-		'Now vector',
-		// Cleanup it is waiting for.
-		'Watermark|Watermarked|Imagewatermark|Water mark|Remove Watermark|' +
-		'Remove watermark|Watermarks|Check categories|Check categories-NARA|' +
-		'Checkcategories|Uncategorized|Uncat|Nocat|Uncategorized image|' +
-		'Needscategory|Uncategorised|Cleanup image|Cleanup|Ifc|Cleanup-image|' +
-		'Image for cleanup'
-	].join( '|' ).split( '|' ),
-		// The categories Commons files an assessed picture under, by the
-		// names they go by, read off the category lists on 2026-10-23. A
-		// topical category is never one of them, so Quality Street and the
-		// Quality Hotels stay, and so does a workshop about quality images.
-		NOTICE_CATEGORY = new RegExp( '^(featured (pictures|images|media|photos|photographs)|' +
-			'quality (images|image (by|of|candidates|nominations)|photographs|photos)|' +
-			'valued (images?|image sets?)|pictures? of the (day|week|month)|' +
-			'pictures of the year|picture of the year (\\(|finalists?)|media of the day)\\b', 'i' );
-
-	/**
-	 * A page read from Commons, without what it says about its own file.
-	 *
-	 * Only for a page copied onto OTHER files. The code tab reads a page back
-	 * onto the file it describes, and there nothing is thrown away. Taken out
-	 * of the text before the fields are read rather than out of the fields
-	 * after, so the licence is read from what is left. A seal on the line
-	 * under an offered licence made it a custom one, and without the seal it
-	 * is that licence again. A line that held nothing else goes with it, so
-	 * no blank line appears where there was none, and the licence still ends
-	 * where it ended.
-	 *
-	 * A template is matched by its name the way MediaWiki matches a title,
-	 * the first letter in either case and the rest exactly, because VI is the
-	 * valued image seal and vi the Vietnamese description.
-	 *
-	 * @param {string} text
-	 * @return {Object} { text, left } The page without them, and what was taken
-	 *  out, each named as the page wrote it
-	 */
-	function withoutFileNotices( text ) {
-		var out = String( text || '' ),
-			left = [];
-		// A name as MediaWiki reads it, an underscore or a run of spaces being
-		// one space.
-		function plain( name ) {
-			return String( name || '' ).replace( /_/g, ' ' ).replace( /\s+/g, ' ' ).trim();
-		}
-		function leave( said ) {
-			if ( left.indexOf( said ) === -1 ) {
-				left.push( said );
-			}
-		}
-		var found = topLevelTemplates( out ).filter( function ( t ) {
-			var title = plain( t.name );
-			return FILE_NOTICES.indexOf( title.charAt( 0 ).toUpperCase() +
-				title.slice( 1 ) ) !== -1;
-		} );
-		found.forEach( function ( t ) {
-			leave( '{' + '{' + t.name + '}' + '}' );
-		} );
-		// From the end, so the places found are still true of what is left.
-		found.reverse().forEach( function ( t ) {
-			var from = t.start,
-				to = t.end,
-				start = out.lastIndexOf( '\n', from - 1 ) + 1,
-				end = out.indexOf( '\n', to );
-			end = end === -1 ? out.length : end;
-			if ( !out.slice( start, from ).trim() && !out.slice( to, end ).trim() ) {
-				from = start;
-				to = Math.min( end + 1, out.length );
-			}
-			out = out.slice( 0, from ) + out.slice( to );
-		} );
-		// The categories as the reader finds them, outside comments and the
-		// tags that keep their content as text, see fieldsFromWikitext(). A
-		// line left with nothing on it goes, for the reason given above.
-		out = outsideComments( out, function ( part ) {
-			return part.split( '\n' ).map( function ( line ) {
-				var kept = line.replace( /\[\[\s*Category\s*:\s*([^\]|]+)(?:\|[^\]]*)?\]\]/gi,
-					function ( all, category ) {
-						if ( !NOTICE_CATEGORY.test( plain( category ) ) ) {
-							return all;
-						}
-						leave( 'Category:' + plain( category ) );
-						return '';
-					} );
-				return kept === line || kept.trim() !== '' ? kept : null;
-			} ).filter( function ( line ) {
-				return line !== null;
-			} ).join( '\n' );
-		}, false, true );
-		return { text: out, left: left };
 	}
 
 	/**
@@ -5402,11 +5212,11 @@
 	 * @param {Object} source
 	 */
 	function copyDownFrom( source ) {
-		// Both refusals that used to live here have moved inside. An empty row
-		// can still be the way in to copying from a file already on Commons,
-		// and the last row in the list can still copy onto the ticked files,
-		// so neither is a reason to refuse to open. The panel says which of
-		// the two is missing, and it says it where it can be fixed.
+		// Both refusals that used to live here have moved inside. The last row
+		// in the list can still copy onto the ticked files, so it is no reason
+		// to refuse to open, and a row with nothing to copy has no button to
+		// open it with, see refreshCopyDown(). The panel says which of the two
+		// is missing, and it says it where it can be fixed.
 		if ( !dialog || !dialog.copyPanel ) {
 			return;
 		}
@@ -12352,11 +12162,10 @@
 	 * down button was enabled, and a down arrow beside the only file in the
 	 * queue says there is something below it. There is not.
 	 *
-	 * The button stays, because the panel it opens does more than copy
-	 * downwards: name a file already on Commons as the source and the row
-	 * itself becomes the destination, which is how one file is described from
-	 * a file page written properly months ago, and the fields ticked there can
-	 * be saved as a preset. What goes is the arrow.
+	 * The arrow went first. The button itself has gone since from beside the
+	 * only file in the list and from beside a file with nothing to copy, see
+	 * below. On the last row of a longer list it stays without its arrow,
+	 * because the files above it can still be ticked and copied onto.
 	 *
 	 * @param {number} [counted] Files below, when somebody has paid to count
 	 *  them. The hover does. A refresh of three hundred rows must not, so
@@ -14372,51 +14181,14 @@
 			self.toggle( false );
 		} );
 
-		// The best description for a new batch is often one you already wrote,
-		// on a file that is already on Commons: the same museum, the same
-		// species, the same trip, described properly months ago. Rather than
-		// copying the fields across by hand, name the file and its page is read
-		// with the same parser the code tab uses.
-		this.external = null;
-		// Which read the panel is waiting for. Each read takes the next number,
-		// and anything that changes the question moves it on, so an answer that
-		// comes back to a question nobody is asking any more is dropped.
-		this.readTicket = 0;
-		this.fromCommons = new mw.widgets.TitleInputWidget( {
-			namespace: 6,
-			placeholder: 'a file already on Commons, e.g. Museo Alejandro Otero 01.jpg',
-			$overlay: overlay || true
-		} );
-		this.fromCommonsLoad = new OO.ui.ButtonWidget( {
-			label: 'Read it', icon: 'download', framed: false
-		} );
-		this.fromCommonsLoad.on( 'click', function () {
-			self.loadExternal();
-		} );
-		this.fromCommons.on( 'enter', function () {
-			self.loadExternal();
-		} );
-		this.fromCommonsClear = new OO.ui.ButtonWidget( {
-			label: 'Choose another file', framed: false, icon: 'close'
-		} );
-		this.fromCommonsClear.toggle( false );
-		this.fromCommonsClear.on( 'click', function () {
-			self.external = null;
-			self.readTicket++;
-			self.fromCommons.setValue( '' );
-			self.fromCommonsClear.toggle( false );
-			// Nothing is the source until another file has been read.
-			self.labelTargets();
-			self.refreshLabels();
-		} );
 		// Where it writes. Copying used to be three doors, and which files were
 		// written to was decided by which door you came through: the row button
 		// meant "downwards", one menu entry meant "the first ticked file onto
 		// the rest", and a third meant "a file on Commons onto the ticked
 		// ones". Three rules to remember, and the middle one needed a warning
 		// notice to explain itself. There is one door now, the button on the
-		// row, and the two questions it used to answer at the threshold are
-		// asked here where they can be changed without closing anything.
+		// row, and where it writes is asked here, where it can be changed
+		// without closing anything.
 		this.onto = 'below';
 		this.ontoBelow = new OO.ui.RadioOptionWidget( { data: 'below', label: '' } );
 		this.ontoTicked = new OO.ui.RadioOptionWidget( { data: 'ticked', label: '' } );
@@ -14443,22 +14215,10 @@
 			label: 'Copy onto', align: 'top'
 		} );
 
-		var fromGroup = new OO.ui.Widget( { classes: [ 'cbu-from-commons' ] } );
-		fromGroup.$element.append( this.fromCommons.$element,
-			this.fromCommonsLoad.$element, this.fromCommonsClear.$element );
-		this.fromCommonsField = new OO.ui.FieldLayout( fromGroup, {
-			label: 'Its name on Commons', align: 'top'
-		} );
-		this.fromCommonsField.toggle( false );
-
-		// Where it reads, which is not asked. Opened from a row the panel
-		// copies that row's file, and opened with "Copy from Commons" in the
-		// toolbar it copies a file already on Commons onto the ticked files.
-		// Asked for on 2026-10-23. A "Copy from" question with both answers
-		// in one panel opened from a row was a question in the way, since
-		// from a row the answer is that row, and the file on Commons came back
-		// as an action of its own. See toggle() and openFromCommons().
-		this.from = 'here';
+		// Where it reads is not asked. The panel copies the file of the row it
+		// is opened on. Asked for on 2026-10-23. A "Copy from" question in a
+		// panel opened from a row was a question in the way, since from a row
+		// the answer is that row. See toggle().
 
 		// Two columns. The argument against multi-column forms is about fields
 		// competing for the reading path, one answer leading to the next, and
@@ -14480,10 +14240,7 @@
 		// panel take the focus when it opens so the next Tab is inside it and
 		// a screen reader reads it out.
 		this.panel.$element.attr( 'tabindex', '-1' );
-		// The name of a file on Commons is asked only by the toolbar's action,
-		// and where to copy to only from a row, so each shows one of the two.
 		this.panel.$element.append(
-			this.fromCommonsField.$element,
 			this.ontoField.$element,
 			this.$tick,
 			this.fieldset.$element,
@@ -14627,46 +14384,27 @@
 	/**
 	 * Open the panel on one file.
 	 *
-	 * That file is the source unless one on Commons is named inside, and the
-	 * files it writes to are the ones below it unless the ticked files are
-	 * chosen instead. Which fields travel is asked either way: a batch shot in
-	 * one place on two days wants the categories and not the date, and
-	 * guessing which is which is not something a button can do.
+	 * That file is the source, and the files it writes to are the ones below
+	 * it unless the ticked files are chosen instead. Which fields travel is
+	 * asked either way: a batch shot in one place on two days wants the
+	 * categories and not the date, and guessing which is which is not
+	 * something a button can do.
 	 *
 	 * @param {boolean} show
 	 * @param {Object} [down] The file the panel is opened on
 	 */
 	CopyPanel.prototype.toggle = function ( show, down ) {
-		// A source read from Commons belongs to the copy that was being set
-		// up, not to the next one, and so does a read still on its way.
-		//
-		// Opening drops it as well as closing. Found 2026-10-23. Pressing the
-		// copy arrow on another row while a page was read reopened the panel
-		// on "This file", with the page still standing behind it, and Copy
-		// wrote the page over that row and the rows below it instead of
-		// copying the row. An answer that came back after Cancel, or after
-		// "This file" was chosen, set the page again in the same way. Done
-		// before anything is counted below, so the counts are not made with
-		// the row as one of the files written to.
-		this.readTicket++;
-		this.external = null;
-		this.fromCommons.setValue( '' );
-		this.fromCommonsClear.toggle( false );
 		if ( show ) {
 			this.down = down || null;
 			// Downwards unless there is nothing below, in which case the ticked
 			// files are the only thing this press could have meant.
-			this.from = 'here';
-			this.fromCommonsField.toggle( false );
-			this.ontoField.toggle( true );
 			this.onto = 'below';
 			this.ontoWhat.selectItemByData( 'below' );
 			this.labelTargets();
 			this.pickDestination();
-			// Files whose name Commons will refuse are the reason most people
-			// come here from a file they already uploaded: they want its title
-			// as well as its description. Ticking it for them is the difference
-			// between copying the metadata and still not being able to publish.
+			// Files whose name Commons will refuse are a reason to name them
+			// after this file. Ticking it for them is the difference between
+			// copying the metadata and still not being able to publish.
 			this.nameSeries.setSelected( this.refusedNames > 0 );
 			this.refreshLabels();
 		} else {
@@ -14687,39 +14425,14 @@
 	};
 
 	/**
-	 * Open the panel on a file already on Commons, to copy onto the ticked files.
-	 *
-	 * An action of its own, the toolbar's "Copy from Commons", since
-	 * 2026-10-23, when it was asked for back as one after the question of
-	 * where a copy reads from had gone from the row's panel. The best
-	 * description for a new batch is often one written months ago on a file
-	 * already on Commons, and its fields can also be kept as a preset with
-	 * nothing ticked. The name is asked for at the top, the files it writes
-	 * onto are the ticked ones, and Copy says how many.
-	 */
-	CopyPanel.prototype.openFromCommons = function () {
-		this.toggle( true, null );
-		this.from = 'commons';
-		this.fromCommonsField.toggle( true );
-		this.ontoField.toggle( false );
-		this.onto = 'ticked';
-		this.ontoWhat.selectItemByData( 'ticked' );
-		// Ticked by a page that is read, see loadExternal(), and not before.
-		this.nameSeries.setSelected( false );
-		this.labelTargets();
-		this.refreshLabels();
-		this.fromCommons.focus();
-	};
-
-	/**
 	 * Step out of the way without forgetting anything.
 	 *
 	 * toggle( false ) is how the panel is CLOSED, and it drops the file it
-	 * was opened on, the page read from Commons and which source was chosen,
-	 * because next time those have to be asked again. Going to the preset
-	 * editor and coming back is not closing: the ticked fields, the source
-	 * and the destination are the answers that were being given when the
-	 * detour started, and they are what is wanted back.
+	 * was opened on, because the next time it opens it is on whichever row
+	 * asked. Going to the preset editor and coming back is not closing: the
+	 * ticked fields, the source and the destination are the answers that
+	 * were being given when the detour started, and they are what is wanted
+	 * back.
 	 */
 	CopyPanel.prototype.suspend = function () {
 		this.panel.$element.hide();
@@ -14734,8 +14447,12 @@
 	 */
 	CopyPanel.prototype.resume = function () {
 		// A file taken out of the queue during the detour is not a file to
-		// come back to, and the panel has nothing left to be about.
-		if ( this.down && ( jobs.indexOf( this.down ) === -1 || jobs.length < 2 ) ) {
+		// come back to, and the panel has nothing left to be about. Nor is a
+		// panel closed during it. Found in review on 2026-10-24. The rows stay
+		// live while the editor is open, and the panel opened on another row
+		// and cancelled there came back when the editor was left, about no
+		// file at all, saying there was nothing to copy from.
+		if ( !this.down || jobs.indexOf( this.down ) === -1 || jobs.length < 2 ) {
 			this.toggle( false );
 			return;
 		}
@@ -14750,99 +14467,8 @@
 	};
 
 	/**
-	 * Read a file page on Commons and hold it as the thing to copy FROM.
-	 *
-	 * The page is parsed by fieldsFromWikitext, the same reader the code tab
-	 * uses, so a template the form has never heard of and every parameter it
-	 * carries come across too. What is read is said out loud, because a file
-	 * page written years ago may carry an assessment or a licence that has
-	 * nothing to do with the batch about to be described.
-	 */
-	CopyPanel.prototype.loadExternal = function () {
-		var self = this,
-			typed = String( this.fromCommons.getValue() || '' ).trim();
-		// A pasted URL, a "File:" prefix in any language, or just the name.
-		typed = typed.replace( /^https?:\/\/[^/]+\/wiki\//i, '' )
-			.replace( /^https?:\/\/[^/]+\/w\/index\.php\?title=/i, '' );
-		try {
-			typed = decodeURIComponent( typed );
-		} catch ( e ) { /* leave it as typed */ }
-		typed = typed.replace( /_/g, ' ' ).replace( /^[^:]{1,20}:/, function ( prefix ) {
-			// Only a namespace prefix is dropped, never part of a real name
-			// such as "Lisboa: a view".
-			return /^(file|image|archivo|fitxer|datei|média|media|ficheiro|fișier|파일|ファイル)\s*:$/i
-				.test( prefix.trim() ) ? '' : prefix;
-		} ).trim();
-		if ( !typed ) {
-			mw.notify( 'Name a file on Commons first.', { type: 'warn' } );
-			return;
-		}
-		var ticket = ++this.readTicket;
-		this.fromCommonsLoad.setDisabled( true );
-		api.get( {
-			action: 'query', prop: 'revisions', rvprop: 'content', rvslots: 'main',
-			titles: 'File:' + typed, redirects: 1, formatversion: 2
-		} ).then( function ( data ) {
-			// The panel was closed or opened again since, "This file" or
-			// "Choose another file" was pressed, or another read was asked
-			// for. This answer is to none of the questions being asked now,
-			// see toggle(). Pressing Enter twice in the box sends two reads,
-			// and the one asked for last is the one that counts, whichever
-			// comes back first.
-			if ( ticket !== self.readTicket ) {
-				return;
-			}
-			var page = ( ( data.query || {} ).pages || [] )[ 0 ] || {},
-				rev = ( page.revisions || [] )[ 0 ] || {},
-				text = ( ( rev.slots || {} ).main || {} ).content;
-			if ( page.missing || page.invalid || !text ) {
-				mw.notify( 'Commons has no file called "' + typed + '".',
-					{ type: 'warn' } );
-				return;
-			}
-			// Its seals, assessments and maintenance requests stay with it, see
-			// withoutFileNotices(), and are named below, so that nobody looks
-			// for them on the files copied onto and wonders where they went.
-			// Said and not warned about, since leaving them is what is wanted,
-			// and nearly every page worth copying from carries one.
-			var own = withoutFileNotices( text ),
-				parsed = fieldsFromWikitext( own.text, {} ),
-				leftOut = !own.left.length ? '' : ' ' + own.left.join( ', ' ) +
-					( own.left.length > 1 ?
-						' are about that file, not yours, so they were left out.' :
-						' is about that file, not yours, so it was left out.' );
-			// The name is the one thing that must not travel. It belongs to the
-			// file it was read from.
-			delete parsed.meta.filename;
-			self.external = { title: page.title, meta: parsed.meta };
-			self.fromCommonsClear.toggle( true );
-			// Coming from a file already on Commons is normally about its title
-			// as much as its description, and this used to be ticked by the
-			// door that no longer exists.
-			self.nameSeries.setSelected( true );
-			// There is a source now, so what it writes onto is counted again
-			// and Copy says how many.
-			self.labelTargets();
-			self.pickDestination();
-			self.refreshLabels();
-			// What could not be read is said as well, the way the code tab
-			// says it. A page whose licence sits inside its description block
-			// reads with no licence at all, and only this tells the user that
-			// the licence will not come from it.
-			mw.notify( 'Read from ' + page.title + ': ' + parsed.read.join( ', ' ) +
-				( parsed.lost.length ? '. But ' + parsed.lost.join( '; ' ) : '' ) +
-				'.' + leftOut + ' Tick the fields to copy, then press Copy.',
-			parsed.lost.length ? { type: 'warn', autoHide: false } : {} );
-		}, function ( code ) {
-			mw.notify( 'Could not read that page: ' + code, { type: 'error' } );
-		} ).always( function () {
-			self.fromCommonsLoad.setDisabled( false );
-		} );
-	};
-
-	/**
-	 * The files this copy would write onto, whichever mode the panel is in and
-	 * whether or not a source has been chosen yet.
+	 * The files this copy would write onto, whichever destination is chosen
+	 * and whether or not the row has anything to copy yet.
 	 *
 	 * @return {Object[]}
 	 */
@@ -14861,23 +14487,18 @@
 	 *
 	 * The row the panel was opened on is left out because it is the source,
 	 * and writing its own metadata back over it would make the count above
-	 * the panel a lie. That reason disappears the moment the source is a file
-	 * already on Commons: then the row is an ordinary file the user ticked,
-	 * and skipping it silently loses one of the files they asked for. With a
-	 * one file batch it was worse than losing one, it was every route
-	 * refusing at once and no way to pull a description off Commons at all.
+	 * the panel a lie.
 	 *
 	 * @param {Object} job
 	 * @return {boolean}
 	 */
 	CopyPanel.prototype.writable = function ( job ) {
-		return ( !!this.external || job !== this.down ) && metaWritable( job );
+		return job !== this.down && metaWritable( job );
 	};
 
 	/**
-	 * The downward destination, which includes the row itself when the source
-	 * is not the row. "The files below this one" then becomes "this file and
-	 * the ones below it", said in those words on the button.
+	 * The downward destination, the files below the row the panel was
+	 * opened on.
 	 *
 	 * Only the files below it that the filter is showing, see shownByFilter.
 	 * Every count in the panel, the refused names and the two labels come
@@ -14889,18 +14510,12 @@
 		if ( !this.down ) {
 			return [];
 		}
-		var rest = copyDownTargets( jobs, this.down ).filter( shownByFilter );
-		return this.external && this.writable( this.down ) ?
-			[ this.down ].concat( rest ) : rest;
+		return copyDownTargets( jobs, this.down ).filter( shownByFilter );
 	};
 
 	/** Say how many files each destination holds, counted now. */
 	/**
 	 * Name a destination and how many files are in it.
-	 *
-	 * Downwards reads differently once the source is on Commons, because the
-	 * row this was opened on is then one of the files written to rather than
-	 * the one written from.
 	 *
 	 * @param {string} which 'below' or 'ticked'
 	 * @param {number} n How many files it holds
@@ -14910,12 +14525,7 @@
 		if ( which === 'ticked' ) {
 			return plural( n, 'ticked file' );
 		}
-		if ( !this.external ) {
-			return plural( n, 'file below it', 'files below it' );
-		}
-		return n > 1 ?
-			'this file and the ' + plural( n - 1, 'one below it', 'ones below it' ) :
-			'this file';
+		return plural( n, 'file below it', 'files below it' );
 	};
 
 	/**
@@ -14923,13 +14533,10 @@
 	 *
 	 * Downwards is the default because the button is on a row and that is
 	 * what pressing it means. On the last row it holds nothing, so the ticked
-	 * files are what the press must have meant instead. Reading a file from
-	 * Commons moves the line again: the row stops being the source, so a
-	 * destination that was empty now holds one file, itself.
+	 * files are what the press must have meant instead.
 	 */
 	CopyPanel.prototype.pickDestination = function () {
-		// The Commons action has one destination, the ticked files.
-		if ( this.from === 'commons' || this.targetsNow().length ) {
+		if ( this.targetsNow().length ) {
 			return;
 		}
 		var other = this.onto === 'ticked' ? 'below' : 'ticked';
@@ -14953,10 +14560,9 @@
 				return self.writable( job );
 			} ).length;
 		// Counted here because this is the one thing that runs on every move:
-		// opening, choosing the other destination, reading a file from
-		// Commons, and every tick in the list while the panel stays open. It
-		// was counted in three places and each of them went stale in a
-		// different way.
+		// opening, choosing the other destination, and every tick in the list
+		// while the panel stays open. It was counted in three places and each
+		// of them went stale in a different way.
 		this.refusedNames = this.targetsNow().filter( function ( job ) {
 			return job.nameProblem;
 		} ).length;
@@ -14976,22 +14582,6 @@
 	/** The files this copy would write to, decided now rather than at opening. */
 	CopyPanel.prototype.plan = function () {
 		var targets = this.targetsNow();
-		if ( this.external ) {
-			return {
-				source: { meta: this.external.meta, name: this.external.title,
-					external: true },
-				targets: targets
-			};
-		}
-		// Asked for a file on Commons and none has been read, so there is no
-		// source yet. Found 2026-10-23. This fell through to the row, so Copy
-		// pressed before "Read it", after a read that failed or after "Choose
-		// another file" wrote the row over the files below it, and numbered
-		// them after the row's name, while the panel said the copy was to come
-		// from Commons.
-		if ( this.from === 'commons' ) {
-			return { source: null, targets: targets };
-		}
 		// An empty row is not a source. Copying nothing over three hundred
 		// described files is the one way this panel can do real damage, and
 		// the row it opens from may well be one nobody has filled in yet.
@@ -15022,16 +14612,13 @@
 	 * is the same split.
 	 */
 	CopyPanel.prototype.refreshLabels = function () {
-		var plan = this.plan(),
-			commons = this.from === 'commons';
-		// The source of a name is not always renamed by it. A file already on
-		// Commons keeps its own name and only lends it, and so does a row that
-		// has been published, or is being published, see run().
-		this.nameSeriesField.setLabel( commons ?
-			'Name them after the file on Commons, numbered 1, 2, 3\u2026' :
-			plan.source && !renamable( plan.source ) ?
-				'Name, numbered: this file keeps its name and the rest carry on from it' :
-				'Name, numbered: this file becomes 1 and the rest follow' );
+		var plan = this.plan();
+		// The source of a name is not always renamed by it. A row that has
+		// been published, or is being published, keeps its own name and only
+		// lends it, see run().
+		this.nameSeriesField.setLabel( plan.source && !renamable( plan.source ) ?
+			'Name, numbered: this file keeps its name and the rest carry on from it' :
+			'Name, numbered: this file becomes 1 and the rest follow' );
 		// Beside the box it is about, and only while it is true. Read from the
 		// box rather than assumed, because it can be unticked by hand.
 		this.nameSeriesField.setNotices( this.refusedNames ? [
@@ -15040,18 +14627,12 @@
 			( this.nameSeries.isSelected() ? ', which this fixes.' :
 				', so this is worth ticking.' )
 		] : [] );
-		// Why Copy cannot work yet, said at the top of the panel, under the
-		// name of the file on Commons or over the files a row copies onto.
-		var why = commons ?
-			( !plan.source ?
-				'Nothing has been read from Commons yet. Name the file and press "Read it".' :
-				!plan.targets.length ?
-					'Tick the files to copy it onto, or keep its fields as a preset.' : '' ) :
-			( plan.source ? '' : this.down && !hasCopyableMeta( this.down.meta ) ?
-				'There is nothing on this file to copy yet. Describe it first.' :
-				'Nothing to copy from.' );
-		this.fromCommonsField.setNotices( commons && why ? [ why ] : [] );
-		this.ontoField.setNotices( !commons && why ? [ why ] : [] );
+		// Why Copy cannot work yet, said at the top of the panel, over the
+		// files the row copies onto.
+		var why = plan.source ? '' : this.down && !hasCopyableMeta( this.down.meta ) ?
+			'There is nothing on this file to copy yet. Describe it first.' :
+			'Nothing to copy from.';
+		this.ontoField.setNotices( why ? [ why ] : [] );
 		// What pressing it will do, on the thing that will do it.
 		this.apply.setLabel( plan.source && plan.targets.length ?
 			'Copy onto ' + this.destinationText( this.onto, plan.targets.length ) :
@@ -15061,10 +14642,8 @@
 	/**
 	 * Keep the ticked fields as a preset instead of copying them.
 	 *
-	 * The source may be a file already on Commons, which makes this the way
-	 * to turn a file page written properly months ago into the starting point
-	 * for a new batch. The name never travels: a preset that renamed every
-	 * file it touched would be a different and much worse thing.
+	 * The name never travels: a preset that renamed every file it touched
+	 * would be a different and much worse thing.
 	 */
 	CopyPanel.prototype.savePreset = function () {
 		var source = this.plan().source,
@@ -15074,9 +14653,7 @@
 				return c.field.key;
 			} );
 		if ( !source ) {
-			mw.notify( this.from === 'commons' ?
-				'Nothing has been read from Commons yet. Name the file and press "Read it".' :
-				'There is nothing on this file to keep yet. Describe it first.',
+			mw.notify( 'There is nothing on this file to keep yet. Describe it first.',
 				{ type: 'warn' } );
 			return;
 		}
@@ -15112,9 +14689,7 @@
 			source = plan.source,
 			targets = plan.targets;
 		if ( !source ) {
-			mw.notify( this.from === 'commons' ?
-				'Nothing has been read from Commons yet. Name the file and press "Read it".' :
-				'There is nothing on this file to copy yet. Describe it first.',
+			mw.notify( 'There is nothing on this file to copy yet. Describe it first.',
 				{ type: 'warn' } );
 			return;
 		}
@@ -15135,25 +14710,6 @@
 			mw.notify( 'Tick at least one field to copy.', { type: 'warn' } );
 			return;
 		}
-		// A page read from Commons gives only what it says. A field the
-		// reader found nothing for is missing from what it read, and copying
-		// that gap wrote undefined over every file below. A licence given
-		// inside the description block, as the Photograph template's
-		// permission parameter, reads as no licence at all, so each file lost
-		// its own and fell back to the default, own work under CC BY-SA, next
-		// to a public domain tag. Found 2026-10-16. A row in the queue is still
-		// copied as it stands, empty fields included, because there an empty
-		// field is one the user can see.
-		if ( source.external ) {
-			fields = fields.filter( function ( key ) {
-				return source.meta[ key ] !== undefined;
-			} );
-			if ( !fields.length && !numbering ) {
-				mw.notify( 'That page says nothing about the fields ticked here, ' +
-					'so there is nothing to copy from it.', { type: 'warn' } );
-				return;
-			}
-		}
 		// What copying WRITES, not only what was ticked, as applyPresetTo
 		// keeps for its own undo. Copying the description alone rebuilds the
 		// list of languages from it, so an undo that held only `description`
@@ -15170,9 +14726,7 @@
 				}
 			} );
 		}
-		// A source already on Commons is not in the queue and cannot be
-		// renamed, so only the files copied onto are numbered. Otherwise the
-		// source is the 1 of "1, 2, 3" and is numbered with the rest.
+		// The source is the 1 of "1, 2, 3" and is numbered with the rest.
 		//
 		// Not a row that has been published or is being published, nor one
 		// taken out of the list while the panel was open. Found 2026-10-23.
@@ -15181,7 +14735,7 @@
 		// of a published series it renamed "... 05" to "... 01" and gave the
 		// rest 02 and 03, names the series already holds there. Asked now,
 		// at the press, because the list changes while the panel is open.
-		var renamed = numbering && !source.external && renamable( source ),
+		var renamed = numbering && renamable( source ),
 			run = renamed ? [ source ].concat( targets ) : targets,
 			// Overwriting the metadata of a hundred files is a big move to make
 			// from one button, so what they held is kept and one click puts it
@@ -15191,6 +14745,8 @@
 				return { job: job, meta: copyFields( {}, job.meta, kept ),
 					filename: job.meta.filename };
 			} );
+		// The row is copied as it stands, empty fields included, because an
+		// empty field on it is one the user can see.
 		targets.forEach( function ( job ) {
 			applyCopiedMeta( job, source.meta, fields );
 		} );
@@ -15198,23 +14754,18 @@
 		// opened is asked about here, since no form exists on them to ask.
 		// Found in review on 2026-10-17. A licence mistyped on one row and
 		// copied down was held on that row alone, and every row below would
-		// have gone out with no licence at all. A page read from Commons can
-		// bring a language and a template no box here has asked about too.
+		// have gone out with no licence at all.
 		checkTemplates( targets );
 		if ( numbering ) {
 			// A filename, not a typed pattern, so the counter on the end of it
 			// is taken off before it becomes the base, and the width it was
 			// padded to is kept.
-			var from = source.external ?
-				String( source.name || '' ).replace( /^File:/i, '' ) :
-				source.meta.filename;
+			var from = source.meta.filename;
 			// A row that keeps its name keeps its number too, so the rest carry
 			// on after it, "... 06" after "... 05", in the padding it has, and
-			// start at 1 when it has no counter. A file read from Commons is
-			// left as it was, and the files named after it start at 1 whatever
-			// its name ends in.
+			// start at 1 when it has no counter.
 			numberNames( run, seriesBase( from ), seriesWidth( from ),
-				renamed || source.external ? 0 : seriesNumber( from ) );
+				renamed ? 0 : seriesNumber( from ) );
 		}
 		var $undo = $( '<a>' ).attr( 'href', '#' ).text( 'Undo' )
 			.on( 'click', function ( e ) {
@@ -15238,10 +14789,6 @@
 			( fields.length ?
 				'Copied ' + plural( fields.length, 'field' ) + ' to ' +
 					plural( targets.length, 'file' ) + '. ' : '' ) +
-			// From `from`, with the "File:" of a page read from Commons taken off
-			// before the counter is looked for. Found 2026-10-23. The whole
-			// title went in, and the notice named the series with "File:" in
-			// front of it.
 			( numbering ? 'Numbered ' + plural( run.length, 'file' ) + ' after "' +
 				seriesBase( from ) + '". ' : '' ),
 			$undo
@@ -15933,8 +15480,7 @@
 		// opened would be a lie by the time anybody pressed Copy.
 		if ( dialog.copyPanel && dialog.copyPanel.panel.$element.is( ':visible' ) ) {
 			// Closed once a single file is left, which has nothing to copy
-			// onto and no copy button beside it, see refreshCopyDown(). Not
-			// the Commons action, which writes onto a single ticked file too.
+			// onto and no copy button beside it, see refreshCopyDown().
 			if ( jobs.length < 2 && dialog.copyPanel.down ) {
 				dialog.copyPanel.toggle( false );
 			} else {
@@ -17380,8 +16926,7 @@
 		 * Open a new, unsaved preset filled in from a set of fields.
 		 *
 		 * Takes the fields rather than the file, because the copy panel hands
-		 * over only the ones ticked there, and because a file already on
-		 * Commons has no row to be named by. The rows and the panel are built
+		 * over only the ones ticked there. The rows and the panel are built
 		 * outside this closure, so both reach the editor through here.
 		 *
 		 * @param {Object} meta The fields the preset starts from
@@ -19162,10 +18707,8 @@
 		'.cbu-location-group .oo-ui-buttonWidget{min-width:2em}',
 		'.cbu-rescue{display:flex;gap:.5em;flex-wrap:wrap;margin:.3em 0}',
 		'.cbu-sealed{opacity:.55;pointer-events:none}',
-		'.cbu-from-commons{display:flex;gap:.4em;align-items:center;flex-wrap:wrap}',
-		'.cbu-from-commons .oo-ui-textInputWidget{flex:1 1 22em}',
 		// Two lines, not a tall stack: the destination is one small question
-		// between the source above it and the fourteen field boxes below.
+		// at the top of the panel, above the fourteen field boxes.
 		'.cbu-copy-onto .oo-ui-radioOptionWidget{padding:.1em 0}',
 		'.cbu-local-name{font-weight:normal;font-size:.85em;opacity:.65;' +
 			'margin-left:.5em}',
@@ -20010,7 +19553,6 @@
 			templateParams: templateParams,
 			descriptionsFromWikitext: descriptionsFromWikitext,
 			fieldsFromWikitext: fieldsFromWikitext,
-			withoutFileNotices: withoutFileNotices,
 			hasCopyableMeta: hasCopyableMeta,
 			batchCategories: batchCategories,
 			publishPlan: publishPlan,

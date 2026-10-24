@@ -2665,13 +2665,12 @@ function copyPanelHarness( state ) {
 	var made = new Function( 'env', [
 		'var lib = env.lib, state = env.state, mw = env.mw, $ = env.$,',
 		'    jobs = state.jobs, rows = state.rows, STATES = lib.STATES,',
-		'    causeShown = "", api = state.api, dialog = null,',
+		'    causeShown = "", dialog = null,',
 		'    copyFields = lib.copyFields, copyDownTargets = lib.copyDownTargets,',
 		'    syncDescriptionFields = lib.syncDescriptionFields,',
 		'    descriptionList = lib.descriptionList, blankDescriptions = lib.blankDescriptions,',
 		'    hasCopyableMeta = lib.hasCopyableMeta,',
-		'    fieldsFromWikitext = lib.fieldsFromWikitext, plural = lib.plural,',
-		'    withoutFileNotices = lib.withoutFileNotices,',
+		'    plural = lib.plural,',
 		'    seriesBase = lib.seriesBase, seriesWidth = lib.seriesWidth,',
 		'    seriesNumber = lib.seriesNumber, nameFromPattern = lib.nameFromPattern,',
 		'    extensionOf = lib.extensionOf;',
@@ -2698,10 +2697,7 @@ function copyPanelHarness( state ) {
 			'\t/**\n\t * Whether a file has anything worth copying onto other files.' ),
 		cut( '\tfunction applyCopiedMeta( job, meta, fields ) {',
 			'\t/**\n\t * Copy one file\'s metadata onto the files below it in the queue.' ),
-		cut( '\tfunction numberNames(',
-			'\tCopyPanel.prototype.loadExternal = function () {' ),
-		cut( '\tCopyPanel.prototype.loadExternal = function () {',
-			'\tfunction selectedJobs() {' ),
+		cut( '\tfunction numberNames(', '\tfunction selectedJobs() {' ),
 		cut( '\tfunction metaWritable( job ) {',
 			'\t/** The ticked files that can still be written to. */' ),
 		// The filter unticks what it hides through this.
@@ -2728,21 +2724,7 @@ function copyPanelHarness( state ) {
 			isSelected: function () {
 				return !!this.value;
 			},
-			setValue: function ( value ) {
-				this.value = value;
-			},
-			getValue: function () {
-				return this.value;
-			},
-			// Whether it is on screen, which the panel decides for a file
-			// that is alone in the list.
-			toggle: function ( on ) {
-				this.shown = on;
-			},
-			selectItemByData: function () {},
-			focus: function () {
-				this.focused = true;
-			}
+			selectItemByData: function () {}
 		};
 	}
 	var panel = new made.CopyPanel();
@@ -2752,8 +2734,7 @@ function copyPanelHarness( state ) {
 		} } };
 	} );
 	[ 'nameSeries', 'nameSeriesField', 'ontoBelow', 'ontoTicked', 'ontoWhat',
-		'ontoField', 'apply', 'fromCommons', 'fromCommonsLoad', 'fromCommonsClear',
-		'fromCommonsField' ].forEach( function ( name ) {
+		'ontoField', 'apply' ].forEach( function ( name ) {
 		panel[ name ] = widget();
 	} );
 	panel.panel = { $element: {
@@ -2777,10 +2758,7 @@ function copyPanelHarness( state ) {
 	}
 	// What the constructor starts with.
 	panel.onto = 'below';
-	panel.from = 'here';
 	panel.down = null;
-	panel.external = null;
-	panel.readTicket = 0;
 	made.dlg.copyPanel = panel;
 	return { panel: panel, dlg: made.dlg, showCause: made.showCause };
 }
@@ -2856,12 +2834,6 @@ t( 'copying down writes only onto the rows the filter is showing', function () {
 	'a hidden row is neither counted as a refused name nor numbered' );
 	h.panel.nameSeries.setSelected( false );
 
-	// A source on Commons still puts the row itself first.
-	h.panel.external = { title: 'File:Elsewhere.jpg', meta: { categories: [ 'X' ] } };
-	assert.deepStrictEqual( ids( h.panel.belowHere() ), [ 'f3', 'f6', 'f9' ],
-		'the row the panel was opened on, then the shown rows below it' );
-	h.panel.external = null;
-
 	// Switched off with the panel open, every file below is a target again,
 	// and the label says so straight away rather than at the next redraw.
 	state.filterOn = false;
@@ -2889,8 +2861,6 @@ t( 'the numbering checkbox is actually wired to the renaming', function () {
 		'the box has to reach numberNames, or it is decoration' );
 	assert.ok( /snapshot\.job\.meta\.filename = snapshot\.filename/.test( run ),
 		'undo has to put the old names back too' );
-	assert.ok( /numbering && !source\.external/.test( run ),
-		'a file already on Commons is not in the queue and cannot be renamed' );
 } );
 
 t( 'numbering never renames a file already sent, and the rest carry on from it', function () {
@@ -2940,8 +2910,7 @@ t( 'numbering never renames a file already sent, and the rest carry on from it',
 		'DSC 0042.jpg', 'DSC 0043.jpg' ], undefined ],
 	'Undo gives back exactly the names it took, and never writes the published record' );
 
-	// Still publishing, with no counter of its own. The rest start at 1, as
-	// they do after a file read from Commons.
+	// Still publishing, with no counter of its own. The rest start at 1.
 	source.state = lib.STATES.PUBLISHING;
 	source.meta.filename = 'Museo Alejandro Otero.jpg';
 	h.panel.run();
@@ -3075,10 +3044,10 @@ t( 'copying has one door, the row, and nothing copies from a file on Commons', f
 } );
 
 t( 'the copy panel refuses nothing at the door', function () {
-	// Both old refusals stopped the panel from opening at all. An empty row is
-	// still the way in to copying from a file already on Commons, and the last
-	// row in the list can still copy onto the ticked files, so neither is a
-	// reason to refuse. What is missing is said inside, where it can be fixed.
+	// Both old refusals stopped the panel from opening at all. The last row in
+	// the list can still copy onto the ticked files, so that is no reason to
+	// refuse, and a row with nothing to copy has no button to open it with.
+	// What is missing is said inside, where it can be fixed.
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	var door = source.slice( source.indexOf( 'function copyDownFrom(' ),
@@ -3093,24 +3062,28 @@ t( 'the copy panel refuses nothing at the door', function () {
 		source.indexOf( 'function selectedJobs' ) );
 	assert.ok( /if \( !source \)[\s\S]{0,300}nothing on this file to copy/.test( run ),
 		'and pressing Copy on an empty row says which of the two is missing' );
-	// Since 2026-10-23 the refusal has a second answer, for a file on Commons
-	// asked for and not read yet. The row is not the source then, whatever it
-	// holds, so its sentence would send the user to describe the wrong file.
-	// Both are run, not read, in "asking for a file on Commons copies nothing
-	// until it has been read".
-	assert.ok( /if \( !source \) \{\s*mw\.notify\( this\.from === 'commons' \?\s*'Nothing has been read from Commons yet\./
-		.test( run ), 'and asked for a file on Commons, it says to read that file' );
 } );
 
-t( 'the row stops being excluded the moment it stops being the source', function () {
+t( 'the row the panel copies from is never one of the files it writes to', function () {
 	// Copying onto the ticked files is new, and the file the panel was opened
-	// on may well be ticked itself. While it is the source, writing its own
+	// on may well be ticked itself. It is the source, and writing its own
 	// metadata back over it is a no-op that makes the count above the panel a
-	// lie, so it is left out. Name a file on Commons and that reason is gone:
-	// the row is then an ordinary file the user ticked, and leaving it out
-	// loses one of the files they asked for. With a one file batch it lost
-	// every route at once, both destinations greyed out and Copy answering
-	// "Tick the files to copy onto." over a ticked file.
+	// lie, so it is left out.
+	function file( id, state ) {
+		return { id: id, state: state, meta: { filename: id + '.jpg',
+			description: 'Museum', lang: 'en',
+			descriptions: [ { lang: 'en', text: 'Museum' } ] } };
+	}
+	var a = file( 'a', lib.STATES.NEW ),
+		b = file( 'b', lib.STATES.NEW ),
+		sent = file( 'c', lib.STATES.DONE ),
+		h = copyPanelHarness( { jobs: [ a, b, sent ], ticked: [ a, b, sent ],
+			ticks: [ 'description' ] } );
+	h.panel.down = a;
+	h.panel.onto = 'ticked';
+	assert.deepStrictEqual( h.panel.targetsNow(), [ b ],
+		'ticked or not, the row is left out, and so is a file already sent' );
+
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	// Anchored on the next method by name, not on a later one that begins
@@ -3118,8 +3091,8 @@ t( 'the row stops being excluded the moment it stops being the source', function
 	// this filter, so a slice that ran over it passed whatever targetsNow did.
 	var writable = source.slice( source.indexOf( 'CopyPanel.prototype.writable' ),
 		source.indexOf( 'CopyPanel.prototype.belowHere' ) );
-	assert.ok( /\( !!this\.external \|\| job !== this\.down \)/.test( writable ),
-		'the row is excluded only while it is the source' );
+	assert.ok( /return job !== this\.down && metaWritable\( job \);/.test( writable ),
+		'the row is excluded because it is the source' );
 	// The rule about a file that has already been sent is one function now,
 	// because three other doors had their own version of it: the preset bar
 	// applied to published files without a word while dragging the same
@@ -3144,14 +3117,6 @@ t( 'the row stops being excluded the moment it stops being the source', function
 	assert.ok( /self\.writable\( job \)/.test( labels ) &&
 		!/job !== self\.down/.test( labels ),
 		'and so does the label that counts them' );
-
-	// Downwards has the same hole: with a source on Commons the row below
-	// which everything sits is itself a file to write to.
-	var below = source.slice( source.indexOf( 'CopyPanel.prototype.belowHere' ),
-		source.indexOf( 'CopyPanel.prototype.destinationText' ) );
-	assert.ok( /this\.external && this\.writable\( this\.down \)/.test( below ) &&
-		/\[ this\.down \]\.concat\( rest \)/.test( below ),
-		'so it joins the files below it, and the button says "this file and"' );
 } );
 
 t( 'the numbering sentence and the numbering box say the same thing', function () {
@@ -3189,107 +3154,54 @@ t( 'the numbering sentence and the numbering box say the same thing', function (
 			'something else' );
 } );
 
-t( 'a file already on Commons can be the thing copied from', function () {
+t( 'no ticked file is given up to be the source of a copy', function () {
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
-	var load = source.slice( source.indexOf( 'CopyPanel.prototype.loadExternal' ),
-		source.indexOf( 'CopyPanel.prototype.plan =' ) );
-	assert.ok( /fieldsFromWikitext\(/.test( load ),
-		'the page is read with the same parser the code tab uses' );
-	assert.ok( /delete parsed\.meta\.filename/.test( load ),
-		'the name belongs to the file it was read from and must not travel' );
 	var plan = source.slice( source.indexOf( 'CopyPanel.prototype.plan =' ),
 		source.indexOf( 'CopyPanel.prototype.refreshLabels' ) );
 	assert.ok( !/picked\.slice\( 1 \)/.test( plan ) && !/picked\[ 0 \]/.test( plan ),
 		'no row is given up to be the source: the rule that the first ticked ' +
 			'file was the source is what the one door got rid of' );
-	// There are four branches since 2026-10-23. They are a page read from
-	// Commons, a file on Commons asked for and not read yet, which has no
-	// source at all, this file, and nothing to copy from.
-	assert.ok( ( plan.match( /targets: targets/g ) || [] ).length === 4,
+	// There are two branches since 2026-10-24, this file and nothing to copy
+	// from.
+	assert.ok( ( plan.match( /targets: targets/g ) || [] ).length === 2,
 		'every branch writes to the same list, whatever the source is' );
 } );
 
-t( 'asking for a file on Commons copies nothing until it has been read', function () {
-	// Found 2026-10-23. With "A file already on Commons" chosen and no page
-	// read yet, plan() fell back to the row the panel was opened on. Copy
-	// pressed before "Read it", after a read that failed or after "Choose
-	// another file" sent no request, wrote the row over every file below it
-	// and, with "Name, numbered" ticked for their refused names, renamed the
-	// row and the files after the row's own name. The button read "Copy onto
-	// 2 files below it" and nothing on the panel said a page was missing.
+t( 'a described row is what the panel copies from', function () {
+	// The panel copies the file of the row it is opened on, once that file
+	// holds something to copy, and then nothing is said against the copy.
 	function file( n, words ) {
 		return { id: 'r' + n, state: lib.STATES.STASHED,
-			nameProblem: n > 1 ? 'refused' : null,
 			meta: { filename: 'R ' + n + '.jpg', description: words, lang: 'en',
 				descriptions: [ { lang: 'en', text: words } ], categories: [ words ] } };
 	}
-	function names() {
-		return jobs.map( function ( job ) {
-			return [ job.meta.filename, job.meta.description, job.meta.categories ];
-		} );
-	}
 	var jobs = [ file( 1, 'Entrance hall' ), file( 2, 'Museum facade' ),
 			file( 3, 'Museum garden' ) ],
-		was = names(),
-		readFirst = 'Nothing has been read from Commons yet. Name the file and ' +
-			'press "Read it".',
 		state = { jobs: jobs, ticks: [ 'description', 'categories' ] },
 		h = copyPanelHarness( state );
 	h.panel.down = jobs[ 0 ];
-	h.panel.from = 'commons';
-	h.panel.fromCommons.setValue( 'Museo Alejandro Otero 01.jpg' );
-	h.panel.nameSeries.setSelected( true );
 	h.panel.labelTargets();
-	h.panel.refreshLabels();
-	assert.deepStrictEqual( {
-		source: h.panel.plan().source,
-		button: h.panel.apply.label,
-		notice: h.panel.fromCommonsField.notices
-	}, {
-		source: null,
-		button: 'Copy',
-		notice: [ readFirst ]
-	}, 'THE BUG: the row stood in for the page, and the button promised the copy' );
-
-	h.panel.run();
-	assert.deepStrictEqual( {
-		files: names(), numbered: state.numbered, said: state.notices
-	}, {
-		files: was, numbered: undefined,
-		said: [ { text: readFirst, type: 'warn', autoHide: undefined } ]
-	}, 'Copy writes nothing, renames nothing, and says which answer is missing' );
-	state.notices = [];
-	h.panel.savePreset();
-	assert.deepStrictEqual( state.notices.map( function ( notice ) {
-		return notice.text;
-	} ), [ readFirst ], 'and a preset is not made out of the row either' );
-
-	// The other answer is as it was. This file, described, is the source.
-	h.panel.from = 'here';
-	h.panel.nameSeries.setSelected( false );
 	h.panel.refreshLabels();
 	assert.deepStrictEqual( [ h.panel.plan().source, h.panel.apply.label,
 		h.panel.ontoField.notices ], [ jobs[ 0 ], 'Copy onto 2 files below it', [] ],
-	'"This file" still copies this file' );
+	'this file, described, is the source' );
 } );
 
 t( 'the copy panel copies from the row it was opened on, and asks nothing about it', function () {
 	// Asked on 2026-10-23: the panel is opened from a row, so what it copies
 	// is always that row's file, and "Copy from" was a question in the way.
-	// Its other answer, a file already on Commons, is the toolbar's action
-	// now, and the name box is shown only there. And a panel left open on a
+	// Its other answer, a file already on Commons, came back as an action of
+	// its own and was taken out on 2026-10-24. And a panel left open on a
 	// row while the list goes down to one file is closed, as that file has
 	// no copy button and nothing to copy onto.
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	var ctor = source.slice( source.indexOf( 'function CopyPanel()' ),
 		source.indexOf( 'function seriesBase' ) );
-	var toggle = source.slice( source.indexOf( 'CopyPanel.prototype.toggle' ),
-		source.indexOf( 'CopyPanel.prototype.openFromCommons' ) );
 	assert.ok( ctor.indexOf( 'this.fromField' ) === -1 &&
-		/this\.fromCommonsField\.toggle\( false \);\s*this\.ontoField\.toggle\( true \);/
-			.test( toggle ), 'THE BUG: the panel asked where it copies from' );
+		/this\.panel\.\$element\.append\(\s*this\.ontoField\.\$element,/.test( ctor ),
+		'THE BUG: the panel asked where it copies from' );
 	// Asked the same day: "Save these fields as a preset" could be just
 	// "Save as preset", on the panel and on the row's form alike.
 	assert.deepStrictEqual( [ ( source.match( /label: 'Save as preset'/g ) || [] ).length,
@@ -3300,8 +3212,8 @@ t( 'the copy panel copies from the row it was opened on, and asks nothing about 
 	assert.ok( /if \( jobs\.length < 2 && dialog\.copyPanel\.down \) \{\s*dialog\.copyPanel\.toggle\( false \);/
 		.test( shown ), 'a panel open on a row closes when one file is left' );
 	var resume = source.slice( source.indexOf( 'CopyPanel.prototype.resume' ),
-		source.indexOf( 'CopyPanel.prototype.loadExternal' ) );
-	assert.ok( /this\.down && \( jobs\.indexOf\( this\.down \) === -1 \|\| jobs\.length < 2 \) \) \{\s*this\.toggle\( false \);/
+		source.indexOf( 'CopyPanel.prototype.targetsNow' ) );
+	assert.ok( /if \( !this\.down \|\| jobs\.indexOf\( this\.down \) === -1 \|\| jobs\.length < 2 \) \{\s*this\.toggle\( false \);/
 		.test( resume ), 'and is not opened again after a detour that left one file' );
 
 	// Why Copy cannot work yet is said at the top, where the question was.
@@ -3312,284 +3224,46 @@ t( 'the copy panel copies from the row it was opened on, and asks nothing about 
 		h = copyPanelHarness( state ),
 		nothing = 'There is nothing on this file to copy yet. Describe it first.';
 	h.panel.down = empty;
+	h.panel.nameSeries.setSelected( true );
 	h.panel.labelTargets();
 	h.panel.refreshLabels();
-	assert.deepStrictEqual( h.panel.ontoField.notices, [ nothing ],
-		'no word of a file on Commons, which is not offered' );
+	assert.deepStrictEqual( [ h.panel.ontoField.notices, h.panel.apply.label ],
+		[ [ nothing ], 'Copy' ], 'no word of a file on Commons, which is not offered, ' +
+			'and the button promises nothing' );
 	h.panel.run();
 	assert.deepStrictEqual( [ state.notices.map( function ( notice ) {
 		return notice.text;
-	} ), other.meta.description ], [ [ nothing ], 'Plaza' ],
-	'and Copy says the same, writing nothing' );
-} );
-
-t( 'copying from a file on Commons is an action of its own, onto the ticked files', function () {
-	// Asked for back on 2026-10-23 as an action of its own, once the row's
-	// panel had stopped asking where it reads. The toolbar opens the panel on
-	// a file already on Commons: its name is asked at the top, the ticked
-	// files are what it writes onto, and its fields can be kept as a preset
-	// with nothing ticked.
-	function file( id ) {
-		return { id: id, state: lib.STATES.NEW,
-			meta: { filename: id + '.jpg', description: '', categories: [] } };
-	}
-	var a = file( 'A' ),
-		b = file( 'B' ),
-		state = { jobs: [ a, b ], ticks: [ 'categories' ], ticked: [], realToggle: true },
-		h = copyPanelHarness( state ),
-		panel = h.panel;
-	panel.openFromCommons();
-	assert.deepStrictEqual( {
-		from: panel.from, onto: panel.onto, down: panel.down,
-		name: panel.fromCommonsField.shown, where: panel.ontoField.shown,
-		caret: !!panel.fromCommons.focused, said: panel.fromCommonsField.notices,
-		button: panel.apply.label, series: panel.nameSeriesField.label
-	}, {
-		from: 'commons', onto: 'ticked', down: null, name: true, where: false,
-		caret: true, said: [ 'Nothing has been read from Commons yet. Name the file ' +
-			'and press "Read it".' ], button: 'Copy',
-		series: 'Name them after the file on Commons, numbered 1, 2, 3\u2026'
-	}, 'the name is asked, where it copies to is not' );
-
-	// A page read and nothing ticked yet. Copy waits, a preset does not.
-	panel.external = { title: 'File:Museo Alejandro Otero 01.jpg',
-		meta: { categories: [ 'Museo Alejandro Otero' ] } };
-	panel.labelTargets();
-	panel.refreshLabels();
-	assert.deepStrictEqual( [ panel.fromCommonsField.notices, panel.apply.label,
-		panel.nameSeriesField.label ],
-	[ [ 'Tick the files to copy it onto, or keep its fields as a preset.' ], 'Copy',
-		'Name them after the file on Commons, numbered 1, 2, 3\u2026' ] );
-	// Coming back from the preset editor with nothing ticked, it still writes
-	// onto the ticked files, and not onto the files below a row it has not got.
-	panel.suspend();
-	panel.resume();
-	assert.strictEqual( panel.onto, 'ticked', 'the detour keeps the destination' );
-	state.ticked = [ a, b ];
-	panel.labelTargets();
-	panel.refreshLabels();
-	assert.deepStrictEqual( [ panel.fromCommonsField.notices, panel.apply.label ],
-		[ [], 'Copy onto 2 ticked files' ] );
-	panel.run();
-	assert.deepStrictEqual( [ a.meta.categories, b.meta.categories ],
-		[ [ 'Museo Alejandro Otero' ], [ 'Museo Alejandro Otero' ] ],
-	'both ticked files are given what the page says' );
-
-	// The row's button still means that row, asking where to and no name.
-	panel.toggle( true, a );
-	assert.deepStrictEqual( { from: panel.from, name: panel.fromCommonsField.shown,
-		where: panel.ontoField.shown, read: panel.external },
-	{ from: 'here', name: false, where: true, read: null } );
-} );
-
-t( 'copying from a page on Commons leaves alone what the page does not say', function () {
-	// Found 2026-10-16 on a University of Washington scan whose licence is the
-	// permission parameter of its Photograph template, with no licence
-	// section at all, the shape of five in fifty random file pages. The
-	// reader leaves the licence out of what it read, and Copy, with Licence
-	// ticked as it is by default, wrote that gap over every file, which then
-	// published the default own work CC BY-SA licence beside a public domain
-	// tag. Nothing said the licence had not been read.
-	var b = '{' + '{',
-		e = '}' + '}',
-		page = '==' + b + 'int:filedesc' + e + '==\n' + b + 'Photograph\n' +
-			'|photographer=' + b + 'unknown|author' + e + '\n' +
-			'|description=' + b + 'en|1=Northern Pacific Railway grading crew' + e + '\n' +
-			'|date=1879\n' +
-			'|source=' + b + 'UWASH-TRANSPORTATION-source' + e + '\n' +
-			'|permission=' + b + 'PD-US-expired' + e + '\n' + e + '\n\n' +
-			'[' + '[Category:Northern Pacific Railway]]\n',
-		usual = lib.COPYABLE.filter( function ( f ) {
-			return !f.off;
-		} ).map( function ( f ) {
-			return f.key;
-		} ),
-		cc0 = { id: 'a', state: lib.STATES.STASHED, meta: { filename: 'Scan 1.jpg',
-			license: 'self|cc-zero', licenseCustom: '' } },
-		pd = { id: 'b', state: lib.STATES.STASHED, meta: { filename: 'Scan 2.jpg',
-			license: lib.CUSTOM_LICENSE, licenseCustom: b + 'PD-US-expired' + e } },
-		state = { jobs: [ cc0, pd ], ticks: usual, api: { get: function () {
-			return { then: function ( ok ) {
-				ok( { query: { pages: [ {
-					title: 'File:Northern Pacific Railway grading crew.jpg',
-					revisions: [ { slots: { main: { content: page } } } ]
-				} ] } } );
-				return { always: function ( fn ) {
-					fn();
-				} };
-			} };
-		} } },
-		h = copyPanelHarness( state );
-	h.panel.down = cc0;
-	h.panel.fromCommons.setValue( 'File:Northern Pacific Railway grading crew.jpg' );
-	h.panel.loadExternal();
-	var read = state.notices[ 0 ];
-	assert.ok( read.type === 'warn' &&
-		/there is no licence template on the page/.test( read.text ) &&
-		/Photograph\W+block/.test( read.text ) &&
-		/Tick the fields to copy, then press Copy\.$/.test( read.text ),
-	'what the page could not give is said beside what it gave: ' + read.text );
-
+	} ), other.meta.description, state.numbered ], [ [ nothing ], 'Plaza', undefined ],
+	'and Copy says the same, writing nothing and renaming nothing' );
 	state.notices = [];
-	h.panel.run();
-	assert.deepStrictEqual( {
-		licences: [ lib.licenseWikitext( cc0.meta ), lib.licenseWikitext( pd.meta ) ],
-		descriptions: [ cc0.meta.description, pd.meta.description ],
-		categories: pd.meta.categories
-	}, {
-		licences: [ b + 'self|cc-zero' + e, b + 'PD-US-expired' + e ],
-		descriptions: [ 'Northern Pacific Railway grading crew',
-			'Northern Pacific Railway grading crew' ],
-		categories: [ 'Northern Pacific Railway' ]
-	}, 'THE BUG: both files published the default licence instead of their own' );
-	assert.ok( /^Copied 9 fields to 2 files/.test( state.notices[ 0 ].text ),
-		'the count is of the fields the page had: ' + state.notices[ 0 ].text );
+	h.panel.savePreset();
+	assert.deepStrictEqual( state.notices.map( function ( notice ) {
+		return [ notice.text, notice.type ];
+	} ), [ [ 'There is nothing on this file to keep yet. Describe it first.', 'warn' ] ],
+	'and a preset is not made out of it either' );
+} );
 
-	// Ticked fields the page has none of copy nothing, and say why.
-	var parsed = lib.fieldsFromWikitext( page, {} ),
-		lone = { id: 'c', state: lib.STATES.STASHED, meta: { filename: 'Scan 3.jpg',
-			license: 'self|cc-zero', licenseCustom: '' } },
-		quiet = { jobs: [ lone ], ticks: [ 'license', 'licenseCustom' ] },
-		h2 = copyPanelHarness( quiet );
-	h2.panel.down = lone;
-	h2.panel.external = { title: 'File:Northern Pacific Railway grading crew.jpg',
-		meta: parsed.meta };
-	h2.panel.run();
-	assert.deepStrictEqual( [ lone.meta.license, quiet.notices[ 0 ].type,
-		/says nothing about the fields ticked/.test( quiet.notices[ 0 ].text ) ],
-	[ 'self|cc-zero', 'warn', true ], 'nothing is written and the reason is given' );
-
-	// A row in the queue is copied as it stands. An empty field on it is one
-	// the user can see, so copying it is meant.
+t( 'a row is copied as it stands, its empty fields included', function () {
+	// An empty field on a row is one the user can see, so copying it is
+	// meant.
 	var row = { id: 'r', state: lib.STATES.STASHED, meta: { filename: 'Mine.jpg',
 			description: 'Mine', license: 'self|cc-zero' } },
 		below = { id: 'q', state: lib.STATES.STASHED, meta: { filename: 'Below.jpg',
 			extra: 'Written by hand', license: 'self|cc-by-4.0' } },
-		h3 = copyPanelHarness( { jobs: [ row, below ], ticks: [ 'extra', 'license' ] } );
-	h3.panel.down = row;
-	h3.panel.run();
+		h = copyPanelHarness( { jobs: [ row, below ], ticks: [ 'extra', 'license' ] } );
+	h.panel.down = row;
+	h.panel.run();
 	assert.deepStrictEqual( [ below.meta.extra, below.meta.license ],
 		[ undefined, 'self|cc-zero' ],
-	'only a page read from Commons has its missing fields left out' );
+	'the empty field is copied as well as the full one' );
 } );
 
-t( 'a page read from Commons does not outlive the copy it was read for', function () {
-	// Found 2026-10-23. Closing the panel dropped the page, opening it did
-	// not, and the copy arrow on another row opens it without closing it. So
-	// "This file" was shown chosen while the page stood behind it, and Copy
-	// wrote the beach over the very row the user meant to copy, and over the
-	// rows below. An answer that came back after Cancel, after "This file"
-	// or behind a later read was applied all the same, ticking the numbering
-	// as it went.
-	var b = '{' + '{',
-		e = '}' + '}';
-	function page( words, category ) {
-		return '==' + b + 'int:filedesc' + e + '==\n' + b + 'Information\n' +
-			'|description=' + b + 'en|1=' + words + e + '\n' +
-			'|author=Someone\n' + e + '\n\n[' + '[Category:' + category + ']]\n';
-	}
-	function file( n, words ) {
-		return { id: 'r' + n, state: lib.STATES.STASHED, meta: {
-			filename: 'R ' + n + '.jpg', description: words, lang: 'en',
-			descriptions: [ { lang: 'en', text: words } ],
-			categories: words ? [ 'Museo Alejandro Otero' ] : [] } };
-	}
-	// Each read waits until the test answers it, in whatever order.
-	var reads = [],
-		jobs = [ file( 1, '' ), file( 2, 'Museum facade' ), file( 3, 'Museum hall' ),
-			file( 4, 'Museum garden' ) ],
-		state = { jobs: jobs, ticks: [ 'description', 'categories', 'author' ],
-			realToggle: true, api: { get: function ( params ) {
-				var read = { title: params.titles };
-				reads.push( read );
-				return { then: function ( ok ) {
-					read.ok = ok;
-					return { always: function ( fn ) {
-						read.always = fn;
-					} };
-				} };
-			} } },
-		h = copyPanelHarness( state );
-	function answer( read, words, category ) {
-		read.ok( { query: { pages: [ { title: read.title,
-			revisions: [ { slots: { main: { content: page( words, category ) } } } ] } ] } } );
-		read.always();
-	}
-	function ask( name ) {
-		h.panel.from = 'commons';
-		h.panel.fromCommons.setValue( name );
-		h.panel.loadExternal();
-		return reads[ reads.length - 1 ];
-	}
-	function descriptions() {
-		return jobs.map( function ( job ) {
-			return job.meta.description;
-		} );
-	}
-
-	// The beach is read on the empty row, then the arrow on the next row is
-	// pressed to copy that row down instead.
-	h.panel.toggle( true, jobs[ 0 ] );
-	answer( ask( 'Beach.jpg' ), 'A beach in Galicia', 'Beaches of Galicia' );
-	assert.ok( h.panel.external, 'the page was read' );
-	h.panel.toggle( true, jobs[ 1 ] );
-	assert.deepStrictEqual( [ h.panel.external, h.panel.from, h.panel.plan().source ],
-		[ null, 'here', jobs[ 1 ] ], 'opening on another row starts from that row' );
-	h.panel.run();
-	assert.deepStrictEqual( descriptions(), [ '', 'Museum facade', 'Museum facade',
-		'Museum facade' ], 'THE BUG: the beach went over the row being copied, ' +
-		'and over the rows below it' );
-	state.undo();
-
-	// Cancel pressed before the answer lands.
-	state.notices = [];
-	h.panel.toggle( true, jobs[ 0 ] );
-	var late = ask( 'Beach.jpg' );
-	assert.ok( h.panel.fromCommonsLoad.disabled, 'the read is on its way' );
-	h.panel.toggle( false );
-	answer( late, 'A beach in Galicia', 'Beaches of Galicia' );
-	assert.deepStrictEqual( {
-		external: h.panel.external, numbering: h.panel.nameSeries.isSelected(),
-		button: h.panel.fromCommonsLoad.disabled, said: state.notices.length
-	}, { external: null, numbering: false, button: false, said: 0 },
-	'a late answer changes nothing, says nothing, and gives the button back' );
-	// The row opened next copies itself, not the beach.
-	h.panel.toggle( true, jobs[ 1 ] );
-	late = ask( 'Beach.jpg' );
-	h.panel.toggle( true, jobs[ 1 ] );
-	answer( late, 'A beach in Galicia', 'Beaches of Galicia' );
-	assert.deepStrictEqual( [ h.panel.external, h.panel.plan().source ],
-		[ null, jobs[ 1 ] ], 'nor does one that lands after the panel is opened again' );
-
-	// Two reads, the second answered first. The one asked for last counts.
-	h.panel.toggle( true, jobs[ 0 ] );
-	var first = ask( 'Beach.jpg' ),
-		second = ask( 'Museo Alejandro Otero 01.jpg' );
-	answer( second, 'Museo Alejandro Otero, the building', 'Museo Alejandro Otero' );
-	answer( first, 'A beach in Galicia', 'Beaches of Galicia' );
-	assert.strictEqual( h.panel.external && h.panel.external.title,
-		'File:Museo Alejandro Otero 01.jpg', 'the earlier read cannot overwrite the later' );
-
-	// "Choose another file" changes the question too. It lives in the
-	// constructor, which needs OOUI, so it is read.
-	var source = fs.readFileSync(
-		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
-	var clear = source.slice( source.indexOf( "this.fromCommonsClear.on( 'click'" ),
-		source.indexOf( 'this.ontoBelow = new' ) );
-	assert.ok( /\n\t+self\.external = null;\n\t+self\.readTicket\+\+;\n/.test( clear ),
-		'"Choose another file" drops a read on its way as well as one read' );
-} );
-
-t( 'copying from a page on Commons leaves behind what is about that file alone', function () {
-	// Found 2026-10-23 on File:A bad sales day.jpg, a featured picture of the
-	// user's own. Copy from Commons, with the ticks it starts with, gave every
-	// file of the batch its Quality image seal inside the licence, since the
-	// seal sat on the line under it, its Picture of the day box and its
-	// assessments block as other information, and the categories that file
-	// it among featured and quality pictures. 99 of 100 of his assessed pages
-	// did the same, and a rename request or a deletion tag at the top of a
-	// page went the same way. Nothing said so. Built rather than written,
-	// because the script's own page on Commons is parsed as wikitext.
+t( 'the code tab reads back every template and category of a page', function () {
+	// The code tab reads a page back onto its own file, and there nothing on
+	// the page is thrown away, the seal of an assessed picture, its
+	// assessments and the categories that file it among them included. Built
+	// rather than written, because the script's own page on Commons is
+	// parsed as wikitext.
 	var b = '{' + '{',
 		e = '}' + '}',
 		cat = '[' + '[Category:',
@@ -3605,94 +3279,16 @@ t( 'copying from a page on Commons leaves behind what is about that file alone',
 				cat + 'Featured_pictures_by_User:Wilfredor]]',
 				cat + 'Pictures of the day (2028)]]' ] ).join( '\n' );
 		},
-		seal = [ b + 'self|cc-by-sa-4.0' + e, b + 'QualityImage' + e ],
-		usual = lib.COPYABLE.filter( function ( f ) {
-			return !f.off;
-		} ).map( function ( f ) {
-			return f.key;
-		} );
-	function file( id ) {
-		return { id: id, state: lib.STATES.NEW, meta: lib.applyDefaults( {
-			filename: id + '.jpg', location: '', categories: [] } ) };
-	}
+		seal = [ b + 'self|cc-by-sa-4.0' + e, b + 'QualityImage' + e ];
 	function names( text ) {
 		return lib.topLevelTemplates( text ).map( function ( t ) {
 			return t.name;
 		} );
 	}
-	var one = file( 'one' ),
-		two = file( 'two' ),
-		state = { jobs: [ one, two ], ticked: [ one, two ], ticks: usual,
-			page: page( top, seal ), api: { get: function () {
-				return { then: function ( ok ) {
-					ok( { query: { pages: [ { title: 'File:A bad sales day.jpg',
-						revisions: [ { slots: { main: { content: state.page } } } ] } ] } } );
-					return { always: function ( fn ) {
-						fn();
-					} };
-				} };
-			} } },
-		h = copyPanelHarness( state );
-	h.panel.from = 'commons';
-	h.panel.onto = 'ticked';
-	h.panel.fromCommons.setValue( 'A bad sales day.jpg' );
-	h.panel.loadExternal();
-	assert.deepStrictEqual( state.notices, [ { text: 'Read from File:A bad sales day.jpg: ' +
-		'the ' + b + 'Information' + e + ' block, the coordinates, the licence, 1 category, ' +
-		'the rest of the page, as other information. ' + b + 'Picture of the day' + e +
-		', ' + b + 'Assessments' + e + ', ' + b + 'QualityImage' + e + ', Category:Featured ' +
-		'pictures of people, Category:Quality images of people, Category:Featured pictures ' +
-		'by User:Wilfredor, Category:Pictures of the day (2028) are about that file, not ' +
-		'yours, so they were left out. Tick the fields to copy, then press Copy.',
-	type: undefined, autoHide: undefined } ],
-	'what is left behind is named, as part of what was read and not as a warning, since ' +
-		'leaving it is what was wanted and nearly every page worth copying carries one' );
-	var read = h.panel.external.meta;
-	assert.deepStrictEqual( [ read.license, read.licenseCustom, read.extra, read.categories ],
-		[ 'self|cc-by-sa-4.0', '', b + 'personality rights' + e,
-			[ 'Street vendors in Maracaibo' ] ],
-	'THE BUG: the seal made the licence a custom one, and the rest was copied as read' );
-	state.notices = [];
-	h.panel.run();
-	[ one, two ].forEach( function ( job ) {
-		var out = lib.buildWikitext( job );
-		assert.deepStrictEqual( [ job.meta.license, job.meta.licenseCustom, names( out ),
-			/Featured|Quality|Pictures of the day/.test( out ) ],
-		[ 'self|cc-by-sa-4.0', '', [ 'int:filedesc', 'Information', 'int:license-header',
-			'self', 'personality rights' ], false ],
-		'THE BUG: every file went out with the seals and categories of the one read' );
-	} );
-
-	// A rename request and a deletion tag at the top of the page stay behind
-	// too, and a licence of several templates stays whole once the seal and
-	// its category in the middle of it are out. Their lines go with them, or
-	// the blank line left there would end the licence before the review it
-	// asks for.
-	state.page = page( [ b + 'Rename|1=A street vendor in Maracaibo.jpg|2=2|3=typo' + e,
-		b + 'Delete|reason=Duplicate|year=2026|month=October|day=23' + e ],
-	[ b + 'PD-VenezuelaGov' + e, b + 'QualityImage' + e, cat + 'Quality images of people]]',
-		b + 'LicenseReview' + e ] );
-	state.notices = [];
-	h.panel.loadExternal();
-	read = h.panel.external.meta;
-	assert.deepStrictEqual( [ read.licenseCustom, read.extra, read.template ],
-		[ b + 'PD-VenezuelaGov' + e + b + 'LicenseReview' + e, b + 'personality rights' + e,
-			'Information' ], 'the licence is whole and the banners are not other information' );
-	assert.ok( state.notices[ 0 ].text.indexOf( 'other information. ' + b + 'Rename' + e + ', ' +
-		b + 'Delete' + e + ', ' + b + 'Assessments' + e + ', ' + b + 'QualityImage' + e +
-		', Category:' ) !== -1, state.notices[ 0 ].text );
-
-	// The code tab reads a page back onto its own file, and there nothing on
-	// the page is thrown away.
 	var back = lib.fieldsFromWikitext( page( top, seal ), {} ).meta;
 	assert.deepStrictEqual( [ back.licenseCustom, names( back.extra ), back.categories.length ],
 		[ seal.join( '' ), [ 'Picture of the day', 'Assessments', 'personality rights' ], 5 ],
 		'the round trip keeps every template and every category' );
-	// A name is matched as MediaWiki matches a title, so the Vietnamese
-	// description is not taken for the valued image seal.
-	assert.deepStrictEqual( lib.withoutFileNotices( b + 'vi|1=Ngôi nhà' + e + '\n' +
-		b + 'VI|Houses' + e ), { text: b + 'vi|1=Ngôi nhà' + e + '\n', left: [ b + 'VI' + e ] },
-	'the valued image seal goes and the Vietnamese description stays' );
 } );
 
 t( 'copying down asks which fields, in the same panel as copying to selected', function () {
@@ -9617,7 +9213,7 @@ t( 'the numbering is ticked from the selection, not from a plan made too early',
 	assert.ok( /this\.targetsNow\(\)\.filter/.test( counting ) );
 	assert.ok( !/this\.plan\(\)\.targets\.filter/.test( counting ) );
 	var toggle = source.slice( source.indexOf( 'CopyPanel.prototype.toggle' ),
-		source.indexOf( 'CopyPanel.prototype.loadExternal' ) );
+		source.indexOf( 'CopyPanel.prototype.suspend' ) );
 	assert.ok( /setSelected\( this\.refusedNames > 0 \)/.test( toggle ),
 		'names Commons refuses are the reason to number them' );
 	// And the count has to be made before it is read, or opening the panel
@@ -9626,11 +9222,6 @@ t( 'the numbering is ticked from the selection, not from a plan made too early',
 		toggle.indexOf( 'this.labelTargets()' ) <
 			toggle.indexOf( 'setSelected( this.refusedNames > 0 )' ),
 		'counted before it is read' );
-	var load = source.slice( source.indexOf( 'CopyPanel.prototype.loadExternal' ),
-		source.indexOf( 'CopyPanel.prototype.targetsNow' ) );
-	assert.ok( /nameSeries\.setSelected\( true \)/.test( load ),
-		'copying from an uploaded file is about its title too, and there is no ' +
-			'door left to tick it at' );
 } );
 
 t( 'the numbering is ticked from the destination the panel settles on', function () {
@@ -9889,23 +9480,20 @@ t( 'a date or a year at the end of a name is not taken for a counter', function 
 			[ c[ 1 ], c[ 2 ], c[ 3 ] ], c[ 0 ] );
 	} );
 
-	// Through the copy panel, from a page read on Commons. The notice used to
-	// name the series with "File:" in front of it.
-	var a = { id: 'a', state: lib.STATES.NEW, meta: { filename: 'DSC 0042.jpg' } },
+	// Through the copy panel, from a row named after the day.
+	var a = { id: 'a', state: lib.STATES.NEW, meta: {
+			filename: 'Wien Hauptbahnhof 2023-12-14.jpg', categories: [ 'Wien Hauptbahnhof' ] } },
 		z = { id: 'z', state: lib.STATES.NEW, meta: { filename: 'DSC 0043.jpg' } },
 		state = { jobs: [ a, z ], ticks: [ 'categories' ] },
 		h = copyPanelHarness( state );
 	h.panel.down = a;
-	h.panel.external = { title: 'File:Wien Hauptbahnhof 2023-12-14.jpg',
-		meta: { categories: [ 'Wien Hauptbahnhof' ] } };
 	h.panel.nameSeries.setSelected( true );
 	h.panel.run();
 	assert.deepStrictEqual( [ a.meta.filename, z.meta.filename, state.notices[ 0 ].text ],
 		[ 'Wien Hauptbahnhof 2023-12-14 1.jpg', 'Wien Hauptbahnhof 2023-12-14 2.jpg',
-			'Copied 1 field to 2 files. Numbered 2 files after ' +
+			'Copied 1 field to 1 file. Numbered 2 files after ' +
 				'"Wien Hauptbahnhof 2023-12-14". ' ],
-	'THE BUG: the files came out a day short, as "... 2023-12 01.jpg", and ' +
-		'the notice said "File:"' );
+	'THE BUG: the files came out a day short, as "... 2023-12 01.jpg"' );
 } );
 
 
@@ -11270,9 +10858,7 @@ t( 'a maintenance banner is not mistaken for the description block', function ()
 	// Commons puts its banners at the top of a file page and most carry a
 	// named parameter, so a page opening with {{Rename|reason=...}} handed the
 	// reason and the new name to the fields as the description block, and the
-	// real description was never read. Reached through "copy metadata from a
-	// file already on Commons", where the file being read is exactly the sort
-	// that carries a banner.
+	// real description was never read.
 	var renamed = lib.fieldsFromWikitext(
 		'{{Rename|reason=typo|1=New name.jpg}}\n' +
 		'{{Information|description={{en|1=Real}}|date=2019}}', {} );
@@ -11496,9 +11082,9 @@ t( 'a location in degrees and minutes is read as the place it names', function (
 	// {{Location}} takes two shapes that cannot be told apart by counting.
 	// Reading the first two numbers of the degrees form gave latitude 48,
 	// longitude 51 for Notre Dame, which is Kazakhstan, nineteen hundred
-	// kilometres away, and nothing was reported as lost. It matters twice
-	// over: copying a file already on Commons brings its location onto a
-	// whole batch, and a location is also written into the JPEG itself.
+	// kilometres away, and nothing was reported as lost. It matters more
+	// than a field does, because a location is also written into the JPEG
+	// itself.
 	function params( values ) {
 		return values.map( function ( value ) {
 			return { value: value, positional: true };
@@ -11736,40 +11322,6 @@ t( 'a location under any name Commons gives it is read as the place it names', f
 	assert.deepStrictEqual( locations( lib.buildWikitext( { meta: kept } ) ),
 		[ open + 'Location|48.8582|2.2945' + close ],
 		'a point typed later goes out alone, without the heading or the old point' );
-
-	// And the copy from Commons, with the ticks it starts with. Each file keeps
-	// its own place, and one with none is given none.
-	var usual = lib.COPYABLE.filter( function ( f ) {
-			return !f.off;
-		} ).map( function ( f ) {
-			return f.key;
-		} ),
-		gps = { id: 'g', state: lib.STATES.NEW, meta: lib.applyDefaults( {
-			filename: 'G.jpg', location: '10.5 -66.9', categories: [] } ) },
-		bare = { id: 'n', state: lib.STATES.NEW, meta: lib.applyDefaults( {
-			filename: 'N.jpg', location: '', categories: [] } ) },
-		state = { jobs: [ gps, bare ], ticked: [ gps, bare ], ticks: usual,
-			api: { get: function () {
-				return { then: function ( ok ) {
-					ok( { query: { pages: [ { title: 'File:Eiffel Tower.jpg', revisions: [
-						{ slots: { main: { content: page( open +
-							'Camera location|48.8582|2.2945' + close ) } } } ] } ] } } );
-					return { always: function ( fn ) {
-						fn();
-					} };
-				} };
-			} } },
-		h = copyPanelHarness( state );
-	h.panel.from = 'commons';
-	h.panel.onto = 'ticked';
-	h.panel.fromCommons.setValue( 'Eiffel Tower.jpg' );
-	h.panel.loadExternal();
-	assert.ok( /the coordinates/.test( state.notices[ 0 ].text ), state.notices[ 0 ].text );
-	h.panel.run();
-	assert.deepStrictEqual( [ gps, bare ].map( function ( job ) {
-		return locations( lib.buildWikitext( job ) );
-	} ), [ [ open + 'Location|10.5|-66.9' + close ], [] ],
-	'THE BUG: both went out with the camera position of the Eiffel Tower' );
 } );
 
 t( 'a line taken out in the code tab empties its field', function () {
@@ -11826,11 +11378,11 @@ t( 'a line taken out in the code tab empties its field', function () {
 		.replace( '|author=W', '|artist=W' );
 	assert.strictEqual( lib.fieldsFromWikitext( art, meta ).meta.author, 'W',
 		'an artist line is where the author is' );
-	// A copy from a file on Commons is read with no fields at all, and there a
-	// missing line is still nothing to copy.
+	// A field that held nothing has nothing to lose, and there a missing line
+	// is still read as nothing.
 	assert.strictEqual(
 		lib.fieldsFromWikitext( without( page, [ '|date=' ] ), {} ).meta.date, undefined,
-		'a copy from Commons reads a missing line as nothing' );
+		'a missing line over fields that hold nothing reads as nothing' );
 
 	// And through the tab itself, which is where it happens.
 	var h = formHarness(),
@@ -12854,7 +12406,7 @@ t( 'renumbering a padded set keeps the padding it had', function () {
 		source.indexOf( 'function selectedJobs' ) );
 	// The fourth argument since 2026-10-23 is where the run carries on from
 	// when the file copied from keeps its name and its number.
-	assert.ok( /numberNames\( run, seriesBase\( from \), seriesWidth\( from \),\s*renamed \|\| source\.external \? 0 : seriesNumber\( from \) \)/
+	assert.ok( /numberNames\( run, seriesBase\( from \), seriesWidth\( from \),\s*renamed \? 0 : seriesNumber\( from \) \)/
 		.test( run ), 'the filename door takes the counter off and keeps its width' );
 } );
 
@@ -17828,8 +17380,7 @@ t( 'a file whose language has no template waits, and goes once the code is chang
 			'es-419 holds the file and its row says so, pt-br does not' );
 
 		// Asked wherever a language can arrive without a box. A queue that
-		// came back, a preset applied, and a copy, which can come from a page
-		// on Commons.
+		// came back, a preset applied, and a copy.
 		var boot = source.slice( source.indexOf( 'checkTitles( restored );' ),
 			source.indexOf( 'checkTitles( restored );' ) + 600 );
 		assert.ok( /checkTemplates\( restored \);/.test( boot ),
@@ -18293,7 +17844,7 @@ t( 'the copy panel can be cleared in one press, without arming the renaming',
 		// The set that is left has to stand: his workflow is clear, tick one,
 		// copy, and repeat it for the next small batch.
 		var toggle = source.slice( source.indexOf( 'CopyPanel.prototype.toggle' ),
-			source.indexOf( 'CopyPanel.prototype.loadExternal' ) );
+			source.indexOf( 'CopyPanel.prototype.targetsNow' ) );
 		assert.ok( !/this\.checks/.test( toggle ),
 			'reopening the panel must not tick the boxes again' );
 	} );
@@ -20578,8 +20129,7 @@ t( 'an empty description read back keeps the language the file already had', fun
 		[ { lang: 'es', text: '' } ], 'so the box the editor shows still says es' );
 	assert.strictEqual( lib.fieldsFromWikitext( page, { lang: ' ES ' } ).meta.lang, 'es',
 		'written the way every other language is' );
-	// Copying from a file on Commons reads with no metadata at all, and that
-	// still means English.
+	// Read with no metadata at all, it still means English.
 	assert.strictEqual( lib.fieldsFromWikitext( page, {} ).meta.lang, 'en' );
 	// A description kept as written keeps its mark, and the language of the
 	// file is left where it was rather than turned into English.
@@ -20973,7 +20523,7 @@ t( 'the copy panel opens where it was asked for', function () {
 	assert.ok( /row && row\.panel\.\$element\.parent\(\)\.length/.test( door ),
 		'and a row that is not drawn is not moved next to' );
 	var toggle = source.slice( source.indexOf( 'CopyPanel.prototype.toggle' ),
-		source.indexOf( 'CopyPanel.prototype.loadExternal' ) );
+		source.indexOf( 'CopyPanel.prototype.suspend' ) );
 	assert.ok( /this\.panel\.\$element\.trigger\( 'focus' \)/.test( toggle ),
 		'and it takes the focus, so the next Tab is inside it' );
 	assert.ok( /tabindex', '-1'/.test( source ),
@@ -20989,8 +20539,7 @@ t( 'the fields ticked to copy are also the fields a preset keeps', function () {
 	// Making a preset out of a file took every field the file happened to
 	// carry. The copy panel has already asked which fields matter, and "just
 	// the licence and the author" is a useful preset where "everything this
-	// photograph says" is not. It is also the only route that can make one
-	// out of a file already on Commons.
+	// photograph says" is not.
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	var keep = source.slice( source.indexOf( 'CopyPanel.prototype.savePreset' ),
@@ -20998,7 +20547,7 @@ t( 'the fields ticked to copy are also the fields a preset keeps', function () {
 	assert.ok( /c\.box\.isSelected\(\)/.test( keep ),
 		'it keeps what is ticked, not what the file holds' );
 	assert.ok( /this\.plan\(\)\.source/.test( keep ),
-		'from whichever source the panel is set to, including one on Commons' );
+		'from the file the panel copies from, by the rule the copy uses' );
 	assert.ok( /delete meta\.filename/.test( keep ),
 		'a preset that renamed every file it touched would be a worse thing' );
 	// The editor takes this panel's place rather than jumping to the top of
@@ -21012,8 +20561,8 @@ t( 'the fields ticked to copy are also the fields a preset keeps', function () {
 	assert.ok( /self\.resume\(\)/.test( keep ),
 		'leaving the editor by either door comes back here' );
 	assert.ok( !/this\.toggle\( false \)/.test( keep ),
-		'closing would drop the file it was opened on and the page read from ' +
-			'Commons, which are the answers being given when the detour began' );
+		'closing would drop the file it was opened on, which is the answer ' +
+			'being given when the detour began' );
 	assert.ok( /if \( !fields\.length \)[\s\S]{0,160}Tick at least one field to keep/
 		.test( keep ), 'an empty preset is refused rather than saved' );
 } );
@@ -21129,33 +20678,27 @@ t( 'the empty preset tag appears only when it offers something', function () {
 		'so the rows are told when the preset list changes' );
 } );
 
-t( 'the copy panel asks two questions and both look like questions', function () {
+t( 'the copy panel asks where to copy as a question, above the fields', function () {
 	// Reported 2026-09-20: the sentence at the top said 'Copy from "0001.jpg"
 	// to 79 files below it' and directly under it sat a field headed "Or copy
 	// from a file already on Commons". The panel named its source and offered
 	// a different one in the next line. The destination underneath was
-	// already a question with two answers; the source was a question with one
-	// answer and a loose alternative hanging off it.
+	// already a question with two answers. The source is not asked any more,
+	// see the test of the one door.
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	var ctor = source.slice( source.indexOf( 'function CopyPanel()' ),
 		source.indexOf( 'function seriesBase' ) );
-	assert.ok( /label: 'Copy onto', align: 'top'/.test( ctor ) &&
-		/label: 'Its name on Commons', align: 'top'/.test( ctor ),
-		'the destination, and the name of a file on Commons, asked the same way' );
-	// Order on screen: the name on Commons, onto what, then which fields. Only
-	// one of the first two is shown at a time. The question of where it
-	// copies from was taken off on 2026-10-23, see the test of the two doors.
-	var nameAt = ctor.indexOf( 'this.fromCommonsField.$element' ),
-		ontoAt = ctor.indexOf( 'this.ontoField.$element' ),
+	assert.ok( /label: 'Copy onto', align: 'top'/.test( ctor ),
+		'the destination is asked as a question, with its label above it' );
+	// Order on screen: onto what, then which fields.
+	var ontoAt = ctor.indexOf( 'this.ontoField.$element' ),
 		fieldsAt = ctor.indexOf( 'this.fieldset.$element' );
-	assert.ok( nameAt !== -1 && ontoAt > nameAt && fieldsAt > ontoAt,
-		'the name, then the destination, then the fields' );
+	assert.ok( ontoAt !== -1 && fieldsAt > ontoAt, 'the destination, then the fields' );
 	// Opening it is always about the row it was opened on.
 	var toggle = source.slice( source.indexOf( 'CopyPanel.prototype.toggle' ),
-		source.indexOf( 'CopyPanel.prototype.loadExternal' ) );
-	assert.ok( /this\.from = 'here'/.test( toggle ) &&
-		/fromCommonsField\.toggle\( false \)/.test( toggle ),
+		source.indexOf( 'CopyPanel.prototype.suspend' ) );
+	assert.ok( /this\.down = down \|\| null;/.test( toggle ),
 		'a fresh press of the row button means that row' );
 } );
 
@@ -21221,24 +20764,24 @@ t( 'everything that opens the preset panel says where', function () {
 
 t( 'stepping aside is not the same as closing', function () {
 	// toggle( false ) is how the copy panel is CLOSED, and it drops the file
-	// it was opened on, the page read from Commons and which source was
-	// chosen, because next time those are asked again. Going to the preset
-	// editor and coming back is not closing: those are the answers that were
-	// being given when the detour started.
+	// it was opened on, because the next time it opens it is on whichever
+	// row asked. Going to the preset editor and coming back is not closing:
+	// that file, the destination and the ticked fields are the answers that
+	// were being given when the detour started.
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	var suspend = source.slice( source.indexOf( 'CopyPanel.prototype.suspend' ),
 		source.indexOf( 'CopyPanel.prototype.resume' ) );
 	assert.ok( /this\.panel\.\$element\.hide\(\)/.test( suspend ),
 		'stepping aside only hides' );
-	[ 'this.down = null', 'this.external = null', "this.from = 'here'" ].forEach(
+	[ 'this.down = null', 'this.onto =', 'this.toggle(' ].forEach(
 		function ( forgotten ) {
 			assert.ok( suspend.indexOf( forgotten ) === -1,
 				'it must not forget: ' + forgotten );
 		} );
 
 	var resume = source.slice( source.indexOf( 'CopyPanel.prototype.resume' ),
-		source.indexOf( 'CopyPanel.prototype.loadExternal' ) );
+		source.indexOf( 'CopyPanel.prototype.targetsNow' ) );
 	// The list is live while the editor is open: files can be ticked,
 	// published or taken out, so the counts are made again, not trusted.
 	assert.ok( /this\.labelTargets\(\)/.test( resume ) &&
@@ -21248,6 +20791,44 @@ t( 'stepping aside is not the same as closing', function () {
 	assert.ok( /jobs\.indexOf\( this\.down \) === -1[\s\S]{0,120}this\.toggle\( false \)/
 		.test( resume ),
 	'and a file removed during the detour leaves nothing to come back to' );
+} );
+
+t( 'a copy panel closed during the preset detour stays closed after it', function () {
+	// Found in review on 2026-10-24. "Save as preset" sets the copy panel
+	// aside while the editor is open, and the rows stay live. The panel
+	// opened on another row and cancelled there came back when the editor
+	// was left, about no file at all, saying there was nothing to copy from.
+	function file( n ) {
+		return { id: 'f' + n, state: lib.STATES.NEW, meta: {
+			filename: 'Plaza ' + n + '.jpg', description: 'Own words ' + n,
+			lang: 'en', descriptions: [ { lang: 'en', text: 'Own words ' + n } ] } };
+	}
+	var jobs = [ file( 1 ), file( 2 ), file( 3 ) ],
+		state = { jobs: jobs, realToggle: true },
+		h = copyPanelHarness( state );
+	h.panel.toggle( true, jobs[ 0 ] );
+	h.panel.suspend();
+	h.panel.toggle( true, jobs[ 1 ] );
+	h.panel.toggle( false );
+	h.panel.resume();
+	assert.strictEqual( state.panelOpen, false,
+		'THE BUG: a panel cancelled during the detour came back about no file' );
+	assert.strictEqual( h.panel.down, null );
+
+	// The detour's own panel still comes back, on its own row.
+	h.panel.toggle( true, jobs[ 0 ] );
+	h.panel.suspend();
+	assert.strictEqual( state.panelOpen, false, 'set aside' );
+	h.panel.resume();
+	assert.deepStrictEqual( [ state.panelOpen, h.panel.down ], [ true, jobs[ 0 ] ],
+		'and back where the detour started' );
+
+	// Unless the detour left one file, which has nothing to copy onto.
+	h.panel.suspend();
+	jobs.splice( 1, 2 );
+	h.panel.resume();
+	assert.deepStrictEqual( [ state.panelOpen, h.panel.down ], [ false, null ],
+		'one file left, so the panel is closed' );
 } );
 
 
