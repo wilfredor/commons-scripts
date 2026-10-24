@@ -298,6 +298,12 @@ PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[U
 * A TIFF the browser cannot draw no longer shows a broken image, and a stopped file you fix by editing it says at once that it can go.
 * Files sent ahead of time without a description are counted as needing one, and the bar no longer quotes one file's problem as if every file in the group had it.
 * Ticking a whole long list, or a range with shift-click, is quick again.
+* A file whose row is edited while its bytes go up waits until it can go, instead of being published as it stood at that moment.
+* Unticking a file while it is being sent withdraws it for good, and a publish Commons refuses the same way every time stops after the usual tries.
+* Batch upload runs in one tab at a time. A second tab says so, instead of starting a second queue over the same files.
+* A file that was being published when the page was closed is checked on Commons first, so it is not uploaded a second time.
+* A file left on "Another template…" with its box still empty is no longer turned into your own work under CC BY-SA 4.0 when a page loads.
+* The help in the presets bar and in Settings is no longer cut to one line, and in the dark theme a button that is pressed or disabled looks it.
 
 == 17 October 2026 ==
 A thorough review of the tool found a long list of defects. The ones closest to a wrong file page or a lost upload are fixed in this release, and the rest will follow.
