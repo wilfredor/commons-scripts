@@ -264,6 +264,13 @@
 		).then( function () {
 			exifTool = window.cbuExifSurgery;
 			return exifTool;
+		}, function () {
+			// A request that got no answer, said the way mediawiki.api says
+			// it, so that the queue sends the file again after a while. Found
+			// 2026-10-23. The failure came as jQuery's request object, which
+			// stopped the file as one whose EXIF could not be rewritten, with
+			// [object Object] for the reason.
+			return $.Deferred().reject( 'http' ).promise();
 		} );
 	}
 
@@ -318,13 +325,40 @@
 					} ) ) {
 						return $.Deferred().reject( 'truncated' ).promise();
 					}
-					if ( !segments.some( function ( seg ) {
+					var writes = edits.date || edits.latitude !== undefined;
+					// Found 2026-10-23. EXIF behind a multi-part ICC profile or
+					// extended XMP that crossed the window was refused as missing,
+					// beside a notice quoting the GPS read from it. A walk that
+					// stopped before the scan proves nothing, so it is read wider.
+					if ( writes && segments.unfinished && !segments.some( function ( seg ) {
 						return seg.kind === 'exif';
-					} ) && ( edits.date || edits.latitude !== undefined ) ) {
-						// Nothing to write into: this file has no EXIF block.
+					} ) ) {
+						return $.Deferred().reject( 'unfinished' ).promise();
+					}
+					var changed;
+					try {
+						changed = tool.rewriteExif( bytes, edits );
+						// Handed back as it came, the file has no EXIF block, or one
+						// no parser can read, and it is given a new one. Found
+						// 2026-10-23. The first was refused, and the way out it was
+						// offered took the coordinates off the file page too. The
+						// second went up unchanged, under a row saying they had been
+						// written into it.
+						if ( changed === bytes && writes ) {
+							changed = tool.addExif ? tool.addExif( bytes, edits ) : bytes;
+						}
+					} catch ( e ) {
+						if ( e && e.message === 'exif-too-big' ) {
+							return $.Deferred().reject( 'exif-too-big' ).promise();
+						}
+						throw e;
+					}
+					if ( changed === bytes && writes ) {
+						// The module page is deployed on its own, and one from
+						// before addExif() leaves a file with no EXIF block as it
+						// was. Such a file is still refused rather than sent.
 						return $.Deferred().reject( 'no-exif' ).promise();
 					}
-					var changed = tool.rewriteExif( bytes, edits );
 					if ( edits.strip && edits.strip.length ) {
 						var stripped = tool.stripMetadata( changed, edits.strip );
 						if ( stripped.truncated ) {
@@ -339,18 +373,35 @@
 		}
 
 		return attempt( EXIF_HEAD ).then( null, function ( reason ) {
-			if ( reason === 'truncated' ) {
+			if ( reason === 'truncated' || reason === 'unfinished' ) {
 				return attempt( EXIF_HEAD_WIDE );
 			}
 			return $.Deferred().reject( reason ).promise();
 		} ).then( null, function ( reason ) {
+			// The writer could not be fetched, which says nothing about the
+			// file. Handed on for the queue to try again, see loadExifTool().
+			if ( reason === 'http' ) {
+				return $.Deferred().reject( reason ).promise();
+			}
 			// Uploading the original in silence would mean the coordinates the
 			// user typed, or the serial number they asked to remove, quietly
 			// travel to Commons anyway. Say so and refuse the file instead.
+			// A reason that is not a word stays out of the sentence, where an
+			// object printed as [object Object].
 			job.error = reason === 'no-exif' ?
 				'This file carries no EXIF block, so the coordinates cannot be written ' +
 					'into it. Empty the Location field to upload it as it is.' :
-				'The EXIF could not be rewritten (' + reason + '), so nothing was sent.';
+				reason === 'exif-too-big' ?
+					'The EXIF block of this file is too large to take the coordinates ' +
+						'as well, so nothing was sent. Empty the Location field to upload ' +
+						'it as it is, without them.' :
+				reason === 'unfinished' ?
+					'The metadata at the start of this file could not be followed to ' +
+						'its end, so the coordinates cannot be written into it, and ' +
+						'nothing was sent. Empty the Location field to upload it as it ' +
+						'is, without them.' :
+				'The EXIF could not be rewritten' + ( typeof reason === 'string' ?
+					' (' + reason + ')' : '' ) + ', so nothing was sent.';
 			// The code goes with the sentence. A code left over from an earlier
 			// failure the wiki would fix by itself had Publish send this file
 			// again, as one that Commons could not store.

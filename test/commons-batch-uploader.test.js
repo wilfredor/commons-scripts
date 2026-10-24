@@ -880,6 +880,106 @@ t( 'a file stopped for a decision is not taken for a storage failure', function 
 		[ lib.STATES.ERROR, 'backend-fail-internal', true ] );
 } );
 
+ta( 'a writer that could not be fetched leaves the file to be sent again, not stopped',
+	function () {
+		// Found 2026-10-23. The first transfer of a session that writes
+		// coordinates fetches the EXIF writer with $.getScript(), and when that
+		// one request failed, jQuery's request object became the reason. The
+		// file was stopped as one whose EXIF could not be rewritten, with
+		// "([object Object])" for why, and Publish passed it over, while the
+		// same dropped connection on a chunk is sent again by itself.
+		var source = fs.readFileSync(
+				path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+			oracle = { exports: {} },
+			page = {},
+			fetches = 0,
+			failing = true,
+			state = transferState(),
+			job = { id: 'geo', name: 'geo.jpg', state: 'new', attempts: 0,
+				meta: { filename: 'Geo.jpg', description: 'x', location: '' } },
+			h;
+		var loadExifTool = new Function( 'env', [
+			'var exifTool = null, $ = env.$, mw = env.mw, window = env.window,',
+			'    EXIF_TOOL_PAGE = "User:Example/exif.js";',
+			source.slice( source.indexOf( '\tfunction loadExifTool() {' ),
+				source.indexOf( '\t/**\n\t * Produce the File that should actually be uploaded' ) ),
+			'return loadExifTool;'
+		].join( '\n' ) )( {
+			$: { Deferred: jqDeferred, getScript: function () {
+				fetches++;
+				if ( failing ) {
+					// What $.getScript() hands on when the request fails,
+					// jQuery's request object first.
+					return jqDeferred().reject( { readyState: 0, status: 0,
+						statusText: 'error' }, 'error', '' ).promise();
+				}
+				page.cbuExifSurgery = require( path.join( __dirname, '..', 'src',
+					'exif-surgery.js' ) );
+				return jqDeferred().resolve( '', 'success' ).promise();
+			} },
+			mw: { util: { getUrl: function () {
+				return '/w/index.php';
+			} } },
+			window: page
+		} );
+		new Function( 'module', 'exports', fs.readFileSync(
+			path.join( __dirname, 'jpegmeta-oracle.js' ), 'utf8' ) )( oracle, oracle.exports );
+		function placeIn( bytes ) {
+			var binary = '', i;
+			for ( i = 0; i < bytes.length; i++ ) {
+				binary += String.fromCharCode( bytes[ i ] );
+			}
+			return lib.metaFromJpeg( oracle.exports( binary, 'sent.jpg' ) ).location;
+		}
+		state.loadExifTool = loadExifTool;
+		h = transferHarness( state );
+		state.jobs.push( job );
+		state.blobs.geo = new NodeFile( [ geotaggedJpeg() ], 'geo.jpg',
+			{ type: 'image/jpeg', lastModified: 1 } );
+		return h.ensureExif( [ job ] ).then( function () {
+			job.meta.location = '45.5 -73.5';
+			h.prestashJob( job );
+			return eventually( h.idle, 'the transfer ahead of time' );
+		} ).then( function () {
+			assert.ok( !/object Object/.test( String( job.error ) ), 'THE BUG: ' + job.error );
+			assert.deepStrictEqual( [ job.state, job.errorCode, job.prestashFailed, job.attempts ],
+				[ 'new', undefined, undefined, 1 ],
+				'not stopped, and still to be sent ahead of time' );
+			assert.ok( job.retryAt > Date.now(), 'it waits, and goes again by itself' );
+			// Retry and Publish both go through processJob().
+			h.sendAgain( job );
+			h.processJob( job );
+			return eventually( h.idle, 'the transfer asked for' );
+		} ).then( function () {
+			assert.deepStrictEqual( [ job.state, job.errorCode, job.attempts ], [ 'new', 'http', 1 ],
+				'there too it waits, as for any request that got no answer' );
+			assert.ok( job.retryAt > Date.now() && !/object Object/.test( String( job.error ) ),
+				job.error );
+			assert.strictEqual( state.sent.length, 0, 'and nothing was sent' );
+			failing = false;
+			job.retryAt = 0;
+			h.prestashJob( job );
+			return eventually( h.idle, 'the transfer once the writer loads' );
+		} ).then( function () {
+			assert.deepStrictEqual( [ fetches, job.state ], [ 3, 'stashed' ],
+				'a writer that failed to load is asked for again' );
+			return Promise.all( [ bytesOf( state.sent[ 0 ] ), loadExifTool() ] );
+		} ).then( function ( got ) {
+			assert.strictEqual( placeIn( got[ 0 ] ), '45.500000 -73.500000',
+				'and once it loads, the coordinates are written' );
+			assert.strictEqual( fetches, 3, 'and the one that loaded is kept' );
+			// Whatever else fails, a reason that is not a word stays out of the
+			// sentence.
+			var odd = { id: 'odd', state: lib.STATES.NEW, meta: { filename: 'Odd.jpg' } };
+			processHarness( { blobs: { odd: { type: 'image/jpeg' } },
+				edits: { latitude: 1, longitude: 2 }, loadExifTool: function () {
+					return fakeDeferred().reject( { status: 0 } ).promise();
+				} } ).fileForUpload( odd );
+			assert.deepStrictEqual( [ odd.state, odd.error ], [ lib.STATES.ERROR,
+				'The EXIF could not be rewritten, so nothing was sent.' ] );
+		} );
+	} );
+
 t( 'a storage failure is not blamed on the photograph', function () {
 	// "An unknown error occurred in storage backend local-swift-codfw" reads
 	// like something the uploader did.
@@ -1214,7 +1314,9 @@ function transferHarness( state ) {
 		'    hasDescription = lib.hasDescription, warningText = lib.warningText,',
 		'    plural = lib.plural,',
 		'    mw = { notify: function ( text ) { state.notices.push( String( text ) ); } };',
-		'function loadExifTool() { return $.Deferred().resolve( env.surgery ).promise(); }',
+		// The real loader, cut from the source, where a test hands one over.
+		'function loadExifTool() { return state.loadExifTool ? state.loadExifTool() :',
+		'    $.Deferred().resolve( env.surgery ).promise(); }',
 		// What a reload would read back, as it stood when it was written.
 		'function saveJob( job ) { state.saved.push( { id: job.id, state: job.state,',
 		'    error: job.error || null, errorCode: job.errorCode || null } ); }',
@@ -4472,6 +4574,200 @@ t( 'a location on a file that is not a JPEG leaves its bytes and its stash alone
 		meta: { location: '46.8117 -71.2047' } } ), null,
 	'and a file that would not be rewritten is not promised a rewrite' );
 } );
+
+ta( 'a photograph with no EXIF block, or one nobody can read, is given one with its coordinates',
+	function () {
+		// Found 2026-10-23. A Location on a JPEG with no EXIF, a scan or a file
+		// that went through a messaging app, was refused, and the way out it
+		// offered, emptying the field, took the coordinates off the file page
+		// too, where a TIFF keeps them. One whose Exif segment no parser could
+		// read went up unchanged, under a row, a notice and a log that said the
+		// coordinates were written into it. Both now get a block of their own,
+		// which keeps that promise whether or not the file had been read when
+		// the row made it.
+		var oracle = { exports: {} },
+			state = transferState(),
+			h = transferHarness( state ),
+			jfif = [ 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00,
+				1, 1, 0, 0, 1, 0, 1, 0, 0 ],
+			icc = [ 0xFF, 0xE2, 0x00, 0x10, 0x49, 0x43, 0x43, 0x5F, 0x50, 0x52, 0x4F,
+				0x46, 0x49, 0x4C, 0x45, 0x00, 1, 1 ],
+			// The signature, its two NULs and nothing a parser can read.
+			blank = [ 0xFF, 0xE1, 0x00, 0x48, 0x45, 0x78, 0x69, 0x66, 0x00, 0x00 ]
+				.concat( new Array( 64 ).fill( 0 ) ),
+			files = {};
+		new Function( 'module', 'exports', fs.readFileSync(
+			path.join( __dirname, 'jpegmeta-oracle.js' ), 'utf8' ) )( oracle, oracle.exports );
+		function placeIn( bytes ) {
+			var binary = '', i;
+			for ( i = 0; i < bytes.length; i++ ) {
+				binary += String.fromCharCode( bytes[ i ] );
+			}
+			return lib.metaFromJpeg( oracle.exports( binary, 'sent.jpg' ) ).location;
+		}
+		function photograph( id, head ) {
+			var job = { id: id, name: id + '.jpg', state: 'new', attempts: 0,
+				meta: { filename: id + '.jpg', description: 'x', location: '' } };
+			files[ id ] = jpegAround( new Uint8Array( head ) );
+			state.jobs.push( job );
+			state.blobs[ id ] = new NodeFile( [ files[ id ] ], id + '.jpg',
+				{ type: 'image/jpeg', lastModified: 1 } );
+			return job;
+		}
+		var scan = photograph( 'scan', jfif.concat( icc ) ),
+			broken = photograph( 'broken', jfif.concat( blank ) );
+		// Restored and not read yet, so the row promises the write by its name.
+		photograph( 'unread', jfif );
+		return h.ensureExif( [ scan, broken ] ).then( function () {
+			assert.deepStrictEqual( [ scan.exifNow.coords, broken.exifNow.coords ],
+				[ undefined, undefined ], 'neither says where it was taken' );
+			state.jobs.forEach( function ( job ) {
+				job.meta.location = '10.4806 -66.9036';
+				job.exifEdits = h.exifCoordEdits( job );
+				assert.ok( job.exifEdits, 'the row says the coordinates go into ' + job.id );
+				h.prestashJob( job );
+			} );
+			return eventually( h.idle, 'the three transfers' );
+		} ).then( function () {
+			assert.deepStrictEqual( state.jobs.map( function ( job ) {
+				return [ job.id, job.state, job.error || null ];
+			} ), [ [ 'scan', 'stashed', null ], [ 'broken', 'stashed', null ],
+				[ 'unread', 'stashed', null ] ],
+			'THE BUG: refused, with the advice to take the coordinates off the page' );
+			return Promise.all( state.sent.map( function ( file ) {
+				return bytesOf( file ).then( function ( bytes ) {
+					return { id: file.name.replace( '.jpg', '' ), bytes: bytes };
+				} );
+			} ) );
+		} ).then( function ( sent ) {
+			assert.strictEqual( sent.length, 3 );
+			sent.forEach( function ( item ) {
+				var before = files[ item.id ];
+				assert.strictEqual( placeIn( item.bytes ), '10.480600 -66.903600',
+					'THE BUG: ' + item.id + ' went up without them' );
+				assert.ok( sameBytes( item.bytes.subarray( 0, 20 ), before.subarray( 0, 20 ) ),
+					'the JFIF header still comes first in ' + item.id );
+				assert.ok( sameBytes( item.bytes.subarray( item.bytes.length - 95 ),
+					before.subarray( before.length - 95 ) ), 'and the image is as it was' );
+			} );
+		} );
+	} );
+
+ta( 'EXIF behind segments of other kinds, or behind stray bytes, is rewritten where it is',
+	function () {
+		// Found 2026-10-23. The EXIF of a photograph behind extended XMP or a
+		// multi-part ICC profile that crossed the first window, or behind two
+		// stray bytes, was read and its GPS quoted on the row, and the file
+		// was then refused as having no EXIF block, because the walk that
+		// finds the block to rewrite stopped where the reader did not. Nor may
+		// a block be added in front of the one the file already has.
+		var oracle = { exports: {} },
+			state = transferState(),
+			h = transferHarness( state ),
+			shot = geotaggedJpeg(),
+			exif = shot.subarray( 2, 4 + ( ( shot[ 4 ] << 8 ) | shot[ 5 ] ) ),
+			files = {},
+			where = {};
+		new Function( 'module', 'exports', fs.readFileSync(
+			path.join( __dirname, 'jpegmeta-oracle.js' ), 'utf8' ) )( oracle, oracle.exports );
+		function placeIn( bytes ) {
+			var binary = '', i;
+			for ( i = 0; i < bytes.length; i++ ) {
+				binary += String.fromCharCode( bytes[ i ] );
+			}
+			return lib.metaFromJpeg( oracle.exports( binary, 'sent.jpg' ) ).location;
+		}
+		function app1( name, size ) {
+			var part = new Uint8Array( size ), k;
+			part.fill( 0x20 );
+			part[ 0 ] = 0xFF;
+			part[ 1 ] = 0xE1;
+			part[ 2 ] = ( ( size - 2 ) >> 8 ) & 0xFF;
+			part[ 3 ] = ( size - 2 ) & 0xFF;
+			for ( k = 0; k < name.length; k++ ) {
+				part[ 4 + k ] = name.charCodeAt( k );
+			}
+			part[ 4 + name.length ] = 0;
+			return part;
+		}
+		function exifBlocks( bytes ) {
+			var count = 0, i;
+			for ( i = 0; i + 9 < bytes.length; i++ ) {
+				if ( bytes[ i ] === 0xFF && bytes[ i + 1 ] === 0xE1 &&
+					String.fromCharCode( bytes[ i + 4 ], bytes[ i + 5 ], bytes[ i + 6 ],
+						bytes[ i + 7 ] ) === 'Exif' && !bytes[ i + 8 ] && !bytes[ i + 9 ] ) {
+					count++;
+				}
+			}
+			return count;
+		}
+		function photograph( id, parts ) {
+			var job = { id: id, name: id + '.jpg', state: 'new', attempts: 0,
+					meta: { filename: id + '.jpg', description: 'x', location: '' } },
+				head = new Uint8Array( parts.reduce( function ( sum, part ) {
+					return sum + part.length;
+				}, 0 ) ),
+				at = 0;
+			parts.forEach( function ( part ) {
+				head.set( part, at );
+				at += part.length;
+			} );
+			where[ id ] = 2 + at - exif.length;
+			files[ id ] = jpegAround( head );
+			state.jobs.push( job );
+			state.blobs[ id ] = new NodeFile( [ files[ id ] ], id + '.jpg',
+				{ type: 'image/jpeg', lastModified: 1 } );
+			return job;
+		}
+		var extended = app1( 'http://ns.adobe.com/xmp/extension/', 65000 );
+		photograph( 'behind', [ app1( 'http://ns.adobe.com/xap/1.0/', 40000 ),
+			extended, extended, extended, extended, exif ] );
+		photograph( 'stray', [ new Uint8Array( [ 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49,
+			0x46, 0x00, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0x00, 0x00 ] ), exif ] );
+		assert.ok( where.behind > 256 * 1024, 'the EXIF of the first lies past the first window' );
+		return h.ensureExif( state.jobs ).then( function () {
+			state.jobs.forEach( function ( job ) {
+				assert.strictEqual( job.meta.location, '45.508888 -73.561668',
+					'the row quotes the GPS read from ' + job.id );
+				job.meta.location = '45.5 -73.56';
+				job.exifEdits = h.exifCoordEdits( job );
+				h.prestashJob( job );
+			} );
+			return eventually( h.idle, 'the two transfers' );
+		} ).then( function () {
+			assert.deepStrictEqual( state.jobs.map( function ( job ) {
+				return [ job.id, job.state, job.error || null ];
+			} ), [ [ 'behind', 'stashed', null ], [ 'stray', 'stashed', null ] ],
+			'THE BUG: refused as having no EXIF block' );
+			return Promise.all( state.sent.map( function ( file ) {
+				return bytesOf( file ).then( function ( bytes ) {
+					return { id: file.name.replace( '.jpg', '' ), bytes: bytes };
+				} );
+			} ) );
+		} ).then( function ( sent ) {
+			assert.strictEqual( sent.length, 2 );
+			sent.forEach( function ( item ) {
+				assert.strictEqual( placeIn( item.bytes ), '45.500000 -73.560000',
+					'the new place is written into ' + item.id );
+				assert.strictEqual( exifBlocks( item.bytes ), 1,
+					'into the one block it had, not a second one put in front' );
+				assert.ok( sameBytes( item.bytes.subarray( 0, where[ item.id ] ),
+					files[ item.id ].subarray( 0, where[ item.id ] ) ),
+				'and everything before that block is as it was' );
+			} );
+			// A chain that cannot be followed at all, a segment whose length
+			// is 0, may hide a block too. It is refused, and says why.
+			var knotted = photograph( 'knotted', [ new Uint8Array( [ 0xFF, 0xE2, 0x00, 0x00 ] ) ] );
+			knotted.meta.location = '45.5 -73.56';
+			h.prestashJob( knotted );
+			return eventually( h.idle, 'the refusal' );
+		} ).then( function () {
+			var knotted = state.jobs[ 2 ];
+			assert.deepStrictEqual( [ knotted.state, knotted.errorCode, state.sent.length ],
+				[ 'error', 'exif-failed', 2 ], 'nothing is sent' );
+			assert.ok( /could not be followed to its end/.test( knotted.error ), knotted.error );
+		} );
+	} );
 
 t( 'nothing is written into a photo without saying so first', function () {
 	var source = fs.readFileSync(
@@ -17052,25 +17348,32 @@ ta( 'Retry on a file refused for its EXIF keeps the sentence that says why',
 		// Location field. Retry sends a file through processJob(), whose
 		// failure handler put "exif-failed" in place of that sentence, counted
 		// an attempt and logged the API refusing a file it never saw. Every
-		// Retry after that said only "exif-failed".
-		var state = transferState(),
+		// Retry after that said only "exif-failed". Such a scan is given an
+		// EXIF block of its own since 2026-10-23, so the scan here carries a
+		// description too long for its block to take the GPS as well, which
+		// is still refused.
+		var surgery = require( path.join( __dirname, '..', 'src', 'exif-surgery.js' ) ),
+			text = new Uint8Array( 65400 ),
+			state = transferState(),
 			h = transferHarness( state ),
 			job = { id: 'scan', name: 'scan.jpg', state: 'new', attempts: 0,
 				meta: { filename: 'Scan.jpg', description: 'x', location: '10.5 -66.9' } },
-			jfif = [ 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46, 0x00,
-				1, 1, 0, 0, 1, 0, 1, 0, 0 ],
 			said, pumped;
+		text.fill( 0x41 );
+		text[ text.length - 1 ] = 0;
 		state.jobs.push( job );
-		state.blobs.scan = new NodeFile( [ jpegAround( new Uint8Array( jfif ) ) ],
-			'scan.jpg', { type: 'image/jpeg', lastModified: 1 } );
+		state.blobs.scan = new NodeFile( [ jpegAround( surgery.serializeExif( {
+			little: true, exif: [], gps: [],
+			ifd0: [ { tag: 0x010E, type: 2, count: text.length, value: text } ]
+		} ) ) ], 'scan.jpg', { type: 'image/jpeg', lastModified: 1 } );
 		return h.ensureExif( [ job ] ).then( function () {
 			assert.ok( h.exifCoordEdits( job ), 'the coordinates are to be written into it' );
 			h.prestashJob( job );
 			return eventually( h.idle, 'the refusal ahead of time' );
 		} ).then( function () {
 			said = job.error;
-			assert.ok( /carries no EXIF block/.test( said ) && /Empty the Location/.test( said ),
-				'it says why, and what to do about it' );
+			assert.ok( /too large to take the coordinates/.test( said ) &&
+				/Empty the Location/.test( said ), 'it says why, and what to do about it' );
 			pumped = state.pumps;
 			h.sendAgain( job );
 			h.processJob( job );

@@ -57,7 +57,9 @@
 	 * List the metadata segments of a JPEG.
 	 *
 	 * @param {Uint8Array} bytes
-	 * @return {Array|null} segments, or null when this is not a JPEG
+	 * @return {Array|null} segments, or null when this is not a JPEG. The list
+	 *  has `unfinished` set when the walk stopped before the start of scan, so
+	 *  that a segment of any kind may lie beyond what it saw.
 	 */
 	function findMetadataSegments( bytes ) {
 		if ( !bytes || bytes.length < 4 || bytes[ 0 ] !== 0xFF || bytes[ 1 ] !== SOI ) {
@@ -66,8 +68,16 @@
 		var found = [],
 			i = 2;
 		while ( i + 3 < bytes.length ) {
-			if ( bytes[ i ] !== 0xFF ) {
-				return found;                 // desynchronised, stop rather than guess
+			// Stray bytes between two segments, and the 0xFF fill the format
+			// allows before any marker, are passed over to the next marker,
+			// as jpegmeta and MediaWiki do. Found 2026-10-23. Two zero bytes
+			// after the JFIF header ended the walk here, so a file whose GPS
+			// the row had just quoted was refused as having no EXIF at all,
+			// and in FF FF E1 the fill byte was taken for the marker, with E1
+			// as half of its length.
+			if ( bytes[ i ] !== 0xFF || bytes[ i + 1 ] === 0xFF ) {
+				i++;
+				continue;
 			}
 			var marker = bytes[ i + 1 ];
 			if ( marker === SOS ) {
@@ -80,6 +90,7 @@
 			}
 			var length = ( bytes[ i + 2 ] << 8 ) | bytes[ i + 3 ];
 			if ( length < 2 ) {
+				found.unfinished = true;      // a chain that cannot be followed
 				return found;
 			}
 			var kind = classify( bytes, i, length ),
@@ -94,6 +105,11 @@
 			}
 			i += 2 + length;
 		}
+		// The bytes ran out before the scan began. Found 2026-10-23. Only a
+		// segment of a known kind was flagged as cut off, so EXIF behind a
+		// multi-part ICC profile or extended XMP that crossed the read window
+		// looked like no EXIF at all, and the wider read was never tried.
+		found.unfinished = true;
 		return found;
 	}
 
@@ -212,6 +228,11 @@
 			return null;
 		}
 
+		// Everything is read from inside the segment, the entries of an IFD
+		// and the values they point at. Found 2026-10-23. Bounded by the bytes
+		// held, a count or an offset gone wrong copied tens of kilobytes of
+		// the image data into the rebuilt block, which then outgrew its length
+		// field.
 		function readIfd( at ) {
 			var count = num( bytes, at, 2, little ),
 				entries = [],
@@ -223,7 +244,10 @@
 					n = num( bytes, p + 4, 4, little ),
 					size = ( TYPE_SIZE[ type ] || 1 ) * n,
 					from = size > 4 ? tiff + num( bytes, p + 8, 4, little ) : p + 8;
-				if ( from + size > bytes.length ) {
+				if ( p + 12 > seg.end ) {
+					break;                           // the directory left the segment
+				}
+				if ( from + size > seg.end ) {
 					continue;                        // truncated, skip rather than guess
 				}
 				entries.push( {
@@ -301,6 +325,19 @@
 			minFloat = ( abs - deg ) * 60,
 			min = Math.floor( minFloat ),
 			sec = Math.round( ( minFloat - min ) * 60 * 10000 );
+		// A whole minute falls a hair short in floating point, so its seconds
+		// round up to sixty. Found 2026-10-23. 33.3 was written as 33 degrees,
+		// 17 minutes and 60 seconds, which every reader that shows the three
+		// parts printed as it stood. Carried into the minute, and on into the
+		// degree.
+		if ( sec >= 600000 ) {
+			sec -= 600000;
+			min++;
+		}
+		if ( min >= 60 ) {
+			min -= 60;
+			deg++;
+		}
 		return [ [ deg, 1 ], [ min, 1 ], [ sec, 10000 ] ];
 	}
 
@@ -354,6 +391,7 @@
 	 *
 	 * @param {Object} exif
 	 * @return {Uint8Array}
+	 * @throws {Error} 'exif-too-big' when the block would not fit in a segment
 	 */
 	function serializeExif( exif ) {
 		var little = exif.little,
@@ -432,6 +470,14 @@
 
 		var length = payload.length + 2,
 			out = new Uint8Array( 4 + payload.length );
+		// The length field has sixteen bits. Found 2026-10-23. A block close
+		// to the limit, given a GPS directory, was written with only the low
+		// bits of its length, and every reader that follows the lengths lost
+		// its way in the old data. Nothing is dropped to make it fit, so the
+		// caller is told instead, and the photograph is not sent.
+		if ( length > 0xFFFF ) {
+			throw new Error( 'exif-too-big' );
+		}
 		out[ 0 ] = 0xFF;
 		out[ 1 ] = 0xE1;
 		out[ 2 ] = ( length >> 8 ) & 0xFF;
@@ -504,6 +550,7 @@
 	 * @param {Uint8Array} bytes
 	 * @param {Object} changes { date, latitude, longitude, remove: [] }
 	 * @return {Uint8Array} a new array, or the input when there is no EXIF
+	 * @throws {Error} 'exif-too-big', see serializeExif
 	 */
 	function rewriteExif( bytes, changes ) {
 		var exif = parseExif( bytes );
@@ -531,6 +578,49 @@
 		return out;
 	}
 
+	/**
+	 * Give a JPEG that has no EXIF block a block of its own, holding only the
+	 * changes.
+	 *
+	 * Found 2026-10-23. Scans, and files that went through a web optimiser or
+	 * a messaging app, carry no EXIF, and a Location typed for one was refused
+	 * with the advice to empty the field, which took the coordinates off the
+	 * file page as well. An Exif segment whose TIFF header no parser can read
+	 * holds nothing anybody can use, and was sent unchanged under a row that
+	 * said the coordinates were written, so it is replaced the same way.
+	 * A new block goes straight after the start of the image, and after any
+	 * APP0, since JFIF must come first.
+	 *
+	 * @param {Uint8Array} bytes
+	 * @param {Object} changes { date, latitude, longitude }
+	 * @return {Uint8Array} a new array, or the input when the file carries an
+	 *  EXIF block that can be read, one that was cut off, or when the walk did
+	 *  not reach the start of scan and a block may lie further on
+	 * @throws {Error} 'exif-too-big', see serializeExif
+	 */
+	function addExif( bytes, changes ) {
+		var segments = findMetadataSegments( bytes ),
+			old = ( segments || [] ).filter( function ( s ) {
+				return s.kind === 'exif';
+			} )[ 0 ],
+			at = 2;
+		if ( !segments || ( old ? old.truncated || parseExif( bytes ) : segments.unfinished ) ) {
+			return bytes;
+		}
+		while ( !old && bytes[ at ] === 0xFF && bytes[ at + 1 ] === 0xE0 ) {
+			at += 2 + ( ( bytes[ at + 2 ] << 8 ) | bytes[ at + 3 ] );
+		}
+		var segment = serializeExif( applyChanges(
+				{ little: false, ifd0: [], exif: [], gps: [] }, changes ) ),
+			start = old ? old.start : at,
+			end = old ? old.end : at,
+			out = new Uint8Array( bytes.length - ( end - start ) + segment.length );
+		out.set( bytes.subarray( 0, start ), 0 );
+		out.set( segment, start );
+		out.set( bytes.subarray( end ), start + segment.length );
+		return out;
+	}
+
 	var api = {
 		findMetadataSegments: findMetadataSegments,
 		stripMetadata: stripMetadata,
@@ -539,6 +629,7 @@
 		applyChanges: applyChanges,
 		serializeExif: serializeExif,
 		rewriteExif: rewriteExif,
+		addExif: addExif,
 		patchDateInPlace: patchDateInPlace,
 		degreesToRationals: degreesToRationals,
 		TAG: TAG
