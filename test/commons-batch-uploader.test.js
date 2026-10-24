@@ -2296,6 +2296,7 @@ function copyPanelHarness( state ) {
 		'    descriptionList = lib.descriptionList, blankDescriptions = lib.blankDescriptions,',
 		'    hasCopyableMeta = lib.hasCopyableMeta,',
 		'    fieldsFromWikitext = lib.fieldsFromWikitext, plural = lib.plural,',
+		'    withoutFileNotices = lib.withoutFileNotices,',
 		'    seriesBase = lib.seriesBase, seriesWidth = lib.seriesWidth,',
 		'    seriesNumber = lib.seriesNumber, nameFromPattern = lib.nameFromPattern,',
 		'    extensionOf = lib.extensionOf;',
@@ -3209,6 +3210,121 @@ t( 'a page read from Commons does not outlive the copy it was read for', functio
 		source.indexOf( 'this.ontoBelow = new' ) );
 	assert.ok( /\n\t+self\.external = null;\n\t+self\.readTicket\+\+;\n/.test( clear ),
 		'"Choose another file" drops a read on its way as well as one read' );
+} );
+
+t( 'copying from a page on Commons leaves behind what is about that file alone', function () {
+	// Found 2026-10-23 on File:A bad sales day.jpg, a featured picture of the
+	// user's own. Copy from Commons, with the ticks it starts with, gave every
+	// file of the batch its Quality image seal inside the licence, since the
+	// seal sat on the line under it, its Picture of the day box and its
+	// assessments block as other information, and the categories that file
+	// it among featured and quality pictures. 99 of 100 of his assessed pages
+	// did the same, and a rename request or a deletion tag at the top of a
+	// page went the same way. Nothing said so. Built rather than written,
+	// because the script's own page on Commons is parsed as wikitext.
+	var b = '{' + '{',
+		e = '}' + '}',
+		cat = '[' + '[Category:',
+		top = [ b + 'Picture of the day|year=2028|month=05|day=05' + e ],
+		page = function ( above, licence ) {
+			return above.concat( [ '==' + b + 'int:filedesc' + e + '==', b + 'Information',
+				'|description=' + b + 'en|1=A street vendor in Maracaibo' + e,
+				'|date=2019-07-04', '|source=' + b + 'own' + e, '|author=Wilfredor', e,
+				b + 'Location|10.6427|-71.6125' + e, b + 'Assessments|featured=1' + e, '',
+				'==' + b + 'int:license-header' + e + '==' ], licence, [ '',
+				b + 'personality rights' + e, '', cat + 'Street vendors in Maracaibo]]',
+				cat + 'Featured pictures of people]]', cat + 'Quality images of people]]',
+				cat + 'Featured_pictures_by_User:Wilfredor]]',
+				cat + 'Pictures of the day (2028)]]' ] ).join( '\n' );
+		},
+		seal = [ b + 'self|cc-by-sa-4.0' + e, b + 'QualityImage' + e ],
+		usual = lib.COPYABLE.filter( function ( f ) {
+			return !f.off;
+		} ).map( function ( f ) {
+			return f.key;
+		} );
+	function file( id ) {
+		return { id: id, state: lib.STATES.NEW, meta: lib.applyDefaults( {
+			filename: id + '.jpg', location: '', categories: [] } ) };
+	}
+	function names( text ) {
+		return lib.topLevelTemplates( text ).map( function ( t ) {
+			return t.name;
+		} );
+	}
+	var one = file( 'one' ),
+		two = file( 'two' ),
+		state = { jobs: [ one, two ], ticked: [ one, two ], ticks: usual,
+			page: page( top, seal ), api: { get: function () {
+				return { then: function ( ok ) {
+					ok( { query: { pages: [ { title: 'File:A bad sales day.jpg',
+						revisions: [ { slots: { main: { content: state.page } } } ] } ] } } );
+					return { always: function ( fn ) {
+						fn();
+					} };
+				} };
+			} } },
+		h = copyPanelHarness( state );
+	h.panel.from = 'commons';
+	h.panel.onto = 'ticked';
+	h.panel.fromCommons.setValue( 'A bad sales day.jpg' );
+	h.panel.loadExternal();
+	assert.deepStrictEqual( state.notices, [ { text: 'Read from File:A bad sales day.jpg: ' +
+		'the ' + b + 'Information' + e + ' block, the coordinates, the licence, 1 category, ' +
+		'the rest of the page, as other information. ' + b + 'Picture of the day' + e +
+		', ' + b + 'Assessments' + e + ', ' + b + 'QualityImage' + e + ', Category:Featured ' +
+		'pictures of people, Category:Quality images of people, Category:Featured pictures ' +
+		'by User:Wilfredor, Category:Pictures of the day (2028) are about that file, not ' +
+		'yours, so they were left out. Tick the fields to copy, then press Copy.',
+	type: undefined, autoHide: undefined } ],
+	'what is left behind is named, as part of what was read and not as a warning, since ' +
+		'leaving it is what was wanted and nearly every page worth copying carries one' );
+	var read = h.panel.external.meta;
+	assert.deepStrictEqual( [ read.license, read.licenseCustom, read.extra, read.categories ],
+		[ 'self|cc-by-sa-4.0', '', b + 'personality rights' + e,
+			[ 'Street vendors in Maracaibo' ] ],
+	'THE BUG: the seal made the licence a custom one, and the rest was copied as read' );
+	state.notices = [];
+	h.panel.run();
+	[ one, two ].forEach( function ( job ) {
+		var out = lib.buildWikitext( job );
+		assert.deepStrictEqual( [ job.meta.license, job.meta.licenseCustom, names( out ),
+			/Featured|Quality|Pictures of the day/.test( out ) ],
+		[ 'self|cc-by-sa-4.0', '', [ 'int:filedesc', 'Information', 'int:license-header',
+			'self', 'personality rights' ], false ],
+		'THE BUG: every file went out with the seals and categories of the one read' );
+	} );
+
+	// A rename request and a deletion tag at the top of the page stay behind
+	// too, and a licence of several templates stays whole once the seal and
+	// its category in the middle of it are out. Their lines go with them, or
+	// the blank line left there would end the licence before the review it
+	// asks for.
+	state.page = page( [ b + 'Rename|1=A street vendor in Maracaibo.jpg|2=2|3=typo' + e,
+		b + 'Delete|reason=Duplicate|year=2026|month=October|day=23' + e ],
+	[ b + 'PD-VenezuelaGov' + e, b + 'QualityImage' + e, cat + 'Quality images of people]]',
+		b + 'LicenseReview' + e ] );
+	state.notices = [];
+	h.panel.loadExternal();
+	read = h.panel.external.meta;
+	assert.deepStrictEqual( [ read.licenseCustom, read.extra, read.template ],
+		[ b + 'PD-VenezuelaGov' + e + b + 'LicenseReview' + e, b + 'personality rights' + e,
+			'Information' ], 'the licence is whole and the banners are not other information' );
+	assert.ok( state.notices[ 0 ].text.indexOf( 'other information. ' + b + 'Rename' + e + ', ' +
+		b + 'Delete' + e + ', ' + b + 'Assessments' + e + ', ' + b + 'QualityImage' + e +
+		', Category:' ) !== -1, state.notices[ 0 ].text );
+
+	// The code tab reads a page back onto its own file, and there nothing on
+	// the page is thrown away.
+	var back = lib.fieldsFromWikitext( page( top, seal ), {} ).meta;
+	assert.deepStrictEqual( [ back.licenseCustom, names( back.extra ), back.categories.length ],
+		[ seal.join( '' ), [ 'Picture of the day', 'Assessments', 'personality rights' ], 5 ],
+		'the round trip keeps every template and every category' );
+	// A name is matched as MediaWiki matches a title, so the Vietnamese
+	// description is not taken for the valued image seal.
+	assert.deepStrictEqual( lib.withoutFileNotices( b + 'vi|1=Ngôi nhà' + e + '\n' +
+		b + 'VI|Houses' + e ), { text: b + 'vi|1=Ngôi nhà' + e + '\n', left: [ b + 'VI' + e ] },
+	'the valued image seal goes and the Vietnamese description stays' );
 } );
 
 t( 'copying down asks which fields, in the same panel as copying to selected', function () {
@@ -10858,6 +10974,122 @@ t( 'the coordinates follow the page read back, heading and all', function () {
 	assert.deepStrictEqual(
 		locations( lib.buildWikitext( { meta: lib.fieldsFromWikitext( notreDame, {} ).meta } ) ),
 		[ open + 'Location|48|51|29.6|N|2|17|40.2|E}}' ] );
+} );
+
+t( 'a location under any name Commons gives it is read as the place it names', function () {
+	// Found 2026-10-23. Commons redirects Camera location, Camera location
+	// dec, Location dms and Koordynaty to Template:Location, and only
+	// Location and Location dec were read as one. Copying from a file that
+	// writes Camera location, some twenty-five thousand do, gave every file
+	// of the batch the source's point as other information, next to its own,
+	// with Location unticked. The code tab read such a page as one with no
+	// coordinates and emptied the row's location. Built rather than written,
+	// for the reason given above.
+	var open = '{' + '{',
+		close = '}' + '}';
+	function page( location ) {
+		return [ '==' + open + 'int:filedesc' + close + '==', open + 'Information',
+			'|description=' + open + 'en|1=Eiffel Tower' + close, '|date=2019-07-04',
+			'|source=' + open + 'own' + close, '|author=W', close, location, '',
+			'==' + open + 'int:license-header' + close + '==',
+			open + 'self|cc-by-sa-4.0' + close, '' ].join( '\n' );
+	}
+	function locations( text ) {
+		return lib.topLevelTemplates( text ).filter( function ( t ) {
+			return /location|koordynaty/i.test( t.name );
+		} ).map( function ( t ) {
+			return t.whole;
+		} );
+	}
+	// What the code tab does with the result, see the test above.
+	function extend( target, patch ) {
+		Object.keys( patch ).forEach( function ( key ) {
+			if ( patch[ key ] !== undefined ) {
+				target[ key ] = patch[ key ];
+			}
+		} );
+		return target;
+	}
+	// Every name, written as a page may write it, and either shape.
+	[ 'Camera location', 'camera_location', 'Camera location dec', 'Location dms',
+		'Koordynaty' ].forEach( function ( name ) {
+		var read = lib.fieldsFromWikitext( page( open + name + '|48.8582|2.2945' + close ), {} );
+		assert.deepStrictEqual( [ read.meta.location, read.meta.extra ], [ '48.8582 2.2945', '' ],
+			'THE BUG: ' + name + ' was not a place, and travelled as other information' );
+	} );
+	assert.strictEqual( lib.fieldsFromWikitext( page( open +
+		'Location dms|48|51|29.6|N|2|17|40.2|E' + close ), {} ).meta.location, '48.858222 2.2945',
+	'and in degrees, minutes and seconds' );
+	// Object location is where the thing shown is, a template of its own
+	// under four names, and never the camera's.
+	[ 'Object location', 'Object location dec', 'Objectlocation', 'Objloc' ].forEach(
+		function ( name ) {
+			var object = open + name + '|48.8582|2.2945' + close,
+				read = lib.fieldsFromWikitext( page( object ), {} );
+			assert.deepStrictEqual( [ read.meta.location, read.meta.extra ], [ undefined, object ],
+				name + ' is not where the camera stood' );
+		} );
+	// Written with its numbers named, it is still not the description block
+	// of a page that has none, in either of the two passes that look for one.
+	var license = '==' + open + 'int:license-header' + close + '==\n' + open +
+			'self|cc-by-sa-4.0' + close,
+		numbered = open + 'Camera location|1=48.8582|2=2.2945' + close,
+		described = open + 'Camera location|48.8582|2.2945|description=x' + close;
+	assert.deepStrictEqual( [ numbered, described ].map( function ( location ) {
+		return lib.fieldsFromWikitext( location + '\n\n' + license, {} ).meta.template;
+	} ), [ undefined, undefined ], 'a Location is never the description block' );
+
+	// The code tab. The row's own point written as Camera location, with a
+	// heading, reads back as that point and goes out as it was written.
+	var meta = { template: 'Information', descriptions: [ { lang: 'en', text: 'A house' } ],
+			license: 'self|cc-by-sa-4.0', categories: [ 'Houses' ], location: '10.5 -66.9' },
+		camera = lib.buildWikitext( { meta: meta } ).replace( open + 'Location|10.5|-66.9' + close,
+			open + 'Camera location|10.5|-66.9|heading:90' + close ),
+		back = lib.fieldsFromWikitext( camera, meta );
+	assert.deepStrictEqual( [ back.meta.location, back.read.filter( function ( said ) {
+		return /coordinates/.test( said );
+	} ) ], [ '10.5 -66.9', [ 'the coordinates' ] ], 'THE BUG: its location was removed' );
+	var kept = extend( JSON.parse( JSON.stringify( meta ) ), back.meta );
+	assert.strictEqual( lib.buildWikitext( { meta: kept } ), camera,
+		'and the page goes out as it was written, heading and all' );
+	kept.location = '48.8582 2.2945';
+	assert.deepStrictEqual( locations( lib.buildWikitext( { meta: kept } ) ),
+		[ open + 'Location|48.8582|2.2945' + close ],
+		'a point typed later goes out alone, without the heading or the old point' );
+
+	// And the copy from Commons, with the ticks it starts with. Each file keeps
+	// its own place, and one with none is given none.
+	var usual = lib.COPYABLE.filter( function ( f ) {
+			return !f.off;
+		} ).map( function ( f ) {
+			return f.key;
+		} ),
+		gps = { id: 'g', state: lib.STATES.NEW, meta: lib.applyDefaults( {
+			filename: 'G.jpg', location: '10.5 -66.9', categories: [] } ) },
+		bare = { id: 'n', state: lib.STATES.NEW, meta: lib.applyDefaults( {
+			filename: 'N.jpg', location: '', categories: [] } ) },
+		state = { jobs: [ gps, bare ], ticked: [ gps, bare ], ticks: usual,
+			api: { get: function () {
+				return { then: function ( ok ) {
+					ok( { query: { pages: [ { title: 'File:Eiffel Tower.jpg', revisions: [
+						{ slots: { main: { content: page( open +
+							'Camera location|48.8582|2.2945' + close ) } } } ] } ] } } );
+					return { always: function ( fn ) {
+						fn();
+					} };
+				} };
+			} } },
+		h = copyPanelHarness( state );
+	h.panel.from = 'commons';
+	h.panel.onto = 'ticked';
+	h.panel.fromCommons.setValue( 'Eiffel Tower.jpg' );
+	h.panel.loadExternal();
+	assert.ok( /the coordinates/.test( state.notices[ 0 ].text ), state.notices[ 0 ].text );
+	h.panel.run();
+	assert.deepStrictEqual( [ gps, bare ].map( function ( job ) {
+		return locations( lib.buildWikitext( job ) );
+	} ), [ [ open + 'Location|10.5|-66.9' + close ], [] ],
+	'THE BUG: both went out with the camera position of the Eiffel Tower' );
 } );
 
 t( 'a line taken out in the code tab empties its field', function () {

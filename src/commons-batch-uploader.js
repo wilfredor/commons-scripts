@@ -4144,10 +4144,42 @@
 		return null;
 	}
 
+	/*
+	 * Template:Location under every name Commons gives it, read off its
+	 * redirects with the API on 2026-10-23.
+	 *
+	 * Found that day. Only Location and Location dec were read as the place
+	 * a photograph was taken, and some twenty-five thousand file pages write
+	 * it as Camera location. Such a page read as one with no coordinates.
+	 * Copied from Commons with Location unticked, its point still went to
+	 * every file of the batch as other information, next to each file's own,
+	 * which put two camera positions on one page and a coordinates error from
+	 * Commons. The code tab said the row's own location had been removed and
+	 * emptied the field. Object location, the place of the thing shown, is
+	 * another template and is deliberately not here.
+	 */
+	var LOCATION_NAMES = [ 'location', 'location dec', 'location dms', 'camera location',
+		'camera location dec', 'koordynaty' ];
+
+	/**
+	 * Whether a template is Template:Location, under any of its names.
+	 *
+	 * Without regard to case, as before, and with an underscore read as the
+	 * space MediaWiki reads it as. Asked by every place the reader tells a
+	 * Location from the rest, so they cannot disagree about one.
+	 *
+	 * @param {string} name
+	 * @return {boolean}
+	 */
+	function isLocationTemplate( name ) {
+		return LOCATION_NAMES.indexOf( String( name || '' ).replace( /_/g, ' ' )
+			.replace( /\s+/g, ' ' ).trim().toLowerCase() ) !== -1;
+	}
+
 	function locationTemplate( list ) {
 		var found = null;
 		( list || [] ).forEach( function ( t ) {
-			if ( found || !/^location(\s+dec)?$/i.test( t.name ) ) {
+			if ( found || !isLocationTemplate( t.name ) ) {
 				return;
 			}
 			var at = locationFromParams( templateParams( t.parts )
@@ -4264,7 +4296,7 @@
 		}
 		list.forEach( function ( t ) {
 			if ( info || !isRealTemplate( t ) ||
-				/^location(\s+dec)?$/i.test( t.name ) ) {
+				isLocationTemplate( t.name ) ) {
 				return;
 			}
 			if ( describes( t ) ) {
@@ -4273,7 +4305,7 @@
 		} );
 		list.forEach( function ( t ) {
 			if ( info || !isRealTemplate( t ) ||
-				/^location(\s+dec)?$/i.test( t.name ) ) {
+				isLocationTemplate( t.name ) ) {
 				return;
 			}
 			var named = templateParams( t.parts ).some( function ( p ) {
@@ -4505,6 +4537,192 @@
 		}
 
 		return { meta: patch, read: read, lost: lost };
+	}
+
+	/*
+	 * What a file page says about that file and not about the picture, by
+	 * the name of the template that says it.
+	 *
+	 * Found 2026-10-23. Copying from a file already on Commons gave every
+	 * file of the batch the source's Quality image seal, as part of the
+	 * licence when the seal sat on the line under it, and its assessments
+	 * block and Picture of the day box as other information, with the
+	 * categories that file it among featured and quality pictures. With the
+	 * ticks the panel starts with, 99 of 100 of the user's own assessed pages
+	 * did it. A rename request or a deletion tag at the top of the source
+	 * went to every file the same way. None of it is true of another
+	 * photograph.
+	 *
+	 * The assessments are the templates of Category:Assessment templates
+	 * that file pages use, with the pictures of the day and week of other
+	 * wikis and two contest juries found on real pages. The requests are the
+	 * rename, deletion, supersession and cleanup tags of
+	 * Category:Problem tags and Category:Media cleanup templates. Each comes
+	 * with every name Commons redirects to it, all read with the API on
+	 * 2026-10-23, and a name that redirects there is that template wherever
+	 * it is written.
+	 * A licence review, Personality rights and Panorama are not here. The
+	 * first asks for the review the next file needs as well, and the other
+	 * two are as true of the next photograph of a shoot as of this one.
+	 */
+	var FILE_NOTICES = [
+		// The assessments and seals of Commons and of its photo challenges,
+		// and the juries of two contests.
+		'Quality image|QualityImage|Quality Image|Assessments|Featured picture mul|' +
+		'Picture of the day|Picture of thee day|Valued image|VI|VI-former|VIS|' +
+		'Media of the day|Featured picture on|Photo challenge winner|' +
+		'Photo Challenge Gold|Photo Challenge Winner|Photo Challenge Silver|' +
+		'Photo Challenge Bronze|POTY 2007-finalist|WikinewsPOTY|WikinewsPOTY2007|' +
+		'WLM finalist or winner image|WLE finalist or winner image',
+		// The picture of the day, week, month or year of other wikis and portals.
+		'Månadens bästa bild|Årets bästa bild|Argazki nabarmendua|POTD viwiki|' +
+		'Picture of the day Gujarati Wikipedia|Picture of the day Nepali Wikipedia|' +
+		'Potdnewp|Picture of the day Odia Wikipedia|' +
+		'Picture of the Day Odia Wikipedia|POTDORWP|Potdorwp|POTDOWP|' +
+		'Picture of the day on the Karachay-Balkar Wikipedia|' +
+		'Picture of the day on the Ossetian Wikipedia|' +
+		'Picture of week on the Arabic Wikipedia|' +
+		'Picture of week on the Czech Wikipedia|Picture of week on Czech Wikipedia|' +
+		'Picture of week on the Luxembourgish Wikipedia|' +
+		'Picture of week on the Malay Wikipedia|' +
+		'Picture of week on the Persian Wikipedia|' +
+		'Picture of week on the Farsi Wikipedia|' +
+		'Picture of the month on the Japanese Wikipedia|' +
+		'Picture of the month on the Neapolitan Wikisource|POTW Indonesia|' +
+		'BdM im Portal Dänemark|PoDaSP|PoFrFP|SP India UP|SP Japan|SP Poland|' +
+		'SP Tokyo|POTW Tokyo|Thailandportal',
+		// A request to rename it.
+		'Rename|Rename image|Rename media|RenameRequested|Rename Media|' +
+		'Rename-request|Rename meda|Datei umbenennen|RENAME',
+		// A request or a tag that asks for it to be deleted.
+		'Delete|Deletebecause|Puf|Ffd|Grise|Fshije|Nfd|অপসারণ|Prod|' +
+		'Proposed Deletion|Proposed deletion|Deletion request|شطب|Cancellazione|' +
+		'Speedydelete|Ókeypis vefkort|Del|Ek|Speedy delete|Speedy|快速删除|' +
+		'Speedydeletion|Speedy deletion|SpeedyDeletion|Speedy Deletion|MosNews|' +
+		'SpeedyDelete|Spd|Sdelete|Löschen|Speedilydelete|QD|Удалить|Ficha de actor|' +
+		'Speedy delete text|Speedy-delete|SLA|Spdel|Cancella subito|Sla|Csd|Db|' +
+		'삭제 신청|Copypaste|Destruir|即時削除|Suppression Immédiate|PleaseDelete|快速刪除|Sil|' +
+		'দ্রুত অপসারণ|Aviso borrar|Suppression immédiate|SPEEDY|Db-reason|Nuweg|' +
+		'삭제 요청|Cancellasubito|Schnelllöschen|DB|Delete/speedy|Qd|SD|SI|CSD|' +
+		'Suppression rapide|Copyvio|Copyrighted|Ordnance Survey Copyright|' +
+		'Members of the Riksdag|PD-US-mugshot|Mugshot|Copyright|' +
+		'PD-UK-photo-pre-1945|Cover|Logo-Germany|Pokémon|Pokemon|' +
+		'FrenchMinistryOfForeignAffairs|Trainweb|IRFCA|RomanianGovernmentCopyright|' +
+		'Non-free 3D art|Db-copyvio|Money-REAL|FIDES|Non-free video cover|' +
+		'French Foreign Ministry|Mid.ru|Copyright violation|Db-f9|' +
+		'Attribution-PresidentofIndonesia|Attribution-Ubisoft|DVD cover|' +
+		'Non-free DVD cover|PATHELIN GC MEDIA|Copyviol|Facebook|' +
+		'Non-free use rationale video game cover|Violation|Vio|COP|Nonlibera|F1|' +
+		'RU-MID|Db-f1|Official Cartoon Network India YouTube channel|Duplicate|' +
+		'Dupe|Dup|Duplicated|F8|Exact duplicate|Db-duplicate|Out of scope|' +
+		'Infobox musical artist|Infobox writer|Infobox company|Autobiography',
+		// Its permission, source or licence asked for or disputed.
+		'No permission since|No permission|Permission missing|Di-no permission|' +
+		'Permission needed|No source since|No source|Di-no source|No license since|' +
+		'No license|Dw no source since|Di-dw no source|No VRTS permission since|' +
+		'OTRS needed|OTRS missing|No OTRS|Missing OTRS permission|' +
+		'No OTRS permission since|Wrong license|Wrong-licence|Wrong-license|Wl|' +
+		'Wrong licence',
+		// Another file to be used instead of it.
+		'Superseded|Obsolete|Bitmap version available|Superseded-Image|Bva|' +
+		'Bitmap available|PNG available|Bitmap version|Rva|' +
+		'Raster version available|Bitmap|RVA|Use instead|Raster|Bmp|Replaced|' +
+		'Superseded by SVG|SupersededSVG|Superseded by svg|SupersededbySVG|' +
+		'Superseded by JPG|SupersededJPEG|Superseded by JPEG|SupersededJPG|' +
+		'Superseded by PNG|PNG version available|Superseded PNG|NowPNG|' +
+		'SupersededPNG|Superseded2|PDF version available|Pva|Converted to PDF|' +
+		'PDF available|NowPDF|Vector version available|Vva|SVG available|NowSVG|' +
+		'Svg available|VVA|SVG version available|Svg version available|Now SVG|' +
+		'Now vector',
+		// Cleanup it is waiting for.
+		'Watermark|Watermarked|Imagewatermark|Water mark|Remove Watermark|' +
+		'Remove watermark|Watermarks|Check categories|Check categories-NARA|' +
+		'Checkcategories|Uncategorized|Uncat|Nocat|Uncategorized image|' +
+		'Needscategory|Uncategorised|Cleanup image|Cleanup|Ifc|Cleanup-image|' +
+		'Image for cleanup'
+	].join( '|' ).split( '|' ),
+		// The categories Commons files an assessed picture under, by the
+		// names they go by, read off the category lists on 2026-10-23. A
+		// topical category is never one of them, so Quality Street and the
+		// Quality Hotels stay, and so does a workshop about quality images.
+		NOTICE_CATEGORY = new RegExp( '^(featured (pictures|images|media|photos|photographs)|' +
+			'quality (images|image (by|of|candidates|nominations)|photographs|photos)|' +
+			'valued (images?|image sets?)|pictures? of the (day|week|month)|' +
+			'pictures of the year|picture of the year (\\(|finalists?)|media of the day)\\b', 'i' );
+
+	/**
+	 * A page read from Commons, without what it says about its own file.
+	 *
+	 * Only for a page copied onto OTHER files. The code tab reads a page back
+	 * onto the file it describes, and there nothing is thrown away. Taken out
+	 * of the text before the fields are read rather than out of the fields
+	 * after, so the licence is read from what is left. A seal on the line
+	 * under an offered licence made it a custom one, and without the seal it
+	 * is that licence again. A line that held nothing else goes with it, so
+	 * no blank line appears where there was none, and the licence still ends
+	 * where it ended.
+	 *
+	 * A template is matched by its name the way MediaWiki matches a title,
+	 * the first letter in either case and the rest exactly, because VI is the
+	 * valued image seal and vi the Vietnamese description.
+	 *
+	 * @param {string} text
+	 * @return {Object} { text, left } The page without them, and what was taken
+	 *  out, each named as the page wrote it
+	 */
+	function withoutFileNotices( text ) {
+		var out = String( text || '' ),
+			left = [];
+		// A name as MediaWiki reads it, an underscore or a run of spaces being
+		// one space.
+		function plain( name ) {
+			return String( name || '' ).replace( /_/g, ' ' ).replace( /\s+/g, ' ' ).trim();
+		}
+		function leave( said ) {
+			if ( left.indexOf( said ) === -1 ) {
+				left.push( said );
+			}
+		}
+		var found = topLevelTemplates( out ).filter( function ( t ) {
+			var title = plain( t.name );
+			return FILE_NOTICES.indexOf( title.charAt( 0 ).toUpperCase() +
+				title.slice( 1 ) ) !== -1;
+		} );
+		found.forEach( function ( t ) {
+			leave( '{' + '{' + t.name + '}' + '}' );
+		} );
+		// From the end, so the places found are still true of what is left.
+		found.reverse().forEach( function ( t ) {
+			var from = t.start,
+				to = t.end,
+				start = out.lastIndexOf( '\n', from - 1 ) + 1,
+				end = out.indexOf( '\n', to );
+			end = end === -1 ? out.length : end;
+			if ( !out.slice( start, from ).trim() && !out.slice( to, end ).trim() ) {
+				from = start;
+				to = Math.min( end + 1, out.length );
+			}
+			out = out.slice( 0, from ) + out.slice( to );
+		} );
+		// The categories as the reader finds them, outside comments and the
+		// tags that keep their content as text, see fieldsFromWikitext(). A
+		// line left with nothing on it goes, for the reason given above.
+		out = outsideComments( out, function ( part ) {
+			return part.split( '\n' ).map( function ( line ) {
+				var kept = line.replace( /\[\[\s*Category\s*:\s*([^\]|]+)(?:\|[^\]]*)?\]\]/gi,
+					function ( all, category ) {
+						if ( !NOTICE_CATEGORY.test( plain( category ) ) ) {
+							return all;
+						}
+						leave( 'Category:' + plain( category ) );
+						return '';
+					} );
+				return kept === line || kept.trim() !== '' ? kept : null;
+			} ).filter( function ( line ) {
+				return line !== null;
+			} ).join( '\n' );
+		}, false, true );
+		return { text: out, left: left };
 	}
 
 	/**
@@ -14291,7 +14509,17 @@
 					{ type: 'warn' } );
 				return;
 			}
-			var parsed = fieldsFromWikitext( text, {} );
+			// Its seals, assessments and maintenance requests stay with it, see
+			// withoutFileNotices(), and are named below, so that nobody looks
+			// for them on the files copied onto and wonders where they went.
+			// Said and not warned about, since leaving them is what is wanted,
+			// and nearly every page worth copying from carries one.
+			var own = withoutFileNotices( text ),
+				parsed = fieldsFromWikitext( own.text, {} ),
+				leftOut = !own.left.length ? '' : ' ' + own.left.join( ', ' ) +
+					( own.left.length > 1 ?
+						' are about that file, not yours, so they were left out.' :
+						' is about that file, not yours, so it was left out.' );
 			// The name is the one thing that must not travel. It belongs to the
 			// file it was read from.
 			delete parsed.meta.filename;
@@ -14312,7 +14540,7 @@
 			// the licence will not come from it.
 			mw.notify( 'Read from ' + page.title + ': ' + parsed.read.join( ', ' ) +
 				( parsed.lost.length ? '. But ' + parsed.lost.join( '; ' ) : '' ) +
-				'. Tick the fields to copy, then press Copy.',
+				'.' + leftOut + ' Tick the fields to copy, then press Copy.',
 			parsed.lost.length ? { type: 'warn', autoHide: false } : {} );
 		}, function ( code ) {
 			mw.notify( 'Could not read that page: ' + code, { type: 'error' } );
@@ -19409,6 +19637,7 @@
 			templateParams: templateParams,
 			descriptionsFromWikitext: descriptionsFromWikitext,
 			fieldsFromWikitext: fieldsFromWikitext,
+			withoutFileNotices: withoutFileNotices,
 			hasCopyableMeta: hasCopyableMeta,
 			batchCategories: batchCategories,
 			publishPlan: publishPlan,
