@@ -275,6 +275,10 @@ PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[U
 * When your presets could not be read, the licence list says so, instead of saying it is still reading them.
 * The heading of the presets bar follows the files you tick.
 * Warnings about files held back or stopped are shown as warnings, in yellow.
+* A publish that Commons takes a while to finish is waited for, instead of being given up on and reported as failed.
+* When your settings page could not be read, Settings says so, "Keep a copy of the files in this browser" is not switched on behind your back, and a file whose template your settings describe waits for a reload instead of going out with its fields guessed.
+* A file that arrived is no longer sent again because the media servers were briefly busy.
+* A check that failed, of whether a name was deleted before or of what a template's fields are, is made again instead of being taken as the answer.
 
 == 23 October 2026 ==
 * "Publish anyway" on a name that is already taken is offered only when the file there is one you uploaded. A file by somebody else is held back until you rename yours.
