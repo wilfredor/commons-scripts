@@ -262,6 +262,10 @@ PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[U
 == 24 October 2026 ==
 * A file that has nothing to copy yet has no copy button. It appears as soon as the file is described.
 * The "Copy from Commons" button is gone from the toolbar.
+* Files sent ahead of time that Commons has since cleared, after its two days, are noticed and sent again on their own, instead of failing one by one when you publish.
+* After a reload the list keeps the order you added the files in, instead of coming back sorted by name.
+* A file whose early sending was interrupted by a lost connection no longer stops in error at its first failure when you publish it.
+* A large file that Commons finished putting together while the tab was closed is not sent again.
 
 == 23 October 2026 ==
 * "Publish anyway" on a name that is already taken is offered only when the file there is one you uploaded. A file by somebody else is held back until you rename yours.
