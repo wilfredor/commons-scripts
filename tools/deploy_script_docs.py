@@ -307,6 +307,9 @@ PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[U
 * "Copy from Commons" no longer copies the source file's Quality image, Featured picture or Picture of the day seals, its assessments, or requests to rename or delete it, and it reads a camera location written as Camera location.
 * A JPEG with no EXIF is given the coordinates typed for it, instead of being refused.
 * A photograph whose EXIF would grow too large to rewrite is refused instead of going up damaged, and a whole minute is no longer written as sixty seconds.
+* With the problem filter on, "Publish N ticked files" publishes those files and leaves the queue waiting, instead of starting it.
+* A double-click on Publish, on Pause or on the bin above the list counts as one press, so the bin asks before taking the whole list.
+* A report that Commons answers with a CAPTCHA is no longer called posted, and what you wrote stays on screen.
 
 == 17 October 2026 ==
 A thorough review of the tool found a long list of defects. The ones closest to a wrong file page or a lost upload are fixed in this release, and the rest will follow.
