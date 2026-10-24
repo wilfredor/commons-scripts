@@ -3376,6 +3376,8 @@ function addFilesHarness( state ) {
 		'    pendingUndo = state.pending, dialog = null, flagsFromCheck = true,',
 		'    sanitizeTitle = lib.sanitizeTitle, plural = lib.plural,',
 		'    fullyStashed = lib.fullyStashed, heldFiles = null,',
+		// Set by the upgrade of the database in another tab.
+		'    upgradedElsewhere = !!state.upgradedElsewhere,',
 		'    mw = { notify: function ( text ) { state.notices.push( String( text ) ); } };',
 		'function defaultPreset() { return { name: \'Default\', isDefault: true, meta: {} }; }',
 		'function applyDefaults( meta ) { return meta; }',
@@ -3578,7 +3580,8 @@ function heldFilesHarness( state ) {
 		'    COPYABLE = lib.COPYABLE, CUSTOM_LICENSE = lib.CUSTOM_LICENSE,',
 		'    syncDescriptionFields = lib.syncDescriptionFields,',
 		'    blankDescriptions = lib.blankDescriptions,',
-		'    sanitizeTitle = lib.sanitizeTitle, plural = lib.plural;',
+		'    sanitizeTitle = lib.sanitizeTitle, plural = lib.plural,',
+		'    upgradedElsewhere = false;',
 		'var mw = { notify: function ( text, options ) {',
 		'    state.notices.push( { text: String( text ), type: options && options.type,',
 		'        autoHide: options && options.autoHide } ); } };',
@@ -8212,8 +8215,8 @@ t( 'a location or any other field typed by hand in the wrong shape cannot stop t
 			return source.slice( a, b );
 		}
 		var sendable = new Function( 'lib', [
-			'var sessionLost = false, STATES = lib.STATES, blobs = { a: {} },',
-			'    prestashing = {}, fullyStashed = lib.fullyStashed;',
+			'var sessionLost = false, upgradedElsewhere = false, STATES = lib.STATES,',
+			'    blobs = { a: {} }, prestashing = {}, fullyStashed = lib.fullyStashed;',
 			'function prestashWanted() { return true; }',
 			'function editedRecently() { return false; }',
 			cut( '\tfunction jobCoords( job ) {',
@@ -9164,8 +9167,8 @@ t( 'nothing is sent ahead of time before the settings say whether to', function 
 		'\t/**\n\t * Whether this file\'s bytes could usefully be sent right now.' );
 	// The gate the queue asks before it sends anything ahead of time.
 	var gate = new Function( 'lib', [
-		'var settings = null, sessionLost = false, STATES = lib.STATES,',
-		'	SETTLE_MS = 6000, blobs = { a: {} }, prestashing = {},',
+		'var settings = null, sessionLost = false, upgradedElsewhere = false,',
+		'	STATES = lib.STATES, SETTLE_MS = 6000, blobs = { a: {} }, prestashing = {},',
 		'	fullyStashed = lib.fullyStashed;',
 		'function exifCoordEdits() { return false; }',
 		wanted,
@@ -15871,6 +15874,275 @@ t( 'the queue runs where the workspace is, and nowhere else', function () {
 		'the leave-site warning belongs to the page that has something to lose' );
 } );
 
+/*
+ * The start of a page, cut out of the source and run.
+ *
+ * From the database being opened to the kept bytes being asked for, with the
+ * real lock, the real start-up pass, the real question whether a publish left
+ * behind has landed and the real check of the login, over the small IndexedDB
+ * further down. What it reaches beyond that is stood in for and recorded.
+ * env.done is the start-up itself, settled once it has run its course.
+ */
+function bootHarness( env ) {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	env.calls = [];
+	env.notices = [];
+	env.log = [];
+	env.titles = [];
+	env.dropped = [];
+	return new Function( 'env', 'lib', [
+		"var DB_NAME = 'commons-batch-uploader', DB_VERSION = 3, STORE = 'jobs',",
+		"    HANDLES = 'handles', BYTES = 'bytes', BOOT_MODULES = [],",
+		'    STATES = lib.STATES, fullyStashed = lib.fullyStashed,',
+		'    indexedDB = env.idb, navigator = env.navigator || {}, fetch = env.fetch,',
+		'    db = null, dbLive = false, jobs = [], blobs = {}, rows = {},',
+		'    paused = !env.running, aborters = env.aborters || {}, publishSent = {},',
+		'    upgradedElsewhere = false, folderResumeAvailable = false, api = null,',
+		'    storageError = null, queueElsewhere = false,',
+		'    mw = { loader: { using: function () { return Promise.resolve(); } },',
+		'        config: { get: function ( key ) {',
+		"            return key === 'wgUserName' ? 'Wilfredor' : null; } },",
+		'        notify: function ( text ) { env.notices.push( String( text ) ); },',
+		'        log: { error: function ( text, error ) { env.failed = error; } } };',
+		'function onWorkspacePage() { return env.workspace !== false; }',
+		'function watchErrors() {}',
+		// What init() puts on the page is run on its own, see initHarness().
+		'function init() {',
+		'    env.calls.push( queueElsewhere ? "init, the queue is elsewhere" : "init" );',
+		'    api = env.api; }',
+		'function forgetSessionError() { return false; }',
+		'function deleteBytes( id ) { env.dropped.push( id ); }',
+		// What the real one does to a name it finds taken, which is how the
+		// version a publish is told apart by was written over.
+		'function checkTitles( list ) {',
+		'    env.titles.push( list.map( function ( job ) { return job.id; } ) );',
+		'    list.forEach( function ( job ) {',
+		'        var found = ( env.onCommons || {} )[ job.meta.filename ];',
+		'        if ( found ) { job.nameTaken = true; job.takenVersion = found; }',
+		'    } ); }',
+		'function checkTemplates() {}',
+		'function restoreBytes() { env.calls.push( "restoreBytes" ); return Promise.resolve(); }',
+		'function resumeFromRemembered() { return Promise.resolve( "unavailable" ); }',
+		'function folderPickingSupported() { return false; }',
+		'function filePickingSupported() { return false; }',
+		'function refreshAllRows() {}',
+		'function updateSummary() {}',
+		'function pump() {}',
+		'function logEvent( text ) { env.log.push( text ); }',
+		'function sessionDied() { env.calls.push( "sessionDied" ); }',
+		cut( '\tfunction openDb() {', '\t/*\n\t * Keeping the bytes.' ),
+		cut( '\tfunction loadJobs() {', '\t/**\n\t * Resolves once the write has landed' ),
+		cut( '\tfunction alreadyPublished( job ) {', '\tfunction publish( job, overWarnings ) {' ),
+		cut( '\tfunction beyondRecall( job ) {', '\t/**\n\t * What went wrong, in words.' ),
+		cut( '\tfunction sessionCode( code ) {', '\t/**\n\t * A file that can be asked for now' ),
+		cut( '\tfunction takeQueue() {', '\t// The pure helpers are exported under Node' ),
+		'env.done = ' + cut( '\tmw.loader.using( BOOT_MODULES ).then(', '\n}() );' ),
+		'return { jobs: function () { return jobs; }, db: function () { return db; },',
+		'    paused: function () { return paused; },',
+		'    upgraded: function () { return upgradedElsewhere; },',
+		'    beyondRecall: beyondRecall };'
+	].join( '\n' ) )( env, lib );
+}
+
+/*
+ * What IndexedDB holds for these records, as a page finds it when it opens,
+ * with every record written to it from then on noted in `writes`. The small
+ * IndexedDB hands out the records it holds, not copies, so what a page does
+ * to one in memory shows here at once, and only `writes` says what reached
+ * the store.
+ */
+function jobStore( records, writes ) {
+	var rows = {};
+	records.forEach( function ( job ) {
+		rows[ job.id ] = JSON.parse( JSON.stringify( job ) );
+	} );
+	return { version: 3, stores: {
+		jobs: { keyPath: 'id', rows: new Proxy( rows, { set: function ( held, id, job ) {
+			( writes || [] ).push( id + ' ' + job.state );
+			held[ id ] = job;
+			return true;
+		} } ) },
+		handles: { keyPath: null, rows: {} }, bytes: { keyPath: null, rows: {} } } };
+}
+
+/** Web Locks, as every tab of one browser shares them. */
+function fakeLocks() {
+	var manager = { asked: [], taken: false };
+	manager.request = function ( name, options, callback ) {
+		manager.asked.push( name + ( options && options.ifAvailable ? ', if free' : '' ) );
+		var lock = manager.taken ? null : { name: name };
+		manager.taken = true;
+		return Promise.resolve().then( function () {
+			return callback( lock );
+		} );
+	};
+	return manager;
+}
+
+/** Long enough for every request the small IndexedDB was given to land. */
+function afterWrites() {
+	return new Promise( function ( done ) {
+		setTimeout( done, 5 );
+	} );
+}
+
+/** A question the wiki does not answer while the test looks. */
+function unanswered() {
+	return new Promise( function () {} );
+}
+
+/*
+ * init() run on the workspace page, with what it puts on the page recorded:
+ * the heading, the words in the content area, how often the interface
+ * modules were asked for, which is what starts the workspace, and the
+ * toolbox entries.
+ */
+function initHarness( env ) {
+	var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+		a = source.indexOf( '\tvar started = false;' ),
+		b = source.indexOf( '\t/**\n\t * Put the entry point directly under UploadWizard' );
+	assert.ok( a !== -1 && b > a, 'could not cut init()' );
+	env.links = [];
+	env.modules = 0;
+	env.page = null;
+	env.$ = function ( what ) {
+		var node = { said: null };
+		node.text = function ( text ) {
+			node.said = text;
+			if ( what === '#firstHeading' ) {
+				env.heading = text;
+			}
+			if ( what === '#mw-content-text' ) {
+				env.page = text;
+			}
+			return node;
+		};
+		node.empty = function () {
+			return node;
+		};
+		node.append = function ( child ) {
+			if ( what === '#mw-content-text' ) {
+				env.page = child.said;
+			}
+			return node;
+		};
+		node.on = node.off = function () {
+			return node;
+		};
+		return node;
+	};
+	new Function( 'env', 'lib', [
+		'var STATES = lib.STATES, CSS = "", UI_MODULES = [], jobs = [], defaults = {},',
+		'    jpegmeta = null, api = null, storageError = null, $ = env.$,',
+		'    queueElsewhere = !!env.elsewhere,',
+		'    document = { hidden: false, getElementById: function () { return null; } },',
+		'    window = { addEventListener: function () {} },',
+		'    setTimeout = function () {},',
+		'    mw = { Api: function () {},',
+		'        config: { get: function ( key ) {',
+		"            return key === 'wgUserName' ? 'Wilfredor' : null; } },",
+		'        loader: { using: function () { env.modules++;',
+		'            return { then: function () {} }; } },',
+		'        util: { addCSS: function () {},',
+		'            addPortletLink: function ( where, url, text, id ) {',
+		'                env.links.push( id ); } } };',
+		'function onWorkspacePage() { return true; }',
+		'function uiLanguage() { return "en"; }',
+		'function settleDefaultLanguage() {}',
+		'function workspaceUrl() { return "/wiki/Special:BlankPage/batch-upload"; }',
+		'function ensureExif() {}',
+		'function mountWorkspace() {}',
+		'function attachToUploadWizard() {}',
+		source.slice( a, b ),
+		'init();'
+	].join( '\n' ) )( env, lib );
+	return env;
+}
+
+ta( 'a workspace opened in a second tab leaves the queue to the first, and says so',
+	function () {
+		// Found 2026-10-23. Nothing stopped the workspace being opened twice.
+		// The second tab's start-up pass took the file the first was sending
+		// for what a crash leaves behind and put it back to waiting, and both
+		// tabs then sent the same files, each into the other's half sent
+		// session, each writing its own copy of every record over the other's.
+		var locks = fakeLocks(),
+			writes = [],
+			sending = { id: 'x', state: 'uploading', filekey: 'KA1', offset: 33554432,
+				stashedSize: 0, meta: { filename: 'Bridge.jpg' } },
+			data = jobStore( [ { id: 'x', state: 'new', meta: { filename: 'Bridge.jpg' } } ],
+				writes ),
+			first = { idb: fakeIndexedDB( data ), navigator: { locks: locks },
+				api: { get: unanswered } },
+			second = { idb: fakeIndexedDB( data ), navigator: { locks: locks },
+				api: { get: unanswered } },
+			article = { idb: fakeIndexedDB( data ), navigator: { locks: locks },
+				workspace: false, api: { get: unanswered } },
+			reload = { idb: fakeIndexedDB( data ), navigator: { locks: fakeLocks() },
+				api: { get: unanswered } },
+			oldWrites = [],
+			old = { idb: fakeIndexedDB( jobStore( [ sending ], oldWrites ) ), navigator: {},
+				api: { get: unanswered } },
+			held;
+		bootHarness( first );
+		return first.done.then( function () {
+			// The first tab sends the file and writes where it has got to.
+			data.stores.jobs.rows.x = JSON.parse( JSON.stringify( sending ) );
+			writes.length = 0;
+			held = bootHarness( second );
+			return second.done;
+		} ).then( afterWrites ).then( function () {
+			assert.deepStrictEqual( [ first.calls, second.calls, second.titles ],
+				[ [ 'init', 'restoreBytes' ], [ 'init, the queue is elsewhere' ], [] ],
+				'THE BUG: the second tab ran the queue as well, its name checks, its ' +
+				'kept bytes and its sending ahead of time' );
+			assert.deepStrictEqual( [ held.jobs(), writes, data.stores.jobs.rows.x ],
+				[ [], [], sending ], 'THE BUG: it read the records and put the file ' +
+				'the first tab is sending back to waiting' );
+			bootHarness( article );
+			return article.done;
+		} ).then( afterWrites ).then( function () {
+			assert.deepStrictEqual( [ article.calls, locks.asked, writes ],
+				[ [ 'init' ], [ 'commons-batch-uploader-queue, if free',
+					'commons-batch-uploader-queue, if free' ], [] ],
+				'a page that is not the workspace builds its toolbox entry, asks for ' +
+				'no lock, and writes no record' );
+			// The first tab crashed, and its lock went with it. Its reload is
+			// the one tab, and the file carries on from its checkpoint. A
+			// browser without Web Locks goes on as before.
+			bootHarness( reload );
+			bootHarness( old );
+			return Promise.all( [ reload.done, old.done ] );
+		} ).then( afterWrites ).then( function () {
+			assert.deepStrictEqual( [ reload.calls, old.calls, writes, oldWrites,
+				data.stores.jobs.rows.x.filekey, data.stores.jobs.rows.x.offset ],
+			[ [ 'init', 'restoreBytes' ], [ 'init', 'restoreBytes' ], [ 'x new' ],
+				[ 'x new' ], 'KA1', 33554432 ],
+			'the one tab still repairs what a crash left, and carries on from the ' +
+				'checkpoint' );
+			// And what the second tab puts on its own page.
+			var elsewhere = initHarness( { elsewhere: true } ),
+				here = initHarness( {} );
+			assert.deepStrictEqual( [ /already open in another tab/.test( elsewhere.page ),
+				/close it and reload this page/.test( elsewhere.page ),
+				elsewhere.heading, elsewhere.modules, elsewhere.links,
+				here.page, here.modules, here.links ],
+			[ true, true, 'Batch upload', 0, [ 't-cbu' ],
+				'Loading the workspace…', 1, [ 't-cbu' ] ],
+			'THE BUG: the second tab says the queue is in another tab and what to ' +
+				'do, builds no workspace and keeps its toolbox entry, and the one ' +
+				'tab builds its workspace as before' );
+		} );
+	} );
+
 t( 'the resume asks for nothing before it has tried storage', function () {
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
@@ -16106,7 +16378,9 @@ function runPump( state ) {
 		'    rows = state.rows || ( state.rows = {} ),',
 		// Sending ahead of time ignores `paused` on purpose, so this is the
 		// only thing that stops it while the login is gone.
-		'    sessionLost = !!state.sessionLost;',
+		'    sessionLost = !!state.sessionLost,',
+		// And this once another tab has upgraded the database.
+		'    upgradedElsewhere = !!state.upgradedElsewhere;',
 		// The real one, from the module, since sendAgain asks it.
 		'var stashNotFound = state.lib.stashNotFound;',
 		// The real one refuses a filekey with an offset behind it, because
@@ -18196,6 +18470,7 @@ function pressHarness( state ) {
 	return new Function( 'state', 'lib', [
 		'var jobs = state.jobs, blobs = state.blobs, paused = state.paused,',
 		'    sessionLost = !!state.sessionLost, running = 0, CONCURRENCY = 3,',
+		'    upgradedElsewhere = !!state.upgradedElsewhere,',
 		'    SETTLE_MS = 1500, STATES = lib.STATES, settings = {}, dialog = null,',
 		'    pumpTimer = null, heldForOrder = null, prestashing = {}, rows = {},',
 		'    publishedSinceStart = false, publishedThisRun = {}, askedNow = {},',
@@ -18489,7 +18764,7 @@ t( 'a file stopped half way carries on from its checkpoint after a reload', func
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	var from = source.indexOf( '\t\tjobs.forEach( function ( job ) {\n' +
-			'\t\t\t// Files that inherited the empty sentinel' ),
+			'\t\t\t// No licence is chosen here.' ),
 		to = source.indexOf( '\t\t// Before the interface, so that anything the mount' );
 	assert.ok( from !== -1 && to > from, 'could not cut the start-up pass' );
 	// The checkpoint after the third 32 MiB chunk of a 700 MiB video, as the
@@ -18523,6 +18798,108 @@ t( 'a file stopped half way carries on from its checkpoint after a reload', func
 	assert.ok( saved.indexOf( 'whole' ) === -1 && saved.indexOf( 'half' ) !== -1,
 		'and only what changed is written back' );
 } );
+
+t( 'a file left on another licence template with its box empty is still held after a reload',
+	function () {
+		// Found 2026-10-23. The start-up pass gave such a file CC BY-SA 4.0 as
+		// the uploader's own work and wrote it so, on any page of Commons, by
+		// a repair meant for the defaults of August. Its row had held it for
+		// its licence and said why, and the next Publish put NASA photographs
+		// on Commons as the uploader's own, under a licence nobody chose.
+		var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+		var from = source.indexOf( '\t\tjobs.forEach( function ( job ) {\n' +
+				'\t\t\t// No licence is chosen here.' ),
+			to = source.indexOf( '\t\t// Before the interface, so that anything the mount' );
+		assert.ok( from !== -1 && to > from, 'could not cut the start-up pass' );
+		var nasa = { id: 'nasa', state: 'stashed', filekey: '1moon.key.jpg', offset: 0,
+				stashedSize: 1234, meta: { filename: 'Moon from Apollo 11.jpg',
+					description: 'The Moon', author: 'NASA',
+					source: 'https://images.nasa.gov', categories: [ 'Moon' ],
+					license: lib.CUSTOM_LICENSE, licenseCustom: '' } },
+			saved = [];
+		new Function( 'jobs', 'saved', 'lib', [
+			'var STATES = lib.STATES, CUSTOM_LICENSE = lib.CUSTOM_LICENSE,',
+			'	fullyStashed = lib.fullyStashed;',
+			'function saveJob( job ) { saved.push( job.id ); }',
+			'function forgetSessionError() { return false; }',
+			source.slice( from, to )
+		].join( '\n' ) )( [ nasa ], saved, lib );
+		assert.deepStrictEqual( [ nasa.meta.license, saved,
+			lib.validateBatch( [ nasa ], {} ).noLicense ], [ lib.CUSTOM_LICENSE, [], [ nasa ] ],
+		'THE BUG: it came back as self|cc-by-sa-4.0, was written so, and was no ' +
+			'longer held for the template its box is waiting for' );
+	} );
+
+ta( 'a file whose publish was out when the page went away is asked about before its name',
+	function () {
+		// Found 2026-10-23. The start-up pass put such a file back to waiting
+		// without asking, though MediaWiki finishes a publish it has received.
+		// The name check then found the photograph that publish had put on
+		// Commons, and wrote its version over the one alreadyPublished() tells
+		// this file's own publish apart by. So the row called the name taken by
+		// a file of the user's own, and "Publish anyway" sent the photograph
+		// again as a new version of itself.
+		var made = '2026-10-23T10:00:00Z',
+			answer = gate(),
+			writes = [],
+			out = { id: 'p', state: 'publishing', filekey: 'K1', offset: 0,
+				stashedSize: 157286400, takenVersion: '', stored: true,
+				meta: { filename: 'Bridge.jpg' } },
+			waiting = { id: 'q', state: 'stashed', filekey: 'K2', offset: 0,
+				stashedSize: 10, meta: { filename: 'Quay.jpg' } },
+			page = { idb: fakeIndexedDB( jobStore( [ out, waiting ], writes ) ),
+				// What Commons holds now, the version that lost publish made.
+				onCommons: { 'Bridge.jpg': made },
+				fetch: function () {
+					return Promise.resolve( { ok: true } );
+				},
+				api: { get: function ( params ) {
+					return params.meta === 'userinfo' ? unanswered() :
+						answer.then( function () {
+							return { query: { pages: [ { imageinfo: [ { user: 'Wilfredor',
+								timestamp: made, url: 'https://upload.wikimedia.org/b.jpg' } ] } ] } };
+						} );
+				} } },
+			h = bootHarness( page ),
+			job;
+		return page.done.then( afterWrites ).then( function () {
+			job = h.jobs().filter( function ( one ) {
+				return one.id === 'p';
+			} )[ 0 ];
+			assert.deepStrictEqual( [ job.state, writes, page.titles, h.beyondRecall( job ) ],
+				[ 'publishing', [], [ [ 'q' ] ], true ],
+				'THE BUG: it was put back to waiting at once and its name asked ' +
+				'about, and while the answer is out it is still publishing, out of ' +
+				'the name check and out of reach of the bin' );
+			answer.open();
+			return afterWrites();
+		} ).then( function () {
+			assert.deepStrictEqual( [ job.state, job.pageTitle, writes, page.dropped,
+				page.titles ], [ 'done', 'Bridge.jpg', [ 'p done' ], [ 'p' ], [ [ 'q' ] ] ],
+			'THE BUG: Commons holds it, so it is published, its kept copy goes, ' +
+				'and there is no name left to ask about' );
+			// One that had not landed waits on the server, and only then is its
+			// name asked about.
+			var lost = { id: 'r', state: 'publishing', filekey: 'K3', offset: 0,
+					stashedSize: 10, takenVersion: '', meta: { filename: 'Road.jpg' } },
+				lostWrites = [],
+				again = { idb: fakeIndexedDB( jobStore( [ lost ], lostWrites ) ),
+					api: { get: function ( params ) {
+						return params.meta === 'userinfo' ? unanswered() :
+							Promise.resolve( { query: { pages: [ { missing: true } ] } } );
+					} } };
+			bootHarness( again );
+			return again.done.then( afterWrites ).then( function () {
+				return [ again, lostWrites ];
+			} );
+		} ).then( function ( result ) {
+			assert.deepStrictEqual( [ result[ 1 ], result[ 0 ].titles ],
+				[ [ 'r stashed' ], [ [ 'r' ] ] ],
+				'one Commons does not hold waits on the server, and its name is ' +
+				'asked about once the answer is in' );
+		} );
+	} );
 
 t( 'a dead session stops everything, once, and blames no file', function () {
 	// Reported 2026-09-20 with a batch of a hundred and fifty CT scans. Only
@@ -18694,6 +19071,37 @@ t( 'and it publishes while the queue is waiting, which is the whole point',
 		assert.deepStrictEqual( live.published, [ 'two' ],
 			'THE BUG: the one file asked for goes, and it goes now' );
 		assert.strictEqual( live.paused, true, 'and the rest keeps waiting' );
+	} );
+
+ta( 'a session that is gone when the workspace opens is said once, before anything is sent',
+	function () {
+		// Found 2026-10-23. The question went out with the assertion every
+		// request of this tool carries, so a dead session was refused with
+		// assertuserfailed instead of being answered with another name, and
+		// the code that says so never ran. The presets then failed to load and
+		// every file added was held for that, with the login never named.
+		function opened( code ) {
+			var page = { idb: fakeIndexedDB( jobStore( [] ) ),
+				api: { get: function ( params ) {
+					return params.meta !== 'userinfo' ? unanswered() :
+						fakeDeferred().reject( code, { error: { code: code } } ).promise();
+				} } };
+			bootHarness( page );
+			return page.done.then( function () {
+				return page;
+			} );
+		}
+		return Promise.all( [ opened( 'assertuserfailed' ), opened( 'assertnameduserfailed' ),
+			opened( 'http' ), opened( 'maxlag' ) ] ).then( function ( pages ) {
+			assert.deepStrictEqual( pages.map( function ( page ) {
+				return [ page.calls.indexOf( 'sessionDied' ) !== -1,
+					page.notices.filter( function ( text ) {
+						return /not logged in on this page/.test( text );
+					} ).length ];
+			} ), [ [ true, 1 ], [ true, 1 ], [ false, 0 ], [ false, 0 ] ],
+			'THE BUG: a login that is gone was never said, and a dropped connection ' +
+				'or a busy wiki says nothing about the login' );
+		} );
 	} );
 
 t( 'the main action is named after what it does to the files', function () {
@@ -20043,6 +20451,72 @@ ta( 'after another tab upgrades the database nothing throws', function () {
 		assert.strictEqual( state.notices.length, 0 );
 	} );
 } );
+
+ta( 'after another tab upgrades the database nothing starts that cannot be recorded',
+	function () {
+		// Found 2026-10-23. The page let go of the database so that the other
+		// tab could upgrade it, and went on sending files ahead of time and
+		// publishing them with nothing written down. After the reload they came
+		// back as waiting, and every file added since was said to have found
+		// no room in the browser.
+		var stopped = [],
+			page = { idb: fakeIndexedDB( jobStore( [
+				// Its publish is out, and cannot be called back.
+				{ id: 's', state: 'publishing', filekey: 'K1', offset: 0, stashedSize: 10,
+					takenVersion: '', meta: { filename: 'Sent.jpg' } },
+				// Being sent ahead of time.
+				{ id: 'u', state: 'new', meta: { filename: 'Up.jpg' } } ] ) ),
+			running: true,
+			aborters: {
+				s: function () {
+					stopped.push( 's' );
+				},
+				u: function () {
+					stopped.push( 'u' );
+				}
+			},
+			api: { get: unanswered } },
+			h = bootHarness( page );
+		return page.done.then( function () {
+			h.db().onversionchange();
+			assert.deepStrictEqual( [ h.paused(), h.upgraded(), stopped ],
+				[ true, true, [ 'u' ] ], 'THE BUG: the queue went on, and so did every ' +
+				'transfer that had not sent its publish' );
+			// Nothing new starts either, though sending ahead of time ignores
+			// the pause and a file asked for by name goes past it.
+			function queue( upgraded ) {
+				var state = pumpState( [ pumpFile( 'a', { state: PUMP_STATES.STASHED,
+					filekey: 'K', offset: 0, publishNow: true } ),
+				pumpFile( 'b', { nameChecked: true } ) ], false );
+				state.prestash = true;
+				state.upgradedElsewhere = upgraded;
+				return runPump( state );
+			}
+			var closed = queue( true ),
+				open = queue( false );
+			assert.deepStrictEqual( [ closed.published, Object.keys( closed.prestashing ),
+				/reloaded/.test( closed.notReadyReason( closed.jobs[ 0 ] ) || '' ),
+				open.published, Object.keys( open.prestashing ) ],
+			[ [], [], true, [ 'a' ], [ 'b' ] ],
+			'THE BUG: a file asked for was published and another sent ahead of ' +
+				'time, and Publish has to say why nothing goes' );
+			var file = { id: 'k', name: 'k.jpg', state: PUMP_STATES.NEW, stored: false },
+				store = storageHarness( storageState( [ file ] ) );
+			return store.open().then( function () {
+				store.closedByAnotherTab();
+				store.keepBytes( file );
+				return store.settled();
+			} ).then( function () {
+				var adding = { upgradedElsewhere: true },
+					add = addFilesHarness( adding );
+				add.addFiles( [ photo( 'New.jpg', 10 ) ] );
+				assert.deepStrictEqual( [ store.full(), adding.jobs.length,
+					/not added/.test( adding.notices.join( ' ' ) ) ], [ false, 0, true ],
+				'THE BUG: the closed connection was called a full disk, and files ' +
+					'were added that nothing could keep' );
+			} );
+		} );
+	} );
 
 
 /*

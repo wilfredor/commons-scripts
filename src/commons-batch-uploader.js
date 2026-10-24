@@ -406,6 +406,9 @@
 		storageFull = false,                // said once, in the notice bar
 		pumpTimer = null,
 		sessionLost = false,
+		// Another tab upgraded the database, so this page let go of it and
+		// can record nothing more. See stopForUpgrade().
+		upgradedElsewhere = false,
 		jpegmeta = null,
 		lastRemoved = null;
 
@@ -980,7 +983,13 @@
 		} ).catch( function ( error ) {
 			// A quota error here costs the resume, not the upload.
 			mw.log.warn( '[commons-batch-uploader] could not keep bytes', error );
-			storageFull = true;
+			// A connection closed for another tab's upgrade is not a full disk.
+			// Found 2026-10-23. Every file added after that upgrade was said to
+			// have found no room in the browser, on its row and in the notice,
+			// when the page only needed reloading.
+			if ( dbLive ) {
+				storageFull = true;
+			}
 		} );
 	}
 
@@ -6511,6 +6520,10 @@
 			// reporting it.
 			return false;
 		}
+		if ( upgradedElsewhere ) {
+			// Nor once nothing it sends can be recorded. See stopForUpgrade().
+			return false;
+		}
 		// Sending ahead of time is a courtesy to the user, not a commitment:
 		// bytes spent on a name that cannot be published are bytes spent twice,
 		// once now and again after the rename. A name held by a file that is
@@ -6691,6 +6704,11 @@
 	function notReadyReason( job ) {
 		if ( job.cancelled || job.state === STATES.DONE ) {
 			return null;                     // not waiting to be uploaded at all
+		}
+		// Nothing published from here could be recorded. See stopForUpgrade().
+		if ( upgradedElsewhere ) {
+			return 'waiting for this page to be reloaded, because Batch upload ' +
+				'was updated in another tab';
 		}
 		if ( job.state === STATES.ERROR ) {
 			// The one that survives a reload, and the reason this was written.
@@ -14785,6 +14803,15 @@
 	}
 
 	function addFiles( fileList ) {
+		// Their records could not be written, so whatever was typed for them
+		// would be gone after the reload the notice asks for. Found 2026-10-23,
+		// with the queue going on after another tab had upgraded the database.
+		if ( upgradedElsewhere ) {
+			mw.notify( 'These files were not added. Batch upload has been updated ' +
+				'in another tab, so this page can no longer keep anything. Reload ' +
+				'it and add them again.', { type: 'warn' } );
+			return;
+		}
 		if ( heldFiles ) {
 			heldFiles.push( Array.prototype.slice.call( fileList ) );
 			return;
@@ -18958,7 +18985,18 @@
 		} );
 		mw.util.addCSS( CSS );
 
-		if ( onWorkspacePage() ) {
+		// The queue is another tab's, see takeQueue(). Said where the workspace
+		// would be, with what to do about it, and no part of the workspace is
+		// built here.
+		if ( onWorkspacePage() && queueElsewhere ) {
+			$( '#firstHeading' ).text( 'Batch upload' );
+			$( '#mw-content-text' ).empty().append( $( '<p>' ).text(
+				'Batch upload is already open in another tab of this browser, and ' +
+				'only one tab at a time can run the queue. Carry on in that tab, ' +
+				'or close it and reload this page to work here instead. Nothing ' +
+				'has been lost.' ) );
+		}
+		if ( onWorkspacePage() && !queueElsewhere ) {
 			settleDefaultLanguage();
 			$( '#firstHeading' ).text( 'Batch upload' );
 			if ( storageError ) {
@@ -19134,6 +19172,144 @@
 		observer.observe( document.body, { childList: true, subtree: true } );
 	}
 
+	/**
+	 * Become the one tab that runs the queue, unless another tab already does.
+	 *
+	 * Found 2026-10-23. Nothing stopped the workspace being opened twice, from
+	 * the toolbox link, a bookmark or a restored session. The second tab's
+	 * start-up pass took the files the first was sending for what a crash
+	 * leaves behind and put them back to waiting. Both tabs then sent the same
+	 * files, each carrying on into the other's half sent session, and each
+	 * wrote its own copy of every record over the other's, so what was typed
+	 * in one tab was lost and files published or removed there came back
+	 * after a reload.
+	 *
+	 * A Web Lock belongs to the page that took it and goes with that page,
+	 * whether it is closed, reloaded or crashes, so it is never left behind to
+	 * keep the user out of their own queue. Only the workspace asks for it,
+	 * so it never stands in the way of the database being upgraded from
+	 * another page. A browser without Web Locks goes on as before.
+	 *
+	 * @return {Promise<boolean>} whether this tab runs the queue
+	 */
+	function takeQueue() {
+		if ( !onWorkspacePage() ) {
+			return Promise.resolve( false );
+		}
+		if ( !navigator.locks || typeof navigator.locks.request !== 'function' ) {
+			return Promise.resolve( true );
+		}
+		return new Promise( function ( resolve ) {
+			var asked = navigator.locks.request( 'commons-batch-uploader-queue',
+				{ ifAvailable: true }, function ( lock ) {
+					queueElsewhere = !lock;
+					resolve( !!lock );
+					// Held for as long as this page is open, by a promise that
+					// never settles.
+					return lock ? new Promise( function () {} ) : null;
+				} );
+			asked.then( null, function () {
+				resolve( true );
+			} );
+		} ).then( null, function () {
+			// A browser that has the API and refuses the request all the same
+			// is taken as one without it.
+			return true;
+		} );
+	}
+
+	/**
+	 * Ask Commons whether the publishes that were out when the page went away
+	 * landed, and put each of those files where the answer says.
+	 *
+	 * Found 2026-10-23. The start-up pass put a file it found publishing back
+	 * to waiting without asking, though MediaWiki finishes a publish it has
+	 * received. The name check then found the photograph that publish had put
+	 * on Commons, the row called the name taken by a file of the user's own,
+	 * and "Publish anyway" sent the same photograph again as a new version of
+	 * itself. That check also writes over the version alreadyPublished() tells
+	 * this file's own publish apart by, so these files are asked about first
+	 * and are left out of it until they have been answered.
+	 *
+	 * The file stays PUBLISHING while it is asked about, which keeps it from
+	 * the queue, and its bin waits as beyondRecall() makes it wait for any
+	 * publish whose answer is not in. A file found on Commons is not put
+	 * through setState(). It was published before this page was opened, and
+	 * counting it as published by this run would arm the end of batch pause
+	 * and put it in the count in the tab title. No answer is not a yes, and
+	 * leaves the file waiting, as the start-up pass always did.
+	 *
+	 * @param {Object[]} list Jobs found PUBLISHING at start-up
+	 */
+	function askWhetherLanded( list ) {
+		list.forEach( function ( job ) {
+			publishSent[ job.id ] = true;
+			alreadyPublished( job ).then( function ( landed ) {
+				delete publishSent[ job.id ];
+				if ( job.cancelled ) {
+					return;
+				}
+				if ( landed ) {
+					job.error = null;
+					job.pageTitle = job.meta.filename;
+					job.state = STATES.DONE;
+					// The copy in the browser has done its job, as setState()
+					// says of every published file.
+					if ( job.stored ) {
+						deleteBytes( job.id );
+						job.stored = false;
+					}
+					logEvent( 'published before the page was closed or reloaded', null,
+						job.meta.filename );
+				} else {
+					job.state = fullyStashed( job ) ? STATES.STASHED : STATES.NEW;
+					logEvent( 'state ' + job.state, null, job.meta.filename );
+				}
+				saveJob( job );
+				if ( !landed ) {
+					// Asked now, when the version it was told apart by is not
+					// needed any more.
+					checkTitles( [ job ] );
+					checkTemplates( [ job ] );
+				}
+				if ( rows[ job.id ] ) {
+					rows[ job.id ].refreshStatus();
+				}
+				updateSummary();
+				pump();
+			} );
+		} );
+	}
+
+	/**
+	 * Start nothing that cannot be recorded, once another tab has upgraded
+	 * the database.
+	 *
+	 * Found 2026-10-23. This page closes its connection when that happens, so
+	 * that the upgrade can go ahead, and every write after it is dropped. The
+	 * queue went on all the same. Files were sent ahead of time and published
+	 * with nothing recorded, and after the reload the notice asks for they
+	 * came back as waiting, to be sent again or to be held as names taken by
+	 * the user's own files. So the queue waits, stashEligible() and
+	 * notReadyReason() refuse every file, and every transfer that has not yet
+	 * sent its publish is stopped. Its file stays as it is on the page, and
+	 * the reload takes it from the last checkpoint that was written. A publish
+	 * already sent is left to finish, since it cannot be called back, and the
+	 * start-up after the reload asks whether it landed. See askWhetherLanded().
+	 */
+	function stopForUpgrade() {
+		upgradedElsewhere = true;
+		paused = true;
+		jobs.forEach( function ( job ) {
+			if ( aborters[ job.id ] && !beyondRecall( job ) ) {
+				try {
+					aborters[ job.id ]();
+				} catch ( e ) {}
+			}
+		} );
+		updateSummary();
+	}
+
 	// The pure helpers are exported under Node so commons-batch-uploader.test.js
 	// can exercise them; the browser bootstrap runs only when `mw` is present.
 	if ( typeof module !== 'undefined' && module.exports ) {
@@ -19251,7 +19427,9 @@
 		return;
 	}
 
-	var storageError = null;
+	var storageError = null,
+		// Another tab of this browser runs the queue. See takeQueue().
+		queueElsewhere = false;
 
 	mw.loader.using( BOOT_MODULES ).then( function () {
 		return openDb();
@@ -19264,12 +19442,19 @@
 		db.onversionchange = function () {
 			db.close();
 			dbLive = false;
+			stopForUpgrade();
 			storageError = 'another tab is running a newer version of this ' +
 				'script; reload this page';
 			mw.notify( 'Batch upload has been updated in another tab. Reload ' +
 				'this page to carry on.', { type: 'warn', autoHide: false } );
 		};
-		return loadJobs();
+		return takeQueue();
+	} ).then( function ( mine ) {
+		// Only the tab that runs the queue reads it, so no other page holds a
+		// copy of a record to write back over it. Found 2026-10-23. The
+		// start-up pass below ran on every page of Commons, and put the files
+		// a workspace open in another tab was sending back to waiting.
+		return mine ? loadJobs() : [];
 	} ).then( function ( stored ) {
 		jobs = stored;
 		// Anything caught mid-flight by a crash restarts from its last known
@@ -19277,13 +19462,13 @@
 		// Only the ones caught mid-flight need rewriting. Saving all of them on
 		// every page load churned the whole batch for nothing.
 		jobs.forEach( function ( job ) {
-			// Files that inherited the empty sentinel could never be uploaded and
-			// gave no reason worth reading. Put a real licence back.
-			if ( job.meta && job.meta.license === CUSTOM_LICENSE &&
-				!String( job.meta.licenseCustom || '' ).trim() ) {
-				job.meta.license = 'self|cc-by-sa-4.0';
-				saveJob( job );
-			}
+			// No licence is chosen here. Found 2026-10-23. A repair meant for the
+			// defaults of August, which gave every new file the empty 'Another
+			// template…' choice, turned any file left on that choice with its box
+			// still empty into CC BY-SA 4.0 as the uploader's own work, whenever
+			// a page of Commons was opened, though its row held the file and said
+			// why. The defaults are mended where they are made, in usableLicense(),
+			// and an empty box is now a choice somebody is in the middle of making.
 			if ( job.prestashing !== undefined ) {
 				delete job.prestashing;      // written by a version that saved it
 				saveJob( job );
@@ -19331,7 +19516,9 @@
 				}
 				saveJob( job );
 			}
-			if ( job.state === STATES.UPLOADING || job.state === STATES.PUBLISHING ) {
+			// A file found publishing is left as it is. Its publish may have
+			// landed, and askWhetherLanded() asks Commons once the API is there.
+			if ( job.state === STATES.UPLOADING ) {
 				job.state = fullyStashed( job ) ? STATES.STASHED : STATES.NEW;
 				saveJob( job );
 			}
@@ -19349,6 +19536,11 @@
 		// "Leave site? Changes you made may not be saved" (reported 2026-08-24).
 		// Elsewhere this script is one link in the toolbox and nothing else.
 		if ( !onWorkspacePage() ) {
+			return null;
+		}
+		// Nor in a workspace whose queue another tab runs, where init() has
+		// said so. See takeQueue().
+		if ( queueElsewhere ) {
 			return null;
 		}
 		// Ask Commons about the names again, every time the queue comes back.
@@ -19378,19 +19570,40 @@
 		// hundred and forty identical error messages rather than as one. A
 		// batch left overnight is the ordinary case for this tool, and an
 		// expired login is the ordinary thing to come back to.
+		var loggedOut = 'You are not logged in on this page any more, so ' +
+			'nothing will be sent. Log in again in another tab, come ' +
+			'back and press Publish. Nothing has been lost.';
 		api.get( { action: 'query', meta: 'userinfo', formatversion: 2 } ).then(
 			function ( data ) {
 				var who = ( ( data.query || {} ).userinfo || {} ).name;
 				if ( who && who !== mw.config.get( 'wgUserName' ) ) {
 					sessionDied( null );
-					mw.notify( 'You are not logged in on this page any more, so ' +
-						'nothing will be sent. Log in again in another tab, come ' +
-						'back and press Publish. Nothing has been lost.',
-					{ type: 'warn', autoHide: false } );
+					mw.notify( loggedOut, { type: 'warn', autoHide: false } );
+				}
+			},
+			// How the answer actually comes. Found 2026-10-23. Every request
+			// this tool makes asserts the user, so a session that has gone
+			// is refused with assertuserfailed instead of being answered with
+			// another name, and nothing above ever ran. Only a code about the
+			// login counts. A dropped connection or a busy wiki says nothing
+			// about it, and calling the session dead for one would pause the
+			// queue and stop every file being sent ahead of time.
+			function ( code ) {
+				if ( sessionCode( code ) ) {
+					sessionDied( null );
+					mw.notify( loggedOut, { type: 'warn', autoHide: false } );
 				}
 			} );
+		// The files whose publish was out when the page went away, asked about
+		// before the names are and kept out of that check until they have been
+		// answered. See askWhetherLanded().
+		var unanswered = jobs.filter( function ( job ) {
+			return job.state === STATES.PUBLISHING;
+		} );
+		askWhetherLanded( unanswered );
 		var restored = jobs.filter( function ( job ) {
-			return job.state !== STATES.DONE && !job.cancelled && job.meta.filename;
+			return job.state !== STATES.DONE && !job.cancelled && job.meta.filename &&
+				unanswered.indexOf( job ) === -1;
 		} );
 		if ( restored.length ) {
 			logEvent( 'asking about the names again', { files: restored.length } );
