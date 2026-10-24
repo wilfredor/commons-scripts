@@ -10705,6 +10705,50 @@ t( 'a row names a shared problem exactly while four rows say it, and says it aga
 			'and three left after two Retries say it in full' );
 	} );
 
+t( 'the bar warns about held and stopped files in a type the message widget knows', function () {
+	// Found 2026-10-24. The bar was handed 'warn', the word mw.notify takes,
+	// for a problem shared by four files or more and for stopped files. The
+	// MessageWidget knows only the keys of OO.ui.MessageWidget.static.iconMap,
+	// which in OOUI 0.54.2, as Commons serves it, are the four below, and it
+	// draws any other type as a notice, so those were said in grey with the
+	// information icon.
+	var iconMap = { notice: 'infoFilled', error: 'error', warning: 'alert', success: 'success' };
+	function typesFor( files ) {
+		var h = causesHarness( files ),
+			asked = [];
+		h.dialog.notice.setType = function ( type ) {
+			asked.push( type );
+		};
+		h.drawAll();
+		h.summary();
+		return asked;
+	}
+	// Ten files nobody has described, one problem the bar says for them all.
+	var shared = causeFiles( 10 );
+	// Three stopped, each for its own reason, too few to be a group.
+	var stopped = causeFiles( 3 );
+	stopped.jobs.forEach( function ( job, i ) {
+		job.meta.description = 'Plaza Bolivar';
+		job.state = 'error';
+		job.error = 'The connection was lost (' + i + ')';
+	} );
+	// Two whose files are not on this computer, which is a notice.
+	var away = causeFiles( 2 );
+	away.jobs.forEach( function ( job ) {
+		job.meta.description = 'Plaza Bolivar';
+	} );
+	away.blobs = {};
+	var asked = [ shared, stopped, away ].map( typesFor );
+	assert.deepStrictEqual( asked, [ [ 'warning' ], [ 'warning' ], [ 'notice' ] ],
+		'THE BUG: the first two were asked for as warn' );
+	asked.forEach( function ( types ) {
+		types.forEach( function ( type ) {
+			assert.ok( Object.prototype.hasOwnProperty.call( iconMap, type ),
+				type + ' is a type the widget draws as itself' );
+		} );
+	} );
+} );
+
 t( 'a category read out of a field is taken out of it', function () {
 	// A file page often carries a category glued to the end of its description
 	// block, inside the {{Information}}. Reading it into the category list and
@@ -12608,13 +12652,19 @@ function licenceListHarness( state ) {
 	state.written = [];
 	state.drawn = [];
 	state.waiting = [];
+	state.texts = [];
 	function el() {
 		var self = { parts: [] };
-		[ 'addClass', 'text', 'attr' ].forEach( function ( name ) {
+		[ 'addClass', 'attr' ].forEach( function ( name ) {
 			self[ name ] = function () {
 				return self;
 			};
 		} );
+		// What the card says, so that a test can read it.
+		self.text = function ( value ) {
+			state.texts.push( value );
+			return self;
+		};
 		self.append = function () {
 			self.parts = self.parts.concat( [].slice.call( arguments ) );
 			return self;
@@ -12672,6 +12722,7 @@ function licenceListHarness( state ) {
 	return new Function( 'env', [
 		'var state = env.state, $ = env.$, OO = env.OO, settings = state.settings,',
 		'    presets = state.presets, CUSTOM_LICENSE = env.lib.CUSTOM_LICENSE,',
+		'    presetsUnread = !!state.presetsUnread,',
 		'    document = { createTextNode: function ( text ) { return text; } },',
 		'    editing = false,',
 		'    dlg = { $licenses: { data: function ( key, value ) {',
@@ -12802,6 +12853,46 @@ t( 'a licence list the page refuses is put back as it was, and says so', functio
 		moved.presets[ 0 ].meta.license, moved.written ],
 	[ 'PD-USGov-NASA', 'PD-USGov-NASA', [ 'settings', 'presets' ] ] );
 } );
+
+t( 'a licence list whose presets could not be read says so, and offers no default to make',
+	function () {
+		// Found 2026-10-24. After the presets page failed to load, the card
+		// said it was still reading them for as long as the tab stayed open,
+		// beside a list of presets saying they could not be read, and every
+		// licence offered Make default, which did nothing and said nothing.
+		function card( unread ) {
+			// The presets as loadPresets() leaves them after a failure, or
+			// before it has answered.
+			var state = { presetsUnread: unread, settingsOk: true, presetsOk: true,
+				settings: { licenses: [ { data: 'self|cc-by-sa-4.0', label: 'Own' },
+					{ data: 'PD-USGov', label: 'PD-USGov' } ] },
+				presets: [] };
+			licenceListHarness( state )();
+			return state;
+		}
+		function offered( state ) {
+			return state.buttons.map( function ( button ) {
+				return ( button.config.title || button.config.label ) +
+					( button.config.disabled ? ' (disabled)' : '' );
+			} );
+		}
+		var failed = card( true );
+		assert.deepStrictEqual( failed.texts.filter( function ( text ) {
+			return /presets/.test( text );
+		} ), [ 'Your presets could not be read this time, so which licence is the ' +
+			'default is not known and cannot be changed. Reload the page to try again.' ],
+		'THE BUG: it said they were still being read' );
+		assert.deepStrictEqual( offered( failed ), [ 'Rename this licence',
+			'Remove from the list', 'Rename this licence', 'Remove from the list',
+			'Add a licence…' ], 'THE BUG: a Make default that did nothing beside each ' +
+			'licence. Renaming and removing them are left as they were' );
+
+		// While loadPresets() has not answered, they are still being read.
+		var reading = card( false );
+		assert.deepStrictEqual( reading.texts.filter( function ( text ) {
+			return /presets/.test( text );
+		} ), [ 'Reading your presets, so which one is the default is not known yet…' ] );
+	} );
 
 t( 'files dropped anywhere in the workspace are taken, not opened', function () {
 	// The dragover handler tells the browser a drop is allowed across the whole
@@ -12990,7 +13081,7 @@ t( 'a presets page that could not be read is never written over', function () {
 	// so the screen invited the user to write a preset that savePresets would
 	// then refuse to write over a page it had never read.
 	assert.strictEqual( ( source.match( /Your presets could not be read this time/g )
-		|| [] ).length, 2, 'said in the bar and in the Settings list' );
+		|| [] ).length, 3, 'said in the bar, in the Settings list and on the licence card' );
 	assert.strictEqual( ( source.match( /presetsUnread \?/g ) || [] ).length, 2,
 		'from the flag the failed read sets, not from the empty array' );
 } );
@@ -13438,16 +13529,233 @@ t( 'presets are applied beside the files and managed in Settings', function () {
 		'a stale position deletes the wrong preset' );
 } );
 
+t( 'the heading of the presets bar says what a press writes to, as ticks and files change',
+	function () {
+		// Found 2026-10-24. The heading was written once, as the bar was drawn,
+		// while a press reads the aim and the ticks when it happens. Opened
+		// with two files ticked it went on saying two while a press wrote to
+		// the four ticked by then, and opened from a file that was then taken
+		// off the list it went on naming that file while a press wrote to the
+		// ticked ones. The bar, its heading, the toolbar button and a row's
+		// tag are cut out of the source, and the redraw comes from the real
+		// updateSummary(), as every tick and every removal runs it.
+		var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+		function cut( from, to ) {
+			var a = source.indexOf( from ),
+				b = source.indexOf( to, a );
+			assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+			return source.slice( a, b );
+		}
+		// A node that keeps its children, its classes, its data and whether
+		// it is shown, which is all the bar asks of jQuery.
+		function el() {
+			var e = { kids: [], txt: '', store: {}, shown: true, up: null, cls: {},
+				handlers: {}, length: 1 };
+			e.addClass = function ( name ) {
+				e.cls[ name ] = true;
+				return e;
+			};
+			e.attr = e.css = function () {
+				return e;
+			};
+			e.text = function ( value ) {
+				if ( value === undefined ) {
+					return e.txt;
+				}
+				e.txt = String( value );
+				return e;
+			};
+			e.append = function () {
+				[].slice.call( arguments ).forEach( function ( kid ) {
+					if ( kid && typeof kid === 'object' ) {
+						e.kids.push( kid );
+						kid.up = e;
+					}
+				} );
+				return e;
+			};
+			e.empty = function () {
+				e.kids = [];
+				e.txt = '';
+				return e;
+			};
+			e.data = function ( key, value ) {
+				if ( value === undefined ) {
+					return e.store[ key ];
+				}
+				e.store[ key ] = value;
+				return e;
+			};
+			e.removeData = function ( key ) {
+				delete e.store[ key ];
+				return e;
+			};
+			e.parent = function () {
+				return e.up || { length: 0 };
+			};
+			e.after = function ( other ) {
+				e.up.append( other );
+				return e;
+			};
+			e.hide = function () {
+				e.shown = false;
+				return e;
+			};
+			e.show = function () {
+				e.shown = true;
+				return e;
+			};
+			e.is = function ( query ) {
+				return query === ':visible' && e.shown;
+			};
+			e.on = function ( name, fn ) {
+				e.handlers[ name ] = fn;
+				return e;
+			};
+			e.find = function ( selector ) {
+				var hits = [];
+				( function walk( node ) {
+					node.kids.forEach( function ( kid ) {
+						if ( kid.cls[ selector.slice( 1 ) ] ) {
+							hits.push( kid );
+						}
+						walk( kid );
+					} );
+				}( e ) );
+				hits.text = function ( value ) {
+					hits.forEach( function ( hit ) {
+						hit.text( value );
+					} );
+					return hits;
+				};
+				return hits;
+			};
+			e[ 0 ] = { addEventListener: function () {}, scrollIntoView: function () {} };
+			return e;
+		}
+		function Button() {
+			this.$element = el();
+		}
+		Button.prototype.on = function () {};
+		var jobs = [], rows = {}, applied = [], $list = el();
+		[ 1, 2, 3, 4, 5, 6 ].forEach( function ( n ) {
+			var job = { id: 'j' + n, name: 'F' + n + '.jpg', state: 'new',
+				meta: { filename: 'F' + n + '.jpg' } };
+			jobs.push( job );
+			rows[ job.id ] = { ticked: false, job: job, panel: { $element: el() },
+				isSelected: function () {
+					return this.ticked;
+				} };
+			$list.append( rows[ job.id ].panel.$element );
+		} );
+		var dlg = { $presets: el().hide(), $stickyPanels: el(),
+			presetButton: { on: function ( name, fn ) {
+				this.press = fn;
+			} } };
+		var bar = new Function( 'env', [
+			'var lib = env.lib, dlg = env.dlg, jobs = env.jobs, rows = env.rows,',
+			'    $ = env.$, OO = env.OO, STATES = lib.STATES, presetsUnread = false,',
+			"    PRESET_MIME = 'application/x-cbu-preset',",
+			"    presets = [ { name: 'Default', isDefault: true, meta: {} },",
+			"        { name: 'Museum', meta: { author: 'X' } } ],",
+			'    mw = { notify: function ( text ) { env.applied.push( "notice: " + text ); } };',
+			'function plural( n, one, many ) { return lib.plural( n, one, many ); }',
+			'function presetColour() { return "#000"; }',
+			'function openPresetEditor() {}',
+			'function renderPresetList() {}',
+			'function loadPresets() { return { then: function ( ok ) { ok( presets ); } }; }',
+			'function applyPresetTo( preset, targets ) {',
+			'    env.applied.push( preset.name + " onto " + targets.map( function ( job ) {',
+			'        return job.name; } ).join( ", " ) ); }',
+			cut( '\tfunction applicablePresets() {', '\t/**\n\t * Move the default flag' ),
+			cut( '\tfunction selectedJobs() {',
+				'\t/**\n\t * Whether this file\'s description can still be rewritten.' ),
+			cut( '\tfunction metaWritable( job ) {',
+				'\t/**\n\t * Whether the numbering in the copy panel' ),
+			cut( '\t/** The ticked files that can still be written to. */',
+				'\t/*\n\t * Files added while the Default preset is still being read' ),
+			cut( '\t\tfunction renderPresets( $into, canApply ) {',
+				'\t\t/* In Settings: the list itself, with everything that changes it. */' ),
+			cut( "\t\tdlg.presetButton.on( 'click', function () {",
+				'\t\tdlg.refreshPresetPanels = refreshPresetPanels;' ),
+			cut( '\t\tdlg.refreshPresetBar = function () {',
+				'\t\t/**\n\t\t * Open the preset bar under one row, aimed at that one file.' ),
+			cut( '\t\tdlg.pickPresetFor = function ( row ) {',
+				'\t\t/**\n\t\t * Open a new, unsaved preset filled in from a set of fields.' ),
+			'return { pickPresetFor: dlg.pickPresetFor };'
+		].join( '\n' ) )( { lib: lib, dlg: dlg, jobs: jobs, rows: rows, applied: applied,
+			$: function () {
+				return el();
+			}, OO: { ui: { ButtonWidget: Button } } } );
+		// The summary is the whole of the real one, with this bar in its panel.
+		var summary = causesHarness( { jobs: [], blobs: {} } );
+		summary.dialog.$presets = dlg.$presets;
+		summary.dialog.refreshPresetBar = dlg.refreshPresetBar;
+		function tick() {
+			[].slice.call( arguments ).forEach( function ( id ) {
+				rows[ id ].ticked = true;
+			} );
+			summary.summary();
+		}
+		function heading() {
+			return dlg.$presets.find( '.cbu-panel-title' )[ 0 ].text();
+		}
+		function press() {
+			dlg.$presets.find( '.cbu-preset-chip' )[ 0 ].handlers.click();
+		}
+
+		// Two ticked, the bar opened from the toolbar, and two more ticked.
+		tick( 'j1', 'j2' );
+		dlg.presetButton.press();
+		assert.strictEqual( heading(), 'Presets, press one to apply it to 2 ticked files' );
+		tick( 'j3', 'j4' );
+		assert.strictEqual( heading(), 'Presets, press one to apply it to 4 ticked files',
+			'THE BUG: it still said 2' );
+		press();
+		assert.deepStrictEqual( applied, [ 'Museum onto F1.jpg, F2.jpg, F3.jpg, F4.jpg' ],
+			'which is what the press wrote to' );
+
+		// Opened from a file's tag, and that file taken off the list.
+		jobs.forEach( function ( job ) {
+			rows[ job.id ].ticked = false;
+		} );
+		tick( 'j5', 'j6' );
+		bar.pickPresetFor( rows.j1 );
+		assert.strictEqual( heading(), 'Presets, press one to apply it to "F1.jpg"' );
+		tick( 'j4' );
+		assert.strictEqual( heading(), 'Presets, press one to apply it to "F1.jpg"',
+			'aimed at one file, it stays aimed at it whatever is ticked' );
+		jobs.splice( 0, 1 );
+		delete rows.j1;
+		summary.summary();
+		assert.strictEqual( heading(), 'Presets, press one to apply it to 3 ticked files',
+			'THE BUG: it still named the file that had gone' );
+		press();
+		assert.deepStrictEqual( applied.slice( 1 ), [ 'Museum onto F4.jpg, F5.jpg, F6.jpg' ],
+			'which is what the press wrote to' );
+
+		// A panel holding an editor is left alone, and so is one put away.
+		dlg.presetButton.press();
+		dlg.$presets.data( 'cbu-editing', true );
+		tick( 'j2' );
+		assert.strictEqual( heading(), 'Presets, press one to apply it to 3 ticked files',
+			'an editor open in the panel is not written over' );
+		dlg.$presets.data( 'cbu-editing', false ).hide();
+		tick( 'j3' );
+		assert.strictEqual( heading(), 'Presets, press one to apply it to 3 ticked files',
+			'a bar that is not on screen is drawn afresh when it is opened' );
+	} );
+
 t( 'a preset can be dragged onto a file', function () {
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	// Its own MIME type, so the folder drop handler that sits above every row
 	// in the capture phase never mistakes a preset for files.
 	assert.ok( /PRESET_MIME = 'application\/x-cbu-preset'/.test( source ) );
-	var folderDrop = source.slice( source.indexOf( 'function onFolderDrop' ),
-		source.indexOf( 'function onFolderDrop' ) + 1200 );
-	assert.ok( /item\.kind === 'file'/.test( folderDrop ),
-		'the folder handler must only claim drags that carry files' );
+	// That the folder handler leaves a preset to its row is run in the test
+	// after this one. It was read here, as item.kind === 'file' near the top
+	// of the handler, and that passed while the handler claimed every drop.
 	var accept = source.slice( source.indexOf( 'Row.prototype.acceptPresetDrops' ),
 		source.indexOf( 'Row.prototype.acceptPresetDrops' ) + 2200 );
 	assert.ok( /!metaWritable\( row\.job \)/.test( accept ) &&
@@ -13462,6 +13770,206 @@ t( 'a preset can be dragged onto a file', function () {
 	assert.ok( /function applyPresetTo[\s\S]{0,2000}undoApply/.test( source ),
 		'dragging onto three hundred files must be as undoable as the button was' );
 } );
+
+ta( 'a preset dropped on a file reaches its row, and text dropped in a field is left to it',
+	function () {
+		// Found 2026-10-24. The folder drop handler sits on the panel in the
+		// capture phase, above every row, and it claimed every drop that was
+		// not inside the picker, files or not. A preset dragged onto a file,
+		// as the bar and every chip say to, was stopped before its row could
+		// take it, so it was never applied and the row stayed outlined, and
+		// text dragged into a description box was not inserted. dropEvent()
+		// stubs stopPropagation, so the drops here also go through the panel,
+		// the list and the row the way the DOM sends them, to the real
+		// listeners of the panel and of the row.
+		var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+		var from = source.indexOf( '\tRow.prototype.acceptPresetDrops = function () {' ),
+			to = source.indexOf( '\t/** Show the local file as a thumbnail', from );
+		assert.ok( from !== -1 && to > from, 'could not cut acceptPresetDrops' );
+		var state = {},
+			h = folderHarness( state ),
+			mime = 'application/x-cbu-preset',
+			applied = [];
+		function presetDrag() {
+			return { types: [ mime ], items: [ { kind: 'string', type: mime } ], files: [],
+				getData: function ( type ) {
+					return type === mime ? 'Museum' : '';
+				} };
+		}
+		function textDrag() {
+			return { types: [ 'text/plain', 'text/html' ],
+				items: [ { kind: 'string', type: 'text/plain' },
+					{ kind: 'string', type: 'text/html' } ], files: [],
+				getData: function () {
+					return '8.1 -63.5';
+				} };
+		}
+		function linkDrag() {
+			return { types: [ 'text/uri-list', 'text/plain' ],
+				items: [ { kind: 'string', type: 'text/uri-list' },
+					{ kind: 'string', type: 'text/plain' } ], files: [],
+				getData: function () {
+					return 'https://example.org/photo.jpg';
+				} };
+		}
+		// Called straight, the handler stops neither, and cancels them only
+		// outside a text box, where Firefox would open a dropped link.
+		[ presetDrag(), textDrag() ].forEach( function ( transfer ) {
+			[ [ { nodeName: 'DIV' }, [ 'preventDefault' ] ],
+				[ { nodeName: 'TEXTAREA' }, [] ],
+				[ { nodeName: 'INPUT', type: 'text' }, [] ],
+				[ { nodeName: 'INPUT', type: 'checkbox' }, [ 'preventDefault' ] ]
+			].forEach( function ( pair ) {
+				var calls = [];
+				h.onFolderDrop( { dataTransfer: transfer, target: pair[ 0 ],
+					preventDefault: function () {
+						calls.push( 'preventDefault' );
+					},
+					stopPropagation: function () {
+						calls.push( 'stopPropagation' );
+					} } );
+				assert.deepStrictEqual( calls, pair[ 1 ], 'a drop of ' + transfer.types[ 0 ] +
+					' on ' + pair[ 0 ].nodeName + ' is cancelled only outside a text box, ' +
+					'and never stopped, where THE BUG claimed it as files' );
+			} );
+		} );
+
+		// A node of the page, and the DOM's dispatch over a path of them. The
+		// capture listeners from the top down to the target, the bubble ones
+		// from the target back up, and a stopped event goes no further.
+		function node( parent ) {
+			var self = { parent: parent || null, listeners: [], classes: {} };
+			self.addEventListener = function ( type, fn, capture ) {
+				self.listeners.push( { type: type, fn: fn, capture: !!capture } );
+			};
+			return self;
+		}
+		function dispatch( target, type, transfer ) {
+			var nodes = [], steps = [], stopped = false, at;
+			for ( at = target; at; at = at.parent ) {
+				nodes.unshift( at );
+			}
+			nodes.forEach( function ( on ) {
+				steps.push( { on: on, capture: true } );
+			} );
+			nodes.slice().reverse().forEach( function ( on ) {
+				steps.push( { on: on, capture: false } );
+			} );
+			var event = { type: type, target: target, dataTransfer: transfer,
+				defaultPrevented: false,
+				preventDefault: function () {
+					event.defaultPrevented = true;
+				},
+				stopPropagation: function () {
+					stopped = true;
+				} };
+			steps.forEach( function ( step ) {
+				// Checked before each node, not each listener. The others on
+				// the node that stopped it still run.
+				if ( stopped ) {
+					return;
+				}
+				step.on.listeners.forEach( function ( listener ) {
+					if ( listener.type === type && listener.capture === step.capture ) {
+						listener.fn( event );
+					}
+				} );
+			} );
+			return event;
+		}
+		var content = node(),
+			list = node( content ),
+			rowNode = node( list ),
+			title = node( rowNode ),
+			description = node( rowNode ),
+			reachedRow = [];
+		description.nodeName = 'TEXTAREA';
+		// As buildWorkspace() registers it.
+		content.addEventListener( 'drop', h.onFolderDrop, true );
+		// The row's own listeners, cut out of the source.
+		function Row() {}
+		new Function( 'Row', 'PRESET_MIME', 'metaWritable', 'presetNamed', 'selectedJobs',
+			'applyPresetTo', 'mw', source.slice( from, to ) )( Row, mime,
+			function ( job ) {
+				return job.state !== 'done' && job.state !== 'publishing';
+			},
+			function ( name ) {
+				return name === 'Museum' ? { name: name, meta: { author: 'X' } } : null;
+			},
+			function () {
+				return [];
+			},
+			function ( preset, targets ) {
+				applied.push( preset.name + ' onto ' + targets.map( function ( job ) {
+					return job.name;
+				} ).join( ', ' ) );
+			},
+			{ notify: function ( text ) {
+				applied.push( 'notice: ' + text );
+			} } );
+		var $row = [ rowNode ];
+		$row.toggleClass = function ( name, on ) {
+			rowNode.classes[ name ] = !!on;
+			return $row;
+		};
+		$row.removeClass = function ( name ) {
+			rowNode.classes[ name ] = false;
+			return $row;
+		};
+		var row = new Row();
+		row.job = { id: 'a', name: 'DSC_0412.jpg', state: 'new', meta: {} };
+		row.panel = { $element: $row };
+		row.isSelected = function () {
+			return false;
+		};
+		row.acceptPresetDrops();
+		rowNode.addEventListener( 'drop', function () {
+			reachedRow.push( 'drop' );
+		} );
+
+		var over = dispatch( title, 'dragover', presetDrag() );
+		assert.deepStrictEqual( [ over.defaultPrevented, rowNode.classes[ 'cbu-drop-onto' ] ],
+			[ true, true ], 'the row takes the drag and is outlined as the target' );
+		var drop = dispatch( title, 'drop', presetDrag() );
+		assert.deepStrictEqual( applied, [ 'Museum onto DSC_0412.jpg' ],
+			'THE BUG: the preset was stopped on the panel and never applied' );
+		assert.deepStrictEqual( [ drop.defaultPrevented, rowNode.classes[ 'cbu-drop-onto' ] ],
+			[ true, false ], 'claimed by the row, which takes its outline off' );
+		var typed = dispatch( description, 'drop', textDrag() );
+		assert.strictEqual( typed.defaultPrevented, false,
+			'THE BUG: text dropped into a field was cancelled, so it was not inserted' );
+		assert.deepStrictEqual( reachedRow, [ 'drop', 'drop' ],
+			'and both drops went past the panel' );
+
+		// A link dropped beside the rows is still cancelled, or Firefox opens
+		// it in the tab and the queue is gone from the screen. Into a text
+		// box it is the box's, as any text is.
+		var reachedTop = 0;
+		content.addEventListener( 'drop', function () {
+			reachedTop++;
+		} );
+		var beside = dispatch( list, 'drop', linkDrag() );
+		assert.strictEqual( beside.defaultPrevented, true,
+			'a link dropped outside a text box is not left to the browser to open' );
+		assert.strictEqual( dispatch( description, 'drop', linkDrag() ).defaultPrevented,
+			false, 'and one dropped into a text box is typed into it' );
+		assert.deepStrictEqual( [ reachedRow.length, reachedTop ], [ 3, 2 ],
+			'neither is stopped on its way' );
+
+		// Files are still the panel's, wherever they are dropped. The row does
+		// not see them, and the browser is not left to open them.
+		var photo = fakeFile( 'A.jpg', 3 ),
+			files = dispatch( title, 'drop', { types: [ 'Files' ],
+				items: [ { kind: 'file', type: 'image/jpeg' } ], files: [ photo ] } );
+		assert.deepStrictEqual( [ files.defaultPrevented, reachedRow.length, reachedTop ],
+			[ true, 3, 2 ] );
+		return eventually( function () {
+			return state.added.length;
+		}, 'the dropped photo added' ).then( function () {
+			assert.deepStrictEqual( state.added[ 0 ].names, [ 'A.jpg' ] );
+		} );
+	} );
 
 t( 'there is one mechanism for what a file starts with', function () {
 	// The batch settings and the presets were the same idea twice: the same

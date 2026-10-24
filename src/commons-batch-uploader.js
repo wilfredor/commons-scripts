@@ -15475,6 +15475,11 @@
 		if ( dialog.refreshRename && dialog.$rename.is( ':visible' ) ) {
 			dialog.refreshRename();
 		}
+		// And so is the bar of presets, whose heading says what a press
+		// writes to, the aimed file or the ticked ones.
+		if ( dialog.refreshPresetBar && dialog.$presets.is( ':visible' ) ) {
+			dialog.refreshPresetBar();
+		}
 		// And so is the copy panel, which now offers the ticked files as a
 		// destination and says how many there are. A count written when it
 		// opened would be a lie by the time anybody pressed Copy.
@@ -15593,7 +15598,11 @@
 				'queue stopped. Log in again in another tab, come back and press ' +
 				'Publish. Nothing was lost.' };
 		} else if ( shared.length ) {
-			notice = { type: 'warn', groups: shared, text: shared.map( function ( g ) {
+			// The types are those of the MessageWidget, notice, error, warning
+			// and success, not those of mw.notify. Found 2026-10-24. Asked for
+			// 'warn', which it does not know, the bar drew these and the
+			// stopped files below as a grey notice with the information icon.
+			notice = { type: 'warning', groups: shared, text: shared.map( function ( g ) {
 				return plural( g.n, 'file' ) + ': ' + g.text;
 			} ).join( '  ·  ' ) + ( shared.some( function ( g ) {
 				return g.named;
@@ -15624,7 +15633,7 @@
 			if ( other ) {
 				kinds.push( other + ' stopped for another reason, written on the row' );
 			}
-			notice = { type: 'warn', text: plural( stopped.length, 'file' ) +
+			notice = { type: 'warning', text: plural( stopped.length, 'file' ) +
 				' stopped: ' + kinds.join( '; ' ) + '.' };
 		} else if ( unbound ) {
 			// Being asked to find files again is a failure of this tool, so it
@@ -15851,6 +15860,19 @@
 			}
 		} );
 
+		/**
+		 * Whether text dropped on this element is typed into it by the browser.
+		 *
+		 * @param {Element} node
+		 * @return {boolean}
+		 */
+		function takesText( node ) {
+			var name = String( ( node && node.nodeName ) || '' ).toLowerCase();
+			return name === 'textarea' || !!( node && node.isContentEditable ) ||
+				( name === 'input' &&
+					/^(text|search|url|email|tel|number|password)$/i.test( node.type || 'text' ) );
+		}
+
 		// Dropping folders. The picker widget accepts any dropped file whose MIME
 		// type is empty, and a dropped FOLDER arrives exactly like that, zero
 		// bytes and no type, so without this it joined the list as a row that
@@ -15863,6 +15885,28 @@
 				return;
 			}
 			var items = Array.prototype.slice.call( transfer.items );
+			// Only a drag that carries files, judged as the panel's dragover
+			// judges it, so that a drop that listener allowed is never left
+			// to the browser to open. Anything else belongs to whatever it is
+			// dropped on. Found 2026-10-24. Every drop was claimed here,
+			// before the rows below could see it, so a preset dragged onto a
+			// file was never applied and left the row outlined, and text
+			// dragged into a description box was not inserted.
+			//
+			// Not stopped, but still cancelled outside a text box, because
+			// Firefox opens a dropped link in the tab unless the drop is
+			// cancelled, and that takes the page away from the queue. The
+			// row under it still gets it, since nothing stops it here.
+			if ( Array.prototype.indexOf.call( transfer.types || [], 'Files' ) === -1 &&
+				!( transfer.files && transfer.files.length ) &&
+				!items.some( function ( item ) {
+					return item.kind === 'file';
+				} ) ) {
+				if ( !takesText( event.target ) ) {
+					event.preventDefault();
+				}
+				return;
+			}
 			// Both of these have to be called while the event is being handled;
 			// the items are emptied the moment it returns.
 			var entries = items.map( function ( item ) {
@@ -16659,7 +16703,18 @@
 				current = preset && preset.meta.license !== CUSTOM_LICENSE ?
 					preset.meta.license : null;
 			dlg.$licenses.empty();
-			if ( !preset ) {
+			if ( presetsUnread ) {
+				// Found 2026-10-24. After the presets page failed to load this
+				// said it was still reading them for the rest of the session,
+				// beside a list of presets saying they could not be read, and
+				// every Make default did nothing and said nothing. The default
+				// licence is the default preset's, there is none to give it to,
+				// and a page that was not read is never written over.
+				dlg.$licenses.append( $( '<div>' ).addClass( 'cbu-nearby-dist' )
+					.text( 'Your presets could not be read this time, so which ' +
+						'licence is the default is not known and cannot be ' +
+						'changed. Reload the page to try again.' ) );
+			} else if ( !preset ) {
 				dlg.$licenses.append( $( '<div>' ).addClass( 'cbu-nearby-dist' )
 					.text( 'Reading your presets, so which one is the default ' +
 						'is not known yet…' ) );
@@ -16689,14 +16744,16 @@
 					star = isDefault ?
 						$( '<span>' ).addClass( 'cbu-preset-default' ).text( 'Default' )
 							.attr( 'title', 'What a new file is given' ) :
-						new OO.ui.ButtonWidget( {
+						// Not offered while the presets are unread, when it
+						// could only do nothing, see above.
+						!presetsUnread && new OO.ui.ButtonWidget( {
 							label: 'Make default', framed: false,
 							title: 'New files will be given this licence'
 						} );
 				edit.on( 'click', function () {
 					openLicenseEditor( item, index );
 				} );
-				if ( !isDefault ) {
+				if ( !isDefault && star ) {
 					star.on( 'click', function () {
 						var preset = defaultPreset();
 						if ( !preset ) {
@@ -16755,7 +16812,7 @@
 				} );
 				dlg.$licenses.append( $( '<div>' ).addClass( 'cbu-nearby-item' )
 					.append( name.$element, code,
-						isDefault ? star : star.$element,
+						isDefault ? star : star && star.$element,
 						edit.$element, drop.$element ) );
 			} );
 			var add = new OO.ui.ButtonWidget( {
@@ -16898,6 +16955,23 @@
 
 		dlg.refreshPresetPanels = refreshPresetPanels;
 		/**
+		 * Say again in the heading of the bar what a press writes to.
+		 *
+		 * Found 2026-10-24. It was written once, as the bar was drawn. Opened
+		 * with two files ticked it went on saying two while a press wrote to
+		 * the six ticked since, and opened from a file that was then taken
+		 * off the list it went on naming that file while a press wrote to the
+		 * ticked ones. Only the heading, since updateSummary() runs this, and
+		 * a preset rebuilt under the pointer would lose the press or the drag
+		 * it was in. A panel holding an editor is left alone.
+		 */
+		dlg.refreshPresetBar = function () {
+			if ( dlg.$presets.data( 'cbu-editing' ) ) {
+				return;
+			}
+			dlg.$presets.find( '.cbu-panel-title' ).text( presetBarTitle( dlg.$presets ) );
+		};
+		/**
 		 * Open the preset bar under one row, aimed at that one file.
 		 *
 		 * Under the row for the same reason the copy panel is: the answer has
@@ -16992,6 +17066,32 @@
 			return ( job && jobs.indexOf( job ) !== -1 ) ? job : null;
 		}
 
+		/**
+		 * What the heading of the bar says a press will write to.
+		 *
+		 * A press reads the aim and the ticks when it happens, so the heading
+		 * is read again whenever they can have changed, see refreshPresetBar.
+		 *
+		 * @param {jQuery} $into
+		 * @return {string}
+		 */
+		function presetBarTitle( $into ) {
+			var one = presetTargetOf( $into ),
+				// What pressing a preset will actually write to, so the count
+				// in the heading is the count in the notice afterwards.
+				picked = writableSelection();
+			return !applicablePresets().length ?
+				'Presets' :
+				one ?
+					'Presets, press one to apply it to "' +
+						( one.meta.filename || one.name ) + '"' :
+					( picked.length ?
+						'Presets, press one to apply it to ' +
+							plural( picked.length, 'ticked file' ) :
+						'Presets, press one to apply it to the ticked ' +
+							'files, or drag it onto a file' );
+		}
+
 		/*
 		 * Beside the files: a bar of presets to drag or press.
 		 *
@@ -17022,22 +17122,9 @@
 			add.on( 'click', function () {
 				openPresetEditor( null, $into );
 			} );
-			var one = presetTargetOf( $into ),
-				// What pressing a preset will actually write to, so the count
-				// in the heading is the count in the notice afterwards.
-				picked = writableSelection(),
-				offered = applicablePresets();
+			var offered = applicablePresets();
 			$into.append( $( '<div>' ).addClass( 'cbu-panel-head' ).append(
-				$( '<span>' ).addClass( 'cbu-panel-title' ).text( !offered.length ?
-					'Presets' :
-					one ?
-						'Presets, press one to apply it to "' +
-							( one.meta.filename || one.name ) + '"' :
-						( picked.length ?
-							'Presets, press one to apply it to ' +
-								plural( picked.length, 'ticked file' ) :
-							'Presets, press one to apply it to the ticked ' +
-								'files, or drag it onto a file' ) ),
+				$( '<span>' ).addClass( 'cbu-panel-title' ).text( presetBarTitle( $into ) ),
 				// Together at the end: the head is space-between, so a third
 				// child of its own would sit in the middle of the line.
 				$( '<span>' ).css( {
