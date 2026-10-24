@@ -1054,11 +1054,39 @@
 		return new Promise( function ( resolve, reject ) {
 			var req = tx( 'readonly' ).getAll();
 			req.onsuccess = function () {
-				resolve( req.result || [] );
+				resolve( inListOrder( req.result || [] ) );
 			};
 			req.onerror = function () {
 				reject( req.error );
 			};
+		} );
+	}
+
+	/**
+	 * The records in the order the list was built, which the database does not keep.
+	 *
+	 * Found 2026-10-23. IndexedDB hands records back sorted by their key, as
+	 * its specification says an object store's records are, and the key is
+	 * the file's name, size and date. A day out added in the order it was
+	 * taken, phone and camera mixed, came back after a reload sorted by
+	 * the cameras' own names, and publishing in the order listed sent
+	 * "Wien trip 02" before "Wien trip 01".
+	 *
+	 * A record with no position was written before positions existed. It
+	 * comes first, in the order it came out of the database, which is the
+	 * order it has been listed in since the last reload, because every file
+	 * with a position was added after it, at the end of the list.
+	 *
+	 * @param {Object[]} stored
+	 * @return {Object[]}
+	 */
+	function inListOrder( stored ) {
+		return stored.map( function ( job, at ) {
+			return { job: job, at: at };
+		} ).sort( function ( a, b ) {
+			return ( a.job.position || 0 ) - ( b.job.position || 0 ) || a.at - b.at;
+		} ).map( function ( entry ) {
+			return entry.job;
 		} );
 	}
 
@@ -5619,6 +5647,13 @@
 				// while the bytes it stands for are still the file's. Written
 				// after an edit, it put back the filekey the edit had dropped.
 				if ( ( job.bytesGeneration || 0 ) === generation ) {
+					// When the stash this key names was made, which for a half
+					// sent file is its first chunk, since Commons times the
+					// stash from there, and for a whole one is when it was put
+					// together under a key of its own. See checkOldStashes().
+					if ( job.filekey !== filekey ) {
+						job.stashedAt = Date.now();
+					}
 					job.filekey = filekey;
 					job.offset = start < file.size ? start : 0;
 					job.stashTotal = file.size;
@@ -5677,6 +5712,7 @@
 					job.filekey = up.filekey;
 					job.offset = 0;
 					job.stashedSize = file.size;
+					job.stashedAt = Date.now();
 					saveJob( job );
 				} else if ( up && up.filekey &&
 					( job.bytesGeneration || 0 ) === generation ) {
@@ -5685,6 +5721,9 @@
 					// file finished: a 15 MB photograph was published as its
 					// first 5 MB chunk on 2026-08-24. Keep the checkpoint so
 					// the rest is sent, and never call this stash complete.
+					if ( job.filekey !== up.filekey ) {
+						job.stashedAt = Date.now();
+					}
 					job.filekey = up.filekey;
 					job.offset = typeof up.offset === 'number' ? up.offset : start;
 					job.stashTotal = file.size;
@@ -5721,7 +5760,56 @@
 				deferred.reject( code, result );
 			} );
 		}
-		step();
+
+		// A file the server puts together may have been put together already.
+		// Found 2026-10-23. A 2 GB video was closed while Commons assembled
+		// it, which takes minutes and writes no checkpoint, so the reload
+		// sent its last piece again into a session Commons had finished. That
+		// was refused, and the whole file went again from its first byte,
+		// though the assembled file was in the stash under the key the
+		// session's status hands back. So the session is asked first. Still
+		// taking pieces, it carries on from where the server has got to, and
+		// finished, its file is taken as it is. A session Commons has
+		// forgotten, as it does a day after its last word although a stash
+		// lasts two, or one that failed, cannot be carried on, and is
+		// answered as stashfailed, which sends the file again.
+		if ( wantAsync && start > 0 && filekey ) {
+			current = pollUpload( filekey, function ( stage ) {
+				logEvent( job.meta.filename + ': server is ' + stage );
+			}, job, function () {
+				return aborted;
+			} );
+			current.then( function ( result ) {
+				var up = ( result && result.upload ) || {};
+				if ( aborted ) {
+					return;
+				}
+				if ( up.result === 'Success' && up.filekey ) {
+					logEvent( 'it had been put together already', {}, job.meta.filename );
+					// Only for the bytes it was made from, as in landed().
+					if ( ( job.bytesGeneration || 0 ) === generation ) {
+						job.filekey = up.filekey;
+						job.offset = 0;
+						job.stashedAt = Date.now();
+					}
+					job.stashedSize = file.size;
+					saveJob( job );
+					deferred.resolve( result );
+					return;
+				}
+				if ( typeof up.offset === 'number' && up.offset > start &&
+					up.offset < file.size ) {
+					start = up.offset;
+				}
+				step();
+			}, function ( code, result ) {
+				if ( !aborted ) {
+					deferred.reject( code === 'missingresult' ? 'stashfailed' : code, result );
+				}
+			} );
+		} else {
+			step();
+		}
 
 		return deferred.promise( { abort: function () {
 			// The flag first, since aborting the request can answer at once.
@@ -5889,6 +5977,7 @@
 
 		return promise.then( function ( result ) {
 			job.stashedSize = file.size;
+			job.stashedAt = Date.now();
 			// Whole now, so a checkpoint kept from an earlier session no longer
 			// applies. Left behind, it held the file in STASHED without counting
 			// as stashed, and Publish sent all of it again.
@@ -5910,6 +5999,7 @@
 			// already there: keep it and let the user decide.
 			if ( up && up.filekey && !partial ) {
 				job.stashedSize = file.size;
+				job.stashedAt = Date.now();
 				job.offset = 0;
 				saveJob( job );
 				logProgressEnd( job );
@@ -6279,6 +6369,104 @@
 		} );
 	}
 
+	/*
+	 * Stashes that may have been cleared since they were sent.
+	 *
+	 * Found 2026-10-23. Nothing recorded when a file reached the stash, so a
+	 * batch sent ahead of time on a Friday still said "Already uploaded,
+	 * waiting to be published" on the Monday, after Commons had cleared it.
+	 * A file whose bytes were not kept was offered no way to find it again,
+	 * and one whose bytes were kept was not sent again ahead of time. Each
+	 * was found out only at its own turn to publish, one at a time, with
+	 * every file below it waiting.
+	 *
+	 * Commons keeps a stash for two days and clears it in a periodic sweep,
+	 * so an older one may still be there, and sending it again by its age
+	 * alone would send bytes the server already holds. Older ones, and the
+	 * ones kept before the time was recorded, are asked about instead, all
+	 * at once and at most once an hour, and only those Commons no longer has
+	 * are dropped. The listing of the user's own stash answers that for a
+	 * whole batch in one request. prop=stashimageinfo cannot, because one
+	 * key it cannot find fails the whole request, and two days on most of
+	 * a batch's keys are gone.
+	 *
+	 * stashedAt is read only beside the key it was written with, and every
+	 * new key writes its own, so a key dropped anywhere leaves nothing that
+	 * can be read. Publishing still checks each stash, see verifyStash().
+	 */
+	var STASH_KEPT_MS = 48 * 60 * 60 * 1000,
+		STASH_ASK_MS = 60 * 60 * 1000,
+		stashAskedAt = 0,
+		stashAsking = false;
+
+	/**
+	 * Whether this file holds a key Commons may have cleared, and nothing is using it.
+	 *
+	 * Not a file whose publish was sent and never heard back from. Publishing
+	 * empties the stash too, so a key missing from the listing does not say
+	 * that file has to be sent again, and the check before its next publish
+	 * asks whether it landed, which is the question that does.
+	 *
+	 * @param {Object} job
+	 * @return {boolean}
+	 */
+	function stashUnsure( job ) {
+		var age = Date.now() - job.stashedAt;
+		return !!job.filekey && !job.cancelled && !prestashing[ job.id ] &&
+			!job.publishBegan &&
+			( job.state === STATES.NEW || job.state === STATES.STASHED ||
+				job.state === STATES.ERROR ) &&
+			!( job.stashedAt && age >= 0 && age < STASH_KEPT_MS );
+	}
+
+	/**
+	 * Every key in the user's stash on Commons, as a set.
+	 *
+	 * @param {Object} from Where the listing carries on from
+	 * @param {Object} there The keys found so far
+	 * @return {jQuery.Promise<Object>}
+	 */
+	function stashedKeys( from, there ) {
+		return api.get( $.extend( { action: 'query', list: 'mystashedfiles',
+			msflimit: 'max', formatversion: 2 }, from ) ).then( function ( data ) {
+			( ( data.query || {} ).mystashedfiles || [] ).forEach( function ( item ) {
+				there[ item.filekey ] = true;
+			} );
+			return data[ 'continue' ] ? stashedKeys( data[ 'continue' ], there ) : there;
+		} );
+	}
+
+	/** Ask Commons about the stashes that may be gone, and drop the ones that are. */
+	function checkOldStashes() {
+		if ( stashAsking || sessionLost || Date.now() - stashAskedAt < STASH_ASK_MS ||
+			!jobs.some( stashUnsure ) ) {
+			return;
+		}
+		stashAsking = true;
+		stashAskedAt = Date.now();
+		stashedKeys( {}, {} ).then( function ( there ) {
+			// Each file is asked again, since one may have been picked up or
+			// sent again while the question was out.
+			var gone = jobs.filter( function ( job ) {
+				return stashUnsure( job ) && !there[ job.filekey ];
+			} );
+			gone.forEach( function ( job ) {
+				job.filekey = null;
+				job.offset = 0;
+				job.stashedSize = 0;
+				job.stashedAt = 0;
+				logEvent( 'Commons has cleared the copy that was sent to it', {},
+					job.meta.filename );
+				setState( job, job.state === STATES.STASHED ? STATES.NEW : job.state );
+			} );
+			if ( gone.length ) {
+				pump();
+			}
+		} ).always( function () {
+			stashAsking = false;
+		} );
+	}
+
 	function processJob( job ) {
 		running++;
 		// One file, once: the flag got this job past a paused queue and must
@@ -6431,15 +6619,17 @@
 			// Before the row is drawn as publishing, so that its bin is already
 			// out of reach when the request leaves. See beyondRecall().
 			publishSent[ job.id ] = true;
+			// Before the row is saved as publishing, so that a tab closed while
+			// the request is out leaves a record saying this file may be on
+			// Commons already, which empties its stash. See checkOldStashes().
+			job.publishBegan = Date.now();
 			setState( job, STATES.PUBLISHING );
-			var publishBegan = Date.now();
 			logEvent( 'publish start', {
 				title: job.meta.filename,
 				bytes: humanBytes( job.stashedSize || 0 ),
 				ignorewarnings: over ? 'yes' : undefined,
 				page: buildWikitext( job ).length + 'B'
 			}, job.meta.filename );
-			job.publishBegan = publishBegan;
 			var request = publish( job, over );
 			// Publishing is a SEPARATE request from the transfer. Without this
 			// the handle still pointed at the stash chain that had just
@@ -6507,7 +6697,16 @@
 				sessionDied( job );
 				return;
 			}
-			job.attempts = ( job.attempts || 0 ) + 1;
+			// The tries spent sending this file ahead of time were the
+			// courtesy's, and its publish starts a count of its own. Found
+			// 2026-10-23. Five minutes without a connection used up the five
+			// tries of a batch being sent ahead, which is where that ladder is
+			// meant to end, and every file then came to Publish with them
+			// spent. One dropped connection while its bytes went up stopped it
+			// in error, and a publish request that failed waited three minutes
+			// where a first failure waits five seconds.
+			job.attempts = ( job.triedAhead ? 0 : ( job.attempts || 0 ) ) + 1;
+			job.triedAhead = false;
 			job.error = uploadErrorText( code, result );
 			var info = ( result && result.error && result.error.info ) || '';
 			// Kept on the job: once it is sitting in the error state, the row
@@ -6674,6 +6873,13 @@
 			return 'This file changed on disk while it was being sent. The new ' +
 				'version has been read from the same place, and it will be sent ' +
 				'again from the first byte.';
+		}
+		// The check before publishing gives the code alone, and a row read
+		// "uploadstash-file-not-found". Found 2026-10-23.
+		if ( stashNotFound( code ) ) {
+			return 'Commons no longer has the copy of this file that was sent ' +
+				'to it, since it keeps one for two days, so the file has to be ' +
+				'sent again.';
 		}
 		// A block is never about the file, and the whole message is the wiki
 		// explaining itself at length: who blocked, why, when it started, when
@@ -6911,6 +7117,9 @@
 				return;
 			}
 			job.attempts = ( job.attempts || 0 ) + 1;
+			// Counted against sending it early, not against publishing it.
+			// See processJob().
+			job.triedAhead = true;
 			var info = ( result && result.error && result.error.info ) || '';
 			if ( code === 'stashfailed' || code === 'stashnosuchfilekey' ||
 				code === 'stasherror' || code === 'stashtruncated' ||
@@ -7691,6 +7900,9 @@
 		// whole queue was started too, which is the second press this file has
 		// twice been fixed to remove.
 		var held = null;
+		// Whether what was sent days ago is still on Commons. The answer
+		// comes later, and pumps.
+		checkOldStashes();
 		while ( running < CONCURRENCY ) {
 			// Never a second transport for a file that has one. Its row can be
 			// put back to waiting while its bytes are still being sent ahead of
@@ -11678,6 +11890,19 @@
 			job.state = fullyStashed( job ) ? STATES.STASHED : STATES.NEW;
 		}
 		var at = Math.min( entry.index, jobs.length );
+		// Where its position puts it, since that is where a reload puts it.
+		// The index is where it stood when it was removed, and a row taken
+		// out above it since then moves that place down the list.
+		if ( job.position ) {
+			at = jobs.length;
+			jobs.some( function ( other, i ) {
+				if ( other.position > job.position ) {
+					at = i;
+					return true;
+				}
+				return false;
+			} );
+		}
 		jobs.splice( at, 0, job );
 		// And putting one back can make a pair, or break one. Found
 		// 2026-10-23. A file binned, another renamed to its name while it was
@@ -15174,7 +15399,20 @@
 		var seenNow = {},
 			already = 0,
 			mended = 0,
-			unread = 0;
+			unread = 0,
+			// Where a new file goes in the list, kept on its record because
+			// the database gives the records back in another order, see
+			// inListOrder(). After every file listed and every file whose
+			// removal can still be undone, so that Undo cannot bring back a
+			// file holding the same place as one added meanwhile.
+			position = 0;
+		jobs.concat( Object.keys( pendingUndo ).map( function ( id ) {
+			return pendingUndo[ id ].job;
+		} ) ).forEach( function ( j ) {
+			if ( j.position > position ) {
+				position = j.position;
+			}
+		} );
 
 		Array.prototype.forEach.call( fileList, function ( file ) {
 			var id = identity( file ),
@@ -15253,6 +15491,7 @@
 				state: STATES.NEW,
 				attempts: 0,
 				filekey: null,
+				position: ++position,
 				// The date the file system gives, which the EXIF may replace
 				// for as long as the field still holds it. A Default preset
 				// that dates the batch writes over it. See applyExif().

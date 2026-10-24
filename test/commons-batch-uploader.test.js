@@ -358,6 +358,196 @@ t( 'a stash Commons has cleared away is sent again, not published again', functi
 		'while a check that only got no answer leaves publishing to the user' );
 } );
 
+ta( 'a stash sent two days ago is asked about, and one Commons has cleared is sent again',
+	function () {
+		// Found 2026-10-23. A batch was sent ahead of time on a Friday and left
+		// until the Monday, after Commons had cleared its stash. Nothing had
+		// recorded when the files went, so every row still said "Already
+		// uploaded, waiting to be published", a file whose bytes were not kept
+		// was offered no way to find it again, and one whose bytes were kept
+		// was not sent again ahead of time. Each was found out at its own turn
+		// to publish, one at a time, with every file below it waiting.
+		var HOUR = 60 * 60 * 1000;
+		function answered( result, code ) {
+			return function () {
+				var answer = jqDeferred();
+				if ( code ) {
+					answer.reject( code, result );
+				} else {
+					answer.resolve( result );
+				}
+				return answer.promise( { abort: function () {} } );
+			};
+		}
+		/** One request carries it, answered as the test says. */
+		function sentWhole( upload, code ) {
+			var state = { chunk: 100, now: 7 * HOUR,
+					file: { size: 10, name: 's.png', type: 'image/png' },
+					api: { upload: answered( { upload: upload }, code ) } },
+				h = chunkHarness( state ),
+				job = { id: 's', name: 's.png', state: 'new', attempts: 0,
+					meta: { filename: 'S.png', description: 'x' } };
+			h.prestashJob( job );
+			return eventually( h.idle, 'the one request' ).then( function () {
+				return job;
+			} );
+		}
+		return sentWhole( { result: 'Success', filekey: 'S' } ).then( function ( job ) {
+			assert.deepStrictEqual( [ job.state, job.filekey, job.stashedAt ],
+				[ 'stashed', 'S', 7 * HOUR ],
+			'THE BUG: nothing said when the file reached the stash' );
+			return sentWhole( { result: 'Warning', filekey: 'W',
+				warnings: { duplicate: [ 'Old.png' ] } }, 'duplicate' );
+		} ).then( function ( job ) {
+			assert.deepStrictEqual( [ job.state, job.filekey, job.stashedAt ],
+				[ 'stashed', 'W', 7 * HOUR ], 'nor when it arrived with a warning' );
+			// In pieces it counts from the first, since Commons times a half
+			// sent file from there, and a chunk refused part way through can
+			// be the one that opened the session.
+			return chunkedTransfer( 10, 5, { now: 8 * HOUR } );
+		} ).then( function ( run ) {
+			run.last().answer.reject( 'http', { upload: { result: 'Continue', filekey: 'K',
+				offset: 5 } } );
+			return eventually( run.h.idle, 'the refused piece' ).then( function () {
+				assert.deepStrictEqual( [ run.job.filekey, run.job.offset, run.job.stashedAt ],
+					[ 'K', 5, 8 * HOUR ], 'a session opened by a refused piece' );
+				return chunkedTransfer( 10, 5, { now: 8 * HOUR } );
+			} );
+		} ).then( function ( run ) {
+			run.land( 5 );
+			assert.strictEqual( run.job.stashedAt, 8 * HOUR, 'half sent, from its first piece' );
+			run.state.now = 9 * HOUR;
+			run.land( 10 );
+			return eventually( run.h.idle, 'the last piece' ).then( function () {
+				assert.deepStrictEqual( [ run.job.state, run.job.stashedAt ],
+					[ 'stashed', 9 * HOUR ], 'and whole, from when it was put together' );
+			} );
+		} ).then( function () {
+			// The question, cut out of the source and run over a queue that
+			// sat for two days.
+			var source = fs.readFileSync(
+					path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+				from = source.indexOf( '\tvar STASH_KEPT_MS = ' ),
+				to = source.indexOf( '\tfunction processJob( job ) {' );
+			assert.ok( from !== -1 && to > from, 'could not cut the question' );
+			function asker( world ) {
+				world.asks = [];
+				world.pumps = 0;
+				return new Function( 'world', 'lib', '$', 'Date', [
+					'var STATES = lib.STATES, jobs = world.jobs, prestashing = world.prestashing,',
+					'    sessionLost = !!world.sessionLost,',
+					'    api = { get: function ( params ) { var answer = $.Deferred();',
+					'        world.asks.push( { params: params, answer: answer } );',
+					'        return answer.promise(); } };',
+					'function setState( job, to ) { job.state = to; }',
+					'function logEvent() {}',
+					'function pump() { world.pumps++; }',
+					source.slice( from, to ),
+					'return checkOldStashes;'
+				].join( '\n' ) )( world, lib, jqStandIn, { now: function () {
+					return world.now;
+				} } );
+			}
+			function sent( id, extra ) {
+				var job = { id: id, state: 'stashed', filekey: id.toUpperCase(), offset: 0,
+					stashedSize: 10, meta: { filename: id + '.jpg' } };
+				Object.keys( extra || {} ).forEach( function ( key ) {
+					job[ key ] = extra[ key ];
+				} );
+				return job;
+			}
+			var now = 100 * HOUR,
+				world = { now: now, prestashing: { busy: true }, jobs: [
+					sent( 'young', { stashedAt: now - HOUR } ),
+					sent( 'old', { stashedAt: now - 50 * HOUR } ),
+					// From before the time was written, one still there and one not.
+					sent( 'kept' ),
+					sent( 'older' ),
+					sent( 'half', { state: 'new', offset: 5, stashedSize: 0,
+						stashedAt: now - 60 * HOUR } ),
+					sent( 'held', { state: 'error', error: 'Needs a decision',
+						stashedAt: now - 60 * HOUR } ),
+					sent( 'busy', { state: 'uploading', stashedAt: now - 60 * HOUR } ),
+					sent( 'picked', { stashedAt: now - 60 * HOUR } ),
+					// Its publish was out when the tab closed, and landing it
+					// would have emptied the stash too.
+					sent( 'landed', { stashedAt: now - 60 * HOUR, publishBegan: now - HOUR } )
+				] },
+				ask = asker( world );
+			function holds() {
+				return world.jobs.map( function ( job ) {
+					return job.id + ' ' + job.state + ' ' + job.filekey + ' ' + job.offset +
+						' ' + job.stashedSize;
+				} );
+			}
+			ask();
+			assert.deepStrictEqual( world.asks.map( function ( one ) {
+				return one.params.list + ' ' + one.params.msflimit;
+			} ), [ 'mystashedfiles max' ], 'one question for the whole batch' );
+			// Picked up while the question is out.
+			world.prestashing.picked = true;
+			world.asks[ 0 ].answer.resolve( { query: { mystashedfiles: [ { filekey: 'OTHER' } ] },
+				'continue': { msfcontinue: '9', 'continue': '-||' } } );
+			return eventually( function () {
+				return world.asks.length === 2 || world.pumps;
+			}, 'the rest of the listing' ).then( function () {
+				assert.strictEqual( ( world.asks[ 1 ] || { params: {} } ).params.msfcontinue, '9',
+					'the listing is read to its end' );
+				world.asks[ 1 ].answer.resolve( { query: { mystashedfiles: [ { filekey: 'KEPT' } ] } } );
+				return eventually( function () {
+					return world.jobs[ 1 ].filekey !== 'OLD';
+				}, 'the answer' );
+			} ).then( function () {
+				// The young one is not in the listing here, and is trusted all
+				// the same, since nothing under two days old is asked about.
+				assert.deepStrictEqual( holds(), [
+					'young stashed YOUNG 0 10', 'old new null 0 0', 'kept stashed KEPT 0 10',
+					'older new null 0 0', 'half new null 0 0', 'held error null 0 0',
+					'busy uploading BUSY 0 10', 'picked stashed PICKED 0 10',
+					'landed stashed LANDED 0 10'
+				], 'THE BUG: a stash Commons had cleared was still called uploaded' );
+				assert.strictEqual( world.pumps, 1, 'and the queue looks again, once' );
+				ask();
+				assert.strictEqual( world.asks.length, 2, 'it is not asked again at once' );
+				world.now += HOUR;
+				ask();
+				assert.strictEqual( world.asks.length, 3, 'but an hour later' );
+				world.now += HOUR;
+				ask();
+				assert.strictEqual( world.asks.length, 3, 'and not twice at a time' );
+				var lost = { now: now, sessionLost: true, prestashing: {},
+					jobs: [ sent( 'old', { stashedAt: 1 } ) ] };
+				asker( lost )();
+				assert.strictEqual( lost.asks.length, 0, 'and not without a login' );
+				// The answer at publishing time, in words.
+				[ 'uploadstash-file-not-found', 'stashedfilenotfound' ].forEach( function ( code ) {
+					var text = lib.uploadErrorText( code );
+					assert.ok( text.indexOf( code ) === -1 && /two days/.test( text ),
+						'THE BUG: the row said only ' + code );
+				} );
+				// And the queue is what asks.
+				assert.strictEqual( runPump( pumpState( [ pumpFile( 'a' ) ], true ) ).stashChecks,
+					1, 'every time it looks for work' );
+				// A file is marked as possibly published from the moment its
+				// request leaves, so a tab closed then leaves it to the check
+				// before its next publish, which asks whether it landed.
+				var saves = [];
+				processHarness( {
+					saveJob: function ( one ) {
+						saves.push( one.state + ( one.publishBegan ? ', a publish sent' : '' ) );
+					},
+					publish: function () {
+						saves.push( 'the request leaves' );
+						return fakeDeferred().promise();
+					}
+				} ).processJob( sent( 'out', { stashedAt: now } ) );
+				assert.strictEqual( saves[ saves.indexOf( 'the request leaves' ) - 1 ],
+					'publishing, a publish sent',
+					'THE BUG: a publish cut off by a closed tab left no trace' );
+			} );
+		} );
+	} );
+
 ta( 'a request to publish does not outlive a refusal of the bytes sent ahead', function () {
 	// Found in review on 2026-10-17. Publish counts a file whose bytes are
 	// still going up, and asks for it. When those bytes were then refused,
@@ -806,8 +996,11 @@ function processHarness( state ) {
 		// Whether the file can go now that its bytes are there. Yes, unless a
 		// test hands over the real one, which runPump() cuts from the source.
 		'function eligible( job ) { return state.eligible ? state.eligible( job ) : true; }',
-		'function setState( job, to ) { job.state = to; state.states.push( to ); }',
-		'function saveJob() {}',
+		// The real setState saves the job, and a test can watch what is
+		// written as it is written.
+		'function setState( job, to ) { job.state = to; state.states.push( to );',
+		'    saveJob( job ); }',
+		'function saveJob( job ) { if ( state.saveJob ) { state.saveJob( job ); } }',
 		'function logEvent() {}',
 		'function humanBytes( n ) { return String( n ); }',
 		'function buildWikitext() { return ""; }',
@@ -2267,6 +2460,72 @@ ta( 'a file mended in the middle of its retries keeps the attempts it has spent'
 			assert.ok( job.prestashFailed,
 				'and it comes to an end rather than sending the file for ever' );
 			assert.strictEqual( job.errorCode, 'http', 'with the reason it ended on' );
+		} );
+	} );
+
+ta( 'the tries spent sending a file ahead of time are not taken from its publish',
+	function () {
+		// Found 2026-10-23. Wi-Fi dropped for five minutes while a batch went
+		// up ahead of time, and every file used up the five tries of that
+		// ladder, which is where it is meant to end. Each then came to Publish
+		// with them spent. One dropped connection while its bytes went up
+		// stopped it in error at once, and a publish request that failed
+		// waited three minutes where a first failure waits five seconds.
+		var state = transferState(),
+			h = transferHarness( state ),
+			job = { id: 'out', name: 'out.png', state: 'new', attempts: 0,
+				meta: { filename: 'Out.png', description: 'x' } };
+		state.jobs.push( job );
+		state.blobs.out = new NodeFile( [ new Uint8Array( 10 ) ], 'out.png',
+			{ type: 'image/png', lastModified: 1 } );
+		state.transfer = function () {
+			return jqDeferred().reject( 'http', {} ).promise( { abort: function () {} } );
+		};
+		function refused( code ) {
+			return function () {
+				return fakeDeferred().reject( code, {} ).promise( { abort: function () {} } );
+			};
+		}
+		function waits( one ) {
+			return one.retryAt - Date.now();
+		}
+		return [ 1, 2, 3, 4, 5 ].reduce( function ( wait, round ) {
+			return wait.then( function () {
+				job.retryAt = 0;
+				h.prestashJob( job );
+				return eventually( h.idle, 'round ' + round + ' sent ahead' );
+			} );
+		}, Promise.resolve() ).then( function () {
+			assert.deepStrictEqual( [ job.attempts, job.prestashFailed, job.errorCode ],
+				[ 5, true, 'http' ], 'the ladder sending it ahead ends where it always did' );
+			var later = JSON.parse( JSON.stringify( job ) );
+
+			// Published, and the connection drops once while its bytes go up.
+			var dropping = processHarness( { stash: refused( 'http' ) } );
+			dropping.processJob( job );
+			assert.deepStrictEqual( [ job.state, job.attempts ], [ 'new', 1 ],
+				'THE BUG: it stopped in error at its first failure' );
+			assert.ok( waits( job ) > 4000 && waits( job ) <= 5000,
+				'and it waits the first rung, ' + waits( job ) );
+			job.retryAt = 0;
+			dropping.processJob( job );
+			assert.deepStrictEqual( [ job.state, job.attempts ], [ 'new', 2 ],
+				'its own tries are counted, so its ladder ends too' );
+
+			// Its bytes go up, and the publish request itself fails.
+			processHarness( {
+				stash: function () {
+					return fakeDeferred().resolve( { filekey: 'K', warnings: null } )
+						.promise( { abort: function () {} } );
+				},
+				publish: refused( 'http' ),
+				alreadyPublished: function () {
+					return fakeDeferred().resolve( false ).promise();
+				}
+			} ).processJob( later );
+			assert.ok( later.state === 'stashed' && waits( later ) > 4000 &&
+				waits( later ) <= 5000,
+			'THE BUG: a first failure waited three minutes, ' + waits( later ) );
 		} );
 	} );
 
@@ -6019,6 +6278,7 @@ function chunkHarness( state ) {
 	state.timers = [];
 	state.log = [];
 	state.rates = [];
+	state.saved = [];
 	state.now = state.now || 0;
 	state.rows = state.rows || {};
 	state.api = state.api || {
@@ -6060,7 +6320,9 @@ function chunkHarness( state ) {
 		'    uploadErrorText = lib.uploadErrorText;',
 		'var setTimeout = function ( fn, ms ) {',
 		'    state.timers.push( { fn: fn, ms: ms } ); return state.timers.length; };',
-		'function saveJob() {}',
+		// What a tab closed at that moment would read back.
+		'function saveJob( job ) { state.saved.push( { filekey: job.filekey,',
+		'    offset: job.offset, stashedSize: job.stashedSize } ); }',
 		'function logEvent( text, data ) {',
 		'    state.log.push( text + ( data ? " " + JSON.stringify( data ) : "" ) ); }',
 		'function logHeader() {}',
@@ -6193,6 +6455,114 @@ ta( 'a chunk whose answer was lost carries on from where the server says it is',
 					} );
 				} );
 			}, Promise.resolve() );
+		} );
+	} );
+
+ta( 'a big file put together while the tab was closed is not sent again',
+	function () {
+		// Found 2026-10-23. A 2 GB video goes up in pieces that Commons puts
+		// together in its job queue, which takes minutes and writes no
+		// checkpoint. The tab was closed in those minutes, and after the
+		// reload the last piece went again into a session Commons had
+		// finished. It was refused, and the whole file was sent again from
+		// its first byte while the assembled file sat in the stash.
+		var size = 2048 * 1024 * 1024,
+			chunk = 32 * 1024 * 1024,
+			last = size - chunk;
+		/** A record as a reload reads it back, sent ahead of time again. */
+		function reloaded( extra, file ) {
+			var state = { chunk: file ? 5 : chunk,
+					file: file || { size: size, name: 'v.webm', type: 'video/webm' } },
+				h = chunkHarness( state ),
+				job = { id: 'v', name: 'v.webm', state: 'new', attempts: 0, filekey: 'K1',
+					offset: last, stashTotal: size, stashedSize: 0,
+					meta: { filename: 'V.webm', description: 'x' } };
+			Object.keys( extra || {} ).forEach( function ( key ) {
+				job[ key ] = extra[ key ];
+			} );
+			h.prestashJob( job );
+			return { state: state, h: h, job: job };
+		}
+		/** The first thing the transfer does, a question or a piece. */
+		function opening( run ) {
+			return eventually( function () {
+				return run.state.posts.length || run.state.chunks.length;
+			}, 'the transfer to start' ).then( function () {
+				return run.state.posts[ 0 ] ? 'asked ' + run.state.posts[ 0 ].params.filekey :
+					'sent from ' + run.state.chunks[ 0 ].start;
+			} );
+		}
+		var done = reloaded();
+		return opening( done ).then( function ( first ) {
+			assert.strictEqual( first, 'asked K1',
+				'THE BUG: the last piece went again into a finished session' );
+			done.state.posts[ 0 ].answer.resolve( { upload: { result: 'Poll',
+				stage: 'assembling' } } );
+			return eventually( function () {
+				return done.state.timers.length === 1;
+			}, 'the wait while it is put together' );
+		} ).then( function () {
+			done.state.timers.shift().fn();
+			done.state.posts[ 1 ].answer.resolve( { upload: { result: 'Success',
+				stage: 'assembling', filekey: 'K2' } } );
+			return eventually( function () {
+				return done.h.idle() || done.state.chunks.length;
+			}, 'the answer' );
+		} ).then( function () {
+			assert.deepStrictEqual( [ done.state.chunks.length, done.job.state,
+				done.job.filekey, done.job.offset, done.job.stashedSize ],
+			[ 0, 'stashed', 'K2', 0, size ], 'its assembled file is taken as it is' );
+			// Commons removes the session's key once the file is put together,
+			// so a record saved as whole under it points at nothing.
+			var whole = done.state.saved.filter( function ( saved ) {
+				return saved.stashedSize === size;
+			} );
+			assert.ok( whole.length > 0, 'it was saved as whole' );
+			whole.forEach( function ( saved ) {
+				assert.strictEqual( saved.filekey, 'K2',
+					'saved as whole under the key of a session Commons has closed' );
+			} );
+
+			// Still taking pieces, from where the server has got to, which is a
+			// piece further on when an answer was lost before the reload.
+			var taking = reloaded( { offset: last - chunk } );
+			return opening( taking ).then( function () {
+				taking.state.posts[ 0 ].answer.resolve( { upload: { result: 'Continue',
+					stage: 'uploading', offset: last } } );
+				return eventually( function () {
+					return taking.state.chunks.length;
+				}, 'the next piece' );
+			} ).then( function () {
+				assert.deepStrictEqual( [ taking.state.chunks[ 0 ].start,
+					taking.state.chunks[ 0 ].filekey ], [ last, 'K1' ],
+				'a session still taking pieces is carried on' );
+			} );
+		} ).then( function () {
+			// Forgotten, as a session is a day after its last word.
+			var lost = reloaded();
+			return opening( lost ).then( function () {
+				lost.state.posts[ 0 ].answer.reject( 'missingresult',
+					{ error: { code: 'missingresult' } } );
+				return eventually( function () {
+					return lost.h.idle() || lost.state.chunks.length;
+				}, 'the answer' );
+			} ).then( function () {
+				assert.deepStrictEqual( [ lost.state.chunks.length, lost.job.filekey,
+					lost.job.offset, lost.job.state, !!lost.job.prestashFailed ],
+				[ 0, null, 0, 'new', false ],
+				'nothing to carry on into, so the file is sent again, not given up on' );
+			} );
+		} ).then( function () {
+			// Bytes rewritten since the checkpoint are not asked about.
+			return opening( reloaded( { bytesGeneration: 1 } ) ).then( function ( first ) {
+				assert.strictEqual( first, 'sent from 0', 'a file edited since starts again' );
+			} );
+		} ).then( function () {
+			// Nor is a file small enough to be put together in one request.
+			return opening( reloaded( { offset: 15, stashTotal: 40 },
+				{ size: 40, name: 'p.png', type: 'image/png' } ) ).then( function ( first ) {
+				assert.strictEqual( first, 'sent from 15', 'it carries on as it always did' );
+			} );
 		} );
 	} );
 
@@ -17150,6 +17520,9 @@ function runPump( state ) {
 		'function prestashJob( job ) { running++; prestashing[ job.id ] = true;',
 		'    job.state = STATES.UPLOADING; }',
 		'function updateSummary() { state.summaries++; }',
+		// Whether old stashes are still on Commons, which is a request. Only
+		// counted here, so a test can see that the queue asks.
+		'function checkOldStashes() { state.stashChecks = ( state.stashChecks || 0 ) + 1; }',
 		// Taking the published rows off the list is a thing the real queue
 		// asks for and the harness has no list to take them off.
 		'function tidySoon() { state.tidied = ( state.tidied || 0 ) + 1; }',
@@ -19249,6 +19622,8 @@ function pressHarness( state ) {
 		'function saveJob() {}',
 		'function logEvent() {}',
 		'function tidySoon() {}',
+		// A request to Commons, which nothing pressed here is about.
+		'function checkOldStashes() {}',
 		'function updateSummary() {',
 		'    state.drawn.push( sessionLost ? "logged out" : "logged in" );',
 		'    if ( state.redraw ) { state.redraw(); } }',
@@ -21037,10 +21412,16 @@ function fakeIndexedDB( seed ) {
 					return store.rows[ key ];
 				} );
 			},
+			// In key order, as the specification has it. An object store's
+			// records are "sorted according to key in ascending order", and
+			// getAll() takes them from the front of that list. The keys here
+			// are all strings, compared by code unit, which is what sort()
+			// does. Handing them back in the order they were written hid
+			// that a reload sorted the list by file name.
 			getAll: function () {
 				return request( function () {
 					guard( false );
-					return Object.keys( store.rows ).map( function ( k ) {
+					return Object.keys( store.rows ).sort().map( function ( k ) {
 						return store.rows[ k ];
 					} );
 				} );
@@ -21237,6 +21618,75 @@ ta( 'a job record is something the browser can actually store', function () {
 		assert.deepStrictEqual( back[ 0 ].meta.categories, [ 'Cat' ] );
 		assert.deepStrictEqual( back[ 0 ].meta.descriptions,
 			[ { lang: 'en', text: 'x' } ] );
+	} );
+} );
+
+ta( 'the list comes back from a reload in the order it was built', function () {
+	// Found 2026-10-23. A day out was added in the order it was taken, phone
+	// and camera mixed, and numbered 01 to 04 by position. IndexedDB gives
+	// its records back sorted by key, which begins with the file's own name,
+	// so after a reload the list read DSC, DSC, IMG, IMG, and publishing in
+	// the order listed sent 02, 04, 01, 03. Run through the real addFiles,
+	// restoreRemoved, saveJob and loadJobs, over a database that answers in
+	// key order as the browser does.
+	var added = {},
+		adding = addFilesHarness( added );
+	// Written by a version that kept no position, in the order a reload has
+	// been showing them, which is the order of their keys.
+	[ 'Older a.jpg', 'Older b.jpg' ].forEach( function ( name ) {
+		added.jobs.push( { id: name + '|5|1|x', identity: name + '|5|1', name: name,
+			state: 'new', meta: { filename: name } } );
+	} );
+	adding.addFiles( [ photo( 'IMG_20231214_0901.jpg', 10 ), photo( 'DSC_4410.JPG', 20 ),
+		photo( 'IMG_20231214_1130.jpg', 30 ), photo( 'DSC_4433.JPG', 40 ) ] );
+	function listed( list ) {
+		return list.map( function ( job ) {
+			return job.name;
+		} );
+	}
+	function named( name ) {
+		return added.jobs.filter( function ( job ) {
+			return job.name === name;
+		} )[ 0 ];
+	}
+	// Binned as removeJobs() leaves it, with an Undo still on offer.
+	function binned( job ) {
+		var index = added.jobs.indexOf( job );
+		added.pending[ job.id ] = { job: job, file: added.blobs[ job.id ], index: index };
+		job.cancelled = true;
+		delete added.blobs[ job.id ];
+		added.jobs.splice( index, 1 );
+	}
+	// The order they were added in.
+	var built = [ 'Older a.jpg', 'Older b.jpg', 'IMG_20231214_0901.jpg', 'DSC_4410.JPG',
+		'IMG_20231214_1130.jpg', 'DSC_4433.JPG' ];
+
+	// Taken out, a row above it taken out for good, and dragged back in.
+	var taken = named( 'DSC_4410.JPG' );
+	binned( taken );
+	added.jobs.splice( added.jobs.indexOf( named( 'Older a.jpg' ) ), 1 );
+	adding.addFiles( [ photo( 'DSC_4410.JPG', 20 ) ] );
+	built.shift();
+	assert.deepStrictEqual( listed( added.jobs ), built,
+		'THE BUG: Undo put it below the next file, where a reload would not' );
+	// A file added while the last one waits for its Undo goes after it.
+	binned( named( 'DSC_4433.JPG' ) );
+	adding.addFiles( [ photo( 'P1000001.JPG', 50 ) ] );
+	adding.addFiles( [ photo( 'DSC_4433.JPG', 40 ) ] );
+	built.push( 'P1000001.JPG' );
+	assert.deepStrictEqual( listed( added.jobs ), built,
+		'and a file added meanwhile does not take its place' );
+
+	var state = storageState( [] ),
+		store = storageHarness( state );
+	return store.open().then( function () {
+		added.jobs.forEach( function ( job ) {
+			store.saveJob( job );
+		} );
+		return store.loadJobs();
+	} ).then( function ( back ) {
+		assert.deepStrictEqual( listed( back ), built,
+			'THE BUG: the list came back sorted by file name' );
 	} );
 } );
 
