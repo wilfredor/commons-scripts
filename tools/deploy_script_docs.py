@@ -267,6 +267,14 @@ PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[U
 * A file whose early sending was interrupted by a lost connection no longer stops in error at its first failure when you publish it.
 * A large file that Commons finished putting together while the tab was closed is not sent again.
 * A copy panel you closed while the preset editor was open no longer comes back, empty, when you leave the editor.
+* Dragging a preset onto a file applies it, as the presets bar says. Text dragged into a field is inserted.
+* The preset editor keeps a preset's template when it is not one of the four it lists, instead of saving the preset without it.
+* Editing a preset's description keeps its other languages.
+* A preset can no longer be saved with "Another template" chosen and nothing typed in its box.
+* A double click on Save in the preset editor saves once, and a preset made from a file opens as a new preset.
+* When your presets could not be read, the licence list says so, instead of saying it is still reading them.
+* The heading of the presets bar follows the files you tick.
+* Warnings about files held back or stopped are shown as warnings, in yellow.
 
 == 23 October 2026 ==
 * "Publish anyway" on a name that is already taken is offered only when the file there is one you uploaded. A file by somebody else is held back until you rename yours.
