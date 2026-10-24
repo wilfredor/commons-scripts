@@ -106,6 +106,12 @@
 		// How long a published file stays on the list before it is taken off,
 		// when that is switched on. Long enough to see it go green.
 		TIDY_MS = 4000,
+		// How close behind one press of a button a second has to come to be
+		// the other half of a double-click rather than a decision of its own.
+		// Found 2026-10-23. A double-click on Publish started the queue and
+		// paused it again, and one on the bin above the list answered the
+		// question it asks before taking the whole list.
+		DOUBLE_CLICK_MS = 500,
 		// How many of the batch's own categories are offered back for reuse.
 		// A shoot at one event repeats a small set; a queue with fifty
 		// different ones is a queue where the strip is not the answer anyway.
@@ -7483,7 +7489,8 @@
 	 * 2026-10-23. Such a file was sent by the press and left out of the
 	 * count, so the button said "Publish 2 ticked files" and published
 	 * three. Asked of a copy, as goingUp() asks, because drawing a label
-	 * must not move a file.
+	 * must not move a file. With nothing ticked the press sends every such
+	 * file again, so the plain count on the button asks this too.
 	 *
 	 * @param {Object} job
 	 * @return {boolean}
@@ -15601,7 +15608,14 @@
 		// so the label and the tooltip say what pressing it will do. Asking
 		// eligible() said "Nothing is ready yet" of a file whose bytes were
 		// going up ahead of time, over a button that would publish it.
-		var readyToStart = jobs.filter( eligibleSoon ).length,
+		//
+		// While the queue waits it counts the files the press sends again too,
+		// as they will be once back, see goesWhenTicked(). Found 2026-10-23.
+		// With two files ready and three stopped by the storage, the button
+		// said "Publish 2 files" and published five, and with only stopped
+		// files left it said nothing was ready, over a press that published
+		// them instead of saying why.
+		var readyToStart = jobs.filter( paused ? goesWhenTicked : eligibleSoon ).length,
 			selected = selectedJobs().length,
 			withBytes = jobs.filter( function ( j ) {
 				return blobs[ j.id ] && j.state !== STATES.DONE;
@@ -16284,7 +16298,29 @@
 		dlg.startButton = new OO.ui.ButtonWidget( {
 			label: 'Publish', flags: [ 'primary', 'progressive' ]
 		} );
+		// When this press last started or paused the queue, see below.
+		dlg.startButton.flippedAt = 0;
 		dlg.startButton.on( 'click', function () {
+			// The ticks as they were when the button was pressed, read once.
+			// Found 2026-10-23. They were read again after the stopped files
+			// below had been sent again, and each file sent again redraws the
+			// list. With the problem filter on, a file that stops being held is
+			// hidden, and unticked with it, so with only such files ticked the
+			// press found nothing ticked, started the whole queue and published
+			// every file that could go, descriptions copied down and still to be
+			// corrected included.
+			var ticked = paused ? selectedJobs() : [];
+			// The second click of a double-click is not a second decision.
+			// Found 2026-10-23. A double-click on "Publish 300 files" started
+			// the queue and paused it again with one file sent, and one on
+			// Pause, meant to stop a batch, stopped it and started it again at
+			// once. Only a press that would turn the queue straight back is
+			// ignored, so the ticked files, and the report of why nothing can
+			// go, still answer every press.
+			if ( !ticked.length && Date.now() - dlg.startButton.flippedAt < DOUBLE_CLICK_MS &&
+				( !paused || jobs.some( goesWhenTicked ) ) ) {
+				return;
+			}
 			// Files the server stopped go up again on this press, before
 			// anything else is decided. Publish means "send what you can", and
 			// what the storage refused on a bad minute is exactly that: the
@@ -16298,11 +16334,23 @@
 			// said "Publish 2 ticked files" and published four, under a notice
 			// saying the rest of the queue was untouched.
 			if ( paused ) {
-				var ticked = selectedJobs(),
-					again = ticked.length ? ticked.filter( serverStopped ) :
-						jobs.filter( serverStopped );
+				var again = ticked.length ? ticked.filter( serverStopped ) :
+					jobs.filter( serverStopped );
 				if ( again.length ) {
 					again.forEach( sendAgain );
+					// With nothing ticked this press starts the queue, which sends
+					// them in their turn, so the request sendAgain() makes for each
+					// is taken back. Found 2026-10-23. Left standing, it outlived
+					// Pause. The files went on publishing through the waiting
+					// queue, ahead of the files listed above them, which went only
+					// once it was started again. Only what this press asked for,
+					// and a file is asked for only when it can go, which is what
+					// starts the queue below.
+					if ( !ticked.length ) {
+						again.forEach( function ( job ) {
+							job.publishNow = false;
+						} );
+					}
 					mw.notify( 'Sending ' + plural( again.length, 'file', 'files' ) +
 						' again that Commons could not store. This was the ' +
 						'wiki\'s storage, not anything in the file.' );
@@ -16313,9 +16361,10 @@
 			// word as the button beside it, which is two controls for one idea:
 			// "ya para eso existe el boton publish" (2026-09-25). The button
 			// says which of the two it will do, and the bin beside the list
-			// reads the ticks the same way.
-			if ( paused && selectedJobs().length ) {
-				dlg.publishSelectedButton.emit( 'click' );
+			// reads the ticks the same way. The files it is handed are the ones
+			// read at the press, see above.
+			if ( paused && ticked.length ) {
+				dlg.publishSelectedButton.emit( 'click', ticked );
 				return;
 			}
 			// The banner about a dead session says to log in again and press
@@ -16349,6 +16398,7 @@
 				return;
 			}
 			paused = !paused;
+			dlg.startButton.flippedAt = Date.now();
 			pump();
 		} );
 
@@ -16371,7 +16421,7 @@
 		dlg.publishSelectedButton = new OO.ui.ButtonWidget( {
 			label: 'Publish the ticked files'
 		} );
-		dlg.publishSelectedButton.on( 'click', function () {
+		dlg.publishSelectedButton.on( 'click', function ( picked ) {
 			// The user is asking for work again, so the banner about a dead
 			// session is answered by the asking, exactly as Publish answers it,
 			// and before the plan, whether or not anything can go. Found
@@ -16379,7 +16429,9 @@
 			// none of them ready the banner stayed and nothing was sent ahead
 			// of time again.
 			sessionBack();
-			var plan = publishPlan( selectedJobs(), eligibleSoon, STATES ),
+			// `picked` is what Publish read as ticked before it sent any of them
+			// again, which may have taken the ticks off, see there.
+			var plan = publishPlan( picked || selectedJobs(), eligibleSoon, STATES ),
 				going = plan.going,
 				held = plan.held;
 			// Whatever cannot go is marked either way. Flagging only when
@@ -17624,10 +17676,6 @@
 			} ).map( function ( entry ) {
 				return entry.job;
 			} );
-			mw.notify( describeReport( report ), {
-				type: report.noDescription.length ||
-					stopped.length ? 'warn' : 'success'
-			} );
 			// "See the rows" is useless advice in a list of three hundred. Mark
 			// them, take the user to the first one, and offer to hide the rest.
 			var offenders = [].concat( report.unacceptable || [], report.noLicense || [],
@@ -17652,6 +17700,19 @@
 				counted[ job.id ] = true;
 				return first;
 			} );
+			// A warning whenever a file waits for somebody, and plain otherwise,
+			// since this is only said when nothing can go. Found 2026-10-23. It
+			// was green unless a file had no description or had stopped, a rule
+			// from the "Check batch" button, when a clean check deserved it.
+			// Two taken names were answered in green, as if something had gone,
+			// and a list holding only published files was told that everything
+			// was ready to upload. A file whose publish is out is on its way,
+			// which is not a fault.
+			mw.notify( jobs.every( function ( job ) {
+				return job.state === STATES.DONE;
+			} ) ? 'Every file on this list is published already, so there is ' +
+				'nothing left to send.' : describeReport( report ),
+			offenders.length || report.notLoaded.length ? { type: 'warn' } : {} );
 			markOffenders( offenders );
 			// Only the row it takes you to. Opening all of them meant that a
 			// batch where every file lacked a licence answered one press of
@@ -18429,8 +18490,17 @@
 				}
 				if ( !dlg.headRemoveAll.confirming ) {
 					dlg.headRemoveAll.confirming = true;
+					dlg.headRemoveAll.askedAt = Date.now();
 					dlg.headRemoveAll.timer = setTimeout( unaskRemoveList, 6000 );
 					updateSummary();
+					return;
+				}
+				// The second click of a double-click is part of the press that
+				// asked, not the answer to it. Found 2026-10-23. A double-click,
+				// a habit many people have with any button, asked and answered
+				// in one gesture, and the whole list went before the question
+				// could be read, with only the Undo of a passing notice left.
+				if ( Date.now() - dlg.headRemoveAll.askedAt < DOUBLE_CLICK_MS ) {
 					return;
 				}
 				unaskRemoveList();
@@ -18546,7 +18616,26 @@
 					text: text(),
 					summary: 'New section from the batch upload tool',
 					formatversion: 2
-				} ).then( function () {
+				} ).then( function ( data ) {
+					// An edit Commons did not make can come back as an answer
+					// rather than an error. Found 2026-10-23. When ConfirmEdit
+					// asks for a CAPTCHA, the answer says so with no error in it,
+					// mw.Api resolves it, and the panel said "Posted. Thank you."
+					// and closed over a report that was never saved, which the
+					// next opening of the panel then emptied. So only a saved
+					// edit counts as posted, and anything else is kept as a
+					// refusal is.
+					var edit = data && data.edit || {};
+					if ( edit.result !== 'Success' ) {
+						send.setDisabled( false ).setLabel( 'Send it' );
+						bodyField.setErrors( [ ( edit.captcha ?
+							'Commons asked for a CAPTCHA before saving it, and this ' +
+								'panel cannot show one' :
+							'Commons did not save the edit (' + ( edit.result || 'no answer' ) +
+								')' ) + '. Nothing was posted, and what you wrote is still ' +
+							'here, to post by hand as a new section of ' + REPORT_PAGE + '.' ] );
+						return;
+					}
 					dlg.$report.hide();
 					var said = $( '<span>' ).append(
 						document.createTextNode( 'Posted. Thank you. ' ),
@@ -19661,6 +19750,7 @@
 			stashExceptionRetryable: stashExceptionRetryable,
 			serverStopped: serverStopped,
 			CHUNK_CHOICES: CHUNK_CHOICES,
+			DOUBLE_CLICK_MS: DOUBLE_CLICK_MS,
 			partialStash: partialStash,
 			uploadErrorText: uploadErrorText,
 			plainWikitext: plainWikitext,

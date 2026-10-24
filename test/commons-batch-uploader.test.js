@@ -14716,6 +14716,7 @@ function filterHarness( state ) {
 	}
 	state.saved = [];
 	state.notices = [];
+	state.kinds = [];
 	state.timers = [];
 	state.expanded = [];
 	state.document = { activeElement: null };
@@ -14728,8 +14729,9 @@ function filterHarness( state ) {
 		window: { getSelection: function () {
 			return { removeAllRanges: function () {} };
 		} },
-		mw: { notify: function ( text ) {
+		mw: { notify: function ( text, options ) {
 			state.notices.push( String( text ) );
+			state.kinds.push( ( options && options.type ) || 'plain' );
 		} },
 		setTimeout: function ( fn ) {
 			state.timers.push( fn );
@@ -14974,11 +14976,17 @@ t( 'the toolbar says the four things it can do, and nothing twice', function () 
 		assert.ok( bar.indexOf( kept ) !== -1, 'the toolbar holds ' + kept );
 	} );
 
-	// Publish reads the ticks, which is what the menu entry did.
+	// Publish reads the ticks, which is what the menu entry did. Once, at the
+	// press, and those are the files it hands on, because sending the stopped
+	// ones again can take the ticks off. See "a press with the problem filter
+	// on publishes the files it was pressed for, and the queue keeps waiting".
 	var click = source.slice( source.indexOf( "dlg.startButton.on( 'click'" ),
-		source.indexOf( "dlg.startButton.on( 'click'" ) + 1800 );
-	assert.ok( /paused && selectedJobs\(\)\.length[\s\S]{0,120}publishSelectedButton\.emit/
-		.test( click ), 'with files ticked, Publish publishes those' );
+		source.indexOf( 'dlg.publishSelectedButton = new' ) );
+	assert.ok( /\n\t\t\tvar ticked = paused \? selectedJobs\(\) : \[\];\n/.test( click ) &&
+		/\n\t\t\tif \( paused && ticked\.length \) \{\n\t\t\t\tdlg\.publishSelectedButton\.emit\( 'click', ticked \);\n/
+			.test( click ), 'with files ticked, Publish publishes those' );
+	assert.strictEqual( ( click.match( /selectedJobs\(\)/g ) || [] ).length, 1,
+		'and reads them nowhere else' );
 	assert.ok( /'Publish ' \+ plural\( tickedGo, 'ticked file' \)/.test( source ) &&
 		/'Publish the ticked files'/.test( source ),
 	'and says so before it is pressed, with the number that will actually go' );
@@ -15072,6 +15080,155 @@ t( 'a report costs one field, and carries everything else folded',
 		assert.ok( /swallows the/.test( lib.reportBodyProblem( 'a {{ that never closes' ) ) );
 		assert.ok( lib.reportBodyProblem( 'the [[ and ]] balance here fine' ) === null );
 		assert.ok( /never closes with/.test( lib.reportBodyProblem( '{|\nrow\nmore text here' ) ) );
+	} );
+
+/*
+ * The report panel, run rather than read.
+ *
+ * openReport() is cut out of the workspace. The widgets it builds are
+ * stand-ins that keep what they are told, jQuery is a stand-in whose nodes
+ * chain and remember whether they are shown and what text went into them,
+ * and the wiki's answer to Send is the test's to give, through the Deferred
+ * left in state.answer.
+ */
+function reportHarness( state ) {
+	var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+		from = source.indexOf( '\t\tfunction openReport() {' ),
+		to = source.indexOf( '\t\tdlg.$listHead = $( \'<div>\' )' );
+	assert.ok( from !== -1 && to > from, 'could not cut openReport' );
+	state.notices = [];
+	function $() {
+		var node = { shown: false, said: '' };
+		node[ 0 ] = { node: node, scrollIntoView: function () {} };
+		[ 'addClass', 'attr', 'empty' ].forEach( function ( name ) {
+			node[ name ] = function () {
+				return node;
+			};
+		} );
+		node.text = function ( text ) {
+			node.said += text;
+			return node;
+		};
+		node.append = function () {
+			[].slice.call( arguments ).forEach( function ( part ) {
+				node.said += typeof part === 'string' ? part : ( part && part.said ) || '';
+			} );
+			return node;
+		};
+		node.show = function () {
+			node.shown = true;
+			return node;
+		};
+		node.hide = function () {
+			node.shown = false;
+			return node;
+		};
+		node.is = function () {
+			return node.shown;
+		};
+		return node;
+	}
+	function Widget( config ) {
+		var widget = this;
+		widget.label = ( config || {} ).label;
+		widget.disabled = false;
+		widget.errors = [];
+		widget.$element = $();
+		widget.on = function ( name, fn ) {
+			widget.pressed = fn;
+			return widget;
+		};
+		widget.setDisabled = function ( on ) {
+			widget.disabled = on;
+			return widget;
+		};
+		widget.setLabel = function ( label ) {
+			widget.label = label;
+			return widget;
+		};
+		widget.setErrors = function ( errors ) {
+			widget.errors = errors;
+			return widget;
+		};
+		widget.getValue = function () {
+			return state.body;
+		};
+		widget.focus = function () {};
+		if ( widget.label === 'Send it' ) {
+			state.send = widget;
+		}
+	}
+	var ui = {
+			ButtonWidget: Widget, MultilineTextInputWidget: Widget, FieldsetLayout: Widget,
+			FieldLayout: function ( input, config ) {
+				Widget.call( this, config );
+				state.field = this;
+			}
+		},
+		api = { postWithEditToken: function ( params ) {
+			state.posted = params;
+			state.answer = fakeDeferred();
+			return state.answer.promise();
+		} },
+		mw = {
+			notify: function ( content ) {
+				state.notices.push( content && content.node ? content.node.said : String( content ) );
+			},
+			util: { getUrl: function ( title ) {
+				return '/wiki/' + title;
+			} }
+		};
+	return new Function( 'state', 'lib', '$', 'OO', 'api', 'mw', 'document', [
+		'var dlg = { $report: $() }, REPORT_PAGE = "User talk:Example/tool",',
+		'    REPORT_LOG_LINES = 40, logLines = [], consoleErrors = [],',
+		'    reportHeading = lib.reportHeading, reportBodyProblem = lib.reportBodyProblem,',
+		'    buildReportWikitext = lib.buildReportWikitext,',
+		'    uploadErrorText = lib.uploadErrorText;',
+		'function reportFacts() { return "facts"; }',
+		source.slice( from, to ),
+		'return { open: openReport, shown: function () { return dlg.$report.shown; },',
+		'    send: function () { state.send.pressed(); } };'
+	].join( '\n' ) )( state, lib, $, { ui: ui }, api, mw, { createTextNode: function ( text ) {
+		return text;
+	} } );
+}
+
+t( 'a report Commons answers with a CAPTCHA is not called posted, and stays on screen',
+	function () {
+		// Found 2026-10-23. When ConfirmEdit asks for a CAPTCHA, the edit API
+		// answers with the CAPTCHA, result Failure and no error, so mw.Api
+		// resolves. Send took any answer for a saved edit, said "Posted. Thank
+		// you." and hid the panel over a report that was never saved, and the
+		// next opening of the panel emptied it. On Commons that is an account
+		// that cannot skip one writing an HTML link, or an abuse filter that
+		// asks for one.
+		var state = { body: 'The bin took the wrong files after a rename.' },
+			h = reportHarness( state );
+		h.open();
+		h.send();
+		assert.deepStrictEqual( [ state.send.disabled, state.posted.section ], [ true, 'new' ],
+			'Send waits for the answer, so it cannot post twice' );
+		state.answer.resolve( { edit: { captcha: { type: 'image', mime: 'image/png',
+			id: '17', url: '/w/index.php?title=Special:Captcha/image&wpCaptchaId=17' },
+		result: 'Failure' } } );
+		assert.deepStrictEqual( [ h.shown(), state.notices, state.send.disabled, state.send.label ],
+			[ true, [], false, 'Send it' ], 'THE BUG: it said "Posted. Thank you." and closed' );
+		assert.ok( /CAPTCHA/.test( state.field.errors[ 0 ] ) &&
+			/Nothing was posted, and what you wrote is still here/.test( state.field.errors[ 0 ] ),
+		'it says Commons asked for a CAPTCHA, and that the text is still here' );
+		// Any other answer that is not a saved edit stays the same way.
+		h.send();
+		state.answer.resolve( { edit: { result: 'Failure' } } );
+		assert.deepStrictEqual( [ h.shown(), state.notices, state.send.disabled ], [ true, [], false ],
+			'any answer that is not a saved edit stays as well' );
+		assert.ok( /did not save the edit \(Failure\)\. Nothing was posted/.test( state.field.errors[ 0 ] ),
+			'and says so' );
+		// A saved one is posted, as before.
+		h.send();
+		state.answer.resolve( { edit: { result: 'Success', newrevid: 1234 } } );
+		assert.deepStrictEqual( [ h.shown(), state.notices ],
+			[ false, [ 'Posted. Thank you. Open the thread' ] ], 'a saved edit is posted, as before' );
 	} );
 
 t( 'a signature typed on the first line stays out of the heading', function () {
@@ -15496,7 +15653,9 @@ t( 'a file removed while publishing is really stopped', function () {
  * beside it that it calls, and with the real beyondRecall(), whose map of
  * the requests that are out is state.sent. removeJobs() is a stand-in that
  * takes the files off the list and keeps the label it was given, and the
- * ticks are the test's to set in state.ticked.
+ * ticks are the test's to set in state.ticked. The clock moves a second
+ * between two presses, which is two decisions made a moment apart, unless
+ * the test says how long after the last one a press comes.
  */
 function headBinHarness( state ) {
 	var source = fs.readFileSync(
@@ -15510,8 +15669,13 @@ function headBinHarness( state ) {
 	state.removed = [];
 	state.notices = [];
 	state.ticked = state.ticked || [];
-	return new Function( 'state', 'lib', [
+	var now = 0,
+		clock = { now: function () {
+			return now;
+		} };
+	var bin = new Function( 'state', 'lib', 'Date', [
 		'var STATES = lib.STATES, plural = lib.plural, jobs = state.jobs,',
+		'    DOUBLE_CLICK_MS = lib.DOUBLE_CLICK_MS,',
 		'    publishSent = state.sent, handler = null,',
 		'    dlg = { headRemoveAll: { on: function ( name, fn ) { handler = fn; } } },',
 		'    mw = { notify: function ( text ) { state.notices.push( String( text ) ); } };',
@@ -15525,8 +15689,16 @@ function headBinHarness( state ) {
 		cut( '\tfunction beyondRecall( job ) {', '\t/**\n\t * What went wrong, in words.' ),
 		cut( '\t\tdlg.headRemoveAll.confirming = false;',
 			'\t\t/*\n\t\t * Report a problem, from inside the thing that has it.' ),
-		'return { press: function () { handler(); } };'
-	].join( '\n' ) )( state, lib );
+		'return { press: function () { handler(); },',
+		'    asking: function () { return dlg.headRemoveAll.confirming; } };'
+	].join( '\n' ) )( state, lib, clock );
+	return {
+		press: function ( after ) {
+			now += after === undefined ? 1000 : after;
+			bin.press();
+		},
+		asking: bin.asking
+	};
 }
 
 t( 'a file Commons is already publishing stays on the list', function () {
@@ -15608,6 +15780,35 @@ t( 'a file Commons is already publishing stays on the list', function () {
 	assert.strictEqual( ( counts.match(
 		/\t\t\t\t\treturn j\.state !== STATES\.DONE && !beyondRecall\( j \);\n/g ) ||
 		[] ).length, 2, 'and "take all N" counts only what it takes' );
+} );
+
+t( 'a double-click on the bin asks before taking the whole list, and does not answer', function () {
+	// Found 2026-10-23. With nothing ticked the bin asks before it takes the
+	// whole list, and a double-click, which many people give any button,
+	// asked and answered in one gesture. A hundred and fifty files went before
+	// the question could be read, with the Undo of a passing notice the only
+	// way back.
+	var list = [];
+	for ( var i = 0; i < 150; i++ ) {
+		list.push( { id: 'f' + i, state: 'new' } );
+	}
+	var state = { jobs: list, sent: {} },
+		bin = headBinHarness( state );
+	bin.press();
+	bin.press( 120 );
+	bin.press( 120 );
+	assert.deepStrictEqual( [ state.removed, bin.asking() ], [ [], true ],
+		'THE BUG: the second click took the whole list' );
+	bin.press( 1500 );
+	assert.deepStrictEqual( [ state.removed, bin.asking() ],
+		[ [ 'the whole list, 150 files' ], false ], 'a second press a moment later is the answer' );
+
+	// Ticked files still go at the first press.
+	var few = { jobs: [ { id: 'a', state: 'new' }, { id: 'b', state: 'new' } ], sent: {} },
+		head = headBinHarness( few );
+	few.ticked = [ few.jobs[ 0 ] ];
+	head.press();
+	assert.deepStrictEqual( few.removed, [ '1 file from the list' ] );
 } );
 
 t( 'a row put back with Undo is not published by the attempt it was taken from',
@@ -18961,8 +19162,10 @@ t( 'the ticked files action is wired to that plan and to nothing else',
 			source.indexOf( 'dlg.copyPanel = new CopyPanel' ) );
 		assert.ok( handler.length > 400 && handler.length < 4000,
 			'the slice must hold the handler and stop after it' );
-		assert.ok( /publishPlan\( selectedJobs\(\), eligibleSoon, STATES \)/.test( handler ),
-			'it acts on the ticked files, worked out by the tested plan' );
+		// The files Publish read as ticked when it hands them over, since
+		// sending the stopped ones again can take the ticks off them.
+		assert.ok( /publishPlan\( picked \|\| selectedJobs\(\), eligibleSoon, STATES \)/
+			.test( handler ), 'it acts on the ticked files, worked out by the tested plan' );
 		assert.ok( /going = plan\.going/.test( handler ) &&
 			/going\.forEach\( function \( job \) \{[\s\S]{0,40}job\.publishNow = true/
 				.test( handler ),
@@ -18984,10 +19187,15 @@ t( 'the ticked files action is wired to that plan and to nothing else',
  * what a press sends was only ever read off the source. They are cut out of
  * it here with the queue they drive, the cuts runPump() makes, and a press
  * runs the real handlers on the real queue. A publish lands at once, so a
- * press is followed to the end of what it asked for. The screen is stand-ins
- * that remember the notices, the batch report, and whether the login was
- * lost each time the summary was drawn, since that is where the banner about
- * it is drawn.
+ * press is followed to the end of what it asked for, unless state.slow
+ * holds it open until the test lands it. The screen is stand-ins that
+ * remember the notices, the batch report, and whether the login was lost
+ * each time the summary was drawn, since that is where the banner about it
+ * is drawn. Drawing it also runs state.redraw, where a test puts what the
+ * real summary does to the ticks, and the Publish button itself is drawn by
+ * the lines of updateSummary() that draw it. The clock is the real one
+ * unless the test holds it in state.now, and the ticks are state.ticked, or
+ * whatever state.selected answers.
  */
 function pressHarness( state ) {
 	var source = fs.readFileSync(
@@ -19002,7 +19210,10 @@ function pressHarness( state ) {
 	state.published = [];
 	state.drawn = [];
 	state.reported = 0;
-	return new Function( 'state', 'lib', [
+	var clock = { now: function () {
+		return state.now === undefined ? Date.now() : state.now;
+	} };
+	return new Function( 'state', 'lib', 'Date', [
 		'var jobs = state.jobs, blobs = state.blobs, paused = state.paused,',
 		'    sessionLost = !!state.sessionLost, running = 0, CONCURRENCY = 3,',
 		'    upgradedElsewhere = !!state.upgradedElsewhere,',
@@ -19011,6 +19222,7 @@ function pressHarness( state ) {
 		'    publishedSinceStart = false, publishedThisRun = {}, askedNow = {},',
 		'    retryable = lib.retryable, stashNotFound = lib.stashNotFound,',
 		'    fullyStashed = lib.fullyStashed, plural = lib.plural,',
+		'    summaryText = lib.summaryText, DOUBLE_CLICK_MS = lib.DOUBLE_CLICK_MS,',
 		'    setTimeout = function () { return 1; },',
 		'    mw = { notify: function ( text ) { state.notices.push( String( text ) ); } };',
 		'function prestashWanted() { return !!state.prestash; }',
@@ -19018,27 +19230,54 @@ function pressHarness( state ) {
 		'function licenseWikitext( meta ) { return meta.licence || meta.raw; }',
 		'function hasDescription( meta ) { return !!meta.description; }',
 		'function missingLanguages() { return []; }',
-		'function setState( job, to ) { job.state = to; }',
+		// The real one draws the summary, as each file changes.
+		'function setState( job, to ) { job.state = to; updateSummary(); }',
 		'function saveJob() {}',
 		'function logEvent() {}',
 		'function tidySoon() {}',
 		'function updateSummary() {',
-		'    state.drawn.push( sessionLost ? "logged out" : "logged in" ); }',
+		'    state.drawn.push( sessionLost ? "logged out" : "logged in" );',
+		'    if ( state.redraw ) { state.redraw(); } }',
 		'function processJob( job ) { state.published.push( job.id );',
-		'    job.publishNow = false; job.state = STATES.DONE; }',
+		'    job.publishNow = false;',
+		'    if ( state.slow ) { running++; job.state = STATES.PUBLISHING; return; }',
+		'    job.state = STATES.DONE; }',
 		'function prestashJob( job ) { running++; prestashing[ job.id ] = true;',
 		'    job.state = STATES.UPLOADING; }',
-		'function selectedJobs() { return jobs.filter( function ( job ) {',
-		'    return ( state.ticked || [] ).indexOf( job.id ) !== -1; } ); }',
+		'function selectedJobs() { if ( state.selected ) { return state.selected(); }',
+		'    return jobs.filter( function ( job ) {',
+		'        return ( state.ticked || [] ).indexOf( job.id ) !== -1; } ); }',
 		'function reportWhyNothingGoes() { state.reported++; }',
 		'function markOffenders() {}',
 		'function focusJob() {}',
-		// A button keeps the handler it is given, and emitting runs it.
+		// A button keeps the handler it is given, and emitting runs it with
+		// what was emitted alongside, as OOUI does.
 		'var OO = { ui: { ButtonWidget: function () {',
 		'    var button = this;',
 		'    button.on = function ( name, fn ) { button.press = fn; };',
-		'    button.emit = function () { button.press(); }; } } };',
+		'    button.emit = function () {',
+		'        button.press.apply( button, [].slice.call( arguments, 1 ) ); }; } } };',
 		'var dlg = { startButton: new OO.ui.ButtonWidget() };',
+		// Publish as updateSummary() draws it, from its own lines. The counting
+		// at its top and the label at its end, since what lies between is other
+		// buttons.
+		'var button = { label: "", title: "",',
+		'    setDisabled: function () { return button; },',
+		'    setTitle: function ( title ) { button.title = title; return button; },',
+		'    setLabel: function ( label ) { button.label = label; return button; },',
+		'    setFlags: function () { return button; } };',
+		'var drawButton = ( function () {',
+		'    var dialog = { summary: { setLabel: function () {} }, startButton: button },',
+		'        copyAlone = true;',
+		'    function tallyCauses() {}',
+		'    function markHeldBack() {}',
+		'    return function () {',
+		cut( '\t\tif ( !dialog || !dialog.summary ) {', '\t\tif ( dialog.reconnectButton ) {' ),
+		cut( '\t\tvar tickedGo = paused && selected ?',
+			'\t/*\n\t * The workspace is built into a REAL PAGE' ),
+		'} )();',
+		cut( '\tfunction needsDescription( job ) {',
+			'\t/**\n\t * Whether a list of descriptions says nothing' ),
 		cut( '\tfunction stashEligible( job ) {', '\t/**\n\t * Send one file to the stash' ),
 		cut( '\tfunction notReadyReason( job ) {', '\tfunction ready( job ) {' ),
 		cut( '\tfunction ready( job ) {', '\tfunction pump() {' ),
@@ -19050,11 +19289,18 @@ function pressHarness( state ) {
 		cut( '\t\tdlg.startButton.on( \'click\', function () {',
 			'\t\tdlg.copyPanel = new CopyPanel();' ),
 		'return { press: function () { dlg.startButton.emit( "click" ); },',
-		'    goesWhenTicked: goesWhenTicked,',
+		'    goesWhenTicked: goesWhenTicked, eligibleSoon: eligibleSoon,',
 		'    paused: function () { return paused; },',
 		'    sessionLost: function () { return sessionLost; },',
-		'    sentAhead: function () { return Object.keys( prestashing ); } };'
-	].join( '\n' ) )( state, lib );
+		'    sentAhead: function () { return Object.keys( prestashing ); },',
+		'    asked: function () { return jobs.filter( function ( job ) {',
+		'        return job.publishNow; } ).map( function ( job ) { return job.id; } ); },',
+		'    button: function () { drawButton(); return { label: button.label,',
+		'        title: button.title }; },',
+		'    land: function ( id ) {',
+		'        jobs.filter( function ( job ) { return job.id === id; } )[ 0 ].state = STATES.DONE;',
+		'        running--; pump(); } };'
+	].join( '\n' ) )( state, lib, clock );
 }
 
 /** A file the storage stopped in an earlier run, waiting in ERROR. */
@@ -19134,6 +19380,187 @@ t( 'Publish with files ticked sends again only the ticked files the storage stop
 		assert.ok( /^Sending 2 files again that Commons could not store/.test( whole.notices[ 0 ] ),
 			whole.notices.join( ' | ' ) );
 	} );
+
+t( 'a press with the problem filter on publishes the files it was pressed for, and the queue keeps waiting',
+	function () {
+		// Found 2026-10-23. Two files described by a copy still to be
+		// corrected, one with no description, and two stopped by the storage.
+		// With the problem filter on, the two stopped files were ticked and the
+		// button said "Publish 2 ticked files". Each one sent again redrew the
+		// list, the filter hid and unticked it once it was no longer held, and
+		// the press, reading the ticks again, found none. It started the queue,
+		// and every file that could go was published.
+		//
+		// The filter, the box above the list and the rows are the real ones,
+		// run on the same files as the real Publish, and a redraw does what
+		// updateSummary() does with them, the files held being the ones the
+		// real queue says cannot go.
+		function underFilter( files ) {
+			var batch = pumpState( files, true ),
+				h = pressHarness( batch ),
+				f = filterHarness( { jobs: files } );
+			batch.selected = function () {
+				return files.filter( function ( job ) {
+					return f.rows[ job.id ].check.isSelected();
+				} );
+			};
+			batch.redraw = function () {
+				files.forEach( function ( job ) {
+					job.ok = h.eligibleSoon( job );
+				} );
+				f.redraw();
+			};
+			batch.redraw();
+			f.dlg.onlyProblems.setValue( true );
+			return { batch: batch, h: h, f: f };
+		}
+		function undescribed( id ) {
+			var job = pumpFile( id );
+			job.meta.description = '';
+			return job;
+		}
+		var b = underFilter( [ pumpFile( 'd1' ), pumpFile( 'd2' ), undescribed( 'u1' ),
+			storageStopped( 's1' ), storageStopped( 's2' ) ] );
+		assert.deepStrictEqual( b.f.shown(), [ 'u1', 's1', 's2' ] );
+		b.f.rows.s1.check.press();
+		b.f.rows.s2.check.press();
+		b.h.press();
+		assert.deepStrictEqual( [ b.batch.published, b.h.paused() ], [ [ 's1', 's2' ], true ],
+			'THE BUG: the queue started, and d1 and d2 went with them' );
+		assert.deepStrictEqual( [ b.batch.notices.slice( 1 ), b.f.ticked(), b.f.shown() ],
+			[ [ 'Publishing 2 ticked files. The rest of the queue is untouched.' ], [], [ 'u1' ] ],
+			'it says what it did, and the filter still unticks what it hides' );
+
+		// The box above the list, and the stopped files the only ones held. The
+		// filter switches itself off at the last one sent again, and resetting
+		// the box took every tick with it.
+		var e = underFilter( [ pumpFile( 'd1' ), pumpFile( 'd2' ),
+			storageStopped( 's1' ), storageStopped( 's2' ) ] );
+		e.f.dlg.headSelectAll.press();
+		assert.deepStrictEqual( e.f.ticked(), [ 's1', 's2' ] );
+		e.h.press();
+		assert.deepStrictEqual( [ e.batch.published, e.h.paused(), e.f.dlg.onlyProblems.getValue() ],
+			[ [ 's1', 's2' ], true, false ], 'THE BUG: d1 and d2 went too' );
+
+		// A stopped file ticked with one that cannot go. The notice is about
+		// the files that were ticked, not the ones still ticked afterwards.
+		var m = underFilter( [ pumpFile( 'd1' ), undescribed( 'u1' ), storageStopped( 's1' ) ] );
+		m.f.rows.u1.check.press();
+		m.f.rows.s1.check.press();
+		m.h.press();
+		assert.deepStrictEqual( [ m.batch.published, m.h.paused(), m.batch.notices.slice( 1 ) ],
+			[ [ 's1' ], true, [ 'Publishing 1 ticked file. 1 ticked file cannot go yet and is ' +
+				'marked below. The rest of the queue is untouched.' ] ],
+			'THE BUG: "None of the ticked files can go yet", as s1 went' );
+	} );
+
+t( 'Pause stops the files Publish sent again, and they go in their place in the list',
+	function () {
+		// Found 2026-10-23. Nothing ticked, the files published in the order
+		// they are listed, and two of six stopped by the storage. Publish sent
+		// the two again, asking for each by name as Retry does, and started
+		// the queue. Pause, pressed while the first file was being published,
+		// left them asked for, and a file asked for goes through a waiting
+		// queue, so they went on publishing ahead of the two files listed above
+		// them, which went only once the queue was started again.
+		var files = [ pumpFile( 'a' ), pumpFile( 'b' ), pumpFile( 'c' ),
+				storageStopped( 's1' ), storageStopped( 's2' ), pumpFile( 'd' ) ],
+			batch = pumpState( files, true ),
+			h = pressHarness( batch ),
+			landed = 0;
+		function landAll() {
+			while ( landed < batch.published.length ) {
+				h.land( batch.published[ landed++ ] );
+			}
+		}
+		batch.slow = true;
+		batch.now = Date.now();
+		h.press();
+		assert.deepStrictEqual( [ batch.published, h.paused(), h.asked() ], [ [ 'a' ], false, [] ],
+			'the queue sends them in their turn, so they are not asked for as well' );
+		batch.now += 2000;
+		h.press();
+		landAll();
+		assert.deepStrictEqual( [ batch.published, h.paused() ], [ [ 'a' ], true ],
+			'THE BUG: s1 and s2 went on publishing after Pause' );
+		batch.now += 2000;
+		h.press();
+		landAll();
+		assert.deepStrictEqual( batch.published, [ 'a', 'b', 'c', 's1', 's2', 'd' ],
+			'started again, the batch goes in the order it is listed' );
+
+		// A file asked for by name before the press is still asked for after
+		// it, Pause or not. That is Retry and "Publish anyway", and the press
+		// takes back only what it asked for itself.
+		var retried = pumpFile( 'r', { publishNow: true } ),
+			mixed = pumpState( [ pumpFile( 'e' ), retried, storageStopped( 's3' ) ], true ),
+			g = pressHarness( mixed );
+		mixed.slow = true;
+		mixed.now = Date.now();
+		g.press();
+		mixed.now += 2000;
+		g.press();
+		g.land( 'e' );
+		assert.deepStrictEqual( [ mixed.published, g.paused(), g.asked() ], [ [ 'e', 'r' ], true, [] ],
+			'the file asked for by name went through the waiting queue, as it always did' );
+	} );
+
+t( 'a double-click on Publish, or on Pause, is one press', function () {
+	// Found 2026-10-23. Three hundred files described and the queue waiting.
+	// A double-click on "Publish 300 files" started the queue with the first
+	// click and paused it again with the second, so one file went and the
+	// rest waited for whoever came back to the batch. A double-click on Pause,
+	// meant to stop a running batch, stopped it and started it again at once.
+	function slowBatch( ids ) {
+		var batch = pumpState( ids.map( function ( id ) {
+			return pumpFile( id );
+		} ), true );
+		batch.slow = true;
+		return batch;
+	}
+	var at = Date.now(),
+		go = slowBatch( [ 'f0', 'f1', 'f2' ] ),
+		h = pressHarness( go );
+	go.now = at;
+	h.press();
+	go.now = at + 150;
+	h.press();
+	assert.deepStrictEqual( [ h.paused(), go.published ], [ false, [ 'f0' ] ],
+		'THE BUG: the second click paused it again' );
+	h.land( 'f0' );
+	assert.deepStrictEqual( go.published, [ 'f0', 'f1' ], 'and the batch goes on' );
+
+	// Pause a moment after Publish is a decision of its own, and its
+	// double-click is one press too.
+	var stop = slowBatch( [ 'g0', 'g1', 'g2', 'g3' ] ),
+		p = pressHarness( stop );
+	stop.now = at;
+	p.press();
+	stop.now = at + 2000;
+	p.press();
+	stop.now = at + 2150;
+	p.press();
+	assert.strictEqual( p.paused(), true, 'THE BUG: the second click started it again' );
+	p.land( 'g0' );
+	assert.deepStrictEqual( stop.published, [ 'g0' ], 'and nothing more goes' );
+	// A press that publishes the ticked files is never lost, however soon.
+	stop.ticked = [ 'g3' ];
+	stop.now = at + 2250;
+	p.press();
+	assert.deepStrictEqual( [ stop.published, p.paused() ], [ [ 'g0', 'g3' ], true ],
+		'the ticked file goes, and the queue keeps waiting' );
+
+	// Nor is one that has nothing to send. It says why, as any press does.
+	var out = pumpFile( 'o', { state: PUMP_STATES.PUBLISHING } ),
+		last = pumpState( [ out ], false ),
+		g = pressHarness( last );
+	last.now = at;
+	g.press();
+	last.now = at + 150;
+	g.press();
+	assert.deepStrictEqual( [ g.paused(), last.reported ], [ true, 1 ],
+		'the second click of a double-click on Pause, with nothing left to send' );
+} );
 
 t( 'a file just copied onto is waited for, not left behind', function () {
 	// The action is pressed straight after copying a description down a group,
@@ -19272,8 +19699,11 @@ t( 'a file still being sent ahead of time is published by Publish, not called on
 			source.indexOf( 'dlg.publishSelectedButton = new' ) );
 		assert.ok( /if \( paused && jobs\.length && !jobs\.filter\( eligibleSoon \)\.length \) \{\s*reportWhyNothingGoes\(\);/
 			.test( click ), 'Publish reports only when nothing can go soon' );
-		assert.ok( /var readyToStart = jobs\.filter\( eligibleSoon \)\.length/.test( source ),
-			'and says how many will go, the same way' );
+		// The files the press sends again first are counted as they will be once
+		// back, see "Publish counts the files it sends again, and says nothing
+		// is ready only when nothing would go".
+		assert.ok( /var readyToStart = jobs\.filter\( paused \? goesWhenTicked : eligibleSoon \)\.length/
+			.test( source ), 'and says how many will go, the same way' );
 	} );
 
 t( 'a standing request to publish does not survive a reload', function () {
@@ -19652,6 +20082,42 @@ t( 'the main action is named after what it does to the files', function () {
 	assert.ok( !/press Start queue/.test( source ) && !/'Start queue'/.test( source ),
 		'an interface that renames a button must rename what it calls it' );
 } );
+
+t( 'Publish counts the files it sends again, and says nothing is ready only when nothing would go',
+	function () {
+		// Found 2026-10-23. Two files ready and three stopped by the storage,
+		// nothing ticked. The button said "Publish 2 files", and the press sent
+		// the three again, started the queue and published five. With only
+		// stopped files left it said "Nothing is ready yet. Pressing this says
+		// what is holding each file back", and the press published them.
+		function drawnThenPressed( list ) {
+			var batch = pumpState( list, true ),
+				h = pressHarness( batch ),
+				before = h.button();
+			h.press();
+			return [ before.label, before.title, batch.published, batch.reported ];
+		}
+		assert.deepStrictEqual( drawnThenPressed( [ pumpFile( 'r1' ), pumpFile( 'r2' ),
+			storageStopped( 's1' ), storageStopped( 's2' ), storageStopped( 's3' ) ] ),
+		[ 'Publish 5 files', '', [ 'r1', 'r2', 's1', 's2', 's3' ], 0 ], 'THE BUG: it said 2' );
+		assert.deepStrictEqual( drawnThenPressed( [ storageStopped( 's1' ),
+			storageStopped( 's2' ) ] ), [ 'Publish 2 files', '', [ 's1', 's2' ], 0 ],
+		'THE BUG: "Nothing is ready yet" over a press that published both' );
+		// One that would still be held once back is not counted, and when
+		// nothing at all would go, the press says why, as the title promised.
+		var bare = storageStopped( 'sx' ),
+			alone = storageStopped( 'sy' );
+		bare.meta.description = alone.meta.description = '';
+		assert.deepStrictEqual( drawnThenPressed( [ bare, pumpFile( 'r1' ) ] ),
+			[ 'Publish 1 file', '', [ 'r1' ], 0 ], 'one still held once back is not counted' );
+		assert.deepStrictEqual( drawnThenPressed( [ alone ] ), [ 'Publish',
+			'Nothing is ready yet. Pressing this says what is holding each file back', [], 1 ],
+		'and with nothing that would go, the press says why' );
+		// Running, it is Pause, whatever is stopped.
+		var running = pumpState( [ storageStopped( 's4' ) ], false );
+		assert.strictEqual( pressHarness( running ).button().label, 'Pause',
+			'while the queue runs it is Pause' );
+	} );
 
 t( 'the queue controls belong to the queue screen, not to settings', function () {
 	// With settings open there is no queue to drive, so the picker and the
@@ -20057,6 +20523,52 @@ t( 'the report Publish gives counts a file with two problems once', function () 
 		o.dlg.onlyProblems.label ], [ false, false, 'Show only the 1 file needing attention' ],
 	'THE BUG: a filter offered for two files, still on' );
 } );
+
+t( 'the report Publish gives warns about what waits for somebody, and is never green',
+	function () {
+		// Found 2026-10-23. It is said only when nothing can go, and it was
+		// green unless a file had no description or had stopped. Two taken
+		// names were answered in green, as if something had been sent, and a
+		// list holding only published files, kept for a few seconds before
+		// they are tidied away, was told "Everything is ready to upload."
+		function said( jobs, lists ) {
+			var state = { jobs: jobs },
+				h = filterHarness( state );
+			state.report = reportOf( lists );
+			h.report();
+			return [ state.notices[ 0 ], state.kinds[ 0 ] ];
+		}
+		var taken = filterJobs( 2, { 0: 'taken', 1: 'taken' } );
+		assert.deepStrictEqual( said( taken, { nameTaken: taken.slice() } ),
+			[ '2 names are already taken', 'warn' ], 'THE BUG: it was green' );
+		var gone = filterJobs( 2, { 0: 'bytes', 1: 'bytes' } );
+		assert.deepStrictEqual( said( gone, { notLoaded: gone.slice() } ),
+			[ '2 files are waiting for their contents', 'warn' ],
+			'files to be picked again wait for somebody' );
+		var done = filterJobs( 2, {} );
+		done.forEach( function ( job ) {
+			job.state = 'done';
+		} );
+		assert.deepStrictEqual( said( done, {} ), [ 'Every file on this list is published ' +
+			'already, so there is nothing left to send.', 'plain' ],
+		'THE BUG: everything was ready to upload' );
+		// A file whose publish is out is on its way, which is no fault.
+		var out = filterJobs( 1, {} );
+		out[ 0 ].state = 'publishing';
+		assert.deepStrictEqual( said( out, { notReady: [ { job: out[ 0 ],
+			why: 'already on the way up' } ] } ), [ '1 file is already on the way up', 'plain' ],
+		'a file on its way is said plainly' );
+		// And what it always warned about still warns.
+		var bare = filterJobs( 1, { 0: 'nodesc' } ),
+			stopped = filterJobs( 1, { 0: 'stopped' } );
+		stopped[ 0 ].state = 'error';
+		assert.deepStrictEqual( said( bare, { noDescription: bare.slice() } ),
+			[ '1 file has no description', 'warn' ], 'no description' );
+		assert.deepStrictEqual( said( stopped, { notReady: [ { job: stopped[ 0 ],
+			why: 'stopped with an error, and can be sent again with Retry' } ] } ),
+		[ '1 file is stopped with an error, and can be sent again with Retry', 'warn' ],
+		'a stopped file' );
+	} );
 
 t( 'the copy panel opens where it was asked for', function () {
 	// It lived at the top of the queue, so pressing the copy button on file
