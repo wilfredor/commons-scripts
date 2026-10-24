@@ -266,6 +266,7 @@ PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[U
 * After a reload the list keeps the order you added the files in, instead of coming back sorted by name.
 * A file whose early sending was interrupted by a lost connection no longer stops in error at its first failure when you publish it.
 * A large file that Commons finished putting together while the tab was closed is not sent again.
+* A copy panel you closed while the preset editor was open no longer comes back, empty, when you leave the editor.
 
 == 23 October 2026 ==
 * "Publish anyway" on a name that is already taken is offered only when the file there is one you uploaded. A file by somebody else is held back until you rename yours.
