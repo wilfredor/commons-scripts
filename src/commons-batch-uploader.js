@@ -382,6 +382,11 @@
 		// beyondRecall(). Like `prestashing`, it is not a thing to keep on the
 		// job, where saveJob would write it to the database.
 		publishSent = {},
+		// Which files were asked for by name when their attempt took the
+		// request off them, in memory only, so a reload starts with none.
+		// Here rather than in the attempt, because a hand unticking the box
+		// has to be able to take it back. See processJob().
+		askedNow = {},
 		// The file the queue is waiting for before it publishes the next one.
 		// Held only so the log says it once instead of on every keystroke.
 		heldForOrder = null,
@@ -5496,6 +5501,40 @@
 		} } );
 	}
 
+	/**
+	 * The warnings a transfer brought back that still apply to the file.
+	 *
+	 * Commons warns about the name the bytes were sent under, and a file can
+	 * be renamed while they go up. Found 2026-10-23. A file whose name had
+	 * been deleted twice before was renamed while it went up, as its own row
+	 * suggests, and the warnings about the old name were written back over
+	 * the clean slate the rename had left. It stopped on a decision about a
+	 * name it no longer had, and "Publish anyway" then waived whatever
+	 * Commons had to say about the new one. Under another name only a
+	 * duplicate still applies, since it is about the bytes, and Commons asks
+	 * about the new name itself when the file is published. Warnings kept
+	 * with no name, as every queue kept them before this, are believed,
+	 * because nothing tells a stale one apart.
+	 *
+	 * @param {Object|null} warnings
+	 * @param {string} [sentAs] The name the bytes were sent under
+	 * @param {string} name The name the file has now
+	 * @return {Object|null}
+	 */
+	function stillWarned( warnings, sentAs, name ) {
+		if ( !warnings || sentAs === undefined || sentAs === name ) {
+			return warnings;
+		}
+		var kept = null;
+		[ 'duplicate', 'duplicate-archive' ].forEach( function ( key ) {
+			if ( warnings[ key ] !== undefined ) {
+				kept = kept || {};
+				kept[ key ] = warnings[ key ];
+			}
+		} );
+		return kept;
+	}
+
 	function stashFile( job, file ) {
 		var began = Date.now(),
 			data = {
@@ -5596,7 +5635,9 @@
 				}, job.meta.filename );
 				return $.Deferred().resolve( {
 					filekey: up.filekey,
-					warnings: up.warnings || null
+					warnings: up.warnings || null,
+					// The name they are about, see stillWarned().
+					name: data.filename
 				} ).promise();
 			}
 			logProgressEnd( job );
@@ -5964,7 +6005,13 @@
 		// the queue to pick it up again, and a waiting queue picks up nothing
 		// that is not asked for. Without this, one flaky answer quietly drops
 		// a file out of a ticked group and it never goes at all.
-		var asked = !!job.publishNow;
+		//
+		// Remembered where a hand can still take it back, see askedNow. Found
+		// 2026-10-23. It was kept inside this attempt, out of reach, so a file
+		// unticked while its bytes went up, which is how a request is taken
+		// back, was asked for again by the retry its failure was given, and
+		// published seconds later with the queue waiting and its box empty.
+		askedNow[ job.id ] = !!job.publishNow;
 		if ( job.publishNow ) {
 			job.publishNow = false;
 			saveJob( job );
@@ -6038,14 +6085,21 @@
 				job.error = null;
 				logEvent( 'the file changed while it was being sent, sending it again',
 					{}, job.meta.filename );
+				// Asked for by name, it is still asked for, since a waiting
+				// queue sends nothing else. Found 2026-10-23. A Location
+				// corrected while this attempt sent the file put it back here
+				// without its request, so after "Publish the ticked files" it
+				// sat on the server for good while the files below it went.
+				job.publishNow = !!askedNow[ job.id ];
 				setState( job, STATES.NEW );
 				return $.Deferred().reject( 'restaged' ).promise();
 			}
 			job.filekey = res.filekey;
-			job.warnings = res.warnings;
-			if ( res.warnings && !job.ignorewarnings ) {
+			// Only what still applies to the name the file has now.
+			job.warnings = stillWarned( res.warnings, res.name, job.meta.filename );
+			if ( job.warnings && !job.ignorewarnings ) {
 				// Stop here on purpose: publishing a duplicate wastes a review.
-				job.error = 'Needs a decision, ' + warningText( res.warnings );
+				job.error = 'Needs a decision, ' + warningText( job.warnings );
 				clearStaleCode( job );
 				setState( job, STATES.ERROR );
 				return $.Deferred().reject( 'warnings' ).promise();
@@ -6067,6 +6121,28 @@
 				clearStaleCode( job );
 				setState( job, STATES.ERROR );
 				return $.Deferred().reject( 'warnings' ).promise();
+			}
+			// Asked again now that the bytes are there, as pump() asked before
+			// they went. Found 2026-10-23. This attempt's own transfer leaves
+			// the row open, as sending ahead of time does, for as long as the
+			// file takes to go up, and an edit made in that time was published
+			// as it stood the moment the bytes landed. A description cut
+			// mid-word, a name half retyped, a licence switched to another
+			// template with its box still empty. So the file waits on the
+			// server until it can go, and then goes through the stash check
+			// with its row sealed from the start. Pause is not asked. It stops
+			// what has not started, and never stopped an attempt under way.
+			var asNow = {};
+			Object.keys( job ).forEach( function ( key ) {
+				asNow[ key ] = job[ key ];
+			} );
+			asNow.state = STATES.STASHED;
+			if ( !eligible( asNow ) ) {
+				job.publishNow = !!askedNow[ job.id ];
+				setState( job, STATES.STASHED );
+				logEvent( 'changed while it was being sent, so it waits on the server',
+					{}, job.meta.filename );
+				return $.Deferred().reject( 'notready' ).promise();
 			}
 			// Before the row is drawn as publishing, so that its bin is already
 			// out of reach when the request leaves. See beyondRecall().
@@ -6107,8 +6183,8 @@
 			setState( job, STATES.DONE );
 		} ).fail( function ( code, result ) {
 			if ( code === 'warnings' || code === 'cancelled' ||
-				code === 'restaged' || job.cancelled || stopped ) {
-				return;                       // already reported, or gone
+				code === 'restaged' || code === 'notready' || job.cancelled || stopped ) {
+				return;                       // already reported, put back, or gone
 			}
 			if ( code === 'exif-failed' ) {
 				// Refused by fileForUpload() before a byte was sent, and already
@@ -6167,6 +6243,19 @@
 				job.nameProblem = job.error;
 			}
 			if ( job.state === STATES.PUBLISHING && retryable( code, info ) ) {
+				// Within the usual number of tries, as below, unless all the
+				// answer says is that the wiki or the line is out of reach for
+				// every file. Found 2026-10-23. A publish Commons refused the
+				// same way every time, with an error of its own about one file,
+				// was sent again every three minutes for ever, and with the
+				// files published in order the rest of the batch waited behind
+				// it and the queue never finished. A dropped connection or a
+				// rate limit is still waited out in order, as it always was,
+				// since stopping each file in turn would publish the rest past
+				// them.
+				var aboutTheFile = !( code === 'http' || code === 'ratelimited' ||
+					code === 'maxlag' || code === 'readonly' ||
+					/^(0|5\d\d)$/.test( String( code ) ) );
 				// The publish call may have gone through before the connection
 				// died. Check before sending it again.
 				alreadyPublished( job ).then( function ( landed ) {
@@ -6174,10 +6263,13 @@
 						job.error = null;
 						job.pageTitle = job.meta.filename;
 						setState( job, STATES.DONE );
+					} else if ( aboutTheFile && job.attempts > BACKOFF.length ) {
+						// Stopped with its code, so Publish can send it again.
+						setState( job, STATES.ERROR );
 					} else {
 						job.retryAt = Date.now() +
 							BACKOFF[ Math.min( job.attempts, BACKOFF.length ) - 1 ];
-						job.publishNow = asked;
+						job.publishNow = !!askedNow[ job.id ];
 						setState( job, fullyStashed( job ) ? STATES.STASHED : STATES.NEW );
 					}
 					pump();
@@ -6186,7 +6278,7 @@
 			}
 			if ( retryable( code, info ) && job.attempts <= BACKOFF.length ) {
 				job.retryAt = Date.now() + BACKOFF[ job.attempts - 1 ];
-				job.publishNow = asked;
+				job.publishNow = !!askedNow[ job.id ];
 				setState( job, STATES.NEW );
 			} else {
 				setState( job, STATES.ERROR );
@@ -6507,7 +6599,7 @@
 				return;
 			}
 			job.filekey = res.filekey;
-			job.warnings = res.warnings;
+			job.warnings = stillWarned( res.warnings, res.name, job.meta.filename );
 			job.error = null;
 			job.attempts = 0;
 			setState( job, STATES.STASHED );
@@ -6942,8 +7034,10 @@
 		paused = true;
 		// A file carrying publishNow goes past the pause by design, so with a
 		// ticked group the rest would each spend a refusal on a session that
-		// is gone. The request is withdrawn, not the selection.
+		// is gone. The request is withdrawn, not the selection, and with it
+		// the one an attempt still under way would give back, see askedNow.
 		jobs.forEach( function ( other ) {
+			delete askedNow[ other.id ];
 			if ( other.publishNow ) {
 				other.publishNow = false;
 				saveJob( other );
@@ -7341,11 +7435,11 @@
 		// backoff expiring, or metadata that has settled. Waking says there is
 		// such a thing pending, which is the difference between a queue that
 		// has finished and one that is between two beats of the same batch.
-		// A queue held for its own order counts as idle, because idle here
-		// means "nothing this call could start", and that is what arms the
-		// two-second wake below. Without it a batch waiting out an earlier
-		// file's backoff stopped dead until something on the page happened to
-		// pump it again.
+		// A queue held for its own order counts as idle as well, since idle
+		// here means "nothing this call could start". The two-second wake
+		// below asks only whether something waits on a clock, see there,
+		// because without it a batch waiting out an earlier file's backoff
+		// stopped dead until something on the page happened to pump it again.
 		//
 		// `held` is then kept OUT of the end-of-batch pause, below. This first
 		// shipped with a comment arguing the pause could not misfire, on the
@@ -7440,7 +7534,15 @@
 				}
 			} );
 		}
-		if ( idle && waking && !pumpTimer ) {
+		// Whatever is running. Found 2026-10-23. This waited for nothing to be
+		// running, and a file sent ahead of time holds a transport for as long
+		// as it takes to go up, half an hour for a large video, while nothing
+		// that transfer does pumps. A file waiting out a backoff or a settle
+		// window was not looked at again until it ended, and in an ordered
+		// batch every file below it waited too. Still one timer at a time and
+		// only while something waits on a clock, so it ends by itself, and a
+		// wake that finds every transport busy starts nothing.
+		if ( waking && !pumpTimer ) {
 			pumpTimer = setTimeout( function () {
 				pumpTimer = null;
 				pump();
@@ -10917,10 +11019,15 @@
 			// noticing a mistake in that moment and unticking the file is the
 			// clearest way there is of saying no. Without this the file went
 			// up a few seconds later anyway. Only a hand says it, see
-			// tickedByTool.
-			if ( !row.check.isSelected() && row.job.publishNow && !tickedByTool ) {
-				row.job.publishNow = false;
-				saveJob( row.job );
+			// tickedByTool. It reaches an attempt under way too, which took
+			// the request off the file and gives it back for a retry, see
+			// askedNow.
+			if ( !row.check.isSelected() && !tickedByTool ) {
+				delete askedNow[ row.job.id ];
+				if ( row.job.publishNow ) {
+					row.job.publishNow = false;
+					saveJob( row.job );
+				}
 			}
 			// Once for a whole loop of ticks, see ticksAtOnce().
 			if ( ticksHeld ) {
@@ -11374,6 +11481,7 @@
 			// Undo puts the row back and pumps, and a standing request would
 			// have published it on the spot, out of a waiting queue.
 			job.publishNow = false;
+			delete askedNow[ job.id ];
 			deleteJob( job.id );
 		} );
 		// The offer itself still runs out, so the memory is not held for ever.
@@ -12169,8 +12277,11 @@
 					// the file too, and published it at the first pause in the
 					// typing (2026-10-17). Only that request goes: a ticked
 					// file keeps its turn, or the ones below it go first.
+					// The one an attempt under way holds goes too, or the
+					// attempt gives it back once the new name has settled.
 					if ( job.ignorewarnings ) {
 						job.publishNow = false;
+						delete askedNow[ job.id ];
 					}
 					job.ignorewarnings = false;
 					// And the refusal to send it ahead of time was about the
@@ -19044,6 +19155,7 @@
 			fullyStashed: fullyStashed,
 			suspectHemisphere: suspectHemisphere,
 			overridable: overridable,
+			stillWarned: stillWarned,
 			ownVersions: ownVersions,
 			escapeTemplateValue: escapeTemplateValue,
 			unescapeTemplateValue: unescapeTemplateValue,
