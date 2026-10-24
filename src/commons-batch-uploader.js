@@ -2270,7 +2270,13 @@
 			templateDataCache[ key ] = out;
 			return out;
 		}, function () {
-			templateDataCache[ key ] = [];    // asked and answered; do not ask again
+			// Asked and not answered, so nothing is kept and the next row
+			// built asks again. Commons answers a template that is missing or
+			// undocumented as a success, with no parameters, and that answer
+			// is kept above. Found 2026-10-24. One request that failed was
+			// kept as that answer, and every row opened for the rest of the
+			// session offered only the parameters the tool lists itself,
+			// without the documented ones or which of them are required.
 			return [];
 		} );
 	}
@@ -3006,7 +3012,13 @@
 			deletedCache[ name ] = found;
 			return found;
 		}, function () {
-			return 0;                        // asked and not answered: say nothing
+			// Asked and not answered, so it says nothing, and null rather than
+			// 0 so that checkTitles() does not keep it as the answer. Found
+			// 2026-10-24. It answered 0, which was recorded as this title
+			// never having been deleted, and since the past of a title is
+			// asked about once, Untitled-2.jpg, with seven deleted versions,
+			// was never asked about again, not even after a reload.
+			return null;
 		} );
 	}
 
@@ -5265,7 +5277,18 @@
 	 */
 	var ASYNC_BYTES = 100 * 1024 * 1024,
 		POLL_MS = 3000,
-		POLL_LIMIT_MS = 20 * 60 * 1000;
+		POLL_LIMIT_MS = 20 * 60 * 1000,
+		// How long the browser waits for the answer to a publish. Found
+		// 2026-10-24. mediawiki.api gives up on a request after 30 seconds,
+		// so a publish Commons took longer over was abandoned while Commons
+		// went on and finished it, was found not to have landed yet, and was
+		// sent again five seconds later, which can leave a file that is on
+		// Commons stopped in error. Commons ends a POST itself after 200
+		// seconds (wmf-config, CommonSettings.php), so five minutes hears
+		// every answer it can give. UploadWizard waits for ever, but a
+		// connection that hangs would then hold its transport for good, and
+		// in an ordered batch every file behind it.
+		PUBLISH_WAIT_MS = 5 * 60 * 1000;
 
 	/**
 	 * Wait for the server to finish a queued assembly or publication.
@@ -5887,6 +5910,19 @@
 					if ( response.ok ) {
 						return true;
 					}
+					// Only an answer that the object is not there says so.
+					// Found 2026-10-24. upload.wikimedia.org sends a 503 or a
+					// 429 with the same CORS header as a 404, so a media server
+					// having a bad minute was read as bytes that never arrived.
+					// The file that had landed was sent again in full and
+					// published over itself, which Commons refuses for identical
+					// bytes, and its row stopped in error. Such an answer is no
+					// more evidence than a HEAD that failed.
+					if ( response.status !== 404 && response.status !== 410 ) {
+						logEvent( 'the media servers would not say whether the bytes arrived',
+							{ status: response.status }, job.meta.filename );
+						return true;
+					}
 					// Our own upload, half landed. Sending it again is the
 					// repair, and it has to be allowed to write over the
 					// record that is already there or the retry stops on the
@@ -5935,7 +5971,9 @@
 		params.filekey = job.filekey;
 		params.action = 'upload';
 		params.format = 'json';
-		var request = api.postWithEditToken( params ),
+		// A new object for every request, because mw.Api writes the request's
+		// abort signal into the one it is handed. See PUBLISH_WAIT_MS.
+		var request = api.postWithEditToken( params, { timeout: PUBLISH_WAIT_MS } ),
 			guarded = request.then( function ( result ) {
 				if ( result.upload && result.upload.warnings ) {
 					return $.Deferred().reject(
@@ -7027,6 +7065,10 @@
 		if ( editedRecently( job ) ) {
 			return 'still being edited';
 		}
+		if ( waitsForSettings( job ) ) {
+			return 'waiting for this page to be reloaded, because your settings ' +
+				'page, where templates are described, could not be read';
+		}
 		return null;
 	}
 
@@ -7305,6 +7347,26 @@
 		return !!job.templateMissing && !( job.meta.raw || '' ).trim() &&
 			( !job.templateChecked ||
 				job.templateChecked === templateKey( templateFor( job ) ) );
+	}
+
+	/**
+	 * Whether this file waits for a settings page that could not be read.
+	 *
+	 * Found 2026-10-24. The settings page is where a description template is
+	 * given the names of its parameters, and when the one request for it got
+	 * no answer at start-up, a file using such a template was published with
+	 * names guessed for it, |author= where the template takes |collector=,
+	 * and its page showed no collector. So a template the tool does not
+	 * describe itself waits for the page, which only a reload asks for again.
+	 * The four it does describe go, as nearly every file uses one of them,
+	 * and so does a page written by hand, which uses no field.
+	 *
+	 * @param {Object} job
+	 * @return {boolean}
+	 */
+	function waitsForSettings( job ) {
+		return settingsUnread && !( job.meta.raw || '' ).trim() &&
+			!!templateSpec( templateFor( job ) ).custom;
 	}
 
 	/**
@@ -10019,6 +10081,9 @@
 			return chain.then( function () {
 				var asked = job.meta.filename;
 				return deletedVersions( asked ).then( function ( found ) {
+					if ( found === null ) {
+						return;              // not answered, so the next check asks
+					}
 					if ( asked !== job.meta.filename ) {
 						return;              // renamed while we were asking
 					}
@@ -10569,7 +10634,13 @@
 
 	/** Everything the settings decide about what is on screen. */
 	function applySettings() {
-		var wanted = settings ? settings.keepBytes !== false : keepBytesWanted;
+		// Not from a settings page that could not be read, where the defaults
+		// only stand in for the answer. Found 2026-10-24. One request that got
+		// no answer at start-up switched the copy on, and a whole batch went
+		// into the browser for somebody who had switched it off. It stays
+		// unknown instead, so nothing is copied and nothing is freed.
+		var wanted = settings && !settingsUnread ? settings.keepBytes !== false :
+			keepBytesWanted;
 		if ( wanted !== keepBytesWanted ) {
 			keepBytesWanted = wanted;
 			// Turning it off must actually free the disk, not merely stop
@@ -12363,6 +12434,12 @@
 			notes.push( 'Commons has no Template:' + templateFor( job ) + ', so ' +
 				'this one is held back. Its description block would be a red ' +
 				'link. Change the description template to one that exists' );
+		}
+		if ( waitsForSettings( job ) && job.state !== STATES.DONE ) {
+			notes.push( 'Your settings page could not be read, and it can say what ' +
+				'the parameters of Template:' + templateFor( job ) + ' are called, ' +
+				'so this one is held back rather than published with guessed ' +
+				'ones. Reload the page to try again' );
 		}
 		var unlicensed = missingLicences( job );
 		if ( unlicensed.length && job.state !== STATES.DONE ) {
@@ -17958,6 +18035,14 @@
 			refreshLicenseOptions();
 			} finally {
 				filling = false;
+			}
+			// Found 2026-10-24. When the settings page could not be read, this
+			// screen showed the defaults as if they were the user's own, and
+			// nothing said otherwise until a change could not be saved.
+			if ( settingsUnread ) {
+				settingsSaved.setLabel( 'Your settings could not be read this ' +
+					'time, so the defaults are shown, and your settings page will ' +
+					'not be written over. Reload the page to try again.' );
 			}
 		}
 

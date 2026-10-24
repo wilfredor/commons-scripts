@@ -626,6 +626,74 @@ t( 'a database row is not proof that the file arrived', function () {
 		'a HEAD that fails for its own reasons must not cause a second upload' );
 } );
 
+ta( 'a media server having a bad minute is not taken for bytes that never arrived',
+	function () {
+		// Found 2026-10-24. upload.wikimedia.org sends a 503 or a 429 with the
+		// same CORS header as a 404, and every answer to the HEAD that was not
+		// a success was read as bytes that never reached storage. A photograph
+		// that had landed, and whose answer was lost, was sent again in full
+		// and published over itself with its warnings waived, which Commons
+		// refuses for identical bytes, and its row stopped in error.
+		var source = fs.readFileSync(
+				path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+			from = source.indexOf( '\tfunction alreadyPublished( job ) {' ),
+			to = source.indexOf(
+				'\t/**\n\t * @param {Object} job\n\t * @param {boolean} [overWarnings]', from ),
+			made = '2026-10-24T01:00:00Z';
+		assert.ok( from !== -1 && to > from, 'could not cut alreadyPublished()' );
+		/** What the check answers when the HEAD gets `answer`, and what it did. */
+		function ask( answer, takenVersion ) {
+			var heads = 0,
+				log = [],
+				job = { takenVersion: takenVersion || '', meta: { filename: 'Bridge.jpg' } },
+				check = new Function( 'deps', [
+					'var api = deps.api, mw = deps.mw, fetch = deps.fetch;',
+					'function logEvent( text ) { deps.log.push( text ); }',
+					source.slice( from, to ),
+					'return alreadyPublished;'
+				].join( '\n' ) )( {
+					log: log,
+					mw: { config: { get: function () {
+						return 'Me';
+					} } },
+					api: { get: function () {
+						return fakeDeferred().resolve( { query: { pages: [ { imageinfo: [ {
+							user: 'Me', timestamp: made,
+							url: 'https://upload.wikimedia.org/wikipedia/commons/a/ab/Bridge.jpg'
+						} ] } ] } } ).promise();
+					} },
+					fetch: function () {
+						heads++;
+						return answer === 'lost' ?
+							Promise.reject( new TypeError( 'Failed to fetch' ) ) :
+							Promise.resolve( { ok: answer >= 200 && answer < 300,
+								status: answer } );
+					}
+				} );
+			return new Promise( function ( done ) {
+				check( job ).then( function ( landed ) {
+					done( [ landed, !!job.ignorewarnings, heads,
+						log.indexOf( 'published without its bytes' ) !== -1 ] );
+				} );
+			} );
+		}
+		return Promise.all( [ ask( 503 ), ask( 429 ), ask( 404 ), ask( 410 ), ask( 200 ),
+			ask( 'lost' ), ask( 404, made ) ] ).then( function ( got ) {
+			assert.deepStrictEqual( got[ 0 ], [ true, false, 1, false ],
+				'THE BUG: a 503 was read as bytes that never arrived, and the file ' +
+				'was sent again to be published over itself' );
+			assert.deepStrictEqual( got[ 1 ], [ true, false, 1, false ], 'nor is a 429' );
+			assert.deepStrictEqual( got[ 2 ], [ false, true, 1, true ],
+				'a 404 is still the record without its bytes, sent again over itself' );
+			assert.deepStrictEqual( got[ 3 ], [ false, true, 1, true ], 'and so is a 410' );
+			assert.deepStrictEqual( got[ 4 ], [ true, false, 1, false ], 'a 200 is the file' );
+			assert.deepStrictEqual( got[ 5 ], [ true, false, 1, false ],
+				'and a HEAD that failed is still no evidence' );
+			assert.deepStrictEqual( got[ 6 ], [ false, false, 0, false ],
+				'the version that was there before is told apart before any HEAD' );
+		} );
+	} );
+
 t( 'a copy button only beside a file with something to copy and somewhere to copy it', function () {
 	// Reported 28 September 2026: "mismo con una sola imagen en la lista, el
 	// boton de copiar hacia abajo esta habilitado". The arrow came off then
@@ -5732,6 +5800,59 @@ ta( 'one lost answer while the server finishes a file does not end the wait',
 		} );
 	} );
 
+t( 'a publish Commons is still finishing is not given up on after thirty seconds',
+	function () {
+		// Found 2026-10-24. mediawiki.api gives up on a request after 30
+		// seconds unless the call asks for something else, and publish() asked
+		// for nothing. A publish Commons took longer over was abandoned while
+		// Commons went on and finished it, the file was found not to have
+		// landed yet, and the same stash was published again five seconds
+		// later. Commons ends a POST itself after 200 seconds.
+		var calls = [],
+			state = { chunk: 5, file: { size: 10 }, api: {
+				postWithEditToken: function ( params, ajax ) {
+					var call = { params: params, ajax: ajax, aborted: 0 };
+					calls.push( call );
+					return jqDeferred().promise( { abort: function () {
+						call.aborted++;
+					} } );
+				}
+			} },
+			h = chunkHarness( state ),
+			small = { id: 's', filekey: 'K1', stashedSize: 62914560,
+				meta: { filename: 'Scanned book.pdf' } },
+			big = { id: 'b', filekey: 'K2', stashedSize: 200 * 1024 * 1024,
+				meta: { filename: 'Big.tif' } },
+			sent = [ h.publish( small, false ), h.publish( big, false ) ];
+		// What mw.Api waits for, the options of the call over its own defaults.
+		function waits( call ) {
+			var options = { timeout: 30 * 1000 };
+			Object.keys( call.ajax || {} ).forEach( function ( key ) {
+				options[ key ] = call.ajax[ key ];
+			} );
+			return options.timeout;
+		}
+		assert.deepStrictEqual( calls.map( function ( call ) {
+			return call.params.filekey;
+		} ), [ 'K1', 'K2' ] );
+		calls.forEach( function ( call ) {
+			assert.ok( waits( call ) > 200 * 1000,
+				'THE BUG: the publish of ' + call.params.filekey + ' was given up on after ' +
+				waits( call ) / 1000 + ' seconds, before Commons could answer' );
+			assert.ok( waits( call ) <= 10 * 60 * 1000,
+				'and still given up on once no answer can come, so a connection ' +
+				'that hangs gives its transport back, and the files behind it' );
+		} );
+		assert.notStrictEqual( calls[ 0 ].ajax, calls[ 1 ].ajax,
+			'a new object each time, since mw.Api writes the abort signal into it' );
+		sent.forEach( function ( request ) {
+			request.abort();
+		} );
+		assert.deepStrictEqual( calls.map( function ( call ) {
+			return call.aborted;
+		} ), [ 1, 1 ], 'and the bin can still stop either of them' );
+	} );
+
 t( 'one request carries as much as Commons will take', function () {
 	// Measured against Commons on 2026-08-24 with a 24.3 MiB photograph:
 	// 5 MiB pieces 30.8s, 20 MiB pieces 28.1s, one request 24.5s. Commons
@@ -6573,7 +6694,8 @@ function logHarness( settings ) {
 		};
 	var env = new Function( 'dialog', 'settings', [
 		'var dlg = dialog, jobs = [], rows = {}, keepBytesWanted = null,',
-		'    storageFull = false, document = { documentElement: {} };',
+		'    settingsUnread = false, storageFull = false,',
+		'    document = { documentElement: {} };',
 		'function $() { return { toggleClass: function () { return this; } }; }',
 		'function updateSummary() {}',
 		'function refreshCategoriesUsed() {}',
@@ -7987,7 +8109,9 @@ t( 'a file type MediaWiki bans is refused anywhere in the name, not only at the 
  * request that failed, and a promise is an answer still on its way. The
  * question about who holds each title always fails here, because its own
  * pump() would hide whether the check of the lists woke the queue. Timers
- * are recorded and not run, so the test says when the clock moves.
+ * are recorded and not run, so the test says when the clock moves. No title
+ * has been deleted before, unless the test queues answers for that question
+ * too, as filearchive, which the real deletedVersions() then asks.
  */
 function nameListsHarness( answers, jobs ) {
 	var source = fs.readFileSync(
@@ -8009,8 +8133,8 @@ function nameListsHarness( answers, jobs ) {
 	].join( '\n' );
 	// The real wait, read from the script, so the test follows it.
 	var backoff = JSON.parse( /\bBACKOFF = (\[[\d, ]+\])/.exec( source )[ 1 ] );
-	var state = { asked: { siteinfo: 0, blacklist: 0, titles: 0 }, timers: [],
-		pumps: 0, log: [] };
+	var state = { asked: { siteinfo: 0, blacklist: 0, titles: 0, filearchive: 0 },
+		timers: [], pumps: 0, log: [] };
 	// A native promise dressed as the jQuery one the code expects.
 	function jq( p ) {
 		return {
@@ -8046,7 +8170,8 @@ function nameListsHarness( answers, jobs ) {
 	};
 	var api = { get: function ( params ) {
 		var kind = params.meta === 'siteinfo' ? 'siteinfo' :
-				params.titles === 'MediaWiki:Titleblacklist' ? 'blacklist' : 'titles',
+				params.titles === 'MediaWiki:Titleblacklist' ? 'blacklist' :
+				params.list === 'filearchive' ? 'filearchive' : 'titles',
 			next = ( answers[ kind ] || [] ).shift();
 		state.asked[ kind ]++;
 		if ( next && typeof next.then === 'function' ) {
@@ -8072,7 +8197,9 @@ function nameListsHarness( answers, jobs ) {
 		// The loaded list, as the real one reads it when it is given no rules.
 		'function blacklistedName( name ) {',
 		'    return titleBlacklist ? lib.blacklistedName( name, titleBlacklist ) : null; }',
-		'function deletedVersions() { return $.Deferred().resolve( 0 ).promise(); }',
+		answers.filearchive ? cut( '\tvar deletedCache = {};',
+			'\t/**\n\t * A name Commons will accept but nobody will ever find' ) :
+			'function deletedVersions() { return $.Deferred().resolve( 0 ).promise(); }',
 		'function saveJob() {}',
 		'function logEvent( text ) { state.log.push( text ); }',
 		'function updateSummary() {}',
@@ -8727,7 +8854,9 @@ t( 'a title Commons has thrown away before is asked about beforehand', function 
 	assert.ok( /list: 'filearchive'/.test( fn ) && /fafrom: name, fato: name/.test( fn ),
 		'the exact title, not a prefix: a near match is a different file' );
 	assert.ok( /deletedCache\[ name \] = found/.test( fn ), 'asked once per title' );
-	assert.ok( /return 0;/.test( fn ),
+	// Nor an answer, which is what 0 was. See the test on a request that got
+	// no answer, below.
+	assert.ok( /return null;/.test( fn ),
 		'a question that could not be asked must not become an accusation' );
 	// It is advice, never a block.
 	var job = { state: 'new', deletedBefore: 7, meta: { filename: 'Untitled-2.jpg',
@@ -8737,6 +8866,59 @@ t( 'a title Commons has thrown away before is asked about beforehand', function 
 	assert.deepStrictEqual( report.deletedName, [ job ] );
 	assert.ok( /deleted before/.test( lib.describeReport( report ) ) );
 } );
+
+ta( 'a deleted past that could not be asked about is asked again, not kept as none',
+	function () {
+		// Found 2026-10-24. A filearchive request that got no answer was
+		// answered 0, and checkTitles() kept that as what the title had been
+		// through. The past of a title is asked about once, so Untitled-2.jpg,
+		// with seven deleted versions on Commons, never said so, and was never
+		// asked about again, not even after a reload.
+		var PAST = { query: { filearchive: [ { name: 'Untitled-2.jpg' },
+				{ name: 'Untitled-2.jpg' } ] } },
+			NONE = { query: { filearchive: [] } },
+			lost = { id: 'u', state: 'new', meta: { filename: 'Untitled-2.jpg' } },
+			next = { id: 'b', state: 'new', meta: { filename: 'Bridge at dawn.jpg' } },
+			list = [ lost, next ],
+			wiki = nameListsHarness( { siteinfo: [ SITEINFO ], blacklist: [ BLACKLIST ],
+				filearchive: [ new Error( 'lost' ), NONE, PAST ] }, list ),
+			reloaded, again;
+		/** The same record, as IndexedDB gives it to a page that has asked nothing. */
+		function reload( job, filearchive ) {
+			var copy = JSON.parse( JSON.stringify( job ) ),
+				page = nameListsHarness( { siteinfo: [ SITEINFO ], blacklist: [ BLACKLIST ],
+					filearchive: filearchive }, [ copy ] );
+			page.checkTitles( [ copy ] );
+			return { job: copy, page: page };
+		}
+		wiki.checkTitles( list );
+		return settle().then( function () {
+			assert.strictEqual( wiki.asked.filearchive, 2, 'one question for each title' );
+			assert.notStrictEqual( lost.deletedFor, 'Untitled-2.jpg',
+				'THE BUG: a question that got no answer was kept as the answer' );
+			assert.ok( !lost.deletedBefore && wiki.log.indexOf( 'title has a past' ) === -1,
+				'and it still says nothing about the title' );
+			assert.deepStrictEqual( [ next.deletedFor, next.deletedBefore ],
+				[ 'Bridge at dawn.jpg', 0 ], 'while the titles after it are asked about' );
+			reloaded = reload( lost, [ PAST ] );
+			wiki.checkTitles( list );
+			return settle();
+		} ).then( function () {
+			assert.deepStrictEqual( [ reloaded.page.asked.filearchive,
+				reloaded.job.deletedFor, reloaded.job.deletedBefore ],
+			[ 1, 'Untitled-2.jpg', 2 ], 'THE BUG: a reload did not ask again' );
+			assert.deepStrictEqual( [ wiki.asked.filearchive, lost.deletedFor,
+				lost.deletedBefore ], [ 3, 'Untitled-2.jpg', 2 ],
+			'and nor did the next check, which asks about that title alone' );
+			again = reload( reloaded.job, [] );
+			wiki.checkTitles( list );
+			return settle();
+		} ).then( function () {
+			assert.deepStrictEqual( [ wiki.asked.filearchive, again.page.asked.filearchive,
+				again.job.deletedBefore ], [ 3, 0, 2 ],
+			'an answer is still kept, so neither a check nor a reload asks it again' );
+		} );
+	} );
 
 t( 'a name Commons accepts but nobody would find is advice, not a refusal', function () {
 	// Untitled-2.jpg is NOT blacklisted (checked against the live list), so it
@@ -9709,6 +9891,56 @@ t( 'a template parameter is a field only when it carries a value', function () {
 	assert.ok( page.indexOf( '|permission=' ) !== -1 );
 } );
 
+t( 'the documented parameters of a template are asked for again after a request fails',
+	function () {
+		// Found 2026-10-24. A TemplateData request that failed was kept as the
+		// answer, an empty list, and every row opened for the rest of the
+		// session offered only the parameters the tool lists itself, without
+		// the documented ones or which of them are required.
+		var source = fs.readFileSync(
+				path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+			from = source.indexOf( '\tvar templateDataCache = {};' ),
+			to = source.indexOf( '\tfunction templateFor( job ) {', from ),
+			asked = [],
+			answers = [ 'lost',
+				{ pages: { 1: { title: 'Template:Artwork', paramOrder: [ 'artist', 'title' ],
+					params: { artist: { required: true }, title: {} } } } },
+				// How Commons answers a template nobody documented, as a success.
+				{ pages: { 2: { title: 'Template:Specimen', notemplatedata: true,
+					params: {} } } } ];
+		assert.ok( from !== -1 && to > from, 'could not cut templateParamDocs()' );
+		var docs = new Function( 'api', '$', source.slice( from, to ) +
+			'\nreturn templateParamDocs;' )( { get: function ( params ) {
+			// A request nobody expected gets no answer either.
+			var answer = answers.length ? answers.shift() : 'lost';
+			asked.push( params.titles );
+			return answer === 'lost' ?
+				fakeDeferred().reject( 'http', { textStatus: 'timeout' } ).promise() :
+				fakeDeferred().resolve( answer ).promise();
+		} }, { Deferred: fakeDeferred } );
+		/** What the box a row is building would be offered. */
+		function offered( name ) {
+			var out = null;
+			docs( name ).then( function ( list ) {
+				out = list.map( function ( doc ) {
+					return doc.name + ( doc.required ? ' (required)' : '' );
+				} );
+			} );
+			return out;
+		}
+		assert.deepStrictEqual( offered( 'Artwork' ), [],
+			'a request that failed suggests nothing' );
+		assert.deepStrictEqual( offered( 'Artwork' ), [ 'artist (required)', 'title' ],
+			'THE BUG: the failure was kept, and the next row was offered nothing again' );
+		assert.deepStrictEqual( offered( 'Artwork' ), [ 'artist (required)', 'title' ],
+			'and an answer is kept for the rows built after it' );
+		assert.deepStrictEqual( [ offered( 'Specimen' ), offered( 'Specimen' ) ], [ [], [] ],
+			'a template nobody documented has nothing to offer' );
+		assert.deepStrictEqual( asked,
+			[ 'Template:Artwork', 'Template:Artwork', 'Template:Specimen' ],
+			'and an answer, an empty one included, is asked for once' );
+	} );
+
 
 t( 'a date Commons can read passes, and an ambiguous one is answered', function () {
 	[ '', '2019-07', '2019-07-04', '2019-07-04 10:22:31',
@@ -10322,7 +10554,8 @@ t( 'one problem holding up many files says itself once', function () {
  * the notes line, its title, whether it is the short form and the row's
  * aria attributes, and the bar and the buttons keep their labels and
  * titles. What the notes would ask of the wiki is answered "nothing to
- * say", except the coordinates, which a job asks for with `coordsEdited`.
+ * say", except the coordinates, which a job asks for with `coordsEdited`,
+ * and a settings page that could not be read, with `waitsForSettings`.
  * `drawn` counts the rows drawn, and setState() draws as the real one
  * does, the row first and the summary after it.
  */
@@ -10446,8 +10679,11 @@ function causesHarness( state ) {
 		'function $() { return env.el(); }',
 		'function exifCoordEdits( job ) { return job.coordsEdited ? {} : null; }',
 		'function templateHeld( job ) { return !!job.templateMissing; }',
+		// The settings page was read, unless a job says it was not.
+		'function waitsForSettings( job ) { return !!job.waitsForSettings; }',
 		'function missingLicences() { return []; }',
-		'function templateFor() { return "Information"; }',
+		'function templateFor( job ) {',
+		'    return ( job && job.meta && job.meta.template ) || "Information"; }',
 		'function templateSpec() { return {}; }',
 		'function publishedSource() { return ""; }',
 		'function sourceMissing() { return false; }',
@@ -13703,6 +13939,144 @@ t( 'a settings page that could not be read is never written over', function () {
 		'seeding happens in memory; the next real change persists it' );
 } );
 
+ta( 'a settings page that could not be read is not taken for the defaults', function () {
+	// Found 2026-10-24. One request for the settings page that got no answer
+	// at start-up put the shipped defaults in its place, for the whole
+	// session and without a word. Somebody who had switched off the copy kept
+	// in the browser had the whole batch copied into it, and a file described
+	// with a template the page gives the parameters of was published with
+	// those names guessed, |author= where it takes |collector=. Sending ahead
+	// of time does follow the defaults then, as was decided, and nothing is
+	// saved over the page, see the test above.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	// How a page starts, loadSettings() and then the half of applySettings()
+	// that keeps the files, with the settings page answered by `answer`.
+	function start( answer ) {
+		var env = { copied: [], freed: [],
+				jobs: [ { id: 'a', stored: false }, { id: 'b', stored: true } ] },
+			after = new Function( 'env', 'lib', 'fakeDeferred', 'answer', [
+				'var settingsUnread = false, keepBytesWanted = null, storageFull = false,',
+				'    jobs = env.jobs, dialog = null, CUSTOM_LICENSE = lib.CUSTOM_LICENSE,',
+				'    CHUNK_CHOICES = lib.CHUNK_CHOICES, DEFAULT_CHUNK = "big",',
+				'    languageProblem = lib.languageProblem;',
+				'var mw = { config: { get: function () { return "Someone"; } } };',
+				'var $ = { Deferred: fakeDeferred, extend: function ( into, from ) {',
+				'    Object.keys( from ).forEach( function ( key ) { into[ key ] = from[ key ]; } );',
+				'    return into; } };',
+				'var api = { get: answer };',
+				'function deleteBytes( id ) { env.freed.push( id ); }',
+				'function keepBytes( job ) { env.copied.push( job.id ); }',
+				'function saveJob() {}',
+				'function updateSummary() {}',
+				cut( '\tvar settings = null,', '\t/**\n\t * Write one of the two pages this tool keeps' ),
+				cut( '\tfunction applySettings() {', '\t\tif ( !settings || !dialog ) {' ),
+				'}',
+				'var loaded = null;',
+				'loadSettings().then( function ( got ) { loaded = got; applySettings(); } );',
+				'return { loaded: loaded, unread: settingsUnread, keep: keepBytesWanted };'
+			].join( '\n' ) )( env, lib, fakeDeferred, answer );
+		after.copied = env.copied;
+		after.freed = env.freed;
+		return after;
+	}
+	function page( text ) {
+		return function () {
+			return fakeDeferred().resolve( { query: { pages: [ { revisions: [ { revid: 7,
+				slots: { main: { content: text } } } ] } ] } } ).promise();
+		};
+	}
+	var lost = start( function () {
+			return fakeDeferred().reject( 'http', { textStatus: 'timeout' } ).promise();
+		} ),
+		off = start( page( '{"keepBytes":false}' ) ),
+		on = start( page( '{}' ) );
+	assert.deepStrictEqual( [ lost.unread, lost.keep, lost.copied, lost.freed ],
+		[ true, null, [], [] ],
+		'THE BUG: the copy was switched on, and every file was copied into the browser' );
+	assert.ok( lost.loaded && lost.loaded.prestash === true,
+		'the start goes on, from the defaults where that was decided' );
+	assert.deepStrictEqual( [ off.keep, off.copied, off.freed ], [ false, [], [ 'b' ] ],
+		'a page that says no is followed' );
+	assert.deepStrictEqual( [ on.keep, on.copied ], [ true, [ 'a', 'b' ] ],
+		'and so is one that says nothing, where the copy is on' );
+
+	// What waits for the page is a template the tool does not describe
+	// itself. Not one of the four it does, written in any case, nor a page
+	// written by hand, which uses no field.
+	function queue( unread ) {
+		var jobs = [ pumpFile( 'own' ), pumpFile( 'info' ), pumpFile( 'art' ),
+				pumpFile( 'raw' ) ],
+			state = pumpState( jobs );
+		jobs[ 0 ].meta.template = 'Specimen';
+		jobs[ 1 ].meta.template = 'Information';
+		jobs[ 2 ].meta.template = 'artwork';
+		jobs[ 3 ].meta.template = 'Specimen';
+		jobs[ 3 ].meta.raw = 'A page written by hand';
+		state.settings = { publishInOrder: false };
+		state.settingsUnread = unread;
+		return runPump( state );
+	}
+	var held = queue( true ),
+		why = held.notReadyReason( held.jobs[ 0 ] );
+	assert.strictEqual( held.published.indexOf( 'own' ), -1,
+		'THE BUG: the file went out with the parameters of its template guessed' );
+	assert.deepStrictEqual( held.published, [ 'info', 'art', 'raw' ],
+		'while the four the tool describes, in any case, and a page written by hand go' );
+	assert.strictEqual( lib.describeReport( { noDescription: [], nameTaken: [],
+		noCategories: [], notLoaded: [], notReady: [ { job: held.jobs[ 0 ], why: why } ] } ),
+	'1 file is waiting for this page to be reloaded, because your settings page, ' +
+		'where templates are described, could not be read',
+	'and Publish, finding nothing else to send, says why' );
+	assert.deepStrictEqual( queue( false ).published, [ 'own', 'info', 'art' ],
+		'once the page was read it goes like the rest' );
+
+	// The row says it too, in the words the notes are drawn with.
+	var rows = causesHarness( { jobs: [ { id: 'own', state: 'new', waitsForSettings: true,
+		meta: { filename: 'Beetle.jpg', template: 'Specimen', description: 'A beetle',
+			license: 'self|cc-by-sa-4.0', categories: [ 'Beetles' ] } } ],
+	blobs: { own: true } } );
+	rows.drawAll();
+	assert.ok( rows.shows( 'own' ).text.indexOf( 'Your settings page could not be read, ' +
+		'and it can say what the parameters of Template:Specimen are called, so this ' +
+		'one is held back rather than published with guessed ones. Reload the page ' +
+		'to try again' ) !== -1, 'the row says why it waits, not "' +
+		rows.shows( 'own' ).text + '"' );
+
+	// And Settings says what it is showing, before anything is changed there.
+	function form( unread ) {
+		var said = [],
+			widget = { setValue: function () {}, setSelected: function () {} };
+		new Function( 'said', 'widget', 'unread', [
+			'var settings = { theme: "auto", chunkSize: "big" }, settingsUnread = unread,',
+			'    filling = false, CHUNK_CHOICES = { big: 1 }, DEFAULT_CHUNK = "big",',
+			'    themeInput = widget, showLog = widget, showAllFields = widget,',
+			'    reuseCats = widget, sortLangs = widget, showNearby = widget,',
+			'    keepBytesBox = widget, prestashBox = widget, inOrderBox = widget,',
+			'    tidyBox = widget, chunkInput = widget,',
+			'    langInput = { $input: { attr: function () {} } },',
+			'    settingsSaved = { setLabel: function ( text ) { said.push( text ); } };',
+			'function showDefaultLanguage() {}',
+			'function uiLanguage() { return "en"; }',
+			'function renderLicenses() {}',
+			'function refreshLicenseOptions() {}',
+			cut( '\t\tfunction fillSettingsForm() {', '\t\tfunction readSettingsForm() {' ),
+			'fillSettingsForm();'
+		].join( '\n' ) )( said, widget, unread );
+		return said;
+	}
+	assert.deepStrictEqual( form( true ), [ 'Your settings could not be read this time, ' +
+		'so the defaults are shown, and your settings page will not be written over. ' +
+		'Reload the page to try again.' ], 'THE BUG: Settings showed the defaults as the user\'s own' );
+	assert.deepStrictEqual( form( false ), [], 'and of a page that was read it says nothing' );
+} );
+
 /*
  * The settings page and the presets page, read and written by the real
  * loaders and savers, against a wiki that answers an edit the way Commons
@@ -14911,6 +15285,7 @@ function settingsLanguageHarness( presetLang, storedLang ) {
 		form = new Function( 'lib', 'state', 'langInput', 'Widget', [
 			'var settings = state.settings, defaults = state.defaults,',
 			'    presets = state.presets, presetsUnread = false, rows = {},',
+			'    settingsUnread = false,',
 			'    knownLanguages = state.known, templateExistsCache = state.cache,',
 			'    templateKey = lib.templateKey, languageProblem = lib.languageProblem,',
 			'    syncDescriptionFields = lib.syncDescriptionFields,',
@@ -18153,9 +18528,14 @@ function runPump( state ) {
 		// only thing that stops it while the login is gone.
 		'    sessionLost = !!state.sessionLost,',
 		// And this once another tab has upgraded the database.
-		'    upgradedElsewhere = !!state.upgradedElsewhere;',
+		'    upgradedElsewhere = !!state.upgradedElsewhere,',
+		// And whether the settings page could not be read, which holds the
+		// files whose template only that page can describe.
+		'    settingsUnread = !!state.settingsUnread;',
 		// The real one, from the module, since sendAgain asks it.
 		'var stashNotFound = state.lib.stashNotFound;',
+		// The real one too, which knows the four templates the tool describes.
+		'var templateSpec = state.lib.templateSpec;',
 		// The real one refuses a filekey with an offset behind it, because
 		// that is a PARTIAL stash and publishing it truncates the file.
 		'function fullyStashed( job ) { return !!job.filekey && !job.offset; }',
@@ -20262,7 +20642,7 @@ function pressHarness( state ) {
 	return new Function( 'state', 'lib', 'Date', [
 		'var jobs = state.jobs, blobs = state.blobs, paused = state.paused,',
 		'    sessionLost = !!state.sessionLost, running = 0, CONCURRENCY = 3,',
-		'    upgradedElsewhere = !!state.upgradedElsewhere,',
+		'    upgradedElsewhere = !!state.upgradedElsewhere, settingsUnread = false,',
 		'    SETTLE_MS = 1500, STATES = lib.STATES, settings = {}, dialog = null,',
 		'    pumpTimer = null, heldForOrder = null, prestashing = {}, rows = {},',
 		'    publishedSinceStart = false, publishedThisRun = {}, askedNow = {},',
