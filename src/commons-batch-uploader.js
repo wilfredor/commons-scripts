@@ -18537,6 +18537,27 @@
 				'background:#36c;color:#fff;border-color:#36c' ],
 			[ '.oo-ui-flaggedElement-destructive>.oo-ui-buttonElement-button',
 				'color:#ff8a80' ],
+			// The states OOUI draws with colours of its own, which the rules
+			// above outweigh. Found 2026-10-23. In the dark theme a button
+			// that was disabled, pressed in or chosen looked like any other,
+			// so the problem filter gave no sign of being on, a Publish that
+			// could do nothing looked ready, and a row did not show which of
+			// its tabs was open. More specific than the rules above, so they
+			// win at the same weight.
+			[ '.oo-ui-buttonElement-framed.oo-ui-buttonElement-active>' +
+				'.oo-ui-buttonElement-button',
+				'background:#2a4b8d;color:#fff;border-color:#36c' ],
+			[ '.oo-ui-buttonElement-framed.oo-ui-buttonElement-pressed>' +
+				'.oo-ui-buttonElement-button',
+				'background:#202326' ],
+			[ '.oo-ui-buttonElement-framed.oo-ui-widget-disabled>' +
+				'.oo-ui-buttonElement-button,' +
+				'.oo-ui-flaggedElement-primary.oo-ui-flaggedElement-progressive.' +
+				'oo-ui-widget-disabled>.oo-ui-buttonElement-button',
+				'background:#1b1f23;color:#72777d;border-color:#3c4043' ],
+			[ '.oo-ui-buttonElement-frameless.oo-ui-widget-disabled>' +
+				'.oo-ui-buttonElement-button',
+				'color:#72777d' ],
 			[ '.oo-ui-selectFileInputWidget-dropTarget,.oo-ui-selectFileInputWidget-info',
 				'background:#1b1f23;border-color:#54595d;color:#c8ccd1' ],
 			[ '.cbu-top', 'border-color:#54595d' ],
@@ -18600,8 +18621,13 @@
 			'gap:.2em .6em;padding:.35em 0;' +
 			'border-bottom:1px solid var(--border-color-subtle,#eaecf0)}',
 		'.cbu-manager .cbu-nearby-item>*{min-width:0}',
-		'.cbu-manager .cbu-nearby-dist{overflow:hidden;text-overflow:ellipsis;' +
-			'white-space:nowrap}',
+		// One line for the cells of a row, the code of a licence and the
+		// fields of a preset, so a long one cannot widen the card. Only those.
+		// Found 2026-10-23. Written for every sentence of that class in the
+		// panel, it cut the help of the presets bar and of the Settings cards
+		// to one line, "Reload the page to try again" included.
+		'.cbu-manager .cbu-nearby-item>.cbu-nearby-dist{overflow:hidden;' +
+			'text-overflow:ellipsis;white-space:nowrap}',
 		'.cbu-manager .cbu-copy-actions{margin-top:.8em}',
 		// Seven licences must not make one card five times the height of the
 		// next: the list scrolls inside its own card instead.

@@ -12728,6 +12728,56 @@ t( 'with no preset to apply the toolbar does not offer an empty list of them', f
 		{ button: false, bar: true } );
 } );
 
+/**
+ * The stylesheet the tool adds, built as it is built: darkRules() and the
+ * CSS list cut out of the source and run.
+ */
+function stylesheet() {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var a = source.indexOf( '\tfunction darkRules( pairs ) {' ),
+		b = source.indexOf( '\t].join( \'\\n\' );', a );
+	assert.ok( a !== -1 && b > a, 'could not cut the stylesheet' );
+	return new Function( source.slice( a, b ) + '\t].join( \'\\n\' );\nreturn CSS;' )();
+}
+
+t( 'the help of the presets bar and of Settings is not cut to one line', function () {
+	// Found 2026-10-23. The one-line rule written for the cells of a row,
+	// the code of a licence and the fields of a preset, held every sentence
+	// of that class in the panel, so the help of the presets bar and of the
+	// Settings cards stopped after one line, "Reload the page to try again"
+	// included.
+	var css = stylesheet();
+	assert.ok( css.indexOf( '.cbu-manager .cbu-nearby-item>.cbu-nearby-dist{overflow:hidden;' +
+		'text-overflow:ellipsis;white-space:nowrap}' ) !== -1, 'the cells keep one line' );
+	assert.ok( !/\.cbu-manager \.cbu-nearby-dist\{[^}]*nowrap/.test( css ),
+		'THE BUG: every sentence of the panel was held to one line' );
+} );
+
+t( 'in the dark theme a button that is disabled, pressed in or chosen still looks it', function () {
+	// Found 2026-10-23. The dark rules give every framed button one colour
+	// at important weight, which outweighs the colours OOUI draws its states
+	// with. The problem filter gave no sign of being on, a Publish that could
+	// do nothing looked ready, and a row did not show which tab was open.
+	var css = stylesheet();
+	[ 'html.cbu-dark .oo-ui-buttonElement-framed.oo-ui-buttonElement-active>' +
+		'.oo-ui-buttonElement-button{background:#2a4b8d !important',
+	'html.cbu-dark .oo-ui-buttonElement-framed.oo-ui-buttonElement-pressed>' +
+		'.oo-ui-buttonElement-button{background:#202326 !important',
+	'html.cbu-dark .oo-ui-buttonElement-framed.oo-ui-widget-disabled>' +
+		'.oo-ui-buttonElement-button,html.cbu-dark .oo-ui-flaggedElement-primary.' +
+		'oo-ui-flaggedElement-progressive.oo-ui-widget-disabled>.oo-ui-buttonElement-button' +
+		'{background:#1b1f23 !important',
+	'html.cbu-dark .oo-ui-buttonElement-frameless.oo-ui-widget-disabled>' +
+		'.oo-ui-buttonElement-button{color:#72777d !important' ].forEach( function ( rule ) {
+		assert.ok( css.indexOf( rule ) !== -1, 'THE BUG: no rule for ' + rule.slice( 0, 80 ) );
+	} );
+	// After the rules they must outweigh, so that order does not undo them
+	// where the selectors tie.
+	assert.ok( css.indexOf( 'oo-ui-widget-disabled>' ) >
+		css.indexOf( 'html.cbu-dark .oo-ui-flaggedElement-primary.oo-ui-flaggedElement-progressive>' ) );
+} );
+
 t( 'an open editor survives a redraw of the panel around it', function () {
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
