@@ -279,6 +279,12 @@ PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[U
 * When your settings page could not be read, Settings says so, "Keep a copy of the files in this browser" is not switched on behind your back, and a file whose template your settings describe waits for a reload instead of going out with its fields guessed.
 * A file that arrived is no longer sent again because the media servers were briefly busy.
 * A check that failed, of whether a name was deleted before or of what a template's fields are, is made again instead of being taken as the answer.
+* When you open the list, no copy button appears beside a file with nothing to copy, only to vanish under the pointer.
+* Undo after removing many files puts them back without freezing the page.
+* The problem filter, narrowed to one problem from the bar, shows the files still held once that problem is fixed, instead of an empty list.
+* A file without a description that is being sent ahead of time is counted among the files that need one, and Publish no longer says it is on its way.
+* The summary no longer says "ready to upload" while the files are held.
+* A shift-click after Undo ticks only the files between your two clicks.
 
 == 23 October 2026 ==
 * "Publish anyway" on a name that is already taken is offered only when the file there is one you uploaded. A file by somebody else is held back until you rename yours.
