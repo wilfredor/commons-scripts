@@ -3124,7 +3124,7 @@ t( 'the copy panel refuses nothing at the door', function () {
 		'the door does not judge the file or the list' );
 	var plan = source.slice( source.indexOf( 'CopyPanel.prototype.plan =' ),
 		source.indexOf( 'CopyPanel.prototype.refreshLabels' ) );
-	assert.ok( /this\.down && hasCopyableMeta\( this\.down\.meta \)/.test( plan ),
+	assert.ok( /this\.down && hasCopyableMeta\( this\.down\.meta, this\.down\.given \)/.test( plan ),
 		'an empty row is still not a source, it just fails later and says so' );
 	var run = source.slice( source.indexOf( 'CopyPanel.prototype.run = function' ),
 		source.indexOf( 'function selectedJobs' ) );
@@ -3462,6 +3462,159 @@ t( 'a file that holds only what every new file is given is not a source', functi
 		[ was, 'warn' ], 'and Copy writes nothing over the described files' );
 } );
 
+t( 'a file with nothing to copy has no copy button after a reload, whatever the presets page answers',
+	function () {
+		// Found 2026-10-24, and reported from the live tool the same day. The
+		// rows are drawn a moment before the presets page answers, so with a
+		// Default preset other than what the tool ships with, NASA photographs
+		// under PD-USGov here, every undescribed row was measured against the
+		// shipped defaults, looked described and had a copy button, which went
+		// away when the pointer reached it. When the page could not be read,
+		// the panel took such a row as its source and copied its empty
+		// description and its categories over the described files below it.
+		var nasa = { name: 'Default', isDefault: true, meta: { license: 'PD-USGov',
+				source: 'NASA', author: 'NASA', categories: [ 'Images by NASA' ] } },
+			added = { jobs: [], presets: [ nasa ] };
+		lib.setPresets( [] );                // nothing read in this tab
+		heldFilesHarness( added ).add( [ 'a', 'b', 'c', 'd' ].map( function ( name ) {
+			return { name: name + '.jpg', size: 10, lastModified: 0 };
+		} ) );
+		// What the Default gave goes into the record, and comes back with it.
+		assert.deepStrictEqual( added.saved.map( function ( record ) {
+			return [ record.given.license, record.given.author, record.given.categories ];
+		} ), added.saved.map( function () {
+			return [ 'PD-USGov', 'NASA', [ 'Images by NASA' ] ];
+		} ), 'each file keeps what it was given' );
+		assert.deepStrictEqual( added.saved.map( function ( record ) {
+			return lib.hasCopyableMeta( record.meta, record.given );
+		} ), [ false, false, false, false ],
+		'THE BUG: with the presets not in memory, what the Default gave counted as copyable' );
+		[ 1, 2, 3 ].forEach( function ( i ) {
+			var meta = added.jobs[ i ].meta;
+			meta.description = 'Apollo 11, frame ' + i;
+			meta.descriptions = [ { lang: 'en', text: meta.description } ];
+			meta.categories = [ 'Images by NASA', 'Apollo 11' ];
+		} );
+		assert.deepStrictEqual( added.jobs.map( function ( job ) {
+			return lib.hasCopyableMeta( job.meta, job.given );
+		} ), [ false, true, true, true ], 'a described file still copies down' );
+
+		// The panel, with the presets unread, opened on the undescribed row.
+		var usual = lib.COPYABLE.filter( function ( f ) {
+				return !f.off;
+			} ).map( function ( f ) {
+				return f.key;
+			} ),
+			was = JSON.stringify( added.jobs ),
+			opened = copyPanelHarness( { jobs: added.jobs, ticks: usual } ).panel;
+		opened.down = added.jobs[ 0 ];
+		opened.labelTargets();
+		opened.refreshLabels();
+		assert.deepStrictEqual( [ opened.plan().source, opened.apply.label,
+			opened.ontoField.notices ], [ null, 'Copy', [ 'There is nothing on this ' +
+			'file to copy yet. Describe it first.' ] ],
+		'THE BUG: it read "Copy onto 3 files below it"' );
+		opened.run();
+		assert.strictEqual( JSON.stringify( added.jobs ), was,
+			'THE BUG: Copy wrote the empty description over the three described files' );
+		opened.down = added.jobs[ 1 ];
+		assert.strictEqual( opened.plan().source, added.jobs[ 1 ],
+			'a described row is still a source' );
+
+		// Records written before what a file was given was kept, those four
+		// and one with a category added by hand and no description. While the
+		// presets are read, or when they could not be, only a description
+		// counts, and once they are in the Default preset decides as before.
+		var source = fs.readFileSync(
+				path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+			judge = new Function( 'lib', [
+				'var COPYABLE = lib.COPYABLE, blankDescriptions = lib.blankDescriptions,',
+				'    hasDescription = lib.hasDescription, applyDefaults = lib.applyDefaults,',
+				'    dialog = {}, presetsLoaded = false, presetsUnread = false, presets = [];',
+				'function defaultPreset() { return presets[ 0 ] || null; }',
+				source.slice( source.indexOf( '\tfunction hasCopyableMeta( meta' ),
+					source.indexOf( '\t/**\n\t * Write one file\'s metadata onto another' ) ),
+				'return { copyable: hasCopyableMeta, read: function ( loaded, unread, list ) {',
+				'    presetsLoaded = loaded; presetsUnread = unread; presets = list;',
+				'    lib.setPresets( list ); } };'
+			].join( '\n' ) )( lib ),
+			before = added.jobs.map( function ( job ) {
+				return { id: job.id, meta: JSON.parse( JSON.stringify( job.meta ) ) };
+			} );
+		before.push( { id: 'e', meta: JSON.parse( JSON.stringify( before[ 0 ].meta ) ) } );
+		before[ 4 ].meta.categories = [ 'Images by NASA', 'Saturn V' ];
+		function copyable() {
+			return before.map( function ( job ) {
+				return judge.copyable( job.meta );
+			} );
+		}
+		judge.read( false, false, [] );
+		assert.deepStrictEqual( copyable(), [ false, true, true, true, false ],
+			'THE BUG: while the presets were read, the undescribed row was copyable' );
+		judge.read( true, true, [] );
+		assert.deepStrictEqual( copyable(), [ false, true, true, true, false ],
+			'THE BUG: and when they could not be read' );
+		judge.read( true, false, [ nasa ] );
+		assert.deepStrictEqual( copyable(), [ false, true, true, true, true ],
+			'and once they are in, the category added by hand counts again' );
+
+		// The row buttons, from the moment the list is shown. Beside those
+		// five, two files whose records say what they were given, one with
+		// its licence changed by hand, and one added while the Default was
+		// still what the tool ships with and never described.
+		lib.setPresets( [] );
+		var kept = { id: 'f', meta: JSON.parse( JSON.stringify( added.jobs[ 0 ].meta ) ),
+				given: added.jobs[ 0 ].given },
+			older = { id: 'g', meta: lib.applyDefaults( { filename: 'g.jpg', description: '',
+				categories: [], location: '' } ), given: lib.applyDefaults( {} ) },
+			list = before.concat( [ kept, older ] );
+		kept.meta.license = 'self|cc-zero';
+		var screen = new Function( 'jobs', 'plural', 'hasCopyableMeta', [
+			'var rows = {};',
+			'function applicablePresets() { return []; }',
+			'function renderPresets() {}',
+			'function renderLicenses() {}',
+			'var dlg = { $presets: { data: function () {}, hide: function () {} },',
+			'    $presetsSetup: { data: function () {} }, $licenses: { data: function () {} } };',
+			'function Row( job ) {',
+			'    this.job = job;',
+			'    this.copyDown = { shown: true, $element: { attr: function () {} },',
+			'        toggle: function ( on ) { this.shown = on; },',
+			'        setLabel: function () {}, setTitle: function () {} };',
+			'}',
+			'Row.prototype.refreshPresetTag = function () {};',
+			source.slice( source.indexOf( '\tRow.prototype.refreshCopyDown =' ),
+				source.indexOf( '\tRow.prototype.refreshStatus =' ) ),
+			source.slice( source.indexOf( '\t\tfunction refreshPresetPanels() {' ),
+				source.indexOf( '\t\t/**\n\t\t * Leave the editor and go back to the list.' ) ),
+			'return { rows: rows, Row: Row, refreshPresetPanels: refreshPresetPanels };'
+		].join( '\n' ) )( list, lib.plural, function ( meta, given ) {
+			return judge.copyable( meta, given );
+		} );
+		function buttons() {
+			return list.map( function ( job ) {
+				return screen.rows[ job.id ].copyDown.shown;
+			} );
+		}
+		judge.read( false, false, [] );      // the list is shown, the presets are read
+		list.forEach( function ( job ) {
+			screen.rows[ job.id ] = new screen.Row( job );
+			screen.rows[ job.id ].refreshCopyDown();
+		} );
+		assert.deepStrictEqual( buttons(), [ false, true, true, true, false, true, false ],
+			'THE BUG: the list was shown with a copy button beside the undescribed row' );
+		judge.read( true, false, [ nasa ] );  // the presets arrive
+		screen.refreshPresetPanels();
+		assert.deepStrictEqual( buttons(), [ false, true, true, true, true, true, false ],
+			'drawn again once they are in, where the category added by hand counts' );
+		list.forEach( function ( job ) {
+			screen.rows[ job.id ].refreshCopyDown( 1 );   // the pointer over each
+		} );
+		assert.deepStrictEqual( buttons(), [ false, true, true, true, true, true, false ],
+			'THE BUG: and nothing moves away from the pointer' );
+		lib.setPresets( [] );
+	} );
+
 t( 'the fields that describe the individual photograph start unticked', function () {
 	var off = lib.COPYABLE.filter( function ( f ) {
 		return f.off;
@@ -3523,7 +3676,7 @@ function addFilesHarness( state ) {
 		'    jobs = state.jobs, blobs = state.blobs, rows = {}, aborters = {},',
 		'    pendingUndo = state.pending, dialog = null, flagsFromCheck = true,',
 		'    sanitizeTitle = lib.sanitizeTitle, plural = lib.plural,',
-		'    fullyStashed = lib.fullyStashed, heldFiles = null,',
+		'    fullyStashed = lib.fullyStashed, heldFiles = null, lastTicked = null,',
 		// Set by the upgrade of the database in another tab.
 		'    upgradedElsewhere = !!state.upgradedElsewhere,',
 		'    mw = { notify: function ( text ) { state.notices.push( String( text ) ); } };',
@@ -3722,6 +3875,7 @@ function heldFilesHarness( state ) {
 	}
 	state.notices = [];
 	state.drawn = [];
+	state.saved = [];
 	return new Function( 'lib', 'state', [
 		'var jobs = state.jobs, presets = state.presets, blobs = {}, rows = {},',
 		'    pendingUndo = {}, flagsFromCheck = false, STATES = lib.STATES,',
@@ -3738,7 +3892,8 @@ function heldFilesHarness( state ) {
 		'function adoptBytes() {}',
 		'function keepBytes() {}',
 		'function keepStorage() {}',
-		'function saveJob() {}',
+		// The record as the database keeps it, which is the job at the call.
+		'function saveJob( job ) { state.saved.push( JSON.parse( JSON.stringify( job ) ) ); }',
 		'function appendRow( job ) { state.drawn.push( job.name ); }',
 		'function updateSummary() {}',
 		'function pump() {}',
@@ -3955,6 +4110,10 @@ function summaryLine( jobs, blobs, prestashing ) {
 		'function templateHeld( job ) { return !!job.templateMissing; }',
 		'function missingLicences( job ) {',
 		'    return ( job.licenseMissing && job.licenseMissing.names ) || []; }',
+		// The real one, which reads what Commons said of each language, and
+		// the wait for an unread settings page, read off the job.
+		'var missingLanguages = lib.missingLanguages;',
+		'function waitsForSettings( job ) { return !!job.waitsForSettings; }',
 		source.slice( from, to ),
 		'return summaryText( totals ); }',
 		'return updateSummary();'
@@ -4011,6 +4170,45 @@ t( 'a batch that nothing can start is not called ready to upload', function () {
 	assert.strictEqual( lib.summaryText( { total: 2, refused: 2, unlicensed: 1 } ),
 		'2 files · 2 would be refused by Commons · 1 still needs a licence' );
 } );
+
+t( 'files held for a language with no template, or for the settings page, are not ready to upload',
+	function () {
+		// Found 2026-10-24. Three described files in es-419, which Commons has
+		// no template for, read "3 files · ready to upload" while Publish had
+		// nothing to send, and said why only once it was pressed. So did files
+		// waiting for a settings page that could not be read.
+		function file( id, extra ) {
+			var job = { id: id, state: 'new', meta: { description: 'Plaza Bolívar',
+				descriptions: [ { lang: 'es-419', text: 'Plaza Bolívar' } ], lang: 'es-419',
+				licence: 'cc-zero' } };
+			Object.keys( extra || {} ).forEach( function ( key ) {
+				job[ key ] = extra[ key ];
+			} );
+			return job;
+		}
+		var key = lib.templateKey( 'es-419' ),
+			had = lib.templateExistsCache.hasOwnProperty( key ),
+			was = lib.templateExistsCache[ key ],
+			bound = { f0: true, f1: true, f2: true };
+		lib.templateExistsCache[ key ] = false;
+		try {
+			assert.strictEqual( summaryLine( [ file( 'f0' ), file( 'f1' ), file( 'f2' ) ], bound ),
+				'3 files · 3 held for templates that do not exist', 'THE BUG: ready to upload' );
+			assert.strictEqual( summaryLine( [ file( 'f0', { waitsForSettings: true } ) ], bound ),
+				'1 file · 1 held for a template that does not exist',
+				'a file held for both is said once, under one of the two' );
+		} finally {
+			if ( had ) {
+				lib.templateExistsCache[ key ] = was;
+			} else {
+				delete lib.templateExistsCache[ key ];
+			}
+		}
+		assert.strictEqual( summaryLine( [ file( 'f0', { waitsForSettings: true } ),
+			file( 'f1', { waitsForSettings: true } ), file( 'f2' ) ], bound ),
+		'3 files · 2 held until this page is reloaded',
+		'THE BUG: ready to upload, under files waiting for the settings page' );
+	} );
 
 t( 'a file sent ahead of time without a description still says it needs one', function () {
 	// Found 2026-10-23. Sending ahead of time is on by default and takes a
@@ -10688,7 +10886,7 @@ function causesHarness( state ) {
 		'function publishedSource() { return ""; }',
 		'function sourceMissing() { return false; }',
 		'function beyondRecall() { return false; }',
-		'function hasCopyableMeta( meta ) { return lib.hasCopyableMeta( meta ); }',
+		'function hasCopyableMeta( meta, given ) { return lib.hasCopyableMeta( meta, given ); }',
 		'function markHeldBack() {}',
 		'function eligibleSoon( job ) { return !!job.ok; }',
 		'function selectedJobs() { return []; }',
@@ -15694,12 +15892,18 @@ function undoHarness( state ) {
 		'function ensureExif() {}',
 		'function appendRow() {}',
 		// The files the summary counts as held for a clash, as they stand
-		// when it is drawn.
-		'function updateSummary() { state.counted = jobs.filter( function ( job ) {',
+		// when it is drawn, and how many times it is drawn.
+		'function updateSummary() { state.summaries = ( state.summaries || 0 ) + 1;',
+		'    state.counted = jobs.filter( function ( job ) {',
 		'    return job.nameClash; } ).map( function ( job ) { return job.id; } ); }',
 		'function refreshCategoriesUsed() {}',
-		'function pump() {}',
+		'function pump() { state.pumps = ( state.pumps || 0 ) + 1; }',
 		cut( '\tfunction markNameClashes( list ) {', '\t/**\n\t * Look over the whole batch at once' ),
+		// And how many passes over the whole list the real name check makes.
+		'var clashCheck = markNameClashes;',
+		'markNameClashes = function ( list ) {',
+		'    state.clashPasses = ( state.clashPasses || 0 ) + 1;',
+		'    return clashCheck( list ); };',
 		cut( '\tvar UNDO_MS = 12000;', '\tRow.prototype.removeJob = function' ),
 		'return { removeJobs: removeJobs, restoreRemoved: restoreRemoved,',
 		'    listed: function () {',
@@ -15842,6 +16046,156 @@ t( 'binning one of two files that want the same name lets the other go, and Undo
 		assert.strictEqual( eligibleAmong( x, [ x, y ] ), true );
 	} );
 
+t( 'one Undo of a long removal looks at the list once, not twice for every file', function () {
+	// Found 2026-10-24. Undo put the files back one at a time, and each of
+	// them checked every name in the list, drew the summary and woke the
+	// queue, which drew it again. After the bin above the list had taken a
+	// thousand files, one press drew the summary two thousand times over a
+	// list growing back from one, and the page stood still for seconds.
+	var list = [];
+	for ( var i = 0; i < 300; i++ ) {
+		list.push( { id: 'f' + i, name: 'f' + i + '.jpg', position: i + 1,
+			state: lib.STATES.NEW, meta: { filename: 'F ' + i + '.jpg' } } );
+	}
+	// Two that want one name, taken away together before any name check.
+	list[ 7 ].meta.filename = list[ 251 ].meta.filename = 'Quebec 01.jpg';
+	var state = { jobs: list.slice() },
+		h = undoHarness( state );
+	h.removeJobs( list.filter( function ( job, at ) {
+		return at % 2 === 1;
+	} ), '150 files' );
+	state.summaries = state.pumps = state.clashPasses = 0;
+	state.offers[ 0 ].press();
+	assert.deepStrictEqual( [ state.summaries, state.pumps, state.clashPasses ], [ 1, 1, 1 ],
+		'THE BUG: the summary, the queue and the name check ran 150 times each' );
+	assert.deepStrictEqual( h.listed(), list.map( function ( job ) {
+		return job.id;
+	} ), 'every file is back where it stood' );
+	assert.deepStrictEqual( state.counted, [ 'f7', 'f251' ],
+		'and the pair is held before the summary counts what is held' );
+	// A file dropped in again during its Undo is put back on its own, and
+	// that is drawn at once.
+	h.removeJobs( [ list[ 4 ] ], 'f4.jpg' );
+	state.summaries = state.pumps = state.clashPasses = 0;
+	assert.strictEqual( h.restoreRemoved( 'f4' ), true );
+	assert.deepStrictEqual( [ state.summaries, state.pumps, state.clashPasses ], [ 1, 1, 1 ],
+		'one file put back alone is still drawn' );
+} );
+
+t( 'a shift-click after Undo never ticks a file outside the two clicks', function () {
+	// Found 2026-10-24. Undo put a binned file back above the last ticked
+	// row, and the position that tick was remembered at stayed where it
+	// was, one row too high. The next shift-click counted from there and
+	// ticked the file above the first one, which the next Publish, rename
+	// or bin then took with the others. The real tick handlers, removal and
+	// Undo, in one scope, so they share the list and that position.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	var offers = [],
+		h = new Function( 'lib', 'offers', 'box', [
+			'var STATES = lib.STATES, fullyStashed = lib.fullyStashed, jobs = [], rows = {},',
+			'    blobs = {}, aborters = {}, askedNow = {}, noteLines = {}, dialog = {},',
+			'    lastTicked = null, mw = { notify: function () {} },',
+			'    document = { createTextNode: function ( text ) { return text; } },',
+			'    window = { getSelection: function () {',
+			'        return { removeAllRanges: function () {} }; } },',
+			'    OO = { ui: { CheckboxInputWidget: box, ButtonWidget: function () {',
+			'        var button = this;',
+			'        button.on = function ( name, fn ) { button.press = fn; };',
+			'        button.setDisabled = function () {};',
+			'        offers.push( button ); } } };',
+			'function $() { return { append: function () { return this; } }; }',
+			'function setTimeout() {}',
+			'function saveJob() {}',
+			'function deleteJob() {}',
+			'function keepBytes() {}',
+			'function ensureExif() {}',
+			'function refreshCategoriesUsed() {}',
+			'function updateSummary() {}',
+			'function pump() {}',
+			'function shownByFilter() { return true; }',
+			'function appendRow( job ) { rows[ job.id ] = new Row( job ); }',
+			cut( '\tvar tickedByTool = false;', '\t/**\n\t * One file in the batch.' ),
+			cut( '\tfunction markNameClashes( list ) {', '\t/**\n\t * Look over the whole batch at once' ),
+			'function Row( job ) {',
+			'    var row = this;',
+			'    this.job = job;',
+			cut( '\t\tthis.check = new OO.ui.CheckboxInputWidget( { selected: false } );',
+				'\t\tthis.title = new OO.ui.LabelWidget( { label: job.name } );' ),
+			'    this.panel = { $element: { remove: function () {} } };',
+			'    this.dropMenus = function () {};',
+			'    this.refreshStatus = function () {};',
+			'}',
+			cut( '\tvar UNDO_MS = 12000;', '\tRow.prototype.removeJob = function' ),
+			'return { list: function () { return jobs; }, rows: rows,',
+			'    removeJobs: removeJobs, restoreRemoved: restoreRemoved,',
+			'    start: function ( list ) { jobs = list;',
+			'        list.forEach( appendRow ); } };'
+		].join( '\n' ) )( lib, offers, function () {
+			// A box as OOUI has one. The input flips on a press, the click
+			// handlers run, and the widget reads the input again afterwards.
+			var on = {}, box = { selected: false, input: false, clicks: [] };
+			box.on = function ( type, fn ) {
+				on[ type ] = fn;
+			};
+			box.$input = { on: function ( type, fn ) {
+				box.clicks.push( fn );
+			} };
+			box.setSelected = function ( value ) {
+				box.input = !!value;
+				if ( box.selected !== box.input ) {
+					box.selected = box.input;
+					on.change();
+				}
+			};
+			box.isSelected = function () {
+				return box.input;
+			};
+			box.press = function ( shift ) {
+				box.input = !box.input;
+				box.clicks.forEach( function ( fn ) {
+					fn( { shiftKey: !!shift } );
+				} );
+				box.setSelected( box.input );
+			};
+			return box;
+		} );
+	function files() {
+		return [ 'A', 'B', 'C', 'D', 'E', 'F', 'G' ].map( function ( name, at ) {
+			return { id: name, name: name + '.jpg', position: at + 1, state: lib.STATES.NEW,
+				meta: { filename: name + '.jpg' } };
+		} );
+	}
+	function ticked() {
+		return h.list().filter( function ( job ) {
+			return h.rows[ job.id ].check.isSelected();
+		} ).map( function ( job ) {
+			return job.id;
+		} );
+	}
+	var list = files();
+	h.start( list.slice() );
+	h.removeJobs( [ list[ 1 ] ], 'B.jpg' );
+	h.rows.D.check.press();              // D is the third row now
+	offers[ 0 ].press();                 // and Undo puts B back above it
+	h.rows.F.check.press( true );
+	assert.deepStrictEqual( ticked(), [ 'D', 'F' ], 'THE BUG: C was ticked as well' );
+	// The same file dropped in again during its Undo comes back the same way.
+	list = files();
+	h.start( list.slice() );
+	h.removeJobs( [ list[ 1 ] ], 'B.jpg' );
+	h.rows.D.check.press();
+	h.restoreRemoved( 'B' );
+	h.rows.F.check.press( true );
+	assert.deepStrictEqual( ticked(), [ 'D', 'F' ], 'and so does one dropped in again' );
+} );
+
 t( 'a template written on the settings page is actually used', function () {
 	// parseSettings has always validated these, with a whole block checking
 	// the shape of each one, and nothing ever read them. A template written
@@ -15979,7 +16333,7 @@ t( 'the files that will not go are marked without being asked for', function () 
 	assert.ok( mark.length > 200, 'the slice must still hold it' );
 	// One definition of "this will not go", shared with the ticked-files
 	// action, rather than a second rule that can drift from it.
-	assert.ok( /publishPlan\( jobs, eligibleSoon, STATES \)\.held/.test( mark ),
+	assert.ok( /publishPlan\( jobs, eligibleSoon, STATES, publishInFlight \)\.held/.test( mark ),
 		'the same rule the ticked-files action uses' );
 	assert.ok( /eligibleSoon/.test( mark ) && !/, eligible,/.test( mark ),
 		'a file being typed into is not called a problem while it settles' );
@@ -16165,8 +16519,12 @@ function filterHarness( state ) {
 		'    askedNow = state.askedNow || {},',
 		'    plural = lib.plural, publishPlan = lib.publishPlan,',
 		'    describeReport = lib.describeReport, causeShown = "",',
+		// The files being sent ahead of time, which a test names.
+		'    prestashing = state.prestashing || {},',
 		'    lastTicked = null, dialog = null;',
 		'function eligibleSoon( job ) { return !!job.ok; }',
+		cut( '\tfunction publishInFlight( job ) {',
+			'\t/**\n\t * The file that has to be published before this one' ),
 		'function causeOf( job ) { return job.cause ? { key: job.cause } : null; }',
 		'function saveJob( job ) { state.saved.push( job.id ); }',
 		// Counted, since how often it is drawn is a cost of its own.
@@ -16373,6 +16731,47 @@ t( 'the flags a check took go back to the continuous rule once the batch changes
 		q.group( 'nodesc' );
 		assert.deepStrictEqual( q.shown(), [ 'j1', 'j2', 'j3', 'j4' ],
 			'THE BUG: the group showed an empty list' );
+	} );
+
+t( 'a group narrowed from the bar shows the files still held once its own are put right',
+	function () {
+		// Found 2026-10-24. Four files needing a description and two with
+		// names Commons refuses. "Show these 4" narrowed the list to the
+		// four, which were described one after the other, as the group
+		// invites. After the last one the list was empty, under a filter
+		// still on and still offering the two files that would not go, and
+		// only switching it off and on again showed them.
+		var held = { 0: 'nodesc', 1: 'nodesc', 2: 'nodesc', 3: 'nodesc', 4: 'name', 5: 'name' },
+			state = { jobs: filterJobs( 8, held ) },
+			h = filterHarness( state );
+		h.redraw();
+		h.group( 'nodesc' );
+		[ 'j0', 'j1', 'j2' ].forEach( function ( id ) {
+			h.focus( id );
+			h.describe( id );
+			h.focus( null );
+		} );
+		h.focus( 'j3' );
+		h.describe( 'j3' );
+		assert.deepStrictEqual( h.shown(), [ 'j3', 'j4', 'j5' ],
+			'the row being typed into stays, and the files still held come back around it' );
+		h.focus( null );
+		assert.deepStrictEqual( [ h.shown(), h.dlg.onlyProblems.getValue(),
+			h.dlg.onlyProblems.visible, h.dlg.onlyProblems.label ],
+		[ [ 'j4', 'j5' ], true, true, 'Show only the 2 files that will not go' ],
+		'THE BUG: no row was shown, under a filter offering two' );
+
+		// The last file of the group can stay held for another reason, which
+		// moves no flag at all.
+		var again = { jobs: filterJobs( 8, held ) },
+			g = filterHarness( again );
+		g.redraw();
+		g.group( 'nodesc' );
+		[ 'j0', 'j1', 'j2' ].forEach( g.describe );
+		g.job( 'j3' ).cause = 'name';
+		g.redraw();
+		assert.deepStrictEqual( g.shown(), [ 'j3', 'j4', 'j5' ],
+			'and so does a file whose cause changed while it stayed held' );
 	} );
 
 t( 'the toolbar says the four things it can do, and nothing twice', function () {
@@ -20590,7 +20989,7 @@ t( 'the ticked files action is wired to that plan and to nothing else',
 			'the slice must hold the handler and stop after it' );
 		// The files Publish read as ticked when it hands them over, since
 		// sending the stopped ones again can take the ticks off them.
-		assert.ok( /publishPlan\( picked \|\| selectedJobs\(\), eligibleSoon, STATES \)/
+		assert.ok( /publishPlan\( picked \|\| selectedJobs\(\), eligibleSoon, STATES,\s*publishInFlight \)/
 			.test( handler ), 'it acts on the ticked files, worked out by the tested plan' );
 		assert.ok( /going = plan\.going/.test( handler ) &&
 			/going\.forEach\( function \( job \) \{[\s\S]{0,40}job\.publishNow = true/
@@ -20603,6 +21002,73 @@ t( 'the ticked files action is wired to that plan and to nothing else',
 		assert.ok( /sessionBack\(\)/.test( handler ),
 			'asking for work again answers the banner about a dead session, ' +
 			'and clears what it left on the rows' );
+	} );
+
+t( 'a file sent ahead of time that cannot be published yet is held, not on its way',
+	function () {
+		// Found 2026-10-24. Sending ahead of time is on by default and takes
+		// files nobody has described yet. Such a file was called on its way,
+		// so the bar counted it among the files needing a description while
+		// the filter did not mark it, "Show these 4" showed three, its row
+		// went and lost its tick each time its bytes started up, and Publish
+		// said it was on its way up, which it never would be until described.
+		var S = lib.STATES,
+			source = fs.readFileSync(
+				path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+			prestashing = { sending: true, going: true },
+			inFlight = new Function( 'STATES', 'prestashing', source.slice(
+				source.indexOf( '\tfunction publishInFlight( job ) {' ),
+				source.indexOf( '\t/**\n\t * The file that has to be published before this one' ) ) +
+				'\nreturn publishInFlight;' )( S, prestashing );
+		function ids( list ) {
+			return list.map( function ( job ) {
+				return job.id;
+			} );
+		}
+		var plan = lib.publishPlan( [ { id: 'sending', state: S.UPLOADING },
+			{ id: 'going', state: S.UPLOADING, ok: true },
+			{ id: 'out', state: S.UPLOADING }, { id: 'publishing', state: S.PUBLISHING },
+			{ id: 'done', state: S.DONE }, { id: 'stuck', state: S.NEW } ], function ( job ) {
+			return !!job.ok;
+		}, S, inFlight );
+		assert.deepStrictEqual( [ ids( plan.going ), ids( plan.already ), ids( plan.held ) ],
+			[ [ 'going' ], [ 'out', 'publishing', 'done' ], [ 'sending', 'stuck' ] ],
+			'THE BUG: the file being sent ahead with no description was on its way' );
+
+		// The filter and the bar, run. Four files need a description, the last
+		// of them being sent ahead of time, and two can go.
+		var state = { jobs: filterJobs( 6, { 0: 'nodesc', 1: 'nodesc', 2: 'nodesc', 3: 'nodesc' } ),
+				prestashing: { j3: true } },
+			h = filterHarness( state );
+		state.jobs[ 3 ].state = S.UPLOADING;
+		h.redraw();
+		assert.deepStrictEqual( h.flagged(), [ 'j0', 'j1', 'j2', 'j3' ],
+			'THE BUG: the bar counted four and the filter marked three' );
+		h.group( 'nodesc' );
+		h.shown().forEach( function ( id ) {
+			h.rows[ id ].check.press();
+		} );
+		state.jobs[ 0 ].state = S.UPLOADING;  // its bytes start up
+		state.prestashing.j0 = true;
+		h.redraw();
+		assert.deepStrictEqual( [ h.shown(), h.ticked() ],
+			[ [ 'j0', 'j1', 'j2', 'j3' ], [ 'j0', 'j1', 'j2', 'j3' ] ],
+			'THE BUG: its row went, and its tick with it' );
+
+		// A new batch, nothing described, three files going ahead. Every file
+		// is held, so the filter is not offered.
+		var none = {};
+		for ( var i = 0; i < 10; i++ ) {
+			none[ i ] = 'nodesc';
+		}
+		var fresh = { jobs: filterJobs( 10, none ), prestashing: { j0: true, j1: true, j2: true } },
+			g = filterHarness( fresh );
+		[ 0, 1, 2 ].forEach( function ( k ) {
+			fresh.jobs[ k ].state = S.UPLOADING;
+		} );
+		g.redraw();
+		assert.strictEqual( g.dlg.onlyProblems.visible, false,
+			'THE BUG: it offered "Show only the 7 files that will not go"' );
 	} );
 
 /*

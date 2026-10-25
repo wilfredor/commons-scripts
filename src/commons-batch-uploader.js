@@ -5024,6 +5024,11 @@
 		// have, now that the queue holds a file for either. Found 2026-10-17.
 		add( counts.heldTemplates, 'held for a template that does not exist',
 			'held for templates that do not exist' );
+		// And a file waiting for a settings page that could not be read, which
+		// only a reload asks for again. Found 2026-10-24. Such files were
+		// called ready to upload while none of them could go.
+		add( counts.heldSettings, 'held until this page is reloaded',
+			'held until this page is reloaded' );
 		if ( parts.length === 1 && counts.total ) {
 			parts.push( 'ready to upload' );
 		}
@@ -5124,11 +5129,35 @@
 	 * only that has nothing to add to them, and copying it could only take
 	 * away what was written on them since.
 	 *
+	 * Measured against what the file itself was given when it was added,
+	 * which addFiles() keeps on its record, and not against the presets as
+	 * they are in memory at the time of asking. Found 2026-10-24. The rows
+	 * are drawn a moment before the presets page answers, and with nothing
+	 * read yet a Default preset that differs from what the tool ships with,
+	 * NASA photographs under PD-USGov for instance, made every undescribed
+	 * row look described. Those rows had their copy button back after each
+	 * reload, and when the page could not be read at all the panel took such
+	 * a row as its source and copied its empty description and its
+	 * categories over the described files below it.
+	 *
+	 * A record written before that was kept is measured as it always was,
+	 * except while the Default preset is still being read or could not be
+	 * read, when nothing says what the file was given. Only a description,
+	 * or a page written by hand, counts then, so a described file still
+	 * copies down and an undescribed one never does.
+	 *
 	 * @param {Object} meta
+	 * @param {Object} [given] What the file was given when it was added
 	 * @return {boolean}
 	 */
-	function hasCopyableMeta( meta ) {
-		var fresh = applyDefaults( {} );
+	function hasCopyableMeta( meta, given ) {
+		// The workspace is up and its presets page has not answered yet, or
+		// answered with a failure.
+		if ( !given && !defaultPreset() && ( presetsUnread || ( dialog && !presetsLoaded ) ) ) {
+			return hasDescription( meta || {} ) ||
+				!!String( ( meta || {} ).raw || '' ).trim();
+		}
+		var fresh = given || applyDefaults( {} );
 		return COPYABLE.some( function ( f ) {
 			var value = ( meta || {} )[ f.key ];
 			// The date and the location are read from each photograph, its
@@ -7540,18 +7569,27 @@
 	 * `held`     waiting for a decision nobody has made, so they stay and are
 	 *            marked.
 	 *
+	 * Given `inFlight`, a file is on its way only when that says its publish
+	 * is out. Found 2026-10-24. A file with no description being sent ahead
+	 * of time was called on its way, so the problem filter left it out of
+	 * the files it marks while the bar counted it among those needing a
+	 * description, its row went and lost its tick whenever its bytes started
+	 * up, and Publish said it was on its way up, which it never would be
+	 * before it was described. Without it, every file in UPLOADING counts.
+	 *
 	 * @param {Object[]} picked The ticked files
 	 * @param {Function} soon eligibleSoon, passed in so this stays pure
 	 * @param {Object} states STATES
+	 * @param {Function} [inFlight] publishInFlight, passed in for the same reason
 	 * @return {Object} { going, already, held }
 	 */
-	function publishPlan( picked, soon, states ) {
+	function publishPlan( picked, soon, states, inFlight ) {
 		var plan = { going: [], already: [], held: [] };
 		( picked || [] ).forEach( function ( job ) {
 			if ( soon( job ) ) {
 				plan.going.push( job );
-			} else if ( job.state === states.DONE || job.state === states.UPLOADING ||
-				job.state === states.PUBLISHING ) {
+			} else if ( job.state === states.DONE || ( inFlight ? inFlight( job ) :
+				job.state === states.UPLOADING || job.state === states.PUBLISHING ) ) {
 				plan.already.push( job );
 			} else {
 				plan.held.push( job );
@@ -11785,6 +11823,11 @@
 			} );
 		}
 		jobs.splice( at, 0, job );
+		// Every row below it has moved down one, and a shift-click counts
+		// from the position of the last click. Found 2026-10-24. A file put
+		// back above the last ticked row left that position one row too
+		// high, and the next shift-click ticked a file nobody had included.
+		lastTicked = null;
 		// And putting one back can make a pair, or break one. Found
 		// 2026-10-23. A file binned, another renamed to its name while it was
 		// gone, and Undo listed the two under one name with neither held back,
@@ -11792,7 +11835,9 @@
 		// the first had just taken. A file that came back still carried the
 		// flag of a pair whose other half had been renamed away meanwhile.
 		// Before its row is drawn and the queue looks at it.
-		markNameClashes( jobs );
+		if ( !restoringMany ) {
+			markNameClashes( jobs );
+		}
 		// The record went out of the database when it was removed, and so did
 		// its bytes. Putting the row back has to put both back, or the file
 		// survives this session and asks to be picked again after a reload.
@@ -11808,9 +11853,54 @@
 		if ( dialog ) {
 			appendRow( job, at );
 		}
-		updateSummary();
-		pump();                              // a running queue must pick it up
+		if ( !restoringMany ) {
+			updateSummary();
+			pump();                          // a running queue must pick it up
+		}
 		return true;
+	}
+
+	/*
+	 * Whether restoreAllRemoved() is putting files back, so that each of them
+	 * leaves the name check, the summary and the queue to it.
+	 */
+	var restoringMany = false;
+
+	/**
+	 * Put back every file of one removal, and look at the list once.
+	 *
+	 * Found 2026-10-24. Undo put the files back one at a time, and each of
+	 * them checked every name in the list, drew the summary and woke the
+	 * queue, which drew it again. After the bin above the list had taken a
+	 * thousand files, one press of Undo drew the summary two thousand times,
+	 * over a list growing back from one, and the page stood still for
+	 * seconds before the first row came back. Each file is still put back
+	 * where it stood and drawn there, one after the other.
+	 *
+	 * @param {string[]} ids
+	 * @return {number} how many came back
+	 */
+	function restoreAllRemoved( ids ) {
+		var back = 0;
+		restoringMany = true;
+		try {
+			ids.forEach( function ( id ) {
+				if ( restoreRemoved( id ) ) {
+					back++;
+				}
+			} );
+		} finally {
+			restoringMany = false;
+			// Once they are all back, so that a pair the removal took away
+			// together is seen whole, and before the summary counts what is
+			// held. What came back is drawn even if a later one threw.
+			if ( back ) {
+				markNameClashes( jobs );
+				updateSummary();
+				pump();                      // a running queue must pick them up
+			}
+		}
+		return back;
 	}
 
 	/**
@@ -11897,9 +11987,9 @@
 		undo.on( 'click', function () {
 			// Only what this removal took. A file put back some other way and
 			// binned again belongs to the newer offer, and its own Undo.
-			var back = ids.filter( function ( id ) {
-				return pendingUndo[ id ] === offered[ id ] && restoreRemoved( id );
-			} ).length;
+			var back = restoreAllRemoved( ids.filter( function ( id ) {
+				return pendingUndo[ id ] === offered[ id ];
+			} ) );
 			undo.setDisabled( true );        // one offer, one use
 			if ( !back ) {
 				mw.notify( 'Too late, those files are gone from the list.',
@@ -12255,7 +12345,7 @@
 		// in the same breath that there was nothing to copy. The button comes
 		// as soon as the file holds something a new file is not given anyway,
 		// see hasCopyableMeta(), and every edit of the row asks again.
-		var none = jobs.length < 2 || !hasCopyableMeta( this.job.meta );
+		var none = jobs.length < 2 || !hasCopyableMeta( this.job.meta, this.job.given );
 		this.copyDown.toggle( !none );
 		if ( none ) {
 			return;
@@ -14662,7 +14752,7 @@
 		// An empty row is not a source. Copying nothing over three hundred
 		// described files is the one way this panel can do real damage, and
 		// the row it opens from may well be one nobody has filled in yet.
-		if ( this.down && hasCopyableMeta( this.down.meta ) ) {
+		if ( this.down && hasCopyableMeta( this.down.meta, this.down.given ) ) {
 			return { source: this.down, targets: targets };
 		}
 		return { source: null, targets: targets };
@@ -14706,7 +14796,8 @@
 		] : [] );
 		// Why Copy cannot work yet, said at the top of the panel, over the
 		// files the row copies onto.
-		var why = plan.source ? '' : this.down && !hasCopyableMeta( this.down.meta ) ?
+		var why = plan.source ? '' :
+			this.down && !hasCopyableMeta( this.down.meta, this.down.given ) ?
 			'There is nothing on this file to copy yet. Describe it first.' :
 			'Nothing to copy from.';
 		this.ontoField.setNotices( why ? [ why ] : [] );
@@ -15120,6 +15211,11 @@
 				// for as long as the field still holds it. A Default preset
 				// that dates the batch writes over it. See applyExif().
 				dateGuess: day,
+				// What every new file is given now, kept with the record so
+				// that whether this one has anything to copy is asked of what
+				// it was given, and not of presets that may not be read yet
+				// after a reload. See hasCopyableMeta().
+				given: applyDefaults( {} ),
 				meta: applyDefaults( {
 					filename: sanitizeTitle( file.name ),
 					description: '',
@@ -15302,7 +15398,7 @@
 		if ( !jobs.length ) {
 			return;
 		}
-		var held = publishPlan( jobs, eligibleSoon, STATES ).held;
+		var held = publishPlan( jobs, eligibleSoon, STATES, publishInFlight ).held;
 		// A check's answer stays only while it is still the answer. Found
 		// 2026-10-23. Publish explained why nothing could go and marked ten
 		// files with no description, and once seven had been described all
@@ -15392,6 +15488,19 @@
 				rows[ job.id ].panel.$element.toggleClass( 'cbu-flagged', job.flagged );
 			}
 		} );
+		// A group pressed in the bar narrows the list to one cause, and that
+		// cause can run out of files while others are still held. Found
+		// 2026-10-24. Four files needing a description were shown that way and
+		// described one after the other, and after the last one the list was
+		// empty under a filter still offering the two files that would not go.
+		// Only switching it off and on again showed them, and nothing said so.
+		// The narrowing ends with its last file, and the filter shows the rest.
+		if ( causeShown && !offenders.some( function ( job ) {
+			return ( causeOf( job ) || {} ).key === causeShown;
+		} ) ) {
+			causeShown = '';
+			moved = true;
+		}
 		// The filter shows the flagged rows, so changing which rows are
 		// flagged has to change which rows are shown. Only when something
 		// actually moved, because this runs on every redraw. The row being
@@ -15444,7 +15553,7 @@
 			count[ STATES[ k ] ] = 0;
 		} );
 		var unbound = 0, undescribed = 0, heldNames = 0, refused = 0, unlicensed = 0,
-			heldTemplates = 0,
+			heldTemplates = 0, heldSettings = 0,
 			// Of the files sent ahead of time, those that wait for a description.
 			sentUndescribed = { uploading: 0, stashed: 0 };
 		jobs.forEach( function ( j ) {
@@ -15482,10 +15591,18 @@
 					refused++;
 				} else if ( !licenseWikitext( j.meta ) && !( j.meta.raw || '' ).trim() ) {
 					unlicensed++;
-				} else if ( templateHeld( j ) || missingLicences( j ).length ) {
+				} else if ( templateHeld( j ) || missingLicences( j ).length ||
+					missingLanguages( j.meta ).length ) {
 					// Held for a description template or a licence Commons does
-					// not have, now that the queue holds a file for either.
+					// not have, now that the queue holds a file for either, or
+					// for the template of a language. Found 2026-10-24 for the
+					// last. Three files described in es-419 read "3 files ·
+					// ready to upload" while Publish had nothing to send.
 					heldTemplates++;
+				} else if ( waitsForSettings( j ) ) {
+					// Its template is there, and only the names of its
+					// parameters are not known, so it has words of its own.
+					heldSettings++;
 				}
 			}
 		} );
@@ -15500,7 +15617,8 @@
 			heldNames: heldNames,
 			refused: refused,
 			unlicensed: unlicensed,
-			heldTemplates: heldTemplates
+			heldTemplates: heldTemplates,
+			heldSettings: heldSettings
 		};
 		dialog.summary.setLabel( summaryText( totals ) );
 		// Before the labels below, since the filter's count is read from it.
@@ -16381,7 +16499,8 @@
 			sessionBack();
 			// `picked` is what Publish read as ticked before it sent any of them
 			// again, which may have taken the ticks off, see there.
-			var plan = publishPlan( picked || selectedJobs(), eligibleSoon, STATES ),
+			var plan = publishPlan( picked || selectedJobs(), eligibleSoon, STATES,
+					publishInFlight ),
 				going = plan.going,
 				held = plan.held;
 			// Whatever cannot go is marked either way. Flagging only when
@@ -16474,6 +16593,11 @@
 			// and deleting the last one has to put them away.
 			Object.keys( rows ).forEach( function ( id ) {
 				rows[ id ].refreshPresetTag();
+				// And the copy button of a file whose record does not say what
+				// it was given, which is measured against the presets instead,
+				// see hasCopyableMeta(). Found 2026-10-24. The rows are drawn
+				// before the presets arrive, and nothing drew it again after.
+				rows[ id ].refreshCopyDown();
 			} );
 			// And so is the toolbar's Presets button. The bar it opens is for
 			// applying one, and the default preset is never in it. Found
