@@ -14081,9 +14081,12 @@ function licenceListHarness( state ) {
 		'var mw = { notify: function ( message, options ) {',
 		'    state.notices.push( { type: options && options.type,',
 		'        text: typeof message === "string" ? message : message.parts.filter(',
-		'            function ( part ) { return typeof part === "string"; } ).join( "" ) } ); } };',
+		'            function ( part ) { return typeof part === "string"; } ).join( "" ) } ); },',
+		'    util: { getUrl: function ( title ) { return "/wiki/" + title; } } };',
 		'function seedLicenses() {}',
 		'function refreshPresetPanels() {}',
+		'function openPresetEditor() {}',
+		'function presetPage() { return "User:Someone/commons-batch-uploader-presets.json"; }',
 		'function refreshLicenseOptions() { state.drawn.push( settings.licenses.slice() ); }',
 		'function saveSettings() { state.written.push( "settings" );',
 		'    return env.answer( "settingsOk", "protectedpage" ); }',
@@ -14094,8 +14097,13 @@ function licenceListHarness( state ) {
 		cut( '\tfunction saveSettingsOr( undo, done ) {',
 			'\t/**\n\t * Write the settings page a moment after the last change.' ),
 		cut( '\tfunction savePresetsOr( undo, done ) {', '\tfunction savePresets() {' ),
+		cut( '\tfunction makeDefault( preset ) {', '\t/**\n\t * Take the fields worth reusing' ),
 		cut( '\t\tfunction renderLicenses() {',
 			'\t\t// Managing presets is not an action on a selection' ),
+		cut( '\t\tfunction renderPresetList( $into ) {',
+			'\t\t// On the toolbar in its own right since 2026-09-25.' ),
+		// The presets list in Settings, whose Make default writes the same page.
+		'renderLicenses.presetList = function () { renderPresetList( $() ); };',
 		'return renderLicenses;'
 	].join( '\n' ) )( env );
 }
@@ -14239,6 +14247,52 @@ t( 'a licence list whose presets could not be read says so, and offers no defaul
 		assert.deepStrictEqual( reading.texts.filter( function ( text ) {
 			return /presets/.test( text );
 		} ), [ 'Reading your presets, so which one is the default is not known yet…' ] );
+	} );
+
+t( 'a double click on Make default saves once, and a refusal puts back the default it found',
+	function () {
+		// Found 2026-10-24. The licence card and the presets list are drawn
+		// again only when the save answers, so the second click of a double
+		// click hit the same Make default, took the default the first click
+		// had just set as the one to go back to, and saved again. When both
+		// saves were refused, the second undo put that default back, and the
+		// tab gave every new file a licence the page did not say, under two
+		// notices saying the list was as it was.
+		function setUp() {
+			var state = { settingsOk: true, presetsOk: false,
+				settings: { licenses: [ { data: 'self|cc-by-sa-4.0', label: 'Own' },
+					{ data: 'PD-USGov', label: 'PD-USGov' } ] },
+				presets: [ { name: 'Default', isDefault: true,
+					meta: { license: 'self|cc-by-sa-4.0' } },
+				{ name: 'NASA archive', meta: { license: 'PD-USGov' } } ] };
+			state.draw = licenceListHarness( state );
+			return state;
+		}
+		function twice( state, title ) {
+			var star = state.buttons.filter( function ( button ) {
+				return button.config.title === title;
+			} )[ 0 ];
+			star.press();
+			star.press();
+			var asked = state.written.slice();
+			while ( state.waiting.length ) {
+				state.waiting.shift()();
+			}
+			return asked;
+		}
+		var card = setUp();
+		card.draw();
+		assert.deepStrictEqual( twice( card, 'New files will be given this licence' ),
+			[ 'presets' ], 'THE BUG: the licence card saved twice' );
+		assert.deepStrictEqual( [ card.presets[ 0 ].meta.license, card.notices.length ],
+			[ 'self|cc-by-sa-4.0', 1 ], 'THE BUG: refused, the Default kept PD-USGov' );
+		var list = setUp();
+		list.draw.presetList();
+		assert.deepStrictEqual( twice( list, 'Files added from now on will start from this one' ),
+			[ 'presets' ], 'THE BUG: the presets list saved twice' );
+		assert.deepStrictEqual( list.presets.map( function ( preset ) {
+			return preset.isDefault;
+		} ), [ true, false ], 'THE BUG: refused, NASA archive stayed the default' );
 	} );
 
 t( 'files dropped anywhere in the workspace are taken, not opened', function () {
@@ -14459,6 +14513,11 @@ function presetEditorHarness( state ) {
 		el.hide = el.show = function () {
 			return el;
 		};
+		// What it says, so that a test can read the list under a box.
+		el.text = function ( value ) {
+			el.words = value;
+			return el;
+		};
 		return el;
 	}
 	function $() {
@@ -14606,7 +14665,8 @@ function presetEditorHarness( state ) {
 	var open = new Function( 'lib', 'state', 'stand', [
 		'var OO = { ui: { TextInputWidget: stand.Box, MultilineTextInputWidget: stand.Box,',
 		'        DropdownInputWidget: stand.Dropdown, ButtonWidget: stand.Button,',
-		'        FieldLayout: stand.Field, FieldsetLayout: stand.Fieldset } },',
+		'        FieldLayout: stand.Field, FieldsetLayout: stand.Fieldset,',
+		'        Widget: stand.Widget } },',
 		'    mw = { notify: function ( text, options ) {',
 		'        state.notices.push( ( ( options && options.type ) || "notice" ) + ": " + text );',
 		'    }, widgets: { CategoryMultiselectWidget: stand.Categories },',
@@ -14633,7 +14693,7 @@ function presetEditorHarness( state ) {
 		'return openPresetEditor;'
 	].join( '\n' ) )( lib, state, { $: $, Box: Box, Dropdown: Dropdown, Button: Button,
 		Field: Field, Fieldset: Fieldset, Categories: Categories, language: language,
-		request: request, redraw: redraw } );
+		request: request, redraw: redraw, Widget: Widget } );
 	return {
 		// The editor on a preset, a draft or nothing, in a panel of its own
 		// or in the one given, and its fields by their labels.
@@ -14648,10 +14708,13 @@ function presetEditorHarness( state ) {
 				actions = panel.kids[ 1 ].kids,
 				form = { panel: panel, heading: fieldset.config.label,
 					save: actions[ 0 ].widget, cancel: actions[ 1 ].widget };
-			form.box = function ( label ) {
+			form.field = function ( label ) {
 				return fieldset.config.items.filter( function ( field ) {
 					return field.config.label === label;
-				} )[ 0 ].widget;
+				} )[ 0 ];
+			};
+			form.box = function ( label ) {
+				return form.field( label ).widget;
 			};
 			// On screen, with what was typed into it.
 			form.isOpen = function () {
@@ -14882,6 +14945,126 @@ t( 'the preset editor keeps the languages it does not show', function () {
 	assert.strictEqual( lib.descriptionWikitext( file ),
 		b + 'en|1=Museo Alejandro Otero, main exhibition hall}}\n' + b + 'es|1=' + es + '}}',
 		'a file the preset is given is described in both' );
+} );
+
+t( 'the preset editor shows every language a preset writes, and an emptied description ' +
+	'writes none', function () {
+	// Found 2026-10-24. The editor showed one description, the first. Emptied
+	// there, because a description belongs to one photograph, a preset made
+	// from a file described in English and Spanish was saved holding an empty
+	// English line in front of the Spanish one, and the untouched fields of a
+	// file whose first box was empty gave the same list. Applied, it replaced
+	// the description of every file it reached with the Spanish alone, which
+	// no box of the editor had shown, and each file counted as described. In
+	// the Default it gave every new file that line before anything was typed.
+	var b = '{' + '{',
+		en = 'Museo Alejandro Otero, main hall',
+		es = 'Museo Alejandro Otero, sala principal',
+		kept = { template: 'Information', author: 'Wilfredor', lang: 'en' },
+		state = { presets: [] },
+		h = presetEditorHarness( state );
+	function both() {
+		return { template: 'Information', description: en, lang: 'en',
+			descriptions: [ { lang: 'en', text: en }, { lang: 'es', text: es } ],
+			author: 'Wilfredor' };
+	}
+	// What those saves left, as it is on users' presets pages.
+	function emptied() {
+		return { template: 'Information', author: 'Wilfredor', lang: 'en',
+			descriptions: [ { lang: 'en', text: '' }, { lang: 'es', text: es } ] };
+	}
+	function named( name ) {
+		return state.presets.filter( function ( preset ) {
+			return preset.name === name;
+		} )[ 0 ];
+	}
+	function save( form, name ) {
+		if ( name ) {
+			form.box( 'Name' ).setValue( name );
+		}
+		form.save.press();
+		h.answer( true );
+	}
+	// The lines under the Description box, each language before its text.
+	function listed( form ) {
+		var field = form.field( 'Other languages' );
+		return field.shown ? field.widget.$element.kids.map( function ( line ) {
+			return line.kids[ 1 ].words.trim() + ' ' + line.kids[ 0 ].words;
+		} ) : [];
+	}
+	function takeOut( form, n ) {
+		form.box( 'Other languages' ).$element.kids[ n ].kids[ 2 ].widget.press();
+	}
+
+	var form = h.open( lib.presetFromMeta( '', both() ), true );
+	assert.deepStrictEqual( listed( form ), [ 'es ' + es ],
+		'THE BUG: no box of the editor showed the Spanish the preset would write' );
+	form.box( 'Description' ).setValue( '' );
+	assert.deepStrictEqual( listed( form ), [],
+		'with the box emptied none of them is written, so none is listed' );
+	save( form, 'Otero' );
+	assert.deepStrictEqual( named( 'Otero' ).meta, kept,
+		'THE BUG: an empty English line was saved in front of the Spanish' );
+	// The fields of a file whose first box is empty, saved as they are.
+	assert.deepStrictEqual( lib.presetFromMeta( '', { template: 'Information',
+		description: '', lang: 'en', author: 'Wilfredor',
+		descriptions: [ { lang: 'en', text: '' }, { lang: 'es', text: es } ] } ).meta, kept,
+	'THE BUG: a preset made from that file carried the Spanish alone' );
+
+	// Saved that way, they are on users' pages. Read back they carry no
+	// description, and applied they leave each file its own.
+	var page = lib.parsePresets( JSON.stringify( [
+		{ name: 'Default', isDefault: true, meta: emptied() },
+		{ name: 'Otero', meta: emptied() } ] ) );
+	assert.deepStrictEqual( page[ 1 ].meta, kept,
+		'THE BUG: read back, it still wrote the Spanish alone' );
+	var file = { description: 'Bridge over the Orinoco', lang: 'en',
+		descriptions: [ { lang: 'en', text: 'Bridge over the Orinoco' } ] };
+	lib.applyPreset( file, { name: 'Otero', meta: emptied() } );
+	assert.strictEqual( lib.descriptionWikitext( file ), b + 'en|1=Bridge over the Orinoco}}',
+		'THE BUG: applied as it was stored, it took each file\'s own description' );
+	try {
+		lib.setPresets( page );
+		var fresh = lib.applyDefaults( {} );
+		assert.deepStrictEqual( [ lib.hasDescription( fresh ), fresh.lang ], [ false, 'en' ],
+			'THE BUG: a new file counted as described in Spanish before anything was typed' );
+		// The Settings box says the language a new file starts in, also of a
+		// page edited by hand whose empty first line names another one.
+		var mixed = lib.parsePresets( JSON.stringify( [ { name: 'Default', isDefault: true,
+			meta: { lang: 'en', descriptions: [ { lang: 'fr', text: '' },
+				{ lang: 'es', text: es } ] } } ] ) );
+		lib.setPresets( mixed );
+		assert.deepStrictEqual( [ lib.presetLanguage( mixed[ 0 ] ),
+			lib.applyDefaults( {} ).lang ], [ 'en', 'en' ],
+		'the Settings box shows the language new files are given' );
+	} finally {
+		lib.setPresets( [] );
+	}
+
+	// Each language can be taken out, and only Save takes it out of the preset.
+	state.presets.push( { name: 'Two', meta: both() } );
+	form = h.open( named( 'Two' ) );
+	takeOut( form, 0 );
+	assert.deepStrictEqual( listed( form ), [], 'taken off the list' );
+	form.cancel.press();
+	assert.deepStrictEqual( named( 'Two' ).meta, both(), 'Cancel leaves the preset as it was' );
+	form = h.open( named( 'Two' ) );
+	takeOut( form, 0 );
+	save( form );
+	assert.deepStrictEqual( named( 'Two' ).meta.descriptions, [ { lang: 'en', text: en } ],
+		'and Save writes it without that language' );
+	// The box takes the place of the line in its own language once changed.
+	form = h.open( lib.presetFromMeta( '', both() ), true );
+	form.box( 'Description language' ).setValue( 'es' );
+	assert.deepStrictEqual( listed( form ), [], 'the box takes the place of the Spanish' );
+	// A list written by hand on the page, with nothing beside it, shows its
+	// first line in the box and the others under it.
+	state.presets.push( { name: 'By hand', meta: { descriptions: [
+		{ lang: 'fr', text: 'Salle principale' }, { lang: 'es', text: es } ] } } );
+	form = h.open( named( 'By hand' ) );
+	assert.deepStrictEqual( [ form.box( 'Description' ).getValue(),
+		form.box( 'Description language' ).getValue(), listed( form ) ],
+	[ 'Salle principale', 'fr', [ 'es ' + es ] ], 'what it writes is what is shown' );
 } );
 
 t( 'a double click on Save in the preset editor saves once', function () {
@@ -15193,6 +15376,12 @@ ta( 'a settings page that could not be read is not taken for the defaults', func
  * revision, even one by the same account, unless wiki.merges says the two
  * edits could be put together, and createonly is refused when the page
  * exists. Each answer comes a turn later, as a request's would.
+ *
+ * Each revision says who made it and which one it followed. The edits
+ * numbered in wiki.lost are saved but answered with no answer at all, those
+ * in wiki.unsent never reach the wiki, wiki.deaf is how many reads from now
+ * go unanswered, and wiki.indent stores the JSON indented with tabs, as
+ * Commons does.
  */
 function ownPagesHarness( wiki ) {
 	var source = fs.readFileSync(
@@ -15215,22 +15404,38 @@ function ownPagesHarness( wiki ) {
 		get: function ( params ) {
 			return answer( function ( deferred ) {
 				var page = wiki.pages[ params.titles ];
+				if ( wiki.deaf ) {
+					wiki.deaf--;
+					deferred.reject( 'http' );
+					return;
+				}
 				deferred.resolve( { query: { pages: [ page ? { title: params.titles,
-					revisions: [ { revid: page.rev, slots: { main: { content: page.text } } } ]
+					revisions: [ { revid: page.rev, parentid: page.parent || 0,
+						user: page.user || 'Someone', slots: { main: { content: page.text } } } ]
 				} : { title: params.titles, missing: true } ] } } );
 			} );
 		},
 		postWithEditToken: function ( params ) {
 			wiki.edits.push( params );
+			var number = wiki.edits.length;
 			return answer( function ( deferred ) {
 				var page = wiki.pages[ params.title ];
-				if ( params.createonly && page ) {
+				if ( ( wiki.unsent || [] ).indexOf( number ) !== -1 ) {
+					deferred.reject( 'http' );
+				} else if ( params.createonly && page ) {
 					deferred.reject( 'articleexists' );
 				} else if ( params.baserevid && ( !page || page.rev !== params.baserevid ) &&
 					!wiki.merges ) {
 					deferred.reject( 'editconflict' );
 				} else {
-					wiki.pages[ params.title ] = { rev: ++wiki.lastRev, text: params.text };
+					wiki.pages[ params.title ] = { rev: ++wiki.lastRev,
+						parent: page ? page.rev : 0, user: 'Someone',
+						text: wiki.indent ? JSON.stringify( JSON.parse( params.text ), null, '\t' ) :
+							params.text };
+					if ( ( wiki.lost || [] ).indexOf( number ) !== -1 ) {
+						deferred.reject( 'http' );
+						return;
+					}
 					deferred.resolve( { edit: { result: 'Success',
 						oldrevid: page ? page.rev : 0, newrevid: wiki.lastRev } } );
 				}
@@ -15395,6 +15600,144 @@ ta( 'a settings or presets page edited by hand after it was read is not written 
 			} );
 		} );
 	} );
+
+ta( 'an edit whose answer was lost does not lock the tab out of its own page', function () {
+	// Found 2026-10-24. An edit Commons saved, whose answer was lost to a
+	// connection that dropped while it was out, left the tab on the revision
+	// before it. The next change was sent over that revision and refused as a
+	// conflict with the tab's own edit, the page was said to have been
+	// changed somewhere else, and nothing more was saved on it until a reload.
+	// The page is read first now, and only an edit that is provably this
+	// tab's own is taken for it.
+	var settingsTitle = 'User:Someone/commons-batch-uploader-settings.json',
+		presetsTitle = 'User:Someone/commons-batch-uploader-presets.json',
+		changed = /^refused: your settings page was changed somewhere else/;
+	function outcome( promise ) {
+		return new Promise( function ( done ) {
+			promise.then( function () {
+				done( 'saved' );
+			}, function ( code ) {
+				done( 'refused: ' + code );
+			} );
+		} );
+	}
+	function given( wiki, trouble ) {
+		Object.keys( trouble ).forEach( function ( key ) {
+			wiki[ key ] = trouble[ key ];
+		} );
+		return ownPagesHarness( wiki );
+	}
+	// Three boxes ticked one after another on a settings page at revision
+	// 100, the first edit answered as `trouble` says, and between the first
+	// and the second whatever `meanwhile` does on the wiki.
+	function three( trouble, meanwhile ) {
+		var wiki = { lastRev: 100, pages: {}, indent: true },
+			results = [],
+			h = given( wiki, trouble );
+		wiki.pages[ settingsTitle ] = { rev: 100, text: '{"showLog":false}' };
+		return outcome( h.loadSettings() ).then( function () {
+			h.settings().showLog = true;
+			return outcome( h.saveSettings() );
+		} ).then( function ( result ) {
+			results.push( result );
+			if ( meanwhile ) {
+				meanwhile( wiki );
+			}
+			h.settings().showNearby = false;
+			return outcome( h.saveSettings() );
+		} ).then( function ( result ) {
+			results.push( result );
+			h.settings().reuseCategories = false;
+			return outcome( h.saveSettings() );
+		} ).then( function ( result ) {
+			var page = JSON.parse( wiki.pages[ settingsTitle ].text );
+			results.push( result );
+			return { results: results, over: wiki.edits.map( function ( edit ) {
+				return edit.baserevid;
+			} ), page: [ page.showLog, page.showNearby, page.reuseCategories ] };
+		} );
+	}
+	// An edit made there by another tab of the same account, or by someone else.
+	function elsewhere( wiki, text, user ) {
+		wiki.pages[ settingsTitle ] = { rev: ++wiki.lastRev,
+			parent: wiki.pages[ settingsTitle ].rev, user: user || 'Someone', text: text };
+	}
+	// The presets page, not there when it was read, written twice.
+	function created( trouble ) {
+		var wiki = { lastRev: 5, pages: {}, indent: true },
+			results = [],
+			h = given( wiki, trouble );
+		wiki.pages[ settingsTitle ] = { rev: 5, text: '{}' };
+		return outcome( h.loadPresets() ).then( function () {
+			h.presets().push( { name: 'Default', isDefault: true, meta: {} } );
+			return outcome( h.savePresets() );
+		} ).then( function ( result ) {
+			results.push( result );
+			h.presets().push( { name: 'Old Port', meta: { author: 'W' } } );
+			return outcome( h.savePresets() );
+		} ).then( function ( result ) {
+			var page = wiki.pages[ presetsTitle ];
+			results.push( result );
+			return { results: results, sent: wiki.edits.map( function ( edit ) {
+				return [ edit.createonly, edit.baserevid ];
+			} ), names: page ? JSON.parse( page.text ).map( function ( preset ) {
+				return preset.name;
+			} ) : [] };
+		} );
+	}
+
+	return three( { lost: [ 1 ] } ).then( function ( got ) {
+		assert.deepStrictEqual( got, { results: [ 'refused: http', 'saved', 'saved' ],
+			over: [ 100, 101, 102 ], page: [ true, false, false ] },
+		'THE BUG: its own edit was taken for a change made elsewhere' );
+		// Lost on the way, the edit never landed, and the tab knew the latest.
+		return three( { unsent: [ 1 ] } );
+	} ).then( function ( got ) {
+		assert.deepStrictEqual( [ got.results, got.over ],
+			[ [ 'refused: http', 'saved', 'saved' ], [ 100, 100, 101 ] ],
+			'an edit that never landed leaves the revision the tab read' );
+		return created( { lost: [ 1 ] } );
+	} ).then( function ( got ) {
+		assert.deepStrictEqual( got, { results: [ 'refused: http', 'saved' ],
+			sent: [ [ 1, undefined ], [ undefined, 6 ] ], names: [ 'Default', 'Old Port' ] },
+		'THE BUG: a page it had created was taken for one created elsewhere' );
+		return created( { unsent: [ 1 ] } );
+	} ).then( function ( got ) {
+		assert.deepStrictEqual( [ got.results, got.sent ], [ [ 'refused: http', 'saved' ],
+			[ [ 1, undefined ], [ 1, undefined ] ] ], 'and one it never created is created' );
+		// Changed elsewhere after the lost edit, even back to what it says.
+		return three( { lost: [ 1 ] }, function ( wiki ) {
+			var mine = wiki.pages[ settingsTitle ].text;
+			elsewhere( wiki, '{"showLog":true,"theme":"dark"}' );
+			elsewhere( wiki, mine );
+		} );
+	} ).then( function ( got ) {
+		assert.ok( changed.test( got.results[ 1 ] ) && changed.test( got.results[ 2 ] ) &&
+			got.over.length === 1, 'two edits in another tab are a change made elsewhere' );
+		// Instead of the lost edit, by another tab of the same account.
+		return three( { unsent: [ 1 ] }, function ( wiki ) {
+			elsewhere( wiki, '{"showLog":false,"theme":"dark"}' );
+		} );
+	} ).then( function ( got ) {
+		assert.ok( changed.test( got.results[ 1 ] ) && got.over.length === 1,
+			'an edit by the same account that says something else is not written over' );
+		// What this tab sent, but saved by somebody else.
+		return three( { unsent: [ 1 ] }, function ( wiki ) {
+			elsewhere( wiki, wiki.edits[ 0 ].text, 'Somebody else' );
+		} );
+	} ).then( function ( got ) {
+		assert.ok( changed.test( got.results[ 1 ] ) && got.over.length === 1,
+			'nor is an edit by another account' );
+		// And while the page cannot be read either, nothing is sent blindly.
+		return three( { lost: [ 1 ] }, function ( wiki ) {
+			wiki.deaf = 1;
+		} );
+	} ).then( function ( got ) {
+		assert.deepStrictEqual( [ got.results, got.over ],
+			[ [ 'refused: http', 'refused: http', 'saved' ], [ 100, 101 ] ],
+			'unread, the page is asked again with the next change' );
+	} );
+} );
 
 t( 'with no preset to apply the toolbar does not offer an empty list of them', function () {
 	// Asked on 2026-10-23: with no presets, why is an empty list of them

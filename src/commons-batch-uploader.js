@@ -10730,11 +10730,11 @@
 
 	/*
 	 * The revision of the settings page this tab read or last wrote there,
-	 * 0 when the page did not exist, and the write on its way. See
-	 * writeOwnPage().
+	 * 0 when the page did not exist, the write on its way, and the text of
+	 * an edit whose answer never came. See writeOwnPage().
 	 */
 	var settingsAt = { name: 'settings', page: settingsPage, rev: null,
-		writing: null, stale: false };
+		writing: null, stale: false, lost: null };
 
 	function loadSettings() {
 		if ( settings ) {
@@ -10789,9 +10789,53 @@
 		var changed = 'your ' + at.name + ' page was changed somewhere else ' +
 			'after this tab read it, so it is left as it is, and reloading the ' +
 			'page shows what it says now';
+		/*
+		 * Find out what became of the edit whose answer never came.
+		 *
+		 * Found 2026-10-24. An edit Commons saved, whose answer was lost to a
+		 * connection that dropped while it was out, left the tab on the
+		 * revision before it. The next change was sent over that revision,
+		 * refused as a conflict with the tab's own edit, and the page was
+		 * said to have been changed somewhere else, so nothing more could be
+		 * saved on it until a reload. So the page is read before the next
+		 * edit. Its latest revision is taken as this tab's own only when it
+		 * is by this account, comes straight after the revision the lost edit
+		 * was sent over and holds what was sent, read as JSON because Commons
+		 * stores the page indented its own way. The revision the tab knew,
+		 * still the latest, means the edit never landed. Anything else is a
+		 * change made elsewhere. Nothing is sent again by itself.
+		 */
+		function settle() {
+			return api.get( {
+				action: 'query', prop: 'revisions', titles: at.page(),
+				rvprop: 'ids|user|content', rvslots: 'main', formatversion: 2
+			} ).then( function ( data ) {
+				var page = ( ( data.query || {} ).pages || [] )[ 0 ] || {},
+					latest = ( page.revisions || [] )[ 0 ] || {},
+					same;
+				try {
+					same = JSON.stringify( JSON.parse(
+						( ( latest.slots || {} ).main || {} ).content ) ) ===
+						JSON.stringify( JSON.parse( at.lost ) );
+				} catch ( e ) {
+					// Not JSON, or not there to be read, so not what was sent.
+					same = false;
+				}
+				if ( !page.missing && same && latest.user === mw.config.get( 'wgUserName' ) &&
+					( latest.parentid || 0 ) === ( at.rev || 0 ) ) {
+					at.rev = latest.revid;
+				} else if ( page.missing ? !!at.rev : latest.revid !== at.rev ) {
+					at.stale = true;
+				}
+				at.lost = null;
+			} );
+		}
 		function write() {
 			if ( at.stale ) {
 				return $.Deferred().reject( changed ).promise();
+			}
+			if ( at.lost ) {
+				return settle().then( write );
 			}
 			var edit = {
 				action: 'edit', title: at.page(), text: text(),
@@ -10815,6 +10859,10 @@
 				if ( code === 'editconflict' || code === 'articleexists' ) {
 					at.stale = true;
 					code = changed;
+				} else if ( !code || code === 'http' || /^(0|5\d\d)$/.test( String( code ) ) ) {
+					// No answer, so the edit may be on the page or not. See
+					// settle(), which the next write asks first.
+					at.lost = edit.text;
 				}
 				return $.Deferred().reject( code ).promise();
 			} );
@@ -11024,7 +11072,7 @@
 		presetsUnread = false,
 		// The revision read or last written, as settingsAt is for settings.
 		presetsAt = { name: 'presets', page: presetPage, rev: null,
-			writing: null, stale: false };
+			writing: null, stale: false, lost: null };
 
 	/*
 	 * A preset gets a colour so a batch can be read at a glance. Which files
@@ -11139,7 +11187,12 @@
 				meta.descriptions.filter( function ( item ) {
 					return !!item && typeof item === 'object' && !Array.isArray( item );
 				} ) : [];
-			if ( list.length ) {
+			// Left out as well when its first language is empty. Presets saved
+			// that way are on users' pages, see blankFirstDescription(), and
+			// the editor showed each of them with an empty Description box, so
+			// they are read as carrying no description, and the next save of
+			// the presets writes them without it.
+			if ( list.length && !blankFirstDescription( list ) ) {
 				meta.descriptions = list;
 			} else {
 				delete meta.descriptions;
@@ -11225,7 +11278,7 @@
 			var value = meta[ field.key ],
 				empty = value === undefined || value === '' ||
 					( Array.isArray( value ) && !value.length ) ||
-					( field.key === 'descriptions' && blankDescriptions( value ) ) ||
+					( field.key === 'descriptions' && blankFirstDescription( value ) ) ||
 					( !Array.isArray( value ) && value && typeof value === 'object' &&
 						!Object.keys( value ).length );
 			if ( !empty ) {
@@ -11255,7 +11308,10 @@
 			// a list with nothing in it, and they are on the users' own pages.
 			// Skipped here, where every way of applying one passes, so such a
 			// preset sets the language it carries and leaves the texts alone.
-			if ( key === 'descriptions' && blankDescriptions( preset.meta[ key ] ) ) {
+			// So is a list whose first language is empty, which the editor
+			// saved for a while in front of languages it did not show, see
+			// blankFirstDescription(). Written, it took each file's own text.
+			if ( key === 'descriptions' && blankFirstDescription( preset.meta[ key ] ) ) {
 				return;
 			}
 			meta[ key ] = cloneValue( preset.meta[ key ] );
@@ -11263,6 +11319,29 @@
 		} );
 		syncDescriptionFields( meta, written );
 		return written;
+	}
+
+	/**
+	 * Whether a preset holding this list of descriptions writes none of them.
+	 *
+	 * The preset editor shows the first language in its Description box, and
+	 * an empty box there means the preset carries no description. Found
+	 * 2026-10-24. Emptying that box on a preset made from a file described in
+	 * English and Spanish saved an empty English line in front of the Spanish
+	 * one, and so did saving the fields of a file whose first box was empty.
+	 * Applied, the list replaced the description of every file it reached
+	 * with the Spanish alone, which the editor had never shown, and each file
+	 * then counted as described. A list with nothing in its first language
+	 * carries nothing in any, as a list with nothing in it at all never did,
+	 * see blankDescriptions(). The rows and the copy panel keep asking that
+	 * one, since a file holds the languages it shows.
+	 *
+	 * @param {*} value
+	 * @return {boolean}
+	 */
+	function blankFirstDescription( value ) {
+		return Array.isArray( value ) &&
+			!String( ( value[ 0 ] && value[ 0 ].text ) || '' ).trim();
 	}
 
 	/**
@@ -16977,8 +17056,20 @@
 				dlg.$listHead.before( $into );
 				$into[ 0 ].scrollIntoView( { block: 'nearest' } );
 			}
-			var meta = ( preset && preset.meta ) || {},
-				leave = { data: '', label: 'leave as it is' },
+			// A copy, so that a language taken out of the list under the
+			// Description box is gone from the preset only once it is saved,
+			// and Cancel leaves the preset as it was.
+			var meta = $.extend( {}, ( preset && preset.meta ) || {} );
+			// The box shows the first line of the list the preset carries,
+			// which is the text applying it writes there. Found 2026-10-24. A
+			// preset written by hand as a list alone opened with the box
+			// empty, and so with nothing it writes in sight. An empty first
+			// line leaves the box empty, and Save drops such a list, see
+			// blankFirstDescription().
+			if ( Array.isArray( meta.descriptions ) && meta.descriptions.length ) {
+				syncDescriptionFields( meta, [ 'descriptions' ] );
+			}
+			var leave = { data: '', label: 'leave as it is' },
 				// Cleaned as the page will use it, and offered whatever it is,
 				// so that a save which did not touch the box writes it back.
 				// See templateOptionsFor().
@@ -17058,6 +17149,60 @@
 			checkPresetLanguage();
 			checkPresetDate();
 
+			// The languages the preset writes besides the one in the box, so
+			// that nothing it writes is out of sight. Found 2026-10-24. Only
+			// the box was shown, so a preset made from a file described in
+			// English and Spanish wrote the Spanish onto every file it was
+			// given though no box held it, and once the English was emptied
+			// it wrote the Spanish alone over each file's own description.
+			// Each one can be taken out here. What is listed is what Save
+			// writes. Nothing while the box is empty, and none in the box's
+			// own language once the box has been changed, since the box then
+			// takes its place.
+			var fOthers = new OO.ui.Widget(),
+				fOthersField = new OO.ui.FieldLayout( fOthers, {
+					label: 'Other languages', align: 'top', classes: [ 'cbu-span' ],
+					help: 'Written with the description above, each in its own ' +
+						'language. Emptying that box leaves these out too.'
+				} );
+			function showOthers() {
+				var text = fDescription.getValue().trim(),
+					lang = fLang.settledValue().trim(),
+					rewritten = text !== ( meta.description || '' ) ||
+						lang !== ( meta.lang || '' ),
+					shown = 0;
+				fOthers.$element.empty();
+				if ( Array.isArray( meta.descriptions ) ) {
+					descriptionList( meta ).forEach( function ( item, i ) {
+						if ( !i || !item.text.trim() ||
+							( rewritten && item.lang === ( lang.toLowerCase() || 'en' ) ) ) {
+							return;
+						}
+						var held = meta.descriptions[ i ],
+							drop = new OO.ui.ButtonWidget( {
+								icon: 'trash', framed: false, flags: [ 'destructive' ],
+								title: 'Leave this language out of the preset'
+							} );
+						drop.on( 'click', function () {
+							meta.descriptions = meta.descriptions.filter( function ( entry ) {
+								return entry !== held;
+							} );
+							showOthers();
+						} );
+						fOthers.$element.append( $( '<div>' ).addClass( 'cbu-nearby-item' )
+							.append( $( '<span>' ).text( item.text ),
+								$( '<span>' ).addClass( 'cbu-nearby-dist' )
+									.text( ' ' + item.lang + ' ' ),
+								drop.$element ) );
+						shown++;
+					} );
+				}
+				fOthersField.toggle( shown > 0 && !!text );
+			}
+			fDescription.on( 'change', showOthers );
+			fLang.on( 'change', showOthers );
+			showOthers();
+
 			// A draft made from a file is not in the list yet, so saving it
 			// makes a preset rather than changing one. Found 2026-10-24. It
 			// opened headed Editing "" with a button saying Save changes.
@@ -17129,12 +17274,13 @@
 					base = $.extend( {}, meta, typed );
 				if ( typed.description !== ( meta.description || '' ) ||
 					typed.lang !== ( meta.lang || '' ) ) {
-					// The form shows the first language only, so only the first
-					// is rewritten, as applyCopiedMeta() does for a copy. Found
-					// 2026-10-24. The list followed the one text, and a preset
-					// made from a file described in English and Spanish lost the
-					// Spanish for good once its English was edited, and so did
-					// every file it was applied to afterwards.
+					// The box holds the first language only, so only the first
+					// is rewritten, as applyCopiedMeta() does for a copy, and the
+					// others listed under it are kept. Found 2026-10-24. The list
+					// followed the one text, and a preset made from a file
+					// described in English and Spanish lost the Spanish for good
+					// once its English was edited, and so did every file it was
+					// applied to afterwards.
 					var others = Array.isArray( meta.descriptions ) &&
 						!blankDescriptions( meta.descriptions ) ?
 						descriptionList( meta ).slice( 1 ) : [];
@@ -17243,6 +17389,7 @@
 					new OO.ui.FieldLayout( fDescription, {
 						label: 'Description', align: 'top',
 						classes: [ 'cbu-wide', 'cbu-span' ] } ),
+					fOthersField,
 					new OO.ui.FieldLayout( fCats, {
 						label: 'Categories', align: 'top', classes: [ 'cbu-span' ] } ),
 					new OO.ui.FieldLayout( fSource, { label: 'Source', align: 'top' } ),
@@ -17344,7 +17491,14 @@
 				if ( !isDefault && star ) {
 					star.on( 'click', function () {
 						var preset = defaultPreset();
-						if ( !preset ) {
+						// A press that finds its change already made does nothing.
+						// Found 2026-10-24. The card is drawn again only when the
+						// save answers, so the second click of a double click hit
+						// the same button, took the licence the first had just set
+						// as the one to go back to, and after both saves were
+						// refused memory kept it under two notices saying the list
+						// was as it was.
+						if ( !preset || preset.meta.license === item.data ) {
 							return;
 						}
 						var wasLicense = preset.meta.license,
@@ -17820,6 +17974,15 @@
 				if ( star ) {
 					star.on( 'click', function () {
 						var was = defaultPreset();
+						// A press that finds it the default already does nothing.
+						// Found 2026-10-24. The list is drawn again only when the
+						// save answers, so the second click of a double click took
+						// this preset, made the default by the first, as the one
+						// to go back to, and after both saves were refused it was
+						// the default in memory and not on the page.
+						if ( was === preset ) {
+							return;
+						}
 						makeDefault( preset );
 						savePresetsOr( function () {
 							if ( was ) {
