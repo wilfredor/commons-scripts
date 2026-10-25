@@ -1757,7 +1757,8 @@ function transferHarness( state ) {
 		'    stashNotFound = lib.stashNotFound,',
 		'    fullyStashed = lib.fullyStashed, metaFromJpeg = lib.metaFromJpeg,',
 		'    hasDescription = lib.hasDescription, warningText = lib.warningText,',
-		'    plural = lib.plural,',
+		'    plural = lib.plural, locationTemplate = lib.locationTemplate,',
+		'    topLevelTemplates = lib.topLevelTemplates,',
 		'    mw = { notify: function ( text ) { state.notices.push( String( text ) ); } };',
 		// The real loader, cut from the source, where a test hands one over.
 		'function loadExifTool() { return state.loadExifTool ? state.loadExifTool() :',
@@ -4571,6 +4572,7 @@ function exifReadHarness( state, wide ) {
 	return new Function( 'env', [
 		'var lib = env.lib, state = env.state, $ = env.$, FileReader = env.FileReader,',
 		'    STATES = lib.STATES, metaFromJpeg = lib.metaFromJpeg,',
+		'    locationTemplate = lib.locationTemplate, topLevelTemplates = lib.topLevelTemplates,',
 		'    EXIF_SLICE = env.slice, EXIF_HEAD_WIDE = env.wide,',
 		'    jobs = state.jobs, blobs = state.blobs, rows = {}, jpegmeta = null;',
 		'function saveJob() {}',
@@ -4784,6 +4786,147 @@ ta( 'a photograph with more metadata than the first read still gives its date an
 		} );
 	} );
 
+ta( 'a photograph the reader gave up on before the wider read is read once more, and only once',
+	function () {
+		// Found in review on 2026-10-24. Before 2026-10-23 the reader gave up
+		// on a photograph with more than half a megabyte of metadata ahead of
+		// its frame, and the record it stored, with no time in it, made the
+		// file count as read. After the wider read came in, such a file still
+		// kept the day of the file system and no place, and its own point typed
+		// back counted as an edit that rebuilt its EXIF. Read again, it must
+		// keep a date a preset gave it, which those records cannot tell from
+		// the guess, and a file that still cannot be read is not read again on
+		// every load.
+		var state = {},
+			h = exifReadHarness( state ),
+			shot = geotaggedJpeg(),
+			exifEnd = 4 + ( ( shot[ 4 ] << 8 ) | shot[ 5 ] ),
+			name = 'http://ns.adobe.com/xap/1.0/',
+			parts = [],
+			size = 0,
+			// Two in the morning in UTC, still the evening before in the
+			// Americas. The version of that time dated a new file by the UTC
+			// day, so 2026-10-01 is the guess these records hold.
+			saved = Date.UTC( 2026, 9, 1, 2 ),
+			again = {},
+			third = {},
+			k;
+		while ( size <= h.slice ) {
+			var part = new Uint8Array( 60000 );
+			part[ 0 ] = 0xFF;
+			part[ 1 ] = 0xE1;
+			part[ 2 ] = ( ( part.length - 2 ) >> 8 ) & 0xFF;
+			part[ 3 ] = ( part.length - 2 ) & 0xFF;
+			for ( k = 0; k < name.length; k++ ) {
+				part[ 4 + k ] = name.charCodeAt( k );
+			}
+			for ( k = 5 + name.length; k < part.length; k++ ) {
+				part[ k ] = 0x20;
+			}
+			parts.push( part );
+			size += part.length;
+		}
+		var fat = new Uint8Array( shot.length + size ),
+			at = exifEnd,
+			junk = new Uint8Array( h.slice + 1000 );
+		fat.set( shot.subarray( 0, exifEnd ), 0 );
+		parts.forEach( function ( piece ) {
+			fat.set( piece, at );
+			at += piece.length;
+		} );
+		fat.set( shot.subarray( exifEnd ), at );
+		junk.fill( 0x20 );
+		junk[ 0 ] = 0xFF;
+		junk[ 1 ] = 0xD8;
+		// What the reader of that time stored for a file it gave up on.
+		function givenUp() {
+			return { xmp: true, iptc: false };
+		}
+		function stored( job, bytes, type ) {
+			job.name = job.id + ( type ? '.tif' : '.jpg' );
+			job.state = job.state || 'new';
+			job.meta.filename = job.id;
+			state.jobs.push( job );
+			state.blobs[ job.id ] = new NodeFile( [ bytes ], job.name,
+				{ type: type || 'image/jpeg', lastModified: saved } );
+			return job;
+		}
+		var old = stored( { id: 'old', meta: { date: '2026-10-01', location: '' },
+				exifNow: givenUp() }, fat ),
+			dated = stored( { id: 'dated', meta: { date: '1930', location: '' },
+				exifNow: givenUp() }, fat ),
+			placed = stored( { id: 'placed', meta: { date: '2026-10-01',
+				location: '10.5 -66.9' }, exifNow: givenUp() }, fat ),
+			broken = stored( { id: 'broken', meta: { date: '2026-10-01', location: '' },
+				exifNow: { xmp: false, iptc: false } }, junk ),
+			done = stored( { id: 'done', state: 'done', meta: { date: '2026-10-01',
+				location: '' }, exifNow: givenUp() }, fat ),
+			// Given up on by the reader of today, which remembers the guess.
+			today = stored( { id: 'today', dateGuess: '2026-10-01',
+				meta: { date: '2026-10-01', location: '' },
+				exifNow: { xmp: false, iptc: false } }, junk ),
+			scan = stored( { id: 'scan', meta: { date: '2026-10-01', location: '' },
+				exifNow: givenUp() }, fat, 'image/tiff' ),
+			// Stored back then and never read until now, when its read fails.
+			unread = stored( { id: 'unread', meta: { date: '2026-10-01', location: '' } },
+				junk ),
+			// Read back then, from a photograph that carries no date.
+			plain = stored( { id: 'plain', meta: { date: '2026-10-01', location: '' },
+				exifNow: { timestamp: '', camera: 'Canon', xmp: false, iptc: false } },
+				jpegAround( new Uint8Array( [ 0xFF, 0xE0, 0x00, 0x10, 0x4A, 0x46, 0x49, 0x46,
+					0x00, 1, 1, 0, 0, 1, 0, 1, 0, 0 ] ) ) );
+		h.load();
+		return h.ensureExif().then( function () {
+			assert.deepStrictEqual( [ old.meta.date, old.meta.location, old.exifNow.coords ],
+				[ '2026-09-01 10:00:00', '45.508888 -73.561668', '45.508888 -73.561668' ],
+				'THE BUG: given up on once, it was never read again' );
+			assert.deepStrictEqual( [ dated.meta.date, dated.meta.location ],
+				[ '1930', '45.508888 -73.561668' ],
+				'a date a preset or a copy wrote stands, and an empty Location is filled' );
+			assert.deepStrictEqual( [ placed.meta.date, placed.meta.location ],
+				[ '2026-09-01 10:00:00', '10.5 -66.9' ], 'and a Location already set stays' );
+			assert.deepStrictEqual( [ done.exifNow, scan.exifNow, today.exifNow, plain.exifNow ],
+				[ givenUp(), givenUp(), { xmp: false, iptc: false },
+					{ timestamp: '', camera: 'Canon', xmp: false, iptc: false } ],
+			'a published file, a file that is not a JPEG, a record of today and a read ' +
+				'that worked are left' );
+			assert.deepStrictEqual( [ done.dateGuess, scan.dateGuess, plain.dateGuess ],
+				[ undefined, undefined, undefined ], 'as they were' );
+			assert.deepStrictEqual( state.reads, [ h.slice, fat.length, h.slice, fat.length,
+				h.slice, fat.length, h.slice, h.slice ],
+			'the three fat ones read again, wider, the broken one and the unread one once' );
+			// Asked again in the same session, as bindFiles() or an Undo asks.
+			return h.ensureExif();
+		} ).then( function () {
+			assert.deepStrictEqual( [ state.reads.length, unread.exifNow, broken.exifNow ],
+				[ 8, { xmp: false, iptc: false }, { xmp: false, iptc: false } ],
+				'nothing is read twice in a session, and what a read left is kept' );
+			// A reload, with the records as they were last written.
+			var reloaded = exifReadHarness( again );
+			JSON.parse( JSON.stringify( state.jobs ) ).forEach( function ( job ) {
+				again.jobs.push( job );
+				again.blobs[ job.id ] = state.blobs[ job.id ];
+			} );
+			reloaded.load();
+			return reloaded.ensureExif();
+		} ).then( function () {
+			// The unread one cannot be told from a file given up on back then,
+			// so it is read once more, and the broken one is not read again.
+			assert.deepStrictEqual( again.reads, [ h.slice ],
+				'THE BUG it could become: a file that cannot be read, read on every load' );
+			var reloadedAgain = exifReadHarness( third );
+			JSON.parse( JSON.stringify( again.jobs ) ).forEach( function ( job ) {
+				third.jobs.push( job );
+				third.blobs[ job.id ] = state.blobs[ job.id ];
+			} );
+			reloadedAgain.load();
+			return reloadedAgain.ensureExif();
+		} ).then( function () {
+			assert.deepStrictEqual( [ third.reads, third.uncaught ], [ [], [] ],
+				'and after that nothing is read again' );
+		} );
+	} );
+
 t( 'the file gets the coordinates the description was given', function () {
 	// Wilfredor, 2026-09-04: the EXIF editor is gone. Editing the date inside
 	// somebody's photograph is a claim about when the shutter fired, and the
@@ -4834,7 +4977,9 @@ t( 'a location on a file that is not a JPEG leaves its bytes and its stash alone
 		return source.slice( a, b );
 	}
 	var h = new Function( 'env', [
-		'var blobs = env.blobs, $ = env.$, STATES = env.lib.STATES, exifReading = {};',
+		'var blobs = env.blobs, $ = env.$, STATES = env.lib.STATES, exifReading = {},',
+		'    locationTemplate = env.lib.locationTemplate,',
+		'    topLevelTemplates = env.lib.topLevelTemplates;',
 		'function saveJob() {}',
 		cut( '\tfunction fileForUpload( job ) {', '\t// EXIF lives in the first segments of a JPEG' ),
 		cut( '\tfunction jobCoords( job ) {', '\tvar nearbyCache = {},' ),
@@ -4872,6 +5017,174 @@ t( 'a location on a file that is not a JPEG leaves its bytes and its stash alone
 	assert.strictEqual( h.exifCoordEdits( { id: 'odd', name: 'odd.jpg', state: 'new',
 		meta: { location: '46.8117 -71.2047' } } ), null,
 	'and a file that would not be rewritten is not promised a rewrite' );
+} );
+
+ta( 'in the code tab the photograph gets the point its page publishes, or none', function () {
+	// Found in review on 2026-10-24. A page written by hand is what gets
+	// published, and the Location field sits hidden behind it, yet the
+	// coordinates written into the photograph came from that field. A
+	// Location line deleted in the code to keep a home off Commons, or
+	// corrected to another place, sent the photograph up with the old point
+	// in its GPS, under a page naming another point or none, and bytes sent
+	// ahead with it were kept. Built from pieces, for the reason given in the
+	// tests of the code tab.
+	var O = '{' + '{',
+		C0 = '<!' + '--',
+		C1 = '--' + '>',
+		NW0 = '<' + 'nowiki>',
+		NW1 = '<' + '/nowiki>',
+		paris = O + 'Location|48.8582|2.2945}}',
+		field = { template: 'Information', descriptions: [ { lang: 'en', text: 'A house' } ],
+			license: 'self|cc-by-sa-4.0', categories: [ 'Houses' ], location: '45.5 -73.5' },
+		seeded = lib.buildWikitextFromFields( { meta: field } ),
+		line = O + 'Location|45.5|-73.5}}';
+	assert.ok( seeded.indexOf( line + '\n' ) !== -1, 'the code tab starts from the field' );
+	function page( location ) {
+		return seeded.replace( line + '\n', location ? location + '\n' : '' );
+	}
+	function edits( location, more ) {
+		var job = { name: 'photo.jpg', state: 'new',
+			meta: { location: '45.5 -73.5', raw: page( location ) } };
+		Object.keys( more || {} ).forEach( function ( key ) {
+			job[ key ] = more[ key ];
+		} );
+		return lib.exifCoordEdits( job );
+	}
+	assert.strictEqual( edits( '' ), null,
+		'THE BUG: the line deleted, the point of the hidden field went into the photograph' );
+	assert.deepStrictEqual( edits( paris ), { latitude: 48.8582, longitude: 2.2945 },
+		'THE BUG: the line corrected, the photograph still got the old point' );
+	assert.deepStrictEqual( [ O + 'Location |1=48.8582 |2=2.2945 }}',
+		O + 'Camera location|48|51|29.6|N|2|17|40.2|E}}' ].map( edits ),
+	[ { latitude: 48.8582, longitude: 2.2945 }, { latitude: 48.858222, longitude: 2.2945 } ],
+	'read as going back to the fields reads it, numbered, in degrees, under any name' );
+	assert.deepStrictEqual( [ C0 + paris + C1, NW0 + paris + NW1,
+		O + 'Object location|48.8582|2.2945}}', O + 'Location|95|2.2945}}',
+		O + 'Location|48.8582|}}' ].map( edits ), [ null, null, null, null, null ],
+	'and a point commented out, shown as text, of the thing shown, impossible or half ' +
+		'given is no point, so nothing is written' );
+	assert.strictEqual( edits( O + 'Location|45.508888|-73.561668}}',
+		{ exifNow: { coords: '45.508888 -73.561668' } } ), null,
+	'a page repeating the photograph\'s own point is not an edit' );
+	assert.deepStrictEqual( [ edits( paris, { state: 'done' } ),
+		edits( paris, { name: 'scan.tif' } ) ], [ null, null ],
+	'nor is anything on a published file or on a file that is not a JPEG' );
+	assert.deepStrictEqual( lib.exifCoordEdits( { name: 'photo.jpg', state: 'new',
+		meta: { location: '45.5 -73.5', raw: ' \n ' } } ), { latitude: 45.5, longitude: -73.5 },
+	'a code box holding nothing is no page, and the field stands' );
+
+	// The code box brings the photograph into step once the typing pauses,
+	// not on every key, since a coordinate half typed is already a number.
+	var form = formHarness(),
+		row = form.row( JSON.parse( JSON.stringify( field ) ) );
+	// What every edit of a field does to the page shown in the code box.
+	row.job.meta.location = '48.8582 2.2945';
+	row.refreshPreview();
+	row.job.meta.location = '45.5 -73.5';
+	row.refreshPreview();
+	row.tabs.choose( 'code' );
+	assert.deepStrictEqual( [ form.state.timers.length, form.state.synced ], [ 0, [] ],
+		'while the fields are in charge, the page they write starts no wait' );
+	row.fRaw.setValue( page( O + 'Location|48.8|2.2945}}' ) );
+	row.fRaw.setValue( page( paris ) );
+	var waiting = form.state.timers.filter( function ( timer ) {
+		return !timer.cleared;
+	} );
+	assert.deepStrictEqual( [ form.state.synced, waiting.length ], [ [], 1 ],
+		'nothing on each key, and one wait, started again by every key' );
+	assert.ok( waiting[ 0 ].ms > 0 && waiting[ 0 ].ms < form.state.settle,
+		'shorter than the settle window, which the queue waits out before it publishes' );
+	waiting[ 0 ].fn();
+	assert.deepStrictEqual( form.state.synced, [ row.job.id ],
+		'THE BUG: nothing brought the photograph into step with the page' );
+
+	// What being brought into step does, and what waits for it.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	var queue = new Function( 'lib', [
+		'var sessionLost = false, upgradedElsewhere = false, STATES = lib.STATES,',
+		'    blobs = { held: { type: "image/jpeg" }, sent: { type: "image/jpeg" } },',
+		'    prestashing = {}, fullyStashed = lib.fullyStashed,',
+		'    locationTemplate = lib.locationTemplate, topLevelTemplates = lib.topLevelTemplates,',
+		'    typing = true;',
+		'function prestashWanted() { return true; }',
+		'function editedRecently() { return typing; }',
+		'function saveJob() {}',
+		cut( '\tfunction jobCoords( job ) {', '\tvar nearbyCache = {},' ),
+		cut( '\tfunction stashEligible( job ) {', '\t/**\n\t * Send one file to the stash' ),
+		'return { sync: syncExifCoords, sendable: stashEligible,',
+		'    pause: function () { typing = false; } };'
+	].join( '\n' ) )( lib );
+	var sent = { id: 'sent', name: 'sent.jpg', state: 'stashed', filekey: 'K1', offset: 0,
+			meta: { location: '45.5 -73.5', raw: page( line ) } },
+		held = { id: 'held', name: 'held.jpg', state: 'new', nameChecked: true,
+			meta: { location: '45.5 -73.5', raw: page( line ) } };
+	sent.exifEdits = held.exifEdits = lib.exifCoordEdits( held );
+	sent.meta.raw = page( paris );
+	queue.sync( sent );
+	assert.deepStrictEqual( [ sent.state, sent.filekey, sent.bytesGeneration ],
+		[ 'new', null, 1 ], 'the bytes sent ahead with the old point go again' );
+	// A Location line cut and not yet pasted back names no point. Sent in
+	// that moment, the photograph would go without the point its page names
+	// again a second later, and the page would then read as unchanged.
+	held.meta.raw = page( '' );
+	assert.strictEqual( queue.sendable( held ), false,
+		'a file that had a point to receive is not sent ahead while its page is typed' );
+	queue.pause();
+	assert.strictEqual( queue.sendable( held ), true, 'and goes once the typing stops' );
+
+	// And the bytes that reach the stash, through the real transfer and the
+	// real writer, read back by MediaWiki's own reader.
+	var oracle = { exports: {} },
+		state = transferState(),
+		h = transferHarness( state ),
+		results = {};
+	new Function( 'module', 'exports', fs.readFileSync(
+		path.join( __dirname, 'jpegmeta-oracle.js' ), 'utf8' ) )( oracle, oracle.exports );
+	function placeIn( bytes ) {
+		var binary = '', i;
+		for ( i = 0; i < bytes.length; i++ ) {
+			binary += String.fromCharCode( bytes[ i ] );
+		}
+		return lib.metaFromJpeg( oracle.exports( binary, 'sent.jpg' ) ).location || null;
+	}
+	function upload( id, gps, typed, location ) {
+		var job = { id: id, name: id + '.jpg', state: 'new', attempts: 0, nameChecked: true,
+				meta: { filename: id + '.jpg', description: 'x', location: typed,
+					template: 'Information', license: 'self|cc-by-sa-4.0', categories: [] } },
+			original = geotaggedJpeg( { at: gps } );
+		state.jobs.push( job );
+		state.blobs[ id ] = new NodeFile( [ original ], job.name,
+			{ type: 'image/jpeg', lastModified: 1 } );
+		return h.ensureExif( [ job ] ).then( function () {
+			job.meta.raw = page( location );
+			var before = state.sent.length;
+			h.prestashJob( job );
+			return eventually( h.idle, 'the transfer of ' + id ).then( function () {
+				return bytesOf( state.sent[ before ] );
+			} );
+		} ).then( function ( bytes ) {
+			results[ id ] = [ placeIn( bytes ), sameBytes( bytes, original ) ];
+		} );
+	}
+	return upload( 'deleted', null, '45.5 -73.5', '' ).then( function () {
+		return upload( 'corrected', null, '45.5 -73.5', paris );
+	} ).then( function () {
+		// The field filled from the photograph's own GPS, the page moved.
+		return upload( 'moved', undefined, '', paris );
+	} ).then( function () {
+		assert.deepStrictEqual( results, {
+			deleted: [ null, true ],
+			corrected: [ '48.858200 2.294500', false ],
+			moved: [ '48.858200 2.294500', false ]
+		}, 'THE BUG: the photograph went up with the point of the hidden field' );
+	} );
 } );
 
 ta( 'a photograph with no EXIF block, or one nobody can read, is given one with its coordinates',
@@ -5240,7 +5553,9 @@ function formHarness() {
 		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
 		return source.slice( a, b );
 	}
-	var state = { saved: 0, notices: [], overlay: [] },
+	var state = { saved: 0, notices: [], overlay: [], timers: [], synced: [],
+			// Read from the source, so a window that changes changes here too.
+			settle: Number( /SETTLE_MS = (\d+),/.exec( source )[ 1 ] ) },
 		langs = languageBoxHarness( { en: 'English', es: 'español', fr: 'français' } ),
 		made = 0;
 	function element() {
@@ -5462,9 +5777,13 @@ function formHarness() {
 		'    licenseOptionsFor = lib.licenseOptionsFor, isoDate = lib.isoDate,',
 		'    templateFor = lib.templateFor, buildWikitext = lib.buildWikitext,',
 		'    buildWikitextFromFields = lib.buildWikitextFromFields,',
-		'    fieldsFromWikitext = lib.fieldsFromWikitext;',
+		'    fieldsFromWikitext = lib.fieldsFromWikitext,',
+		// The clock the code box waits on, kept in state.timers until a test
+		// runs it, and the photographs it brings into step.
+		'    SETTLE_MS = state.settle, setTimeout = stand.later,',
+		'    clearTimeout = stand.unlater;',
 		'function saveJob() { state.saved++; }',
-		'function syncExifCoords() {}',
+		'function syncExifCoords( job ) { state.synced.push( job.id ); }',
 		'function clearError() {}',
 		'function pump() {}',
 		'function updateSummary() {}',
@@ -5496,7 +5815,16 @@ function formHarness() {
 			'\t/**\n\t * Copy one file\'s metadata onto the files below it in the queue.' ),
 		'return { Row: Row, rows: rows, applyCopiedMeta: applyCopiedMeta };'
 	].join( '\n' ) )( lib, state, { $: $, Box: Box, Dropdown: Dropdown, Plain: Plain,
-		Tabs: Tabs, Tab: Tab, language: language, fields: fields } );
+		Tabs: Tabs, Tab: Tab, language: language, fields: fields,
+		later: function ( fn, ms ) {
+			state.timers.push( { fn: fn, ms: ms } );
+			return state.timers.length;
+		},
+		unlater: function ( id ) {
+			if ( state.timers[ id - 1 ] ) {
+				state.timers[ id - 1 ].cleared = true;
+			}
+		} } );
 	return {
 		state: state,
 		applyCopiedMeta: env.applyCopiedMeta,
@@ -9083,11 +9411,13 @@ t( 'coordinates copied onto a batch still reach the files themselves', function 
 		'and what it does is put the bytes back in the queue' );
 	// Seven since 2026-10-16. Going back from the code tab moves a location
 	// when the page was edited, and since that date it also empties one the
-	// page no longer carries.
+	// page no longer carries. Eight since 2026-10-24, when the code box itself
+	// began to move the photograph's point once its typing pauses.
 	assert.strictEqual(
-		( source.match( /syncExifCoords\( (job|snapshot\.job) \);/g ) || [] ).length, 7,
+		( source.match( /syncExifCoords\( (job|snapshot\.job) \);/g ) || [] ).length, 8,
 		'the Location field, the preset apply and its undo, the copy and its ' +
-		'undo, the drop of a coordinate, and the way back from the code tab: ' +
+		'undo, the drop of a coordinate, the code box and the way back from ' +
+		'the code tab: ' +
 		'change this number only with a reason, because a path that forgets it ' +
 		'fails silently' );
 } );
@@ -9837,7 +10167,8 @@ t( 'a location or any other field typed by hand in the wrong shape cannot stop t
 		}
 		var sendable = new Function( 'lib', [
 			'var sessionLost = false, upgradedElsewhere = false, STATES = lib.STATES,',
-			'    blobs = { a: {} }, prestashing = {}, fullyStashed = lib.fullyStashed;',
+			'    blobs = { a: {} }, prestashing = {}, fullyStashed = lib.fullyStashed,',
+			'    locationTemplate = lib.locationTemplate, topLevelTemplates = lib.topLevelTemplates;',
 			'function prestashWanted() { return true; }',
 			'function editedRecently() { return false; }',
 			cut( '\tfunction jobCoords( job ) {',
@@ -12244,6 +12575,68 @@ t( 'a category written inside nowiki or pre is text, and categorises nothing', f
 		[ 'Rivers', 'In a reference', 'After an open nowiki' ] );
 } );
 
+t( 'a category commented out inside a reference, a poem or a gallery is not read as one',
+	function () {
+		// Found in review on 2026-10-24. Comments were found only at the top
+		// level, and a reference, a poem, a gallery, a list of references or
+		// an image map was passed over whole, comments and all. A category
+		// commented out inside one, which Commons does not count, was read as
+		// one of the file on the way back from the code tab, published as a
+		// live category, and cut out of the comment that switched it off.
+		// Built from pieces, like the tests above.
+		var O = '{' + '{',
+			C0 = '<!' + '--',
+			C1 = '--' + '>',
+			CAT = '[' + '[Category:',
+			REF0 = '<' + 'ref>',
+			REF1 = '<' + '/ref>',
+			NW0 = '<' + 'nowiki>',
+			NW1 = '<' + '/nowiki>';
+		function tag( name, inner ) {
+			return '<' + name + '>' + inner + '<' + '/' + name + '>';
+		}
+		function off( name ) {
+			return C0 + ' ' + CAT + name + ']] ' + C1;
+		}
+		var note = REF0 + 'Seen in 1990 ' + off( 'Old name' ) + REF1,
+			views = tag( 'gallery', '\nFile:Example.jpg|Another view ' + off( 'In a caption' ) +
+				'\n' ),
+			body = [ tag( 'poem', 'A verse\n' + off( 'In a poem' ) + '\n' ),
+				tag( 'references', off( 'In the references' ) ),
+				tag( 'imagemap', 'File:Example.jpg\n' + off( 'In a map' ) + '\n' ) ].join( '\n' ),
+			page = [ '==' + O + 'int:filedesc}}==', O + 'Information',
+				'|description=' + O + 'en|1=A bridge' + note + '}}', '|date=2020-05-01',
+				'|source=' + O + 'own}}', '|author=Someone', '|other versions=' + views,
+				'|permission=', '}}', '', '==' + O + 'int:license-header}}==', O + 'GFDL}}', '',
+				body, '', CAT + 'Bridges]]' ].join( '\n' ),
+			back = lib.fieldsFromWikitext( page, {} );
+		assert.deepStrictEqual( back.meta.categories, [ 'Bridges' ],
+			'THE BUG: the categories switched off inside the tags were read as live ones' );
+		assert.deepStrictEqual( [ back.meta.descriptions, back.meta.params[ 'other versions' ],
+			back.meta.extra ], [ [ { lang: 'en', text: 'A bridge' + note } ], views, body ],
+		'THE BUG: and taken out of their comments, which stay whole where they are' );
+		assert.strictEqual( lib.buildWikitext( { meta: back.meta } ), page,
+			'so the page comes back as it went in, with no live category added' );
+		assert.strictEqual( lib.withoutCategoryLinks( 'x' + REF0 + 'see ' + off( 'X' ) + ' ' +
+			CAT + 'Y]]' + REF1 ), 'x' + REF0 + 'see ' + off( 'X' ) + ' ' + REF1,
+		'a field drops the live one and keeps the one switched off in its comment' );
+
+		// What Commons does count inside them is still read, and a comment
+		// marker shown inside nowiki is still text, wherever the nowiki is.
+		var live = lib.fieldsFromWikitext( page + '\n' + REF0 + CAT + 'In a reference]]' + REF1 +
+			'\n' + REF0 + NW0 + C0 + NW1 + ' ' + CAT + 'After a marker]]' + REF1 + '\n' + REF0 +
+			NW0 + CAT + 'Shown as text]]' + NW1 + REF1, {} );
+		assert.deepStrictEqual( live.meta.categories,
+			[ 'Bridges', 'In a reference', 'After a marker' ],
+			'live ones are read, and nowiki keeps its content as text inside a reference too' );
+		// A comment left open inside a tag runs to the end of the tag, since
+		// MediaWiki reads what the tag holds on its own.
+		var open = lib.fieldsFromWikitext( page + '\n' + REF0 + 'a ' + C0 + ' ' + CAT +
+			'Never closed]]' + REF1 + ' ' + CAT + 'After the reference]]', {} );
+		assert.deepStrictEqual( open.meta.categories, [ 'Bridges', 'After the reference' ],
+			'and no further' );
+	} );
+
 t( 'a maintenance banner is not mistaken for the description block', function () {
 	// "The first top-level template with a named parameter" was too generous.
 	// Commons puts its banners at the top of a file page and most carry a
@@ -12713,6 +13106,92 @@ t( 'a location under any name Commons gives it is read as the place it names', f
 	assert.deepStrictEqual( locations( lib.buildWikitext( { meta: kept } ) ),
 		[ open + 'Location|48.8582|2.2945' + close ],
 		'a point typed later goes out alone, without the heading or the old point' );
+} );
+
+t( 'a Location written with numbered parameters is read as the place it names', function () {
+	// Found in review on 2026-10-24. MediaWiki reads a parameter written as
+	// 1= exactly as the first one with no name, and at least twenty-seven
+	// thousand file pages write Location that way, among them a featured
+	// picture of the 2014 eruption of Kelud, with a Camera location and its
+	// heading. Going back to the fields from such a page said the location
+	// had been removed and emptied the field, while the template stayed on
+	// the page as other information, and typing the point again put two on
+	// the page, which Commons reports as an error. Built rather than
+	// written, for the reason given above.
+	var open = '{' + '{',
+		close = '}' + '}';
+	function page( location ) {
+		return [ '==' + open + 'int:filedesc' + close + '==', open + 'Information',
+			'|description=' + open + 'en|1=Atomium' + close, '|date=2016-01-26',
+			'|source=' + open + 'own' + close, '|author=W', close, location, '',
+			'==' + open + 'int:license-header' + close + '==',
+			open + 'self|cc-by-sa-4.0' + close, '' ].join( '\n' );
+	}
+	function locations( text ) {
+		return lib.topLevelTemplates( text ).filter( function ( t ) {
+			return /location/i.test( t.name );
+		} ).map( function ( t ) {
+			return t.whole;
+		} );
+	}
+	// What the code tab does with the result, see the tests above.
+	function extend( target, patch ) {
+		Object.keys( patch ).forEach( function ( key ) {
+			if ( patch[ key ] !== undefined ) {
+				target[ key ] = patch[ key ];
+			}
+		} );
+		return target;
+	}
+	var meta = { template: 'Information', descriptions: [ { lang: 'en', text: 'Atomium' } ],
+			license: 'self|cc-by-sa-4.0', categories: [ 'Atomium' ],
+			location: '50.895305 4.341514' },
+		atomium = open + 'Location |1=50.895305 |2=4.341514 ' + close,
+		back = lib.fieldsFromWikitext( page( atomium ), meta );
+	assert.deepStrictEqual( [ back.meta.location, back.meta.extra,
+		back.read.filter( function ( said ) {
+			return /coordinates/.test( said );
+		} ) ], [ '50.895305 4.341514', '', [ 'the coordinates' ] ],
+	'THE BUG: said to be removed, and kept on the page as other information' );
+	var kept = extend( JSON.parse( JSON.stringify( meta ) ), back.meta ),
+		out = lib.buildWikitext( { meta: kept } );
+	assert.deepStrictEqual( [ locations( out ),
+		out.indexOf( atomium ) < out.indexOf( 'int:license-header' ) ], [ [ atomium ], true ],
+	'so the page goes out with it once, as it was written and where it was' );
+	kept.location = '50.895305, 4.341514';
+	assert.deepStrictEqual( locations( lib.buildWikitext( { meta: kept } ) ), [ atomium ],
+		'THE BUG: the point typed again put a second Location on the page' );
+	// The featured picture's own line keeps its heading while the point stands.
+	var kelud = open + 'Camera location |1=-7.7903 |2=110.360343 |3=heading:s ' + close,
+		ash = lib.fieldsFromWikitext( page( kelud ), {} ).meta;
+	assert.deepStrictEqual( [ ash.location, locations( lib.buildWikitext( { meta: ash } ) ) ],
+		[ '-7.7903 110.360343', [ kelud ] ], 'heading and all' );
+
+	// Numbered as MediaWiki numbers them.
+	function read( location ) {
+		var found = lib.locationTemplate( lib.topLevelTemplates( location ) );
+		return found && found.at;
+	}
+	assert.deepStrictEqual( [
+		open + 'Location|1=48|2=51|3=29.6|4=N|5=2|6=17|7=40.2|8=E' + close,
+		open + 'Location|50.895305|2=4.341514' + close,
+		open + 'Location|2=4.341514|1=50.895305' + close
+	].map( read ), [ '48.858222 2.2945', '50.895305 4.341514', '50.895305 4.341514' ],
+	'in degrees, beside one with no name, and in either order' );
+	assert.deepStrictEqual( [
+		open + 'Location|10|20|1=50.895305' + close,
+		open + 'Location|1=10|50.895305|4.341514' + close
+	].map( read ), [ '50.895305 20', '50.895305 4.341514' ],
+	'a number given twice takes the later value, whichever way each was written' );
+	assert.deepStrictEqual( [
+		open + 'Location|01=50.895305|02=4.341514' + close,
+		open + 'Location|1.0=50.895305|2.0=4.341514' + close,
+		open + 'Object location|1=50.895305|2=4.341514' + close
+	].map( read ), [ null, null, null ],
+	'01 and 1.0 are names and not numbers, and Object location is never the camera' );
+	assert.strictEqual( read( open + 'Location|1=48|2=51|4=N|5=2|6=17|8=E' + close ),
+		read( open + 'Location|48|51||N|2|17||E' + close ),
+		'and a number left out reads as one left empty' );
 } );
 
 t( 'a line taken out in the code tab empties its field', function () {

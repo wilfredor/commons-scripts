@@ -3888,6 +3888,21 @@
 			} else if ( literal && LITERAL_TAG.test( s.slice( i, past ) ) ) {
 				out += change( s.slice( from, i ) ) + s.slice( i, past );
 				from = past;
+			} else if ( !LITERAL_TAG.test( s.slice( i, past ) ) &&
+				past > s.indexOf( '>', i ) + 1 ) {
+				// A ref, a poem, a gallery or another tag whose content is
+				// wikitext is read inside the same way, comments and all. Found
+				// in review on 2026-10-24. A category commented out inside a ref
+				// or a gallery caption was passed over with the tag, so going
+				// back to the fields read it as a live one, published it, and
+				// cut it out of the comment that switched it off. A comment left
+				// open inside runs to the end of the tag and no further, since
+				// MediaWiki parses what the tag holds on its own.
+				var inside = s.indexOf( '>', i ) + 1,
+					closing = s.lastIndexOf( '</', past - 1 );
+				out += change( s.slice( from, inside ) ) +
+					outsideComments( s.slice( inside, closing ), change, drop, literal );
+				from = closing;
 			}
 			i = s.indexOf( '<', past );
 		}
@@ -4285,10 +4300,28 @@
 			if ( found || !isLocationTemplate( t.name ) ) {
 				return;
 			}
-			var at = locationFromParams( templateParams( t.parts )
-				.filter( function ( p ) {
-					return p.positional;
-				} ) );
+			// Numbered as MediaWiki numbers them. Found in review on
+			// 2026-10-24. A parameter written as 1= is the first as much as one
+			// with no name, and at least twenty-seven thousand file pages
+			// write the template that way. Read as no coordinates at all, going
+			// back to the fields said the row's location had been removed and
+			// emptied the field, while the page went on carrying the template
+			// as other information, and typing the point again put two on the
+			// page. A name counts only when it is a plain number, so 01 is no
+			// parameter of the template, and a number given twice takes the
+			// later value, whichever way each was written. The template reads
+			// nine at most, so a number of one digit is all there is to read.
+			var slots = [],
+				k;
+			templateParams( t.parts ).forEach( function ( p ) {
+				if ( /^[1-9]$/.test( p.name ) ) {
+					slots[ Number( p.name ) - 1 ] = p;
+				}
+			} );
+			for ( k = 0; k < slots.length; k++ ) {
+				slots[ k ] = slots[ k ] || { value: '' };
+			}
+			var at = locationFromParams( slots );
 			if ( at ) {
 				found = { at: at, template: t };
 			}
@@ -7192,7 +7225,16 @@
 		// An EXIF rewrite is applied on the way out, so a file whose edits are
 		// still being typed would be sent with the wrong bytes and have to go
 		// again. The same settle window the publisher uses, for the same reason.
-		if ( exifCoordEdits( job ) && editedRecently( job ) ) {
+		//
+		// A file that had a point to receive when it was last brought into
+		// step waits as well. A page written by hand is brought into step only
+		// once its typing pauses, see the code box in buildForm(), and a
+		// Location line cut and pasted back names no point in between. Found
+		// 2026-10-24 while making the code tab write the page's point. Sent in
+		// that moment, the photograph went up without the point its page still
+		// named, since the point was the same again by the time the page was
+		// read.
+		if ( ( exifCoordEdits( job ) || job.exifEdits ) && editedRecently( job ) ) {
 			return false;
 		}
 		return true;
@@ -8730,6 +8772,26 @@
 
 	function ensureExif( list ) {
 		( list || jobs ).forEach( function ( job ) {
+			var file = blobs[ job.id ];
+			// A read that failed before 2026-10-23 is tried once more. Found in
+			// review on 2026-10-24. The reader of that time gave up on a
+			// photograph with more than half a megabyte of metadata ahead of
+			// its frame, and stored a record with no time in it, which every
+			// read that worked has. A file already read is never read again,
+			// so such a photograph kept the day of the file system and no
+			// place after the wider read came in, and its own point typed back
+			// counted as an edit that rebuilt its EXIF. Those records were
+			// written before the guess at the date was remembered, so the day
+			// of the file system goes back first, in UTC as the version of that
+			// time dated a new file, and a date a preset or a copy wrote
+			// stands. It is also the mark that the record was seen to, so a
+			// file that still cannot be read is not read again on every load.
+			if ( job.exifNow && job.exifNow.timestamp === undefined &&
+				job.dateGuess === undefined && job.state !== STATES.DONE &&
+				file && file.type === 'image/jpeg' && !exifAsked[ job.id ] ) {
+				job.dateGuess = new Date( file.lastModified ).toISOString().slice( 0, 10 );
+				delete job.exifNow;
+			}
 			if ( job.exifNow || exifAsked[ job.id ] || !blobs[ job.id ] ) {
 				return;
 			}
@@ -9076,6 +9138,17 @@
 			return null;
 		}
 		var at = jobCoords( job );
+		// A page written by hand is what gets published, and the Location
+		// field sits hidden behind it, so the point comes from the page. Found
+		// in review on 2026-10-24. In the code tab, a Location line deleted to
+		// keep a home off Commons, or corrected to another place, still sent
+		// the photograph up with the point of the hidden field in its GPS.
+		// Read as going back to the fields reads it, and a page that names no
+		// usable point writes none, whatever the field holds.
+		if ( typeof job.meta.raw === 'string' && job.meta.raw.trim() ) {
+			var written = locationTemplate( topLevelTemplates( job.meta.raw ) );
+			at = written && jobCoords( { meta: { location: written.at } } );
+		}
 		if ( !at ) {
 			return null;
 		}
@@ -14012,6 +14085,7 @@
 			value: m.raw || buildWikitextFromFields( job ),
 			rows: 18, autosize: true, classes: [ 'cbu-raw' ]
 		} );
+		var rawSettle = null;
 		this.fRaw.on( 'change', function () {
 			if ( !row.codeMode ) {
 				return;
@@ -14020,6 +14094,20 @@
 			job.editedAt = Date.now();
 			saveJob( job );
 			row.refreshStatus();
+			// The photograph follows the point the page names, see
+			// exifCoordEdits(), and bytes sent ahead with another point have to
+			// go again. Found in review on 2026-10-24. Nothing here asked, so a
+			// stash made with the old point was published under a page that
+			// had moved it or taken it out. Asked once the typing pauses and
+			// not on every key, since a coordinate half typed is already a
+			// number and each new point drops the stash. Half the settle
+			// window, so it always comes before the queue, which waits out the
+			// whole window, can publish the file.
+			clearTimeout( rawSettle );
+			rawSettle = setTimeout( function () {
+				syncExifCoords( job );
+				row.refreshStatus();
+			}, SETTLE_MS / 2 );
 		} );
 
 		this.codeNotice = new OO.ui.MessageWidget( { type: 'notice', label:
@@ -20433,6 +20521,7 @@
 			batchCategories: batchCategories,
 			publishPlan: publishPlan,
 			locationFromParams: locationFromParams,
+			locationTemplate: locationTemplate,
 			onWorkspacePage: onWorkspacePage,
 			escapeForPre: escapeForPre,
 			reportHeading: reportHeading,
