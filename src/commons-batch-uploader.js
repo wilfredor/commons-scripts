@@ -5895,8 +5895,19 @@
 	 * server, and retrying it blindly is how a file gets uploaded twice. Ask
 	 * before repeating an action that is not idempotent.
 	 *
+	 * A question that gets no answer is answered null, which is neither yes
+	 * nor no. Found 2026-10-24. It was answered no, so a publish that had
+	 * landed while the page was closed, asked about by a start-up whose
+	 * connection was not back yet, was put back to wait and its name was
+	 * checked at once. That check found the photograph the publish had put on
+	 * Commons and wrote its version over the one this question tells the
+	 * publish apart by, so the row called the name taken by a file of the
+	 * user's own, and this question could never say yes about it again.
+	 * Before a publish is sent again, null still means what no means, see
+	 * processJob().
+	 *
 	 * @param {Object} job
-	 * @return {jQuery.Promise<boolean>}
+	 * @return {jQuery.Promise<boolean|null>}
 	 */
 	function alreadyPublished( job ) {
 		return api.get( {
@@ -5966,7 +5977,7 @@
 				}
 			);
 		}, function () {
-			return false;
+			return null;
 		} );
 	}
 
@@ -6274,7 +6285,16 @@
 	var STASH_KEPT_MS = 48 * 60 * 60 * 1000,
 		STASH_ASK_MS = 60 * 60 * 1000,
 		stashAskedAt = 0,
-		stashAsking = false;
+		stashAsking = false,
+		// How long after stashAskedAt the next listing may go. An hour after a
+		// listing that answered, and the waits an upload backs off by after one
+		// that did not, counted in stashTries. Found 2026-10-24. A listing
+		// refused at start-up, under a login that had gone before the check of
+		// it answered, or dropped while the connection came back, held the next
+		// one off for an hour, and every cleared stash was found out at its own
+		// turn to publish again, one at a time.
+		stashWait = STASH_ASK_MS,
+		stashTries = 0;
 
 	/**
 	 * Whether this file holds a key Commons may have cleared, and nothing is using it.
@@ -6315,13 +6335,15 @@
 
 	/** Ask Commons about the stashes that may be gone, and drop the ones that are. */
 	function checkOldStashes() {
-		if ( stashAsking || sessionLost || Date.now() - stashAskedAt < STASH_ASK_MS ||
+		if ( stashAsking || sessionLost || Date.now() - stashAskedAt < stashWait ||
 			!jobs.some( stashUnsure ) ) {
 			return;
 		}
 		stashAsking = true;
 		stashAskedAt = Date.now();
 		stashedKeys( {}, {} ).then( function ( there ) {
+			stashWait = STASH_ASK_MS;
+			stashTries = 0;
 			// Each file is asked again, since one may have been picked up or
 			// sent again while the question was out.
 			var gone = jobs.filter( function ( job ) {
@@ -6339,6 +6361,12 @@
 			if ( gone.length ) {
 				pump();
 			}
+		}, function () {
+			// Not an answer, so not kept as one. Nothing is dropped from a
+			// listing that did not arrive whole, and pump() runs on every
+			// keystroke, so the next one waits as an upload would.
+			stashWait = BACKOFF[ Math.min( stashTries, BACKOFF.length - 1 ) ];
+			stashTries++;
 		} ).always( function () {
 			stashAsking = false;
 		} );
@@ -6365,6 +6393,9 @@
 			job.publishNow = false;
 			saveJob( job );
 		}
+		// Whether this attempt began as a request by name, which the check
+		// when the bytes land compares with what a hand has left of it.
+		var askedByName = askedNow[ job.id ];
 		// This attempt has sent nothing yet, so while its stash is checked the
 		// row can still be binned. See beyondRecall().
 		delete publishSent[ job.id ];
@@ -6486,11 +6517,21 @@
 				asNow[ key ] = job[ key ];
 			} );
 			asNow.state = STATES.STASHED;
-			if ( !eligible( asNow ) ) {
+			// A request a hand took back while the bytes went up is asked
+			// about, though, when the queue is waiting and nothing else would
+			// send the file. Found 2026-10-24. A file asked for by name and
+			// unticked during this attempt's own transfer was published the
+			// moment its bytes landed, while the same untick stops a file that
+			// is being sent ahead of time. An attempt the running queue started
+			// still goes.
+			var withdrawn = askedByName && !askedNow[ job.id ] && paused;
+			if ( withdrawn || !eligible( asNow ) ) {
 				job.publishNow = !!askedNow[ job.id ];
 				setState( job, STATES.STASHED );
-				logEvent( 'changed while it was being sent, so it waits on the server',
-					{}, job.meta.filename );
+				logEvent( withdrawn ?
+					'no longer asked for when its bytes landed, so it waits on the server' :
+					'changed while it was being sent, so it waits on the server',
+				{}, job.meta.filename );
 				return $.Deferred().reject( 'notready' ).promise();
 			}
 			// Before the row is drawn as publishing, so that its bin is already
@@ -6499,6 +6540,22 @@
 			// Before the row is saved as publishing, so that a tab closed while
 			// the request is out leaves a record saying this file may be on
 			// Commons already, which empties its stash. See checkOldStashes().
+			//
+			// What the mark means, settled 2026-10-24. A publish was sent and
+			// nobody knows yet whether Commons put the file up. While it is on
+			// the record the stash check leaves the key alone, the start-up
+			// asks Commons about the file before anything else, and no name
+			// check writes over the version alreadyPublished() tells this
+			// publish apart by. It comes off once the outcome is known. That is
+			// the publish succeeding, Commons answering it with a question or a
+			// refusal of its own, or Commons saying the file is not there. A
+			// request that got no answer leaves it on. So does any answer short
+			// of a question about a publish over ASYNC_BYTES, which Commons'
+			// job queue may still be putting up. Found 2026-10-24. It came off
+			// only with success, so a file Commons had refused was left out of
+			// the stash check for good, while a file whose answer was lost and
+			// whose check got no answer either came back from a reload as
+			// waiting, to have its name checked against its own photograph.
 			job.publishBegan = Date.now();
 			setState( job, STATES.PUBLISHING );
 			logEvent( 'publish start', {
@@ -6546,6 +6603,10 @@
 				// the API refusing a file it never saw.
 				return;
 			}
+			// Read before a code about the stash drops its size below. Which
+			// answers say this file is not on Commons, see publishBegan.
+			var big = ( job.stashedSize || 0 ) > ASYNC_BYTES,
+				sent = !!publishSent[ job.id ];
 			if ( code === 'stashfailed' || code === 'stashnosuchfilekey' ||
 				code === 'stasherror' || code === 'badtoken' ||
 				code === 'stashtruncated' || stashNotFound( code ) ) {
@@ -6563,6 +6624,12 @@
 				job.warnings = result.upload.warnings;
 				job.error = 'Needs a decision, ' + warningText( job.warnings );
 				clearStaleCode( job );
+				// Asked instead of published. Not a Success that carries
+				// warnings, which is how Commons answers a publish it put up
+				// over them.
+				if ( sent && result.upload.result === 'Warning' ) {
+					delete job.publishBegan;
+				}
 				setState( job, STATES.ERROR );
 				return;
 			}
@@ -6571,6 +6638,13 @@
 				// [[User:Rillke/bigChunkedUpload.js]]: a dead session is not a
 				// per-file failure. Stop the whole queue, keep the file where it
 				// is, and let the user log back in and carry on.
+				//
+				// Refused before the upload began, so the file is not there,
+				// unless the publish went to Commons' job queue, where what was
+				// refused may only be a question about it.
+				if ( sent && !big ) {
+					delete job.publishBegan;
+				}
 				sessionDied( job );
 				return;
 			}
@@ -6616,19 +6690,36 @@
 				var aboutTheFile = !( code === 'http' || code === 'ratelimited' ||
 					code === 'maxlag' || code === 'readonly' ||
 					/^(0|5\d\d)$/.test( String( code ) ) );
+				// Counted apart from the tries of the transfer, which a send
+				// again does not take back. Found 2026-10-24. The count was the
+				// one the transfer spends, so a file whose own transfer had
+				// failed four times was stopped by one storage hiccup at its
+				// publish, and waited three minutes where a first failure waits
+				// five seconds. Starting it again at each landing would bring
+				// back the file sent again for ever, since a publish answered
+				// stashfailed drops the stash and sends the file every round.
+				job.publishFailures = ( job.publishFailures || 0 ) + 1;
 				// The publish call may have gone through before the connection
 				// died. Check before sending it again.
 				alreadyPublished( job ).then( function ( landed ) {
+					// A yes settles it, and so does a no about a publish Commons
+					// finishes before it answers. A question that got no answer
+					// settles nothing, and is otherwise taken as a no.
+					if ( landed || ( landed === false && !big ) ) {
+						delete job.publishBegan;
+					}
 					if ( landed ) {
 						job.error = null;
 						job.pageTitle = job.meta.filename;
 						setState( job, STATES.DONE );
-					} else if ( aboutTheFile && job.attempts > BACKOFF.length ) {
-						// Stopped with its code, so Publish can send it again.
+					} else if ( aboutTheFile && job.publishFailures > BACKOFF.length ) {
+						// Stopped with its code, so Publish can send it again, and
+						// saying so.
+						job.error = uploadErrorText( code, result, true );
 						setState( job, STATES.ERROR );
 					} else {
 						job.retryAt = Date.now() +
-							BACKOFF[ Math.min( job.attempts, BACKOFF.length ) - 1 ];
+							BACKOFF[ Math.min( job.publishFailures, BACKOFF.length ) - 1 ];
 						job.publishNow = !!askedNow[ job.id ];
 						setState( job, fullyStashed( job ) ? STATES.STASHED : STATES.NEW );
 					}
@@ -6641,6 +6732,13 @@
 				job.publishNow = !!askedNow[ job.id ];
 				setState( job, STATES.NEW );
 			} else {
+				// A publish the wiki refused in an answer of its own, which is
+				// not on Commons, unless it went to Commons' job queue.
+				if ( sent && !big && result && result.error ) {
+					delete job.publishBegan;
+				}
+				// Not "sent again by itself" once the tries have run out.
+				job.error = uploadErrorText( code, result, true );
 				setState( job, STATES.ERROR );
 			}
 		} ).always( function () {
@@ -6690,6 +6788,8 @@
 	 *
 	 * @param {string} code
 	 * @param {Object} [result] The API answer
+	 * @param {boolean} [stopped] Whether the file has used up its tries, so
+	 *  that nothing sends it again until somebody asks
 	 * @return {string}
 	 */
 	/**
@@ -6733,9 +6833,15 @@
 			.replace( /^[\s.]+|\s+$/g, '' );
 	}
 
-	function uploadErrorText( code, result ) {
+	function uploadErrorText( code, result, stopped ) {
 		var info = plainWikitext( ( result && result.error && result.error.info ) || '' ),
-			block = result && result.error && result.error.blockinfo;
+			block = result && result.error && result.error.blockinfo,
+			// What happens next to a failure worth sending again. Found
+			// 2026-10-24. A file stopped once its tries had run out was told it
+			// would be sent again by itself, and nothing sends it until Retry
+			// or Publish is pressed.
+			again = stopped ? ', and it failed again each time it was sent, so ' +
+				'it waits for you to press Retry.' : ', and it will be sent again by itself.';
 		// Neither of these comes from Commons. They are what the browser does
 		// when the file on disk stops matching the one it was handed, and the
 		// old wording for them was the single word "http".
@@ -6800,8 +6906,7 @@
 			/^internal_api_error_.*(UploadChunkFileException|UploadStash)/.test( String( code ) ) ) {
 			return 'Commons could not store the file in its own file storage. ' +
 				'This is the wiki having trouble, not a problem with your file' +
-				( retryable( code, info ) ?
-					', and it will be sent again by itself.' : '.' ) +
+				( retryable( code, info ) ? again : '.' ) +
 				( info ? ' The wiki said: ' + info : '' );
 		}
 		// Anything else the wiki throws is a database lock or a fault of its
@@ -6809,8 +6914,7 @@
 		if ( /^internal_api_error/.test( String( code ) ) ) {
 			return 'Commons ran into an error of its own while taking this file. ' +
 				'This is the wiki having trouble, not a problem with your file' +
-				( retryable( code, info ) ?
-					', and it will be sent again by itself.' : '.' ) +
+				( retryable( code, info ) ? again : '.' ) +
 				( info ? ' The wiki said: ' + info : '' );
 		}
 		return code + ( info ? ': ' + info : '' );
@@ -7199,6 +7303,8 @@
 			job.stashedSize = 0;
 		}
 		job.attempts = 0;
+		// Asked for again, so its publish has its usual tries again too.
+		job.publishFailures = 0;
 		job.retryAt = 0;
 		job.error = null;
 		job.errorCode = null;
@@ -7249,6 +7355,7 @@
 		if ( !live ) {
 			job.error = null;
 			job.attempts = 0;
+			job.publishFailures = 0;
 			setState( job, fullyStashed( job ) ? STATES.STASHED : STATES.NEW );
 			// It says "publish", so it publishes. Asking the user to press it
 			// and then press Publish as well is asking twice for one answer.
@@ -10022,7 +10129,11 @@
 	function checkNamesAgain() {
 		namesAgain = null;
 		var unchecked = jobs.filter( function ( job ) {
-			return !job.nameChecked && !job.cancelled && job.state !== STATES.DONE;
+			// Not a file whose publish nobody has the answer to, which would
+			// find its own photograph and write its version over the one that
+			// photograph is told apart by. See publishBegan in processJob().
+			return !job.nameChecked && !job.cancelled && job.state !== STATES.DONE &&
+				!job.publishBegan;
 		} );
 		if ( unchecked.length ) {
 			checkTitles( unchecked );
@@ -11422,6 +11533,13 @@
 		}
 	}
 
+	/*
+	 * When a hand last ticked or unticked a file, as against the tool, see
+	 * tickedByTool. It is what tells the second click of a double-click on
+	 * Pause from a press of its own, see the Publish button.
+	 */
+	var handTickedAt = 0;
+
 	/**
 	 * One file in the batch. The metadata form is built on first expansion:
 	 * a 300-file batch would otherwise mean building 2000 widgets up front,
@@ -11438,6 +11556,9 @@
 
 		this.check = new OO.ui.CheckboxInputWidget( { selected: false } );
 		this.check.on( 'change', function () {
+			if ( !tickedByTool ) {
+				handTickedAt = Date.now();
+			}
 			// Unticking a file takes back the request to publish it. Pressing
 			// "Publish the ticked files" straight after copying a description
 			// down leaves the whole group waiting out its settle window, and
@@ -16383,10 +16504,19 @@
 			// the queue and paused it again with one file sent, and one on
 			// Pause, meant to stop a batch, stopped it and started it again at
 			// once. Only a press that would turn the queue straight back is
-			// ignored, so the ticked files, and the report of why nothing can
+			// ignored, so files ticked since, and the report of why nothing can
 			// go, still answer every press.
-			if ( !ticked.length && Date.now() - dlg.startButton.flippedAt < DOUBLE_CLICK_MS &&
-				( !paused || jobs.some( goesWhenTicked ) ) ) {
+			//
+			// Files ticked before the press that paused the queue turn it
+			// straight back too. Found 2026-10-24. Files ticked while the queue
+			// ran make Pause read "Publish 2 ticked files" the moment it is
+			// pressed, so the second click of a double-click on Pause published
+			// the very files picked out to be corrected, ahead of the files
+			// above them. A box ticked by hand after the pause is a press of its
+			// own, however soon.
+			if ( Date.now() - dlg.startButton.flippedAt < DOUBLE_CLICK_MS && ( ticked.length ?
+				handTickedAt < dlg.startButton.flippedAt :
+				!paused || jobs.some( goesWhenTicked ) ) ) {
 				return;
 			}
 			// Files the server stopped go up again on this press, before
@@ -19764,18 +19894,36 @@
 	 * this file's own publish apart by, so these files are asked about first
 	 * and are left out of it until they have been answered.
 	 *
-	 * The file stays PUBLISHING while it is asked about, which keeps it from
-	 * the queue, and its bin waits as beyondRecall() makes it wait for any
-	 * publish whose answer is not in. A file found on Commons is not put
-	 * through setState(). It was published before this page was opened, and
-	 * counting it as published by this run would arm the end of batch pause
-	 * and put it in the count in the tab title. No answer is not a yes, and
-	 * leaves the file waiting, as the start-up pass always did.
+	 * Every file whose publish nobody has the answer to, not only the ones
+	 * found PUBLISHING. Found 2026-10-24. A publish whose answer was lost, and
+	 * whose check got no answer either, puts its file back to wait with
+	 * publishBegan still on it, and after a reload that file was taken for one
+	 * never sent, so its name was checked against the photograph its own
+	 * publish had put on Commons.
 	 *
-	 * @param {Object[]} list Jobs found PUBLISHING at start-up
+	 * The file is PUBLISHING while it is asked about, whatever its record
+	 * says, which keeps it from the queue, and its bin waits as beyondRecall()
+	 * makes it wait for any publish whose answer is not in. A file found on
+	 * Commons is not put through setState(). It was published before this
+	 * page was opened, and counting it as published by this run would arm the
+	 * end of batch pause and put it in the count in the tab title. No answer
+	 * is not a yes, and leaves the file waiting, as the start-up pass always
+	 * did, or stopped where it had stopped.
+	 *
+	 * Nor is it a no. Found 2026-10-24. It was taken for one, and the name
+	 * check that followed at once wrote over the version this file's publish
+	 * is told apart by. Such a file keeps publishBegan and stays out of the
+	 * name check, and the next start-up, or the check before its next
+	 * publish, asks again. So does a file over ASYNC_BYTES found not there,
+	 * which Commons' job queue may still be putting up.
+	 *
+	 * @param {Object[]} list Jobs found PUBLISHING at start-up, or still
+	 *  carrying publishBegan
 	 */
 	function askWhetherLanded( list ) {
 		list.forEach( function ( job ) {
+			var wasStopped = job.state === STATES.ERROR;
+			job.state = STATES.PUBLISHING;
 			publishSent[ job.id ] = true;
 			alreadyPublished( job ).then( function ( landed ) {
 				delete publishSent[ job.id ];
@@ -19783,6 +19931,7 @@
 					return;
 				}
 				if ( landed ) {
+					delete job.publishBegan;
 					job.error = null;
 					job.pageTitle = job.meta.filename;
 					job.state = STATES.DONE;
@@ -19795,14 +19944,24 @@
 					logEvent( 'published before the page was closed or reloaded', null,
 						job.meta.filename );
 				} else {
-					job.state = fullyStashed( job ) ? STATES.STASHED : STATES.NEW;
+					// Settled by a no about a publish Commons finishes before
+					// it answers, and by nothing else. See publishBegan in
+					// processJob().
+					if ( landed === false && ( job.stashedSize || 0 ) <= ASYNC_BYTES ) {
+						delete job.publishBegan;
+					}
+					job.state = wasStopped ? STATES.ERROR :
+						fullyStashed( job ) ? STATES.STASHED : STATES.NEW;
 					logEvent( 'state ' + job.state, null, job.meta.filename );
 				}
 				saveJob( job );
 				if ( !landed ) {
-					// Asked now, when the version it was told apart by is not
-					// needed any more.
-					checkTitles( [ job ] );
+					// The name only once the version it was told apart by is
+					// not needed any more, which it still is while the file is
+					// marked.
+					if ( !job.publishBegan ) {
+						checkTitles( [ job ] );
+					}
 					checkTemplates( [ job ] );
 				}
 				if ( rows[ job.id ] ) {
@@ -20129,11 +20288,13 @@
 					mw.notify( loggedOut, { type: 'warn', autoHide: false } );
 				}
 			} );
-		// The files whose publish was out when the page went away, asked about
-		// before the names are and kept out of that check until they have been
-		// answered. See askWhetherLanded().
+		// The files whose publish was out when the page went away, or whose
+		// publish nobody has the answer to yet, asked about before the names
+		// are and kept out of that check until they have been answered. See
+		// askWhetherLanded().
 		var unanswered = jobs.filter( function ( job ) {
-			return job.state === STATES.PUBLISHING;
+			return job.state === STATES.PUBLISHING || ( !!job.publishBegan &&
+				job.state !== STATES.DONE && !job.cancelled );
 		} );
 		askWhetherLanded( unanswered );
 		var restored = jobs.filter( function ( job ) {

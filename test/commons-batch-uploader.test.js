@@ -548,6 +548,172 @@ ta( 'a stash sent two days ago is asked about, and one Commons has cleared is se
 		} );
 	} );
 
+/*
+ * The question about stashes that may be gone, cut out of the source and run
+ * over a world the test holds, its records and its clock, with every listing
+ * asked for left for the test to answer and the login lost when it says.
+ */
+function stashAsker( world ) {
+	var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+		from = source.indexOf( '\tvar STASH_KEPT_MS = ' ),
+		to = source.indexOf( '\tfunction processJob( job ) {' );
+	assert.ok( from !== -1 && to > from, 'could not cut the question' );
+	world.asks = [];
+	world.pumps = 0;
+	return new Function( 'world', 'lib', '$', 'Date', 'backoff', [
+		'var STATES = lib.STATES, jobs = world.jobs, prestashing = {},',
+		'    sessionLost = false, BACKOFF = backoff,',
+		'    api = { get: function ( params ) { var answer = $.Deferred();',
+		'        world.asks.push( { params: params, answer: answer } );',
+		'        return answer.promise(); } };',
+		'function setState( job, to ) { job.state = to; }',
+		'function logEvent() {}',
+		'function pump() { world.pumps++; }',
+		source.slice( from, to ),
+		'return { ask: checkOldStashes, asking: function () { return stashAsking; },',
+		'    loggedOut: function ( lost ) { sessionLost = lost; } };'
+	].join( '\n' ) )( world, lib, jqStandIn, { now: function () {
+		return world.now;
+	} }, JSON.parse( /\bBACKOFF = (\[[\d, ]+\])/.exec( source )[ 1 ] ) );
+}
+
+ta( 'a stash listing that got no answer is asked for again soon, not an hour later',
+	function () {
+		// Found 2026-10-24. A batch sent ahead on a Friday was opened on the
+		// Monday, and the listing of the user's stash went out at start-up
+		// under a login that had gone, before the check of the login had
+		// answered. It was refused and counted as asked all the same, so after
+		// logging in again nothing asked for an hour, and each cleared stash
+		// was found out at its own turn to publish, one at a time. A listing
+		// dropped while the connection came back did the same.
+		var HOUR = 60 * 60 * 1000,
+			now = 100 * HOUR,
+			world = { now: now, jobs: [ 'gone', 'kept' ].map( function ( id ) {
+				return { id: id, state: 'stashed', filekey: id.toUpperCase(), offset: 0,
+					stashedSize: 10, stashedAt: now - 72 * HOUR, meta: { filename: id + '.jpg' } };
+			} ) },
+			q = stashAsker( world );
+		function after( ms ) {
+			world.now += ms;
+			q.ask();
+			return world.asks.length;
+		}
+		function done() {
+			return eventually( function () {
+				return !q.asking();
+			}, 'the listing' );
+		}
+		q.ask();
+		world.asks[ 0 ].answer.reject( 'assertnameduserfailed',
+			{ error: { code: 'assertnameduserfailed' } } );
+		return done().then( function () {
+			// The check of the login has answered by now.
+			q.loggedOut( true );
+			assert.strictEqual( after( 60000 ), 1, 'not without a login, as before' );
+			q.loggedOut( false );
+			assert.strictEqual( after( 1000 ), 2,
+				'THE BUG: logged in again, nothing asked for an hour' );
+			world.asks[ 1 ].answer.reject( 'http', {} );
+			return done();
+		} ).then( function () {
+			assert.strictEqual( after( 1000 ), 2, 'not on every pump after one that failed' );
+			assert.strictEqual( after( 14000 ), 3, 'but after the waits an upload backs off by' );
+			world.asks[ 2 ].answer.resolve( { query: { mystashedfiles: [ { filekey: 'KEPT' } ] } } );
+			return done();
+		} ).then( function () {
+			assert.deepStrictEqual( world.jobs.map( function ( job ) {
+				return job.id + ' ' + job.state + ' ' + job.filekey;
+			} ), [ 'gone new null', 'kept stashed KEPT' ],
+			'the listing that answered drops the key Commons has cleared' );
+			assert.deepStrictEqual( [ after( 60000 ), after( HOUR ) ], [ 3, 4 ],
+				'and after one that answered, the next waits its hour again' );
+		} );
+	} );
+
+ta( 'a publish Commons refused has its stash asked about like any other', function () {
+	// Found 2026-10-24. The mark that says a publish may have put a file on
+	// Commons, which empties its stash, came off only when a publish
+	// succeeded. A publish Commons answered with a question, a file with this
+	// name was deleted before, or with a refusal of its own, kept it, so the
+	// check of stashes two days old left that file alone for good. On the
+	// Monday its dead key still read "Already uploaded", and was found out only
+	// at its own turn to publish.
+	var HOUR = 60 * 60 * 1000,
+		big = 150 * 1024 * 1024,
+		warned = { 'was-deleted': 'Old.jpg' };
+	function published( id, size, refusal, check ) {
+		var job = { id: id, state: lib.STATES.STASHED, filekey: id.toUpperCase(), offset: 0,
+			stashedSize: size, attempts: 0, meta: { filename: id + '.jpg' } };
+		processHarness( {
+			publish: function () {
+				return fakeDeferred().reject( refusal[ 0 ], refusal[ 1 ] ).promise();
+			},
+			alreadyPublished: function () {
+				return fakeDeferred().resolve( check ).promise();
+			},
+			sessionCode: function ( code ) {
+				return code === 'assertuserfailed';
+			}
+		} ).processJob( job );
+		if ( refusal[ 0 ] === 'assertuserfailed' ) {
+			job.state = lib.STATES.STASHED;    // as sessionDied() puts it back
+		}
+		return job;
+	}
+	var logout = [ 'assertuserfailed', { error: { code: 'assertuserfailed' } } ],
+		jobs = [
+			// Answered with a question, so not published.
+			published( 'asked', 10, [ 'was-deleted', { upload: { result: 'Warning',
+				warnings: warned } } ] ),
+			// Put up over its warnings, which publish() still takes for a question.
+			published( 'over', 10, [ 'was-deleted', { upload: { result: 'Success',
+				warnings: warned, filename: 'over.jpg' } } ] ),
+			// Refused by the wiki in an answer of its own.
+			published( 'refused', 10, [ 'abusefilter-disallowed', { error: {
+				code: 'abusefilter-disallowed', info: 'Hit an abuse filter' } } ] ),
+			// Refused before the upload began, the login having gone.
+			published( 'logout', 10, logout ),
+			// The answer lost, and Commons then says the file is not there.
+			published( 'dropped', 10, [ 'http', {} ], false ),
+			// The answer lost, and the question about it lost too.
+			published( 'unknown', 10, [ 'http', {} ], null ),
+			// Over ASYNC_BYTES, which Commons' job queue may still put up, so
+			// what was refused may only have been a question about it.
+			published( 'queued', big, [ 'http', {} ], false ),
+			published( 'polled', big, logout ),
+			published( 'unheard', big, [ 'missingresult', { error: { code: 'missingresult',
+				info: 'No result in status data.' } } ] )
+		];
+	assert.deepStrictEqual( jobs.map( function ( job ) {
+		return job.id + ' ' + job.state + ( job.publishBegan ? ', marked' : '' );
+	} ), [ 'asked error', 'over error, marked', 'refused error', 'logout stashed',
+		'dropped stashed', 'unknown stashed, marked', 'queued stashed, marked',
+		'polled stashed, marked', 'unheard error, marked' ],
+	'THE BUG: every one of them kept the mark. Only an answer that the file is not there ' +
+		'takes it off, and a publish Commons may still put up keeps it' );
+	// Three days on, and Commons has cleared every stash.
+	var world = { now: Date.now() + 72 * HOUR, jobs: jobs },
+		q = stashAsker( world );
+	jobs.forEach( function ( job ) {
+		job.stashedAt = Date.now();
+	} );
+	q.ask();
+	assert.strictEqual( world.asks.length, 1, 'they are asked about' );
+	world.asks[ 0 ].answer.resolve( { query: { mystashedfiles: [] } } );
+	return eventually( function () {
+		return !q.asking();
+	}, 'the answer' ).then( function () {
+		assert.deepStrictEqual( jobs.map( function ( job ) {
+			return job.id + ' ' + job.state + ' ' + job.filekey;
+		} ), [ 'asked error null', 'over error OVER', 'refused error null', 'logout new null',
+			'dropped new null', 'unknown stashed UNKNOWN', 'queued stashed QUEUED',
+			'polled stashed POLLED', 'unheard error UNHEARD' ],
+		'THE BUG: the dead keys of the files Commons refused were kept, and the marked ones ' +
+			'are left alone, since their publish may have emptied the stash' );
+	} );
+} );
+
 ta( 'a request to publish does not outlive a refusal of the bytes sent ahead', function () {
 	// Found in review on 2026-10-17. Publish counts a file whose bytes are
 	// still going up, and asks for it. When those bytes were then refused,
@@ -1055,6 +1221,9 @@ function processHarness( state ) {
 		// Which files were asked for by name when their attempt began. A test
 		// hands its own over when a hand on the box has to reach it.
 		'    askedNow = state.askedNow || {},',
+		// Whether the queue is waiting, which only a request by name gets a
+		// file past. Running, unless a test says otherwise.
+		'    paused = !!state.paused, ASYNC_BYTES = 100 * 1024 * 1024,',
 		'    BACKOFF = [ 5000, 15000, 60000, 180000 ],',
 		'    EXIF_HEAD = 256 * 1024, EXIF_HEAD_WIDE = 8 * 1024 * 1024,',
 		'    blobs = state.blobs || {}, $ = { Deferred: fakeDeferred },',
@@ -1072,7 +1241,8 @@ function processHarness( state ) {
 		'function logEvent() {}',
 		'function humanBytes( n ) { return String( n ); }',
 		'function buildWikitext() { return ""; }',
-		'function sessionCode() { return false; }',
+		// No code means the login, unless a test hands over the real one.
+		'function sessionCode( code ) { return !!state.sessionCode && state.sessionCode( code ); }',
 		'function sessionDied() { state.died = true; }',
 		'function pump() { state.pumps++; }',
 		// Answered at once, unless a test holds the check open.
@@ -1579,7 +1749,7 @@ function transferHarness( state ) {
 		'    FileReader = env.FileReader, jpegmeta = env.jpegmeta,',
 		'    STATES = lib.STATES, BACKOFF = [ 5000, 15000, 60000, 180000 ],',
 		'    EXIF_HEAD = env.EXIF_HEAD, EXIF_HEAD_WIDE = 8 * 1024 * 1024,',
-		'    EXIF_SLICE = 512 * 1024,',
+		'    EXIF_SLICE = 512 * 1024, ASYNC_BYTES = 100 * 1024 * 1024,',
 		'    jobs = state.jobs, blobs = state.blobs, rows = state.rows,',
 		'    aborters = {}, prestashing = {}, running = 0, paused = true,',
 		'    publishedSinceStart = false, publishSent = {}, askedNow = {},',
@@ -8404,6 +8574,7 @@ function nameListsHarness( answers, jobs ) {
 		'function pump() { state.pumps++; }',
 		body,
 		'state.checkTitles = checkTitles;',
+		'state.checkNamesAgain = checkNamesAgain;',
 		'state.loadSiteLimits = loadSiteLimits;',
 		'state.loadTitleBlacklist = loadTitleBlacklist;',
 		'state.uploadable = uploadable;',
@@ -16570,7 +16741,8 @@ function filterHarness( state ) {
 		'jobs.forEach( function ( job ) { rows[ job.id ] = new Row( job ); } );',
 		'return { dlg: dlg, rows: rows, redraw: markHeldBack, report: reportWhyNothingGoes,',
 		'    group: group, remedy: remedy, ticksAtOnce: ticksAtOnce,',
-		'    fromCheck: function () { return flagsFromCheck; } };'
+		'    fromCheck: function () { return flagsFromCheck; },',
+		'    handTickedAt: function () { return handTickedAt; } };'
 	].join( '\n' ) )( env );
 	function ids( test ) {
 		return state.jobs.filter( test ).map( function ( job ) {
@@ -17809,6 +17981,81 @@ t( 'a row edited while processJob sends its bytes is not published half typed', 
 	'a row nobody touched still goes the moment its bytes land' );
 } );
 
+t( 'a file unticked by hand while processJob sends its bytes waits on the server when they land',
+	function () {
+		// Found 2026-10-24. With the queue waiting, files were ticked and
+		// "Publish the ticked files" pressed. One had not been sent ahead of
+		// time, so its attempt sent the bytes itself, and seeing that it should
+		// not go the user unticked it, which is how a request is taken back.
+		// It was published the moment its bytes landed all the same, while the
+		// same untick on a file being sent ahead of time leaves it on the
+		// server. The real box handler and the real processJob, sharing the
+		// one record of what an attempt was asked for.
+		var asked = {},
+			state = { jobs: filterJobs( 4, { 3: 'name' } ), askedNow: asked },
+			f = filterHarness( state ),
+			landing = [],
+			sent = [],
+			runs = {
+				askedNow: asked,
+				paused: true,
+				stash: function () {
+					var answer = fakeDeferred();
+					landing.push( answer );
+					return answer.promise( { abort: function () {} } );
+				},
+				publish: function ( job ) {
+					sent.push( job.id );
+					return fakeDeferred().resolve( { upload: { result: 'Success',
+						filename: job.meta.filename } } ).promise();
+				}
+			},
+			h = processHarness( runs ),
+			files = state.jobs;
+		f.redraw();
+		files.slice( 0, 3 ).forEach( function ( job ) {
+			f.rows[ job.id ].check.press();
+			job.meta = { filename: job.id + '.jpg' };
+			job.attempts = 0;
+			job.publishNow = true;             // what "Publish the ticked files" does
+			h.processJob( job );
+		} );
+		// j0 unticked by hand while its bytes go up, and the filter hides j1
+		// and j2, which takes their ticks as the tool.
+		f.rows.j0.check.press();
+		f.dlg.onlyProblems.setValue( true );
+		[ 'K0', 'K1', 'K2' ].forEach( function ( key, i ) {
+			landing[ i ].resolve( { filekey: key, warnings: null } );
+		} );
+		assert.deepStrictEqual( sent, [ 'j1', 'j2' ],
+			'THE BUG: j0 was published with its box empty and the queue waiting' );
+		var j0 = files[ 0 ];
+		assert.deepStrictEqual( [ j0.state, j0.filekey, !!j0.publishNow, j0.attempts,
+			j0.error || null, h.beyondRecall( j0 ), h.running() ],
+		[ 'stashed', 'K0', false, 0, null, false, 0 ],
+		'it waits on the server with the bytes it sent, asked for by nobody, and nothing failed' );
+		// Asked for again, it goes through the stash check and is not sent twice.
+		j0.publishNow = true;
+		h.processJob( j0 );
+		assert.deepStrictEqual( [ sent, landing.length, j0.state ], [ [ 'j1', 'j2', 'j0' ], 3, 'done' ],
+			'asked for again, it is published from the stash it has' );
+
+		// What must not change. With the queue running the untick takes back
+		// nothing the queue would not send anyway, and an attempt the queue
+		// started goes, Pause or not.
+		var going = processHarness( { askedNow: asked, stash: runs.stash, publish: runs.publish } ),
+			r = { id: 'r', state: lib.STATES.NEW, attempts: 0, publishNow: true,
+				meta: { filename: 'r.jpg' } },
+			q = { id: 'q', state: lib.STATES.NEW, attempts: 0, meta: { filename: 'q.jpg' } };
+		going.processJob( r );
+		delete asked.r;                        // what a hand on its box does
+		landing[ 3 ].resolve( { filekey: 'KR', warnings: null } );
+		h.processJob( q );
+		landing[ 4 ].resolve( { filekey: 'KQ', warnings: null } );
+		assert.deepStrictEqual( [ sent.slice( 3 ), r.state, q.state ], [ [ 'r', 'q' ], 'done', 'done' ],
+			'with the queue running, or for a file nobody asked for by name, the bytes landing still publish it' );
+	} );
+
 t( 'a publish Commons refuses the same way every time stops after the usual tries',
 	function () {
 		// Found 2026-10-23. A publish refused with an error of the wiki's own,
@@ -17880,6 +18127,82 @@ t( 'a publish Commons refuses the same way every time stops after the usual trie
 		assert.strictEqual( late.state, lib.STATES.DONE,
 			'a publish that did land is published, however many tries it took' );
 	} );
+
+t( 'a publish has its usual tries, whatever its own transfer spent before it', function () {
+	// Found 2026-10-24. A file not sent ahead of time had its bytes sent by
+	// processJob itself over a line that dropped four times, and the publish
+	// that followed met one storage hiccup, which Commons calls transient by
+	// definition. The publish counted the transfer's tries as its own, so that
+	// one failure stopped the file in error, and with the batch published in
+	// order the files below it went past it. Its row said it would be sent
+	// again by itself, and nothing sent it.
+	function sentOver( transferFailures ) {
+		var transfers = 0,
+			h = processHarness( {
+				stash: function () {
+					transfers++;
+					return ( transfers <= transferFailures ?
+						fakeDeferred().reject( 'http', {} ) :
+						fakeDeferred().resolve( { filekey: 'K', warnings: null } ) )
+						.promise( { abort: function () {} } );
+				},
+				publish: function () {
+					return fakeDeferred().reject( 'backend-fail-internal', { error: {
+						code: 'backend-fail-internal', info: 'An unknown error occurred in ' +
+							'storage backend "local-swift-codfw".' } } ).promise();
+				},
+				alreadyPublished: function () {
+					return fakeDeferred().resolve( false ).promise();
+				}
+			} ),
+			job = { id: 'f', state: lib.STATES.NEW, attempts: 0, meta: { filename: 'F.jpg' } },
+			went = [],
+			waits = [];
+		for ( var i = 0; i < 12 && job.state !== lib.STATES.ERROR; i++ ) {
+			job.retryAt = 0;                  // the wait is over, as pump() finds it
+			var at = Date.now();
+			h.processJob( job );
+			went.push( job.state );
+			waits.push( job.retryAt ? Math.round( ( job.retryAt - at ) / 1000 ) : 0 );
+		}
+		return { h: h, job: job, went: went, waits: waits };
+	}
+	var flaky = sentOver( 4 );
+	assert.deepStrictEqual( flaky.went, [ 'new', 'new', 'new', 'new',
+		'stashed', 'stashed', 'stashed', 'stashed', 'error' ],
+	'THE BUG: four dropped connections and one storage hiccup at publish stopped it' );
+	assert.deepStrictEqual( flaky.waits, [ 5, 15, 60, 180, 5, 15, 60, 180, 0 ],
+		'THE BUG: its first publish failure waited three minutes, as a fifth would' );
+	assert.deepStrictEqual( [ flaky.job.attempts, flaky.job.publishFailures, flaky.job.filekey,
+		flaky.job.errorCode, lib.serverStopped( flaky.job ) ],
+	[ 9, 5, 'K', 'backend-fail-internal', true ],
+	'every failure still counts for the transfer, the publish stops on its own fifth, ' +
+		'and Publish can send it again' );
+	assert.ok( /waits for you to press Retry/.test( flaky.job.error ) &&
+		!/sent again by itself/.test( flaky.job.error ) && /local-swift-codfw/.test( flaky.job.error ),
+	'THE BUG: a stopped row said it would be sent again by itself: ' + flaky.job.error );
+	assert.deepStrictEqual( sentOver( 0 ).went, [ 'stashed', 'stashed', 'stashed', 'stashed', 'error' ],
+		'without a dropped connection it is the same five tries, as it was' );
+
+	// Retry asks for it again, and its publish has its tries again.
+	var queue = runPump( { jobs: [ flaky.job ], paused: true, running: 0, STATES: lib.STATES,
+		blobs: { f: true } } );
+	queue.sendAgain( flaky.job );
+	assert.deepStrictEqual( [ flaky.job.publishFailures, flaky.job.attempts, flaky.job.state ],
+		[ 0, 0, 'stashed' ], 'Retry starts both counts again' );
+	flaky.job.retryAt = 0;
+	flaky.h.processJob( flaky.job );
+	assert.deepStrictEqual( [ flaky.job.state, flaky.job.publishFailures ], [ 'stashed', 1 ],
+		'so one more hiccup is waited out, not stopped at once' );
+	// The transfer's own bound says the same once its tries have run out.
+	var swift = { id: 's', state: lib.STATES.NEW, attempts: 4, meta: { filename: 'S.jpg' } };
+	processHarness( { stash: function () {
+		return fakeDeferred().reject( 'backend-fail-internal', { error: {
+			info: 'An unknown error occurred in storage backend "local-swift-codfw".' } } ).promise();
+	} } ).processJob( swift );
+	assert.ok( swift.state === lib.STATES.ERROR && /waits for you to press Retry/.test( swift.error ),
+		swift.error );
+} );
 
 t( 'nothing in the workspace is used before it is created', function () {
 	// This has now cost the preset manager twice: a panel handed to a layout
@@ -18447,6 +18770,7 @@ function bootHarness( env ) {
 	return new Function( 'env', 'lib', [
 		"var DB_NAME = 'commons-batch-uploader', DB_VERSION = 3, STORE = 'jobs',",
 		"    HANDLES = 'handles', BYTES = 'bytes', BOOT_MODULES = [],",
+		'    ASYNC_BYTES = 100 * 1024 * 1024,',
 		'    STATES = lib.STATES, fullyStashed = lib.fullyStashed,',
 		'    indexedDB = env.idb, navigator = env.navigator || {}, fetch = env.fetch,',
 		'    db = null, dbLive = false, jobs = [], blobs = {}, rows = {},',
@@ -21115,6 +21439,9 @@ function pressHarness( state ) {
 		'    retryable = lib.retryable, stashNotFound = lib.stashNotFound,',
 		'    fullyStashed = lib.fullyStashed, plural = lib.plural,',
 		'    summaryText = lib.summaryText, DOUBLE_CLICK_MS = lib.DOUBLE_CLICK_MS,',
+		// When a hand last changed a tick, which the real box handler writes.
+		// A test ticks through tick() below, which writes it the same way.
+		'    handTickedAt = 0,',
 		'    setTimeout = function () { return 1; },',
 		'    mw = { notify: function ( text ) { state.notices.push( String( text ) ); } };',
 		'function prestashWanted() { return !!state.prestash; }',
@@ -21183,6 +21510,8 @@ function pressHarness( state ) {
 		cut( '\t\tdlg.startButton.on( \'click\', function () {',
 			'\t\tdlg.copyPanel = new CopyPanel();' ),
 		'return { press: function () { dlg.startButton.emit( "click" ); },',
+		// A hand on the boxes, leaving these files ticked, now.
+		'    tick: function ( ids ) { state.ticked = ids; handTickedAt = Date.now(); },',
 		'    goesWhenTicked: goesWhenTicked, eligibleSoon: eligibleSoon,',
 		'    paused: function () { return paused; },',
 		'    sessionLost: function () { return sessionLost; },',
@@ -21438,7 +21767,7 @@ t( 'a double-click on Publish, or on Pause, is one press', function () {
 	p.land( 'g0' );
 	assert.deepStrictEqual( stop.published, [ 'g0' ], 'and nothing more goes' );
 	// A press that publishes the ticked files is never lost, however soon.
-	stop.ticked = [ 'g3' ];
+	p.tick( [ 'g3' ] );
 	stop.now = at + 2250;
 	p.press();
 	assert.deepStrictEqual( [ stop.published, p.paused() ], [ [ 'g0', 'g3' ], true ],
@@ -21454,6 +21783,77 @@ t( 'a double-click on Publish, or on Pause, is one press', function () {
 	g.press();
 	assert.deepStrictEqual( [ g.paused(), last.reported ], [ true, 1 ],
 		'the second click of a double-click on Pause, with nothing left to send' );
+} );
+
+t( 'a double-click on Pause does not publish the files ticked while the queue ran', function () {
+	// Found 2026-10-24. The queue was running and two files lower in the list
+	// were ticked, to be corrected with a preset. Ticks change nothing while
+	// it runs, so the button still read Pause. A double-click on it paused the
+	// queue with the first click, which turned the button under the pointer
+	// into "Publish 2 ticked files", and the second click published those two,
+	// ahead of the unticked files above them.
+	var at = Date.now(),
+		run = pumpState( [ 'a', 'b', 'c', 'd', 'e' ].map( function ( id ) {
+			return pumpFile( id );
+		} ), true ),
+		h = pressHarness( run );
+	run.slow = true;
+	run.now = at;
+	h.press();
+	run.now = at + 1000;
+	h.tick( [ 'd', 'e' ] );
+	assert.deepStrictEqual( [ run.published, h.button().label ], [ [ 'a' ], 'Pause' ],
+		'running, and the ticks change nothing' );
+	run.now = at + 5000;
+	h.press();
+	assert.deepStrictEqual( [ h.paused(), h.button().label ], [ true, 'Publish 2 ticked files' ],
+		'the first click pauses it, and the button now offers the ticked files' );
+	run.now = at + 5120;
+	h.press();
+	assert.deepStrictEqual( [ h.asked(), run.notices ], [ [], [] ],
+		'THE BUG: the second click asked for d and e, "Publishing 2 ticked files"' );
+	h.land( 'a' );
+	assert.deepStrictEqual( [ run.published, h.paused() ], [ [ 'a' ], true ],
+		'and once the file in flight lands, nothing more goes' );
+
+	// A press of its own on that button still publishes them, and so does
+	// one straight after a box ticked by hand since the pause.
+	run.now = at + 6000;
+	h.press();
+	assert.deepStrictEqual( [ run.published, h.paused() ], [ [ 'a', 'd' ], true ],
+		'pressed again a moment later, the ticked files go, and the queue keeps waiting' );
+	var soon = pumpState( [ 'p', 'q', 'r' ].map( function ( id ) {
+			return pumpFile( id );
+		} ), true ),
+		s = pressHarness( soon );
+	soon.slow = true;
+	soon.now = at;
+	s.press();
+	s.tick( [ 'q' ] );
+	soon.now = at + 3000;
+	s.press();
+	soon.now = at + 3200;
+	s.tick( [ 'q', 'r' ] );
+	soon.now = at + 3300;
+	s.press();
+	assert.deepStrictEqual( [ s.asked(), s.paused() ], [ [ 'q', 'r' ], true ],
+		'a box ticked after the pause makes the next press one of its own, however soon' );
+
+	// The time a hand last ticked is written by the real box handler, and
+	// only for a hand. The filter unticking a row it hides is the tool.
+	var f = filterHarness( { jobs: filterJobs( 3, { 2: 'nodesc' } ) } );
+	f.redraw();
+	assert.strictEqual( f.handTickedAt(), 0, 'nothing ticked yet' );
+	var before = Date.now();
+	f.rows.j0.check.press();
+	var handAt = f.handTickedAt();
+	assert.ok( handAt >= before, 'a hand on a box is noted' );
+	while ( Date.now() <= handAt ) {
+		// The tool's untick must fall on a later moment, or it proves nothing.
+	}
+	f.dlg.onlyProblems.setValue( true );
+	assert.deepStrictEqual( [ f.ticked(), f.handTickedAt() ], [ [], handAt ],
+		'hiding the row took its tick away as the tool, which is not a hand' );
 } );
 
 t( 'a file just copied onto is waited for, not left behind', function () {
@@ -21757,6 +22157,169 @@ ta( 'a file whose publish was out when the page went away is asked about before 
 				[ [ 'r stashed' ], [ [ 'r' ] ] ],
 				'one Commons does not hold waits on the server, and its name is ' +
 				'asked about once the answer is in' );
+		} );
+	} );
+
+ta( 'a publish nobody has the answer to is asked about again, and its name is left alone meanwhile',
+	function () {
+		// Found 2026-10-24. A publish left in flight landed on Commons while the
+		// page was away, and the start-up's one question about it got no answer,
+		// the connection not being back yet. No answer was read as not there, so
+		// the file was put back to wait and its name checked at once, which
+		// found the photograph that publish had put on Commons and wrote its
+		// version over the one the question tells it apart by. The row called the
+		// name taken by a file of the user's own, "Publish anyway" sent the whole
+		// file again to be refused as a duplicate of itself, and no later
+		// question could recognise it. A file the same unanswered question had
+		// put back to wait during a session was not asked about after a reload.
+		var made = '2026-10-24T10:00:00Z',
+			MiB = 1024 * 1024,
+			landed = { query: { pages: [ { imageinfo: [ { user: 'Wilfredor', timestamp: made,
+				url: 'https://upload.wikimedia.org/b.jpg' } ] } ] } },
+			missing = { query: { pages: [ { missing: true } ] } };
+		function record( id, extra ) {
+			var job = { id: id, state: 'publishing', filekey: 'K' + id, offset: 0, stashedSize: 10,
+				takenVersion: '', publishBegan: 1, meta: { filename: id + '.jpg' } };
+			Object.keys( extra ).forEach( function ( key ) {
+				job[ key ] = extra[ key ];
+			} );
+			return job;
+		}
+		/** A start-up over these records, Commons answering each name as `say` does. */
+		function boot( records, say ) {
+			var page = { writes: [], fetch: function () {
+				return Promise.resolve( { ok: true } );
+			} };
+			page.idb = fakeIndexedDB( jobStore( records, page.writes ) );
+			// What the name check would find, the photograph each publish put up.
+			page.onCommons = {};
+			records.forEach( function ( job ) {
+				page.onCommons[ job.meta.filename ] = made;
+			} );
+			page.api = { get: function ( params ) {
+				if ( params.meta === 'userinfo' ) {
+					return unanswered();
+				}
+				return say( params.titles.replace( /^File:|\.jpg$/g, '' ) );
+			} };
+			page.h = bootHarness( page );
+			return page;
+		}
+		function find( page, id ) {
+			return page.h.jobs().filter( function ( job ) {
+				return job.id === id;
+			} )[ 0 ];
+		}
+		function about( job ) {
+			return [ job.state, !!job.publishBegan, job.takenVersion, job.error || null ];
+		}
+		// The question itself. No answer is neither yes nor no.
+		var source = fs.readFileSync(
+				path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+			ask = new Function( 'deps', [
+				'var api = deps.api, mw = deps.mw, fetch = deps.fetch;',
+				'function logEvent() {}',
+				source.slice( source.indexOf( '\tfunction alreadyPublished( job ) {' ),
+					source.indexOf( '\tfunction publish( job, overWarnings ) {' ) ),
+				'return alreadyPublished;'
+			].join( '\n' ) )( {
+				mw: { config: { get: function () {
+					return 'Wilfredor';
+				} } },
+				fetch: function () {
+					return Promise.resolve( { ok: true } );
+				},
+				api: { get: function () {
+					return fakeDeferred().reject( 'http', {} ).promise();
+				} }
+			} ),
+			heard;
+		ask( record( 'x', {} ) ).then( function ( answer ) {
+			heard = answer;
+		} );
+		assert.strictEqual( heard, null, 'THE BUG: a question that got no answer answered no' );
+
+		var first = boot( [
+			// Out when the tab closed, and its question gets no answer.
+			record( 'lost', {} ),
+			// Over ASYNC_BYTES, and Commons' job queue has not put it up yet.
+			record( 'slow', { stashedSize: 150 * MiB } ),
+			// Asked, and not there.
+			record( 'gone', {} ),
+			// Stopped in error with the mark on, and not there either.
+			record( 'stop', { state: 'error', error: 'http', errorCode: 'http' } )
+		], function ( name ) {
+			return name === 'lost' ? Promise.reject( 'http' ) : Promise.resolve( missing );
+		} );
+		var second, asked = gate();
+		return first.done.then( afterWrites ).then( function () {
+			assert.deepStrictEqual( about( find( first, 'lost' ) ), [ 'stashed', true, '', null ],
+				'THE BUG: with no answer the mark came off and the name check wrote the ' +
+				'photograph\'s version over the one it is told apart by' );
+			assert.deepStrictEqual( about( find( first, 'slow' ) ), [ 'stashed', true, '', null ],
+				'one Commons may still be putting up keeps the mark too' );
+			assert.deepStrictEqual( [ about( find( first, 'gone' ) ), about( find( first, 'stop' ) ) ],
+				[ [ 'stashed', false, made, null ], [ 'error', false, made, 'http' ] ],
+				'a real no takes the mark off and has the name asked about, and a stopped ' +
+				'file stays stopped' );
+			assert.deepStrictEqual( [].concat.apply( [], first.titles ).sort(), [ 'gone', 'stop' ],
+				'only those two are name checked' );
+			// The next start-up, once both have landed. The mark is what has them
+			// asked about, though their records say they are waiting.
+			second = boot( [ find( first, 'lost' ), find( first, 'slow' ) ], function () {
+				return asked.then( function () {
+					return landed;
+				} );
+			} );
+			return second.done.then( afterWrites );
+		} ).then( function () {
+			var lost = find( second, 'lost' );
+			assert.deepStrictEqual( [ lost.state, second.h.beyondRecall( lost ), second.writes,
+				second.titles ], [ 'publishing', true, [], [] ],
+			'THE BUG: a file put back to wait was not asked about, and its name was checked. ' +
+				'While it is asked it is publishing, out of the queue and of the bin' );
+			asked.open();
+			return afterWrites();
+		} ).then( function () {
+			assert.deepStrictEqual( [ about( find( second, 'lost' ) ), about( find( second, 'slow' ) ),
+				second.writes.sort(), second.titles ],
+			[ [ 'done', false, '', null ], [ 'done', false, '', null ],
+				[ 'lost done', 'slow done' ], [] ],
+			'both are published, and no name was asked about' );
+
+			// Nor does a look at the names booked for later reach a marked file.
+			var marked = { id: 'm', state: 'stashed', nameChecked: false, takenVersion: 'BEFORE',
+					publishBegan: 1, meta: { filename: 'M.jpg' } },
+				plain = { id: 'n', state: 'stashed', nameChecked: false, meta: { filename: 'N.jpg' } },
+				names = nameListsHarness( {
+					siteinfo: [ SITEINFO ],
+					blacklist: [ { query: { pages: [ { revisions: [ { slots: { main: {
+						content: '' } } } ] } ] } } ],
+					titles: [ { query: { pages: [
+						{ title: 'File:M.jpg', ns: 6, imageinfo: [ { timestamp: made } ] },
+						{ title: 'File:N.jpg', ns: 6, missing: true } ] } } ]
+				}, [ marked, plain ] );
+			names.checkNamesAgain();
+			return settle().then( settle ).then( settle ).then( function () {
+				assert.deepStrictEqual( [ marked.takenVersion, marked.nameChecked, plain.nameChecked ],
+					[ 'BEFORE', false, true ],
+					'THE BUG: the booked look wrote the version over the marked file too' );
+			} );
+		} ).then( function () {
+			// And before a publish is sent again, no answer is still waited out
+			// as a no, with the mark kept.
+			var job = { id: 'q', state: lib.STATES.STASHED, filekey: 'K', offset: 0, stashedSize: 10,
+				attempts: 0, meta: { filename: 'Q.jpg' } };
+			processHarness( {
+				publish: function () {
+					return fakeDeferred().reject( 'http', {} ).promise();
+				},
+				alreadyPublished: function () {
+					return fakeDeferred().resolve( null ).promise();
+				}
+			} ).processJob( job );
+			assert.deepStrictEqual( [ job.state, !!job.publishBegan, job.retryAt > Date.now() ],
+				[ 'stashed', true, true ], 'no answer is not landed, and not settled either' );
 		} );
 	} );
 
