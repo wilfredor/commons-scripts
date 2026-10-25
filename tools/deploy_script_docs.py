@@ -297,6 +297,10 @@ PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[U
 * A preset never writes a language its editor does not show. The editor lists every other language a preset writes under its Description box, where each can be taken out, and emptying the description leaves them all out. A preset saved earlier with an empty first language no longer replaces each file's description with the other one.
 * A double click on "Make default" saves once.
 * After a settings or presets save whose answer was lost, the next save goes through instead of being refused until a reload.
+* In Edit code, the photograph gets the coordinates the page names, or none if you take the Location out, instead of those of the hidden Location field.
+* A Location written with numbered parameters (1=, 2=) is read, instead of being reported as removed.
+* Photographs whose camera data could not be read before 23 October are read again, once.
+* A category switched off with a comment inside a reference, a poem or a gallery caption is no longer published.
 
 == 23 October 2026 ==
 * "Publish anyway" on a name that is already taken is offered only when the file there is one you uploaded. A file by somebody else is held back until you rename yours.
