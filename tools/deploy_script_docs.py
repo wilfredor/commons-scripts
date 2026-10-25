@@ -285,6 +285,11 @@ PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[U
 * A file without a description that is being sent ahead of time is counted among the files that need one, and Publish no longer says it is on its way.
 * The summary no longer says "ready to upload" while the files are held.
 * A shift-click after Undo ticks only the files between your two clicks.
+* A double click on Pause with files ticked no longer publishes them.
+* A file you untick while it is being sent is not published when its bytes arrive.
+* A file whose publish could not be confirmed, because the connection was down, is asked about again after a reload instead of being shown as a name taken by a file you uploaded.
+* A file that failed to send a few times still gets its full tries at publish, and a file that has used up its tries says it waits for you to press Retry.
+* Files sent ahead of time that Commons has cleared are found again soon after a check that failed, instead of an hour later.
 
 == 23 October 2026 ==
 * "Publish anyway" on a name that is already taken is offered only when the file there is one you uploaded. A file by somebody else is held back until you rename yours.
