@@ -288,15 +288,19 @@
 	 * disk is never modified.
 	 *
 	 * @param {Object} job
-	 * @return {jQuery.Promise<File>}
+	 * @return {jQuery.Promise<File>} with the bytesGeneration the File was made
+	 *  for as its second value
 	 */
 	function fileForUpload( job ) {
 		var file = blobs[ job.id ],
 			// Derived here too, so the bytes are right even if something moved
 			// the location without going through syncExifCoords.
-			edits = exifCoordEdits( job );
+			edits = exifCoordEdits( job ),
+			// Which version of the bytes these edits make, read with them and
+			// handed on with the File, see resumableChunkedStash().
+			generation = job.bytesGeneration || 0;
 		if ( !file || !edits || file.type !== 'image/jpeg' ) {
-			return $.Deferred().resolve( file ).promise();
+			return $.Deferred().resolve( file, generation ).promise();
 		}
 		// What the photograph carries is known only once its EXIF has been
 		// read, and until then a Location copied out of its own GPS looks like
@@ -383,7 +387,9 @@
 				return attempt( EXIF_HEAD_WIDE );
 			}
 			return $.Deferred().reject( reason ).promise();
-		} ).then( null, function ( reason ) {
+		} ).then( function ( changed ) {
+			return $.Deferred().resolve( changed, generation ).promise();
+		}, function ( reason ) {
 			// The writer could not be fetched, which says nothing about the
 			// file. Handed on for the queue to try again, see loadExifTool().
 			if ( reason === 'http' ) {
@@ -5412,14 +5418,23 @@
 			( typeof upload.offset === 'number' && upload.offset < size );
 	}
 
-	function resumableChunkedStash( job, file, data ) {
+	function resumableChunkedStash( job, file, data, bytesGeneration ) {
 		var deferred = $.Deferred(),
 			start = job.offset || 0,
 			filekey = job.filekey || '',
 			current = null,
 			// The bytes this transfer sends. A checkpoint is only good for the
 			// bytes it was written for, see the guard below and landed().
-			generation = job.bytesGeneration || 0,
+			// Which bytes these are is said by fileForUpload(), which made
+			// them, and not read here. Found in review on 2026-10-24. A
+			// Location corrected while the head was being rewritten bumped the
+			// count before this line read it, so the checkpoints of bytes with
+			// the old coordinates were labelled as the new ones, and a transfer
+			// carried on after a dropped connection put the old head in front
+			// of the new tail. A caller that does not say is taken to hand
+			// over the file as it stands.
+			generation = bytesGeneration === undefined ?
+				job.bytesGeneration || 0 : bytesGeneration,
 			// Set by abort(), and read at every point where the transfer would
 			// carry on by itself. Found in review on 2026-10-17. Removing a row
 			// while mediawiki.api was sending a chunk again after a dropped
@@ -5465,6 +5480,19 @@
 		var wantAsync = file.size > ASYNC_BYTES,
 			sendData = wantAsync ? $.extend( { async: 1 }, data ) : data;
 
+		// The end of a transfer over a piece Commons did not keep. Its answer
+		// goes no further, since the key it names holds a copy of the first
+		// piece, and stashFile() takes an answer with a key and a warning for
+		// a whole file. The file is sent again from its start.
+		function notStored() {
+			job.filekey = null;
+			job.offset = 0;
+			job.stashedSize = 0;
+			saveJob( job );
+			deferred.reject( 'stashfailed', { error: { code: 'stashfailed',
+				info: 'Commons did not keep a piece of this file' } } );
+		}
+
 		function step() {
 			var end = Math.min( start + chunkBytes(), file.size ),
 				chunkBegan = Date.now();
@@ -5486,6 +5514,17 @@
 					result: up.result || 'Continue',
 					serverOffset: typeof up.offset === 'number' ? up.offset : undefined
 				}, job.meta.filename );
+				// A piece answered with a warning was not stored, and nor was
+				// one answered under another key than the session it was sent
+				// into, whatever offset is missing from the answer. Taking them
+				// as stored is how a file under a name Commons warns about was
+				// recorded whole while the stash held its first piece. Found in
+				// review on 2026-10-24, see pieces in stashFile().
+				if ( up.result === 'Warning' || ( end < file.size && start > 0 &&
+					up.filekey && up.filekey !== filekey ) ) {
+					notStored();
+					return;
+				}
 				filekey = up.filekey || filekey;
 				if ( !filekey && end < file.size ) {
 					// The server took the chunk and did not say under which key
@@ -5567,10 +5606,33 @@
 				if ( aborted ) {
 					return;
 				}
+				if ( up && up.result === 'Warning' ) {
+					// Not stored, as in landed().
+					notStored();
+					return;
+				}
+				if ( up && up.result === 'Poll' && end >= file.size ) {
+					// The last piece of a file put together in the job queue,
+					// refused by mediawiki.api only for the warnings it carries.
+					// The key it names is the session's, which holds the pieces
+					// and not the file, and was recorded as the whole file. It is
+					// waited for as an answer without warnings is, and the status
+					// says the file's own key and its warnings.
+					pollUpload( up.filekey || filekey, function ( stage ) {
+						logEvent( job.meta.filename + ': server is ' + stage );
+					}, job, function () {
+						return aborted;
+					} ).then( landed, function ( code2, result2 ) {
+						deferred.reject( code2, result2 );
+					} );
+					return;
+				}
 				if ( up && up.filekey && end >= file.size ) {
 					// A warning raised by the FINAL chunk still means every byte
-					// arrived. Clear the checkpoint, or "Publish anyway" would
-					// send the whole file again.
+					// arrived, since every piece goes with ignorewarnings and the
+					// answer is the file put together, under a key of its own.
+					// Clear the checkpoint, or "Publish anyway" would send the
+					// whole file again.
 					job.filekey = up.filekey;
 					job.offset = 0;
 					job.stashedSize = file.size;
@@ -5617,6 +5679,52 @@
 					job.stashedSize = 0;
 					saveJob( job );
 					step();
+					return;
+				} else if ( end >= file.size && filekey && resyncs < 2 && isNaN( said ) &&
+					( code === 'stashfailed' || stashNotFound( code ) ) ) {
+					// The last piece was stored and its answer lost, and
+					// mediawiki.api sent it again a second later into a session
+					// Commons had finished, which refuses it as complete while
+					// the file is put together and as not found once it has
+					// been. Found in review on 2026-10-24. The file was sent
+					// again from its first byte, two gigabytes for a long video,
+					// while the file sat put together under the key the
+					// session's status hands back. The question asked when a
+					// transfer starts is asked here too, and counted with the
+					// re-syncs, so a server that keeps saying go on cannot keep
+					// this going. Put together, the file is taken as it is.
+					// Still taking pieces, it goes on from there. Forgotten or
+					// failed, it is sent again.
+					resyncs++;
+					current = pollUpload( filekey, function ( stage ) {
+						logEvent( job.meta.filename + ': server is ' + stage );
+					}, job, function () {
+						return aborted;
+					} );
+					current.then( function ( polled ) {
+						var done = ( polled && polled.upload ) || {};
+						if ( aborted ) {
+							return;
+						}
+						if ( done.result === 'Success' && done.filekey ) {
+							logEvent( 'it had been put together already', {},
+								job.meta.filename );
+							landed( polled );
+							return;
+						}
+						if ( typeof done.offset === 'number' && done.offset >= start &&
+							done.offset < file.size ) {
+							start = done.offset;
+							step();
+							return;
+						}
+						deferred.reject( code, result );
+					}, function ( code2, result2 ) {
+						if ( !aborted ) {
+							deferred.reject( code2 === 'missingresult' ? 'stashfailed' : code2,
+								result2 );
+						}
+					} );
 					return;
 				}
 				deferred.reject( code, result );
@@ -5705,12 +5813,25 @@
 						humanBytes( blobs[ job.id ].size ) : undefined
 				}, job.meta.filename );
 			}
-			fileForUpload( job ).then( function ( file ) {
+			fileForUpload( job ).then( function ( file, bytesGeneration ) {
 				if ( aborted ) {
 					deferred.reject( 'aborted' );
 					return;
 				}
-				inner = stashFile( job, file );
+				// Edited while its head was being rewritten, so these bytes are
+				// already not the file's. Nothing is sent, and the attempt ends
+				// with no key, which processJob() and prestashJob() take for an
+				// edit made while the file went up and send it again, without
+				// counting a try. The count only ever goes up, see
+				// syncExifCoords(), so they always see it.
+				if ( bytesGeneration !== undefined &&
+					( job.bytesGeneration || 0 ) !== bytesGeneration ) {
+					logEvent( 'changed while it was being prepared, nothing was sent', null,
+						job.meta.filename );
+					deferred.resolve( { filekey: null, warnings: null } );
+					return;
+				}
+				inner = stashFile( job, file, bytesGeneration );
 				inner.then( deferred.resolve, function ( code, result ) {
 					classifyStashFailure( job, file, code, result, deferred );
 				}, deferred.notify );
@@ -5769,22 +5890,36 @@
 		return kept;
 	}
 
-	function stashFile( job, file ) {
+	function stashFile( job, file, bytesGeneration ) {
 		var began = Date.now(),
 			data = {
 				filename: job.meta.filename,
 				// Warnings are wanted here, not suppressed: a duplicate or a
 				// taken name should be visible BEFORE the file is published.
+				// Sent in one request, the file is stashed whole under the
+				// warning, see pieces below for a file sent in several.
 				ignorewarnings: false
 			},
 			promise;
 
-		var chunk = chunkBytes();
+		var chunk = chunkBytes(),
+			// Every piece goes with ignorewarnings, as UploadWizard sends them.
+			// Commons looks at the name before it adds a piece, and with a
+			// warning to give and no ignorewarnings it answers the warning
+			// instead, under a new key holding a copy of the first piece, and
+			// stores nothing. Found 2026-10-24. Under a name Commons warns
+			// about, a name deleted before, a new version of one's own file,
+			// the same name with another extension, every piece was answered
+			// that way, the last key held the first 32 MiB and was recorded as
+			// the whole file, and "Publish anyway" published it cut short.
+			// Nothing is published by a stash request, and the warnings still
+			// come back with each answer, the last one carrying them all.
+			pieces = $.extend( {}, data, { ignorewarnings: true } );
 		if ( file.size > chunk && typeof api.uploadChunk !== 'function' ) {
 			// Should not happen, but uploadChunk is marked private in
 			// mediawiki.api; if it ever goes away, fall back to the supported
 			// call and lose only the mid-file checkpointing.
-			promise = api.chunkedUpload( file, $.extend( { stash: true }, data ),
+			promise = api.chunkedUpload( file, $.extend( { stash: true }, pieces ),
 				chunk, CHUNK_RETRIES );
 		} else if ( file.size > chunk ) {
 			// Chunk by hand rather than with api.chunkedUpload(), for one
@@ -5792,7 +5927,7 @@
 			// IndexedDB after EVERY chunk. That is what lets a 700 MB file
 			// interrupted by shutting the machine down carry on from the chunk
 			// it reached instead of starting the file again.
-			promise = resumableChunkedStash( job, file, data );
+			promise = resumableChunkedStash( job, file, pieces, bytesGeneration );
 		} else {
 			promise = api.upload( file, $.extend( { stash: true }, data ) );
 		}
@@ -5853,7 +5988,14 @@
 					'MiB/s',
 				filekey: String( result.upload.filekey ).slice( 0, 12 ) + '…'
 			}, job.meta.filename );
-			return { filekey: result.upload.filekey, warnings: null };
+			// Warnings can come with an answer that succeeds too, the status of
+			// a file over 100 MiB that Commons put together in its job queue,
+			// which names the duplicate and the taken name as well. Found in
+			// review on 2026-10-24. They were thrown away here, so such a file
+			// was asked about only when it was published.
+			return { filekey: result.upload.filekey, warnings: result.upload.warnings || null,
+				// The name they are about, see stillWarned().
+				name: data.filename };
 		}, function ( code, result ) {
 			var up = result && result.upload,
 				partial = partialStash( up, file.size );
@@ -6015,7 +6157,14 @@
 		// abort signal into the one it is handed. See PUBLISH_WAIT_MS.
 		var request = api.postWithEditToken( params, { timeout: PUBLISH_WAIT_MS } ),
 			guarded = request.then( function ( result ) {
-				if ( result.upload && result.upload.warnings ) {
+				// Only an answer that stopped on its warnings needs a decision.
+				// Told to ignore them, Commons publishes, or queues the publish
+				// of a file over 100 MiB, and still lists what it ignored beside
+				// Success or Poll. Found 2026-10-24. "Publish anyway" put the
+				// file on Commons and its row stopped in error, asking for a
+				// decision about a file that was already there.
+				if ( result.upload && result.upload.warnings &&
+					result.upload.result !== 'Success' && result.upload.result !== 'Poll' ) {
 					return $.Deferred().reject(
 						Object.keys( result.upload.warnings )[ 0 ], result ).promise();
 				}
@@ -6226,15 +6375,18 @@
 	 * is skipped only when there is nothing to compare against.
 	 *
 	 * @param {Object} job
+	 * @param {string|null} [filekey] The key to ask about, when it is not yet
+	 *  the job's, as for a stash made in the same attempt
 	 * @return {jQuery.Promise} rejected with 'stashtruncated' when it is short
 	 */
-	function verifyStash( job ) {
-		var expected = job.stashedSize;
-		if ( !job.filekey || !expected ) {
+	function verifyStash( job, filekey ) {
+		var expected = job.stashedSize,
+			key = filekey === undefined ? job.filekey : filekey;
+		if ( !key || !expected ) {
 			return $.Deferred().resolve().promise();
 		}
 		return api.get( {
-			action: 'query', prop: 'stashimageinfo', siifilekey: job.filekey,
+			action: 'query', prop: 'stashimageinfo', siifilekey: key,
 			siiprop: 'size', formatversion: 2
 		} ).then( function ( data ) {
 			var info = ( ( data.query || {} ).stashimageinfo || [] )[ 0 ];
@@ -6418,7 +6570,18 @@
 				return { filekey: job.filekey, warnings: job.warnings };
 			} );
 		} else {
-			chain = stash( job );
+			// A stash made in this attempt is asked about as well. Found in
+			// review on 2026-10-24. Only a stash the attempt began with was,
+			// so a file sent in pieces under a name Commons warns about went
+			// out after "Publish anyway" as its first piece. It costs one
+			// small request, and it is the only look at what Commons holds.
+			var sending = stash( job );
+			chain = sending.then( function ( res ) {
+				return verifyStash( job, res.filekey ).then( function () {
+					return res;
+				} );
+			} );
+			chain.abort = sending.abort;
 		}
 		// stash() wraps the whole preparation, not just the transfer, so this
 		// is the handle that can stop a job during the EXIF rewrite too. It is

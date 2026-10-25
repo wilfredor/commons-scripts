@@ -327,7 +327,7 @@ t( 'a stash Commons has cleared away is sent again, not published again', functi
 	// The check before publishing says so itself, and lets anything else by.
 	var source = fs.readFileSync(
 			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
-		at = source.indexOf( '\tfunction verifyStash( job ) {' ),
+		at = source.indexOf( '\tfunction verifyStash( job, filekey ) {' ),
 		answer = notFound,
 		verifyStash = new Function( 'lib', 'fakeDeferred', 'ask', [
 			'var $ = { Deferred: fakeDeferred }, stashNotFound = lib.stashNotFound,',
@@ -1729,7 +1729,7 @@ function transferHarness( state ) {
 		cut( '\tfunction stillReadable( file ) {',
 			'\t/**\n\t * Put back the bytes of everything still waiting' ),
 		cut( '\tfunction identity( file ) {', '\t/**\n\t * Commons rejects a number of characters' ),
-		cut( '\tfunction stash( job ) {', '\tfunction stashFile( job, file ) {' ),
+		cut( '\tfunction stash( job ) {', '\tfunction stashFile( job, file, bytesGeneration ) {' ),
 		cut( '\tfunction processJob( job ) {', '\t/**\n\t * What went wrong, in words.' ),
 		cut( '\tfunction prestashJob( job ) {', '\t/** Everything except the paused flag.' ),
 		cut( '\tfunction sendAgain( job ) {', '\tfunction eligible( job ) {' ),
@@ -1786,8 +1786,8 @@ function transferHarness( state ) {
 		'function eligible() { return true; }',
 		'function sessionDied( job ) { state.sessionDied.push( job.id ); }',
 		// What reaches the stash is recorded, and answered as the test says.
-		'function stashFile( job, file ) {',
-		'    state.sent.push( file ); return state.transfer( job, file ); }',
+		'function stashFile( job, file, bytesGeneration ) { state.sent.push( file );',
+		'    return state.transfer( job, file, bytesGeneration ); }',
 		'function verifyStash() { return $.Deferred().resolve().promise(); }',
 		'function buildWikitext() { return ""; }',
 		'function publish( job ) { return $.Deferred().resolve(',
@@ -1798,6 +1798,7 @@ function transferHarness( state ) {
 		'    adoptBytes: adoptBytes, usableBytes: usableBytes, bindFiles: bindFiles,',
 		'    noteBytesChanged: noteBytesChanged, sendAgain: sendAgain,',
 		'    ensureExif: ensureExif, exifCoordEdits: exifCoordEdits,',
+		'    syncExifCoords: syncExifCoords,',
 		'    stillReadable: stillReadable, identity: identity,',
 		'    idle: function () { return running === 0; } };'
 	].join( '\n' ) )( env );
@@ -2205,7 +2206,7 @@ t( 'the disk is asked before a dead connection is blamed', function () {
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	var stash = source.slice( source.indexOf( 'function stash( job ) {' ),
-		source.indexOf( 'function stashFile( job, file )' ) );
+		source.indexOf( 'function stashFile( job, file, bytesGeneration )' ) );
 	assert.ok( stash.indexOf( 'usableBytes( job )' ) <
 		stash.indexOf( 'fileForUpload( job )' ),
 		'a file that cannot be read has to be found out before anything is sent' );
@@ -6221,6 +6222,74 @@ t( 'a publish Commons is still finishing is not given up on after thirty seconds
 		} ), [ 1, 1 ], 'and the bin can still stop either of them' );
 	} );
 
+ta( 'a file Commons published over the warnings it was told to ignore ends published',
+	function () {
+		// Found 2026-10-24. Told to ignore its warnings, Commons publishes and
+		// still lists them beside result Success, as ApiUpload::performUpload
+		// does, and publish() took every answer that carried warnings for a
+		// refusal. A new version of one's own file published with "Publish
+		// anyway" stopped in error, asking for a decision about a file that
+		// was already on Commons.
+		var own = wholeWay( { 'Panorama.jpg': { exists: 'Panorama.jpg' } }, 4, 5, 'own' ),
+			panorama = own.file( 'p', 'Panorama.jpg', { state: 'error', filekey: 'S',
+				offset: 0, stashedSize: 4, nameTaken: true, takenOwn: true,
+				warnings: { exists: 'Panorama.jpg' },
+				error: 'Needs a decision, a file named Panorama.jpg already exists' } );
+		own.wiki.held.S = 4;
+		own.h.publishAnyway( panorama );
+		own.h.processJob( panorama );
+		return own.settled( panorama, 'Publish anyway' ).then( function () {
+			assert.deepStrictEqual( own.wiki.published, [ { filename: 'Panorama.jpg', size: 4,
+				over: true } ] );
+			assert.deepStrictEqual( [ panorama.state, panorama.error, panorama.pageTitle ],
+				[ 'done', null, 'Panorama.jpg' ],
+			'THE BUG: its row stopped in error, asking about a file already on Commons' );
+			// Without the yes, Commons answers Warning and publishes nothing,
+			// and that is still a decision to ask for.
+			var plain = wholeWay( { 'Bridge.jpg': { 'was-deleted': 'Bridge.jpg' } }, 4, 5 ),
+				bridge = plain.file( 'b', 'Bridge.jpg', { state: 'stashed', filekey: 'S',
+					offset: 0, stashedSize: 4 } );
+			plain.wiki.held.S = 4;
+			plain.h.processJob( bridge );
+			return plain.settled( bridge, 'no yes given' ).then( function () {
+				assert.deepStrictEqual( plain.wiki.published, [] );
+				assert.ok( bridge.state === 'error' &&
+					/^Needs a decision, a file with this name was deleted before/.test( bridge.error ),
+				bridge.error );
+			} );
+		} ).then( function () {
+			// Over 100 MiB the publish is queued, and the answer saying so
+			// lists the warnings too. It is waited for, not refused.
+			var state = { chunk: 5, file: { size: 10 } },
+				h = chunkHarness( state ),
+				big = { id: 'b', filekey: 'KB', stashedSize: 200 * 1024 * 1024,
+					meta: { filename: 'Big.tif' } },
+				said = null;
+			h.publish( big, true ).then( function ( result ) {
+				said = [ 'published', result.upload.filename ];
+			}, function ( code ) {
+				said = [ 'refused', code ];
+			} );
+			state.posts[ 0 ].answer.resolve( { upload: { result: 'Poll', stage: 'queued',
+				filename: 'Big.tif', warnings: { exists: 'Big.tif' } } } );
+			return eventually( function () {
+				return state.posts.length === 2 || said;
+			}, 'what the queued publish leads to' ).then( function () {
+				assert.strictEqual( said, null,
+					'THE BUG: a publish Commons had queued was taken for a refusal' );
+				assert.deepStrictEqual( [ state.posts[ 1 ].params.checkstatus,
+					state.posts[ 1 ].params.filekey ], [ 1, 'KB' ] );
+				state.posts[ 1 ].answer.resolve( { upload: { result: 'Success',
+					filename: 'Big.tif' } } );
+				return eventually( function () {
+					return said;
+				}, 'the answer' );
+			} ).then( function () {
+				assert.deepStrictEqual( said, [ 'published', 'Big.tif' ] );
+			} );
+		} );
+	} );
+
 t( 'one request carries as much as Commons will take', function () {
 	// Measured against Commons on 2026-08-24 with a 24.3 MiB photograph:
 	// 5 MiB pieces 30.8s, 20 MiB pieces 28.1s, one request 24.5s. Commons
@@ -6267,7 +6336,7 @@ t( 'a checkpoint written for bytes of another size is not resumed into', functio
 	// of the new bytes after the head of the old, and the sizes still agreed.
 	var source = fs.readFileSync(
 			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
-		at = source.indexOf( '\tfunction resumableChunkedStash( job, file, data ) {' ),
+		at = source.indexOf( '\tfunction resumableChunkedStash( job, file, data, bytesGeneration ) {' ),
 		calls = [],
 		run = new Function( 'jqStandIn', 'calls', [
 			'var $ = jqStandIn, ASYNC_BYTES = 1e9, CHUNK_RETRIES = 0,',
@@ -6320,6 +6389,131 @@ t( 'a checkpoint written for bytes of another size is not resumed into', functio
 	assert.deepStrictEqual( [ editing.filekey, editing.offset || 0 ], [ null, 0 ],
 		'and a chunk landing after the edit does not write the old key back' );
 } );
+
+ta( 'bytes made before an edit to the Location are not labelled as the edited ones',
+	function () {
+		// Found in review on 2026-10-24. The Location was corrected while the
+		// head of a geotagged JPEG was being rewritten for the old one, after
+		// the edits had been read and before the transfer read which version
+		// of the bytes it was sending, so the checkpoints of bytes carrying
+		// the old coordinates were labelled as the corrected ones. A transfer
+		// carried on after a dropped connection then put the old head in
+		// front of the new tail, and the photograph went out with the
+		// coordinates corrected away, beside a page that showed the new ones.
+		var source = fs.readFileSync(
+				path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+			at = source.indexOf(
+				'\tfunction resumableChunkedStash( job, file, data, bytesGeneration ) {' ),
+			calls = [],
+			run = new Function( 'jqStandIn', 'calls', [
+				'var $ = jqStandIn, ASYNC_BYTES = 1e9, CHUNK_RETRIES = 0,',
+				'    api = { uploadChunk: function ( file, data, start, end, filekey ) {',
+				'        calls.push( { start: start, filekey: filekey } );',
+				'        var waiting = { progress: function () { return waiting; },',
+				'            done: function ( fn ) { calls.landed = fn; return waiting; },',
+				'            fail: function () { return waiting; }, abort: function () {} };',
+				'        return waiting; } };',
+				'function chunkBytes() { return 4; }',
+				'function saveJob() {}',
+				'function logEvent() {}',
+				'function humanBytes( n ) { return String( n ); }',
+				'function pollUpload() {}',
+				source.slice( at, source.indexOf( '\n\t}\n', at ) + 3 ),
+				'return resumableChunkedStash;'
+			].join( '\n' ) )( jqStandIn, calls ),
+			made = { filekey: '', offset: 0, bytesGeneration: 2, meta: { filename: 'g' } };
+		// Bytes made when the count was 1, handed over after it went to 2.
+		run( made, { size: 10 }, {}, 1 );
+		calls.landed( { upload: { result: 'Continue', filekey: 'K', offset: 4 } } );
+		assert.deepStrictEqual( [ made.filekey, made.offset, made.stashGeneration ],
+			[ '', 0, undefined ], 'THE BUG: the old bytes were checkpointed as the edited ones' );
+		// A file sent as it is says which version it is as well, since an edit
+		// can give it coordinates while it goes.
+		var handedOver = null;
+		processHarness( { blobs: { flat: { type: 'image/png' } } } ).fileForUpload(
+			{ id: 'flat', bytesGeneration: 3, meta: {} } ).then( function ( file, generation ) {
+			handedOver = [ file.type, generation ];
+		} );
+		assert.deepStrictEqual( handedOver, [ 'image/png', 3 ] );
+
+		// The window itself, with the real fileForUpload(), stash() and queue.
+		var surgery = require( path.join( __dirname, '..', 'src', 'exif-surgery.js' ) ),
+			oracle = { exports: {} },
+			state = transferState(),
+			held = null,
+			handed = [],
+			h,
+			photo = { id: 'geo', name: 'geo.jpg', state: 'new', attempts: 0,
+				meta: { filename: 'Geo.jpg', description: 'x', location: '' } },
+			asked = { id: 'asked', name: 'asked.jpg', state: 'new', attempts: 0,
+				publishNow: true, meta: { filename: 'Asked.jpg', description: 'x', location: '' } };
+		new Function( 'module', 'exports', fs.readFileSync(
+			path.join( __dirname, 'jpegmeta-oracle.js' ), 'utf8' ) )( oracle, oracle.exports );
+		function placeIn( bytes ) {
+			var binary = '', i;
+			for ( i = 0; i < bytes.length; i++ ) {
+				binary += String.fromCharCode( bytes[ i ] );
+			}
+			return lib.metaFromJpeg( oracle.exports( binary, 'sent.jpg' ) ).location;
+		}
+		state.transfer = function ( job, file, bytesGeneration ) {
+			handed.push( bytesGeneration );
+			state.filekeys++;
+			return jqDeferred().resolve( { filekey: 'K' + state.filekeys, warnings: null } )
+				.promise( { abort: function () {} } );
+		};
+		h = transferHarness( state );
+		[ photo, asked ].forEach( function ( job ) {
+			state.jobs.push( job );
+			state.blobs[ job.id ] = new NodeFile( [ geotaggedJpeg() ], job.name,
+				{ type: 'image/jpeg', lastModified: 1 } );
+		} );
+		/** Starts the file, corrects its Location while the writer loads, and lets it load. */
+		function correctedMeanwhile( job, start ) {
+			job.meta.location = '10 20';
+			h.syncExifCoords( job );
+			// The writer is fetched, as the first rewrite of a page load does.
+			state.loadExifTool = function () {
+				held = jqDeferred();
+				return held.promise();
+			};
+			start( job );
+			return eventually( function () {
+				return !!held;
+			}, 'the writer asked for' ).then( function () {
+				job.meta.location = '11 21';
+				h.syncExifCoords( job );
+				held.resolve( surgery );
+				held = null;
+				state.loadExifTool = null;
+				return eventually( h.idle, 'the attempt' );
+			} );
+		}
+		return h.ensureExif( [ photo, asked ] ).then( function () {
+			return correctedMeanwhile( photo, h.prestashJob );
+		} ).then( function () {
+			assert.strictEqual( state.sent.length, 0,
+				'THE BUG: the bytes rewritten for 10 20 went up after the Location said 11 21' );
+			assert.deepStrictEqual( [ photo.state, photo.attempts, !!photo.retryAt,
+				photo.filekey || null ], [ 'new', 0, false, null ],
+			'it is read again, without a try counted against it' );
+			h.prestashJob( photo );
+			return eventually( h.idle, 'the file read again' );
+		} ).then( function () {
+			assert.deepStrictEqual( [ photo.state, handed ], [ 'stashed', [ photo.bytesGeneration ] ],
+				'and its bytes go with the version they were made for' );
+			return bytesOf( state.sent[ 0 ] );
+		} ).then( function ( bytes ) {
+			assert.strictEqual( placeIn( bytes ), '11.000000 21.000000',
+				'which carries the coordinates the Location says' );
+			// The publishing attempt's own transfer meets the same edit.
+			return correctedMeanwhile( asked, h.processJob );
+		} ).then( function () {
+			assert.deepStrictEqual( [ state.sent.length, asked.state, asked.attempts,
+				asked.publishNow ], [ 1, 'new', 0, true ],
+			'nothing sent there either, and the request to publish it stands' );
+		} );
+	} );
 
 t( 'a filekey from a chunk half way through is not a finished stash', function () {
 	// File:Museu Paranaense, Curitiba, Parana.jpg was published as exactly
@@ -6467,6 +6661,271 @@ function chunkedTransfer( size, chunk, extra ) {
 				} );
 			} };
 	} );
+}
+
+/*
+ * Commons as MediaWiki 1.47.0-wmf.24 answers the upload API, with
+ * mediawiki.api's uploadChunk in front of it, for the tests that run the
+ * queue the whole way.
+ *
+ * From ApiUpload. The name is looked at before a piece is added, and a
+ * warning with no ignorewarnings is answered Warning under a new key that
+ * holds a copy of the session's first piece, with nothing stored. With
+ * ignorewarnings the piece is added and the warnings go with the answer. The
+ * last piece is put together under a key of its own, or with async queued
+ * and put together by the time its status is asked for, and the status names
+ * the warnings again. A publish puts on Commons what its key holds, which for
+ * a session is its first piece, and told to ignore the warnings it still
+ * lists them beside Success. From mediawiki.api. A piece answered with
+ * warnings resolves in the middle and is refused at the end, and a piece that
+ * got no answer is sent again, as often as it was told.
+ *
+ * A key holds a number of bytes, since nothing here reads them. lose( start,
+ * end ) may answer 'lost', a piece Commons took whose answer never came, or
+ * 'down', one that never reached it. deaf( start ) makes Commons answer the
+ * piece with its warnings however it was sent, the way it answered every
+ * piece before they went with ignorewarnings.
+ */
+function commonsModel( warned ) {
+	var wiki = { held: {}, got: {}, names: {}, status: {}, keys: 0, pieces: [],
+		asked: [], checked: [], published: [], lose: null, deaf: null, shortBy: 0 };
+	function warningsFor( name ) {
+		return ( warned || {} )[ name ] || null;
+	}
+	function newKey( size ) {
+		wiki.keys++;
+		wiki.held[ 'K' + wiki.keys ] = size;
+		return 'K' + wiki.keys;
+	}
+	wiki.putTogether = function ( session ) {
+		var whole = newKey( wiki.got[ session ] - wiki.shortBy );
+		delete wiki.held[ session ];
+		wiki.status[ session ] = { result: 'Success', stage: 'assembling', filekey: whole,
+			warnings: warningsFor( wiki.names[ session ] ) };
+	};
+	function piece( data, start, end, size, filekey ) {
+		var warnings = warningsFor( data.filename ),
+			session = filekey,
+			upload = {};
+		if ( start > 0 && wiki.held[ filekey ] === undefined ) {
+			return { error: { code: 'uploadstash-file-not-found' } };
+		}
+		if ( warnings && ( !data.ignorewarnings || ( wiki.deaf && wiki.deaf( start ) ) ) ) {
+			return { upload: { result: 'Warning', warnings: warnings,
+				filekey: newKey( start > 0 ? wiki.held[ filekey ] : end ) } };
+		}
+		if ( start === 0 ) {
+			session = newKey( end );
+			wiki.names[ session ] = data.filename;
+		} else if ( ( wiki.status[ session ] || {} ).result !== 'Continue' ) {
+			return { error: { code: 'stashfailed',
+				info: 'Chunked upload is already completed, check status for details.' } };
+		} else if ( wiki.got[ session ] !== start ) {
+			return { error: { code: 'stashfailed', info: 'Invalid chunk offset',
+				offset: wiki.got[ session ] } };
+		}
+		wiki.got[ session ] = end;
+		if ( warnings ) {
+			upload.warnings = warnings;
+		}
+		if ( end < size ) {
+			wiki.status[ session ] = { result: 'Continue', stage: 'uploading', offset: end };
+			upload.result = 'Continue';
+			upload.offset = end;
+			upload.filekey = wiki.otherKey && start > 0 ? 'K99' : session;
+		} else if ( data.async ) {
+			wiki.status[ session ] = { result: 'Poll', stage: 'queued' };
+			upload.result = 'Poll';
+			upload.stage = 'queued';
+			upload.filekey = session;
+		} else {
+			wiki.putTogether( session );
+			upload.result = 'Success';
+			upload.filekey = wiki.status[ session ].filekey;
+		}
+		return { upload: upload };
+	}
+	function later( res, code ) {
+		var answer = jqDeferred();
+		setTimeout( function () {
+			if ( res.error ) {
+				answer.reject( res.error.code, res );
+			} else if ( code ) {
+				answer.reject( code, res );
+			} else {
+				answer.resolve( res );
+			}
+		}, 0 );
+		return answer.promise( { abort: function () {} } );
+	}
+	wiki.api = {
+		uploadChunk: function ( file, data, start, end, filekey, retries ) {
+			var answer = jqDeferred();
+			( function send( left ) {
+				var fate = wiki.lose ? wiki.lose( start, end ) : null,
+					res = fate === 'down' ? null : piece( data, start, end, file.size, filekey );
+				wiki.pieces.push( { start: start, filekey: start > 0 ? filekey : '',
+					ignorewarnings: !!data.ignorewarnings, async: !!data.async } );
+				setTimeout( function () {
+					if ( fate ) {
+						if ( left > 0 ) {
+							send( left - 1 );
+						} else {
+							answer.reject( 'http', { textStatus: 'error' } );
+						}
+					} else if ( res.error ) {
+						answer.reject( res.error.code, res );
+					} else if ( res.upload.warnings && end === file.size ) {
+						answer.reject( res.upload.warnings.code || 'unknown', res );
+					} else {
+						answer.resolve( res );
+					}
+				}, 0 );
+			}( retries === undefined ? 1 : retries ) );
+			return answer.promise( { abort: function () {} } );
+		},
+		upload: function ( file, data ) {
+			var warnings = warningsFor( data.filename ),
+				res = { upload: { result: warnings && !data.ignorewarnings ? 'Warning' : 'Success',
+					filekey: newKey( file.size - wiki.shortBy ) } };
+			wiki.single = data;
+			if ( warnings ) {
+				res.upload.warnings = warnings;
+			}
+			return later( res, warnings ? Object.keys( warnings )[ 0 ] : null );
+		},
+		postWithEditToken: function ( params ) {
+			var res, warnings, now;
+			if ( params.checkstatus ) {
+				wiki.asked.push( params.filekey );
+				if ( ( wiki.status[ params.filekey ] || {} ).result === 'Poll' ) {
+					wiki.putTogether( params.filekey );
+				}
+				now = wiki.status[ params.filekey ];
+				res = !now ? { error: { code: 'missingresult' } } : { upload: { result: now.result,
+					stage: now.stage, offset: now.offset, filekey: now.filekey,
+					warnings: now.warnings || undefined } };
+			} else if ( wiki.held[ params.filekey ] === undefined ) {
+				res = { error: { code: 'uploadstash-file-not-found' } };
+			} else {
+				warnings = warningsFor( params.filename );
+				if ( warnings && !params.ignorewarnings ) {
+					res = { upload: { result: 'Warning', warnings: warnings } };
+				} else {
+					wiki.published.push( { filename: params.filename,
+						size: wiki.held[ params.filekey ], over: !!params.ignorewarnings } );
+					res = { upload: { result: 'Success', filename: params.filename } };
+					if ( warnings ) {
+						res.upload.warnings = warnings;
+					}
+				}
+			}
+			return later( res );
+		},
+		get: function ( params ) {
+			var size = wiki.held[ params.siifilekey ];
+			wiki.checked.push( params.siifilekey );
+			return later( size === undefined ? { error: { code: 'uploadstash-file-not-found' } } :
+				{ query: { stashimageinfo: [ { size: size } ] } } );
+		}
+	};
+	return wiki;
+}
+
+/*
+ * The queue's way to Commons run whole, processJob, prestashJob, the
+ * transfer, verifyStash, publish and the "Publish anyway" button, cut out of
+ * the source, over the commonsModel() in state.wiki. Only the row, the log,
+ * the name check and the bytes are stand-ins, and the bytes are only the size
+ * of state.file. The name check answers state.holder.
+ */
+function wholeWayHarness( state ) {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	state.log = [];
+	var body = [
+		cut( '\tvar ASYNC_BYTES = 100 * 1024 * 1024,',
+			'\t/**\n\t * Has this file already landed on Commons?' ),
+		cut( '\tfunction publish( job, overWarnings ) {',
+			'\t/**\n\t * Warnings the user may legitimately wave through.' ),
+		cut( '\tfunction verifyStash( job, filekey ) {',
+			'\t/*\n\t * Stashes that may have been cleared since they were sent.' ),
+		cut( '\tfunction processJob( job ) {', '\t/**\n\t * What went wrong, in words.' ),
+		cut( '\tfunction prestashJob( job ) {', '\t/** Everything except the paused flag.' ),
+		cut( '\tfunction clearStaleCode( job ) {',
+			'\t/**\n\t * Put a stopped file back in the queue, asked for by name.' ),
+		cut( '\tfunction askIfItCanGo( job ) {', '\tfunction eligible( job ) {' )
+	].join( '\n' );
+	return new Function( 'state', 'lib', '$', [
+		'var STATES = lib.STATES, BACKOFF = [ 5000, 15000, 60000, 180000 ],',
+		'    CHUNK_RETRIES = 2, MAX_REQUEST_BYTES = 100 * 1024 * 1024,',
+		'    CHUNK_CHOICES = { big: state.chunk }, DEFAULT_CHUNK = "big", settings = {},',
+		'    api = state.wiki.api, aborters = {}, prestashing = {}, publishSent = {},',
+		'    askedNow = {}, running = 0, paused = true, rows = {}, blobs = {},',
+		'    retryable = lib.retryable, stashNotFound = lib.stashNotFound,',
+		'    uploadErrorText = lib.uploadErrorText, fullyStashed = lib.fullyStashed,',
+		'    warningText = lib.warningText;',
+		'function saveJob() {}',
+		'function logEvent( text, data ) {',
+		'    state.log.push( text + ( data ? " " + JSON.stringify( data ) : "" ) ); }',
+		'function logHeader() {}',
+		'function logProgress() {}',
+		'function logProgressEnd() {}',
+		'function humanBytes( n ) { return n + " B"; }',
+		'function exifCoordEdits() { return null; }',
+		'function usableBytes() { return $.Deferred().resolve( "ok" ).promise(); }',
+		// The file and the version of its bytes, as fileForUpload() hands
+		// them over.
+		'function fileForUpload( job ) {',
+		'    return $.Deferred().resolve( state.file, job.bytesGeneration || 0 ).promise(); }',
+		'function classifyStashFailure( job, sent, code, result, deferred ) {',
+		'    deferred.reject( code, result ); }',
+		'function noteBytesChanged() {}',
+		'function buildWikitext() { return "page"; }',
+		'function hasDescription() { return true; }',
+		'function setState( job, to ) { if ( !job.cancelled ) { job.state = to; } }',
+		'function titleHolder() {',
+		'    return $.Deferred().resolve( state.holder || "free" ).promise(); }',
+		'function eligible() { return true; }',
+		'function eligibleSoon() { return true; }',
+		'function updateSummary() {}',
+		'function alreadyPublished() { return $.Deferred().resolve( false ).promise(); }',
+		'function sessionCode( code ) { return code === "assertuserfailed"; }',
+		'function sessionDied() {}',
+		'function pump() {}',
+		body,
+		'return { processJob: processJob, prestashJob: prestashJob,',
+		'    publishAnyway: publishAnyway, idle: function () { return running === 0; } };'
+	].join( '\n' ) )( state, lib, jqStandIn );
+}
+
+/** A file of `size` going the whole way in pieces of `chunk`, under `warned`. */
+function wholeWay( warned, size, chunk, holder ) {
+	var wiki = commonsModel( warned ),
+		state = { wiki: wiki, chunk: chunk, holder: holder,
+			file: { size: size, name: 'f.jpg', type: 'image/jpeg' } },
+		run = { wiki: wiki, state: state, h: wholeWayHarness( state ) };
+	run.file = function ( id, name, extra ) {
+		var job = { id: id, name: id + '.jpg', state: 'new', attempts: 0,
+			meta: { filename: name, description: 'x' } };
+		Object.keys( extra || {} ).forEach( function ( key ) {
+			job[ key ] = extra[ key ];
+		} );
+		return job;
+	};
+	/** Resolves once the queue has let go of the file. */
+	run.settled = function ( job, what ) {
+		return eventually( function () {
+			return run.h.idle() && job.state !== 'uploading' && job.state !== 'publishing';
+		}, what );
+	};
+	return run;
 }
 
 ta( 'a chunk whose answer was lost carries on from where the server says it is',
@@ -6651,6 +7110,105 @@ ta( 'a big file put together while the tab was closed is not sent again',
 		} );
 	} );
 
+ta( 'a lost answer to the last piece is asked about, not followed by the whole file again',
+	function () {
+		// Found in review on 2026-10-24. Commons took the last piece of a file
+		// and the answer was lost, and mediawiki.api sent the piece again a
+		// second later. Commons refused it, as complete while the file was
+		// being put together and as not found once it had been, and the file
+		// was sent again from its first byte, two gigabytes for a long video,
+		// while it sat put together under the key the session's status hands
+		// back. The question asked when a transfer starts was not asked here,
+		// and the refusal dropped the checkpoint it would have needed.
+		var mib = 1024 * 1024;
+		/** The last answer lost, and what mediawiki.api sends again met by `then`. */
+		function lastLost( size, chunk, then ) {
+			var run = wholeWay( null, size, chunk ),
+				job = run.file( 'v', 'Video.webm' ),
+				last = 0;
+			run.wiki.lose = function ( start, end ) {
+				if ( end !== size ) {
+					return null;
+				}
+				last++;
+				if ( last === 2 && then ) {
+					then( run.wiki );
+				}
+				return last === 1 ? 'lost' : null;
+			};
+			run.h.prestashJob( job );
+			return run.settled( job, 'the last piece' ).then( function () {
+				return { wiki: run.wiki, job: job, starts: run.wiki.pieces.map( function ( piece ) {
+					return piece.start / chunk;
+				} ) };
+			} );
+		}
+		return lastLost( 150 * mib, 50 * mib ).then( function ( queued ) {
+			assert.deepStrictEqual( [ queued.job.state, queued.job.filekey,
+				queued.wiki.held[ queued.job.filekey ], queued.job.stashedSize ],
+			[ 'stashed', 'K2', 150 * mib, 150 * mib ],
+			'THE BUG: the file was sent again from its first byte' );
+			assert.deepStrictEqual( [ queued.starts, queued.wiki.asked ], [ [ 0, 1, 2, 2 ],
+				[ 'K1' ] ], 'the session was asked, and nothing was sent after the piece ' +
+				'mediawiki.api sent again' );
+			// Put together before the piece sent again arrives, Commons no
+			// longer knows the session's key at all.
+			return lastLost( 150 * mib, 50 * mib, function ( wiki ) {
+				wiki.putTogether( 'K1' );
+			} );
+		} ).then( function ( assembled ) {
+			assert.deepStrictEqual( [ assembled.job.state, assembled.job.filekey,
+				assembled.wiki.asked ], [ 'stashed', 'K2', [ 'K1' ] ],
+			'and refused as not found it is asked about all the same' );
+			// A file put together in the same request meets the same refusal.
+			return lastLost( 15, 5 );
+		} ).then( function ( small ) {
+			assert.deepStrictEqual( [ small.job.state, small.job.filekey, small.job.stashedSize,
+				small.wiki.asked ], [ 'stashed', 'K2', 15, [ 'K1' ] ], 'a file of 100 MiB or less too' );
+			// A session Commons has forgotten is sent again, as before.
+			return lastLost( 15, 5, function ( wiki ) {
+				delete wiki.status.K1;
+			} );
+		} ).then( function ( forgotten ) {
+			assert.deepStrictEqual( [ forgotten.job.state, forgotten.job.filekey,
+				forgotten.job.offset ], [ 'new', null, 0 ], 'nothing to take, so it is sent again' );
+			assert.ok( forgotten.job.retryAt > 0 );
+
+			// And a server that refuses the last piece as complete while its
+			// status says go on gets the piece twice more, not for ever.
+			var stuck = wholeWay( null, 15, 5 ),
+				job = stuck.file( 's', 'Stuck.webm' ),
+				ask = stuck.wiki.api.postWithEditToken;
+			stuck.wiki.lose = function ( start, end ) {
+				if ( end === 15 ) {
+					stuck.wiki.status.K1 = { result: 'Poll', stage: 'assembling' };
+				}
+				return null;
+			};
+			stuck.wiki.api.postWithEditToken = function ( params ) {
+				if ( !params.checkstatus ) {
+					return ask( params );
+				}
+				var answer = jqDeferred();
+				stuck.wiki.asked.push( params.filekey );
+				setTimeout( function () {
+					answer.resolve( { upload: { result: 'Continue', stage: 'uploading',
+						offset: 10 } } );
+				}, 0 );
+				return answer.promise( { abort: function () {} } );
+			};
+			stuck.h.prestashJob( job );
+			return stuck.settled( job, 'a server that keeps saying go on' ).then( function () {
+				assert.deepStrictEqual( [ stuck.wiki.pieces.map( function ( piece ) {
+					return piece.start;
+				} ), stuck.wiki.asked.length ], [ [ 0, 5, 10, 10, 10 ], 2 ],
+				'asked twice, and the last piece sent again after each answer' );
+				assert.deepStrictEqual( [ job.state, job.filekey ], [ 'new', null ],
+					'then sent again from the start, as before' );
+			} );
+		} );
+	} );
+
 ta( 'a file removed while a chunk is being sent again stops at the next chunk',
 	function () {
 		// Found in review on 2026-10-17. A chunk lost its connection, and
@@ -6809,7 +7367,10 @@ ta( 'a warning about the name a file was sent under does not outlive a rename', 
 				run.job.meta.filename = rename;
 				run.job.warnings = null;
 			}
-			run.last().answer.reject( 'was-deleted', { upload: { result: 'Warning',
+			// What Commons answers the last piece sent with ignorewarnings,
+			// the file put together under a key of its own with the warnings
+			// beside it, which mediawiki.api turns into a rejection.
+			run.last().answer.reject( 'unknown', { upload: { result: 'Success',
 				filekey: 'K', warnings: { 'was-deleted': 'P.png', duplicate: [ 'Old.png' ] } } } );
 			return eventually( run.h.idle, 'the last piece' ).then( function () {
 				return run.job;
@@ -6864,6 +7425,185 @@ ta( 'a warning about the name a file was sent under does not outlive a rename', 
 			{ 'was-deleted': 'A.jpg' }, 'nothing tells a stale one apart' );
 	} );
 } );
+
+ta( 'a file sent in pieces under a name Commons warns about is stashed whole, not as its first piece',
+	function () {
+		// Found in review on 2026-10-24, a file published cut short. Commons
+		// looks at the name before it adds a piece, and the pieces went without
+		// ignorewarnings, so under a name deleted before, a new version of
+		// one's own file or the same name with another extension, each piece
+		// was answered with the warning under a new key holding a copy of the
+		// first piece, and nothing was stored. Each answer was taken for a
+		// piece stored, the last key was recorded as the whole file, and
+		// "Publish anyway" published the first 32 MiB of the photograph. A
+		// stash made in the publishing attempt itself was never measured.
+		var deleted = { 'Bridge.jpg': { 'was-deleted': 'Bridge.jpg' } },
+			ahead = wholeWay( deleted, 15, 5 ),
+			bridge = ahead.file( 'b', 'Bridge.jpg' );
+		function sent( run, what ) {
+			return run.wiki.pieces.map( function ( piece ) {
+				return piece[ what ];
+			} );
+		}
+		// Sent ahead of time, then Publish, which asks, and then the answer.
+		ahead.h.prestashJob( bridge );
+		return ahead.settled( bridge, 'sent ahead of time' ).then( function () {
+			assert.deepStrictEqual( sent( ahead, 'ignorewarnings' ), [ true, true, true ],
+				'every piece goes with ignorewarnings, as UploadWizard sends them' );
+			assert.deepStrictEqual( sent( ahead, 'filekey' ), [ '', 'K1', 'K1' ],
+				'each into the session the first one opened' );
+			assert.deepStrictEqual( [ bridge.state, ahead.wiki.held[ bridge.filekey ],
+				bridge.stashedSize ], [ 'stashed', 15, 15 ],
+			'THE BUG: the key recorded as the whole file held its first piece' );
+			assert.deepStrictEqual( bridge.warnings, { 'was-deleted': 'Bridge.jpg' },
+				'and what Commons said about the name is still there to decide on' );
+			ahead.h.processJob( bridge );
+			return ahead.settled( bridge, 'Publish' );
+		} ).then( function () {
+			assert.ok( bridge.state === 'error' &&
+				/^Needs a decision, a file with this name was deleted before/.test( bridge.error ),
+			bridge.error );
+			assert.deepStrictEqual( ahead.wiki.published, [], 'asked before anything went' );
+			ahead.h.publishAnyway( bridge );
+			ahead.h.processJob( bridge );
+			return ahead.settled( bridge, 'Publish anyway' );
+		} ).then( function () {
+			assert.deepStrictEqual( ahead.wiki.published, [ { filename: 'Bridge.jpg', size: 15,
+				over: true } ], 'once answered, the whole file goes' );
+			assert.strictEqual( bridge.state, 'done' );
+
+			// A new version of his own file, never sent ahead of time, since a
+			// taken name holds it back until the answer is given.
+			var own = wholeWay( { 'Panorama.jpg': { exists: 'Panorama.jpg' } }, 15, 5, 'own' ),
+				panorama = own.file( 'p', 'Panorama.jpg', { state: 'error', nameTaken: true,
+					takenOwn: true, warnings: { exists: 'Panorama.jpg' },
+					error: 'Needs a decision, a file named Panorama.jpg already exists' } );
+			own.h.publishAnyway( panorama );
+			own.h.processJob( panorama );
+			return own.settled( panorama, 'a new version of his own file' ).then( function () {
+				assert.deepStrictEqual( own.wiki.published, [ { filename: 'Panorama.jpg',
+					size: 15, over: true } ],
+				'THE BUG: the first piece went out as the new version of his photograph' );
+				assert.deepStrictEqual( [ panorama.state, own.wiki.checked ],
+					[ 'done', [ panorama.filekey ] ],
+				'and the stash that attempt made was measured before it went' );
+			} );
+		} ).then( function () {
+			// Renamed while its own transfer went up, as the row of a name
+			// deleted before suggests. The pieces keep the old name, whose
+			// warnings no longer apply, and nothing is asked about the new one.
+			var renamed = wholeWay( { 'Untitled-2.jpg': { 'was-deleted': 'Untitled-2.jpg' } },
+					15, 5 ),
+				untitled = renamed.file( 'u', 'Untitled-2.jpg' );
+			renamed.wiki.lose = function ( start ) {
+				if ( start === 5 ) {
+					untitled.meta.filename = 'Puente de Angostura 2026.jpg';
+				}
+				return null;
+			};
+			renamed.h.processJob( untitled );
+			return renamed.settled( untitled, 'renamed on the way up' ).then( function () {
+				assert.deepStrictEqual( renamed.wiki.published, [ { filename:
+					'Puente de Angostura 2026.jpg', size: 15, over: false } ],
+				'THE BUG: its first piece was published with no button pressed at all' );
+			} );
+		} ).then( function () {
+			// Over 100 MiB the last piece goes into the job queue, and the
+			// answer, which carries the warnings, is refused by mediawiki.api
+			// with the key of the session. That key holds the pieces, not the
+			// file.
+			var mib = 1024 * 1024,
+				big = wholeWay( deleted, 150 * mib, 50 * mib ),
+				video = big.file( 'v', 'Bridge.jpg' );
+			big.h.prestashJob( video );
+			return big.settled( video, 'a file put together in the job queue' ).then( function () {
+				assert.deepStrictEqual( sent( big, 'async' ), [ true, true, true ] );
+				assert.deepStrictEqual( big.wiki.asked, [ 'K1' ],
+					'how it went is asked of the session' );
+				assert.deepStrictEqual( [ video.state, video.filekey, big.wiki.held[ video.filekey ],
+					video.stashedSize ], [ 'stashed', 'K2', 150 * mib, 150 * mib ],
+				'THE BUG: the session\'s own key was recorded as the whole file' );
+				assert.deepStrictEqual( video.warnings, { 'was-deleted': 'Bridge.jpg' },
+					'with what its status says about the name' );
+			} );
+		} ).then( function () {
+			// A stash made in the publishing attempt is measured as well. Here
+			// Commons puts the file together a byte short.
+			var short = wholeWay( null, 15, 5 ),
+				clipped = short.file( 'c', 'Clipped.jpg', { publishNow: true } );
+			short.wiki.shortBy = 1;
+			short.h.processJob( clipped );
+			return short.settled( clipped, 'a stash that comes out short' ).then( function () {
+				assert.deepStrictEqual( short.wiki.published, [],
+					'THE BUG: a stash of 14 of its 15 bytes was published' );
+				assert.deepStrictEqual( [ clipped.state, clipped.filekey, clipped.offset ],
+					[ 'new', null, 0 ], 'it is sent again instead' );
+				assert.ok( clipped.retryAt > 0 && short.state.log.some( function ( line ) {
+					return /stash holds 14 of 15 bytes/.test( line );
+				} ), 'and the log says why' );
+				// Sent in one request, whose key the job takes only later.
+				var once = wholeWay( null, 4, 5 ),
+					small = once.file( 'o', 'Once.jpg', { publishNow: true } );
+				once.wiki.shortBy = 1;
+				once.h.processJob( small );
+				return once.settled( small, 'one request that comes out short' ).then( function () {
+					assert.deepStrictEqual( [ once.wiki.published, once.wiki.checked, small.state ],
+						[ [], [ 'K1' ], 'new' ], 'nor one sent in a single request' );
+				} );
+			} );
+		} ).then( function () {
+			// A piece answered with a warning anyway, in the middle or at the
+			// end, or one answered under another key than its session's, is
+			// not a piece stored, and nothing more is sent into its key.
+			var cases = [
+				[ 'a warning on the first piece', [ 0 ], function ( wiki ) {
+					wiki.deaf = function ( start ) {
+						return start === 0;
+					};
+				} ],
+				[ 'a warning on a piece in the middle', [ 0, 5 ], function ( wiki ) {
+					wiki.deaf = function ( start ) {
+						return start === 5;
+					};
+				} ],
+				[ 'a warning on the last piece', [ 0, 5, 10 ], function ( wiki ) {
+					wiki.deaf = function ( start ) {
+						return start === 10;
+					};
+				} ],
+				[ 'another key than the session\'s', [ 0, 5 ], function ( wiki ) {
+					wiki.otherKey = true;
+				} ]
+			];
+			return cases.reduce( function ( wait, item ) {
+				return wait.then( function () {
+					var odd = wholeWay( deleted, 15, 5 ),
+						job = odd.file( 'd', 'Bridge.jpg' );
+					item[ 2 ]( odd.wiki );
+					odd.h.prestashJob( job );
+					return odd.settled( job, item[ 0 ] ).then( function () {
+						assert.deepStrictEqual( [ job.state, job.filekey, job.offset, job.stashedSize,
+							sent( odd, 'start' ) ], [ 'new', null, 0, 0, item[ 1 ] ],
+						item[ 0 ] + ' is not taken for a piece stored' );
+						assert.ok( job.retryAt > 0, item[ 0 ] + ' sends the file again' );
+					} );
+				} );
+			}, Promise.resolve() );
+		} ).then( function () {
+			// A file smaller than a piece goes in one request without
+			// ignorewarnings, which Commons answers by stashing all of it
+			// under the warning.
+			var one = wholeWay( deleted, 4, 5 ),
+				small = one.file( 's', 'Bridge.jpg' );
+			one.h.prestashJob( small );
+			return one.settled( small, 'one request' ).then( function () {
+				assert.deepStrictEqual( [ one.wiki.single.ignorewarnings, small.state,
+					one.wiki.held[ small.filekey ], small.warnings ],
+				[ false, 'stashed', 4, { 'was-deleted': 'Bridge.jpg' } ],
+				'a file in one request is sent and kept as it always was' );
+			} );
+		} );
+	} );
 
 t( 'no string or array method newer than ES5 is called unguarded', function () {
 	// The syntax is checked elsewhere; a method is not syntax, and a browser
