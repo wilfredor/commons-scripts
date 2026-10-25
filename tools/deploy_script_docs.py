@@ -290,6 +290,10 @@ PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[U
 * A file whose publish could not be confirmed, because the connection was down, is asked about again after a reload instead of being shown as a name taken by a file you uploaded.
 * A file that failed to send a few times still gets its full tries at publish, and a file that has used up its tries says it waits for you to press Retry.
 * Files sent ahead of time that Commons has cleared are found again soon after a check that failed, instead of an hour later.
+* A large file under a name Commons warns about, such as a new version of your own file or a name deleted before, is sent whole. It could be published cut short after "Publish anyway".
+* "Publish anyway" on a file that Commons then publishes no longer ends with the row asking for a decision.
+* A Location corrected just as a photograph starts to be sent is the one written into it.
+* A lost answer to the last piece of a file no longer sends the whole file again.
 
 == 23 October 2026 ==
 * "Publish anyway" on a name that is already taken is offered only when the file there is one you uploaded. A file by somebody else is held back until you rename yours.
