@@ -294,6 +294,9 @@ PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[U
 * "Publish anyway" on a file that Commons then publishes no longer ends with the row asking for a decision.
 * A Location corrected just as a photograph starts to be sent is the one written into it.
 * A lost answer to the last piece of a file no longer sends the whole file again.
+* A preset never writes a language its editor does not show. The editor lists every other language a preset writes under its Description box, where each can be taken out, and emptying the description leaves them all out. A preset saved earlier with an empty first language no longer replaces each file's description with the other one.
+* A double click on "Make default" saves once.
+* After a settings or presets save whose answer was lost, the next save goes through instead of being refused until a reload.
 
 == 23 October 2026 ==
 * "Publish anyway" on a name that is already taken is offered only when the file there is one you uploaded. A file by somebody else is held back until you rename yours.
