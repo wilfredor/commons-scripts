@@ -1753,6 +1753,8 @@ function transferHarness( state ) {
 		'    jobs = state.jobs, blobs = state.blobs, rows = state.rows,',
 		'    aborters = {}, prestashing = {}, running = 0, paused = true,',
 		'    publishedSinceStart = false, publishSent = {}, askedNow = {},',
+		// What setState() counts a published file in.
+		'    publishedThisRun = {},',
 		'    retryable = lib.retryable, uploadErrorText = lib.uploadErrorText,',
 		'    stashNotFound = lib.stashNotFound,',
 		'    fullyStashed = lib.fullyStashed, metaFromJpeg = lib.metaFromJpeg,',
@@ -5263,6 +5265,49 @@ ta( 'in the code tab the photograph gets the point its page publishes, or none',
 	} );
 } );
 
+t( 'bytes dropped by the code tab or the hemisphere fix are sent ahead again', function () {
+	// Found in review on 2026-10-25. Bringing a photograph into step with
+	// its page drops the bytes sent ahead with the old point, and the code
+	// box, which does it once the typing pauses, never woke the queue, nor
+	// did the button that puts a point back in its hemisphere. With the
+	// queue waiting and the whole batch sent ahead, nothing was running and
+	// nothing was due, so the file stayed unsent until an edit somewhere
+	// else woke the queue, the summary went on counting it as sent, and
+	// with no copy kept in the browser a reload asked for the file again.
+	// Going back to Fields has always woken it. Built from pieces, for the
+	// reason given in the tests of the code tab.
+	var O = '{' + '{',
+		form = formHarness(),
+		row = form.row( { template: 'Information',
+			descriptions: [ { lang: 'en', text: 'A house' } ], license: 'self|cc-by-sa-4.0',
+			categories: [ 'Houses' ], location: '45.5 -73.5' } );
+	row.tabs.choose( 'code' );
+	row.fRaw.setValue( row.fRaw.getValue().replace( O + 'Location|45.5|-73.5}}',
+		O + 'Location|48.8582|2.2945}}' ) );
+	// The one wait the code box keeps, run as the clock runs it. Each pump
+	// says how many photographs had been brought into step by then.
+	var waiting = form.state.timers.filter( function ( timer ) {
+		return !timer.cleared;
+	} );
+	waiting.forEach( function ( timer ) {
+		timer.fn();
+	} );
+	assert.deepStrictEqual( [ waiting.length, form.state.synced, form.state.pumps.slice( -1 ) ],
+		[ 1, [ row.job.id ], [ 1 ] ],
+		'THE BUG: once it had brought the photograph into step, nothing woke the queue' );
+
+	var near = nearbyHarness(),
+		mirrored = near.open( near.row( 'mirrored', '46.8 71.2' ), [] ),
+		asked = near.state.hemisphere;
+	asked[ asked.length - 1 ].answer.resolve( { lat: 46.8, lon: -71.2, found: 2 } );
+	buttonsIn( mirrored.$nearby ).filter( function ( button ) {
+		return /^Use /.test( button.label );
+	} )[ 0 ].press();
+	assert.deepStrictEqual( [ mirrored.job.meta.location, near.state.synced, near.state.pumps ],
+		[ '46.8 -71.2', [ 'mirrored' ], [ 1 ] ],
+		'THE BUG: nor once the point had been put back in its hemisphere' );
+} );
+
 ta( 'a photograph with no EXIF block, or one nobody can read, is given one with its coordinates',
 	function () {
 		// Found 2026-10-23. A Location on a JPEG with no EXIF, a scan or a file
@@ -5629,7 +5674,7 @@ function formHarness() {
 		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
 		return source.slice( a, b );
 	}
-	var state = { saved: 0, notices: [], overlay: [], timers: [], synced: [],
+	var state = { saved: 0, notices: [], overlay: [], timers: [], synced: [], pumps: [],
 			// Read from the source, so a window that changes changes here too.
 			settle: Number( /SETTLE_MS = (\d+),/.exec( source )[ 1 ] ) },
 		langs = languageBoxHarness( { en: 'English', es: 'español', fr: 'français' } ),
@@ -5861,7 +5906,9 @@ function formHarness() {
 		'function saveJob() { state.saved++; }',
 		'function syncExifCoords( job ) { state.synced.push( job.id ); }',
 		'function clearError() {}',
-		'function pump() {}',
+		// How many photographs had been brought into step when the queue was
+		// woken, each time it was.
+		'function pump() { state.pumps.push( state.synced.length ); }',
 		'function updateSummary() {}',
 		'function refreshCategoriesUsed() {}',
 		'function loadLanguages() { return { then: function ( fn ) { fn(); } }; }',
@@ -9488,12 +9535,14 @@ t( 'coordinates copied onto a batch still reach the files themselves', function 
 	// Seven since 2026-10-16. Going back from the code tab moves a location
 	// when the page was edited, and since that date it also empties one the
 	// page no longer carries. Eight since 2026-10-24, when the code box itself
-	// began to move the photograph's point once its typing pauses.
+	// began to move the photograph's point once its typing pauses. Nine since
+	// 2026-10-25, when the start-up pass began to do it for a record a tab
+	// left before the code box had.
 	assert.strictEqual(
-		( source.match( /syncExifCoords\( (job|snapshot\.job) \);/g ) || [] ).length, 8,
+		( source.match( /syncExifCoords\( (job|snapshot\.job) \);/g ) || [] ).length, 9,
 		'the Location field, the preset apply and its undo, the copy and its ' +
-		'undo, the drop of a coordinate, the code box and the way back from ' +
-		'the code tab: ' +
+		'undo, the drop of a coordinate, the code box, the way back from ' +
+		'the code tab and the start-up pass: ' +
 		'change this number only with a reason, because a path that forgets it ' +
 		'fails silently' );
 } );
@@ -12713,6 +12762,78 @@ t( 'a category commented out inside a reference, a poem or a gallery is not read
 			'and no further' );
 	} );
 
+t( 'a category on a gallery line below one that opens a comment is read, as Commons reads it',
+	function () {
+		// Found in review on 2026-10-25. MediaWiki reads a gallery a line at a
+		// time and parses each caption on its own, so a comment opened on a
+		// line ends with that line. Read inside the gallery as one text, a
+		// comment opened on one line ran on to its closing marker lines
+		// further down, so a category on a line in between, live on Commons,
+		// was missing from the Categories field, from a copy and from a
+		// preset, and a file with no other was reported as having none. The
+		// usual way of switching gallery lines off, the opening marker on a
+		// line of its own, did the same. Inside a ref or a poem a comment over
+		// several lines does hide what it holds. The galleries, the poem and
+		// the ref are shaped like the ones Commons was asked about with
+		// action=parse that day, which counted the categories on the two
+		// gallery lines and the last one and nothing else. Built from pieces,
+		// like the tests above.
+		var O = '{' + '{',
+			C0 = '<!' + '--',
+			C1 = '--' + '>',
+			CAT = '[' + '[Category:',
+			NW0 = '<' + 'nowiki>',
+			NW1 = '<' + '/nowiki>';
+		function tag( name, inner ) {
+			return '<' + name + '>' + inner + '<' + '/' + name + '>';
+		}
+		var opened = tag( 'gallery', '\nFile:Example.jpg|first caption ' + C0 + ' ' + CAT +
+				'On the line that opens it]]\nFile:Example.png|second ' + CAT +
+				'Below an opened comment]]\n' + C1 + '\n' ),
+			ownLine = tag( 'gallery', '\nFile:Example.jpg|first caption\n' + C0 +
+				'\nFile:Example.png|second ' + CAT + 'Below a line that opens one]]\n' + C1 + '\n' ),
+			oneLine = tag( 'gallery', '\nFile:Example.jpg|one line ' + C0 + ' ' + CAT +
+				'Beside it]] ' + C1 + '\n' ),
+			verse = tag( 'poem', '\nA verse ' + C0 + '\nsecond verse ' + CAT + 'In a poem]]\n' +
+				C1 + '\n' ),
+			note = tag( 'ref', 'a ' + C0 + '\nb ' + CAT + 'In a reference]]\n' + C1 + ' c' ),
+			page = [ '==' + O + 'int:filedesc}}==', O + 'Information',
+				'|description=' + O + 'en|1=A bridge}}', '|date=2020-05-01',
+				'|source=' + O + 'own}}', '|author=Someone', '|permission=', '}}', '',
+				'==' + O + 'int:license-header}}==', O + 'GFDL}}', '',
+				[ 'Top text.', opened, ownLine, oneLine, verse, note ].join( '\n' ), '',
+				CAT + 'Bridges]]' ].join( '\n' ),
+			back = lib.fieldsFromWikitext( page, {} );
+		assert.deepStrictEqual( back.meta.categories,
+			[ 'Below an opened comment', 'Below a line that opens one', 'Bridges' ],
+			'THE BUG: a category below a gallery line that opens a comment was read as ' +
+			'commented out, while one beside a comment on its own line, and the ones in ' +
+			'a comment over several lines of a poem or a ref, stay hidden' );
+		// On the way back it moves from its caption to the list, as every live
+		// category read out of the page does, and the page carries each one
+		// once, the hidden ones still in their comments.
+		var out = lib.buildWikitext( { meta: back.meta } );
+		assert.deepStrictEqual( [ back.meta.extra.indexOf( 'Below an opened comment' ),
+			back.meta.extra.indexOf( 'Below a line that opens one' ),
+			[ 'Below an opened comment', 'Below a line that opens one', 'On the line that opens it',
+				'Beside it', 'In a poem', 'In a reference', 'Bridges' ].map( function ( name ) {
+				return out.split( CAT + name + ']]' ).length - 1;
+			} ) ], [ -1, -1, [ 1, 1, 1, 1, 1, 1, 1 ] ],
+		'THE BUG: and the caption kept it where the list did not, so it was published ' +
+			'only there and never offered for reuse' );
+		assert.strictEqual( lib.withoutCategoryLinks( opened ),
+			opened.replace( ' ' + CAT + 'Below an opened comment]]', '' ),
+		'a field holding such a gallery drops the live one and keeps the one in the comment' );
+		// A line of a gallery still keeps nowiki as text, and a comment around
+		// a whole gallery still hides all of it.
+		var kept = lib.fieldsFromWikitext( page + '\n' + tag( 'gallery',
+			'\nFile:Example.svg|' + NW0 + CAT + 'Shown as text]]' + NW1 + '\n' ) + '\n' + C0 +
+			tag( 'gallery', '\nFile:Example.jpg|' + CAT + 'A whole gallery off]]\n' ) + C1, {} );
+		assert.deepStrictEqual( kept.meta.categories,
+			[ 'Below an opened comment', 'Below a line that opens one', 'Bridges' ],
+			'and nothing else is read as a category' );
+	} );
+
 t( 'a maintenance banner is not mistaken for the description block', function () {
 	// "The first top-level template with a named parameter" was too generous.
 	// Commons puts its banners at the top of a file page and most carry a
@@ -13929,7 +14050,7 @@ function nearbyHarness( settings ) {
 		this.$element = { message: config.label };
 	}
 	var state = { rows: {}, timers: [], asked: [], hemisphere: [], writes: [],
-		notices: [], synced: [], deleted: [], log: [] };
+		notices: [], synced: [], deleted: [], log: [], pumps: [] };
 	var env = new Function( 'state', 'lib', 'fakeDeferred', 'settings', 'stand', [
 		'var STATES = lib.STATES, rows = state.rows, jobs = [], blobs = {},',
 		'    TIDY_MS = 4000, NEARBY_RADIUS_KM = 0.4, tidyTimer = null,',
@@ -13947,6 +14068,9 @@ function nearbyHarness( settings ) {
 		'function saveJob() {}',
 		'function deleteJob( id ) { state.deleted.push( id ); }',
 		'function syncExifCoords( job ) { state.synced.push( job.id ); }',
+		// How many photographs had been brought into step when the queue was
+		// woken, each time it was.
+		'function pump() { state.pumps.push( state.synced.length ); }',
 		// Wikidata and the query service answer when the test says so.
 		'function findNearby( job ) { var answer = fakeDeferred();',
 		'    state.asked.push( { where: job.meta.location, answer: answer } );',
@@ -20946,6 +21070,7 @@ function bootHarness( env ) {
 		"    HANDLES = 'handles', BYTES = 'bytes', BOOT_MODULES = [],",
 		'    ASYNC_BYTES = 100 * 1024 * 1024,',
 		'    STATES = lib.STATES, fullyStashed = lib.fullyStashed,',
+		'    locationTemplate = lib.locationTemplate, topLevelTemplates = lib.topLevelTemplates,',
 		'    indexedDB = env.idb, navigator = env.navigator || {}, fetch = env.fetch,',
 		'    db = null, dbLive = false, jobs = [], blobs = {}, rows = {},',
 		'    paused = !env.running, aborters = env.aborters || {}, publishSent = {},',
@@ -20988,6 +21113,8 @@ function bootHarness( env ) {
 		cut( '\tfunction beyondRecall( job ) {', '\t/**\n\t * What went wrong, in words.' ),
 		cut( '\tfunction sessionCode( code ) {', '\t/**\n\t * A file that can be asked for now' ),
 		cut( '\tfunction takeQueue() {', '\t// The pure helpers are exported under Node' ),
+		// What the start-up pass brings a photograph into step with its page by.
+		cut( '\tfunction jobCoords( job ) {', '\tvar nearbyCache = {},' ),
 		'env.done = ' + cut( '\tmw.loader.using( BOOT_MODULES ).then(', '\n}() );' ),
 		'return { jobs: function () { return jobs; }, db: function () { return db; },',
 		'    paused: function () { return paused; },',
@@ -24262,6 +24389,189 @@ t( 'a file left on another licence template with its box empty is still held aft
 			lib.validateBatch( [ nasa ], {} ).noLicense ], [ lib.CUSTOM_LICENSE, [], [ nasa ] ],
 		'THE BUG: it came back as self|cc-by-sa-4.0, was written so, and was no ' +
 			'longer held for the template its box is waiting for' );
+	} );
+
+ta( 'a Location changed in the code tab just before the tab went away still reaches the photograph',
+	function () {
+		// Found in review on 2026-10-25. The code box brings the photograph
+		// into step with its page three seconds after the last keystroke, and
+		// that wait dies with the tab. Closed, reloaded or crashed within it,
+		// the tab left a record whose page had moved the point or taken it
+		// out, beside a stash or a checkpoint of bytes written with the old
+		// one, and nothing after the reload compared the two. Publish sent no
+		// byte and put the old point in the photograph on Commons, and a
+		// transfer cut short carried on from its checkpoint behind a head
+		// written with the old point, since a point moved keeps the size and
+		// the count of rewrites had not moved either. Built from pieces, for
+		// the reason given in the tests of the code tab.
+		var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+		function cut( from, to ) {
+			var a = source.indexOf( from ),
+				b = source.indexOf( to, a );
+			assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+			return source.slice( a, b );
+		}
+		var pass = cut( '\t\tjobs.forEach( function ( job ) {\n\t\t\t// No licence is chosen here.',
+				'\t\t// Before the interface, so that anything the mount' ),
+			sync = cut( '\tfunction jobCoords( job ) {', '\tvar nearbyCache = {},' ),
+			O = '{' + '{',
+			line = O + 'Location|45.5|-73.5}}',
+			paris = O + 'Location|48.8582|2.2945}}',
+			oracle = { exports: {} };
+		new Function( 'module', 'exports', fs.readFileSync(
+			path.join( __dirname, 'jpegmeta-oracle.js' ), 'utf8' ) )( oracle, oracle.exports );
+		function placeIn( bytes ) {
+			var binary = '', i;
+			for ( i = 0; i < bytes.length; i++ ) {
+				binary += String.fromCharCode( bytes[ i ] );
+			}
+			return lib.metaFromJpeg( oracle.exports( binary, 'sent.jpg' ) ).location || null;
+		}
+		// The real start-up pass over what IndexedDB holds, nothing bound yet.
+		function startUp( records ) {
+			var saved = [];
+			new Function( 'jobs', 'saved', 'lib', [
+				'var STATES = lib.STATES, CUSTOM_LICENSE = lib.CUSTOM_LICENSE,',
+				'	fullyStashed = lib.fullyStashed, blobs = {},',
+				'	locationTemplate = lib.locationTemplate,',
+				'	topLevelTemplates = lib.topLevelTemplates;',
+				'function saveJob( job ) { saved.push( job.id ); }',
+				'function forgetSessionError() { return false; }',
+				sync,
+				pass
+			].join( '\n' ) )( records, saved, lib );
+			return saved;
+		}
+		// A page life, the real transfer and the real writer. Where each
+		// transfer starts is noted by file, and what it sends by the key it
+		// lands as, which is recorded on the job as the real one records it.
+		function life( keys ) {
+			var state = transferState();
+			state.filekeys = keys;
+			state.starts = {};
+			state.landed = {};
+			state.transfer = function ( job, file, generation ) {
+				state.filekeys++;
+				var key = 'K' + state.filekeys;
+				state.starts[ job.id ] = { filekey: job.filekey || null, offset: job.offset || 0,
+					generation: generation };
+				state.landed[ key ] = file;
+				job.stashedSize = file.size;
+				job.stashedAt = Date.now();
+				return jqDeferred().resolve( { filekey: key, warnings: null } )
+					.promise( { abort: function () {} } );
+			};
+			return { state: state, h: transferHarness( state ) };
+		}
+		// A photograph with no GPS, given a point in its Location field, read,
+		// sent ahead with the point written in, and then edited in the code
+		// tab, the page saved at once and the tab gone before the wait ran.
+		var first = life( 0 ),
+			file = new NodeFile( [ geotaggedJpeg( { at: null } ) ], 'p.jpg',
+				{ type: 'image/jpeg', lastModified: 1 } ),
+			job = { id: 'p', name: 'p.jpg', state: 'new', attempts: 0, nameChecked: true,
+				meta: { filename: 'P.jpg', description: 'x', location: '45.5 -73.5',
+					template: 'Information', license: 'self|cc-by-sa-4.0', categories: [] } },
+			seeded,
+			left = {};
+		first.state.jobs.push( job );
+		first.state.blobs.p = file;
+		function as( id, page, more ) {
+			var record = JSON.parse( JSON.stringify( job ) );
+			record.id = id;
+			record.meta.raw = page;
+			record.editedAt = Date.now();
+			Object.keys( more || {} ).forEach( function ( key ) {
+				record[ key ] = more[ key ];
+			} );
+			return record;
+		}
+		return first.h.ensureExif( [ job ] ).then( function () {
+			first.h.prestashJob( job );
+			return eventually( first.h.idle, 'the transfer ahead of time' );
+		} ).then( function () {
+			return bytesOf( first.state.sent[ 0 ] );
+		} ).then( function ( bytes ) {
+			var sentAhead = [ job.state, job.filekey, job.bytesGeneration, job.exifEdits,
+				placeIn( bytes ) ];
+			seeded = lib.buildWikitextFromFields( job );
+			var moved = as( 'moved', seeded.replace( line, paris ) );
+			[ moved, as( 'deleted', seeded.replace( line + '\n', '' ) ),
+				// Caught halfway through a transfer in pieces.
+				as( 'half', moved.meta.raw, { state: 'uploading', filekey: 'S1', offset: 4096,
+					stashedSize: 0, stashTotal: bytes.length, stashGeneration: 1 } ),
+				// Never read, so its own point looks like an edit.
+				as( 'unread', '', { exifNow: undefined, exifEdits: null, bytesGeneration: 0,
+					meta: { filename: 'U.jpg', location: '45.508888 -73.561668' } } ),
+				// Published, its stash being checked before a publish, possibly
+				// published, or removed.
+				as( 'done', moved.meta.raw, { state: 'done' } ),
+				as( 'out', moved.meta.raw, { state: 'publishing' } ),
+				as( 'asked', moved.meta.raw, { publishBegan: 1 } ),
+				as( 'gone', moved.meta.raw, { cancelled: true } )
+			].forEach( function ( record ) {
+				left[ record.id ] = record;
+			} );
+			var before = JSON.parse( JSON.stringify( left ) ),
+				alone = [ 'unread', 'done', 'out', 'asked', 'gone' ],
+				saved = startUp( Object.keys( left ).map( function ( id ) {
+					return left[ id ];
+				} ) );
+			function now( record ) {
+				return [ record.state, record.filekey, record.offset, record.bytesGeneration,
+					record.exifEdits, saved.indexOf( record.id ) !== -1 ];
+			}
+			// What was sent ahead and what the code tab started from, then what
+			// the start-up made of the three records the tab left.
+			assert.deepStrictEqual( [ sentAhead, seeded.indexOf( line + '\n' ) !== -1,
+				now( left.moved ), now( left.deleted ), now( left.half ) ],
+			[ [ 'stashed', 'K1', 1, { latitude: 45.5, longitude: -73.5 }, '45.500000 -73.500000' ],
+				true,
+				[ 'new', null, 0, 2, { latitude: 48.8582, longitude: 2.2945 }, true ],
+				[ 'new', null, 0, 2, null, true ],
+				[ 'new', null, 0, 2, { latitude: 48.8582, longitude: 2.2945 }, true ] ],
+			'THE BUG: after the reload the stash and the checkpoint made with the old ' +
+				'point were kept, and the record still said that point was the edit' );
+			assert.deepStrictEqual( [ saved.filter( function ( id ) {
+				return alone.indexOf( id ) !== -1;
+			} ), alone.filter( function ( id ) {
+				return JSON.stringify( left[ id ] ) !== JSON.stringify( before[ id ] );
+			} ) ], [ [], [] ],
+			'a photograph whose EXIF was never read, and a file published, whose ' +
+				'publish may be out or that was removed, are left as they were' );
+			// The next page life, with the bytes back and the wait long over.
+			var next = life( 10 );
+			[ left.moved, left.deleted, left.half ].forEach( function ( record ) {
+				record.editedAt = 0;
+				next.state.jobs.push( record );
+				next.state.blobs[ record.id ] = file;
+			} );
+			return next.h.ensureExif().then( function () {
+				next.h.processJob( left.moved );
+				next.h.processJob( left.deleted );
+				next.h.prestashJob( left.half );
+				return eventually( function () {
+					return next.h.idle() && left.moved.state === 'done' &&
+						left.deleted.state === 'done';
+				}, 'the publish after the reload' );
+			} ).then( function () {
+				return Promise.all( [ left.moved, left.deleted, left.half ].map( function ( record ) {
+					var sent = next.state.landed[ record.filekey ];
+					return sent ? bytesOf( sent ).then( placeIn ) :
+						'nothing sent, ' + record.filekey + ' kept';
+				} ) );
+			} ).then( function ( points ) {
+				var fresh = { filekey: null, offset: 0, generation: 2 };
+				assert.deepStrictEqual( [ points, [ left.moved.state, left.deleted.state,
+					left.half.state ], [ next.state.starts.moved, next.state.starts.deleted,
+					next.state.starts.half ] ],
+				[ [ '48.858200 2.294500', null, '48.858200 2.294500' ],
+					[ 'done', 'done', 'stashed' ], [ fresh, fresh, fresh ] ],
+				'THE BUG: so the photograph goes with the point its page names, or none, ' +
+					'sent again from its first byte' );
+			} );
+		} );
 	} );
 
 ta( 'a file whose publish was out when the page went away is asked about before its name',

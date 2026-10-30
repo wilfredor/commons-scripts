@@ -3898,10 +3898,25 @@
 				// cut it out of the comment that switched it off. A comment left
 				// open inside runs to the end of the tag and no further, since
 				// MediaWiki parses what the tag holds on its own.
+				//
+				// A gallery is read a line at a time, as MediaWiki reads it,
+				// each caption parsed on its own, so a comment opened on a line
+				// ends with that line. Found in review on 2026-10-25 and asked of
+				// Commons with action=parse. A category on a gallery line below
+				// one that opened a comment, or below a line holding nothing but
+				// the opening marker, which is how lines of a gallery are usually
+				// switched off, is live on Commons, and it was read as commented
+				// out, so it was missing from the Categories field and from what
+				// is built from it. A comment over several lines of a ref or a
+				// poem does hide what it holds, so those are still read whole.
 				var inside = s.indexOf( '>', i ) + 1,
-					closing = s.lastIndexOf( '</', past - 1 );
-				out += change( s.slice( from, inside ) ) +
-					outsideComments( s.slice( inside, closing ), change, drop, literal );
+					closing = s.lastIndexOf( '</', past - 1 ),
+					held = s.slice( inside, closing ),
+					lines = s.slice( i + 1, i + 8 ).toLowerCase() === 'gallery' ?
+						held.split( '\n' ) : [ held ];
+				out += change( s.slice( from, inside ) ) + lines.map( function ( line ) {
+					return outsideComments( line, change, drop, literal );
+				} ).join( '\n' );
 				from = closing;
 			}
 			i = s.indexOf( '<', past );
@@ -14155,6 +14170,14 @@
 			rawSettle = setTimeout( function () {
 				syncExifCoords( job );
 				row.refreshStatus();
+				// And the queue is woken, as going back to Fields wakes it.
+				// Found in review on 2026-10-25. Bytes sent ahead with the old
+				// point were dropped here and nothing sent them again, so with
+				// the queue waiting the file stayed unsent until some other edit
+				// happened to wake it, and the summary went on counting it as
+				// sent. What is still being typed is held by the settle window,
+				// see notReadyReason() and stashEligible().
+				pump();
 			}, SETTLE_MS / 2 );
 		} );
 
@@ -14591,6 +14614,11 @@
 				saveJob( job );
 				row.rebuildForm();
 				row.refreshStatus();
+				// Bytes sent ahead with the wrong hemisphere have just been
+				// dropped, so the queue is woken to send the file again and the
+				// summary stops counting it as sent, as going back to Fields
+				// does. Found in review on 2026-10-25.
+				pump();
 				row.nearbyLoaded = false;
 				row.$nearby.empty();
 				mw.notify( 'Corrected in the description and in the file itself.' );
@@ -20735,6 +20763,24 @@
 			if ( job.state === STATES.UPLOADING ) {
 				job.state = fullyStashed( job ) ? STATES.STASHED : STATES.NEW;
 				saveJob( job );
+			}
+			// The photograph is brought into step with the point its page
+			// names, which the code box does only once the typing pauses, see
+			// buildForm(). Found in review on 2026-10-25. A tab closed, reloaded
+			// or crashed in the three seconds after the last keystroke there
+			// never got that far, and nothing did it afterwards, so the next
+			// publish put the stash made with the old point on Commons under a
+			// page that had moved the point or taken it out, and a transfer cut
+			// short carried on from its checkpoint, behind a head written with
+			// the old point. Only for a photograph whose EXIF has been read,
+			// since until then its own point counts as an edit and a good stash
+			// would be dropped, and no read has begun in this page yet. The
+			// read settles the others when it lands, see applyExif(). A file
+			// published or removed is left alone, and so is one whose publish
+			// may be out, which askWhetherLanded() sees to.
+			if ( job.exifNow && job.state !== STATES.DONE && job.state !== STATES.PUBLISHING &&
+				!job.publishBegan && !job.cancelled ) {
+				syncExifCoords( job );
 			}
 		} );
 		// Before the interface, so that anything the mount itself throws is
