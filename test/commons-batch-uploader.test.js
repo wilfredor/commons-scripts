@@ -3843,6 +3843,9 @@ function addFilesHarness( state ) {
 	state.blobs = state.blobs || {};
 	state.pending = state.pending || {};
 	state.notices = [];
+	// Each time the whole list is looked at, by the name check, the summary
+	// or the queue, in the order they are asked.
+	state.looked = [];
 	return new Function( 'env', [
 		'var state = env.state, lib = env.lib, STATES = lib.STATES,',
 		'    jobs = state.jobs, blobs = state.blobs, rows = {}, aborters = {},',
@@ -3858,11 +3861,12 @@ function addFilesHarness( state ) {
 		'function keepBytes() {}',
 		'function keepStorage() {}',
 		'function ensureExif() {}',
-		'function updateSummary() {}',
-		'function pump() {}',
+		'function updateSummary() { state.looked.push( "summary" ); }',
+		'function pump() { state.looked.push( "pump" ); }',
 		'function checkTitles() {}',
-		// Undo asks it, and the clash pass is not what is run here.
-		'function markNameClashes() {}',
+		// Undo asks it, and the clash pass is not what is run here, only
+		// when it is asked for.
+		'function markNameClashes() { state.looked.push( "names" ); }',
 		'function checkTemplates() {}',
 		'function appendRow() {}',
 		'function adoptBytes( job, file ) {',
@@ -3873,7 +3877,7 @@ function addFilesHarness( state ) {
 		cut( '\tfunction identity( file ) {', '\t/**\n\t * Commons rejects a number of characters' ),
 		cut( '\tfunction restoreRemoved( id ) {', '\t/**\n\t * Take files out of the list' ),
 		cut( '\tfunction addFiles( fileList ) {', '\tfunction appendRow( job, index ) {' ),
-		'return { addFiles: addFiles };'
+		'return { addFiles: addFiles, restoreRemoved: restoreRemoved };'
 	].join( '\n' ) )( { state: state, lib: lib } );
 }
 
@@ -4028,6 +4032,78 @@ t( 'adding another card does not give its photograph to a row whose file changed
 		assert.deepStrictEqual( rowsHolding( b.state ), [ cathedral + 'nothing', nave,
 			'Bride.jpg <- DSC_0042.jpg|8000' ],
 		'the bride comes back with her own photograph' );
+	} );
+
+t( 'a long removal dragged straight back in looks at the list once, not twice for every file',
+	function () {
+		// Found 2026-10-25. Undo had learnt to put back the files of one
+		// removal with one look at the list, but the same files dragged back
+		// in from the file manager while that Undo was still offered came
+		// back one at a time. Each checked every name, drew the summary and
+		// woke the queue, which drew it again, so the bin above the list and
+		// a thousand files dropped straight back froze the page for seconds.
+		var state = {},
+			h = addFilesHarness( state ),
+			folder = [];
+		for ( var i = 0; i < 30; i++ ) {
+			folder.push( photo( 'IMG_' + ( 1000 + i ) + '.jpg', 4000 + i ) );
+		}
+		h.addFiles( folder );
+		var built = state.jobs.slice();
+		function ids( list ) {
+			return list.map( function ( job ) {
+				return job.id;
+			} );
+		}
+		// Taken out together, as the bin leaves them, their Undo still offered.
+		function binned( list ) {
+			list.forEach( function ( job ) {
+				state.pending[ job.id ] = { job: job, file: state.blobs[ job.id ],
+					index: state.jobs.indexOf( job ) };
+			} );
+			list.forEach( function ( job ) {
+				job.cancelled = true;
+				delete state.blobs[ job.id ];
+				state.jobs.splice( state.jobs.indexOf( job ), 1 );
+			} );
+		}
+		// The same files read from the folder again, which are new objects.
+		function again( list ) {
+			return list.map( function ( file ) {
+				return photo( file.name, file.size, file.lastModified );
+			} );
+		}
+		// Every file but each third, so that those put back go between rows
+		// that stayed, and the folder dropped back holds both kinds.
+		var taken = state.jobs.filter( function ( job, at ) {
+			return at % 3 !== 0;
+		} );
+		binned( taken );
+		var dropped = again( folder );
+		state.looked = [];
+		h.addFiles( dropped );
+		assert.deepStrictEqual( state.looked, [ 'names', 'summary', 'pump' ],
+			'THE BUG: the names, the summary and the queue were looked at for every file' );
+		assert.deepStrictEqual( ids( state.jobs ), ids( built ),
+			'every file is back where it stood' );
+		assert.deepStrictEqual( [ Object.keys( state.pending ), taken.every( function ( job ) {
+			return state.blobs[ job.id ] === dropped[ built.indexOf( job ) ];
+		} ) ], [ [], true ], 'holding the file just dropped, with nothing left to undo' );
+		// One file dropped back on its own is still drawn at once, and so is
+		// one put back with its Undo afterwards.
+		var alone = state.jobs[ 4 ],
+			undone = state.jobs[ 7 ];
+		binned( [ alone ] );
+		state.looked = [];
+		h.addFiles( again( [ folder[ 4 ] ] ) );
+		assert.deepStrictEqual( state.looked, [ 'names', 'summary', 'pump' ],
+			'one file dropped back alone' );
+		binned( [ undone ] );
+		state.looked = [];
+		assert.strictEqual( h.restoreRemoved( undone.id ), true );
+		assert.deepStrictEqual( [ state.looked, ids( state.jobs ) ],
+			[ [ 'names', 'summary', 'pump' ], ids( built ) ],
+			'and an Undo after the drop still draws what it puts back' );
 	} );
 
 /*
@@ -14461,7 +14537,8 @@ t( 'a file never loses the licence it already carries', function () {
  * savePresetsOr() and defaultPreset(), all real. The widgets are stand-ins
  * that remember their buttons, so a test can press them. The two pages
  * answer what state.settingsOk and state.presetsOk say when the test calls
- * answered(), which is later than the click, as a request's answer is.
+ * answered(), which is later than the click, as a request's answer is. The
+ * settings page refuses with state.settingsCode when there is one.
  */
 function licenceListHarness( state ) {
 	var source = fs.readFileSync(
@@ -14548,6 +14625,7 @@ function licenceListHarness( state ) {
 	return new Function( 'env', [
 		'var state = env.state, $ = env.$, OO = env.OO, settings = state.settings,',
 		'    presets = state.presets, CUSTOM_LICENSE = env.lib.CUSTOM_LICENSE,',
+		'    UNANSWERED = env.lib.UNANSWERED,',
 		'    presetsUnread = !!state.presetsUnread,',
 		'    document = { createTextNode: function ( text ) { return text; } },',
 		'    editing = false,',
@@ -14568,7 +14646,7 @@ function licenceListHarness( state ) {
 		'function presetPage() { return "User:Someone/commons-batch-uploader-presets.json"; }',
 		'function refreshLicenseOptions() { state.drawn.push( settings.licenses.slice() ); }',
 		'function saveSettings() { state.written.push( "settings" );',
-		'    return env.answer( "settingsOk", "protectedpage" ); }',
+		'    return env.answer( "settingsOk", state.settingsCode || "protectedpage" ); }',
 		'function savePresets() { state.written.push( "presets" );',
 		'    return env.answer( "presetsOk", "protectedpage" ); }',
 		cut( '\tfunction defaultPreset() {',
@@ -14772,6 +14850,355 @@ t( 'a double click on Make default saves once, and a refusal puts back the defau
 		assert.deepStrictEqual( list.presets.map( function ( preset ) {
 			return preset.isDefault;
 		} ), [ true, false ], 'THE BUG: refused, NASA archive stayed the default' );
+	} );
+
+/*
+ * The licence card and the presets list in Settings over a presets page,
+ * run rather than read, for what each answer leaves in the tab, on the page
+ * and in the notices. renderLicenses(), renderPresetList(), savePresetsOr(),
+ * savePresets and writeOwnPage() with its settle() are the real ones, on the
+ * late Deferred stand-in, so the writes wait for each other and every answer
+ * comes a turn late, as in a browser. The widgets remember their buttons, so
+ * a test can press them. The wiki holds the page's revisions, all by this
+ * account. Each edit is answered as the next word of state.answers says,
+ * 'ok' when there is none. 'lost' is saved and its answer never comes,
+ * 'unsent' never reaches the wiki, 'lost then changed' is saved and changed
+ * again by another tab before anything else is asked, and any other word is
+ * the code it is refused with. The first state.deaf reads go unanswered.
+ */
+function presetsPageHarness( state ) {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	state.revisions = [ { revid: 1000, parentid: 0,
+		text: JSON.stringify( state.presets, null, 1 ) } ];
+	state.edits = [];
+	state.notices = [];
+	state.answers = state.answers || [];
+	state.deaf = state.deaf || 0;
+	function latest() {
+		return state.revisions[ state.revisions.length - 1 ];
+	}
+	function late( answer ) {
+		var deferred = jqDeferred();
+		setTimeout( function () {
+			answer( deferred );
+		}, 0 );
+		return deferred.promise();
+	}
+	var api = {
+		get: function () {
+			return late( function ( deferred ) {
+				var top = latest();
+				if ( state.deaf ) {
+					state.deaf--;
+					deferred.reject( 'http' );
+					return;
+				}
+				deferred.resolve( { query: { pages: [ { revisions: [ { revid: top.revid,
+					parentid: top.parentid, user: 'Someone',
+					slots: { main: { content: top.text } } } ] } ] } } );
+			} );
+		},
+		postWithEditToken: function ( edit ) {
+			var how = state.answers.shift() || 'ok';
+			state.edits.push( edit );
+			return late( function ( deferred ) {
+				var top = latest();
+				if ( how === 'unsent' ) {
+					deferred.reject( 'http' );
+				} else if ( [ 'ok', 'lost', 'lost then changed' ].indexOf( how ) === -1 ) {
+					deferred.reject( how );
+				} else if ( edit.baserevid !== top.revid ) {
+					deferred.reject( 'editconflict' );
+				} else {
+					state.revisions.push( { revid: top.revid + 1, parentid: top.revid,
+						text: edit.text } );
+					if ( how === 'lost then changed' ) {
+						state.revisions.push( { revid: top.revid + 2, parentid: top.revid + 1,
+							text: JSON.stringify( JSON.parse( edit.text ).concat( [
+								{ name: 'Made elsewhere', meta: {} } ] ) ) } );
+					}
+					if ( how === 'ok' ) {
+						deferred.resolve( { edit: { result: 'Success', oldrevid: top.revid,
+							newrevid: top.revid + 1 } } );
+					} else {
+						deferred.reject( 'http' );
+					}
+				}
+			} );
+		}
+	};
+	function el() {
+		var self = { parts: [], classes: [], stored: {} };
+		self.addClass = function ( name ) {
+			self.classes.push( name );
+			return self;
+		};
+		self.attr = function () {
+			return self;
+		};
+		self.text = function ( value ) {
+			self.parts.push( value );
+			return self;
+		};
+		self.append = function () {
+			self.parts = self.parts.concat( [].slice.call( arguments ) );
+			return self;
+		};
+		self.empty = function () {
+			self.parts = [];
+			return self;
+		};
+		self.data = function ( key, value ) {
+			if ( value === undefined ) {
+				return self.stored[ key ];
+			}
+			self.stored[ key ] = value;
+			return self;
+		};
+		return self;
+	}
+	function Button( config ) {
+		this.config = config;
+		this.clicks = [];
+		this.$element = el();
+		this.$element.widget = this;
+	}
+	Button.prototype.on = function ( name, fn ) {
+		this.clicks.push( fn );
+	};
+	Button.prototype.setDisabled = function ( value ) {
+		this.config.disabled = value;
+	};
+	Button.prototype.press = function () {
+		assert.ok( !this.config.disabled, 'a disabled button cannot be pressed' );
+		this.clicks.forEach( function ( fn ) {
+			fn();
+		} );
+	};
+	function Label( config ) {
+		this.$element = el();
+		this.$element.label = config.label;
+	}
+	var $ = function () {
+			return el();
+		},
+		panels = { card: el(), list: el() };
+	$.Deferred = jqDeferred;
+	var at = new Function( 'env', [
+		'var state = env.state, $ = env.$, api = env.api, lib = env.lib,',
+		'    OO = { ui: { ButtonWidget: env.Button, LabelWidget: env.Label } },',
+		'    CUSTOM_LICENSE = lib.CUSTOM_LICENSE, UNANSWERED = lib.UNANSWERED,',
+		'    presets = state.presets, settings = { licenses: state.licenses },',
+		'    presetsUnread = false,',
+		'    presetsAt = { name: "presets", page: presetPage, rev: 1000,',
+		'        writing: null, stale: false, lost: null },',
+		'    document = { createTextNode: function ( text ) { return text; } },',
+		'    dlg = { $licenses: env.panels.card, $presetsSetup: env.panels.list },',
+		'    dialog = { refreshPresetPanels: function () { refreshPresetPanels(); } };',
+		'var mw = { notify: function ( message, options ) {',
+		'        state.notices.push( ( ( options && options.type ) || "notice" ) + ": " +',
+		'            ( typeof message === "string" ? message : message.parts.filter(',
+		'                function ( part ) { return typeof part === "string"; } ).join( "" ) ) ); },',
+		'    config: { get: function () { return "Someone"; } },',
+		'    util: { getUrl: function ( title ) { return "/wiki/" + title; } } };',
+		'function presetPage() { return "User:Someone/commons-batch-uploader-presets.json"; }',
+		'function seedLicenses() {}',
+		'function openPresetEditor() {}',
+		'function openLicenseEditor() {}',
+		'function refreshLicenseOptions() {}',
+		// The real one draws both of them again, among the rest.
+		'function refreshPresetPanels() { drawList(); renderLicenses(); }',
+		'function drawList() {',
+		'    dlg.$presetsSetup.empty(); renderPresetList( dlg.$presetsSetup ); }',
+		cut( '\tfunction writeOwnPage( at, text, summary ) {', '\tfunction saveSettings() {' ),
+		cut( '\tfunction defaultPreset() {', '\t/**\n\t * The presets there is any point in applying' ),
+		cut( '\tfunction makeDefault( preset ) {', '\t/**\n\t * Take the fields worth reusing' ),
+		cut( '\tfunction savePresetsOr( undo, done ) {',
+			'\t/* ---------------------------------------------------------- batch setup */' ),
+		cut( '\t\tfunction renderLicenses() {', '\t\tfunction openLicenseEditor( item, index ) {' ),
+		cut( '\t\tfunction renderPresetList( $into ) {',
+			'\t\t// On the toolbar in its own right since 2026-09-25.' ),
+		'refreshPresetPanels();',
+		'return presetsAt;'
+	].join( '\n' ) )( { state: state, $: $, api: api, lib: lib, Button: Button,
+		Label: Label, panels: panels } );
+	return {
+		at: at,
+		// The presets the page holds now, as a reload would read them.
+		page: function () {
+			return JSON.parse( latest().text );
+		},
+		// The names of the rows the card or the list shows, as last drawn.
+		shown: function ( where ) {
+			return panels[ where ].parts.filter( function ( part ) {
+				return part && part.classes && part.classes.indexOf( 'cbu-nearby-item' ) !== -1;
+			} ).map( function ( row ) {
+				return row.parts[ 0 ].label;
+			} );
+		},
+		// A button of the row named so, on the card or in the list, by its
+		// label or its icon, as the panel was last drawn.
+		press: function ( where, name, which ) {
+			var row = panels[ where ].parts.filter( function ( part ) {
+					return part && part.classes && part.classes.indexOf( 'cbu-nearby-item' ) !== -1 &&
+						part.parts[ 0 ] && part.parts[ 0 ].label === name;
+				} )[ 0 ],
+				button = row && row.parts.filter( function ( part ) {
+					return part && part.widget && ( part.widget.config.label === which ||
+						part.widget.config.icon === which );
+				} )[ 0 ];
+			assert.ok( button, 'no ' + which + ' beside ' + name );
+			button.widget.press();
+		},
+		// Once every answer has come and been acted on. Each step of the
+		// chain is a turn, and forty is more than any of them takes.
+		settled: function () {
+			return new Promise( function ( done ) {
+				( function next( left ) {
+					if ( !left ) {
+						done();
+						return;
+					}
+					setTimeout( function () {
+						next( left - 1 );
+					}, 0 );
+				}( 40 ) );
+			} );
+		}
+	};
+}
+
+ta( 'a Make default pressed while another is being saved does nothing, on the card or in the list',
+	function () {
+		// Found 2026-10-25. The guard above stops only a second click on the
+		// same button. Neither the card nor the list is drawn again before a
+		// save answers, so Make default on another row in that time took the
+		// default the first press had set, and not saved, as the one to go
+		// back to, and its text was read once the first had been taken back.
+		// With the first save refused, the tab gave every new file a licence
+		// the page did not have, or a notice named a licence no saved text
+		// carried. Run over the real writes, which wait for each other.
+		function setUp( answers, deaf ) {
+			var state = { answers: answers, deaf: deaf,
+				licenses: [ { data: 'self|cc-by-sa-4.0', label: 'Own' },
+					{ data: 'PD-USGov', label: 'PD-USGov' },
+					{ data: 'self|cc-zero', label: 'CC0' } ],
+				presets: [ { name: 'Default', isDefault: true,
+					meta: { license: 'self|cc-by-sa-4.0' } },
+				{ name: 'NASA archive', meta: { license: 'PD-USGov' } },
+				{ name: 'Scans', meta: { license: 'self|cc-zero' } } ] };
+			state.h = presetsPageHarness( state );
+			return state;
+		}
+		// The default a new file is given in the tab, the one a reload reads,
+		// what was said and how many edits were sent.
+		function after( state ) {
+			function named( list ) {
+				return list.filter( function ( preset ) {
+					return preset.isDefault;
+				} ).map( function ( preset ) {
+					return preset.name + ' ' + preset.meta.license;
+				} ).join( ', ' );
+			}
+			return state.h.settled().then( function () {
+				return { tab: named( state.presets ), page: named( state.h.page() ),
+					said: state.notices.slice(), sent: state.edits.length };
+			} );
+		}
+		function refusal( code ) {
+			return 'error: Your presets could not be saved (' + code + '), so the list ' +
+				'is as it was.';
+		}
+		var own = 'Default self|cc-by-sa-4.0',
+			card = setUp( [ 'protectedpage' ] ),
+			unsent, saved, list, across, stale, unsure;
+		// On the card, the second press before the first is answered.
+		card.h.press( 'card', 'PD-USGov', 'Make default' );
+		card.h.press( 'card', 'CC0', 'Make default' );
+		return after( card ).then( function ( got ) {
+			assert.deepStrictEqual( got, { tab: own, page: own,
+				said: [ refusal( 'protectedpage' ) ], sent: 1 },
+			'THE BUG: refused twice, the tab kept PD-USGov, which the page never had' );
+			// Let go once answered, so a later press is saved.
+			card.h.press( 'card', 'CC0', 'Make default' );
+			return after( card );
+		} ).then( function ( got ) {
+			assert.deepStrictEqual( got, { tab: 'Default self|cc-zero', page: 'Default self|cc-zero',
+				said: [ refusal( 'protectedpage' ), 'notice: New files will be given CC0.' ],
+				sent: 2 }, 'a press after the answer is a change of its own' );
+			// The first never reached Commons, and the read says so.
+			unsent = setUp( [ 'unsent' ] );
+			unsent.h.press( 'card', 'PD-USGov', 'Make default' );
+			unsent.h.press( 'card', 'CC0', 'Make default' );
+			return after( unsent );
+		} ).then( function ( got ) {
+			assert.deepStrictEqual( got, { tab: own, page: own, said: [ refusal( 'http' ) ],
+				sent: 1 }, 'THE BUG: it said CC0, and the page and the tab kept CC BY-SA' );
+			// The first saved.
+			saved = setUp( [ 'ok' ] );
+			saved.h.press( 'card', 'PD-USGov', 'Make default' );
+			saved.h.press( 'card', 'CC0', 'Make default' );
+			return after( saved );
+		} ).then( function ( got ) {
+			assert.deepStrictEqual( got, { tab: 'Default PD-USGov', page: 'Default PD-USGov',
+				said: [ 'notice: New files will be given PD-USGov.' ], sent: 1 },
+			'saved, and the press that came while it was out left alone' );
+			// In the presets list.
+			list = setUp( [ 'protectedpage' ] );
+			list.h.press( 'list', 'NASA archive', 'Make default' );
+			list.h.press( 'list', 'Scans', 'Make default' );
+			return after( list );
+		} ).then( function ( got ) {
+			assert.deepStrictEqual( got, { tab: own, page: own,
+				said: [ refusal( 'protectedpage' ) ], sent: 1 },
+			'THE BUG: NASA archive stayed the default in the tab only' );
+			list.h.press( 'list', 'Scans', 'Make default' );
+			return after( list );
+		} ).then( function ( got ) {
+			assert.deepStrictEqual( [ got.tab, got.page, got.said[ 1 ], got.sent ],
+				[ 'Scans self|cc-zero', 'Scans self|cc-zero',
+					'notice: New files will start from Scans.', 2 ], 'let go there too' );
+			// One of each. The card writes the licence of whatever is the
+			// default when it is pressed, which the list had just moved.
+			across = setUp( [ 'ratelimited' ] );
+			across.h.press( 'list', 'NASA archive', 'Make default' );
+			across.h.press( 'card', 'CC0', 'Make default' );
+			return after( across );
+		} ).then( function ( got ) {
+			assert.deepStrictEqual( [ got, across.presets[ 1 ].meta.license ], [ { tab: own,
+				page: own, said: [ refusal( 'ratelimited' ) ], sent: 1 }, 'PD-USGov' ],
+			'THE BUG: NASA archive was given CC0, and the notice said new files would be' );
+			// Let go after a refusal that sent nothing.
+			stale = setUp( [] );
+			stale.h.at.stale = true;
+			stale.h.press( 'card', 'PD-USGov', 'Make default' );
+			return after( stale ).then( function () {
+				stale.h.press( 'card', 'CC0', 'Make default' );
+				return after( stale );
+			} );
+		} ).then( function ( got ) {
+			assert.deepStrictEqual( [ got.tab, got.said.length, got.sent ], [ own, 2, 0 ],
+				'each press is answered, though nothing is sent' );
+			// And after a save nobody could confirm, which the next one finds.
+			unsure = setUp( [ 'lost' ], 1 );
+			unsure.h.press( 'card', 'PD-USGov', 'Make default' );
+			return after( unsure ).then( function () {
+				unsure.h.press( 'card', 'CC0', 'Make default' );
+				return after( unsure );
+			} );
+		} ).then( function ( got ) {
+			assert.deepStrictEqual( [ got.tab, got.page, got.said.length, got.said[ 1 ], got.sent ],
+				[ 'Default self|cc-zero', 'Default self|cc-zero', 2,
+					'notice: New files will be given CC0.', 2 ],
+				'let go after a save nobody could confirm, which the next press finds' );
+		} );
 	} );
 
 t( 'files dropped anywhere in the workspace are taken, not opened', function () {
@@ -15153,6 +15580,7 @@ function presetEditorHarness( state ) {
 		'    $ = stand.$, dlg = { $listHead: stand.$(), $stickyPanels: stand.$() },',
 		'    presets = state.presets, dialog = { refreshPresetPanels: stand.redraw },',
 		'    CUSTOM_LICENSE = lib.CUSTOM_LICENSE, TEMPLATES = lib.TEMPLATES,',
+		'    UNANSWERED = lib.UNANSWERED,',
 		'    presetFromMeta = lib.presetFromMeta, customLicence = lib.customLicence,',
 		'    syncDescriptionFields = lib.syncDescriptionFields,',
 		'    descriptionList = lib.descriptionList, blankDescriptions = lib.blankDescriptions,',
@@ -16088,6 +16516,14 @@ ta( 'an edit whose answer was lost does not lock the tab out of its own page', f
 	// changed somewhere else, and nothing more was saved on it until a reload.
 	// The page is read first now, and only an edit that is provably this
 	// tab's own is taken for it.
+	//
+	// Changed on purpose on 2026-10-25. The page is read at once, in the turn
+	// of the edit whose answer was lost, so an edit that landed is answered
+	// as saved where this test used to expect it refused with http. Only an
+	// edit nobody could confirm, the read unanswered too, is refused, with
+	// UNANSWERED, and the next change asks again. The cases that change the
+	// page elsewhere after the lost edit leave that first read unanswered, so
+	// that it is still the next change that has to see them.
 	var settingsTitle = 'User:Someone/commons-batch-uploader-settings.json',
 		presetsTitle = 'User:Someone/commons-batch-uploader-presets.json',
 		changed = /^refused: your settings page was changed somewhere else/;
@@ -16107,14 +16543,16 @@ ta( 'an edit whose answer was lost does not lock the tab out of its own page', f
 		return ownPagesHarness( wiki );
 	}
 	// Three boxes ticked one after another on a settings page at revision
-	// 100, the first edit answered as `trouble` says, and between the first
-	// and the second whatever `meanwhile` does on the wiki.
-	function three( trouble, meanwhile ) {
+	// 100, the first edit answered as `trouble` says, between the first
+	// and the second whatever `meanwhile` does on the wiki, and the first
+	// `unread` reads made once the page is loaded left unanswered.
+	function three( trouble, meanwhile, unread ) {
 		var wiki = { lastRev: 100, pages: {}, indent: true },
 			results = [],
 			h = given( wiki, trouble );
 		wiki.pages[ settingsTitle ] = { rev: 100, text: '{"showLog":false}' };
 		return outcome( h.loadSettings() ).then( function () {
+			wiki.deaf = unread || 0;
 			h.settings().showLog = true;
 			return outcome( h.saveSettings() );
 		} ).then( function ( result ) {
@@ -16166,7 +16604,9 @@ ta( 'an edit whose answer was lost does not lock the tab out of its own page', f
 	}
 
 	return three( { lost: [ 1 ] } ).then( function ( got ) {
-		assert.deepStrictEqual( got, { results: [ 'refused: http', 'saved', 'saved' ],
+		// Answered as saved, which it was. It said refused with http until
+		// 2026-10-25.
+		assert.deepStrictEqual( got, { results: [ 'saved', 'saved', 'saved' ],
 			over: [ 100, 101, 102 ], page: [ true, false, false ] },
 		'THE BUG: its own edit was taken for a change made elsewhere' );
 		// Lost on the way, the edit never landed, and the tab knew the latest.
@@ -16177,7 +16617,7 @@ ta( 'an edit whose answer was lost does not lock the tab out of its own page', f
 			'an edit that never landed leaves the revision the tab read' );
 		return created( { lost: [ 1 ] } );
 	} ).then( function ( got ) {
-		assert.deepStrictEqual( got, { results: [ 'refused: http', 'saved' ],
+		assert.deepStrictEqual( got, { results: [ 'saved', 'saved' ],
 			sent: [ [ 1, undefined ], [ undefined, 6 ] ], names: [ 'Default', 'Old Port' ] },
 		'THE BUG: a page it had created was taken for one created elsewhere' );
 		return created( { unsent: [ 1 ] } );
@@ -16189,34 +16629,206 @@ ta( 'an edit whose answer was lost does not lock the tab out of its own page', f
 			var mine = wiki.pages[ settingsTitle ].text;
 			elsewhere( wiki, '{"showLog":true,"theme":"dark"}' );
 			elsewhere( wiki, mine );
-		} );
+		}, 1 );
 	} ).then( function ( got ) {
 		assert.ok( changed.test( got.results[ 1 ] ) && changed.test( got.results[ 2 ] ) &&
 			got.over.length === 1, 'two edits in another tab are a change made elsewhere' );
 		// Instead of the lost edit, by another tab of the same account.
 		return three( { unsent: [ 1 ] }, function ( wiki ) {
 			elsewhere( wiki, '{"showLog":false,"theme":"dark"}' );
-		} );
+		}, 1 );
 	} ).then( function ( got ) {
 		assert.ok( changed.test( got.results[ 1 ] ) && got.over.length === 1,
 			'an edit by the same account that says something else is not written over' );
 		// What this tab sent, but saved by somebody else.
 		return three( { unsent: [ 1 ] }, function ( wiki ) {
 			elsewhere( wiki, wiki.edits[ 0 ].text, 'Somebody else' );
-		} );
+		}, 1 );
 	} ).then( function ( got ) {
 		assert.ok( changed.test( got.results[ 1 ] ) && got.over.length === 1,
 			'nor is an edit by another account' );
 		// And while the page cannot be read either, nothing is sent blindly.
-		return three( { lost: [ 1 ] }, function ( wiki ) {
-			wiki.deaf = 1;
-		} );
+		// The read made at once and the one before the second change go
+		// unanswered. The first edit is refused as unknown, not as http.
+		return three( { lost: [ 1 ] }, null, 2 );
 	} ).then( function ( got ) {
 		assert.deepStrictEqual( [ got.results, got.over ],
-			[ [ 'refused: http', 'refused: http', 'saved' ], [ 100, 101 ] ],
+			[ [ 'refused: ' + lib.UNANSWERED, 'refused: http', 'saved' ], [ 100, 101 ] ],
 			'unread, the page is asked again with the next change' );
 	} );
 } );
+
+ta( 'a preset change whose answer was lost is not called refused when the page holds it',
+	function () {
+		// Found 2026-10-25. An edit of the presets page that Commons saved,
+		// whose answer was lost, was taken back as refused. A deleted preset
+		// came back on screen under a notice saying the list was as it was,
+		// while the page had lost it, and the next reload took it away again.
+		// A new default stayed the old one in the tab and not on the page.
+		// The page is read at once now, and what it says is what is shown.
+		function setUp( answers, deaf ) {
+			var state = { answers: answers, deaf: deaf,
+				licenses: [ { data: 'self|cc-by-sa-4.0', label: 'Own' },
+					{ data: 'PD-USGov', label: 'PD-USGov' } ],
+				presets: [ { name: 'Default', isDefault: true,
+					meta: { license: 'self|cc-by-sa-4.0' } },
+				{ name: 'Museo Alejandro Otero', meta: { categories: [ 'Museo Alejandro Otero' ] } },
+				{ name: 'NASA archive', meta: { license: 'PD-USGov' } } ] };
+			state.h = presetsPageHarness( state );
+			return state;
+		}
+		function names( list ) {
+			return list.map( function ( preset ) {
+				return preset.name + ( preset.isDefault ? '*' : '' );
+			} ).join( ', ' );
+		}
+		// The presets in the tab and on the page, what was said, how many
+		// edits went, and whether the tab still has a question for the page.
+		function after( state ) {
+			return state.h.settled().then( function () {
+				return { tab: names( state.presets ), page: names( state.h.page() ),
+					said: state.notices.slice(), sent: state.edits.length,
+					asking: !!state.h.at.lost, stale: state.h.at.stale };
+			} );
+		}
+		var all = 'Default*, Museo Alejandro Otero, NASA archive',
+			gone = 'Default*, NASA archive',
+			moved = 'Default, Museo Alejandro Otero, NASA archive*',
+			unsure = 'warn: Your presets may not have been saved (' + lib.UNANSWERED +
+				'). This tab keeps them as they are, and they go with the next change ' +
+				'you save.',
+			landed = setUp( [ 'lost' ] ),
+			made, unsent, changed, unknown, lostOnTheWay;
+		landed.h.press( 'list', 'Museo Alejandro Otero', 'trash' );
+		return after( landed ).then( function ( got ) {
+			assert.deepStrictEqual( got, { tab: gone, page: gone,
+				said: [ 'notice: Deleted Museo Alejandro Otero. ' ], sent: 1, asking: false,
+				stale: false }, 'THE BUG: put back on screen as refused, and gone from the page' );
+			made = setUp( [ 'lost' ] );
+			made.h.press( 'list', 'NASA archive', 'Make default' );
+			return after( made );
+		} ).then( function ( got ) {
+			assert.deepStrictEqual( [ got.tab, got.page, got.said ], [ moved, moved,
+				[ 'notice: New files will start from NASA archive.' ] ],
+			'THE BUG: the tab kept the old default, the page had the new one' );
+			// Never on the page, it was refused, and is put back as before.
+			unsent = setUp( [ 'unsent' ] );
+			unsent.h.press( 'list', 'Museo Alejandro Otero', 'trash' );
+			return after( unsent );
+		} ).then( function ( got ) {
+			assert.deepStrictEqual( got, { tab: all, page: all, said: [ 'error: Your presets ' +
+				'could not be saved (http), so the list is as it was.' ], sent: 1, asking: false,
+			stale: false }, 'never on the page, it is refused and put back as before' );
+			// Saved, and changed by another tab before the page could be read.
+			changed = setUp( [ 'lost then changed' ] );
+			changed.h.press( 'list', 'Museo Alejandro Otero', 'trash' );
+			return after( changed );
+		} ).then( function ( got ) {
+			assert.deepStrictEqual( [ got.tab, got.sent, got.stale, got.said.length ],
+				[ all, 1, true, 1 ], 'a change made elsewhere is not taken for this one' );
+			assert.ok( /^error: Your presets could not be saved \(your presets page was changed somewhere else/
+				.test( got.said[ 0 ] ), got.said[ 0 ] );
+			// Nobody can say, the read unanswered too. Kept and drawn, said to
+			// be unsure, not refused and not announced, and the next change
+			// asks first. This one had landed.
+			unknown = setUp( [ 'lost' ], 1 );
+			unknown.h.press( 'list', 'Museo Alejandro Otero', 'trash' );
+			return after( unknown );
+		} ).then( function ( got ) {
+			assert.deepStrictEqual( got, { tab: gone, page: gone, said: [ unsure ], sent: 1,
+				asking: true, stale: false }, 'kept, said to be unsure, and asked about again' );
+			assert.deepStrictEqual( unknown.h.shown( 'list' ), [ 'Default', 'NASA archive' ],
+				'and the list is drawn as the tab holds it' );
+			unknown.h.press( 'list', 'NASA archive', 'Make default' );
+			return after( unknown );
+		} ).then( function ( got ) {
+			assert.deepStrictEqual( [ got.tab, got.page, got.said[ 1 ], got.sent, got.asking ],
+				[ 'Default, NASA archive*', 'Default, NASA archive*',
+					'notice: New files will start from NASA archive.', 2, false ],
+				'the next change finds it on the page and is written over it' );
+			// And this one never reached Commons. It goes with the next change.
+			lostOnTheWay = setUp( [ 'unsent' ], 1 );
+			lostOnTheWay.h.press( 'list', 'Museo Alejandro Otero', 'trash' );
+			return after( lostOnTheWay ).then( function ( first ) {
+				assert.deepStrictEqual( [ first.tab, first.page, first.said ],
+					[ gone, all, [ unsure ] ], 'kept here, though the page never had it' );
+				lostOnTheWay.h.press( 'list', 'NASA archive', 'Make default' );
+				return after( lostOnTheWay );
+			} );
+		} ).then( function ( got ) {
+			assert.deepStrictEqual( [ got.tab, got.page, got.sent ],
+				[ 'Default, NASA archive*', 'Default, NASA archive*', 2 ],
+				'and it goes with the next change' );
+			// A change made while the lost one is being asked about waits for
+			// the answer, and is sent over the revision the read found.
+			var behind = setUp( [ 'lost' ] );
+			behind.h.press( 'list', 'Museo Alejandro Otero', 'trash' );
+			behind.h.press( 'list', 'NASA archive', 'trash' );
+			return after( behind ).then( function ( both ) {
+				assert.deepStrictEqual( [ both.tab, both.page, both.said, behind.edits.map(
+					function ( edit ) {
+						return edit.baserevid;
+					} ) ], [ 'Default*', 'Default*', [ 'notice: Deleted Museo Alejandro Otero. ',
+					'notice: Deleted NASA archive. ' ], [ 1000, 1001 ] ],
+				'one write at a time, the second over the revision the read found' );
+			} );
+		} ).then( function () {
+			// The licence list on the settings page goes through the same
+			// writes. Kept as well, and said to be unsure.
+			var licences = { settingsOk: false, settingsCode: lib.UNANSWERED, presetsOk: true,
+				settings: { licenses: [ { data: 'PD-USGov', label: 'PD-USGov' },
+					{ data: 'Cc-by-4.0', label: 'CC BY 4.0' } ] },
+				presets: [ { name: 'Default', isDefault: true, meta: { license: 'PD-USGov' } } ] };
+			licenceListHarness( licences )();
+			licences.buttons.filter( function ( button ) {
+				return button.config.title === 'Remove from the list';
+			} )[ 0 ].press();
+			while ( licences.waiting.length ) {
+				licences.waiting.shift()();
+			}
+			assert.deepStrictEqual( [ licences.settings.licenses.map( function ( item ) {
+				return item.data;
+			} ), licences.notices ], [ [ 'PD-USGov' ], [ { type: 'warn',
+				text: 'Your licence list may not have been saved (' + lib.UNANSWERED + '). ' +
+					'This tab keeps it as it is, and it goes with the next change you save.' } ] ],
+			'not put back, and no Undo offered for a removal nobody can confirm' );
+
+			// And the settings panel's own saves say so beside the form.
+			var source = fs.readFileSync(
+				path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+				a = source.indexOf( '\t\tfunction scheduleSave( now ) {' ),
+				b = source.indexOf( '\t\t[ themeInput, showLog, showAllFields,', a );
+			assert.ok( a !== -1 && b > a, 'could not cut scheduleSave' );
+			function label( code ) {
+				var labels = [],
+					refused = jqDeferred();
+				new Function( 'labels', 'answer', 'UNANSWERED', [
+					'var settingsTimer = null,',
+					'    settingsSaved = { setLabel: function ( text ) { labels.push( text ); } };',
+					'function setTimeout( fn ) { fn(); }',
+					'function clearTimeout() {}',
+					'function settingsPage() { return "User:Someone/settings.json"; }',
+					'function saveSettings() { return answer; }',
+					source.slice( a, b ),
+					'scheduleSave( true );'
+				].join( '\n' ) )( labels, refused.promise(), lib.UNANSWERED );
+				refused.reject( code );
+				return new Promise( function ( done ) {
+					setTimeout( function () {
+						done( labels );
+					}, 0 );
+				} );
+			}
+			return label( lib.UNANSWERED ).then( function ( labels ) {
+				assert.deepStrictEqual( labels, [ 'Not saved yet…',
+					'Perhaps not saved: ' + lib.UNANSWERED ], 'not called a failure' );
+				return label( 'protectedpage' );
+			} ).then( function ( labels ) {
+				assert.deepStrictEqual( labels, [ 'Not saved yet…',
+					'Could not save: protectedpage' ], 'while a refusal still is' );
+			} );
+		} );
+	} );
 
 t( 'with no preset to apply the toolbar does not offer an empty list of them', function () {
 	// Asked on 2026-10-23: with no presets, why is an empty list of them
@@ -25707,6 +26319,7 @@ function saveOrHarness( answer ) {
 	var state = { undone: 0, done: 0, redrawn: 0, notices: [] };
 	state.run = new Function( 'state', 'answer', [
 		'function savePresets() { return answer; }',
+		'var UNANSWERED = ' + JSON.stringify( lib.UNANSWERED ) + ';',
 		'var dialog = { refreshPresetPanels: function () { state.redrawn++; } };',
 		'var mw = { notify: function ( text, opts ) {',
 		'	state.notices.push( { text: String( text ), type: opts && opts.type } ); } };',

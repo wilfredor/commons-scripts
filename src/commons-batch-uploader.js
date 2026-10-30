@@ -10829,6 +10829,15 @@
 		} );
 	}
 
+	/*
+	 * What a write of either page is refused with when its edit got no answer
+	 * and neither did the read made at once to find out whether it landed, see
+	 * writeOwnPage(). Nobody can say then whether the page holds the change, so
+	 * it is neither taken back nor announced, and the next write asks first.
+	 */
+	var UNANSWERED = 'Commons did not answer, not even when asked whether the ' +
+		'edit had landed';
+
 	/**
 	 * Write one of the two pages this tool keeps in the user's space, but only
 	 * over the revision this tab read there or wrote itself.
@@ -10853,8 +10862,10 @@
 	 * @param {Object} at What is known about the page, see settingsAt
 	 * @param {Function} text Gives the text to write, once it is its turn
 	 * @param {string} summary
-	 * @return {jQuery.Promise} rejected with a sentence when the page was
-	 *  changed elsewhere, otherwise with the code Commons gave
+	 * @return {jQuery.Promise} resolved once the edit is on the page, its answer
+	 *  lost or not, rejected with a sentence when the page was changed
+	 *  elsewhere, with UNANSWERED when nothing could be learnt of an edit whose
+	 *  answer was lost, otherwise with the code Commons gave
 	 */
 	function writeOwnPage( at, text, summary ) {
 		// One sentence with no full stop inside, since it is shown in brackets
@@ -10870,13 +10881,17 @@
 		 * revision before it. The next change was sent over that revision,
 		 * refused as a conflict with the tab's own edit, and the page was
 		 * said to have been changed somewhere else, so nothing more could be
-		 * saved on it until a reload. So the page is read before the next
-		 * edit. Its latest revision is taken as this tab's own only when it
-		 * is by this account, comes straight after the revision the lost edit
-		 * was sent over and holds what was sent, read as JSON because Commons
-		 * stores the page indented its own way. The revision the tab knew,
+		 * saved on it until a reload. So the page is read at once, and again
+		 * before the next edit when that read got no answer either. Its latest
+		 * revision is taken as this tab's own only when it is by this account,
+		 * comes straight after the revision the lost edit was sent over and
+		 * holds what was sent, read as JSON because Commons stores the page
+		 * indented its own way. The revision the tab knew,
 		 * still the latest, means the edit never landed. Anything else is a
 		 * change made elsewhere. Nothing is sent again by itself.
+		 *
+		 * @return {jQuery.Promise} resolved with whether the edit is this
+		 *  tab's own and on the page
 		 */
 		function settle() {
 			return api.get( {
@@ -10885,7 +10900,7 @@
 			} ).then( function ( data ) {
 				var page = ( ( data.query || {} ).pages || [] )[ 0 ] || {},
 					latest = ( page.revisions || [] )[ 0 ] || {},
-					same;
+					same, own;
 				try {
 					same = JSON.stringify( JSON.parse(
 						( ( latest.slots || {} ).main || {} ).content ) ) ===
@@ -10894,13 +10909,15 @@
 					// Not JSON, or not there to be read, so not what was sent.
 					same = false;
 				}
-				if ( !page.missing && same && latest.user === mw.config.get( 'wgUserName' ) &&
-					( latest.parentid || 0 ) === ( at.rev || 0 ) ) {
+				own = !page.missing && same && latest.user === mw.config.get( 'wgUserName' ) &&
+					( latest.parentid || 0 ) === ( at.rev || 0 );
+				if ( own ) {
 					at.rev = latest.revid;
 				} else if ( page.missing ? !!at.rev : latest.revid !== at.rev ) {
 					at.stale = true;
 				}
 				at.lost = null;
+				return own;
 			} );
 		}
 		function write() {
@@ -10933,9 +10950,22 @@
 					at.stale = true;
 					code = changed;
 				} else if ( !code || code === 'http' || /^(0|5\d\d)$/.test( String( code ) ) ) {
-					// No answer, so the edit may be on the page or not. See
-					// settle(), which the next write asks first.
+					// No answer, so the edit may be on the page or not, and the
+					// page is read at once, in this write's turn, so that a write
+					// waiting behind it still sends what the tab holds once the
+					// answer is in. Found 2026-10-25. It was read only before the
+					// next write, and the caller took the edit for one refused. A
+					// preset deleted that way was put back on screen under a
+					// notice saying the list was as it was, while the page had
+					// lost it, and the next reload took it away again.
 					at.lost = edit.text;
+					return settle().then( function ( own ) {
+						if ( !own ) {
+							return $.Deferred().reject( at.stale ? changed : code ).promise();
+						}
+					}, function () {
+						return $.Deferred().reject( UNANSWERED ).promise();
+					} );
 				}
 				return $.Deferred().reject( code ).promise();
 			} );
@@ -10970,6 +11000,14 @@
 	 */
 	function saveSettingsOr( undo, done ) {
 		return saveSettings().then( done || function () {}, function ( code ) {
+			// Kept, as savePresetsOr() keeps a preset whose save nobody can
+			// confirm. The list is on screen as it is already.
+			if ( code === UNANSWERED ) {
+				mw.notify( 'Your licence list may not have been saved (' + code +
+					'). This tab keeps it as it is, and it goes with the next ' +
+					'change you save.', { type: 'warn' } );
+				return;
+			}
 			undo();
 			// The list in Settings and every licence box on the rows.
 			refreshLicenseOptions();
@@ -11688,13 +11726,23 @@
 	 */
 	function savePresetsOr( undo, done ) {
 		return savePresets().then( done || function () {}, function ( code ) {
-			undo();
+			// A change nobody could confirm may be on the page, see
+			// UNANSWERED. Found 2026-10-25. Taken back and called refused, a
+			// change Commons had saved was gone from the screen and still on
+			// the page. So such a change is kept and drawn, and said to be
+			// unsure rather than refused.
+			var unknown = code === UNANSWERED;
+			if ( !unknown ) {
+				undo();
+			}
 			if ( dialog && dialog.refreshPresetPanels ) {
 				dialog.refreshPresetPanels();
 			}
-			mw.notify( 'Your presets could not be saved (' +
+			mw.notify( unknown ? 'Your presets may not have been saved (' + code +
+				'). This tab keeps them as they are, and they go with the next ' +
+				'change you save.' : 'Your presets could not be saved (' +
 				( code || 'no answer from Commons' ) + '), so the list is as ' +
-				'it was.', { type: 'error' } );
+				'it was.', { type: unknown ? 'warn' : 'error' } );
 		} );
 	}
 
@@ -12297,8 +12345,8 @@
 	}
 
 	/*
-	 * Whether restoreAllRemoved() is putting files back, so that each of them
-	 * leaves the name check, the summary and the queue to it.
+	 * Whether restoreAllRemoved() or addFiles() is putting files back, so that
+	 * each of them leaves the name check, the summary and the queue to it.
 	 */
 	var restoringMany = false;
 
@@ -15566,6 +15614,8 @@
 			already = 0,
 			mended = 0,
 			unread = 0,
+			// Files whose removal could still be undone, put back by this call.
+			restored = 0,
 			// Where a new file goes in the list, kept on its record because
 			// the database gives the records back in another order, see
 			// inListOrder(). After every file listed and every file whose
@@ -15598,18 +15648,33 @@
 				mended++;
 				return;
 			}
-			if ( !listed.length && byPending[ id ] && restoreRemoved( byPending[ id ] ) ) {
-				var back = jobs.filter( function ( j ) {
-					return j.identity === id;
-				} )[ 0 ];
-				if ( back ) {
-					blobs[ back.id ] = file;
-					keepBytes( back );
-					if ( rows[ back.id ] ) {
-						rows[ back.id ].refreshStatus();
-					}
-					return;
+			// Put back where it stood, leaving the name check, the summary and
+			// the queue to the end of the call, as restoreAllRemoved() leaves
+			// them to the end of an Undo. Found 2026-10-25. Each file put back
+			// checked every name, drew the summary and woke the queue, which
+			// drew it again, so a thousand files binned together and dragged
+			// straight back in drew the summary two thousand times over a list
+			// growing back from one, and the page stood still for seconds. The
+			// job is read from its entry, which putting it back takes away.
+			var pending = !listed.length && byPending[ id ] ?
+					pendingUndo[ byPending[ id ] ] : null,
+				back = false;
+			if ( pending ) {
+				restoringMany = true;
+				try {
+					back = restoreRemoved( byPending[ id ] );
+				} finally {
+					restoringMany = false;
 				}
+			}
+			if ( back ) {
+				blobs[ pending.job.id ] = file;
+				keepBytes( pending.job );
+				if ( rows[ pending.job.id ] ) {
+					rows[ pending.job.id ].refreshStatus();
+				}
+				restored++;
+				return;
 			}
 			if ( job && blobs[ job.id ] ) {
 				// Already listed, and its bytes are already in hand. Choosing
@@ -15683,6 +15748,12 @@
 			keepBytes( job );
 			keepStorage();
 		} );
+		// Once every file is back, so that a pair binned together is seen
+		// whole, and before the summary counts what is held and the queue
+		// looks at the list, both of which follow below.
+		if ( restored ) {
+			markNameClashes( jobs );
+		}
 
 		// The callback is wrapped on purpose, rather than appendRow being handed
 		// to forEach. forEach gives its callback the index within the array it
@@ -17589,6 +17660,12 @@
 						if ( !preset || preset.meta.license === item.data ) {
 							return;
 						}
+						// Nor while another change of the default is out, see
+						// movingDefault.
+						if ( movingDefault ) {
+							return;
+						}
+						movingDefault = true;
 						var wasLicense = preset.meta.license,
 							wasCustom = preset.meta.licenseCustom;
 						preset.meta.license = item.data;
@@ -17603,6 +17680,8 @@
 							renderLicenses();
 							refreshPresetPanels();
 							mw.notify( 'New files will be given ' + item.label + '.' );
+						} ).always( function () {
+							movingDefault = false;
 						} );
 					} );
 				}
@@ -17654,6 +17733,21 @@
 			dlg.$licenses.append( $( '<div>' ).addClass( 'cbu-copy-actions' )
 				.append( add.$element ) );
 		}
+
+		/*
+		 * Whether a Make default is being saved, from the licence card or from
+		 * the presets list, which both change what a new file starts from.
+		 *
+		 * Found 2026-10-25. Neither is drawn again before the save answers, so
+		 * a Make default pressed on another row in that time took the default
+		 * the first press had set, and not yet saved, as the one to go back
+		 * to, and its own text was read once the first had been taken back.
+		 * With the first save refused, the tab kept a default the page never
+		 * had, or a notice named a licence no saved text carried. So one
+		 * change of the default at a time, held here because the card and the
+		 * list are drawn anew on every answer, and let go however it ends.
+		 */
+		var movingDefault = false;
 
 		function openLicenseEditor( item, index ) {
 			var fCode = new OO.ui.TextInputWidget( {
@@ -18071,6 +18165,12 @@
 						if ( was === preset ) {
 							return;
 						}
+						// Nor while another change of the default is out, see
+						// movingDefault.
+						if ( movingDefault ) {
+							return;
+						}
+						movingDefault = true;
 						makeDefault( preset );
 						savePresetsOr( function () {
 							if ( was ) {
@@ -18080,6 +18180,8 @@
 							refreshPresetPanels();
 							mw.notify( 'New files will start from ' +
 								preset.name + '.' );
+						} ).always( function () {
+							movingDefault = false;
 						} );
 					} );
 				}
@@ -18795,7 +18897,9 @@
 				saveSettings().then( function () {
 					settingsSaved.setLabel( 'Saved to ' + settingsPage() );
 				}, function ( code ) {
-					settingsSaved.setLabel( 'Could not save: ' + code );
+					// Not called a failure when nobody can say, see UNANSWERED.
+					settingsSaved.setLabel( ( code === UNANSWERED ? 'Perhaps not saved: ' :
+						'Could not save: ' ) + code );
 				} );
 			}, now ? 0 : 2000 );
 		}
@@ -20472,6 +20576,7 @@
 			// The object itself, so a test can say what Commons answered.
 			templateExistsCache: templateExistsCache,
 			CUSTOM_LICENSE: CUSTOM_LICENSE,
+			UNANSWERED: UNANSWERED,
 			parsePresets: parsePresets,
 			presetFromMeta: presetFromMeta,
 			applyPreset: applyPreset,
