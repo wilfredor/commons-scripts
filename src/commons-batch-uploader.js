@@ -448,7 +448,8 @@
 		// Which files were asked for by name when their attempt took the
 		// request off them, in memory only, so a reload starts with none.
 		// Here rather than in the attempt, because a hand unticking the box
-		// has to be able to take it back. See processJob().
+		// has to be able to take it back, and a press asking for the file
+		// again to give it back. See processJob() and attemptBeforePublish().
 		askedNow = {},
 		// The file the queue is waiting for before it publishes the next one.
 		// Held only so the log says it once instead of on every keystroke.
@@ -6235,6 +6236,20 @@
 					{}, job.meta.filename );
 				return { upload: { result: 'Poll' } };
 			}
+			// Refused in the answer to the request itself, which Commons gives
+			// before it queues anything, so this file is not on Commons. Said
+			// on the answer for processJob(), which keeps its mark on a file
+			// over ASYNC_BYTES refused any other way, since a refusal the check
+			// below brings back may be about the check and not the publish,
+			// which Commons' job queue may still put up. See publishBegan
+			// there. Found in review on 2026-10-25. A publish over 100 MiB
+			// refused for a protected name kept its mark until it was sent
+			// again, so the stash check never dropped its dead key, every
+			// reload asked whether it had landed, and its name was never
+			// checked again.
+			if ( result && result.error ) {
+				result.notQueued = true;
+			}
 			return $.Deferred().reject( code, result ).promise();
 		} ).then( function ( result ) {
 			var up = ( result && result.upload ) || {};
@@ -6909,7 +6924,21 @@
 				// five seconds. Starting it again at each landing would bring
 				// back the file sent again for ever, since a publish answered
 				// stashfailed drops the stash and sends the file every round.
-				job.publishFailures = ( job.publishFailures || 0 ) + 1;
+				//
+				// And only the failures about the file, which are what the bound
+				// below is for. Found in review on 2026-10-25. Every failure was
+				// counted, so a publish that had lost its answer four times, or
+				// been told four times that the wiki was read only while a
+				// datacentre was switched over, was stopped by the first storage
+				// hiccup it met afterwards, and the batch was published past it.
+				// After three such answers that hiccup waited three minutes. The
+				// others have a count of their own, so a line that goes on
+				// failing is still waited out longer each time.
+				if ( aboutTheFile ) {
+					job.publishFailures = ( job.publishFailures || 0 ) + 1;
+				} else {
+					job.publishLineFailures = ( job.publishLineFailures || 0 ) + 1;
+				}
 				// The publish call may have gone through before the connection
 				// died. Check before sending it again.
 				alreadyPublished( job ).then( function ( landed ) {
@@ -6929,8 +6958,8 @@
 						job.error = uploadErrorText( code, result, true );
 						setState( job, STATES.ERROR );
 					} else {
-						job.retryAt = Date.now() +
-							BACKOFF[ Math.min( job.publishFailures, BACKOFF.length ) - 1 ];
+						job.retryAt = Date.now() + BACKOFF[ Math.min( aboutTheFile ?
+							job.publishFailures : job.publishLineFailures, BACKOFF.length ) - 1 ];
 						job.publishNow = !!askedNow[ job.id ];
 						setState( job, fullyStashed( job ) ? STATES.STASHED : STATES.NEW );
 					}
@@ -6944,8 +6973,9 @@
 				setState( job, STATES.NEW );
 			} else {
 				// A publish the wiki refused in an answer of its own, which is
-				// not on Commons, unless it went to Commons' job queue.
-				if ( sent && !big && result && result.error ) {
+				// not on Commons, unless it went to Commons' job queue. One
+				// refused in the answer to its request did not, see publish().
+				if ( sent && result && result.error && ( !big || result.notQueued ) ) {
 					delete job.publishBegan;
 				}
 				// Not "sent again by itself" once the tries have run out.
@@ -7525,6 +7555,7 @@
 		job.attempts = 0;
 		// Asked for again, so its publish has its usual tries again too.
 		job.publishFailures = 0;
+		job.publishLineFailures = 0;
 		job.retryAt = 0;
 		job.error = null;
 		job.errorCode = null;
@@ -7576,6 +7607,7 @@
 			job.error = null;
 			job.attempts = 0;
 			job.publishFailures = 0;
+			job.publishLineFailures = 0;
 			setState( job, fullyStashed( job ) ? STATES.STASHED : STATES.NEW );
 			// It says "publish", so it publishes. Asking the user to press it
 			// and then press Publish as well is asking twice for one answer.
@@ -7872,14 +7904,43 @@
 		// commonest one. Found 2026-10-17. Twelve large photographs were ticked
 		// while three of them were still being sent ahead of time, and those
 		// three were called "already on the way", never asked for, and never
-		// published, while the files below them went first. Only a file being
-		// sent ahead of time. One whose publish is out is on its way already,
+		// published, while the files below them went first. Only a file whose
+		// publish has not left. One whose publish is out is on its way already,
 		// and asking for it again would publish it twice if that publish
 		// failed back to waiting.
-		if ( job.state === STATES.UPLOADING && prestashing[ job.id ] ) {
+		//
+		// That is a file being sent ahead of time, or one an attempt of the
+		// queue's own is sending or checking the stash of. Found in review on
+		// 2026-10-25. A file asked for by name was unticked while its attempt
+		// sent the bytes, then ticked and asked for again, and that press
+		// called it on its way. The attempt, told by the untick that nobody
+		// wanted the file, left it waiting on the server when the bytes
+		// landed, and only a third press sent it.
+		if ( ( job.state === STATES.UPLOADING && prestashing[ job.id ] ) ||
+			attemptBeforePublish( job ) ) {
 			asked.state = fullyStashed( job ) ? STATES.STASHED : STATES.NEW;
 		}
 		return eligible( asked );
+	}
+
+	/**
+	 * Whether this file is in an attempt of the queue's own that has not sent
+	 * its publish yet, with its bytes going up or its stash being checked.
+	 *
+	 * Such an attempt reads whether the file is still asked for from askedNow
+	 * when the bytes land, not from the row, so a press asks for it there.
+	 * See processJob(). A file being sent ahead of time has no such attempt,
+	 * and one whose publish has left is on its way already. The state is
+	 * asked as well as the handle, because an attempt puts its file back
+	 * before it gives its transport back, and a file put back is asked for on
+	 * its row like any other.
+	 *
+	 * @param {Object} job
+	 * @return {boolean}
+	 */
+	function attemptBeforePublish( job ) {
+		return ( job.state === STATES.UPLOADING || job.state === STATES.PUBLISHING ) &&
+			!!aborters[ job.id ] && !prestashing[ job.id ] && !publishSent[ job.id ];
 	}
 
 	/**
@@ -17081,8 +17142,17 @@
 				pump();
 				return;
 			}
+			// A file whose own attempt has not sent its publish yet is asked
+			// for where that attempt looks, see attemptBeforePublish(). Not on
+			// its row, where the request would outlive an attempt that stopped
+			// in error and send the file the moment the error was put right,
+			// with the queue waiting.
 			going.forEach( function ( job ) {
-				job.publishNow = true;
+				if ( attemptBeforePublish( job ) ) {
+					askedNow[ job.id ] = true;
+				} else {
+					job.publishNow = true;
+				}
 			} );
 			logEvent( 'publishing the ticked files', { files: going.length,
 				already: plan.already.length, held: held.length,

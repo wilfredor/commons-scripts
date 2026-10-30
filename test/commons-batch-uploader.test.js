@@ -714,6 +714,104 @@ ta( 'a publish Commons refused has its stash asked about like any other', functi
 	} );
 } );
 
+ta( 'a publish over 100 MiB refused in the answer to its request has its stash asked about like any other',
+	function () {
+		// Found in review on 2026-10-25. A publish over ASYNC_BYTES that
+		// Commons refused in the answer to the request itself, for a protected
+		// name or a block, before anything was queued, kept the mark that says
+		// it may be on Commons, since nothing told that refusal from one the
+		// check of Commons' job queue brings back. Every reload asked whether
+		// it had landed, its name was never checked again, and two days on
+		// its dead key was left alone by the stash check. The real publish()
+		// and pollUpload(), cut out of the source, under the real processJob.
+		var HOUR = 60 * 60 * 1000,
+			big = 150 * 1024 * 1024,
+			source = fs.readFileSync(
+				path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+		function cut( from, to ) {
+			var a = source.indexOf( from ),
+				b = source.indexOf( to, a );
+			assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+			return source.slice( a, b );
+		}
+		/*
+		 * Commons answering the request with `request` and its check with
+		 * `check`, an answer or a refusal given as [ code, result ].
+		 */
+		function published( id, size, request, check ) {
+			var job = { id: id, state: lib.STATES.STASHED, filekey: id.toUpperCase(), offset: 0,
+					stashedSize: size, attempts: 0, asked: [], meta: { filename: id + '.tif' } },
+				api = { postWithEditToken: function ( params ) {
+					var answer = params.checkstatus ? check : request;
+					job.asked.push( params.checkstatus ? 'check' :
+						'publish' + ( params.async ? ' async' : '' ) );
+					return Array.isArray( answer ) ?
+						fakeDeferred().reject( answer[ 0 ], answer[ 1 ] ).promise() :
+						fakeDeferred().resolve( answer ).promise();
+				} },
+				publish = new Function( 'api', '$', [
+					'function logEvent() {}',
+					'function buildWikitext() { return "page"; }',
+					'var setTimeout = function () {};',
+					cut( '\tvar ASYNC_BYTES = 100 * 1024 * 1024,',
+						'\t/**\n\t * How many bytes to put in one request.' ),
+					cut( '\tfunction publish( job, overWarnings ) {',
+						'\t/**\n\t * Warnings the user may legitimately wave through.' ),
+					'return publish;'
+				].join( '\n' ) )( api, { Deferred: fakeDeferred } );
+			processHarness( {
+				publish: publish,
+				alreadyPublished: function () {
+					return fakeDeferred().resolve( false ).promise();
+				}
+			} ).processJob( job );
+			return job;
+		}
+		function refusal( code ) {
+			return [ code, { error: { code: code, info: 'Refused: ' + code } } ];
+		}
+		var jobs = [
+			// Refused before Commons queued anything, so not on Commons.
+			published( 'protected', big, refusal( 'protectedpage' ) ),
+			published( 'blocked', big, refusal( 'blocked' ) ),
+			// Queued, and the check says the job failed. Kept as the rule says,
+			// since what was refused may have been only the check.
+			published( 'filtered', big, { upload: { result: 'Poll', stage: 'queued' } },
+				refusal( 'abusefilter-disallowed' ) ),
+			// A publish of this stash already running, which is a wait.
+			published( 'running', big, refusal( 'publishfailed' ), refusal( 'abusefilter-disallowed' ) ),
+			// The answer lost.
+			published( 'lost', big, [ 'http', { textStatus: 'error' } ] ),
+			// Under ASYNC_BYTES, as before.
+			published( 'small', 10, refusal( 'protectedpage' ) )
+		];
+		assert.deepStrictEqual( jobs.map( function ( job ) {
+			return job.id + ' ' + job.state + ( job.publishBegan ? ', marked' : '' ) + ' ' +
+				job.asked.join( '+' );
+		} ), [ 'protected error publish async', 'blocked error publish async',
+			'filtered error, marked publish async+check', 'running error, marked publish async+check',
+			'lost stashed, marked publish async', 'small error publish' ],
+		'THE BUG: a publish refused in the answer to its own request kept the mark' );
+		// Three days on, and Commons has cleared every stash.
+		var world = { now: Date.now() + 72 * HOUR, jobs: jobs },
+			q = stashAsker( world );
+		jobs.forEach( function ( job ) {
+			job.stashedAt = Date.now();
+		} );
+		q.ask();
+		assert.strictEqual( world.asks.length, 1, 'they are asked about' );
+		world.asks[ 0 ].answer.resolve( { query: { mystashedfiles: [] } } );
+		return eventually( function () {
+			return !q.asking();
+		}, 'the answer' ).then( function () {
+			assert.deepStrictEqual( jobs.map( function ( job ) {
+				return job.id + ' ' + job.filekey;
+			} ), [ 'protected null', 'blocked null', 'filtered FILTERED', 'running RUNNING',
+				'lost LOST', 'small null' ],
+			'THE BUG: its dead key was kept, while a publish that may be on Commons is left alone' );
+		} );
+	} );
+
 ta( 'a request to publish does not outlive a refusal of the bytes sent ahead', function () {
 	// Found in review on 2026-10-17. Publish counts a file whose bytes are
 	// still going up, and asks for it. When those bytes were then refused,
@@ -1213,11 +1311,13 @@ function processHarness( state ) {
 	state.states = [];
 	state.pumps = 0;
 	return new Function( 'state', 'lib', 'fakeDeferred', [
-		'var running = 0, aborters = {}, STATES = lib.STATES,',
+		// The handles of the attempts under way, which a test hands over, with
+		// publishSent, when a press has to see them. See pressHarness().
+		'var running = 0, aborters = state.aborters || {}, STATES = lib.STATES,',
 		// The EXIF reads still in flight, which fileForUpload waits for.
 		'    exifReading = {},',
 		// Which files have their publish request out, for beyondRecall().
-		'    publishSent = {},',
+		'    publishSent = state.publishSent || {},',
 		// Which files were asked for by name when their attempt began. A test
 		// hands its own over when a hand on the box has to reach it.
 		'    askedNow = state.askedNow || {},',
@@ -20354,6 +20454,131 @@ t( 'a file unticked by hand while processJob sends its bytes waits on the server
 			'with the queue running, or for a file nobody asked for by name, the bytes landing still publish it' );
 	} );
 
+t( 'a file unticked while processJob sends its bytes is asked for again by the next press',
+	function () {
+		// Found in review on 2026-10-25. With the queue waiting a file was
+		// ticked and "Publish the ticked files" pressed, and its own attempt
+		// sent the bytes. It was unticked, ticked again and asked for again,
+		// and that press called it on its way and asked nothing. The attempt,
+		// told by the untick that nobody wanted the file, left it waiting on
+		// the server when the bytes landed, and only a third press sent it.
+		// The real processJob, the real boxes and the real Publish with the
+		// queue it drives, sharing what an attempt holds.
+		var asked = {}, handles = {}, sent = {},
+			landing = {}, checking = null, published = [];
+		function file( id, extra ) {
+			var job = { id: id, state: lib.STATES.NEW, attempts: 0, ok: true, publishNow: true,
+				meta: { filename: id + '.jpg', description: 'a photograph', licence: 'cc' } };
+			Object.keys( extra || {} ).forEach( function ( key ) {
+				job[ key ] = extra[ key ];
+			} );
+			return job;
+		}
+		var a = file( 'a' ),
+			// Its publish is out when the press comes.
+			c = file( 'c', { state: lib.STATES.STASHED, filekey: 'KC', offset: 0, stashedSize: 10 } ),
+			// Its stash is being checked when the press comes.
+			d = file( 'd', { state: lib.STATES.STASHED, filekey: 'KD', offset: 0, stashedSize: 10 } ),
+			// Put back to wait by its attempt, which has not yet given back
+			// its transport when the press comes.
+			back = file( 'back', { state: lib.STATES.STASHED, filekey: 'KB', offset: 0,
+				stashedSize: 10, publishNow: false } ),
+			attempts = [ a, c, d ],
+			files = [ a, c, d, back ],
+			real = processHarness( { askedNow: asked, aborters: handles, publishSent: sent,
+				paused: true,
+				stash: function ( job ) {
+					landing[ job.id ] = fakeDeferred();
+					return landing[ job.id ].promise( { abort: function () {} } );
+				},
+				verifyStash: function ( job ) {
+					if ( job.id !== 'd' ) {
+						return fakeDeferred().resolve().promise();
+					}
+					checking = fakeDeferred();
+					return checking.promise();
+				},
+				publish: function ( job ) {
+					if ( job.id === 'c' ) {
+						return fakeDeferred().promise( { abort: function () {} } );
+					}
+					published.push( job.id );
+					return fakeDeferred().resolve( { upload: { result: 'Success',
+						filename: job.meta.filename } } ).promise();
+				} } ),
+			boxes = filterHarness( { jobs: files, askedNow: asked } ),
+			queue = { jobs: files, blobs: { a: true, c: true, d: true, back: true }, paused: true,
+				askedNow: asked, aborters: handles, publishSent: sent,
+				selected: function () {
+					return files.filter( function ( job ) {
+						return boxes.rows[ job.id ].check.isSelected();
+					} );
+				} },
+			press = pressHarness( queue );
+		boxes.redraw();
+		// Ticked, asked for by name, and each attempt under way.
+		attempts.forEach( function ( job ) {
+			boxes.rows[ job.id ].check.press();
+			real.processJob( job );
+		} );
+		assert.deepStrictEqual( [ a.state, c.state, d.state, asked ],
+			[ 'uploading', 'publishing', 'publishing', { a: true, c: true, d: true } ],
+			'each asked for by name, its attempt under way' );
+		// Each unticked while its attempt is under way, and ticked again.
+		attempts.forEach( function ( job ) {
+			boxes.rows[ job.id ].check.press();
+			boxes.rows[ job.id ].check.press();
+		} );
+		assert.deepStrictEqual( asked, {}, 'a tick alone asks for nothing' );
+
+		// The file whose bytes are going up, ticked alone.
+		boxes.rows.c.check.press();
+		boxes.rows.d.check.press();
+		assert.strictEqual( press.button().label, 'Publish 1 ticked file',
+			'THE BUG: the button did not count it, and the press did not send it' );
+		press.press();
+		assert.deepStrictEqual( queue.notices,
+			[ 'Publishing 1 ticked file. The rest of the queue is untouched.' ],
+			'THE BUG: it said the file was on its way up' );
+		assert.deepStrictEqual( [ asked, !!a.publishNow, queue.published, a.state ],
+			[ { a: true }, false, [], 'uploading' ],
+			'asked for where its attempt looks, not on the row, and no second transfer' );
+		landing.a.resolve( { filekey: 'KA', warnings: null } );
+		assert.deepStrictEqual( [ published, a.state, Object.keys( landing ) ], [ [ 'a' ], 'done', [ 'a' ] ],
+			'THE BUG: it waited on the server, asked for twice and told it was on its way' );
+
+		// A file whose stash its attempt is checking is asked for the same way,
+		// and goes once the stash is found whole.
+		boxes.rows.a.check.press();
+		boxes.rows.d.check.press();
+		queue.notices.length = 0;
+		press.press();
+		var pressed = [ queue.notices.slice(), asked.d, !!d.publishNow ];
+		checking.resolve();
+		assert.deepStrictEqual( [ pressed, published, d.state ],
+			[ [ [ 'Publishing 1 ticked file. The rest of the queue is untouched.' ], true, false ],
+				[ 'a', 'd' ], 'done' ], 'a file whose stash is being checked' );
+
+		// What must not change. A file whose publish is out is on its way, and
+		// asking for it again could publish it twice.
+		boxes.rows.d.check.press();
+		boxes.rows.c.check.press();
+		queue.notices.length = 0;
+		var label = press.button().label;
+		press.press();
+		assert.deepStrictEqual( [ label, queue.notices, asked.c, !!c.publishNow, c.state ],
+			[ 'Publish the ticked files', [ 'Those files are on their way up or published already.' ],
+				undefined, false, 'publishing' ], 'a publish already out is not asked for again' );
+		// And a file its attempt has put back, before that attempt has given
+		// back its transport, is asked for on its row, where the queue looks.
+		boxes.rows.c.check.press();
+		boxes.rows.back.check.press();
+		handles.back = function () {};
+		press.press();
+		assert.deepStrictEqual( [ !!back.publishNow, asked.back ], [ true, undefined ],
+			'a file put back is asked for as any other' );
+	} );
+
 t( 'a publish Commons refuses the same way every time stops after the usual tries',
 	function () {
 		// Found 2026-10-23. A publish refused with an error of the wiki's own,
@@ -20500,6 +20725,81 @@ t( 'a publish has its usual tries, whatever its own transfer spent before it', f
 	} } ).processJob( swift );
 	assert.ok( swift.state === lib.STATES.ERROR && /waits for you to press Retry/.test( swift.error ),
 		swift.error );
+} );
+
+t( 'a publish has its usual tries, whatever answers it lost before them', function () {
+	// Found in review on 2026-10-25. The count that stops a publish counted
+	// the failures it is not meant to stop on as well. A publish that had lost
+	// its answer four times, or been told four times that the wiki was read
+	// only while a datacentre was switched over, was stopped in error by the
+	// first storage hiccup it met afterwards, and with the batch published in
+	// order the files below it went past it. After three such answers that
+	// first hiccup waited three minutes where a first failure waits five
+	// seconds.
+	function publishing( answers ) {
+		var run = { answers: answers, went: [] };
+		run.h = processHarness( {
+			publish: function () {
+				var code = run.answers.shift();
+				return fakeDeferred().reject( code, code === 'http' ? {} : { error: { code: code,
+					info: 'An unknown error occurred in storage backend "local-swift-codfw".' } } )
+					.promise();
+			},
+			alreadyPublished: function () {
+				return fakeDeferred().resolve( false ).promise();
+			}
+		} );
+		run.job = { id: 'p', state: lib.STATES.STASHED, filekey: 'K', offset: 0, stashedSize: 10,
+			attempts: 0, publishNow: true, meta: { filename: 'P.jpg' } };
+		run.next = function () {
+			run.job.retryAt = 0;                  // the wait is over, as pump() finds it
+			var at = Date.now();
+			run.h.processJob( run.job );
+			run.went.push( run.job.state + ' ' + ( run.job.retryAt ?
+				Math.round( ( run.job.retryAt - at ) / 1000 ) : 0 ) );
+			return run.went[ run.went.length - 1 ];
+		};
+		while ( run.answers.length && run.job.state !== lib.STATES.ERROR ) {
+			run.next();
+		}
+		return run;
+	}
+	var dropped = publishing( [ 'http', 'http', 'http', 'http', 'backend-fail-internal' ] );
+	assert.deepStrictEqual( [ dropped.went, /sent again by itself/.test( dropped.job.error ) ],
+		[ [ 'stashed 5', 'stashed 15', 'stashed 60', 'stashed 180', 'stashed 5' ], true ],
+		'THE BUG: four lost answers and one storage hiccup stopped it' );
+	assert.deepStrictEqual( publishing( [ 'readonly', 'maxlag', '503', 'backend-fail-internal' ] ).went,
+		[ 'stashed 5', 'stashed 15', 'stashed 60', 'stashed 5' ],
+		'THE BUG: after three answers that the wiki was out of reach, a first hiccup waited three minutes' );
+
+	// What must not change. Each kind is waited out longer each time, and the
+	// fifth failure about the file stops it, however many the line had.
+	function stopped() {
+		return publishing( [ 'http', 'backend-fail-internal', 'ratelimited',
+			'backend-fail-internal', 'http', 'backend-fail-internal', '502',
+			'backend-fail-internal', 'http', 'backend-fail-internal' ] );
+	}
+	var both = stopped();
+	assert.deepStrictEqual( [ both.went, /waits for you to press Retry/.test( both.job.error ),
+		lib.serverStopped( both.job ) ], [ [ 'stashed 5', 'stashed 5', 'stashed 15', 'stashed 15',
+		'stashed 60', 'stashed 60', 'stashed 180', 'stashed 180', 'stashed 180', 'error 0' ], true, true ],
+	'a line that keeps failing waits longer each time, and the file stops at its own fifth' );
+	var line = publishing( [ 'http', 'http', 'ratelimited', 'http', 'readonly', 'http' ] );
+	assert.deepStrictEqual( [ line.went, line.job.publishNow ], [ [ 'stashed 5', 'stashed 15',
+		'stashed 60', 'stashed 180', 'stashed 180', 'stashed 180' ], true ],
+	'and one that never comes back is waited out for ever, still asked for' );
+	// Retry and "Publish anyway" ask for it again, and a lost answer then
+	// waits as a first one does.
+	var retried = stopped(),
+		forced = stopped(),
+		queue = runPump( { jobs: [ retried.job, forced.job ], paused: true, running: 0,
+			STATES: lib.STATES, blobs: {} } );
+	queue.sendAgain( retried.job );
+	queue.publishAnyway( forced.job );
+	[ retried, forced ].forEach( function ( run ) {
+		run.answers.push( 'http' );
+		assert.strictEqual( run.next(), 'stashed 5', 'a lost answer after asking again' );
+	} );
 } );
 
 t( 'nothing in the workspace is used before it is created', function () {
@@ -21539,6 +21839,9 @@ function runPump( state ) {
 		'    CONCURRENCY = 3, SETTLE_MS = 1500, STATES = state.STATES,',
 		'    blobs = state.blobs, settings = state.settings || {},',
 		'    dialog = null, pumpTimer = null, askedNow = state.askedNow || {},',
+		// The attempts of processJob() under way, which eligibleSoon() asks
+		// about. None, unless a test says otherwise.
+		'    aborters = state.aborters || {}, publishSent = state.publishSent || {},',
 		// Carried between calls, because saying it once is the whole point.
 		'    heldForOrder = state.heldForOrder || null,',
 		// Which files are being sent ahead of time. It is what tells an
@@ -23616,8 +23919,10 @@ t( 'the ticked files action is wired to that plan and to nothing else',
 		// sending the stopped ones again can take the ticks off them.
 		assert.ok( /publishPlan\( picked \|\| selectedJobs\(\), eligibleSoon, STATES,\s*publishInFlight \)/
 			.test( handler ), 'it acts on the ticked files, worked out by the tested plan' );
+		// Or asks the attempt that is sending it, see the press test beside
+		// the one about a file unticked while processJob sends its bytes.
 		assert.ok( /going = plan\.going/.test( handler ) &&
-			/going\.forEach\( function \( job \) \{[\s\S]{0,40}job\.publishNow = true/
+			/going\.forEach\( function \( job \) \{[\s\S]{0,120}job\.publishNow = true/
 				.test( handler ),
 			'and marks only what the plan says can go' );
 		assert.ok( !/paused = /.test( handler ),
@@ -23736,7 +24041,11 @@ function pressHarness( state ) {
 		'    upgradedElsewhere = !!state.upgradedElsewhere, settingsUnread = false,',
 		'    SETTLE_MS = 1500, STATES = lib.STATES, settings = {}, dialog = null,',
 		'    pumpTimer = null, heldForOrder = null, prestashing = {}, rows = {},',
-		'    publishedSinceStart = false, publishedThisRun = {}, askedNow = {},',
+		'    publishedSinceStart = false, publishedThisRun = {},',
+		// What the attempts of processJob() hold, which a test hands over from
+		// processHarness() when a press has to reach a real attempt.
+		'    askedNow = state.askedNow || {}, aborters = state.aborters || {},',
+		'    publishSent = state.publishSent || {},',
 		'    retryable = lib.retryable, stashNotFound = lib.stashNotFound,',
 		'    fullyStashed = lib.fullyStashed, plural = lib.plural,',
 		'    summaryText = lib.summaryText, DOUBLE_CLICK_MS = lib.DOUBLE_CLICK_MS,',
