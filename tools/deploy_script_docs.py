@@ -259,6 +259,12 @@ file is touched.
 # newest first, dated by when it went live.
 PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[User:Wilfredor/commons-batch-uploader|Batch upload]] that you may notice, newest first, one entry per version. A version is one save of the script on Commons, and its number is that save's place in the [[Special:History/User:Wilfredor/commons-batch-uploader.js|page history]]. From version 199 on, the tool gives its number in its log and in every report sent from it. Each entry links to the code of that version and to what changed in it. Before version 175 the changes were noted a day at a time, so each of those entries covers that day's versions. A new version reaches your browser after a hard reload, {{key press|Ctrl|Shift|R}}.
 
+== Version 199 ==
+30 October 2026 · [[Special:PermanentLink/1293688390|code]] · [[Special:Diff/1293670668/1293688390|changes]]
+* A Location you change in Edit code reaches the photograph even if you reload right after, instead of leaving the old coordinates in it.
+* A photograph whose coordinates change is sent again on its own, without waiting for another edit.
+* A category on a gallery line below a line that starts a comment is read, as Commons reads it.
+
 == Version 198 ==
 30 October 2026 · [[Special:PermanentLink/1293670668|code]] · [[Special:Diff/1291346026/1293670668|changes]]
 * Two "Make default" presses in a row, on the licence list or the presets list, no longer leave a default that was never saved.
