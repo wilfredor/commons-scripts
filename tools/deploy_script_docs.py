@@ -259,6 +259,11 @@ file is touched.
 # newest first, dated by when it went live.
 PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[User:Wilfredor/commons-batch-uploader|Batch upload]] that you may notice, newest first. A new version reaches your browser after a hard reload, {{key press|Ctrl|Shift|R}}.
 
+== 30 October 2026 ==
+* Two "Make default" presses in a row, on the licence list or the presets list, no longer leave a default that was never saved.
+* Files you remove and drag straight back in are put back without freezing the page.
+* A presets save whose answer was lost is no longer undone on screen when Commons did save it. When nobody can tell, the tool keeps your change, says it may not have been saved, and checks before the next save.
+
 == 24 October 2026 ==
 * A file that has nothing to copy yet has no copy button. It appears as soon as the file is described.
 * The "Copy from Commons" button is gone from the toolbar.
