@@ -17,7 +17,7 @@ import re
 import os
 import sys
 
-from commons import Commons
+from commons import API, Commons
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC_DIR = os.path.join(os.path.dirname(HERE), 'src')
@@ -139,21 +139,42 @@ def make_safe(source: str) -> str:
     return escape_gallery_tags(source)
 
 
-def stamp_version(source: str) -> str:
-    """Write the deploy time into SCRIPT_VERSION, if the script has one.
+def stamp_version(source: str, number: int = None) -> str:
+    """Write the version and the deploy time into SCRIPT_VERSION, if the script has one.
 
     A log line that says which build produced it is the difference between
     "it is broken" and "it is broken on the build from Monday". The working
     copy keeps saying 'dev', which is what it is.
+
+    The number is the place this save will take in the page's history, so
+    "v199" in a report is the 199th save of the page, which anyone can find
+    there, and the changelog has one entry per number.
     """
     when = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%MZ")
-    return re.sub(r"SCRIPT_VERSION = '[^']*'", "SCRIPT_VERSION = '%s'" % when, source)
+    label = ("v%d %s" % (number, when)) if number else when
+    return re.sub(r"SCRIPT_VERSION = '[^']*'", "SCRIPT_VERSION = '%s'" % label, source)
+
+
+def next_version(c: Commons, wiki_title: str) -> int:
+    """The place the next save of this page will take in its history."""
+    count = 0
+    params = {"action": "query", "prop": "revisions", "titles": wiki_title, "rvprop": "ids",
+              "rvlimit": "max", "format": "json", "formatversion": 2}
+    while True:
+        data = c.s.get(API, params=params, timeout=60).json()
+        count += len(data["query"]["pages"][0].get("revisions", []))
+        if "continue" not in data:
+            return count + 1
+        params.update(data["continue"])
 
 
 def upload(c: Commons, local_path: str, wiki_title: str, summary: str) -> dict:
     with open(os.path.join(SRC_DIR, local_path)) as f:
         source = f.read()
-    return c.edit(wiki_title, make_safe(stamp_version(source)), summary, bot=False)
+    number = next_version(c, wiki_title) if "SCRIPT_VERSION" in source else None
+    if number:
+        print("version", number, "of", wiki_title)
+    return c.edit(wiki_title, make_safe(stamp_version(source, number)), summary, bot=False)
 
 
 USAGE = """Deploy the Commons user scripts.

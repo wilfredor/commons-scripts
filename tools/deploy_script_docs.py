@@ -225,7 +225,7 @@ everything ticked.
 
 == What changed ==
 
-The [[User:Wilfredor/commons-batch-uploader/Changelog|changelog]] lists the changes you may notice in each release, newest first.
+The [[User:Wilfredor/commons-batch-uploader/Changelog|changelog]] lists the changes you may notice in each version, newest first, with a link to the code of each.
 
 == Notes and limitations ==
 
@@ -257,21 +257,60 @@ file is touched.
 # What changed in the batch uploader, for the people who use it. Kept short on
 # purpose: what a user can notice, not how it was done. One entry per release,
 # newest first, dated by when it went live.
-PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[User:Wilfredor/commons-batch-uploader|Batch upload]] that you may notice, newest first. A new version reaches your browser after a hard reload, {{key press|Ctrl|Shift|R}}.
+PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[User:Wilfredor/commons-batch-uploader|Batch upload]] that you may notice, newest first, one entry per version. A version is one save of the script on Commons, and its number is that save's place in the [[Special:History/User:Wilfredor/commons-batch-uploader.js|page history]]. From version 199 on, the tool gives its number in its log and in every report sent from it. Each entry links to the code of that version and to what changed in it. Before version 175 the changes were noted a day at a time, so each of those entries covers that day's versions. A new version reaches your browser after a hard reload, {{key press|Ctrl|Shift|R}}.
 
-== 30 October 2026 ==
+== Version 198 ==
+30 October 2026 · [[Special:PermanentLink/1293670668|code]] · [[Special:Diff/1291346026/1293670668|changes]]
 * Two "Make default" presses in a row, on the licence list or the presets list, no longer leave a default that was never saved.
 * Files you remove and drag straight back in are put back without freezing the page.
 * A presets save whose answer was lost is no longer undone on screen when Commons did save it. When nobody can tell, the tool keeps your change, says it may not have been saved, and checks before the next save.
 
-== 24 October 2026 ==
-* A file that has nothing to copy yet has no copy button. It appears as soon as the file is described.
-* The "Copy from Commons" button is gone from the toolbar.
-* Files sent ahead of time that Commons has since cleared, after its two days, are noticed and sent again on their own, instead of failing one by one when you publish.
-* After a reload the list keeps the order you added the files in, instead of coming back sorted by name.
-* A file whose early sending was interrupted by a lost connection no longer stops in error at its first failure when you publish it.
-* A large file that Commons finished putting together while the tab was closed is not sent again.
-* A copy panel you closed while the preset editor was open no longer comes back, empty, when you leave the editor.
+== Version 197 ==
+25 October 2026 · [[Special:PermanentLink/1291346026|code]] · [[Special:Diff/1291344596/1291346026|changes]]
+* In Edit code, the photograph gets the coordinates the page names, or none if you take the Location out, instead of those of the hidden Location field.
+* A Location written with numbered parameters (1=, 2=) is read, instead of being reported as removed.
+* Photographs whose camera data could not be read before 23 October are read again, once.
+* A category switched off with a comment inside a reference, a poem or a gallery caption is no longer published.
+
+== Version 196 ==
+25 October 2026 · [[Special:PermanentLink/1291344596|code]] · [[Special:Diff/1291343289/1291344596|changes]]
+* A preset never writes a language its editor does not show. The editor lists every other language a preset writes under its Description box, where each can be taken out, and emptying the description leaves them all out. A preset saved earlier with an empty first language no longer replaces each file's description with the other one.
+* A double click on "Make default" saves once.
+* After a settings or presets save whose answer was lost, the next save goes through instead of being refused until a reload.
+
+== Version 195 ==
+25 October 2026 · [[Special:PermanentLink/1291343289|code]] · [[Special:Diff/1291341165/1291343289|changes]]
+* A large file under a name Commons warns about, such as a new version of your own file or a name deleted before, is sent whole. It could be published cut short after "Publish anyway".
+* "Publish anyway" on a file that Commons then publishes no longer ends with the row asking for a decision.
+* A Location corrected just as a photograph starts to be sent is the one written into it.
+* A lost answer to the last piece of a file no longer sends the whole file again.
+
+== Version 194 ==
+25 October 2026 · [[Special:PermanentLink/1291341165|code]] · [[Special:Diff/1291340050/1291341165|changes]]
+* A double click on Pause with files ticked no longer publishes them.
+* A file you untick while it is being sent is not published when its bytes arrive.
+* A file whose publish could not be confirmed, because the connection was down, is asked about again after a reload instead of being shown as a name taken by a file you uploaded.
+* A file that failed to send a few times still gets its full tries at publish, and a file that has used up its tries says it waits for you to press Retry.
+* Files sent ahead of time that Commons has cleared are found again soon after a check that failed, instead of an hour later.
+
+== Version 193 ==
+25 October 2026 · [[Special:PermanentLink/1291340050|code]] · [[Special:Diff/1291237686/1291340050|changes]]
+* When you open the list, no copy button appears beside a file with nothing to copy, only to vanish under the pointer.
+* Undo after removing many files puts them back without freezing the page.
+* The problem filter, narrowed to one problem from the bar, shows the files still held once that problem is fixed, instead of an empty list.
+* A file without a description that is being sent ahead of time is counted among the files that need one, and Publish no longer says it is on its way.
+* The summary no longer says "ready to upload" while the files are held.
+* A shift-click after Undo ticks only the files between your two clicks.
+
+== Version 192 ==
+24 October 2026 · [[Special:PermanentLink/1291237686|code]] · [[Special:Diff/1291226118/1291237686|changes]]
+* A publish that Commons takes a while to finish is waited for, instead of being given up on and reported as failed.
+* When your settings page could not be read, Settings says so, "Keep a copy of the files in this browser" is not switched on behind your back, and a file whose template your settings describe waits for a reload instead of going out with its fields guessed.
+* A file that arrived is no longer sent again because the media servers were briefly busy.
+* A check that failed, of whether a name was deleted before or of what a template's fields are, is made again instead of being taken as the answer.
+
+== Version 191 ==
+24 October 2026 · [[Special:PermanentLink/1291226118|code]] · [[Special:Diff/1291216676/1291226118|changes]]
 * Dragging a preset onto a file applies it, as the presets bar says. Text dragged into a field is inserted.
 * The preset editor keeps a preset's template when it is not one of the four it lists, instead of saving the preset without it.
 * Editing a preset's description keeps its other languages.
@@ -280,82 +319,110 @@ PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[U
 * When your presets could not be read, the licence list says so, instead of saying it is still reading them.
 * The heading of the presets bar follows the files you tick.
 * Warnings about files held back or stopped are shown as warnings, in yellow.
-* A publish that Commons takes a while to finish is waited for, instead of being given up on and reported as failed.
-* When your settings page could not be read, Settings says so, "Keep a copy of the files in this browser" is not switched on behind your back, and a file whose template your settings describe waits for a reload instead of going out with its fields guessed.
-* A file that arrived is no longer sent again because the media servers were briefly busy.
-* A check that failed, of whether a name was deleted before or of what a template's fields are, is made again instead of being taken as the answer.
-* When you open the list, no copy button appears beside a file with nothing to copy, only to vanish under the pointer.
-* Undo after removing many files puts them back without freezing the page.
-* The problem filter, narrowed to one problem from the bar, shows the files still held once that problem is fixed, instead of an empty list.
-* A file without a description that is being sent ahead of time is counted among the files that need one, and Publish no longer says it is on its way.
-* The summary no longer says "ready to upload" while the files are held.
-* A shift-click after Undo ticks only the files between your two clicks.
-* A double click on Pause with files ticked no longer publishes them.
-* A file you untick while it is being sent is not published when its bytes arrive.
-* A file whose publish could not be confirmed, because the connection was down, is asked about again after a reload instead of being shown as a name taken by a file you uploaded.
-* A file that failed to send a few times still gets its full tries at publish, and a file that has used up its tries says it waits for you to press Retry.
-* Files sent ahead of time that Commons has cleared are found again soon after a check that failed, instead of an hour later.
-* A large file under a name Commons warns about, such as a new version of your own file or a name deleted before, is sent whole. It could be published cut short after "Publish anyway".
-* "Publish anyway" on a file that Commons then publishes no longer ends with the row asking for a decision.
-* A Location corrected just as a photograph starts to be sent is the one written into it.
-* A lost answer to the last piece of a file no longer sends the whole file again.
-* A preset never writes a language its editor does not show. The editor lists every other language a preset writes under its Description box, where each can be taken out, and emptying the description leaves them all out. A preset saved earlier with an empty first language no longer replaces each file's description with the other one.
-* A double click on "Make default" saves once.
-* After a settings or presets save whose answer was lost, the next save goes through instead of being refused until a reload.
-* In Edit code, the photograph gets the coordinates the page names, or none if you take the Location out, instead of those of the hidden Location field.
-* A Location written with numbered parameters (1=, 2=) is read, instead of being reported as removed.
-* Photographs whose camera data could not be read before 23 October are read again, once.
-* A category switched off with a comment inside a reference, a poem or a gallery caption is no longer published.
 
-== 23 October 2026 ==
-* "Publish anyway" on a name that is already taken is offered only when the file there is one you uploaded. A file by somebody else is held back until you rename yours.
-* A file that was half sent is finished before another one is started.
-* Commons keeps the files sent ahead of time for two days, not six hours as the tool used to say. A batch paused in the evening and taken up again the next day carries on where it stopped, without sending anything twice.
-* A large file is no longer published twice, or reported as failed, when one answer from Commons is lost while it assembles the file.
-* Removing a row stops its transfer at once.
-* Folders dropped together are all remembered, Reconnect says when nothing matched, and hidden files such as .DS_Store no longer become rows.
-* A published row stays on the list while you are choosing a Wikidata item for it.
-* Your settings and presets are no longer written over when they were changed in another tab or by hand on the page. The tool asks you to reload instead.
-* Opening the tool no longer edits your presets page.
-* Files added while your presets are still loading wait for your Default preset, instead of starting as your own work under CC BY-SA 4.0.
-* A file that changed on disk is matched again by its name only when no other file could be meant, so the photograph of another camera with the same name is not given its title and description.
-* Choosing a folder again no longer adds another row for a photograph the folder holds two copies of.
-* The running log appears as soon as it is ticked, and the tab title counts every file published, also those tidied off the list.
-* A copy, or its Undo, now reaches the descriptions and the code tab of a row that is open, and a line taken out in the code tab empties its field.
-* In the copy panel, "A file already on Commons" copies nothing until its page has been read, and a page read for one copy is not used for the next.
-* "Name, numbered" no longer renames a file that is published or being published, and the files after it carry on from its number. A name that ends in a date or a year keeps it.
-* Once a file's publish has been sent, the bin leaves it on the list and says why, since Commons finishes it anyway. Each Undo puts back what its own removal took, even when the same file was removed twice.
-* A category written inside nowiki or pre, as an example in a description, is no longer read as a category of the file.
-* A language box beside a description, emptied by hand, puts back the code it showed while it was empty.
-* With only one file in the list there is no copy button, since there is nothing to copy it onto. The copy panel no longer asks what it copies from, as it always copies the file it was opened on, and "Save these fields as a preset" is now "Save as preset".
-* The Presets button appears once you have a preset to apply, instead of opening an empty list. Presets are made in Settings, or from a described file.
-* The button that adds a language stays under the languages.
-* A "Copy from Commons" button in the toolbar reads a file already on Commons and copies its fields onto the ticked files, or keeps them as a preset.
-* With files ticked, Publish sends again only the ticked files the storage stopped, and its count includes them.
-* After you log in again, pressing Publish takes the banner away and the files go up ahead of time again, even when nothing can be published yet.
-* Removing one of two files that wanted the same name lets the other one go.
-* A photograph exported again goes up with the place its new GPS gives, and a date set by a preset or a copy is no longer replaced by the camera's.
-* A location on a file that is not a JPEG no longer sends it again, and a JPEG with a lot of metadata keeps its date and place.
-* With the problem filter on, the file you are fixing stays on screen while you type in it, the filter switches itself off once nothing is left to show, and a shift-click no longer ticks the rows it hides.
-* A file with no date in its EXIF is dated by the day on your computer, not by the day in UTC.
-* A form left open while its file is published can no longer be typed into, and can still be folded.
-* A TIFF the browser cannot draw no longer shows a broken image, and a stopped file you fix by editing it says at once that it can go.
-* Files sent ahead of time without a description are counted as needing one, and the bar no longer quotes one file's problem as if every file in the group had it.
-* Ticking a whole long list, or a range with shift-click, is quick again.
+== Version 190 ==
+24 October 2026 · [[Special:PermanentLink/1291216676|code]] · [[Special:Diff/1291210208/1291216676|changes]]
+* A copy panel you closed while the preset editor was open no longer comes back, empty, when you leave the editor.
+
+== Version 189 ==
+24 October 2026 · [[Special:PermanentLink/1291210208|code]] · [[Special:Diff/1291043410/1291210208|changes]]
+* Files sent ahead of time that Commons has since cleared, after its two days, are noticed and sent again on their own, instead of failing one by one when you publish.
+* After a reload the list keeps the order you added the files in, instead of coming back sorted by name.
+* A file whose early sending was interrupted by a lost connection no longer stops in error at its first failure when you publish it.
+* A large file that Commons finished putting together while the tab was closed is not sent again.
+
+== Version 188 ==
+24 October 2026 · [[Special:PermanentLink/1291043410|code]] · [[Special:Diff/1291042772/1291043410|changes]]
+* The "Copy from Commons" button is gone from the toolbar.
+
+== Version 187 ==
+24 October 2026 · [[Special:PermanentLink/1291042772|code]] · [[Special:Diff/1290939790/1291042772|changes]]
+* A file that has nothing to copy yet has no copy button. It appears as soon as the file is described.
+
+== Version 186 ==
+24 October 2026 · [[Special:PermanentLink/1290939790|code]] · [[Special:Diff/1290937282/1290939790|changes]]
+* With the problem filter on, "Publish N ticked files" publishes those files and leaves the queue waiting, instead of starting it.
+* A double-click on Publish, on Pause or on the bin above the list counts as one press, so the bin asks before taking the whole list.
+* A report that Commons answers with a CAPTCHA is no longer called posted, and what you wrote stays on screen.
+
+== Version 185 ==
+24 October 2026 · [[Special:PermanentLink/1290937282|code]] · [[Special:Diff/1290934533/1290937282|changes]]
+* "Copy from Commons" no longer copies the source file's Quality image, Featured picture or Picture of the day seals, its assessments, or requests to rename or delete it, and it reads a camera location written as Camera location.
+* A JPEG with no EXIF is given the coordinates typed for it, instead of being refused.
+* A photograph whose EXIF would grow too large to rewrite is refused instead of going up damaged, and a whole minute is no longer written as sixty seconds.
+
+== Version 184 ==
+24 October 2026 · [[Special:PermanentLink/1290934533|code]] · [[Special:Diff/1290797165/1290934533|changes]]
 * A file whose row is edited while its bytes go up waits until it can go, instead of being published as it stood at that moment.
 * Unticking a file while it is being sent withdraws it for good, and a publish Commons refuses the same way every time stops after the usual tries.
 * Batch upload runs in one tab at a time. A second tab says so, instead of starting a second queue over the same files.
 * A file that was being published when the page was closed is checked on Commons first, so it is not uploaded a second time.
 * A file left on "Another template…" with its box still empty is no longer turned into your own work under CC BY-SA 4.0 when a page loads.
 * The help in the presets bar and in Settings is no longer cut to one line, and in the dark theme a button that is pressed or disabled looks it.
-* "Copy from Commons" no longer copies the source file's Quality image, Featured picture or Picture of the day seals, its assessments, or requests to rename or delete it, and it reads a camera location written as Camera location.
-* A JPEG with no EXIF is given the coordinates typed for it, instead of being refused.
-* A photograph whose EXIF would grow too large to rewrite is refused instead of going up damaged, and a whole minute is no longer written as sixty seconds.
-* With the problem filter on, "Publish N ticked files" publishes those files and leaves the queue waiting, instead of starting it.
-* A double-click on Publish, on Pause or on the bin above the list counts as one press, so the bin asks before taking the whole list.
-* A report that Commons answers with a CAPTCHA is no longer called posted, and what you wrote stays on screen.
 
-== 17 October 2026 ==
+== Version 183 ==
+23 October 2026 · [[Special:PermanentLink/1290797165|code]] · [[Special:Diff/1290766134/1290797165|changes]]
+* A file with no date in its EXIF is dated by the day on your computer, not by the day in UTC.
+* A form left open while its file is published can no longer be typed into, and can still be folded.
+* A TIFF the browser cannot draw no longer shows a broken image, and a stopped file you fix by editing it says at once that it can go.
+* Files sent ahead of time without a description are counted as needing one, and the bar no longer quotes one file's problem as if every file in the group had it.
+* Ticking a whole long list, or a range with shift-click, is quick again.
+
+== Version 182 ==
+23 October 2026 · [[Special:PermanentLink/1290766134|code]] · [[Special:Diff/1290711587/1290766134|changes]]
+* A "Copy from Commons" button in the toolbar reads a file already on Commons and copies its fields onto the ticked files, or keeps them as a preset.
+
+== Version 181 ==
+23 October 2026 · [[Special:PermanentLink/1290711587|code]] · [[Special:Diff/1290709390/1290711587|changes]]
+* With files ticked, Publish sends again only the ticked files the storage stopped, and its count includes them.
+* After you log in again, pressing Publish takes the banner away and the files go up ahead of time again, even when nothing can be published yet.
+* Removing one of two files that wanted the same name lets the other one go.
+* A photograph exported again goes up with the place its new GPS gives, and a date set by a preset or a copy is no longer replaced by the camera's.
+* A location on a file that is not a JPEG no longer sends it again, and a JPEG with a lot of metadata keeps its date and place.
+* With the problem filter on, the file you are fixing stays on screen while you type in it, the filter switches itself off once nothing is left to show, and a shift-click no longer ticks the rows it hides.
+
+== Version 180 ==
+23 October 2026 · [[Special:PermanentLink/1290709390|code]] · [[Special:Diff/1290701312/1290709390|changes]]
+* With only one file in the list there is no copy button, since there is nothing to copy it onto. The copy panel no longer asks what it copies from, as it always copies the file it was opened on, and "Save these fields as a preset" is now "Save as preset".
+
+== Version 179 ==
+23 October 2026 · [[Special:PermanentLink/1290701312|code]] · [[Special:Diff/1290684869/1290701312|changes]]
+* The Presets button appears once you have a preset to apply, instead of opening an empty list. Presets are made in Settings, or from a described file.
+* The button that adds a language stays under the languages.
+
+== Version 178 ==
+23 October 2026 · [[Special:PermanentLink/1290684869|code]] · [[Special:Diff/1290679009/1290684869|changes]]
+* A copy, or its Undo, now reaches the descriptions and the code tab of a row that is open, and a line taken out in the code tab empties its field.
+* In the copy panel, "A file already on Commons" copies nothing until its page has been read, and a page read for one copy is not used for the next.
+* "Name, numbered" no longer renames a file that is published or being published, and the files after it carry on from its number. A name that ends in a date or a year keeps it.
+* Once a file's publish has been sent, the bin leaves it on the list and says why, since Commons finishes it anyway. Each Undo puts back what its own removal took, even when the same file was removed twice.
+* A category written inside nowiki or pre, as an example in a description, is no longer read as a category of the file.
+* A language box beside a description, emptied by hand, puts back the code it showed while it was empty.
+
+== Version 177 ==
+23 October 2026 · [[Special:PermanentLink/1290679009|code]] · [[Special:Diff/1290671931/1290679009|changes]]
+* Your settings and presets are no longer written over when they were changed in another tab or by hand on the page. The tool asks you to reload instead.
+* Opening the tool no longer edits your presets page.
+* Files added while your presets are still loading wait for your Default preset, instead of starting as your own work under CC BY-SA 4.0.
+* A file that changed on disk is matched again by its name only when no other file could be meant, so the photograph of another camera with the same name is not given its title and description.
+* Choosing a folder again no longer adds another row for a photograph the folder holds two copies of.
+* The running log appears as soon as it is ticked, and the tab title counts every file published, also those tidied off the list.
+
+== Version 176 ==
+23 October 2026 · [[Special:PermanentLink/1290671931|code]] · [[Special:Diff/1290543420/1290671931|changes]]
+* A file that was half sent is finished before another one is started.
+* Commons keeps the files sent ahead of time for two days, not six hours as the tool used to say. A batch paused in the evening and taken up again the next day carries on where it stopped, without sending anything twice.
+
+== Version 175 ==
+23 October 2026 · [[Special:PermanentLink/1290543420|code]] · [[Special:Diff/1288227226/1290543420|changes]]
+* "Publish anyway" on a name that is already taken is offered only when the file there is one you uploaded. A file by somebody else is held back until you rename yours.
+* A large file is no longer published twice, or reported as failed, when one answer from Commons is lost while it assembles the file.
+* Removing a row stops its transfer at once.
+* Folders dropped together are all remembered, Reconnect says when nothing matched, and hidden files such as .DS_Store no longer become rows.
+* A published row stays on the list while you are choosing a Wikidata item for it.
+
+== Version 174 ==
+17 October 2026 · [[Special:PermanentLink/1288227226|code]] · [[Special:Diff/1281469563/1288227226|changes]]
 A thorough review of the tool found a long list of defects. The ones closest to a wrong file page or a lost upload are fixed in this release, and the rest will follow.
 * A file that was half sent when the page was closed now carries on where it stopped after a reload, instead of starting again.
 * A file whose upload Commons cleared away after two days is sent again, instead of failing every time it is retried.
@@ -367,34 +434,41 @@ A thorough review of the tool found a long list of defects. The ones closest to 
 * Pages read back from the code tab, or from a file on Commons, keep their comments, references and formulas as they were, and a category switched off in a comment stays off.
 * Nothing is sent ahead of time, or kept in the browser, until your settings have loaded, so switching either off is respected from the first moment.
 
-== 29 September 2026 ==
+== Versions 172 to 173 ==
+29 September 2026 · [[Special:PermanentLink/1281469563|code]] · [[Special:Diff/1281206240/1281469563|changes]]
 * Files are published one at a time, in the order of the list.
 * A pattern in "Name the ticked files" can use ## to say how many digits the number has. ### gives 001, 002.
 
-== 28 September 2026 ==
+== Versions 169 to 171 ==
+28 September 2026 · [[Special:PermanentLink/1281206240|code]] · [[Special:Diff/1281010534/1281206240|changes]]
 * A file stopped by an error in the wiki's storage is sent again by itself, and Publish sends again the files such an error stopped earlier.
 
-== 25 September 2026 ==
+== Versions 161 to 168 ==
+25 September 2026 to 27 September 2026 · [[Special:PermanentLink/1281010534|code]] · [[Special:Diff/1280167829/1281010534|changes]]
 * A "Report a problem" link at the foot of the tool posts your report on the talk page, with the technical details folded underneath.
 * A shorter toolbar. Publish reads the ticked files, and one bin empties the list or the ticked files.
 
-== 24 September 2026 ==
+== Versions 159 to 160 ==
+24 September 2026 · [[Special:PermanentLink/1280167829|code]] · [[Special:Diff/1279010353/1280167829|changes]]
 * A + button in the presets panel starts a new preset where you are.
 * An error from the wiki is shown as a plain sentence, and the notice bar can be closed.
 
-== 20 September 2026 ==
+== Versions 130 to 158 ==
+20 September 2026 to 21 September 2026 · [[Special:PermanentLink/1279010353|code]] · [[Special:Diff/1278023093/1279010353|changes]]
 * Publish can send only the ticked files.
 * Each language of a description is written on its own line, and Settings can sort them by language code.
 * The categories already used in the batch are offered as buttons under the Categories field.
 * The copy panel has "the usual fields" and "none" buttons.
 * A login that expired is reported once, not once for every file.
 
-== 4 September 2026 ==
+== Versions 121 to 129 ==
+4 September 2026 to 18 September 2026 · [[Special:PermanentLink/1278023093|code]] · [[Special:Diff/1268527307/1278023093|changes]]
 * The queue goes back to waiting when a batch has been published, so describing the next batch does not publish it.
 * The date taken keeps its time, the way UploadWizard writes it.
 * Coordinates are written into the photograph from the Location field.
 
-== August 2026 ==
+== Versions 1 to 120 ==
+12 August 2026 to 27 August 2026 · [[Special:PermanentLink/1268527307|code]]
 * First releases. Describe the files first and upload them in a background queue, with presets, settings, the date and coordinates read from the photograph, and a check of each name against the title blacklist and against files deleted under it.
 """
 
