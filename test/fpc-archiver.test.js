@@ -120,9 +120,27 @@ test( 'a template shown as markup is not a vote', function () {
     assert.strictEqual( kindOf( '*See {{tl|Support}} for the syntax' + SIG ), null );
 } );
 
-test( 'a vote template deep inside a long paragraph is not read as a vote', function () {
+// The close of "ОУ „Реџо Рушит“ - Горно Строгомиште 4.jpg" on 31 October 2026
+// wrote one support where the page had two. The second ended a reply, after
+// more than 80 characters of text, and a limit on that lead threw it away. On
+// the 1,009 nominations of July to October 2026 the limit dropped 11 votes of
+// this kind and no prose.
+test( 'a vote that ends a long reply is counted, and flagged informal', function () {
+    var line = '::*Looks definitely better than the last version and even a bit better than the first version. ' +
+        '{{Weak support}} [[User:Poco a poco|Poco a poco]] 10:08, 26 October 2026 (UTC)';
+    var recs = V.extractVoteRecords( line, START ).records;
+    assert.strictEqual( recs.length, 1 );
+    assert.strictEqual( recs[ 0 ].kind, 'support' );
+    assert.strictEqual( recs[ 0 ].name, 'weak support' );
+    assert.strictEqual( recs[ 0 ].informal, true );
+    assert.strictEqual( recs[ 0 ].signer, 'Poco a poco' );
+} );
+
+test( 'a vote after a long comment counts even when the sentence goes on', function () {
     var prose = 'I have been looking at this for a while and I keep going back and forth about it, but ';
-    assert.strictEqual( kindOf( '*::' + prose + '{{s}} in the end.' + SIG ), null );
+    assert.strictEqual( kindOf( '*::' + prose + '{{s}} in the end.' + SIG ), 'support' );
+    assert.strictEqual( kindOf( '*Sadly, after a long look at the composition and the angle it was taken from, ' +
+        'I need to give this a {{weak oppose}}; a lower angle would have been better.' + SIG ), 'oppose' );
 } );
 
 test( 'isVerbatimAt: inside nowiki is verbatim, after the close tag is not', function () {
@@ -149,6 +167,24 @@ test( 'the Talin nomination, real wikitext: nine supports, three opposes', funct
         .filter( function ( r ) { return r.informal && r.kind === 'support'; } );
     assert.strictEqual( loose.length, 1 );
     assert.strictEqual( loose[ 0 ].signer, 'UnpetitproleX' );
+} );
+
+test( 'the Горно Строгомиште 4 nomination, real wikitext: two supports, one oppose', function () {
+    // The page the close of 31 October 2026 was made from, kept in
+    // test/fpc-archiver-strogomiste-sample.txt. The close wrote one support,
+    // because Poco a poco's {{Weak support}} ended a long reply. The struck
+    // support of a sockpuppet must stay out.
+    var fs = require( 'fs' );
+    var raw = fs.readFileSync( path.join( __dirname, 'fpc-archiver-strogomiste-sample.txt' ), 'utf8' );
+    var wt = raw.split( /\n/ ).filter( function ( l ) { return l.charAt( 0 ) !== '#'; } ).join( '\n' );
+    var start = new Date( '2026-10-25T15:33:39Z' );
+    var t = V.tallyVotes( wt, start );
+    assert.strictEqual( t.support, 2 );
+    assert.strictEqual( t.oppose, 1 );
+    assert.strictEqual( t.neutral, 0 );
+    var loose = V.extractVoteRecords( wt, start ).records
+        .filter( function ( r ) { return r.informal && r.kind !== 'comment' && !r.late; } );
+    assert.deepStrictEqual( loose.map( function ( r ) { return r.signer; } ), [ 'Poco a poco' ] );
 } );
 
 /* ---------------- signatures and dates ---------------- */

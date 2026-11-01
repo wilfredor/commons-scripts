@@ -1522,11 +1522,12 @@
     function extractVoteRecords( wikitext, startDate ) {
         // Returns list of vote records: { lineIndex, raw, name, kind, signer, sigTime, informal }
         // for every line starting with a bullet (*/#) OR a colon-indent (:)
-        // that carries a vote/comment template. FPCBot's strict definition
-        // limits formal votes to top-level bullets; we accept colon-indented
-        // ones too because closers sometimes recognize a sub-thread {{s}} as
-        // the user's final position and want it counted. The `informal` flag
-        // lets the close-panel UI surface this so the closer can review.
+        // that carries a vote/comment template. FPCBot counts every live vote
+        // template on the page, at any indent and anywhere in the line. This
+        // parser is stricter in one way only, the first template on a line
+        // that classifies decides, so a {{Support}} quoted on a {{Comment}}
+        // line stays a comment. The `informal` flag marks a vote cast in a
+        // sub-thread or after other text, so the close panel can name it.
         var deadline = startDate ? startDate.getTime() + VOTING_DAYS * 86400000 : null;
         var lines = wikitext.split( /\n/ );
         var records = [];
@@ -1554,7 +1555,7 @@
             // a {{Support}} quoted further down a {{Comment}} line from
             // counting, which is why we don't simply scan for any vote template.
             var voteRe = /\{\{\s*([A-Za-z][A-Za-z _-]*?)\s*[}|]/g;
-            var m, name = null, kind = null, at = -1;
+            var m, name = null, kind = null;
             while ( ( m = voteRe.exec( s ) ) !== null ) {
                 if ( isStruckAt( s, m.index ) ) continue;
                 if ( isVerbatimAt( s, m.index ) ) continue;
@@ -1566,14 +1567,20 @@
                 // down a {{Comment}} line is still safe, because {{Comment}}
                 // classifies and therefore stops the scan first.
                 if ( !kd ) continue;
-                name = nm; kind = kd; at = m.index;
+                name = nm; kind = kd;
                 break;
             }
             if ( !kind ) return;
-            // A vote template buried deep in a long paragraph is far more often
-            // someone talking about a vote than casting one. Keep the reach short.
-            var lead = s.slice( 0, at ).replace( /^[*#:]+\s*/, '' );
-            if ( lead.replace( /<[^>]*>/g, '' ).length > 80 ) return;
+            // No limit on how far into the line the vote sits. There was one,
+            // eighty characters of text before the template, meant to keep
+            // prose about a vote from counting as one. Measured on the 1,009
+            // nominations of July to October 2026 it kept out no prose at all
+            // and dropped 11 real votes, each the conclusion of a longer
+            // comment, such as "I therefore regretfully {{o}} for now" or "I'm
+            // changing my vote back to {{Oppose}}". One was the second support
+            // of "ОУ „Реџо Рушит“ - Горно Строгомиште 4.jpg", closed with this
+            // script on 31 October 2026 as one support. These lines are
+            // informal, so the close panel still names them.
             var signer = extractSignerFromLine( s );
             var sigTime = lineSignatureTime( s );
             var informal = !/^[*#]+\s*\{\{/.test( s );

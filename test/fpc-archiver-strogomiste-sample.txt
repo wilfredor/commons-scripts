@@ -1,0 +1,28 @@
+# Real wikitext of
+# Commons:Featured picture candidates/File:ОУ „Реџо Рушит“ - Горно Строгомиште 4.jpg
+# as of revision 1294001522, the one the close was made from, kept verbatim.
+# Two supports and one oppose. The second support is Poco a poco's
+# {{Weak support}} at the end of a reply; the close of 31 October 2026 wrote
+# one support because the vote came after more than 80 characters of text.
+# The struck support is a sockpuppet's and does not count.
+# Lines beginning with a hash are this note and are stripped by the test.
+===[[:File:ОУ „Реџо Рушит“ - Горно Строгомиште 4.jpg]]===
+{{FPVotingPeriodFlag|1793720019}}<small>Voting period ends on <b>3 Nov 2026</b> at <b>15:33:39 (UTC)</b> (unless closed by the [[COM:FPC#5th-day|5th-day rule]])</small><br><small>Voters ''must'' check: [[COM:FN|File name]]{{·}}[[COM:IG|Quality]]{{·}}[[Template:Information#Template parameters|Image description]]{{·}}[[Commons:Copyright tags|License]]{{·}}[[COM:CAT#Categorization tips|Categories]] (what, where, who, when)</small><br>
+Visit the [[Commons:Featured picture candidates/File:ОУ „Реџо Рушит“ - Горно Строгомиште 4.jpg|nomination page]] to add or modify [[Help:Gadget-ImageAnnotator|image notes]].
+<div class="wpImageAnnotatorEnable">
+<span class="wpImageAnnotatorPageName" style="display:none;">Featured picture candidates/File:ОУ „Реџо Рушит“ - Горно Строгомиште 4.jpg</span>
+<span class="wpImageAnnotatorFullName" style="display:none;">Commons:Featured picture candidates/File:ОУ „Реџо Рушит“ - Горно Строгомиште 4.jpg</span>
+<div class="wpImageAnnotatorFile">[[File:ОУ „Реџо Рушит“ - Горно Строгомиште 4.jpg|500x320px|A cage with waste in Redžo Rušit Primary School's yard in the village of Gorno Strogomište]]</div>
+<div style="display:none;"><div><div><!--Dummy marker to have image notes inserted below this line-->{{ImageNoteEnd|id=-1}}
+</div>
+</div>
+
+*'''Gallery:''' [[Commons:Featured pictures/Objects#Others]] <!-- See the list at [[Template:Commons FP galleries]] and include the gallery page section using #. Example: Commons:Featured pictures/Sports#Individual sports -->
+*{{Info}} I think this is an original nomination, and I was unable to find a more specific FP category (please change it if you think there's a better one). The photo reveals that the pupils attending this school mostly consume Patos crisps, 7Days croissants and Viva juices. All by me. -- [[User:Kiril Simeonovski|Kiril Simeonovski]] ([[User talk:Kiril Simeonovski|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 15:33, 25 October 2026 (UTC)
+*{{Support}} -- [[User:Kiril Simeonovski|Kiril Simeonovski]] ([[User talk:Kiril Simeonovski|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 15:33, 25 October 2026 (UTC)
+*{{cmt}} I agree, original and I also like the compo, I was happy to support but the level of detail is not good. It looks overprocessed, probably too much denosing. Similar issue like with the cow. The first version is better, it looks more realistic. [[User:Poco a poco|Poco a poco]] ([[User talk:Poco a poco|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 18:55, 25 October 2026 (UTC)
+:* {{reply|Poco a poco}} Thank you for your review Diego. You're right that it looks overprocessed. It's primarily because of the excessive sharpening of the edges, which unnaturally increases the contrast and makes the colours look unrealistic. I've uploaded a new version with natural sharpening that retains the colours of the original version. How does it look now? --[[User:Kiril Simeonovski|Kiril Simeonovski]] ([[User talk:Kiril Simeonovski|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 20:49, 25 October 2026 (UTC)
+::*Looks definitely better than the last version and even a bit better than the first version. {{Weak support}} [[User:Poco a poco|Poco a poco]] ([[User talk:Poco a poco|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 10:08, 26 October 2026 (UTC)
+*<s>{{s}}</s> -- [[User:The NMI User|The NMI User]] ([[User talk:The NMI User|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 05:18, 27 October 2026 (UTC)
+:sockpuppet's voting -- [[User:George Chernilevsky|<span style="color:darkgreen;">George Chernilevsky</span>]] <b><sup><small><span style="color:#90F">[[User talk:George Chernilevsky|talk]]</span></small></sup></b> 09:02, 31 October 2026 (UTC)
+*{{o}} It's an interesting submission, and I wish there were more candidates not depicting architecture and nature. But with flat lighting it's a little boring, I need the "wow factor"! --[[User:Tupungato|Tupungato]] ([[User talk:Tupungato|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 15:08, 27 October 2026 (UTC)
