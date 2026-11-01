@@ -262,6 +262,10 @@ file is touched.
 # newest first, dated by when it went live.
 PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[User:Wilfredor/commons-batch-uploader|Batch upload]] that you may notice, newest first, one entry per version. A version is one save of the script on Commons, and its number is that save's place in the [[Special:History/User:Wilfredor/commons-batch-uploader.js|page history]]. From version 199 on, the tool gives its number in its log and in every report sent from it. Each entry links to the code of that version and to what changed in it. Before version 175 the changes were noted a day at a time, so each of those entries covers that day's versions. A new version reaches your browser after a hard reload, {{key press|Ctrl|Shift|R}}.
 
+== Version 204 ==
+1 November 2026 · [[Special:PermanentLink/1294435231|code]] · [[Special:Diff/1294433690/1294435231|changes]]
+* The Pattern box of Name the ticked files has an info icon. Pointing at it, or pressing it, explains where the number goes, how many digits it gets and what happens to the extension.
+
 == Version 203 ==
 1 November 2026 · [[Special:PermanentLink/1294433690|code]] · [[Special:Diff/1294431239/1294433690|changes]]
 * The help icon of each field is right after its label, where it can be seen, instead of at the far edge of the form.
