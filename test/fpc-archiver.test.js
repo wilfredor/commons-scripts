@@ -187,6 +187,60 @@ test( 'the Горно Строгомиште 4 nomination, real wikitext: two su
     assert.deepStrictEqual( loose.map( function ( r ) { return r.signer; } ), [ 'Poco a poco' ] );
 } );
 
+/* ---------------- who signed a line ---------------- */
+group( 'Who signed a line' );
+
+// The signer used to be whoever the last user link named. In the Valmy Battle
+// painting delisting (2013) an unsigned {{Keep}} mentioning Tomer T was read
+// as Tomer T's, and one vote per person then dropped Tomer T's own {{Delist}}.
+var VALMY_KEEP = "*{{Keep}} Informations are not missing! See file's talk page " +
+    '([[File_talk:Valmy_battle.jpg|also that one]]), metadata and ' +
+    '[[:de:Portal_Diskussion:Bildende_Kunst#Bataille_de_Valmy|disc on de:WP]]. Just ' +
+    'improper upload by [[User:Tomer T|Tomer T]], only file description needs to be corrected.';
+
+test( 'a user named inside an unsigned comment is not its signer', function () {
+    assert.strictEqual( V.extractSignerFromLine( VALMY_KEEP ), null );
+    var page = '*{{Delist}} -- [[User:Tomer T|Tomer T]] ([[User talk:Tomer T|talk]]) ' +
+        '12:09, 7 February 2013 (UTC)\n' + VALMY_KEEP + '\n' +
+        '*{{Keep}} per [[User:Chriusha|Chriusha]]. [[User:Jkadavoor|J]] 15:57, 10 February 2013 (UTC)';
+    var t = V.tallyVotes( page, new Date( '2013-02-07T12:09:00Z' ), true );
+    assert.deepStrictEqual( [ t.support, t.oppose ], [ 1, 2 ],
+        'THE BUG: 0 delist, the keep taken for Tomer T had replaced his delist' );
+} );
+
+test( 'the signature is found however it is dressed', function () {
+    var date = ' 10:00, 1 January 2026 (UTC)';
+    assert.strictEqual( V.extractSignerFromLine( '*{{Support}} per [[User:Alice|Alice]], nice. ' +
+        '--[[User:Bob|Bob]] ([[User talk:Bob|talk]])' + date ), 'Bob', 'a mention, then the signature' );
+    // ArionStar's, a nested parser function after the link.
+    assert.strictEqual( V.extractSignerFromLine( '*{{s}} Nice. [[:User:{{PAGENAME:ArionStar}}|★]]' +
+        '{{#ifeq:{{lc:{{padleft:|5|ArionStar}}}}|user:|[[Category:Commons User template ' +
+        'with namespace]]}}' + date ), 'ArionStar' );
+    // Crisco 1492's, with a note of the edit and its own date after it.
+    assert.strictEqual( V.extractSignerFromLine( '*{{Support}} Gorgeous.&nbsp;\u2014&nbsp;' +
+        '[[User:Crisco 1492|Chris Woodrich]] ([[User talk:Crisco 1492|talk]])' + date +
+        ' <small>edited 10:55, 1 January 2026 (UTC)</small>' ), 'Crisco 1492' );
+    // A link that is not a user's after the last one that is.
+    assert.strictEqual( V.extractSignerFromLine( '*{{o}} Noisy. [[User:Huntster|Huntster]] ' +
+        '<small>([[Special:Contributions/Huntster|c]] [[Special:Emailuser/Huntster|@]])</small>' +
+        date ), 'Huntster' );
+    assert.strictEqual( V.extractSignerFromLine( '*{{Support}} --[[User:A|A]] ([[User talk:A|talk]])' ),
+        'A', 'a signature with no date' );
+    assert.strictEqual( V.extractSignerFromLine( '*{{Support}} --[[User:A|A]]' + date +
+        " see also [[User:B|B]]'s comment" ), 'A', 'a mention after the signature' );
+    assert.strictEqual( V.extractSignerFromLine( '*{{Support}} I agree with [[User:B|B]] about ' +
+        'the colours.' + date ), null, 'a date with no signature before it is still unsigned' );
+} );
+
+test( 'two signatures run into one line belong to the last vote on it', function () {
+    // As Charlesjsharp's edit left the Gelbe Pappel nomination on 15 August
+    // 2026, with Paramanu Sarkar's vote joined to the end of IamMM's comment.
+    var line = '*::::Metadata is consistent.--[[User:IamMM|IamMM]] ([[User talk:IamMM|talk]]) ' +
+        '17:43, 11 August 2026 (UTC)*{{s}} - [[User:Paramanu Sarkar|Paramanu Sarkar]] ' +
+        '([[User talk:Paramanu Sarkar|talk]]) 08:15, 8 August 2026 (UTC)';
+    assert.strictEqual( V.extractSignerFromLine( line ), 'Paramanu Sarkar' );
+} );
+
 /* ---------------- delisting nominations ---------------- */
 group( 'Delisting nominations' );
 

@@ -1651,8 +1651,42 @@
         return '';
     }
 
+    // The date a signature carries, as ~~~~ writes it on Commons.
+    var SIG_STAMP_SRC = '(\\d{1,2}):(\\d{2}),\\s+(\\d{1,2})\\s+(January|February|March|April|' +
+        'May|June|July|August|September|October|November|December)\\s+(\\d{4})\\s*\\(UTC\\)';
+
+    // Whether `rest` holds only what can follow the user link of a signature
+    // before its date: markup, punctuation, nothing a person wrote. A date is
+    // looked for by the caller, which reads up to it.
+    function signatureTail( rest ) {
+        var s = rest;
+        // Templates from the inside out, since a signature can nest them, as
+        // ArionStar's {{#ifeq:{{lc:{{padleft:|5|…}}}}|user:|…}} does, then the
+        // links left, which are the signature's own or the template's.
+        while ( /\{\{[^{}]*\}\}/.test( s ) ) {
+            s = s.replace( /\{\{[^{}]*\}\}/g, '' );
+        }
+        s = s.replace( /\[\[[^[\]]*\]\]/g, '' )
+            .replace( /<[^>]*>/g, '' )
+            .replace( /'{2,}/g, '' )
+            .replace( /&[a-z]+;|&#\d+;/gi, '' )
+            .replace( /[\s.,;:!?()[\]|*~"'\u2019\u2022\u00b7\u2013\u2014-]+/g, '' );
+        return s.length <= 2;
+    }
+
+    // Who signed the line, or null when nobody did.
+    //
+    // It used to be whoever the last user link named, and an unsigned vote that
+    // mentions somebody went to them. In the Valmy Battle painting delisting
+    // (2013) an unsigned {{Keep}} ended "Just improper upload by [[User:Tomer
+    // T|Tomer T]], only file description needs to be corrected." It was read
+    // as Tomer T's, and one vote per person then dropped Tomer T's own
+    // {{Delist}}. A signature ends the line or stands just before its date, so
+    // a link followed by more of somebody's sentence is a mention, and a line
+    // with no signature is unsigned, which the close already knows what to do
+    // with.
     function extractSignerFromLine( line ) {
-        var lastUser = null;
+        var links = [];
         var re = /\[\[\s*:?\s*(?:User(?:[ _]talk)?|Special[ _]?:?[ _]?Contributions)\s*[:/]\s*([^\]|]+?)\s*(?:\|[^\]]*)?\]\]/gi;
         var m;
         while ( ( m = re.exec( line ) ) !== null ) {
@@ -1660,9 +1694,27 @@
             var pgm = target.match( /^\{\{\s*(?:PAGENAME|ucfirst|lc|uc)\s*:\s*([^}]+?)\s*\}\}$/i );
             if ( pgm ) target = pgm[ 1 ].trim();
             target = target.replace( /[#/].*$/, '' ).trim();
-            if ( target ) lastUser = canonUser( target );
+            if ( target ) links.push( { user: canonUser( target ), end: m.index + m[ 0 ].length } );
         }
-        return lastUser;
+        if ( !links.length ) return null;
+        // The last link, when nothing but a signature follows it. This is the
+        // usual case, and also a signature without a date after a date quoted
+        // earlier in the comment.
+        var last = links[ links.length - 1 ];
+        if ( signatureTail( line.slice( last.end ) ) ) return last.user;
+        // Otherwise the last link standing just before a date, when the line
+        // goes on after the signature, as in "--[[User:A|A]] 10:00, 1 January
+        // 2026 (UTC) see also [[User:B|B]]", or as Crisco 1492 signs and then
+        // adds "<small>edited 18:55, 19 October 2026 (UTC)</small>".
+        var stamps = [], sm, stampRe = new RegExp( SIG_STAMP_SRC, 'g' );
+        while ( ( sm = stampRe.exec( line ) ) !== null ) stamps.push( sm.index );
+        for ( var i = links.length - 1; i >= 0; i-- ) {
+            var next = stamps.filter( function ( at ) { return at >= links[ i ].end; } )[ 0 ];
+            if ( next !== undefined && signatureTail( line.slice( links[ i ].end, next ) ) ) {
+                return links[ i ].user;
+            }
+        }
+        return null;
     }
 
     // MediaWiki canonicalises the first character of a username to uppercase
@@ -1751,7 +1803,7 @@
     // same mismatch made a voter's quoted date launder their own late vote,
     // since extractSignerFromLine already takes the LAST user link.
     function lineSignatureTime( line ) {
-        var re = /(\d{1,2}):(\d{2}),\s+(\d{1,2})\s+(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{4})\s*\(UTC\)/g;
+        var re = new RegExp( SIG_STAMP_SRC, 'g' );
         var months = { January: 0, February: 1, March: 2, April: 3, May: 4, June: 5, July: 6, August: 7, September: 8, October: 9, November: 10, December: 11 };
         var m, last = null;
         while ( ( m = re.exec( line ) ) !== null ) last = m;
