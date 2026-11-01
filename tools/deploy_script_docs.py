@@ -216,7 +216,10 @@ listed: "Wien" over twelve files gives "Wien 01.jpg" to "Wien 12.jpg". A '''#'''
 the pattern says where the number goes, and how many you type is the fewest digits \
 it will use, so "Wien ## 2023-12-14" gives "Wien 01 2023-12-14.jpg". A set of more \
 than ninety-nine files still gets the third digit it needs to sort. Each file keeps \
-its own extension, so a batch of photographs with one video in it comes out right.
+its own extension, so a batch of photographs with one video in it comes out right. \
+Once they are named the files are unticked, so Publish goes back to sending the \
+whole list in order. The button beside the bin above the list folds every open \
+file, which makes the next set easier to tick.
 * '''A preset per file''', from the tag beside its name. The tag says which preset \
 that file carries and pressing it offers the others, under that row, so giving one \
 file a preset in a queue of three hundred is not a drag across the whole list. A \

@@ -11972,6 +11972,52 @@
 		}
 	}
 
+	/**
+	 * Untick these files as the tool, with the summary drawn once.
+	 *
+	 * As the tool, so that a file Publish was asked for is still asked for,
+	 * see tickedByTool.
+	 *
+	 * @param {Object[]} list
+	 */
+	function releaseTicks( list ) {
+		ticksAtOnce( function () {
+			asTool( function () {
+				list.forEach( function ( job ) {
+					if ( rows[ job.id ] ) {
+						rows[ job.id ].check.setSelected( false );
+					}
+				} );
+			} );
+		} );
+	}
+
+	/**
+	 * Fold every open row.
+	 *
+	 * Asked for on 31 October 2026, for beside the bin above the list. Naming
+	 * a set from one pattern is easier with the rows closed, and they could
+	 * only be folded one at a time.
+	 */
+	function collapseAll() {
+		jobs.forEach( function ( job ) {
+			if ( rows[ job.id ] && rows[ job.id ].expanded ) {
+				rows[ job.id ].setExpanded( false );
+			}
+		} );
+		refreshCollapseAll();
+	}
+
+	/** The button that folds every row, shown only while one is open. */
+	function refreshCollapseAll() {
+		if ( !dialog || !dialog.headCollapseAll ) {
+			return;
+		}
+		dialog.headCollapseAll.toggle( jobs.some( function ( job ) {
+			return !!rows[ job.id ] && !!rows[ job.id ].expanded;
+		} ) );
+	}
+
 	/*
 	 * When a hand last ticked or unticked a file, as against the tool, see
 	 * tickedByTool. It is what tells the second click of a double-click on
@@ -13047,11 +13093,15 @@
 			notes.push( 'The files are published in the order they are listed, ' +
 				'so the rest of the queue is waiting for this one.' );
 		}
-		if ( this.hashTyped && job.state !== STATES.DONE ) {
-			notes.push( 'A # cannot be part of a title, so it has been taken ' +
-				'out. To number a set, tick the files and press ' +
-				'"Name the ticked files": ## there becomes 01, 02, 03. If the ' +
-				'# was not a number, write it out, as in "C sharp".' );
+		// Under the box the # was typed into. Among the notes of the row it was
+		// "not really obvious", reported on 31 October 2026 by a reader who
+		// looked for it under the name, as anybody would.
+		if ( this.nameField ) {
+			this.nameField.setNotices( this.hashTyped && job.state !== STATES.DONE ? [
+				'A # cannot be part of a title, so it has been taken out. To ' +
+				'number a set, tick the files and press "Name the ticked files", ' +
+				'where ## becomes 01, 02, 03. If the # was not a number, write ' +
+				'it out, as in "C sharp".' ] : [] );
 		}
 		if ( job.nameTaken && job.state !== STATES.DONE ) {
 			// "Name already taken on Commons" described the wiki and said
@@ -13298,6 +13348,7 @@
 			this.buildForm();
 		}
 		this.body.$element.toggle( !!expanded );
+		refreshCollapseAll();
 	};
 
 	Row.prototype.buildForm = function () {
@@ -13396,6 +13447,9 @@
 			// colon produced an "illegal-filename" only after the transfer.
 			return sanitizeTitle( row.fName.getValue() );
 		} ) );
+		// Kept, because refreshStatus says under it why a # went missing.
+		this.nameField = new OO.ui.FieldLayout( this.fName, {
+			label: 'Name on Commons', align: 'top' } );
 
 		// One description per language, added and removed here rather than by
 		// knowing how to type {{en|1=…}}{{ja|1=…}} into a single box.
@@ -13969,7 +14023,7 @@
 		this.fieldset = new OO.ui.FieldsetLayout( {
 			classes: [ 'cbu-fields' ],
 			items: [
-				new OO.ui.FieldLayout( this.fName, { label: 'Name on Commons', align: 'top' } ),
+				this.nameField,
 				new OO.ui.FieldLayout( this.fDesc, {
 					label: 'Description', align: 'top', classes: [ 'cbu-wide' ],
 					help: 'The small box is the language code. Add a line for ' +
@@ -16591,6 +16645,8 @@
 			} );
 		}
 		dialog.content.$element.toggleClass( 'cbu-has-files', jobs.length > 0 );
+		// An open row that was removed takes the reason for the button with it.
+		refreshCollapseAll();
 		// "Start queue" named the machinery; what the user is doing is putting
 		// files on Commons, and with the bytes now going up on their own this
 		// button IS the publish step. The count says how many are ready, which
@@ -18423,9 +18479,20 @@
 				// a title it no longer had. Reported 2026-09-20 through the
 				// other door, the copy panel, which did go through it.
 				numberNames( picked, pattern );
+				// The ticks were how the files were picked for naming, and left
+				// on they change what Publish does. Reported on 31 October 2026.
+				// Two sets were named one after the other and then published,
+				// and the set named last, still ticked, went up on its own,
+				// ahead of the set listed above it, which went on the next
+				// press. The button said "Publish 3 ticked files", which is easy
+				// not to read straight after naming.
+				releaseTicks( selectedJobs() );
+				asTool( function () {
+					dlg.headSelectAll.setSelected( false );
+				} );
 				dlg.$rename.hide();
 				dlg.refreshRename = null;
-				mw.notify( 'Named ' + plural( picked.length, 'file' ) + '.' );
+				mw.notify( 'Named ' + plural( picked.length, 'file' ) + ' and unticked them.' );
 			} );
 			var cancel = new OO.ui.ButtonWidget( { label: 'Cancel' } );
 			cancel.on( 'click', function () {
@@ -19597,6 +19664,14 @@
 				dlg.headSelectAll.$element, dlg.headRemoveAll.$element
 			)
 		);
+		// Beside the bin, where it was asked for, see collapseAll().
+		dlg.headCollapseAll = new OO.ui.ButtonWidget( {
+			icon: 'collapse', framed: false,
+			title: 'Fold every open file'
+		} );
+		dlg.headCollapseAll.toggle( false );
+		dlg.headCollapseAll.on( 'click', collapseAll );
+		dlg.headSelectAll.$element.after( dlg.headCollapseAll.$element );
 
 		dlg.$list = $( '<div>' ).addClass( 'cbu-list' );
 		dlg.content = new OO.ui.PanelLayout( { padded: true, expanded: false } );

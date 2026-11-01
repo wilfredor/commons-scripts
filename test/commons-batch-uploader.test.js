@@ -3350,6 +3350,14 @@ t( 'a hash typed into the name box is explained, not silently eaten', function (
 	assert.ok( /this\.hashTyped && job\.state !== STATES\.DONE/.test( status ) &&
 		/Name the ticked/.test( status ),
 		'and the note says where the numbering actually lives' );
+	// Under the box the # was typed into. Reported on 31 October 2026: among
+	// the notes of the row it was "not really obvious".
+	assert.ok( /this\.nameField\.setNotices\( this\.hashTyped && job\.state !== STATES\.DONE \?/
+		.test( status ), 'the note is put under the name box' );
+	assert.ok( !/notes\.push\( 'A # cannot/.test( status ), 'and not among the notes of the row' );
+	assert.ok( /this\.nameField = new OO\.ui\.FieldLayout\( this\.fName,/.test( source ) &&
+		/items: \[\s*\n\s*this\.nameField,/.test( source ),
+	'and that box is the one on the form' );
 	// The other end: a name arriving from the numbering itself clears it, or
 	// the row would go on asking for the very thing that just happened.
 	var fields = source.slice( source.indexOf( 'Row.prototype.syncFields = function' ),
@@ -10822,6 +10830,8 @@ t( 'a form open when its file is published can be folded, and not typed into',
 			Row = new Function( 'STATES', 'OO', 'HTMLElement', 'tidySoon', 'part', [
 				// Before the settings have come, which is the harder case.
 				'var settings = null;',
+				// The button above the list, which these rows do not have.
+				'function refreshCollapseAll() {}',
 				'function Row( job ) {',
 				'    var row = this;',
 				'    this.job = job;',
@@ -14598,8 +14608,9 @@ t( 'the hash note goes when the form is rebuilt under it', function () {
 	assert.ok( handler.indexOf( 'row.refreshStatus();' ) <
 		handler.indexOf( 'checkTitles( [ job ] );' ),
 	'the row is redrawn before the wiki is asked anything' );
-	assert.ok( /If the ' \+\s*\n\s*'# was not a number, write it out/.test( source ),
-		'and a # that was never a counter gets told what to do instead' );
+	assert.ok( /If the # was not a number, write it out/.test(
+		source.replace( /'\s*\+\s*\n\s*'/g, '' ) ),
+	'and a # that was never a counter gets told what to do instead' );
 } );
 
 t( 'the result still goes through the title rules', function () {
@@ -19139,6 +19150,8 @@ function filterHarness( state ) {
 		'jobs.forEach( function ( job ) { rows[ job.id ] = new Row( job ); } );',
 		'return { dlg: dlg, rows: rows, redraw: markHeldBack, report: reportWhyNothingGoes,',
 		'    group: group, remedy: remedy, ticksAtOnce: ticksAtOnce,',
+		'    releaseTicks: releaseTicks, collapseAll: collapseAll,',
+		'    refreshCollapseAll: refreshCollapseAll,',
 		'    fromCheck: function () { return flagsFromCheck; },',
 		'    handTickedAt: function () { return handTickedAt; } };'
 	].join( '\n' ) )( env );
@@ -25717,6 +25730,74 @@ t( 'ticking many rows at once draws the summary once', function () {
 	} ), 1, 'and a loop that throws is drawn as far as it got' );
 } );
 
+t( 'naming files from one pattern unticks them, so Publish goes back to the whole list',
+	function () {
+		// Reported on 31 October 2026. Two sets were named one after the other
+		// and then published, and the set named last went up first. It was
+		// still ticked, and with files ticked Publish sends only those, ahead
+		// of the set listed above them, which went on the next press.
+		var state = { jobs: filterJobs( 6, {} ) },
+			h = filterHarness( state );
+		h.redraw();
+		[ 'j3', 'j4', 'j5' ].forEach( function ( id ) {
+			h.rows[ id ].check.press();
+		} );
+		var asked = h.job( 'j4' );
+		asked.publishNow = true;           // asked for by name before the naming
+		var before = state.summaries;
+		h.releaseTicks( state.jobs.filter( function ( job ) {
+			return h.rows[ job.id ].check.isSelected();
+		} ) );
+		assert.deepStrictEqual( h.ticked(), [], 'nothing is left ticked' );
+		assert.strictEqual( asked.publishNow, true,
+			'as the tool, so a file asked for by name is still asked for' );
+		assert.strictEqual( state.summaries - before, 1, 'and the summary is drawn once' );
+		var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+		var apply = source.slice( source.indexOf( 'numberNames( picked, pattern );' ),
+			source.indexOf( 'mw.notify( \'Named \'' ) );
+		assert.ok( apply.length > 0 && /releaseTicks\( selectedJobs\(\) \)/.test( apply ),
+			'the naming panel lets go of its ticks once the names are written' );
+	} );
+
+t( 'the rows a person opened fold at once, and the button shows only while one is open',
+	function () {
+		// Asked for on 31 October 2026, for beside the bin above the list:
+		// naming a set is easier with the rows closed.
+		var state = { jobs: filterJobs( 4, {} ) },
+			h = filterHarness( state ),
+			button = { shown: null, toggle: function ( on ) {
+				button.shown = !!on;
+			} };
+		h.dlg.headCollapseAll = button;
+		Object.keys( h.rows ).forEach( function ( id ) {
+			h.rows[ id ].setExpanded = function ( on ) {
+				h.rows[ id ].expanded = on;
+			};
+		} );
+		h.refreshCollapseAll();
+		assert.strictEqual( button.shown, false, 'nothing open, no button' );
+		h.rows.j1.expanded = true;
+		h.rows.j3.expanded = true;
+		h.refreshCollapseAll();
+		assert.strictEqual( button.shown, true, 'shown while a row is open' );
+		h.collapseAll();
+		assert.deepStrictEqual( Object.keys( h.rows ).map( function ( id ) {
+			return !!h.rows[ id ].expanded;
+		} ), [ false, false, false, false ], 'every open row is folded' );
+		assert.strictEqual( button.shown, false, 'and the button goes with them' );
+		// A row folds or opens through setExpanded, and a removed row leaves
+		// through the summary, so both ask whether the button still has a job.
+		var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+		var setExpanded = source.slice( source.indexOf( 'Row.prototype.setExpanded = function' ),
+			source.indexOf( 'Row.prototype.buildForm = function' ) );
+		assert.ok( /refreshCollapseAll\(\)/.test( setExpanded ), 'a row folding or opening' );
+		var summary = source.slice( source.indexOf( 'toggleClass( \'cbu-has-files\'' ),
+			source.indexOf( 'toggleClass( \'cbu-has-files\'' ) + 300 );
+		assert.ok( /refreshCollapseAll\(\)/.test( summary ), 'and a row going away' );
+	} );
+
 t( 'nothing opens the whole batch at once', function () {
 	// A mass-expand only ever existed because something else opened every
 	// offending row: first "Check batch", then the report that replaced it.
@@ -25727,9 +25808,17 @@ t( 'nothing opens the whole batch at once', function () {
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	assert.ok( source.indexOf( 'expandButton' ) === -1,
 		'no control exists whose job is closing rows the tool opened' );
-	var opens = source.match( /\.setExpanded\(/g ) || [];
-	assert.strictEqual( opens.length, 2,
+	var opens = ( source.match( /\.setExpanded\(/g ) || [] ).length -
+		( source.match( /\.setExpanded\( false \)/g ) || [] ).length;
+	assert.strictEqual( opens, 2,
 		'one row toggling itself, and the report opening the row it focuses' );
+	// Folding is not opening. The rows a person opened, one at a time, can be
+	// folded at once since 31 October 2026, see collapseAll(), and that never
+	// opens one.
+	var fold = source.slice( source.indexOf( 'function collapseAll()' ),
+		source.indexOf( 'function refreshCollapseAll()' ) );
+	assert.ok( /\.setExpanded\( false \)/.test( fold ) && !/setExpanded\( true \)/.test( fold ),
+		'the button above the list only folds' );
 	var report = source.slice( source.indexOf( 'function reportWhyNothingGoes' ),
 		source.indexOf( 'dlg.clearButton = new' ) );
 	assert.ok( report.indexOf( 'offenders.forEach' ) === -1,
