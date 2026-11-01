@@ -766,6 +766,7 @@
     function underReviewedNoms() {
         return noms.filter( function ( n ) {
             if ( n.status !== 'loaded' || !n.tally ) return false;
+            if ( n.isDelist ) return false;                        // asks for supports, a delisting has none
             if ( n.cancelled || n.unreviewed ) return false;      // already decided
             if ( typeof n.ageDays !== 'number' ) return false;
             if ( n.ageDays >= VOTING_DAYS ) return false;          // voting is over
@@ -1299,7 +1300,7 @@
         var seen = {};
         noms.forEach( function ( entry ) {
             if ( entry.status !== 'loaded' || entry.alreadyClosed ) return;
-            var ext = extractVoteRecords( entry.wikitext, entry.startDate );
+            var ext = extractVoteRecords( entry.wikitext, entry.startDate, entry.isDelist );
             entry.voteRecords = ext.records;
             ext.records.forEach( function ( r ) {
                 if ( r.kind === 'comment' ) return;
@@ -1384,7 +1385,7 @@
     function analyse( entry ) {
         var wt = entry.wikitext;
         entry.startDate = nominationStartDate( wt );
-        entry.tally = tallyVotes( wt, entry.startDate );
+        entry.tally = tallyVotes( wt, entry.startDate, entry.isDelist );
         entry.uploader = detectUploader( wt );
         entry.ageDays = entry.startDate ? ( Date.now() - entry.startDate.getTime() ) / 86400000 : null;
         entry.lastEditDate = entry.lastRevTime ? new Date( entry.lastRevTime ) : entry.startDate;
@@ -1395,8 +1396,12 @@
         entry.hasAlternatives = !entry.isSet && detectAlternativeFiles( wt ).length > 1;
         entry.gallery = detectGallery( wt );
         // Distinguish bot-added "unreviewed" (awaiting human confirm) from finalized "reviewed".
-        entry.unreviewed = findResultTemplate( wt, 'FPC-results-unreviewed' );
-        entry.reviewed = findResultTemplate( wt, 'FPC-results-reviewed' );
+        // A delisting has result templates of its own, FPC-delist-results-…,
+        // and looking only for the others left a closed one looking open.
+        var results = entry.isDelist ? 'FPC-delist-results-' : 'FPC-results-';
+        entry.unreviewed = findResultTemplate( wt, results + 'unreviewed' );
+        entry.reviewed = findResultTemplate( wt, results + 'reviewed' );
+        entry.delistAndReplace = !!entry.isDelist && ( entry.imageCount > 1 || hasDelistAndReplaceVote( wt ) );
         entry.alreadyClosed = !!entry.reviewed; // only 'reviewed' counts as final close
         entry.verdict = computeVerdict( entry );
     }
@@ -1519,7 +1524,26 @@
         return !!any;
     }
 
-    function extractVoteRecords( wikitext, startDate ) {
+    // What a vote record is called on screen. A delisting's records carry the
+    // kinds of a nomination (see classifyTemplate), named here for what they are.
+    function kindWord( entry, kind ) {
+        if ( !entry || !entry.isDelist ) return kind;
+        return kind === 'support' ? 'delist' : kind === 'oppose' ? 'keep' : kind;
+    }
+
+    // A delist-and-replace nomination. FPCBot (is_delist_and_replace) knows one
+    // by a second full-size image or by a vote template of its own, and leaves
+    // both the count and the work to a person.
+    function hasDelistAndReplaceVote( wt ) {
+        var s = ( wt || '' ).replace( /<!--[\s\S]*?-->/g, '' );
+        var re = /\{\{\s*(?:delistandreplace|delist[ _]and[ _]replace|dar|d&r)\s*[}|]/gi, m;
+        while ( ( m = re.exec( s ) ) !== null ) {
+            if ( !isStruckAt( s, m.index ) && !isVerbatimAt( s, m.index ) ) return true;
+        }
+        return false;
+    }
+
+    function extractVoteRecords( wikitext, startDate, delist ) {
         // Returns list of vote records: { lineIndex, raw, name, kind, signer, sigTime, informal }
         // for every line starting with a bullet (*/#) OR a colon-indent (:)
         // that carries a vote/comment template. FPCBot counts every live vote
@@ -1528,6 +1552,8 @@
         // that classifies decides, so a {{Support}} quoted on a {{Comment}}
         // line stays a comment. The `informal` flag marks a vote cast in a
         // sub-thread or after other text, so the close panel can name it.
+        // `delist` reads the page as a delisting, where {{Delist}} and {{Keep}}
+        // are the votes (see classifyTemplate).
         var deadline = startDate ? startDate.getTime() + VOTING_DAYS * 86400000 : null;
         var lines = wikitext.split( /\n/ );
         var records = [];
@@ -1560,7 +1586,7 @@
                 if ( isStruckAt( s, m.index ) ) continue;
                 if ( isVerbatimAt( s, m.index ) ) continue;
                 var nm = m[ 1 ].toLowerCase().replace( /\s+/g, ' ' ).trim();
-                var kd = classifyTemplate( nm );
+                var kd = classifyTemplate( nm, delist );
                 // Templates that are not votes are stepped over rather than
                 // ending the scan. "*Thanks {{u|Alice}}, {{s}} now" is a support;
                 // stopping at {{u}} threw it away. A quoted {{Support}} further
@@ -1598,13 +1624,28 @@
         return { records: records, deadline: deadline };
     }
 
-    function classifyTemplate( name ) {
+    // FPCBot's keep templates (KEEP_TEMPLATES in fpc.py), the ones written in
+    // Latin letters, which are the ones the template scan can read.
+    var KEEP_TEMPLATE_RE = /^(keep|k|vote keep|vkeep|vk|strong keep|weak keep|wk|vwk|behalten|behold|conserver|garder|mantenere?|manter|savi)$/;
+
+    function classifyTemplate( name, delist ) {
         // Aliases (case-folded, single-space normalised in caller):
         //   support / s / sup / vote support / strong support / weak support / ws / weak s / strong s
         //   oppose  / o / opp / vote oppose  / strong oppose  / weak oppose  / wo / weak o / strong o
         //   neutral / n
-        if ( /^(s|sup|support|vote support|strong support|ws|weak support|weak s|strong s)$/.test( name ) ) return 'support';
-        if ( /^(o|opp|oppose|vote oppose|strong oppose|wo|weak oppose|weak o|strong o)$/.test( name ) ) return 'oppose';
+        // A delisting is voted with {{Delist}} and {{Keep}}, and FPCBot counts
+        // nothing else there for or against, so a {{Support}} on one is not a
+        // vote. Delist is the side that passes, so it takes the place of
+        // support and keep that of oppose, and the counting, the eligibility
+        // check and the rules work on a delisting unchanged. kindWord() gives
+        // them their own names on screen.
+        if ( delist ) {
+            if ( name === 'delist' ) return 'support';
+            if ( KEEP_TEMPLATE_RE.test( name.replace( /_/g, ' ' ) ) ) return 'oppose';
+        } else {
+            if ( /^(s|sup|support|vote support|strong support|ws|weak support|weak s|strong s)$/.test( name ) ) return 'support';
+            if ( /^(o|opp|oppose|vote oppose|strong oppose|wo|weak oppose|weak o|strong o)$/.test( name ) ) return 'oppose';
+        }
         if ( /^(n|neutral|weak neutral|weak n)$/.test( name ) ) return 'neutral';
         if ( /^(c|cmt|comment|info|i|question|q|request|r)$/.test( name ) ) return 'comment';
         return '';
@@ -1633,10 +1674,10 @@
         return s.charAt( 0 ).toUpperCase() + s.slice( 1 );
     }
 
-    function tallyVotes( wikitext, startDate ) {
+    function tallyVotes( wikitext, startDate, delist ) {
         // Backwards-compatible tally (used for badges + initial verdict
         // before eligibility verification). Does NOT skip invalid voters here.
-        var ext = extractVoteRecords( wikitext, startDate );
+        var ext = extractVoteRecords( wikitext, startDate, delist );
         var t = { support: 0, oppose: 0, neutral: 0, weakSupport: 0, weakOppose: 0,
             comment: 0, skippedLate: 0, skippedRepeat: 0, repeatVoters: [] };
         // One vote per person. Without this a reviewer who opposes, sees a new
@@ -1905,28 +1946,41 @@
         // The rules of the fifth day are for a single picture. FPCBot does
         // not apply them with alternatives either, whose votes are split.
         var single = entry.imageCount <= 1 && !entry.hasAlternatives;
+        // A delisting is judged by the same rules, with delist votes on the
+        // side that passes and keep votes on the other. FPCBot does the same,
+        // its DelistCandidate inherits is_passed, is_done and the rules of the
+        // fifth day. Only the words change.
+        var delist = !!entry.isDelist,
+            yes = delist ? 'delisted' : 'featured',
+            no = delist ? 'not delisted' : 'not featured',
+            pro = delist ? 'Delist' : 'S',
+            con = delist ? 'Keep' : 'O';
         // If bot already wrote an unreviewed result, trust its featured= flag
         // (the bot has its own counter that may include votes my regex misses).
         if ( entry.unreviewed ) {
-            var fp = ( entry.unreviewed.params.featured || '' ).toLowerCase();
-            var res = fp === 'yes' ? 'featured' : 'not featured';
-            return { result: res, reason: 'bot tally awaiting review (featured=' + fp + ')' };
+            var flag = delist ? 'delisted' : 'featured';
+            var fp = ( entry.unreviewed.params[ flag ] || '' ).toLowerCase();
+            var res = fp === 'yes' ? yes : no;
+            return { result: res, reason: 'bot tally awaiting review (' + flag + '=' + fp + ')' };
         }
         if ( entry.cancelled ) {
             return { result: entry.cancelled, reason: entry.cancelled + ' (cancelled by template)' };
         }
+        if ( entry.delistAndReplace ) {
+            return { result: 'leave open', reason: 'delist and replace, which FPCBot leaves to a person to count and process' };
+        }
         var pass = t.support >= 7 && t.support >= 2 * t.oppose;
         if ( done ) {
             return pass
-                ? { result: 'featured', reason: 'passed: S=' + t.support + ' >=7 and S>=2*O=' + t.oppose }
-                : { result: 'not featured', reason: 'failed: S=' + t.support + ', O=' + t.oppose };
+                ? { result: yes, reason: 'passed: ' + pro + '=' + t.support + ' >=7 and ' + pro + '>=2*' + con + '=' + t.oppose }
+                : { result: no, reason: 'failed: ' + pro + '=' + t.support + ', ' + con + '=' + t.oppose };
         }
         if ( single && age !== null && age >= FIFTH_DAY ) {
             if ( t.support <= 1 ) {
-                return { result: 'not featured', reason: '5th-day hopeless rule (S<=1)' };
+                return { result: no, reason: '5th-day hopeless rule (' + pro + '<=1)' };
             }
             if ( t.support >= 10 && t.oppose === 0 ) {
-                return { result: 'featured', reason: '5th-day clear-winner rule (S>=10, O=0)' };
+                return { result: yes, reason: '5th-day clear-winner rule (' + pro + '>=10, ' + con + '=0)' };
             }
         }
         return { result: 'leave open', reason: 'voting ongoing, no early-close rule applies' };
@@ -1935,19 +1989,21 @@
     // Distance from the promotion rule (support >= 7 AND support >= 2 x oppose),
     // phrased from whichever side the nomination currently sits on. Returns ''
     // when there is nothing useful to say.
-    function voteMargin( t ) {
+    function voteMargin( t, delist ) {
         if ( !t ) return '';
         var S = t.support || 0, O = t.oppose || 0;
         var passing = S >= 7 && S >= 2 * O;
+        // On a delisting the two sides are delist and keep (see classifyTemplate).
+        var pro = delist ? ' delist vote' : ' support', con = delist ? ' keep' : ' oppose';
         if ( !passing ) {
             var need = Math.max( 7 - S, 2 * O - S );
             if ( need <= 0 ) return '';
-            return 'needs ' + need + ' more support' + ( need === 1 ? '' : 's' );
+            return 'needs ' + need + ' more' + pro + ( need === 1 ? '' : 's' );
         }
         // Passing: how many further opposes would break S >= 2 x O?
         var flip = Math.floor( S / 2 ) - O + 1;
         if ( flip <= 0 ) return '';
-        return flip === 1 ? '1 oppose from failing' : flip + ' opposes from failing';
+        return flip === 1 ? '1' + con + ' from failing' : flip + con + 's from failing';
     }
 
     function renderBadge( entry ) {
@@ -1962,9 +2018,10 @@
         var bits = [];
         if ( entry.ageDays !== null ) bits.push( entry.ageDays.toFixed( 1 ) + 'd old' );
         var t = entry.filteredTally || entry.tally;
+        var delist = !!entry.isDelist;
         var voteSummary = [];
-        if ( t.support ) voteSummary.push( t.support + ' support' );
-        if ( t.oppose ) voteSummary.push( t.oppose + ' oppose' );
+        if ( t.support ) voteSummary.push( t.support + ' ' + kindWord( entry, 'support' ) );
+        if ( t.oppose ) voteSummary.push( t.oppose + ' ' + kindWord( entry, 'oppose' ) );
         if ( t.neutral ) voteSummary.push( t.neutral + ' neutral' );
         bits.push( voteSummary.length ? voteSummary.join( ', ' ) : 'no votes' );
         // How close is this to flipping? Measured over 1,575 closed
@@ -1973,8 +2030,8 @@
         // supports with nobody objecting. That margin is the one thing about a
         // nomination that reliably tells a closer or a reviewer something the
         // raw tally does not, so it belongs on the badge.
-        var margin = voteMargin( t );
-        if ( margin && !entry.alreadyClosed && !entry.cancelled ) bits.push( margin );
+        var margin = voteMargin( t, delist );
+        if ( margin && !entry.alreadyClosed && !entry.cancelled && !entry.delistAndReplace ) bits.push( margin );
         if ( entry.alreadyClosed ) {
             badge.classList.add( 'fpc-archiver-badge-closed' );
             bits.push( 'closed' );
@@ -1984,9 +2041,14 @@
         } else if ( entry.cancelled ) {
             badge.classList.add( 'fpc-archiver-badge-expired' );
             bits.push( entry.cancelled );
+        } else if ( entry.delistAndReplace ) {
+            badge.classList.add( 'fpc-archiver-badge-expired' );
+            bits.push( 'delist and replace, counted by hand' );
         } else if ( entry.verdict.result !== 'leave open' ) {
             badge.classList.add( 'fpc-archiver-badge-expired' );
-            bits.push( 'ready to close → ' + entry.verdict.result );
+            // FPCBot closes a delisting, not this script, so the badge says
+            // what the rules give rather than offering a close.
+            bits.push( ( delist ? 'result → ' : 'ready to close → ' ) + entry.verdict.result );
         } else if ( entry.ageDays !== null ) {
             badge.classList.add( 'fpc-archiver-badge-open' );
             bits.push( Math.max( 0, ( VOTING_DAYS - entry.ageDays ) ).toFixed( 1 ) + 'd remaining' );
@@ -2001,7 +2063,7 @@
             inv.className = 'fpc-archiver-invalid';
             inv.textContent = entry.invalidVotes.length + ' invalid';
             inv.title = entry.invalidVotes.map( function ( v ) {
-                return v.kind + ' by ' + v.signer + ': ' + v.reason;
+                return kindWord( entry, v.kind ) + ' by ' + v.signer + ': ' + v.reason;
             } ).join( '\n' );
             inv.addEventListener( 'click', function () {
                 showInvalidPanel( entry );
@@ -2020,42 +2082,41 @@
             row.appendChild( ol );
         }
 
-        // While a Close/Archive/Confirm flow is mid-execution, every wrap
+        var can = headingActions( entry );
+        if ( entry.closeWrap ) entry.closeWrap.style.display = can.close ? '' : 'none';
+        if ( entry.archiveWrap ) entry.archiveWrap.style.display = can.archive ? '' : 'none';
+        if ( entry.confirmWrap ) entry.confirmWrap.style.display = can.confirm ? '' : 'none';
+    }
+
+    // Which of Close, Archive and Confirm the heading of a loaded entry offers.
+    function headingActions( entry ) {
+        // While a Close/Archive/Confirm flow is mid-execution, every button
         // stays hidden regardless of what the per-state checks below would
         // otherwise compute. Stops a parallel quota-recompute or an inner
         // re-render from surfacing a second-trigger button on top of the
         // panel that is already running the same work.
-        var inFlight = !!entry.actionInProgress;
-
-        if ( entry.closeWrap ) {
-            // Hide the Close button for any nom that ALREADY has a result
-            // template, both {{FPC-results-reviewed}} (final close) and
+        // A delisting is closed by FPCBot and confirmed by hand. All three
+        // buttons run the work of a nomination, and the close refused a
+        // delisting only after it had been offered.
+        var open = !entry.actionInProgress && !entry.isDelist;
+        // Archive shows only for noms that have a result template (manually
+        // closed, awaiting FPCBot) AND haven't been archived in this session
+        // yet. Once archived, every step is idempotent so re-running is safe,
+        // but visually surfacing the button again would just confuse.
+        var hasResultTpl = !!entry.wikitext && /\{\{\s*FPC-results-reviewed\b/i.test( entry.wikitext );
+        return {
+            // Close is hidden for any nom that ALREADY has a result template,
+            // both {{FPC-results-reviewed}} (final close) and
             // {{FPC-results-unreviewed}} (bot auto-close pending human
             // verification). Re-opening a closed nom for re-close is risky
             // and not what the closer usually wants.
-            var actionable = !entry.alreadyClosed && !entry.unreviewed && entry.verdict.result !== 'leave open';
-            if ( inFlight ) actionable = false;
-            entry.closeWrap.style.display = actionable ? '' : 'none';
-        }
-        if ( entry.archiveWrap ) {
-            // Show only for noms that have a result template (manually closed,
-            // awaiting FPCBot) AND haven't been archived in this session yet.
-            // Once archived, every step is idempotent so re-running is safe,
-            // but visually surfacing the button again would just confuse.
-            var hasResultTpl = entry.wikitext &&
-                /\{\{\s*FPC-results-reviewed\b/i.test( entry.wikitext );
-            var canArchive = hasResultTpl && !entry.archived;
-            if ( inFlight ) canArchive = false;
-            entry.archiveWrap.style.display = canArchive ? '' : 'none';
-        }
-        if ( entry.confirmWrap ) {
-            // Show for noms where FPCBot wrote its auto-close ({{FPC-results-
-            // unreviewed}}) but a human reviewer hasn\'t turned that into the
-            // final reviewed template yet.
-            var canConfirm = !!entry.unreviewed && !entry.archived && !entry.alreadyClosed;
-            if ( inFlight ) canConfirm = false;
-            entry.confirmWrap.style.display = canConfirm ? '' : 'none';
-        }
+            close: open && !entry.alreadyClosed && !entry.unreviewed && entry.verdict.result !== 'leave open',
+            archive: open && hasResultTpl && !entry.archived,
+            // Confirm is for noms where FPCBot wrote its auto-close
+            // ({{FPC-results-unreviewed}}) but a human reviewer hasn't turned
+            // that into the final reviewed template yet.
+            confirm: open && !!entry.unreviewed && !entry.archived && !entry.alreadyClosed
+        };
     }
 
     function showInvalidPanel( entry ) {
@@ -2064,7 +2125,7 @@
         var panel = document.createElement( 'div' );
         panel.className = 'fpc-archiver-invalid-panel';
         var rows = entry.invalidVotes.map( function ( v ) {
-            return '<li><b>' + v.kind + '</b> by <code>' + v.signer + '</code>: ' + v.reason + '</li>';
+            return '<li><b>' + kindWord( entry, v.kind ) + '</b> by <code>' + v.signer + '</code>: ' + v.reason + '</li>';
         } ).join( '' );
         panel.innerHTML =
             '<div class="fpc-archiver-head">Invalid votes</div>' +
@@ -2097,6 +2158,10 @@
     function readyForAutoClose( n ) {
         if ( n.status !== 'loaded' ) return false;
         if ( n.alreadyClosed ) return false;
+        // A delisting is FPCBot's to close (see renderBadge). Before it was
+        // told apart, one with no support votes went into the bulk close as
+        // "not featured" from its fifth day.
+        if ( n.isDelist ) return false;
         if ( n.verdict.result === 'leave open' ) return false;
         // With alternatives, which version won and by how many votes is the
         // closer's call, and FPCBot leaves it to a person as well. Closing one
@@ -2493,7 +2558,7 @@
         var versionTally = {};
         if ( hasAlts ) {
             var allRecords = entry.voteRecords ||
-                ( entry.wikitext ? extractVoteRecords( entry.wikitext, entry.startDate ).records : [] );
+                ( entry.wikitext ? extractVoteRecords( entry.wikitext, entry.startDate, entry.isDelist ).records : [] );
             versionTally = tallyByVersion( allRecords.filter( function ( r ) {
                 return r.kind !== 'comment' && !r.late && r.signer && !r.invalid;
             } ), images, firstSignedLineOf( entry.wikitext ) );
@@ -2503,7 +2568,7 @@
         // Votes cast outside a top-level bullet, or mid-sentence in a reply, are
         // counted but named here. They are the ones a closer most often wants to
         // look at with their own eyes, and until now they were counted silently.
-        var votesExt = entry.wikitext ? extractVoteRecords( entry.wikitext, entry.startDate ) : null;
+        var votesExt = entry.wikitext ? extractVoteRecords( entry.wikitext, entry.startDate, entry.isDelist ) : null;
         var loose = ( votesExt && votesExt.records ? votesExt.records : [] ).filter( function ( r ) {
             return r.informal && r.kind !== 'comment' && !r.late;
         } );
@@ -2834,7 +2899,7 @@
         var result = opts.manualResult || entry.verdict.result;
 
         // 1. Extract every vote record.
-        var ext = extractVoteRecords( entry.wikitext, entry.startDate );
+        var ext = extractVoteRecords( entry.wikitext, entry.startDate, entry.isDelist );
         var voteRecords = ext.records.filter( function ( r ) { return r.kind !== 'comment'; } );
         // 2. Collect unique voters and verify eligibility (skip if signer unknown).
         var voters = [];
@@ -5809,7 +5874,11 @@
                 detectCancellation: detectCancellation,
                 estimateImageCount: estimateImageCount,
                 detectAlternativeFiles: detectAlternativeFiles,
-                computeVerdict: computeVerdict
+                computeVerdict: computeVerdict,
+                kindWord: kindWord,
+                hasDelistAndReplaceVote: hasDelistAndReplaceVote,
+                analyse: analyse,
+                headingActions: headingActions
             },
             dates: { nominationStartDate: nominationStartDate },
             naming: {

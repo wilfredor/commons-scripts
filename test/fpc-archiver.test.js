@@ -187,6 +187,145 @@ test( 'the Горно Строгомиште 4 nomination, real wikitext: two su
     assert.deepStrictEqual( loose.map( function ( r ) { return r.signer; } ), [ 'Poco a poco' ] );
 } );
 
+/* ---------------- delisting nominations ---------------- */
+group( 'Delisting nominations' );
+
+// Reported on 1 November 2026: a delisting was read as a nomination. Its
+// {{Delist}} and {{Keep}} votes counted as nothing, the badge said "not
+// featured" from the fifth day, and Close was offered, only to be refused.
+function delistSample() {
+    var fs = require( 'fs' );
+    var raw = fs.readFileSync( path.join( __dirname, 'fpc-archiver-delist-sample.txt' ), 'utf8' );
+    return raw.split( /\n/ ).filter( function ( l ) { return l.charAt( 0 ) !== '#'; } ).join( '\n' );
+}
+
+test( 'on a delisting, Delist and Keep are the votes and Support is not', function () {
+    assert.strictEqual( V.classifyTemplate( 'delist', true ), 'support' );
+    [ 'keep', 'k', 'vk', 'vote keep', 'vote_keep', 'weak keep', 'strong keep', 'wk', 'behalten', 'conserver', 'mantener' ]
+        .forEach( function ( k ) { assert.strictEqual( V.classifyTemplate( k, true ), 'oppose', k ); } );
+    assert.strictEqual( V.classifyTemplate( 'support', true ), '' );
+    assert.strictEqual( V.classifyTemplate( 'oppose', true ), '' );
+    assert.strictEqual( V.classifyTemplate( 'neutral', true ), 'neutral' );
+    assert.strictEqual( V.classifyTemplate( 'cmt', true ), 'comment' );
+    // and on a nomination nothing changes
+    assert.strictEqual( V.classifyTemplate( 'keep' ), '' );
+    assert.strictEqual( V.classifyTemplate( 'delist' ), '' );
+    assert.strictEqual( V.classifyTemplate( 'support' ), 'support' );
+} );
+
+test( 'the Golden-Mantled delisting, real wikitext: 3 delist and 6 keep, as FPCBot counted', function () {
+    var wt = delistSample(), start = new Date( '2026-10-21T06:37:14Z' );
+    var t = V.tallyVotes( wt, start, true );
+    assert.strictEqual( t.support, 3 );
+    assert.strictEqual( t.oppose, 6 );     // one of them a {{Vk}}
+    assert.strictEqual( t.neutral, 0 );
+    // read as a nomination it has no votes at all, which is what the badge showed
+    var asNomination = V.tallyVotes( wt, start );
+    assert.strictEqual( asNomination.support + asNomination.oppose, 0 );
+    var v = V.computeVerdict( { isDelist: true, tally: t, ageDays: 9.3, imageCount: 1 } );
+    assert.strictEqual( v.result, 'not delisted' );
+} );
+
+test( 'a delisting is judged by the rules FPCBot applies to it', function () {
+    function verdict( d, k, age, extra ) {
+        var e = { isDelist: true, tally: { support: d, oppose: k, neutral: 0 }, ageDays: age, imageCount: 1 };
+        for ( var x in ( extra || {} ) ) e[ x ] = extra[ x ];
+        return V.computeVerdict( e ).result;
+    }
+    assert.strictEqual( verdict( 8, 1, 9.5 ), 'delisted' );
+    assert.strictEqual( verdict( 7, 4, 9.5 ), 'not delisted' );      // twice as many delist as keep
+    assert.strictEqual( verdict( 6, 0, 9.5 ), 'not delisted' );      // at least seven
+    assert.strictEqual( verdict( 4, 0, 5.5 ), 'leave open' );
+    assert.strictEqual( verdict( 1, 3, 5.5 ), 'not delisted' );      // fifth day, hopeless
+    assert.strictEqual( verdict( 10, 0, 5.5 ), 'delisted' );         // fifth day, clear
+    assert.strictEqual( verdict( 3, 0, 9.5, { unreviewed: { params: { delisted: 'yes' } } } ), 'delisted' );
+    assert.strictEqual( verdict( 9, 0, 9.5, { delistAndReplace: true } ), 'leave open' );
+    // a nomination keeps its own words
+    assert.strictEqual( V.computeVerdict( { tally: { support: 8, oppose: 1, neutral: 0 },
+        ageDays: 9.5, imageCount: 1 } ).result, 'featured' );
+} );
+
+test( 'a delisting closed with its own templates is seen as closed', function () {
+    var wt = delistSample();
+    var waiting = { isDelist: true,
+        wikitext: wt + '\n{{FPC-delist-results-unreviewed|delist=3|keep=6|neutral=0|delisted=no|sig=x}}' };
+    V.analyse( waiting );
+    assert.strictEqual( waiting.tally.support, 3 );
+    assert.strictEqual( waiting.tally.oppose, 6 );
+    assert.ok( waiting.unreviewed );
+    assert.strictEqual( waiting.alreadyClosed, false );
+    assert.strictEqual( waiting.verdict.result, 'not delisted' );
+    var closed = { isDelist: true,
+        wikitext: wt + '\n{{FPC-delist-results-reviewed|delist=3|keep=6|neutral=0|delisted=no|sig=x}}' };
+    V.analyse( closed );
+    assert.strictEqual( closed.alreadyClosed, true );
+    assert.strictEqual( closed.delistAndReplace, false );
+} );
+
+test( 'a delisting never goes into the bulk close, nor into the under-reviewed list', function () {
+    var d = { status: 'loaded', alreadyClosed: false, isSet: false, isDelist: true,
+        verdict: { result: 'not delisted' }, lastEditDate: new Date( Date.now() - 3 * 86400000 ),
+        wikitext: '[[File:A.jpg|300px]]\n' };
+    assert.strictEqual( A.readyForAutoClose( d ), false );
+    d.isDelist = false;
+    d.verdict = { result: 'not featured' };
+    assert.strictEqual( A.readyForAutoClose( d ), true );
+    Q._setNoms( [ nom( 'delisting', 4, 0, 6, { isDelist: true } ), nom( 'nomination', 4, 0, 6 ) ] );
+    assert.deepStrictEqual( Q.underReviewedNoms().map( function ( n ) { return n.fileTitle; } ), [ 'nomination' ] );
+} );
+
+test( 'a delisting offers no Close, Archive or Confirm, a nomination in the same state does', function () {
+    function entry( extra ) {
+        var e = { verdict: { result: 'not featured' }, alreadyClosed: false, archived: false,
+            wikitext: '[[File:A.jpg|300px]]' };
+        for ( var k in extra ) e[ k ] = extra[ k ];
+        return e;
+    }
+    var ready = entry( {} );
+    assert.strictEqual( V.headingActions( ready ).close, true );
+    assert.strictEqual( V.headingActions( entry( { isDelist: true, verdict: { result: 'not delisted' } } ) ).close, false );
+    var waiting = { unreviewed: { params: {} }, verdict: { result: 'not featured' } };
+    assert.strictEqual( V.headingActions( entry( waiting ) ).confirm, true );
+    waiting.isDelist = true;
+    assert.strictEqual( V.headingActions( entry( waiting ) ).confirm, false );
+    var reviewed = { wikitext: '[[File:A.jpg|300px]]\n{{FPC-results-reviewed|support=1}}', alreadyClosed: true };
+    assert.strictEqual( V.headingActions( entry( reviewed ) ).archive, true );
+    reviewed.isDelist = true;
+    assert.strictEqual( V.headingActions( entry( reviewed ) ).archive, false );
+    // and nothing is offered while a flow is running
+    assert.deepStrictEqual( V.headingActions( entry( { actionInProgress: true } ) ),
+        { close: false, archive: false, confirm: false } );
+} );
+
+test( 'every reading of an entry\'s votes says whether it is a delisting', function () {
+    // The eligibility check re-reads the votes after the badge is drawn, and
+    // read without the flag a delisting comes back with no votes at all.
+    var fs = require( 'fs' );
+    var source = fs.readFileSync( path.join( __dirname, '..', 'src', 'fpc-archiver.js' ), 'utf8' );
+    var calls = source.match( /(?:extractVoteRecords|tallyVotes)\(\s*(?:entry\.)?w(?:ikitext|t)\s*,\s*entry\.startDate[^)]*\)/g ) || [];
+    assert.ok( calls.length >= 5, 'found ' + calls.length );
+    calls.forEach( function ( c ) { assert.ok( /entry\.isDelist\s*\)$/.test( c ), c ); } );
+} );
+
+test( 'delist and replace is told apart, a struck or hidden one is not', function () {
+    assert.strictEqual( V.hasDelistAndReplaceVote( '*{{Dar}} --[[User:A|A]]' ), true );
+    assert.strictEqual( V.hasDelistAndReplaceVote( '*{{Delistandreplace}} --[[User:A|A]]' ), true );
+    assert.strictEqual( V.hasDelistAndReplaceVote( '*{{Delist and replace}}' ), true );
+    assert.strictEqual( V.hasDelistAndReplaceVote( '*{{D&R}}' ), true );
+    assert.strictEqual( V.hasDelistAndReplaceVote( '*<s>{{Dar}}</s> changed my mind {{Delist}}' ), false );
+    assert.strictEqual( V.hasDelistAndReplaceVote( '<!-- {{Dar}} -->\n*{{Delist}}' ), false );
+    assert.strictEqual( V.hasDelistAndReplaceVote( '*{{Delist}} --[[User:A|A]]' ), false );
+} );
+
+test( 'the votes of a delisting are called delist and keep on screen', function () {
+    assert.strictEqual( V.kindWord( { isDelist: true }, 'support' ), 'delist' );
+    assert.strictEqual( V.kindWord( { isDelist: true }, 'oppose' ), 'keep' );
+    assert.strictEqual( V.kindWord( { isDelist: true }, 'neutral' ), 'neutral' );
+    assert.strictEqual( V.kindWord( {}, 'support' ), 'support' );
+    assert.strictEqual( M.voteMargin( { support: 4, oppose: 0 }, true ), 'needs 3 more delist votes' );
+    assert.strictEqual( M.voteMargin( { support: 7, oppose: 3 }, true ), '1 keep from failing' );
+} );
+
 /* ---------------- signatures and dates ---------------- */
 group( 'Signatures and the voting period' );
 

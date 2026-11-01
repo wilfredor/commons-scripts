@@ -1,0 +1,25 @@
+# Real wikitext of
+# Commons:Featured picture candidates/removal/File:Golden-Mantled Ground Squirrel, Mount Rainier, July 2006.jpg
+# as of revision 1293008323, the last one before FPCBot closed it for review
+# with 3 delist, 6 keep, 0 neutral, not delisted, which George Chernilevsky
+# confirmed on 30 October 2026. Kept verbatim. The archiver read it as a
+# nomination, counted no votes at all and offered to close it as "not featured".
+# Lines beginning with a hash are this note and are stripped by the test.
+===[[:File:Golden-Mantled Ground Squirrel, Mount Rainier, July 2006.jpg]] (delist)===
+{{FPVotingPeriodFlag|1793342234}}<small>Voting period ends on <b>30 Oct 2026</b> at <b>06:37:14</b></small><br>
+[[File:Golden-Mantled Ground Squirrel, Mount Rainier, July 2006.jpg|300px|Golden-Mantled Ground Squirrel (''Spermophilus lateralis''), at Mount Rainier National Park, July 2006. Taken at or near Panorama Point on the Skyline Trail.]]
+
+*{{Info}} Reason to delist ([[Commons:Featured picture candidates/Image:Golden-Mantled Ground Squirrel, Mount Rainier, July 2006.jpg|Original nomination]]): This image is at 1,024 x 1,024 pixels, not considered a higher resolution.
+*{{Delist}} -- [[User:Beyond-X-U|Beyond-X-U]] ([[User talk:Beyond-X-U|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 06:37, 21 October 2026 (UTC)
+*{{Vk}} According to the EXIF data, this was shot with a Canon Powershot A610 (!), which had a native resolution of 2592 × 1944 pixels; given the square crop, the maximum possible resolution for this image would have been 1944 x 1944. While I admit that there are strong indications of downsampling, given the technical constraints and age of the file, I believe it still meets the criteria; when the native resolution of the camera is 5.1 megapixels, it isn't really fair to compare the resolution with current generation cameras.&nbsp;—&nbsp;[[User:Crisco 1492|Chris Woodrich]] ([[User talk:Crisco 1492|talk]]) 11:09, 21 October 2026 (UTC)
+* {{Keep}} As we don’t seem to have many good photos of this species in our collection, I’d say we should keep this one. --[[User:Syntaxys|Achim Lammerts • Syntaxys]] ([[User talk:Syntaxys|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 16:36, 21 October 2026 (UTC)
+* {{Keep}} This image was a candidate in [[COM:POTY/2006|Picture of the Year 2006]]. - [[User:The NMI User|The NMI User]] ([[User talk:The NMI User|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 04:41, 23 October 2026 (UTC)
+*{{cmt}} I don't know about 2006 [[User:The NMI User|The NMI User]], but all FPs are now automatically candidates for POTY. [[User:Charlesjsharp|Charlesjsharp]] ([[User talk:Charlesjsharp|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 15:09, 23 October 2026 (UTC)
+*{{Delist}} Good quality for 2006 but not for 2026. Sorry. [[User:Юрий Д.К.|Юрий Д.К.]] 15:34, 23 October 2026 (UTC)
+*:By that logic, should we delist every single FP from 2006 and up until recently? Consequently, that logic could also be applied to FPs of 2026 in 2046! [[User:Shawnqual|<span style="color:#FF91AF">'''''•Shawnqual•'''''</span>]][[User talk:Shawnqual|💭]] 14:22, 24 October 2026 (UTC)
+*::I don't think that 2046-year images will be much better (if will at all). As for the image, it is nice and useful but not QI even. Also, 1024x1024px is a very low for FP. [[User:Юрий Д.К.|Юрий Д.К.]] 17:18, 24 October 2026 (UTC)
+*:::''I don't think that 2046-year images will be much better (if will at all).'' Pretty sure the same was thought by some people in 2006 for images in 2026.[[User:Shawnqual|<span style="color:#FF91AF">'''''•Shawnqual•'''''</span>]][[User talk:Shawnqual|💭]] 10:17, 27 October 2026 (UTC)
+* {{Keep}} Good photo overall. [[User:Shawnqual|<span style="color:#FF91AF">'''''•Shawnqual•'''''</span>]][[User talk:Shawnqual|💭]] 14:23, 24 October 2026 (UTC)
+* {{Keep}} Although the photo is from 2006, it wouldn't make sense to apply the standards from 2026. And for 2006, the photo is perfectly fine and rightly marked as FP. -- <span style="font-variant:small-caps;">[[User:XRay|XRay]]</span> [[User_talk:XRay|💬]] 18:17, 25 October 2026 (UTC)
+* {{Keep}} --[[User:Wilfredor|Wilfredor]] ([[User talk:Wilfredor|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 12:21, 28 October 2026 (UTC)
+* {{Delist}} The resolution and sharpness are  too low. --[[User:JackyM59|JackyM59]] ([[User talk:JackyM59|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 07:40, 29 October 2026 (UTC)
