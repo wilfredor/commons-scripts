@@ -17147,6 +17147,39 @@ function stylesheet() {
 	return new Function( source.slice( a, b ) + '\t].join( \'\\n\' );\nreturn CSS;' )();
 }
 
+t( 'the help icon of a field sits beside its label, and only inside the workspace', function () {
+	// Reported on 1 November 2026: the icon added to the name box was not
+	// seen. OOUI floats it to the right edge of the field, which in this form
+	// is the edge of a column the boxes stop well short of, so it sat out on
+	// its own, and so did every other one. Checked in Chrome against OOUI
+	// 0.54.2 before it went out. The stylesheet is added on every page the
+	// script runs on, UploadWizard's included, so each rule that moves OOUI's
+	// help is held to the workspace.
+	var css = stylesheet(),
+		moved = css.split( '}' ).filter( function ( rule ) {
+			var selectors = rule.split( '{' )[ 0 ];
+			return /oo-ui-fieldLayout-help/.test( selectors ) ||
+				/oo-ui-fieldLayout-header$/.test( selectors.trim() ) &&
+				/display:flex/.test( rule );
+		} );
+	assert.ok( moved.length >= 4, 'the rules are there' );
+	moved.forEach( function ( rule ) {
+		rule.split( '{' )[ 0 ].split( ',' ).forEach( function ( selector ) {
+			assert.ok( /^\s*\.cbu-workspace /.test( selector ), 'not held to the workspace: ' + selector );
+		} );
+	} );
+	assert.ok( /-header > \.oo-ui-fieldLayout-help\{float:none;order:1;/.test( css ),
+		'it comes after the label instead of floating to the edge' );
+	assert.ok( /\.oo-ui-fieldLayout-header\{display:flex;align-items:center\}/.test( css ),
+		'on the label\'s own line' );
+	assert.ok( /-help > \.oo-ui-buttonElement-button\{min-width:20px;min-height:20px;height:20px;/
+		.test( css ), 'and as tall as the label, so the field keeps its height' );
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.ok( /dlg\.content = new OO\.ui\.PanelLayout\( \{ padded: true, expanded: false,\s*\n\s*classes: \[ 'cbu-workspace' \] \} \);/
+		.test( source ), 'and the workspace carries the class they are held to' );
+} );
+
 t( 'the help of the presets bar and of Settings is not cut to one line', function () {
 	// Found 2026-10-23. The one-line rule written for the cells of a row,
 	// the code of a licence and the fields of a preset, held every sentence

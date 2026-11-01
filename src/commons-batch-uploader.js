@@ -19688,7 +19688,10 @@
 		dlg.headSelectAll.$element.after( dlg.headCollapseAll.$element );
 
 		dlg.$list = $( '<div>' ).addClass( 'cbu-list' );
-		dlg.content = new OO.ui.PanelLayout( { padded: true, expanded: false } );
+		// The class scopes the rules that change OOUI's own look, since the
+		// stylesheet is added on every page the script runs on.
+		dlg.content = new OO.ui.PanelLayout( { padded: true, expanded: false,
+			classes: [ 'cbu-workspace' ] } );
 		// The toolbar and the count are what a long batch is steered with, so
 		// they stay put instead of scrolling away at row 120 of 300. The
 		// settings panel now opens BELOW its own button rather than above it.
@@ -20243,6 +20246,22 @@
 		// stretching a form across it.
 		'.cbu-fields .oo-ui-fieldLayout{display:block;margin:0 0 12px 0}',
 		'.cbu-fields{margin-bottom:20px}',
+		// The help icon of a field beside its label, where it is looked for.
+		// OOUI floats it to the right edge of the field, which here is the edge
+		// of a column the boxes stop well short of, so it sat out on its own
+		// and was not seen, reported on 1 November 2026. Compact, so the label
+		// line keeps its height. Inside the workspace only.
+		'.cbu-workspace .oo-ui-fieldLayout-align-top > .oo-ui-fieldLayout-body > ' +
+			'.oo-ui-fieldLayout-header{display:flex;align-items:center}',
+		'.cbu-workspace .oo-ui-fieldLayout-align-top > .oo-ui-fieldLayout-body > ' +
+			'.oo-ui-fieldLayout-header > .oo-ui-fieldLayout-help{float:none;order:1;' +
+			'margin:0 0 0 .15em}',
+		'.cbu-workspace .oo-ui-fieldLayout-align-top > .oo-ui-fieldLayout-body > ' +
+			'.oo-ui-fieldLayout-header > .oo-ui-fieldLayout-help > .oo-ui-buttonElement-button{' +
+			'min-width:20px;min-height:20px;height:20px;padding:0 0 0 20px}',
+		'.cbu-workspace .oo-ui-fieldLayout-align-top > .oo-ui-fieldLayout-body > ' +
+			'.oo-ui-fieldLayout-header > .oo-ui-fieldLayout-help > .oo-ui-buttonElement-button > ' +
+			'.oo-ui-iconElement-icon{left:0}',
 		// Fields fill the column they are in, with a ceiling per kind so a date
 		// is not as wide as a description. Fixed widths left a ragged right
 		// edge and wasted whatever the column had spare.
