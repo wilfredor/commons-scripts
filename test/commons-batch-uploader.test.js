@@ -3355,7 +3355,7 @@ t( 'a hash typed into the name box is explained, not silently eaten', function (
 	assert.ok( /this\.nameField\.setNotices\( this\.hashTyped && job\.state !== STATES\.DONE \?/
 		.test( status ), 'the note is put under the name box' );
 	assert.ok( !/notes\.push\( 'A # cannot/.test( status ), 'and not among the notes of the row' );
-	assert.ok( /this\.nameField = new OO\.ui\.FieldLayout\( this\.fName,/.test( source ) &&
+	assert.ok( /this\.nameField = helpOnHover\( new OO\.ui\.FieldLayout\( this\.fName,/.test( source ) &&
 		/items: \[\s*\n\s*this\.nameField,/.test( source ),
 	'and that box is the one on the form' );
 	// And the box explains itself, asked for on 1 November 2026: an icon whose
@@ -3365,7 +3365,7 @@ t( 'a hash typed into the name box is explained, not silently eaten', function (
 	var made = source.slice( source.indexOf( 'var nameHelp = ' ),
 		source.indexOf( 'this.$descList' ) );
 	assert.ok( /help: nameHelp \}/.test( made ), 'the field has the icon' );
-	assert.ok( /\.find\( '\.oo-ui-fieldLayout-help \.oo-ui-buttonElement-button' \)\s*\n\s*\.attr\( 'title', nameHelp \)/
+	assert.ok( /helpOnHover\( new OO\.ui\.FieldLayout\( this\.fName, \{[\s\S]*?help: nameHelp \} \), nameHelp \)/
 		.test( made ), 'and its text shows on hover' );
 	var help = made.replace( /'\s*\+\s*\n\s*'/g, '' );
 	assert.ok( /# < > \[ \] \| \{ \} : or \//.test( help ) &&
@@ -14629,6 +14629,49 @@ t( 'the hash note goes when the form is rebuilt under it', function () {
 		source.replace( /'\s*\+\s*\n\s*'/g, '' ) ),
 	'and a # that was never a counter gets told what to do instead' );
 } );
+
+t( 'the naming panel explains its pattern from an icon, and every example in it is true',
+	function () {
+		// Asked for on 1 November 2026, about the panel that says "Name 2 ticked
+		// files from one pattern": an icon beside the box that explains it in
+		// full, on pointing at it as well as on a click.
+		var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+		var at = source.indexOf( 'var patternHelp = ' ),
+			panel = source.slice( at, source.indexOf( '.cbu-copy-actions', at ) );
+		assert.ok( at !== -1 && /helpOnHover\( new OO\.ui\.FieldLayout\( input, \{ label: 'Pattern', align: 'top',\s*\n\s*help: patternHelp \} \), patternHelp \)/
+			.test( panel ), 'the Pattern box has the icon, readable on hover' );
+		var help = panel.replace( /'\s*\+\s*\n\s*'/g, '' );
+		assert.ok( /Wien over twelve files gives Wien 01\.jpg to Wien 12\.jpg/.test( help ) );
+		assert.deepStrictEqual( [ lib.nameFromPattern( 'Wien', 0, 12, 'jpg' ),
+			lib.nameFromPattern( 'Wien', 11, 12, 'jpg' ) ], [ 'Wien 01.jpg', 'Wien 12.jpg' ],
+		'no # puts the number at the end' );
+		assert.ok( /Wien ### 2023-12-14 gives Wien 001 2023-12-14\.jpg/.test( help ) );
+		assert.strictEqual( lib.nameFromPattern( 'Wien ### 2023-12-14', 0, 12, 'jpg' ),
+			'Wien 001 2023-12-14.jpg', 'the # is where, and how many is the fewest digits' );
+		assert.ok( /A large set always gets the digits it needs to sort/.test( help ) );
+		assert.strictEqual( lib.nameFromPattern( 'Wien #', 0, 150, 'jpg' ), 'Wien 001.jpg' );
+		assert.ok( /Each file keeps its own extension, so there is no need to type one/.test( help ) );
+		assert.strictEqual( lib.nameFromPattern( 'Wien.jpg', 0, 2, 'mp4' ), 'Wien 1.mp4' );
+		assert.ok( /the files are unticked once they are named/.test( help ) &&
+			/releaseTicks\( selectedJobs\(\) \)/.test( source ), 'as they are' );
+
+		// And the helper itself, run: the text goes on the button OOUI titles.
+		var a = source.indexOf( '\tfunction helpOnHover( field, text ) {' ),
+			helpOnHover = new Function( source.slice( a,
+				source.indexOf( '\t/** The button that folds every row', a ) ) +
+				'return helpOnHover;' )(),
+			titled = null,
+			field = { $element: { find: function ( selector ) {
+				return { attr: function ( key, value ) {
+					if ( selector === '.oo-ui-fieldLayout-help .oo-ui-buttonElement-button' ) {
+						titled = [ key, value ];
+					}
+				} };
+			} } };
+		assert.strictEqual( helpOnHover( field, 'the text' ), field, 'it hands the field back' );
+		assert.deepStrictEqual( titled, [ 'title', 'the text' ] );
+	} );
 
 t( 'the result still goes through the title rules', function () {
 	assert.strictEqual( lib.nameFromPattern( 'A [test] | name', 0, 1, 'JPG' ),

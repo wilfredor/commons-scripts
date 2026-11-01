@@ -12008,6 +12008,23 @@
 		refreshCollapseAll();
 	}
 
+	/**
+	 * Let the help of a field be read by pointing at its icon too.
+	 *
+	 * OOUI opens it only on a click, and titles the icon "Help". It puts that
+	 * title on the button inside .oo-ui-fieldLayout-help, which is where the
+	 * text goes instead.
+	 *
+	 * @param {OO.ui.FieldLayout} field
+	 * @param {string} text The field's help
+	 * @return {OO.ui.FieldLayout} The field
+	 */
+	function helpOnHover( field, text ) {
+		field.$element.find( '.oo-ui-fieldLayout-help .oo-ui-buttonElement-button' )
+			.attr( 'title', text );
+		return field;
+	}
+
 	/** The button that folds every row, shown only while one is open. */
 	function refreshCollapseAll() {
 		if ( !dialog || !dialog.headCollapseAll ) {
@@ -13458,12 +13475,8 @@
 			'and the row says if it is taken, was deleted before, or is wanted ' +
 			'by another file of this batch.';
 		// Kept, because refreshStatus says under it why a # went missing.
-		this.nameField = new OO.ui.FieldLayout( this.fName, {
-			label: 'Name on Commons', align: 'top', help: nameHelp } );
-		// Readable by pointing at the icon too, as it was asked for. The help
-		// of a field otherwise opens only on a click.
-		this.nameField.$element.find( '.oo-ui-fieldLayout-help .oo-ui-buttonElement-button' )
-			.attr( 'title', nameHelp );
+		this.nameField = helpOnHover( new OO.ui.FieldLayout( this.fName, {
+			label: 'Name on Commons', align: 'top', help: nameHelp } ), nameHelp );
 
 		// One description per language, added and removed here rather than by
 		// knowing how to type {{en|1=…}}{{ja|1=…}} into a single box.
@@ -18513,9 +18526,23 @@
 				dlg.$rename.hide();
 				dlg.refreshRename = null;
 			} );
+			// What a pattern does, in full, beside the box it is typed into.
+			// Asked for on 1 November 2026, about this panel. Every example in
+			// it is checked against nameFromPattern by a test.
+			var patternHelp = 'Type the name once, and each ticked file gets it ' +
+				'with a number, in the order the files are listed. Without a #, ' +
+				'the number goes at the end, so Wien over twelve files gives ' +
+				'Wien 01.jpg to Wien 12.jpg. A # says where the number goes, and ' +
+				'how many you type is the fewest digits it gets, so ' +
+				'Wien ### 2023-12-14 gives Wien 001 2023-12-14.jpg. A large set ' +
+				'always gets the digits it needs to sort. Each file keeps its own ' +
+				'extension, so there is no need to type one. Files already ' +
+				'published keep their names, and the files are unticked once they ' +
+				'are named.';
 			dlg.$rename.append(
 				heading,
-				new OO.ui.FieldLayout( input, { label: 'Pattern', align: 'top' } ).$element,
+				helpOnHover( new OO.ui.FieldLayout( input, { label: 'Pattern', align: 'top',
+					help: patternHelp } ), patternHelp ).$element,
 				$( '<div>' ).addClass( 'cbu-nearby-dist' ).append( sample.$element ),
 				$( '<div>' ).addClass( 'cbu-copy-actions' )
 					.append( apply.$element, cancel.$element )
