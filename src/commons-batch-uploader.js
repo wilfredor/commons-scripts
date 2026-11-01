@@ -13447,9 +13447,23 @@
 			// colon produced an "illegal-filename" only after the transfer.
 			return sanitizeTitle( row.fName.getValue() );
 		} ) );
+		// What the box does with a name, said once and in full. Asked for on
+		// 1 November 2026, after a reader missed the note about a typed #.
+		var nameHelp = 'The title of the file on Commons, the part after File:, ' +
+			'ending with its extension, such as .jpg. A title cannot hold ' +
+			'# < > [ ] | { } : or /, so they turn into spaces as you type. To ' +
+			'number a set, tick its files and press "Name the ticked files" on ' +
+			'the toolbar. A ## in the pattern becomes 01, 02, 03 in the order ' +
+			'of the list. The name is checked against Commons while you type, ' +
+			'and the row says if it is taken, was deleted before, or is wanted ' +
+			'by another file of this batch.';
 		// Kept, because refreshStatus says under it why a # went missing.
 		this.nameField = new OO.ui.FieldLayout( this.fName, {
-			label: 'Name on Commons', align: 'top' } );
+			label: 'Name on Commons', align: 'top', help: nameHelp } );
+		// Readable by pointing at the icon too, as it was asked for. The help
+		// of a field otherwise opens only on a click.
+		this.nameField.$element.find( '.oo-ui-fieldLayout-help .oo-ui-buttonElement-button' )
+			.attr( 'title', nameHelp );
 
 		// One description per language, added and removed here rather than by
 		// knowing how to type {{en|1=…}}{{ja|1=…}} into a single box.

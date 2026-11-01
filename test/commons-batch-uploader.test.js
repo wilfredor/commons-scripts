@@ -3358,6 +3358,23 @@ t( 'a hash typed into the name box is explained, not silently eaten', function (
 	assert.ok( /this\.nameField = new OO\.ui\.FieldLayout\( this\.fName,/.test( source ) &&
 		/items: \[\s*\n\s*this\.nameField,/.test( source ),
 	'and that box is the one on the form' );
+	// And the box explains itself, asked for on 1 November 2026: an icon whose
+	// text shows on pointing at it as well as on a click. OOUI 0.54 titles that
+	// icon "Help" and puts the title on .oo-ui-buttonElement-button inside
+	// .oo-ui-fieldLayout-help, which is where it is replaced.
+	var made = source.slice( source.indexOf( 'var nameHelp = ' ),
+		source.indexOf( 'this.$descList' ) );
+	assert.ok( /help: nameHelp \}/.test( made ), 'the field has the icon' );
+	assert.ok( /\.find\( '\.oo-ui-fieldLayout-help \.oo-ui-buttonElement-button' \)\s*\n\s*\.attr\( 'title', nameHelp \)/
+		.test( made ), 'and its text shows on hover' );
+	var help = made.replace( /'\s*\+\s*\n\s*'/g, '' );
+	assert.ok( /# < > \[ \] \| \{ \} : or \//.test( help ) &&
+		/Name the ticked files/.test( help ) && /## in the pattern/.test( help ),
+	'it says what a title cannot hold and where the numbering is' );
+	[ '#', '<', '>', '[', ']', '|', '{', '}', ':', '/' ].forEach( function ( c ) {
+		assert.strictEqual( lib.sanitizeTitle( 'A' + c + 'B.jpg' ), 'A B.jpg',
+			'and what it says of ' + c + ' is what the box does' );
+	} );
 	// The other end: a name arriving from the numbering itself clears it, or
 	// the row would go on asking for the very thing that just happened.
 	var fields = source.slice( source.indexOf( 'Row.prototype.syncFields = function' ),
