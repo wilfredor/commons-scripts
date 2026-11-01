@@ -262,6 +262,10 @@ file is touched.
 # newest first, dated by when it went live.
 PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[User:Wilfredor/commons-batch-uploader|Batch upload]] that you may notice, newest first, one entry per version. A version is one save of the script on Commons, and its number is that save's place in the [[Special:History/User:Wilfredor/commons-batch-uploader.js|page history]]. From version 199 on, the tool gives its number in its log and in every report sent from it. Each entry links to the code of that version and to what changed in it. Before version 175 the changes were noted a day at a time, so each of those entries covers that day's versions. A new version reaches your browser after a hard reload, {{key press|Ctrl|Shift|R}}.
 
+== Version 202 ==
+1 November 2026 · [[Special:PermanentLink/1294431239|code]] · [[Special:Diff/1294421907/1294431239|changes]]
+* The Name on Commons box has an info icon. Pointing at it, or pressing it, explains what a title cannot hold and how to number a set.
+
 == Version 201 ==
 1 November 2026 · [[Special:PermanentLink/1294421907|code]] · [[Special:Diff/1293690577/1294421907|changes]]
 * Files you name from one pattern are unticked once they are named, so Publish sends the whole list in order instead of only the set named last.
