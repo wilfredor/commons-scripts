@@ -150,6 +150,13 @@
 			{ key: 'licenseCustom', label: 'Licence (custom template)' },
 			{ key: 'lang', label: 'Description language' },
 			{ key: 'categories', label: 'Categories' },
+			// About one photograph, as the date is, and not kept in a preset,
+			// whose editor has no box to show it in or take it out with: a
+			// default preset would put it on every file added, unseen. Found
+			// in review on 2 November 2026, before this went live.
+			{ key: 'depicts', label: 'Depicts', off: true, preset: false,
+				help: 'What one photograph shows. Copy it only when the files ' +
+					'below show the same.' },
 			{ key: 'location', label: 'Location', off: true,
 				help: 'The coordinates come from each file\'s own GPS. Copying ' +
 					'them puts every picture of the batch at one point on the map.' },
@@ -2556,28 +2563,144 @@
 	 * @return {string}
 	 */
 	function captionsStatus( job, go, settled, stopped ) {
-		var want = job.structured;
+		var want = job.structured,
+			what = 'The ' + structuredWhat( want );
 		if ( job.state !== STATES.DONE || !want || want.done ) {
 			return '';
 		}
 		if ( want.failed ) {
-			return 'The captions could not be saved (' + want.error + ').';
+			return what + ' could not be saved (' + want.error + ').';
 		}
 		if ( stopped === 'login' ) {
-			return 'The captions wait for you to log in again.';
+			return what + ' wait for you to log in again.';
 		}
 		if ( stopped === 'tab' ) {
-			return 'The captions wait for this page to be reloaded, as another tab ' +
+			return what + ' wait for this page to be reloaded, as another tab ' +
 				'has taken the list over.';
 		}
 		if ( !go ) {
-			return 'The captions were not saved before the page was closed.';
+			return what + ' were not saved before the page was closed.';
 		}
 		if ( go === 'published' && !settled ) {
-			return 'The captions wait, as your settings page could not be read.';
+			return what + ' wait, as your settings page could not be read.';
 		}
-		return want.error ? 'The captions are not saved yet (' + want.error +
-			'), and they will be tried again.' : 'Saving the captions\u2026';
+		return want.error ? what + ' are not saved yet (' + want.error +
+			'), and they will be tried again.' : 'Saving the ' + structuredWhat( want ) + '\u2026';
+	}
+
+	/**
+	 * What a published file is still to be given: its captions, what it
+	 * depicts, or both, in the words the row uses.
+	 *
+	 * @param {Object} [want] job.structured
+	 * @return {string}
+	 */
+	function structuredWhat( want ) {
+		var captions = Object.keys( ( want && want.labels ) || {} ).length > 0,
+			depicts = ( ( want && want.depicts ) || [] ).length > 0;
+		return captions && depicts ? 'captions and depicts' : depicts ? 'depicts' : 'captions';
+	}
+
+	/* -------------------------------------------------------------- depicts */
+
+	// The class Wikidata gives the item of a category of Commons, "Wikimedia
+	// category". What a file in the category depicts is that item's main topic.
+	var CATEGORY_ITEM = 'Q4167836';
+
+	/**
+	 * What a file depicts, as its metadata holds it, each item once.
+	 *
+	 * @param {Object} meta
+	 * @return {Object[]} { id, label, description, prominent }
+	 */
+	function depictsList( meta ) {
+		var seen = {};
+		return ( Array.isArray( meta && meta.depicts ) ? meta.depicts : [] ).filter( function ( item ) {
+			var ok = !!item && /^Q[1-9]\d*$/.test( item.id || '' ) && !seen[ item.id ];
+			if ( ok ) {
+				seen[ item.id ] = true;
+			}
+			return ok;
+		} ).map( function ( item ) {
+			return { id: item.id, label: String( item.label || item.id ),
+				description: String( item.description || '' ), prominent: !!item.prominent };
+		} );
+	}
+
+	/**
+	 * The subjects a file's categories suggest, from Wikidata's answer.
+	 *
+	 * A category of Commons with an item links to it, and the item is either
+	 * the subject itself, as Category:Dehnepark links to the park, or an item
+	 * for the category, as Category:Brandenburg Gate links to one whose
+	 * "category's main topic" (P301) is the gate. Tried on 215 files uploaded
+	 * with this tool, 119 had a category that gave one.
+	 *
+	 * @param {string[]} names The categories, without the prefix, in order
+	 * @param {Object} linked Category name -> item id, as pageprops gave it
+	 * @param {Object} entities Wikidata's entities for those items
+	 * @return {string[]} Item ids, each once, in the order of the categories
+	 */
+	function suggestedSubjects( names, linked, entities ) {
+		var out = [];
+		function add( id ) {
+			if ( /^Q[1-9]\d*$/.test( id || '' ) && out.indexOf( id ) === -1 ) {
+				out.push( id );
+			}
+		}
+		function values( entity, property ) {
+			return ( ( entity.claims || {} )[ property ] || [] ).map( function ( claim ) {
+				var value = claim.mainsnak && claim.mainsnak.datavalue &&
+					claim.mainsnak.datavalue.value;
+				return value && value.id;
+			} );
+		}
+		names.forEach( function ( name ) {
+			var id = linked[ name ],
+				entity = id && entities[ id ];
+			if ( !entity || entity.missing !== undefined ) {
+				return;
+			}
+			if ( values( entity, 'P31' ).indexOf( CATEGORY_ITEM ) !== -1 ) {
+				values( entity, 'P301' ).forEach( add );
+			} else {
+				add( id );
+			}
+		} );
+		return out;
+	}
+
+	/**
+	 * The depicts statements to give a file, those it does not have yet.
+	 *
+	 * @param {Object[]} want { id, prominent }
+	 * @param {Object} entity The file's structured data, as wbgetentities
+	 *  gives it, statements under "statements"
+	 * @return {Object[]} Statements as wbeditentity takes them, under "claims"
+	 */
+	function depictsClaims( want, entity ) {
+		var have = ( ( entity.statements || entity.claims || {} ).P180 || [] ).map( function ( s ) {
+			var value = s.mainsnak && s.mainsnak.datavalue && s.mainsnak.datavalue.value;
+			return value && value.id;
+		} );
+		return ( want || [] ).filter( function ( item ) {
+			return /^Q[1-9]\d*$/.test( item.id || '' ) && have.indexOf( item.id ) === -1;
+		} ).map( function ( item ) {
+			return {
+				mainsnak: {
+					snaktype: 'value',
+					property: 'P180',
+					datavalue: {
+						value: { 'entity-type': 'item', 'numeric-id': Number( item.id.slice( 1 ) ),
+							id: item.id },
+						type: 'wikibase-entityid'
+					}
+				},
+				type: 'statement',
+				// "Mark as prominent" on the file page is this rank.
+				rank: item.prominent ? 'preferred' : 'normal'
+			};
+		} );
 	}
 
 	// `used`, when given, is a list that each language code the text is
@@ -9388,18 +9511,27 @@
 	 * @param {Object} job
 	 */
 	function queueStructured( job ) {
-		if ( job.structured || overExistingFile( job ) ||
-			( settings && !settingsUnread && settings.writeCaptions === false ) ) {
+		if ( job.structured || overExistingFile( job ) ) {
 			return;
 		}
-		var labels = {};
-		fileCaptions( job.meta ).forEach( function ( c ) {
-			if ( c.text ) {
-				labels[ c.lang ] = c.text;
-			}
-		} );
-		if ( Object.keys( labels ).length ) {
+		var labels = {},
+			// Chosen one by one on the row, so the setting for captions has no
+			// say over them.
+			depicts = depictsList( job.meta ).map( function ( item ) {
+				return { id: item.id, label: item.label, prominent: item.prominent };
+			} );
+		if ( !( settings && !settingsUnread && settings.writeCaptions === false ) ) {
+			fileCaptions( job.meta ).forEach( function ( c ) {
+				if ( c.text ) {
+					labels[ c.lang ] = c.text;
+				}
+			} );
+		}
+		if ( Object.keys( labels ).length || depicts.length ) {
 			job.structured = { labels: labels, tries: 0 };
+			if ( depicts.length ) {
+				job.structured.depicts = depicts;
+			}
 		}
 	}
 
@@ -9434,10 +9566,17 @@
 	 * @return {string}
 	 */
 	function captionsTitle( job ) {
-		var labels = ( job.structured && job.structured.labels ) || {};
-		return 'Gives the file ' + Object.keys( labels ).map( function ( lang ) {
-			return 'the caption "' + labels[ lang ] + '" in ' + lang;
-		} ).join( ', ' ) + '.';
+		var want = job.structured || {},
+			labels = want.labels || {},
+			parts = Object.keys( labels ).map( function ( lang ) {
+				return 'the caption "' + labels[ lang ] + '" in ' + lang;
+			} );
+		if ( ( want.depicts || [] ).length ) {
+			parts.push( 'what it depicts, ' + want.depicts.map( function ( item ) {
+				return ( item.label || item.id ) + ( item.prominent ? ' as the main subject' : '' );
+			} ).join( ', ' ) );
+		}
+		return 'Gives the file ' + parts.join( ', ' ) + '.';
 	}
 
 	/** Whether a published file's captions wait for their button. */
@@ -9497,11 +9636,15 @@
 		if ( structuredBusy || !api || sessionLost || upgradedElsewhere ) {
 			return;
 		}
-		// Switched off in Settings once they were noted: they go unwritten.
+		// Switched off in Settings once they were noted: they go unwritten,
+		// and what the file depicts, chosen by hand, is written all the same.
 		if ( settings && !settingsUnread && settings.writeCaptions === false ) {
 			jobs.forEach( function ( j ) {
-				if ( structuredHeld( j ) ) {
-					delete j.structured;
+				if ( structuredHeld( j ) && Object.keys( j.structured.labels || {} ).length ) {
+					j.structured.labels = {};
+					if ( !( j.structured.depicts || [] ).length ) {
+						delete j.structured;
+					}
 					saveJob( j );
 					if ( rows[ j.id ] ) {
 						rows[ j.id ].refreshStatus();
@@ -9557,12 +9700,13 @@
 	 */
 	function writeStructured( job ) {
 		var want = job.structured,
-			written = [];
+			written = [],
+			depicted = [];
 		return api.get( {
 			action: 'wbgetentities',
 			sites: 'commonswiki',
 			titles: 'File:' + ( job.pageTitle || job.meta.filename ),
-			props: 'labels'
+			props: 'labels|claims'
 		} ).then( function ( data ) {
 			var entities = ( data && data.entities ) || {},
 				ids = Object.keys( entities ),
@@ -9573,28 +9717,43 @@
 				return $.Deferred().reject( 'notyet' ).promise();
 			}
 			var have = entity.labels || {},
-				labels = {};
-			Object.keys( want.labels ).forEach( function ( lang ) {
+				labels = {},
+				// Only what it does not depict yet, see depictsClaims().
+				claims = depictsClaims( want.depicts || [], entity ),
+				change = {};
+			Object.keys( want.labels || {} ).forEach( function ( lang ) {
 				if ( !have[ lang ] ) {
 					labels[ lang ] = { language: lang, value: want.labels[ lang ] };
 					written.push( lang );
 				}
 			} );
-			if ( !written.length ) {
+			depicted = claims.map( function ( claim ) {
+				return claim.mainsnak.datavalue.value.id;
+			} );
+			if ( !written.length && !claims.length ) {
 				return 'nothing to add';
+			}
+			if ( written.length ) {
+				change.labels = labels;
+			}
+			if ( claims.length ) {
+				change.claims = claims;
 			}
 			return api.postWithEditToken( {
 				action: 'wbeditentity',
 				id: entity.id,
-				data: JSON.stringify( { labels: labels } ),
+				data: JSON.stringify( change ),
 				summary: job.meta.comment || 'Batch upload'
 			} );
 		} ).then( function () {
+			var saved = { languages: written.join( ' ' ) || 'none needed' };
+			if ( depicted.length ) {
+				saved.depicts = depicted.join( ' ' );
+			}
 			want.done = true;
 			delete want.error;
 			delete want.retryAt;
-			logEvent( 'captions saved', { languages: written.join( ' ' ) || 'none needed' },
-				job.meta.filename );
+			logEvent( 'captions saved', saved, job.meta.filename );
 		}, function ( code, result ) {
 			// The login is gone, not the captions. No try is spent, and they
 			// go once it is back, with everything else.
@@ -10270,6 +10429,214 @@
 			summary: 'Adding image uploaded with [[c:User:Wilfredor/commons-batch-uploader]]',
 			formatversion: 2
 		} );
+	}
+
+	var wikidataReader = null,
+		// Category name -> the promise of the subjects it suggests, kept for
+		// the page, and the names asked for in the last moment, asked together.
+		categorySubjectsOf = {},
+		categorySubjectsWanted = [],
+		categorySubjectsTimer = null;
+
+	/**
+	 * Wikidata, read without logging in, for what a file depicts.
+	 *
+	 * @return {mw.ForeignApi}
+	 */
+	function wikidata() {
+		wikidataReader = wikidataReader ||
+			new mw.ForeignApi( 'https://www.wikidata.org/w/api.php', { anonymous: true } );
+		return wikidataReader;
+	}
+
+	/**
+	 * Items of Wikidata whose name starts like the words typed.
+	 *
+	 * Commons cannot be asked, as its own search knows no items of Wikidata.
+	 * The promise keeps the request's abort(), which the lookup calls when a
+	 * new keystroke makes its question old.
+	 *
+	 * @param {string} term
+	 * @return {jQuery.Promise} Of { id, label, description }
+	 */
+	function searchItems( term ) {
+		var request = wikidata().get( {
+			action: 'wbsearchentities', search: term, type: 'item', limit: 7,
+			language: uiLanguage(), uselang: uiLanguage()
+		} );
+		return request.then( function ( data ) {
+			return ( ( data && data.search ) || [] ).map( function ( hit ) {
+				return { id: hit.id, label: hit.label || hit.id, description: hit.description || '' };
+			} );
+		} ).promise( { abort: request.abort } );
+	}
+
+	/**
+	 * The subjects a file's categories suggest, with their names.
+	 *
+	 * Each category is asked about once a page, and the categories of rows
+	 * opened together in one moment are asked in one go, 50 at a time.
+	 *
+	 * @param {string[]} names Categories without the prefix
+	 * @return {jQuery.Promise} Of { id, label, description }, each item once
+	 */
+	function categorySubjects( names ) {
+		var asked = names.map( function ( name ) {
+			if ( !categorySubjectsOf[ name ] ) {
+				categorySubjectsOf[ name ] = $.Deferred();
+				categorySubjectsWanted.push( name );
+			}
+			return categorySubjectsOf[ name ].promise();
+		} );
+		if ( categorySubjectsWanted.length && !categorySubjectsTimer ) {
+			categorySubjectsTimer = setTimeout( askCategorySubjects, 100 );
+		}
+		return $.when.apply( $, asked ).then( function () {
+			var seen = {};
+			return [].concat.apply( [], [].slice.call( arguments ) ).filter( function ( item ) {
+				var fresh = !seen[ item.id ];
+				seen[ item.id ] = true;
+				return fresh;
+			} );
+		} );
+	}
+
+	/** The question categorySubjects() gathered, put to Commons and Wikidata. */
+	function askCategorySubjects() {
+		categorySubjectsTimer = null;
+		var names = categorySubjectsWanted.splice( 0, 50 ),
+			lang = uiLanguage();
+		function settle( answer ) {
+			names.forEach( function ( name ) {
+				var waiting = categorySubjectsOf[ name ];
+				if ( answer ) {
+					waiting.resolve( answer[ name ] || [] );
+				} else {
+					// Asked again by the next row rather than remembered as
+					// suggesting nothing.
+					delete categorySubjectsOf[ name ];
+					waiting.resolve( [] );
+				}
+			} );
+			if ( categorySubjectsWanted.length && !categorySubjectsTimer ) {
+				categorySubjectsTimer = setTimeout( askCategorySubjects, 100 );
+			}
+		}
+		function named( entity, id ) {
+			var labels = ( entity && entity.labels ) || {},
+				about = ( entity && entity.descriptions ) || {},
+				label = labels[ lang ] || labels.en,
+				description = about[ lang ] || about.en,
+				// A merged item answers under its old id with the id it was
+				// merged into, which is the one to depict.
+				to = entity && /^Q[1-9]\d*$/.test( entity.id || '' ) ? entity.id : id;
+			return { id: to, label: label ? label.value : to,
+				description: description ? description.value : '' };
+		}
+		var linked = {};
+		api.get( {
+			action: 'query', prop: 'pageprops', ppprop: 'wikibase_item', formatversion: 2,
+			titles: names.map( function ( name ) {
+				return 'Category:' + name;
+			} ).join( '|' )
+		} ).then( function ( data ) {
+			var query = ( data && data.query ) || {},
+				as = {},
+				items = {};
+			( query.normalized || [] ).forEach( function ( n ) {
+				as[ n.from ] = n.to;
+			} );
+			( query.pages || [] ).forEach( function ( page ) {
+				items[ page.title ] = page.pageprops && page.pageprops.wikibase_item;
+			} );
+			// Each name by the title Commons gave it, so two spellings of one
+			// category, asked together, are both answered.
+			names.forEach( function ( name ) {
+				var title = 'Category:' + name,
+					item = items[ as[ title ] || title ];
+				if ( item ) {
+					linked[ name ] = item;
+				}
+			} );
+			// Each item once, as two categories can link to the same one.
+			var ids = [];
+			Object.keys( linked ).forEach( function ( name ) {
+				if ( ids.indexOf( linked[ name ] ) === -1 ) {
+					ids.push( linked[ name ] );
+				}
+			} );
+			return ids.length ? wikidata().get( {
+				action: 'wbgetentities', ids: ids.join( '|' ),
+				props: 'claims|labels|descriptions', languages: lang + '|en',
+				languagefallback: 1
+			} ) : { entities: {} };
+		} ).then( function ( data ) {
+			var entities = ( data && data.entities ) || {},
+				subjects = {},
+				unnamed = [];
+			names.forEach( function ( name ) {
+				subjects[ name ] = suggestedSubjects( [ name ], linked, entities );
+				subjects[ name ].forEach( function ( id ) {
+					if ( !entities[ id ] && unnamed.indexOf( id ) === -1 ) {
+						unnamed.push( id );
+					}
+				} );
+			} );
+			// The main topics of the category items, named in one more question.
+			return ( unnamed.length ? wikidata().get( {
+				action: 'wbgetentities', ids: unnamed.slice( 0, 50 ).join( '|' ),
+				props: 'labels|descriptions', languages: lang + '|en', languagefallback: 1
+			} ) : $.Deferred().resolve( { entities: {} } ).promise() ).then( function ( more ) {
+				var all = $.extend( {}, entities, ( more && more.entities ) || {} ),
+					answer = {};
+				names.forEach( function ( name ) {
+					answer[ name ] = subjects[ name ].map( function ( id ) {
+						return named( all[ id ], id );
+					} );
+				} );
+				settle( answer );
+			} );
+		} ).then( null, function () {
+			settle( null );
+		} );
+	}
+
+	/** The search box of the Depicts field, a lookup on searchItems(). */
+	var DepictsLookup = null;
+
+	function depictsLookup( config ) {
+		// Made on first use, once OOUI is loaded, which it is not when this
+		// file is read.
+		if ( !DepictsLookup ) {
+			DepictsLookup = function ( cfg ) {
+				DepictsLookup.super.call( this, cfg );
+				OO.ui.mixin.LookupElement.call( this, cfg );
+			};
+			OO.inheritClass( DepictsLookup, OO.ui.TextInputWidget );
+			OO.mixinClass( DepictsLookup, OO.ui.mixin.LookupElement );
+			DepictsLookup.prototype.getLookupRequest = function () {
+				return searchItems( this.getValue() );
+			};
+			DepictsLookup.prototype.getLookupCacheDataFromResponse = function ( items ) {
+				return items || [];
+			};
+			DepictsLookup.prototype.getLookupMenuOptionsFromData = function ( items ) {
+				return items.map( function ( item ) {
+					return new OO.ui.MenuOptionWidget( {
+						data: item,
+						label: item.description ? item.label + ' (' + item.description + ')' :
+							item.label
+					} );
+				} );
+			};
+			// The pick is said, and the box is emptied for the next one,
+			// rather than left holding the name.
+			DepictsLookup.prototype.onLookupMenuChoose = function ( option ) {
+				this.emit( 'pick', option.getData() );
+				this.setValue( '' );
+			};
+		}
+		return new DepictsLookup( config );
 	}
 
 	/* ------------------------------------------------------- folder resume */
@@ -12346,6 +12713,9 @@
 	function presetFromMeta( name, meta ) {
 		var out = { name: String( name ).trim(), meta: {} };
 		COPYABLE.forEach( function ( field ) {
+			if ( field.preset === false ) {
+				return;
+			}
 			var value = meta[ field.key ],
 				empty = value === undefined || value === '' ||
 					( Array.isArray( value ) && !value.length ) ||
@@ -12371,7 +12741,7 @@
 			textsBefore = descriptionTexts( meta );
 		Object.keys( ( preset && preset.meta ) || {} ).forEach( function ( key ) {
 			var allowed = COPYABLE.some( function ( field ) {
-				return field.key === key;
+				return field.key === key && field.preset !== false;
 			} );
 			if ( !allowed ) {
 				return;                      // never let a hand-edited page set filename
@@ -14146,10 +14516,14 @@
 			notes.push( captionsNote );
 		}
 		this.saveCaptions.toggle( structuredWaiting( job ) )
+			.setLabel( 'Save the ' + structuredWhat( job.structured ) )
 			.setTitle( captionsTitle( job ) );
 		// A name found taken can turn the file into a new version, which
-		// keeps the captions it has.
+		// keeps the captions it has, and what it depicts.
 		this.drawCaptions();
+		if ( this.depictsField ) {
+			this.depictsField.toggle( !overExistingFile( job ) );
+		}
 		if ( job.state === STATES.DONE ) {
 			this.progress.$element.hide();
 		}
@@ -14390,6 +14764,160 @@
 		};
 		this.capRows[ lang ] = entry;
 		return entry;
+	};
+
+	/** The Depicts field of a row, drawn from its metadata. */
+	Row.prototype.drawDepicts = function () {
+		if ( !this.built || !this.depictsField ) {
+			return;
+		}
+		var row = this,
+			list = depictsList( this.job.meta ),
+			kept = {};
+		list.forEach( function ( item ) {
+			kept[ item.id ] = true;
+		} );
+		Object.keys( this.depLines ).forEach( function ( id ) {
+			if ( !kept[ id ] ) {
+				row.depLines[ id ].$element.remove();
+				delete row.depLines[ id ];
+			}
+		} );
+		var shown = this.$depList.children().get(),
+			wanted = list.map( function ( item ) {
+				var line = row.depLines[ item.id ] || row.addDepictsLine( item.id );
+				line.draw( item );
+				return line.$element[ 0 ];
+			} );
+		if ( wanted.some( function ( el, i ) {
+			return shown[ i ] !== el;
+		} ) ) {
+			wanted.forEach( function ( el ) {
+				row.$depList.append( el );
+			} );
+		}
+		this.depictsField.toggle( !overExistingFile( this.job ) );
+		this.drawDepictsSuggestions();
+	};
+
+	/**
+	 * One item of the Depicts field: its star, its name and its button off.
+	 *
+	 * @param {string} id
+	 * @return {Object} The line, with draw( item ) to show one
+	 */
+	Row.prototype.addDepictsLine = function ( id ) {
+		var row = this,
+			line = {
+				// OOUI names its stars for what pressing them does: "star"
+				// is the outline, to mark, and "unStar" the filled one.
+				star: new OO.ui.ButtonWidget( { framed: false, icon: 'star' } ),
+				$link: $( '<a>' ).attr( { href: 'https://www.wikidata.org/wiki/' + id,
+					target: '_blank' } ),
+				$about: $( '<span>' ).addClass( 'cbu-dep-about' ),
+				drop: new OO.ui.ButtonWidget( { framed: false, icon: 'close',
+					title: 'Take this off what the file depicts' } )
+			};
+		line.star.on( 'click', function () {
+			row.changeDepicts( id, function ( item ) {
+				item.prominent = !item.prominent;
+			} );
+		} );
+		line.drop.on( 'click', function () {
+			row.changeDepicts( id, null );
+		} );
+		line.$element = $( '<div>' ).addClass( 'cbu-dep-line' ).append( line.star.$element,
+			line.$link, line.$about, line.drop.$element );
+		line.draw = function ( item ) {
+			line.star.setIcon( item.prominent ? 'unStar' : 'star' ).setTitle( item.prominent ?
+				'The main subject, prominent on Commons. Press to make it one like the others' :
+				'Mark as the main subject, which Commons calls prominent' );
+			line.$link.text( item.label ).attr( 'title', id );
+			line.$about.text( item.description );
+		};
+		this.depLines[ id ] = line;
+		return line;
+	};
+
+	/**
+	 * Change what a file depicts, as an edit of the file.
+	 *
+	 * @param {string} id
+	 * @param {Function|null} change Given the item to change, or null to take
+	 *  it off
+	 */
+	Row.prototype.changeDepicts = function ( id, change ) {
+		var job = this.job,
+			list = depictsList( job.meta ).filter( function ( item ) {
+				if ( item.id === id && change ) {
+					change( item );
+				}
+				return item.id !== id || !!change;
+			} );
+		if ( list.length ) {
+			job.meta.depicts = list;
+		} else {
+			delete job.meta.depicts;
+		}
+		job.editedAt = Date.now();
+		saveJob( job );
+		this.refreshCopyDown();
+		this.drawDepicts();
+	};
+
+	/**
+	 * Add an item to what a file depicts, once.
+	 *
+	 * @param {Object} item { id, label, description }
+	 */
+	Row.prototype.addDepicts = function ( item ) {
+		var list = depictsList( this.job.meta );
+		if ( list.some( function ( had ) {
+			return had.id === item.id;
+		} ) ) {
+			return;
+		}
+		this.job.meta.depicts = list.concat( [ { id: item.id, label: item.label,
+			description: item.description || '', prominent: false } ] );
+		this.changeDepicts( item.id, function () {} );
+	};
+
+	/** The subjects its categories suggest, as buttons under the field. */
+	Row.prototype.drawDepictsSuggestions = function () {
+		if ( !this.built || !this.$depSuggest ) {
+			return;
+		}
+		var row = this,
+			names = ( this.job.meta.categories || [] ).slice(),
+			asked = ++this.depictsAsked;
+		if ( !names.length || !api ) {
+			this.$depSuggest.empty().hide();
+			return;
+		}
+		categorySubjects( names ).then( function ( items ) {
+			// A newer question, from a category added since, answers instead.
+			if ( asked !== row.depictsAsked ) {
+				return;
+			}
+			var chosen = {};
+			depictsList( row.job.meta ).forEach( function ( item ) {
+				chosen[ item.id ] = true;
+			} );
+			var offer = items.filter( function ( item ) {
+				return !chosen[ item.id ];
+			} ).slice( 0, 6 );
+			row.$depSuggest.empty().append(
+				$( '<span>' ).addClass( 'cbu-dep-from' ).text( 'From its categories' ),
+				offer.map( function ( item ) {
+					var offered = new OO.ui.ButtonWidget( { label: item.label, icon: 'add',
+						framed: false, title: item.description || item.id } );
+					offered.on( 'click', function () {
+						row.addDepicts( item );
+					} );
+					return offered.$element;
+				} )
+			).toggle( offer.length > 0 );
+		} );
 	};
 
 	Row.prototype.buildForm = function () {
@@ -14895,6 +15423,10 @@
 		this.fCats.on( 'change', onChange( 'categories', function () {
 			return row.fCats.getValue();
 		} ) );
+		// What the categories suggest it depicts follows them.
+		this.fCats.on( 'change', function () {
+			row.drawDepictsSuggestions();
+		} );
 		// The strip of categories this batch already uses, hung off the field
 		// itself: a FieldsetLayout only takes FieldLayouts, and this belongs
 		// under Categories rather than beside it.
@@ -15091,6 +15623,33 @@
 			label: 'Caption', align: 'top', classes: [ 'cbu-wide' ], help: captionHelp } ),
 		captionHelp );
 
+		// What it depicts, items of Wikidata, given to the file with its
+		// captions once it is published, see writeStructured().
+		this.depLines = {};
+		// Not set back to 0 by a rebuild, or the answer to a question asked
+		// before it would be taken for the answer to the one asked after.
+		this.depictsAsked = this.depictsAsked || 0;
+		this.$depList = $( '<div>' ).addClass( 'cbu-dep-list' );
+		this.fDepictsSearch = depictsLookup( {
+			placeholder: 'Search Wikidata for what it shows', icon: 'search',
+			$overlay: overlay || true
+		} );
+		this.fDepictsSearch.on( 'pick', function ( item ) {
+			row.addDepicts( item );
+		} );
+		this.$depSuggest = $( '<div>' ).addClass( 'cbu-cats-used cbu-dep-suggest' ).hide();
+		this.fDepicts = new OO.ui.Widget( { classes: [ 'cbu-desc-wrap' ] } );
+		this.fDepicts.$element.append( this.$depList, this.fDepictsSearch.$element,
+			this.$depSuggest );
+		var depictsHelp = 'What the file shows, as items of Wikidata, given to it once ' +
+			'it is published. Type to search Wikidata, or press a subject its ' +
+			'categories suggest. The star marks the main subject, which Commons ' +
+			'calls prominent. A new version of a file already on Commons keeps ' +
+			'what it has.';
+		this.depictsField = helpOnHover( new OO.ui.FieldLayout( this.fDepicts, {
+			label: 'Depicts', align: 'top', classes: [ 'cbu-wide' ], help: depictsHelp } ),
+		depictsHelp );
+
 		// What actually changes from one file to the next.
 		this.fieldset = new OO.ui.FieldsetLayout( {
 			classes: [ 'cbu-fields' ],
@@ -15101,6 +15660,7 @@
 					help: 'The small box is the language code. Add a line for ' +
 						'each language this file is described in.' } ),
 				this.captionField,
+				this.depictsField,
 				this.catsField,
 				this.dateField
 			]
@@ -15466,6 +16026,7 @@
 		);
 		this.built = true;
 		this.drawCaptions();
+		this.drawDepicts();
 		this.applyMode();
 		this.updateNearbyVisibility();
 		this.renderCategoriesUsed( catsUsedList );
@@ -15746,7 +16307,8 @@
 			this.fNewParam && this.fNewParam.getMenu(),
 			this.fLicense && this.fLicense.dropdownWidget.getMenu(),
 			this.fCats && this.fCats.getMenu(),
-			this.fDatePick && this.fDatePick.getPopup()
+			this.fDatePick && this.fDatePick.getPopup(),
+			this.fDepictsSearch && this.fDepictsSearch.getLookupMenu()
 		);
 		parts.forEach( function ( part ) {
 			if ( part ) {
@@ -15924,6 +16486,8 @@
 		this.fLocation.setValue( m.location || '' );
 		this.refreshMapLinks();              // a copied location points somewhere else
 		this.fExtra.setValue( m.extra || '' );
+		// A copy or a preset can bring what it depicts.
+		this.drawDepicts();
 		// A copy can bring a different template, and with it a different set of
 		// parameters. Setting values into widgets that no longer match would
 		// show one thing and publish another, so the form is asked again.
@@ -15979,7 +16543,7 @@
 				} ) };
 		} );
 
-		// Eleven of the fourteen boxes start ticked, and the common reason to
+		// Eleven of the fifteen boxes start ticked, and the common reason to
 		// open this panel part way through a batch is to carry ONE field
 		// across. RoyZuo reported on 2026-09-19 that he adds
 		// {{Personality rights}} to the first file and then has to untick nine
@@ -15988,13 +16552,13 @@
 		// the boxes when it reopens, so his loop becomes clear once, tick the
 		// one field, and after that only the copying.
 		//
-		// The way back is "the usual fields" rather than "all of them". Three
-		// of the fourteen are shipped unticked because copying them is
-		// normally wrong, the date and the location because they are about the
-		// individual photograph, and the whole hand written page because it
-		// makes every file below say what this one says. A button that arms
-		// all three at once, next to a Copy that acts on a hundred files,
-		// buys nothing that ticking three boxes does not.
+		// The way back is "the usual fields" rather than "all of them". Four
+		// of the fifteen are shipped unticked because copying them is
+		// normally wrong, the date, the location and what it depicts because
+		// they are about the individual photograph, and the whole hand
+		// written page because it makes every file below say what this one
+		// says. A button that arms all four at once, next to a Copy that acts
+		// on a hundred files, buys nothing that ticking four boxes does not.
 		function tickEvery( state ) {
 			self.checks.forEach( function ( c ) {
 				// Only the field boxes. `nameSeries` wears the same kind of
@@ -16035,7 +16599,7 @@
 		this.nameSeriesField = new OO.ui.FieldLayout( this.nameSeries, {
 			label: 'Name, numbered: this file becomes 1 and the rest follow',
 			align: 'inline',
-			// Across both columns. It is not one of the fourteen fields: it
+			// Across both columns. It is not one of the fifteen fields: it
 			// renames files, and its label is a sentence rather than a name.
 			classes: [ 'cbu-span' ]
 		} );
@@ -17297,7 +17861,7 @@
 			// Published files whose captions are not saved yet, which the
 			// button that clears published files leaves in the list, and of
 			// them those that wait for their button.
-			heldCaptions = 0, waitingCaptions = 0,
+			heldCaptions = 0, waitingCaptions = 0, waitingWhat = {},
 			// Of the files sent ahead of time, those that wait for a description.
 			sentUndescribed = { uploading: 0, stashed: 0 };
 		jobs.forEach( function ( j ) {
@@ -17306,6 +17870,10 @@
 				heldCaptions++;
 				if ( structuredWaiting( j ) ) {
 					waitingCaptions++;
+					waitingWhat.labels = waitingWhat.labels ||
+						Object.keys( j.structured.labels || {} ).length > 0;
+					waitingWhat.depicts = waitingWhat.depicts ||
+						( j.structured.depicts || [] ).length > 0;
 				}
 			}
 			if ( !blobs[ j.id ] && j.state !== STATES.DONE && !fullyStashed( j ) ) {
@@ -17427,8 +17995,10 @@
 		}
 		if ( dialog.captionsButton ) {
 			dialog.captionsButton.toggle( waitingCaptions > 0 );
-			dialog.captionsButton.setLabel( 'Save the captions of ' +
-				plural( waitingCaptions, 'published file' ) );
+			dialog.captionsButton.setLabel( 'Save the ' + structuredWhat( {
+				labels: waitingWhat.labels ? { any: true } : {},
+				depicts: waitingWhat.depicts ? [ true ] : []
+			} ) + ' of ' + plural( waitingCaptions, 'published file' ) );
 		}
 		if ( dialog.tidyButton ) {
 			dialog.tidyButton.toggle( count.done - heldCaptions > 0 );
@@ -21072,6 +21642,13 @@
 		'.cbu-desc-row .cbu-cap-input{flex:1 1 auto;width:auto;max-width:none}',
 		'.cbu-desc-row .cbu-cap-count{flex:0 0 auto;font-size:.85em;padding-top:.6em;' +
 			'color:var(--color-subtle,#54595d)}',
+		// A depicts line: the star, the name that links to Wikidata, what
+		// Wikidata says it is, and the button that takes it off.
+		'.cbu-dep-line{display:flex;align-items:center;gap:.3em;margin-bottom:.15em}',
+		'.cbu-dep-line .cbu-dep-about{color:var(--color-subtle,#54595d);font-size:.9em;' +
+			'flex:1 1 auto;min-width:0}',
+		'.cbu-dep-suggest{align-items:center}',
+		'.cbu-dep-suggest .cbu-dep-from{color:var(--color-subtle,#54595d);font-size:.9em}',
 		'.cbu-date-group{display:flex;gap:.4em;align-items:flex-start}',
 		'.cbu-date-group .oo-ui-textInputWidget{flex:1 1 auto;max-width:22em}',
 		'.cbu-date-group .oo-ui-popupButtonWidget{flex:0 0 auto}',
@@ -21906,6 +22483,10 @@
 			captionNote: captionNote,
 			carryCaptions: carryCaptions,
 			captionsStatus: captionsStatus,
+			structuredWhat: structuredWhat,
+			depictsList: depictsList,
+			suggestedSubjects: suggestedSubjects,
+			depictsClaims: depictsClaims,
 			writtenLanguages: writtenLanguages,
 			cutText: cutText,
 			descriptionTexts: descriptionTexts,

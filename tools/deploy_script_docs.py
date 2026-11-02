@@ -266,6 +266,14 @@ from. When that page was closed first, or Commons refused them, the file stays i
 the list with a '''Save the captions''' button. A caption someone added to the \
 file in the meantime is left as it is. Like all structured data on Commons, a \
 caption is published under CC0, and Settings can switch captions off.
+* The '''Depicts''' field, under the captions, says what the file shows, as items of \
+Wikidata. Type in it to search Wikidata, or press one of the subjects the file's \
+categories suggest, which are never added by themselves. The star marks the main \
+subject, which Commons calls prominent. What a file depicts can be copied to the \
+files below it, from a box that starts unticked as it is about one photograph, and \
+presets do not carry it. It is saved with the captions in the same edit once the \
+file is published, also when captions are switched off. A new version of a file \
+already on Commons keeps what it depicts.
 * Coordinates typed in the '''Location''' field are written into the JPEG itself as \
 well as onto the file page, when the photograph says something different or carries \
 none of its own. The field says so before it happens, and nothing else inside the \

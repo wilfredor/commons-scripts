@@ -1287,6 +1287,9 @@ function fakeDeferred() {
 		} );
 		return into;
 	};
+	// As jQuery's own: a promise can lend its methods to another object too,
+	// which is how a request's abort() is kept through a then().
+	promise.promise = deferred.promise;
 	return deferred;
 }
 
@@ -1862,7 +1865,7 @@ function transferHarness( state ) {
 		'    plural = lib.plural, locationTemplate = lib.locationTemplate,',
 		'    topLevelTemplates = lib.topLevelTemplates,',
 		// What setState() reads to note the captions of a published file.
-		'    settings = null, fileCaptions = lib.fileCaptions,',
+		'    settings = null, fileCaptions = lib.fileCaptions, depictsList = lib.depictsList,',
 		'    mw = { notify: function ( text ) { state.notices.push( String( text ) ); } };',
 		// The real loader, cut from the source, where a test hands one over.
 		'function loadExifTool() { return state.loadExifTool ? state.loadExifTool() :',
@@ -3923,8 +3926,9 @@ t( 'the fields that describe the individual photograph start unticked', function
 	} ).map( function ( f ) {
 		return f.key;
 	} );
-	assert.deepStrictEqual( off.sort(), [ 'date', 'location', 'raw' ],
-		'a shoot shares its author and categories, not its clock and its GPS' );
+	assert.deepStrictEqual( off.sort(), [ 'date', 'depicts', 'location', 'raw' ],
+		'a shoot shares its author and categories, not its clock, its GPS or what one ' +
+		'photograph shows' );
 	off.forEach( function ( key ) {
 		var field = lib.COPYABLE.filter( function ( f ) {
 			return f.key === key;
@@ -6050,6 +6054,7 @@ function formHarness() {
 		'Row.prototype.refreshStatus = function () {};',
 		// The Caption field, which this form does not build.
 		'Row.prototype.drawCaptions = function () {};',
+		'Row.prototype.drawDepicts = function () {};',
 		// The parts of buildForm a sync can reach, in their order there.
 		'Row.prototype.buildForm = function () {',
 		'    var row = this, job = this.job, m = job.meta;',
@@ -12371,6 +12376,7 @@ function causesHarness( state ) {
 		'    genericName = lib.genericName, overridable = lib.overridable,',
 		'    plural = lib.plural, summaryText = lib.summaryText,',
 		'    captionsStatus = lib.captionsStatus, structuredGo = {}, settings = null,',
+		'    structuredWhat = lib.structuredWhat,',
 		'    settingsUnread = false, upgradedElsewhere = false,',
 		'    mw = { notify: function () {}, util: { getUrl: function () { return ""; } } },',
 		'    document = { createTextNode: function ( text ) { return text; } },',
@@ -12415,6 +12421,7 @@ function causesHarness( state ) {
 		// once the form has been built, which none is here.
 		'Row.prototype.dropMenus = function () {};',
 		'Row.prototype.drawCaptions = function () {};',
+		'Row.prototype.drawDepicts = function () {};',
 		'function structuredWriting() { return false; }',
 		'function structuredWaiting() { return false; }',
 		'function structuredHeld() { return false; }',
@@ -21513,6 +21520,7 @@ function bootHarness( env ) {
 		// What a file found published at start-up is noted with for its
 		// captions, the real function. See askWhetherLanded().
 		'    settings = null, settingsUnread = false, fileCaptions = lib.fileCaptions,',
+		'    depictsList = lib.depictsList,',
 		'    mw = { loader: { using: function () { return Promise.resolve(); } },',
 		'        config: { get: function ( key ) {',
 		"            return key === 'wgUserName' ? 'Wilfredor' : null; } },",
@@ -22585,7 +22593,8 @@ function titleHarness( settings ) {
 		'function saveJob() {}',
 		'function updateSummary() {}',
 		cut( '\tfunction updateTitle() {', '\t/*\n\t * A written record of what the tool did.' ),
-		'var fileCaptions = lib.fileCaptions, structuredGo = {}, settingsUnread = false;',
+		'var fileCaptions = lib.fileCaptions, structuredGo = {}, settingsUnread = false,',
+		'    depictsList = lib.depictsList;',
 		cut( '\t/**\n\t * Whether a file went up over one already on Commons',
 			'\t/**\n\t * Give the published files their captions, one at a time.' ),
 		cut( '\tfunction setState( job, state ) {',
@@ -27708,6 +27717,8 @@ function structuredHarness( state ) {
 		'    settings = state.settings === undefined ? { writeCaptions: true } : state.settings,',
 		'    settingsUnread = !!state.settingsUnread, sessionLost = !!state.sessionLost,',
 		'    upgradedElsewhere = !!state.upgradedElsewhere, fileCaptions = lib.fileCaptions,',
+		'    depictsList = lib.depictsList, depictsClaims = lib.depictsClaims,',
+		'    structuredWhat = lib.structuredWhat,',
 		'    plainWikitext = lib.plainWikitext, $ = { Deferred: fakeDeferred },',
 		'    api = state.api,',
 		'    setTimeout = function ( fn, ms ) { state.timers.push( { fn: fn, ms: ms } );',
@@ -28083,6 +28094,86 @@ t( 'a lost login spends no try on the captions, and stops them until it is back'
 		[ 0, false, false ], 'nor while another tab holds the queue' );
 } );
 
+t( 'what a file depicts is given to it in the edit that gives its captions', function () {
+	var a = publishedJob( 'a' ),
+		state = { jobs: [ a ], go: { a: 'published' }, entities: function () {
+			return { M7: { id: 'M7', labels: { de: { language: 'de', value: 'Schon da' } },
+				statements: { P180: [ { mainsnak: { datavalue: { value: { id: 'Q82425' } } } } ] } } };
+		} },
+		h = structuredHarness( state );
+	a.meta.depicts = [ { id: 'Q82425', label: 'Brandenburg Gate' },
+		{ id: 'Q1953', label: 'Pariser Platz', prominent: true } ];
+	h.queue( a );
+	assert.deepStrictEqual( a.structured.depicts, [ { id: 'Q82425', label: 'Brandenburg Gate',
+		prominent: false }, { id: 'Q1953', label: 'Pariser Platz', prominent: true } ] );
+	h.pump();
+	assert.strictEqual( state.calls[ 0 ][ 1 ].props, 'labels|claims', 'what it has is read first' );
+	var data = JSON.parse( state.calls[ 1 ][ 1 ].data );
+	assert.deepStrictEqual( [ Object.keys( data.labels ), data.claims.length,
+		data.claims[ 0 ].mainsnak.datavalue.value.id, data.claims[ 0 ].rank ],
+	[ [ 'en' ], 1, 'Q1953', 'preferred' ],
+	'one edit, with only the caption and the depicts it lacks, the main subject prominent' );
+	state.edit.resolve( { success: 1 } );
+	assert.deepStrictEqual( state.log[ 0 ], [ 'captions saved', { languages: 'en', depicts: 'Q1953' } ] );
+	assert.ok( a.structured.done );
+} );
+
+t( 'what a file depicts is written even with captions off, and alone when that is all', function () {
+	var a = publishedJob( 'a' ),
+		state = { jobs: [ a ], go: { a: 'published' }, settings: { writeCaptions: false },
+			entities: function () {
+				return { M7: { id: 'M7', missing: '' } };
+			} },
+		h = structuredHarness( state );
+	a.meta.depicts = [ { id: 'Q64', label: 'Berlin' } ];
+	h.queue( a );
+	assert.deepStrictEqual( [ a.structured.labels, a.structured.depicts.length ], [ {}, 1 ],
+		'noted with no captions' );
+	assert.strictEqual( lib.structuredWhat( a.structured ), 'depicts' );
+	assert.strictEqual( h.title( a ), 'Gives the file what it depicts, Berlin.' );
+	h.pump();
+	assert.deepStrictEqual( Object.keys( JSON.parse( state.calls[ 1 ][ 1 ].data ) ), [ 'claims' ],
+		'an edit of depicts alone' );
+	// Captions noted before they were switched off go, what it depicts stays.
+	var b = publishedJob( 'b' ),
+		later = { jobs: [ b ], go: { b: 'published' }, settings: { writeCaptions: false },
+			entities: function () {
+				return { M8: { id: 'M8', labels: {} } };
+			} },
+		h2 = structuredHarness( later );
+	b.structured = { labels: { en: 'A pond' }, depicts: [ { id: 'Q64' } ], tries: 0 };
+	h2.pump();
+	assert.deepStrictEqual( [ b.structured.labels, b.structured.depicts ], [ {}, [ { id: 'Q64' } ] ] );
+	assert.deepStrictEqual( Object.keys( JSON.parse( later.calls[ 1 ][ 1 ].data ) ), [ 'claims' ] );
+	var c = publishedJob( 'c' );
+	c.nameTaken = true;
+	c.meta.depicts = [ { id: 'Q64', label: 'Berlin' } ];
+	h.queue( c );
+	assert.strictEqual( c.structured, undefined, 'a new version keeps what it depicts' );
+} );
+
+t( 'the row and its buttons say what is left to write', function () {
+	var DONE = lib.STATES.DONE;
+	assert.deepStrictEqual( [
+		lib.structuredWhat( { labels: { en: 'x' } } ),
+		lib.structuredWhat( { labels: {}, depicts: [ { id: 'Q1' } ] } ),
+		lib.structuredWhat( { labels: { en: 'x' }, depicts: [ { id: 'Q1' } ] } ),
+		lib.structuredWhat( undefined )
+	], [ 'captions', 'depicts', 'captions and depicts', 'captions' ] );
+	assert.strictEqual( lib.captionsStatus( { state: DONE, structured: { labels: {},
+		depicts: [ { id: 'Q1' } ], tries: 0 } }, 'published', true ), 'Saving the depicts…' );
+	assert.strictEqual( lib.captionsStatus( { state: DONE, structured: { labels: { en: 'x' },
+		depicts: [ { id: 'Q1' } ], failed: true, error: 'no' } }, 'published', true ),
+	'The captions and depicts could not be saved (no).' );
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.ok( /\.setLabel\( 'Save the ' \+ structuredWhat\( job\.structured \) \)/.test( source ),
+		'the row\'s button' );
+	assert.ok( /setLabel\( 'Save the ' \+ structuredWhat\( \{/.test( source ) &&
+		/waitingWhat\.depicts = waitingWhat\.depicts \|\|\s*\( j\.structured\.depicts \|\| \[\] \)\.length > 0;/
+			.test( source ), 'and the bar\'s' );
+} );
+
 /** The Caption field of a row, cut from the source, on stand-ins for OOUI. */
 function captionRowHarness( meta, settingsValue, built ) {
 	var source = fs.readFileSync(
@@ -28287,7 +28378,7 @@ t( 'the captions are wired in where a file lands, where the queue turns, and whe
 		var status = between( 'Row.prototype.refreshStatus = function', 'this.status.setLabel( STATE_LABEL' );
 		assert.ok( /captionsStatus\( job, structuredGo\[ job\.id \],\s*!!settings && !settingsUnread,\s*sessionLost \? 'login' : upgradedElsewhere \? 'tab' : '' \)/
 			.test( status ), 'the row says where they are' );
-		assert.ok( /this\.saveCaptions\.toggle\( structuredWaiting\( job \) \)\s*\.setTitle\( captionsTitle\( job \) \);/
+		assert.ok( /this\.saveCaptions\.toggle\( structuredWaiting\( job \) \)\s*\.setLabel\( 'Save the ' \+ structuredWhat\( job\.structured \) \)\s*\.setTitle\( captionsTitle\( job \) \);/
 			.test( status ) && /captionsNews = !!captionsNote && structuredWriting\( job \);/.test( status ),
 		'with their button when they wait for it, saying what it would write' );
 		assert.ok( /jobs\.filter\( structuredWaiting \)\.forEach\( askForCaptions \);/.test( source ) &&
@@ -28316,6 +28407,490 @@ t( 'the captions are wired in where a file lands, where the queue turns, and whe
 			'once the form is built' );
 		assert.ok( /this\.drawCaptions\(\);/.test( between( 'Row.prototype.applyVisibility = function',
 			'\n\t};' ) ), 'and when Settings change' );
+	} );
+
+/* ----------------------------------------------------------------- depicts */
+
+// Asked for on 1 November 2026 with the captions, by somebody who went back to
+// every file to add both. Of 215 files uploaded with this tool, 16 had any.
+
+t( 'what a file depicts is a list of items of Wikidata, each once', function () {
+	assert.deepStrictEqual( lib.depictsList( { depicts: [
+		{ id: 'Q82425', label: 'Brandenburg Gate', description: 'gate in Berlin', prominent: true },
+		{ id: 'Q82425', label: 'Twice' },
+		{ id: 'q5', label: 'Not an id' },
+		{ id: 'Q0' },
+		null,
+		{ id: 'Q21877844' }
+	] } ), [
+		{ id: 'Q82425', label: 'Brandenburg Gate', description: 'gate in Berlin', prominent: true },
+		{ id: 'Q21877844', label: 'Q21877844', description: '', prominent: false }
+	] );
+	assert.deepStrictEqual( lib.depictsList( {} ), [] );
+	assert.deepStrictEqual( lib.depictsList( { depicts: 'Q1' } ), [] );
+	assert.ok( lib.COPYABLE.some( function ( field ) {
+		return field.key === 'depicts' && field.off && field.preset === false;
+	} ), 'it can be copied down, unticked to begin with, as it is about one photograph' );
+	// Found in review: a preset made from a row carried what it depicts, which
+	// the preset editor cannot show, and a default preset put it on every file.
+	var preset = lib.presetFromMeta( 'Gate', { depicts: [ { id: 'Q82425', label: 'Brandenburg Gate' } ],
+		categories: [ 'Brandenburg Gate' ] } );
+	assert.deepStrictEqual( Object.keys( preset.meta ), [ 'categories' ], 'not kept in a preset' );
+	var meta = {};
+	lib.applyPreset( meta, { name: 'Written by hand', meta: { depicts: [ { id: 'Q1' } ] } } );
+	assert.strictEqual( meta.depicts, undefined, 'nor taken from one written on the page by hand' );
+} );
+
+t( 'a category suggests its subject, or the main topic of its item', function () {
+	function claim( id ) {
+		return { mainsnak: { datavalue: { value: { id: id } } } };
+	}
+	var entities = {
+		// What Category:Brandenburg Gate links to on Wikidata.
+		Q55325644: { id: 'Q55325644', claims: { P31: [ claim( 'Q4167836' ) ],
+			P301: [ claim( 'Q82425' ) ] } },
+		// And what Category:Dehnepark links to, the park itself.
+		Q21877844: { id: 'Q21877844', claims: { P31: [ claim( 'Q22698' ) ] } },
+		Q9: { id: 'Q9', missing: '' },
+		Q8: { id: 'Q8', claims: { P31: [ claim( 'Q4167836' ) ] } }
+	};
+	assert.deepStrictEqual( lib.suggestedSubjects(
+		[ 'Dehnepark', 'Brandenburg Gate', 'Nothing linked', 'Gone', 'Topicless', 'Gate again' ],
+		{ Dehnepark: 'Q21877844', 'Brandenburg Gate': 'Q55325644', Gone: 'Q9', Topicless: 'Q8',
+			'Gate again': 'Q55325644' }, entities ),
+	[ 'Q21877844', 'Q82425' ], 'in the order of the categories, each once' );
+} );
+
+t( 'a file is given only the depicts it does not have, the main subject as prominent', function () {
+	var file = { statements: { P180: [ { mainsnak: { datavalue: { value: { id: 'Q82425' } } } } ] } },
+		claims = lib.depictsClaims( [ { id: 'Q82425' }, { id: 'Q21877844', prominent: true },
+			{ id: 'Q64' }, { id: 'nope' } ], file );
+	assert.deepStrictEqual( claims[ 0 ], {
+		mainsnak: { snaktype: 'value', property: 'P180', datavalue: {
+			value: { 'entity-type': 'item', 'numeric-id': 21877844, id: 'Q21877844' },
+			type: 'wikibase-entityid' } },
+		type: 'statement', rank: 'preferred' } );
+	assert.deepStrictEqual( claims.map( function ( c ) {
+		return [ c.mainsnak.datavalue.value.id, c.rank ];
+	} ), [ [ 'Q21877844', 'preferred' ], [ 'Q64', 'normal' ] ],
+	'the gate it already depicts is not given again' );
+	assert.deepStrictEqual( lib.depictsClaims( [ { id: 'Q64' } ], { id: 'M1', missing: '' } ).length, 1,
+		'a file with no structured data yet has none' );
+} );
+
+/** The lookups of what a file depicts, cut from the source, against wikis told what to say. */
+function depictsLookupHarness( state ) {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	state.commons = [];
+	state.wikidata = [];
+	state.timers = [];
+	function answer( list, reply, params ) {
+		var d = fakeDeferred();
+		list.push( params );
+		var said = reply( params );
+		if ( said === null ) {
+			d.reject( 'http' );
+		} else {
+			d.resolve( said );
+		}
+		var promise = d.promise();
+		promise.abort = function () {
+			state.aborted = ( state.aborted || 0 ) + 1;
+		};
+		return promise;
+	}
+	var env = {
+		api: { get: function ( params ) {
+			return answer( state.commons, state.onCommons, params );
+		} },
+		wikidata: { get: function ( params ) {
+			return answer( state.wikidata, state.onWikidata, params );
+		} }
+	};
+	return new Function( 'env', 'state', 'lib', 'fakeDeferred', [
+		'var api = env.api, suggestedSubjects = lib.suggestedSubjects,',
+		'    $ = { Deferred: fakeDeferred, extend: function ( a, b, c ) {',
+		'        [ b, c ].forEach( function ( o ) { Object.keys( o || {} ).forEach( function ( k ) {',
+		'            a[ k ] = o[ k ]; } ); } ); return a; },',
+		'        when: function () {',
+		'            var parts = [].slice.call( arguments ), done = fakeDeferred(), got = [], left = parts.length;',
+		'            if ( !left ) { done.resolve(); }',
+		'            parts.forEach( function ( p, i ) { p.then( function ( v ) {',
+		'                got[ i ] = v; if ( --left === 0 ) { done.resolve.apply( null, got ); } } ); } );',
+		'            return done.promise(); } },',
+		'    mw = { ForeignApi: function () { return env.wikidata; } },',
+		'    setTimeout = function ( fn ) { state.timers.push( fn ); return state.timers.length; };',
+		'function uiLanguage() { return "de"; }',
+		cut( '\tvar wikidataReader = null,', '\t/** The search box of the Depicts field' ),
+		'return { subjects: categorySubjects, search: searchItems,',
+		'    tick: function () { state.timers.splice( 0 ).forEach( function ( fn ) { fn(); } ); } };'
+	].join( '\n' ) )( env, state, lib, fakeDeferred );
+}
+
+t( 'the categories of the rows opened together are asked about in one go, and once', function () {
+	function claim( id ) {
+		return { mainsnak: { datavalue: { value: { id: id } } } };
+	}
+	var state = {
+			onCommons: function () {
+				return { query: {
+					normalized: [ { from: 'Category:Brandenburg_Gate', to: 'Category:Brandenburg Gate' } ],
+					pages: [
+						{ title: 'Category:Brandenburg Gate', pageprops: { wikibase_item: 'Q55325644' } },
+						{ title: 'Category:Dehnepark', pageprops: { wikibase_item: 'Q21877844' } },
+						{ title: 'Category:Ponds in Vienna', missing: true },
+						{ title: 'Category:Gate at night', pageprops: { wikibase_item: 'Q55325644' } }
+					] } };
+			},
+			onWikidata: function ( params ) {
+				if ( params.ids === 'Q82425' ) {
+					return { entities: { Q82425: { labels: { en: { value: 'Brandenburg Gate' },
+						de: { value: 'Brandenburger Tor' } }, descriptions: { en: { value: 'gate in Berlin' } } } } };
+				}
+				return { entities: {
+					Q55325644: { claims: { P31: [ claim( 'Q4167836' ) ], P301: [ claim( 'Q82425' ) ] } },
+					Q21877844: { claims: { P31: [ claim( 'Q22698' ) ] },
+						labels: { en: { value: 'Dehnepark' } }, descriptions: { de: { value: 'Park in Wien' } } }
+				} };
+			}
+		},
+		h = depictsLookupHarness( state ),
+		got = {};
+	h.subjects( [ 'Brandenburg_Gate', 'Dehnepark', 'Gate at night' ] ).then( function ( items ) {
+		got.first = items;
+	} );
+	h.subjects( [ 'Dehnepark', 'Ponds in Vienna' ] ).then( function ( items ) {
+		got.second = items;
+	} );
+	assert.deepStrictEqual( [ state.commons.length, got.first ], [ 0, undefined ],
+		'nothing asked until the moment has passed' );
+	h.tick();
+	assert.strictEqual( state.commons.length, 1, 'one question to Commons for both rows' );
+	assert.strictEqual( state.commons[ 0 ].titles,
+		'Category:Brandenburg_Gate|Category:Dehnepark|Category:Gate at night|' +
+		'Category:Ponds in Vienna' );
+	assert.deepStrictEqual( state.wikidata.map( function ( p ) {
+		return [ p.ids, p.languages ];
+	} ), [ [ 'Q55325644|Q21877844', 'de|en' ], [ 'Q82425', 'de|en' ] ],
+	'one about the items, and one to name the gate the category item points at' );
+	assert.deepStrictEqual( got.first, [
+		{ id: 'Q82425', label: 'Brandenburger Tor', description: 'gate in Berlin' },
+		{ id: 'Q21877844', label: 'Dehnepark', description: 'Park in Wien' } ],
+	'named in the language of the interface, else in English, and the gate once for two categories' );
+	assert.deepStrictEqual( got.second, [ { id: 'Q21877844', label: 'Dehnepark',
+		description: 'Park in Wien' } ], 'each subject once' );
+	h.subjects( [ 'Dehnepark' ] ).then( function ( items ) {
+		got.third = items;
+	} );
+	h.tick();
+	assert.deepStrictEqual( [ state.commons.length, got.third.length ], [ 1, 1 ],
+		'a category asked about before is not asked again' );
+} );
+
+t( 'a lookup that failed is asked again later, not remembered as suggesting nothing', function () {
+	var fail = true,
+		state = { onCommons: function () {
+			return fail ? null : { query: { pages: [ { title: 'Category:Dehnepark',
+				pageprops: { wikibase_item: 'Q21877844' } } ] } };
+		}, onWikidata: function () {
+			return { entities: { Q21877844: { claims: {}, labels: { de: { value: 'Dehnepark' } } } } };
+		} },
+		h = depictsLookupHarness( state ),
+		got = [];
+	h.subjects( [ 'Dehnepark' ] ).then( function ( items ) {
+		got.push( items );
+	} );
+	h.tick();
+	fail = false;
+	h.subjects( [ 'Dehnepark' ] ).then( function ( items ) {
+		got.push( items );
+	} );
+	h.tick();
+	assert.deepStrictEqual( got, [ [], [ { id: 'Q21877844', label: 'Dehnepark', description: '' } ] ] );
+	assert.strictEqual( state.commons.length, 2 );
+} );
+
+t( 'subjects are named in the nearest language, merged items followed, and every spelling answered',
+	function () {
+		var state = {
+				onCommons: function () {
+					return { query: {
+						normalized: [ { from: 'Category:Pariser_Platz', to: 'Category:Pariser Platz' } ],
+						pages: [ { title: 'Category:Pariser Platz', pageprops: { wikibase_item: 'Q9' } } ] } };
+				},
+				onWikidata: function () {
+					// Q9 was merged into Q1953, and answers under its old id.
+					return { entities: { Q9: { id: 'Q1953', claims: {},
+						labels: { de: { language: 'de', value: 'Pariser Platz' } } } } };
+				}
+			},
+			h = depictsLookupHarness( state ),
+			got = {};
+		h.subjects( [ 'Pariser_Platz' ] ).then( function ( items ) {
+			got.underscore = items;
+		} );
+		h.subjects( [ 'Pariser Platz' ] ).then( function ( items ) {
+			got.space = items;
+		} );
+		h.tick();
+		assert.deepStrictEqual( [ got.underscore, got.space ], [
+			[ { id: 'Q1953', label: 'Pariser Platz', description: '' } ],
+			[ { id: 'Q1953', label: 'Pariser Platz', description: '' } ] ] );
+		assert.strictEqual( state.wikidata[ 0 ].languagefallback, 1,
+			'a variant such as de-formal is named in German, not in English' );
+	} );
+
+t( 'the depicts search asks Wikidata in the interface language and can be stopped', function () {
+	var state = { onCommons: function () {}, onWikidata: function () {
+			return { search: [ { id: 'Q82425', label: 'Brandenburger Tor', description: 'Tor in Berlin' },
+				{ id: 'Q1', description: 'no label' } ] };
+		} },
+		h = depictsLookupHarness( state ),
+		found;
+	var request = h.search( 'Brandenb' );
+	request.then( function ( items ) {
+		found = items;
+	} );
+	assert.deepStrictEqual( [ state.wikidata[ 0 ].action, state.wikidata[ 0 ].search,
+		state.wikidata[ 0 ].type, state.wikidata[ 0 ].language, state.wikidata[ 0 ].uselang ],
+	[ 'wbsearchentities', 'Brandenb', 'item', 'de', 'de' ] );
+	assert.deepStrictEqual( found, [ { id: 'Q82425', label: 'Brandenburger Tor', description: 'Tor in Berlin' },
+		{ id: 'Q1', label: 'Q1', description: 'no label' } ] );
+	request.abort();
+	assert.strictEqual( state.aborted, 1, 'the next keystroke can stop the last question' );
+} );
+
+/** The Depicts field of a row, cut from the source, on stand-ins for OOUI. */
+function depictsRowHarness( meta, job ) {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	function El() {
+		this.kids = [];
+		this.shown = true;
+		this.words = '';
+		this.attrs = {};
+		this[ 0 ] = this;
+	}
+	El.prototype.addClass = function () {
+		return this;
+	};
+	El.prototype.attr = function ( name, value ) {
+		var self = this;
+		if ( typeof name === 'object' ) {
+			Object.keys( name ).forEach( function ( k ) {
+				self.attrs[ k ] = name[ k ];
+			} );
+		} else {
+			this.attrs[ name ] = value;
+		}
+		return this;
+	};
+	El.prototype.append = function () {
+		var self = this;
+		[].concat.apply( [], [].slice.call( arguments ) ).forEach( function ( kid ) {
+			if ( kid.parent ) {
+				kid.parent.kids.splice( kid.parent.kids.indexOf( kid ), 1 );
+			}
+			kid.parent = self;
+			self.kids.push( kid );
+		} );
+		return this;
+	};
+	El.prototype.empty = function () {
+		this.kids = [];
+		return this;
+	};
+	El.prototype.children = function () {
+		var kids = this.kids.slice();
+		return { get: function () {
+			return kids;
+		} };
+	};
+	El.prototype.remove = function () {
+		if ( this.parent ) {
+			this.parent.kids.splice( this.parent.kids.indexOf( this ), 1 );
+			this.parent = null;
+		}
+		return this;
+	};
+	El.prototype.text = function ( words ) {
+		this.words = words;
+		return this;
+	};
+	El.prototype.toggle = function ( on ) {
+		this.shown = !!on;
+		return this;
+	};
+	El.prototype.hide = function () {
+		this.shown = false;
+		return this;
+	};
+	function Widget( config ) {
+		this.config = config || {};
+		this.icon = this.config.icon;
+		this.title = this.config.title;
+		this.shown = true;
+		this.handlers = {};
+		this.$element = new El();
+		this.$element.widget = this;
+	}
+	Widget.prototype.on = function ( name, fn ) {
+		( this.handlers[ name ] = this.handlers[ name ] || [] ).push( fn );
+	};
+	Widget.prototype.emit = function ( name ) {
+		( this.handlers[ name ] || [] ).forEach( function ( fn ) {
+			fn();
+		} );
+	};
+	Widget.prototype.setIcon = function ( icon ) {
+		this.icon = icon;
+		return this;
+	};
+	Widget.prototype.setTitle = function ( title ) {
+		this.title = title;
+		return this;
+	};
+	Widget.prototype.toggle = function ( on ) {
+		this.shown = !!on;
+	};
+	var state = { asked: [], saves: 0 };
+	var env = new Function( 'lib', 'stand', 'state', 'fakeDeferred', [
+		'var OO = { ui: { ButtonWidget: stand.Widget } },',
+		'    $ = function () { return new stand.El(); }, api = {},',
+		'    depictsList = lib.depictsList;',
+		'function saveJob() { state.saves++; }',
+		'function categorySubjects( names ) { var d = fakeDeferred();',
+		'    state.asked.push( { names: names, answer: d } ); return d.promise(); }',
+		cut( '\t/**\n\t * Whether a file went up over one already on Commons',
+			'\t/**\n\t * Note what a file just published' ),
+		'function Row( job ) { this.job = job; this.built = true; this.depLines = {};',
+		'    this.depictsAsked = 0; this.$depList = $(); this.$depSuggest = $();',
+		'    this.depictsField = new stand.Widget(); this.copyDowns = 0; }',
+		'Row.prototype.refreshCopyDown = function () { this.copyDowns++; };',
+		cut( '\t/** The Depicts field of a row, drawn from its metadata. */',
+			'\tRow.prototype.buildForm = function () {' ),
+		'return { Row: Row };'
+	].join( '\n' ) )( lib, { El: El, Widget: Widget }, state, fakeDeferred );
+	var row = new env.Row( job || { meta: meta } );
+	row.state = state;
+	return row;
+}
+
+t( 'the Depicts field lists what the file shows, marks the main one, and takes one off', function () {
+	var meta = { categories: [ 'Brandenburg Gate' ], depicts: [
+			{ id: 'Q82425', label: 'Brandenburg Gate', description: 'gate in Berlin' } ] },
+		row = depictsRowHarness( meta );
+	row.drawDepicts();
+	var line = row.depLines.Q82425;
+	assert.deepStrictEqual( [ line.$link.words, line.$link.attrs.href, line.$about.words,
+		line.star.icon, row.depictsField.shown, row.state.saves ],
+	[ 'Brandenburg Gate', 'https://www.wikidata.org/wiki/Q82425', 'gate in Berlin', 'star', true, 0 ],
+	'drawn, and nothing stored for having been drawn' );
+	line.star.emit( 'click' );
+	assert.deepStrictEqual( [ meta.depicts[ 0 ].prominent, line.star.icon, row.state.saves,
+		row.copyDowns > 0, row.job.editedAt > 0 ], [ true, 'unStar', 1, true, true ],
+	'marked as the main subject, stored as an edit of the file' );
+	line.star.emit( 'click' );
+	assert.deepStrictEqual( [ meta.depicts[ 0 ].prominent, line.star.icon ], [ false, 'star' ],
+		'and pressed again, one like the others' );
+	line.star.emit( 'click' );
+	row.addDepicts( { id: 'Q64', label: 'Berlin', description: 'capital of Germany' } );
+	var saves = row.state.saves;
+	row.addDepicts( { id: 'Q64', label: 'Berlin again' } );
+	assert.strictEqual( row.state.saves, saves, 'adding what is there already is no edit' );
+	assert.deepStrictEqual( meta.depicts.map( function ( item ) {
+		return item.id;
+	} ), [ 'Q82425', 'Q64' ], 'added once' );
+	assert.deepStrictEqual( row.$depList.kids.map( function ( kid ) {
+		return kid === row.depLines.Q64.$element ? 'Q64' : 'Q82425';
+	} ), [ 'Q82425', 'Q64' ] );
+	line.drop.emit( 'click' );
+	row.depLines.Q64.drop.emit( 'click' );
+	assert.deepStrictEqual( [ 'depicts' in meta, row.$depList.kids.length,
+		Object.keys( row.depLines ) ], [ false, 0, [] ],
+	'taking the last one off leaves nothing behind, its line included' );
+	row.job.nameTaken = true;
+	row.drawDepicts();
+	assert.strictEqual( row.depictsField.shown, false,
+		'going up as a new version, which keeps what it depicts, no field' );
+} );
+
+t( 'the subjects its categories suggest are offered, newest question first, and none twice', function () {
+	var meta = { categories: [ 'Brandenburg Gate', 'Berlin' ],
+			depicts: [ { id: 'Q64', label: 'Berlin' } ] },
+		row = depictsRowHarness( meta );
+	row.drawDepicts();
+	assert.deepStrictEqual( row.state.asked[ 0 ].names, [ 'Brandenburg Gate', 'Berlin' ] );
+	// A category added since asks again, and the older answer is let go.
+	meta.categories.push( 'Pariser Platz' );
+	row.drawDepictsSuggestions();
+	row.state.asked[ 0 ].answer.resolve( [ { id: 'Q1', label: 'Stale' } ] );
+	assert.strictEqual( row.$depSuggest.kids.length, 0, 'an older answer arriving late is not drawn' );
+	row.state.asked[ 1 ].answer.resolve( [ { id: 'Q82425', label: 'Brandenburg Gate',
+		description: 'gate in Berlin' }, { id: 'Q64', label: 'Berlin' } ] );
+	var offered = row.$depSuggest.kids.slice( 1 ).map( function ( el ) {
+		return el.widget.config.label;
+	} );
+	assert.deepStrictEqual( [ row.$depSuggest.shown, row.$depSuggest.kids[ 0 ].words, offered ],
+		[ true, 'From its categories', [ 'Brandenburg Gate' ] ], 'what it depicts already is not offered' );
+	row.$depSuggest.kids[ 1 ].widget.emit( 'click' );
+	assert.deepStrictEqual( meta.depicts.map( function ( item ) {
+		return item.id;
+	} ), [ 'Q64', 'Q82425' ], 'one press adds it' );
+	assert.strictEqual( row.state.asked.length, 3, 'and the strip is drawn again without it' );
+	row.state.asked[ 2 ].answer.resolve( [ { id: 'Q82425', label: 'Brandenburg Gate' } ] );
+	assert.strictEqual( row.$depSuggest.shown, false, 'nothing left to offer, nothing shown' );
+	var none = depictsRowHarness( { categories: [] } );
+	none.drawDepicts();
+	assert.deepStrictEqual( [ none.state.asked.length, none.$depSuggest.shown ], [ 0, false ],
+		'a file with no categories asks nothing' );
+} );
+
+t( 'the Depicts field is wired in under the Caption field, and follows the categories and copies',
+	function () {
+		var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+		function between( from, to ) {
+			var a = source.indexOf( from );
+			return source.slice( a, source.indexOf( to, a ) );
+		}
+		var fieldset = between( 'this.fieldset = new OO.ui.FieldsetLayout( {', 'this.dateField' );
+		assert.ok( fieldset.indexOf( 'this.depictsField' ) > fieldset.indexOf( 'this.captionField' ) &&
+			fieldset.indexOf( 'this.depictsField' ) < fieldset.indexOf( 'this.catsField' ),
+		'between the caption and the categories' );
+		assert.ok( /this\.depictsField = helpOnHover\( new OO\.ui\.FieldLayout\( this\.fDepicts,/.test( source ),
+			'with its help on hover' );
+		assert.ok( /this\.fDepictsSearch\.on\( 'pick', function \( item \) \{\s*row\.addDepicts\( item \);/
+			.test( source ), 'a pick in the search adds it' );
+		assert.ok( /this\.fCats\.on\( 'change', function \(\) \{\s*row\.drawDepictsSuggestions\(\);/
+			.test( source ), 'the suggestions follow the categories' );
+		assert.ok( /this\.built = true;\s*this\.drawCaptions\(\);\s*this\.drawDepicts\(\);/.test( source ),
+			'drawn once the form is built' );
+		assert.ok( /this\.drawDepicts\(\);/.test( between( 'Row.prototype.syncFields = function',
+			'Row.prototype.isSelected' ) ), 'and again when a copy or a preset changes it' );
+		assert.ok( /this\.depictsField\.toggle\( !overExistingFile\( job \) \);/.test(
+			between( 'Row.prototype.refreshStatus = function', 'this.status.setLabel( STATE_LABEL' ) ),
+		'and hidden as soon as the name turns out taken, as a new version keeps what it depicts' );
+		assert.ok( /this\.fDepictsSearch && this\.fDepictsSearch\.getLookupMenu\(\)/.test(
+			between( 'Row.prototype.dropMenus = function', '\n\t};' ) ),
+		'its search menu, which lives outside the row, goes with the row' );
+		assert.ok( /this\.depictsAsked = this\.depictsAsked \|\| 0;/.test( source ),
+			'and a rebuild does not count the questions afresh' );
+		assert.ok( /DepictsLookup\.prototype\.onLookupMenuChoose = function \( option \) \{\s*this\.emit\( 'pick', option\.getData\(\) \);\s*this\.setValue\( '' \);/
+			.test( source ), 'the search box says what was picked and empties itself' );
 	} );
 
 ( function runLater() {
