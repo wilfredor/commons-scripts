@@ -2105,6 +2105,7 @@
             badge.classList.add( 'fpc-archiver-badge-open' );
             bits.push( Math.max( 0, ( VOTING_DAYS - entry.ageDays ) ).toFixed( 1 ) + 'd remaining' );
         }
+        if ( entry.changedSinceLoad ) bits.push( 'changed since this page was loaded, reload to see it' );
         badge.textContent = bits.join( ' · ' );
         badge.title = entry.verdict.reason;
         var row = widgetsRow( entry.head );
@@ -2150,7 +2151,9 @@
         // A delisting is closed by FPCBot and confirmed by hand. All three
         // buttons run the work of a nomination, and the close refused a
         // delisting only after it had been offered.
-        var open = !entry.actionInProgress && !entry.isDelist;
+        // A nomination a Confirm found changed since the page was loaded is
+        // not offered again until a reload shows what changed.
+        var open = !entry.actionInProgress && !entry.isDelist && !entry.changedSinceLoad;
         // Archive shows only for noms that have a result template (manually
         // closed, awaiting FPCBot) AND haven't been archived in this session
         // yet. Once archived, every step is idempotent so re-running is safe,
@@ -2330,6 +2333,76 @@
         } );
     }
 
+    // What the Confirm panel says when it writes nothing, by refusal code.
+    var CONFIRM_REFUSALS = {
+        vanished: 'The nomination page is gone. Nothing was written.',
+        reviewed: 'A reviewed result was saved on this nomination after the page was loaded, so nothing was ' +
+            'written. Archive it to finish with that result.',
+        changed: 'The nomination changed since this page was loaded, most likely a new vote or comment. ' +
+            'Nothing was written. Reload the page and confirm again.'
+    };
+
+    /**
+     * Save the reviewed result in place of FPCBot's unreviewed one, on the
+     * nomination as the Confirm panel read it and never on a newer one.
+     *
+     * The panel is drawn from the wikitext fetched when the candidate list
+     * loaded, which can be hours old by the time of the click, and the save
+     * replaces the whole page. Sent unpinned, it put that old text back over
+     * whatever had been written since. On 28 June 2026 Radomianin reviewed the
+     * close of "Покровська церква 2017 WLM’25 15.jpg" at 15:07:22, and a
+     * Confirm saved five seconds later took that review out again. The Close
+     * panel has read the page again before saving since September, and this
+     * one did not.
+     *
+     * Nothing is written over a page that changed. When the change is a
+     * reviewed result, somebody else's or one of this closer's own whose answer
+     * never arrived, it has a code of its own, so the panel can offer to
+     * archive the close that is there now.
+     *
+     * The save names the revision it was compared with in baserevid and leaves
+     * basetimestamp out. With basetimestamp MediaWiki ignores a conflict with
+     * the same account, so a comment this closer saved from another tab in the
+     * moment between the read and the save would be replaced. With baserevid
+     * alone it merges the two edits or refuses this one.
+     *
+     * @param {Object} entry
+     * @param {string} loadedText The wikitext the panel was built from
+     * @param {string} newText
+     * @param {string} summary
+     * @param {Object} api
+     * @return {Promise<Object>} The edit. A refusal rejects with the code
+     *  'vanished', 'reviewed' or 'changed', and the page as it was read in
+     *  `fresh`.
+     */
+    function saveConfirmedResult( entry, loadedText, newText, summary, api ) {
+        return readWikitext( entry.nomPage, api ).then( function ( fresh ) {
+            var refusal = !fresh.exists ? 'vanished' :
+                fresh.text === loadedText ? '' :
+                /\{\{\s*FPC-results-reviewed\b/i.test( fresh.text ) ? 'reviewed' : 'changed';
+            if ( refusal ) {
+                var err = new Error( CONFIRM_REFUSALS[ refusal ] );
+                err.code = refusal;
+                err.fresh = fresh;
+                throw err;
+            }
+            return asPromise( api.postWithToken( 'csrf', {
+                action: 'edit',
+                title: entry.nomPage,
+                text: newText,
+                summary: summary,
+                nocreate: 1,
+                assert: 'user',
+                baserevid: fresh.revid
+            } ) ).then( function ( res ) {
+                if ( !res || !res.edit || res.edit.result !== 'Success' ) {
+                    throw new Error( 'Edit failed: ' + JSON.stringify( res ) );
+                }
+                return res.edit;
+            } );
+        } );
+    }
+
     function renderConfirmer( panel, entry, api ) {
         var wt = entry.wikitext || '';
         if ( !entry.unreviewed ) {
@@ -2375,6 +2448,18 @@
         bar.appendChild( cancel );
         panel.appendChild( bar );
 
+        // One line for whatever stopped the save, replaced rather than stacked
+        // when the closer tries again.
+        function showProblem( text ) {
+            var box = panel.querySelector( '.fpc-archiver-confirm-problem' );
+            if ( !box ) {
+                box = document.createElement( 'div' );
+                box.className = 'fpc-archiver-error fpc-archiver-confirm-problem';
+                panel.insertBefore( box, info.nextSibling );
+            }
+            box.textContent = text;
+        }
+
         cancel.addEventListener( 'click', function () { panel.remove(); setActionInProgress( entry, false ); renderBadge( entry ); } );
         submit.addEventListener( 'click', function () {
             submit.disabled = true; submit.textContent = 'Saving…';
@@ -2395,21 +2480,12 @@
             var newText = wt.slice( 0, entry.unreviewed.start ) + newTemplate + wt.slice( entry.unreviewed.end );
             newText = updateHeadingLine( newText, status );
 
-            api.postWithToken( 'csrf', {
-                action: 'edit', title: entry.nomPage, text: newText,
-                summary: "Confirming FPCBot's auto-close as " + status +
-                    ' (' + counts.support + 's/' + counts.oppose + 'o/' + counts.neutral + 'n)' +
-                    ' via [[User:Wilfredor/fpc-archiver.js|fpc-archiver]]',
-                nocreate: 1, assert: 'user'
-            } ).done( function ( res ) {
-                if ( !res || !res.edit || res.edit.result !== 'Success' ) {
-                    panel.querySelector( '.fpc-archiver-info' ).insertAdjacentHTML(
-                        'afterend',
-                        '<div class="fpc-archiver-error">Edit failed: ' + escapeAttr( JSON.stringify( res ) ) + '</div>' );
-                    submit.disabled = false; submit.textContent = '↻ Retry';
-                    cancel.disabled = false;
-                    return;
-                }
+            var summary = "Confirming FPCBot's auto-close as " + status +
+                ' (' + counts.support + 's/' + counts.oppose + 'o/' + counts.neutral + 'n)' +
+                ' via [[User:Wilfredor/fpc-archiver.js|fpc-archiver]]';
+            saveConfirmedResult( entry, wt, newText, summary, api ).then( function () {
+                var stale = panel.querySelector( '.fpc-archiver-confirm-problem' );
+                if ( stale ) stale.remove();
                 entry.wikitext = newText;
                 entry.alreadyClosed = true;
                 entry.reviewed = findResultTemplate( newText, 'FPC-results-reviewed' );
@@ -2467,13 +2543,39 @@
                     mw.notify( 'The close was saved, but archiving had errors: ' +
                         ( ( err && err.message ) || err ), { type: 'error', autoHide: false } );
                 } );
-            } ).fail( function ( e ) {
-                var msg = ( e && e.error && e.error.info ) || JSON.stringify( e );
-                panel.querySelector( '.fpc-archiver-info' ).insertAdjacentHTML(
-                    'afterend',
-                    '<div class="fpc-archiver-error">Save failed: ' + escapeAttr( msg ) + '</div>' );
-                submit.disabled = false; submit.textContent = '↻ Retry';
+            }, function ( e ) {
                 cancel.disabled = false;
+                if ( e && e.code === 'reviewed' ) {
+                    // The page now holds a reviewed close, and finishing one
+                    // is the Archive panel's work. Built from the page as it
+                    // is, so it shows the result that is really there.
+                    entry.wikitext = e.fresh.text;
+                    entry.lastRevTime = e.fresh.timestamp;
+                    analyse( entry );
+                    renderBadge( entry );
+                    showProblem( e.message );
+                    var arc = submit.cloneNode( false );
+                    arc.className = 'fpc-archiver-submit fpc-archiver-submit-archive';
+                    arc.disabled = false;
+                    arc.textContent = '🗂 Archive';
+                    arc.addEventListener( 'click', function () {
+                        renderArchiver( panel, entry, api );
+                    } );
+                    if ( submit.parentNode ) submit.parentNode.replaceChild( arc, submit );
+                    return;
+                }
+                if ( e && ( e.code === 'changed' || e.code === 'vanished' ) ) {
+                    // Trying again would compare with the same old text, so
+                    // the button stays off, and the heading offers nothing,
+                    // until the page is reloaded.
+                    entry.changedSinceLoad = true;
+                    renderBadge( entry );
+                    showProblem( e.message );
+                    submit.textContent = '✓ Confirm & archive';
+                    return;
+                }
+                showProblem( 'Confirm failed: ' + ( ( e && e.message ) || e ) );
+                submit.disabled = false; submit.textContent = '↻ Retry';
             } );
         } );
     }
@@ -5958,6 +6060,7 @@
                 confirmSaved: confirmSaved,
                 saveWikitext: saveWikitext,
                 addToLog: addToLog,
+                saveConfirmedResult: saveConfirmedResult,
                 addToCurrentMonth: addToCurrentMonth,
                 statusCatNames: statusCatNames,
                 findGalleryInsertionPlace: findGalleryInsertionPlace,

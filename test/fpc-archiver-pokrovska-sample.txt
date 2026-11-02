@@ -1,0 +1,30 @@
+===[[:File:Покровська церква 2017 WLM’25 15.jpg]], not featured===
+{{FPVotingPeriodFlag|1782639321}}<small>Voting period ends on <b>28 Jun 2026</b> at <b>09:35:21 (UTC)</b> (unless closed by the [[COM:FPC#5th-day|5th-day rule]])</small><br><small>Voters ''must'' check: [[COM:FN|File name]]{{·}}[[COM:IG|Quality]]{{·}}[[Template:Information#Template parameters|Image description]]{{·}}[[Commons:Copyright tags|License]]{{·}}[[COM:CAT#Categorization tips|Categories]] (what, where, who, when)</small><br>
+Visit the [[Commons:Featured picture candidates/File:Покровська церква 2017 WLM’25 15.jpg|nomination page]] to add or modify [[Help:Gadget-ImageAnnotator|image notes]].
+<div class="wpImageAnnotatorEnable">
+<span class="wpImageAnnotatorPageName" style="display:none;">Featured picture candidates/File:Покровська церква 2017 WLM’25 15.jpg</span>
+<span class="wpImageAnnotatorFullName" style="display:none;">Commons:Featured picture candidates/File:Покровська церква 2017 WLM’25 15.jpg</span>
+<div class="wpImageAnnotatorFile">[[File:Покровська церква 2017 WLM’25 15.jpg|500x320px|Church of the Intercession in Mykhailivka, Krasnopilka Municipality, Vinnytsia Oblast, Ukraine]]</div>
+<div style="display:none;"><div><div><!--Dummy marker to have image notes inserted below this line-->{{ImageNoteEnd|id=-1}}
+{{ImageNote|id=1|x=4048|y=138|w=322|h=200|dimx=7360|dimy=4912|style=2}}
+strange "object"
+{{ImageNoteEnd|id=1}}
+{{ImageNote|id=2|x=4815|y=768|w=230|h=230|dimx=7360|dimy=4912|style=2}}
+to delete
+{{ImageNoteEnd|id=2}}
+{{ImageNote|id=3|x=1717|y=553|w=245|h=169|dimx=7360|dimy=4912|style=2}}
+?
+{{ImageNoteEnd|id=3}}
+</div>
+</div>
+
+*'''Gallery:''' [[Commons:Featured pictures/Places/Architecture/Religious buildings#Ukraine]]
+*{{Info}} Church of the Intercession in Mykhailivka, Krasnopilka Municipality, Vinnytsia Oblast, Ukraine. Created by [[User:Yurii-mr|Yurii-mr]] – uploaded by [[User:Yurii-mr|Yurii-mr]] – nominated by [[User:Nurtenge|Nurtenge]] -- [[User:Nurtenge|Nurtenge]] ([[User talk:Nurtenge|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 09:35, 19 June 2026 (UTC)
+*{{Support}} -- [[User:Nurtenge|Nurtenge]] ([[User talk:Nurtenge|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 09:35, 19 June 2026 (UTC)
+*{{s}} --[[User:Kiril Simeonovski|Kiril Simeonovski]] ([[User talk:Kiril Simeonovski|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 09:45, 19 June 2026 (UTC)
+*{{cmt}} There are more mistakes around, is tower leaning that much to left ? WB might be questionable, sharpness on edges could be beter, and I cant read much from EXIF to judge, old cam, new, lens. But composition work. --[[User:PetarM|Mile]] ([[User talk:PetarM|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 10:42, 19 June 2026 (UTC)
+*{{o}} for now. My instinct is that this picture has FP potential but that at the moment it needs a perspective correction, it is oversaturated, and the white balance is too cool. [[User:Cmao20|Cmao20]] ([[User talk:Cmao20|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 20:07, 19 June 2026 (UTC)
+*{{cmt}} Needs PC and I would make the image slightly brighter. Birch tree on the left is blurred. Also the photo has dust spots and strange magenta artefacts in the sky. Regarding the camera, likely Sony ILCE-7RM2/3 has been used. [[User:Юрий Д.К.|Юрий Д.К.]] 20:49, 19 June 2026 (UTC)
+*{{o}} As it is. --[[User:PetarM|Mile]] ([[User talk:PetarM|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 07:50, 21 June 2026 (UTC)
+
+{{FPC-results-unreviewed|support=2|oppose=2|neutral=0|featured=no|gallery=Places/Architecture/Religious buildings#Ukraine|sig=[[User:FPCBot|FPCBot]] ([[User talk:FPCBot|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 13:03, 28 June 2026 (UTC)}}

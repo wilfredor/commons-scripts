@@ -1830,9 +1830,281 @@ test( 'percent escapes are decoded one by one, as unquote() does', function () {
     assert.strictEqual( A.cleanGalleryLink( 'Places/Caf%C3%A9s%ZZ' ), 'Places/Cafés%ZZ' );
 } );
 
+group( 'Confirming FPCBot\'s close' );
+
+// The nomination as FPCBot left it on 28 June 2026, rev 1240130756, and the
+// line Radomianin wrote over its result at 15:07:22 in rev 1240201641. A
+// Confirm drawn from the earlier text saved five seconds later and took that
+// review out.
+var POKROVSKA = 'Commons:Featured picture candidates/File:Покровська церква 2017 WLM’25 15.jpg',
+    BOT_RESULT_RE = /^\{\{FPC-results-unreviewed.*$/m,
+    RADOMIANIN_RESULT = '{{FPC-results-reviewed|support=2|oppose=2|neutral=0|featured=no|' +
+        'gallery=Places/Architecture/Religious buildings#Ukraine|sig=-- [[User:Radomianin|Radomianin]] ' +
+        '<small>([[User talk:Radomianin|talk]])</small> 15:07, 28 June 2026 (UTC)}}';
+
+function pokrovska() {
+    return require( 'fs' ).readFileSync(
+        path.join( __dirname, 'fpc-archiver-pokrovska-sample.txt' ), 'utf8' );
+}
+
+// What the Confirm panel would save from that text.
+function confirmedPokrovska( text ) {
+    return text.replace( BOT_RESULT_RE, function () {
+        return '{{FPC-results-reviewed|support=2|oppose=2|neutral=0|featured=no|' +
+            'gallery=Places/Architecture/Religious buildings#Ukraine|sig=--~~~~}}';
+    } );
+}
+
+// A wiki holding the nomination as `now`, which counts the saves sent to it.
+// Unlike fakeWiki, every revision of the nomination has an id and a time of
+// its own, and a save is checked the way MediaWiki checks it
+// (PageEdit::hasConflict). It conflicts when its basetimestamp or its
+// baserevid is not the latest revision's, except that with a basetimestamp a
+// conflict with the same account is ignored. Without either nothing is
+// checked. This fake does not merge, so a conflict is always refused.
+// `afterRead` runs once, just after the nomination is read, for an edit that
+// lands between the read and the save.
+function confirmWiki( now ) {
+    var pages = {};
+    if ( now !== null ) pages[ POKROVSKA ] = now;
+    var wiki = fakeWiki( pages ),
+        get = wiki.get,
+        post = wiki.postWithToken,
+        clock = Date.parse( '2026-06-28T13:03:12Z' ),
+        nextId = 1240130756;
+    function newRev( user ) {
+        clock += 5000;
+        wiki.revs.push( { revid: ++nextId, user: user,
+            timestamp: new Date( clock ).toISOString().replace( '.000Z', 'Z' ) } );
+    }
+    wiki.revs = now === null ? [] :
+        [ { revid: nextId, timestamp: '2026-06-28T13:03:12Z', user: 'FPCBot' } ];
+    wiki.sent = [];
+    wiki.editBy = function ( user, text ) {
+        wiki.pages[ POKROVSKA ] = text;
+        newRev( user );
+    };
+    wiki.get = function ( q ) {
+        return get( q ).then( function ( res ) {
+            var page = res.query.pages[ 0 ],
+                last = wiki.revs[ wiki.revs.length - 1 ];
+            if ( q.titles === POKROVSKA && page.revisions && last ) {
+                page.revisions[ 0 ].timestamp = last.timestamp;
+                page.revisions[ 0 ].revid = last.revid;
+            }
+            if ( q.titles === POKROVSKA && wiki.afterRead ) {
+                var then = wiki.afterRead;
+                wiki.afterRead = null;
+                then();
+            }
+            return res;
+        } );
+    };
+    wiki.postWithToken = function ( type, p ) {
+        wiki.sent.push( p );
+        var last = wiki.revs[ wiki.revs.length - 1 ];
+        if ( p.title === POKROVSKA && last ) {
+            var conflict = ( p.basetimestamp && p.basetimestamp !== last.timestamp ) ||
+                ( p.baserevid && p.baserevid !== last.revid );
+            if ( conflict && p.basetimestamp && last.user === wiki.as ) {
+                conflict = false;
+            }
+            if ( conflict ) {
+                return Promise.reject( 'editconflict' );
+            }
+        }
+        if ( wiki.answer ) {
+            return Promise.resolve( wiki.answer );
+        }
+        return post( type, p ).then( function ( res ) {
+            if ( p.title === POKROVSKA ) {
+                newRev( wiki.as );
+            }
+            return res;
+        } );
+    };
+    return wiki;
+}
+
+// Long enough for a save that nobody waited for to land in the fake wiki.
+function settle() {
+    return new Promise( function ( r ) { setTimeout( r, 30 ); } );
+}
+
+testAsync( 'Confirm saves over the page it was drawn from, pinned to the revision it read', function () {
+    var loaded = pokrovska(),
+        wiki = confirmWiki( loaded ),
+        next = confirmedPokrovska( loaded );
+    return A.saveConfirmedResult( { nomPage: POKROVSKA }, loaded, next, 'Confirming', wiki ).then( function () {
+        assert.strictEqual( wiki.pages[ POKROVSKA ], next );
+        assert.strictEqual( wiki.sent.length, 1 );
+        assert.strictEqual( wiki.sent[ 0 ].baserevid, 1240130756,
+            'the save names the revision it was compared with' );
+        assert.strictEqual( wiki.sent[ 0 ].basetimestamp, undefined,
+            'with a basetimestamp, MediaWiki would ignore an edit by the same account in between' );
+        assert.strictEqual( wiki.sent[ 0 ].nocreate, 1 );
+        assert.strictEqual( wiki.sent[ 0 ].assert, 'user' );
+    } );
+} );
+
+testAsync( 'an edit by the same account between the read and the save is not saved over', function () {
+    // The closer comments on the nomination from another tab at that moment.
+    // MediaWiki raises no conflict between two edits by one account when the
+    // save carries a basetimestamp, so only baserevid keeps the comment.
+    var loaded = pokrovska(),
+        comment = '*{{Comment}} One moment, please --[[User:Me|Me]] 15:07, 28 June 2026 (UTC)\n',
+        mine = loaded.replace( BOT_RESULT_RE, function ( line ) { return comment + line; } ),
+        wiki = confirmWiki( loaded );
+    wiki.afterRead = function () { wiki.editBy( 'Me', mine ); };
+    return A.saveConfirmedResult( { nomPage: POKROVSKA }, loaded, confirmedPokrovska( loaded ),
+        'Confirming', wiki ).then( function () {
+        throw new Error( 'the comment was saved over' );
+    }, function ( err ) {
+        assert.strictEqual( err.code, 'editconflict', err.message );
+        return settle().then( function () {
+            assert.strictEqual( wiki.pages[ POKROVSKA ], mine );
+        } );
+    } );
+} );
+
+testAsync( 'REGRESSION: Confirm writes nothing over a review saved after the page loaded', function () {
+    var loaded = pokrovska(),
+        reviewed = loaded.replace( BOT_RESULT_RE, function () { return RADOMIANIN_RESULT; } ),
+        wiki = confirmWiki( loaded );
+    wiki.editBy( 'Radomianin', reviewed );
+    return A.saveConfirmedResult( { nomPage: POKROVSKA }, loaded, confirmedPokrovska( loaded ),
+        'Confirming', wiki ).then( function () {
+        throw new Error( 'the review was saved over' );
+    }, function ( err ) {
+        assert.strictEqual( err.code, 'reviewed', err.message );
+        assert.ok( /reviewed result was saved/.test( err.message ) && /nothing was written/i.test( err.message ),
+            err.message );
+        assert.strictEqual( wiki.sent.length, 0 );
+        // The panel builds the Archive panel from this, so it has to be the
+        // page as it is now and not the one the panel was drawn from.
+        assert.strictEqual( err.fresh.text, reviewed );
+        assert.strictEqual( err.fresh.timestamp, wiki.revs[ wiki.revs.length - 1 ].timestamp );
+        return settle().then( function () {
+            assert.strictEqual( wiki.pages[ POKROVSKA ], reviewed );
+        } );
+    } );
+} );
+
+testAsync( 'a review saved between the read and the save is refused by the wiki, not saved over', function () {
+    // The re-read sees the page as the panel did, and Radomianin's review
+    // lands a moment later. What stops the save then is the timestamp it
+    // carries, and only if it is the one of the revision that was read.
+    var loaded = pokrovska(),
+        reviewed = loaded.replace( BOT_RESULT_RE, function () { return RADOMIANIN_RESULT; } ),
+        wiki = confirmWiki( loaded );
+    wiki.afterRead = function () { wiki.editBy( 'Radomianin', reviewed ); };
+    return A.saveConfirmedResult( { nomPage: POKROVSKA }, loaded, confirmedPokrovska( loaded ),
+        'Confirming', wiki ).then( function () {
+        throw new Error( 'the review was saved over' );
+    }, function ( err ) {
+        assert.strictEqual( err.code, 'editconflict', err.message );
+        return settle().then( function () {
+            assert.strictEqual( wiki.pages[ POKROVSKA ], reviewed );
+        } );
+    } );
+} );
+
+testAsync( 'a save the wiki did not make is not taken for one it made', function () {
+    // A CAPTCHA, or an abuse filter that only warns, answers without an
+    // error and without saving. Taken for a save, the panel would go on to
+    // archive a close that is not on the page.
+    var loaded = pokrovska(),
+        wiki = confirmWiki( loaded );
+    wiki.answer = { edit: { result: 'Failure', captcha: { type: 'image', id: '1' } } };
+    return A.saveConfirmedResult( { nomPage: POKROVSKA }, loaded, confirmedPokrovska( loaded ),
+        'Confirming', wiki ).then( function () {
+        throw new Error( 'an unsaved edit was reported as saved' );
+    }, function ( err ) {
+        assert.ok( /^Edit failed/.test( err.message ), err.message );
+        assert.strictEqual( wiki.pages[ POKROVSKA ], loaded );
+    } );
+} );
+
+testAsync( 'Confirm writes nothing over a vote cast after the page loaded', function () {
+    var loaded = pokrovska(),
+        vote = '*{{Support}} --[[User:Someone|Someone]] 14:00, 28 June 2026 (UTC)\n',
+        now = loaded.replace( BOT_RESULT_RE, function ( line ) { return vote + line; } ),
+        wiki = confirmWiki( loaded );
+    wiki.editBy( 'Someone', now );
+    return A.saveConfirmedResult( { nomPage: POKROVSKA }, loaded, confirmedPokrovska( loaded ),
+        'Confirming', wiki ).then( function () {
+        throw new Error( 'the vote was saved over' );
+    }, function ( err ) {
+        assert.strictEqual( err.code, 'changed', err.message );
+        assert.ok( /changed since this page was loaded/.test( err.message ) && /Reload the page/.test( err.message ),
+            err.message );
+        assert.strictEqual( wiki.sent.length, 0 );
+        return settle().then( function () {
+            assert.strictEqual( wiki.pages[ POKROVSKA ], now );
+        } );
+    } );
+} );
+
+testAsync( 'Confirm does not write a nomination that is gone', function () {
+    var loaded = pokrovska(),
+        wiki = confirmWiki( null );
+    return A.saveConfirmedResult( { nomPage: POKROVSKA }, loaded, confirmedPokrovska( loaded ),
+        'Confirming', wiki ).then( function () {
+        throw new Error( 'a missing nomination was written' );
+    }, function ( err ) {
+        assert.strictEqual( err.code, 'vanished', err.message );
+        assert.ok( /page is gone/.test( err.message ), err.message );
+        assert.strictEqual( wiki.sent.length, 0 );
+        return settle().then( function () {
+            assert.ok( !Object.prototype.hasOwnProperty.call( wiki.pages, POKROVSKA ) );
+        } );
+    } );
+} );
+
+test( 'a nomination that changed since the page loaded is offered nothing until a reload', function () {
+    // Its Confirm panel refused and asked for a reload. Offering Confirm
+    // again from the heading would build the same panel from the same old
+    // text, only to be refused again.
+    var waiting = { unreviewed: { params: {} }, verdict: { result: 'not featured' },
+        alreadyClosed: false, archived: false, wikitext: '[[File:A.jpg|300px]]' };
+    assert.strictEqual( V.headingActions( waiting ).confirm, true );
+    waiting.changedSinceLoad = true;
+    assert.deepStrictEqual( V.headingActions( waiting ), { close: false, archive: false, confirm: false } );
+} );
+
+test( 'the Confirm panel saves only through the pinned path', function () {
+    // A mechanical guard. A save sent from the panel itself would skip the
+    // read that the tests above rely on, and none of them would notice; nor
+    // would they notice the two texts passed the other way round, which
+    // refuses every Confirm as a changed page.
+    var src = require( 'fs' ).readFileSync(
+            path.join( __dirname, '..', 'src', 'fpc-archiver.js' ), 'utf8' ),
+        start = src.indexOf( 'function renderConfirmer(' ),
+        end = src.indexOf( '\n    function ', start + 1 ),
+        body = src.slice( start, end );
+    assert.ok( start > 0 && end > start, 'renderConfirmer not found' );
+    [ 'postWithToken', 'saveWithRetry(', 'saveWikitext(' ].forEach( function ( call ) {
+        assert.strictEqual( body.indexOf( call ), -1, 'the panel saves with ' + call + ' itself' );
+    } );
+    assert.ok( body.indexOf( 'saveConfirmedResult( entry, wt, newText, summary, api )' ) > 0,
+        'the panel does not save through saveConfirmedResult, with the text it was drawn from first' );
+} );
+
 /* ---------------- summary ---------------- */
+// A test whose promise never settles leaves Node nothing to wait for, and it
+// exits with code 0 and no summary, which CI reads as a pass. Name the test
+// that never finished and fail instead.
+var runningTest = null;
+process.on( 'exit', function () {
+    if ( runningTest !== null ) {
+        console.log( '  ✗ ' + runningTest + '\n      never finished' );
+        console.log( '\n❌ the run stopped before every test had finished' );
+        process.exitCode = 1;
+    }
+} );
 asyncTests.reduce( function ( chain, t ) {
     return chain.then( function () {
+        runningTest = t.name;
         return Promise.resolve().then( t.fn ).then( function () {
             pass++; console.log( '  ✓ ' + t.name );
         }, function ( e ) {
@@ -1840,6 +2112,7 @@ asyncTests.reduce( function ( chain, t ) {
         } );
     } );
 }, Promise.resolve() ).then( function () {
+    runningTest = null;
     console.log( '\n' + ( fail === 0
         ? '✅ ALL PASS, ' + pass + ' passed, 0 failed'
         : '❌ ' + fail + ' FAILED (' + pass + ' passed)' ) );
