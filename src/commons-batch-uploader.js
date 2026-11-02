@@ -5481,6 +5481,31 @@
 	}
 
 	/**
+	 * How many files of the batch carry each category, by templateKey().
+	 *
+	 * @param {Object[]} list The queue
+	 * @return {Object}
+	 */
+	function categoryCounts( list ) {
+		var counts = {};
+		( list || [] ).forEach( function ( job ) {
+			var own = ( job.meta || {} ).categories,
+				once = {};
+			if ( !Array.isArray( own ) ) {
+				return;
+			}
+			own.forEach( function ( name ) {
+				var key = templateKey( name );
+				if ( key && !once[ key ] ) {
+					once[ key ] = true;
+					counts[ key ] = ( counts[ key ] || 0 ) + 1;
+				}
+			} );
+		} );
+		return counts;
+	}
+
+	/**
 	 * Copy the chosen fields from one file's metadata onto another's.
 	 * Arrays are cloned, so editing the categories of one file afterwards does
 	 * not silently edit them for every file it was copied to.
@@ -9516,10 +9541,11 @@
 		}
 		var labels = {},
 			// Chosen one by one on the row, so the setting for captions has no
-			// say over them.
-			depicts = depictsList( job.meta ).map( function ( item ) {
-				return { id: item.id, label: item.label, prominent: item.prominent };
-			} );
+			// say over them, and the one for the field has.
+			depicts = settings && !settingsUnread && settings.showDepicts === false ? [] :
+				depictsList( job.meta ).map( function ( item ) {
+					return { id: item.id, label: item.label, prominent: item.prominent };
+				} );
 		if ( !( settings && !settingsUnread && settings.writeCaptions === false ) ) {
 			fileCaptions( job.meta ).forEach( function ( c ) {
 				if ( c.text ) {
@@ -9636,13 +9662,25 @@
 		if ( structuredBusy || !api || sessionLost || upgradedElsewhere ) {
 			return;
 		}
-		// Switched off in Settings once they were noted: they go unwritten,
-		// and what the file depicts, chosen by hand, is written all the same.
-		if ( settings && !settingsUnread && settings.writeCaptions === false ) {
+		// Switched off in Settings once they were noted: captions or depicts
+		// go unwritten, and the other is written all the same.
+		var noCaptions = !!settings && !settingsUnread && settings.writeCaptions === false,
+			noDepicts = !!settings && !settingsUnread && settings.showDepicts === false;
+		if ( noCaptions || noDepicts ) {
 			jobs.forEach( function ( j ) {
-				if ( structuredHeld( j ) && Object.keys( j.structured.labels || {} ).length ) {
-					j.structured.labels = {};
-					if ( !( j.structured.depicts || [] ).length ) {
+				var dropCaptions = noCaptions && structuredHeld( j ) &&
+						Object.keys( j.structured.labels || {} ).length > 0,
+					dropDepicts = noDepicts && structuredHeld( j ) &&
+						( j.structured.depicts || [] ).length > 0;
+				if ( dropCaptions || dropDepicts ) {
+					if ( dropCaptions ) {
+						j.structured.labels = {};
+					}
+					if ( dropDepicts ) {
+						delete j.structured.depicts;
+					}
+					if ( !Object.keys( j.structured.labels || {} ).length &&
+						!( j.structured.depicts || [] ).length ) {
 						delete j.structured;
 					}
 					saveJob( j );
@@ -11243,12 +11281,15 @@
 		// being built. buildForm asking for itself meant one press of "Expand
 		// selected" over three hundred files made three hundred full passes
 		// over the whole queue for one answer that does not change.
-		catsUsedList = [];
+		catsUsedList = [],
+		// How many files carry each of them, see renderCategoriesUsed().
+		catsUsedCount = {};
 
 	function refreshCategoriesUsed() {
 		clearTimeout( catsUsedTimer );
 		catsUsedTimer = setTimeout( function () {
 			catsUsedList = batchCategories( jobs, CATS_USED_MAX );
+			catsUsedCount = categoryCounts( jobs );
 			Object.keys( rows ).forEach( function ( id ) {
 				if ( rows[ id ].built ) {
 					rows[ id ].renderCategoriesUsed( catsUsedList );
@@ -11992,6 +12033,9 @@
 			// The strip of categories this batch already uses, offered back as
 			// buttons under the Categories field.
 			reuseCategories: true,
+			// The Depicts field of each file, and what it depicts written
+			// once it is published.
+			showDepicts: true,
 			keepBytes: true,                 // copy the files into the browser
 			prestash: true,                  // send the bytes before they are needed
 			publishInOrder: true,            // one at a time, top of the list first
@@ -12039,7 +12083,8 @@
 			return out;
 		}
 		[ 'showLog', 'showNearby', 'showAllFields',
-			'reuseCategories', 'sortLanguages', 'writeCaptions', 'keepBytes', 'licensesSeeded',
+			'reuseCategories', 'sortLanguages', 'writeCaptions', 'showDepicts', 'keepBytes',
+			'licensesSeeded',
 			'prestash', 'publishInOrder', 'tidyPublished' ].forEach( function ( key ) {
 				if ( typeof stored[ key ] === 'boolean' ) {
 					out[ key ] = stored[ key ];
@@ -13958,6 +14003,12 @@
 		}
 		// Captions switched on or off in Settings show or hide the field.
 		this.drawCaptions();
+		// And the Depicts field, drawn again only when it comes or goes. This
+		// runs at every refresh of the row, and drawing it makes its
+		// suggestions anew, buttons that would be replaced under the pointer.
+		if ( this.depictsField && this.depictsField.isVisible() !== this.depictsShown() ) {
+			this.drawDepicts();
+		}
 		if ( this.nearbyToggle ) {
 			this.nearbyToggle.toggle( settings.showNearby !== false &&
 				!!jobCoords( this.job ) );
@@ -14522,7 +14573,7 @@
 		// keeps the captions it has, and what it depicts.
 		this.drawCaptions();
 		if ( this.depictsField ) {
-			this.depictsField.toggle( !overExistingFile( job ) );
+			this.depictsField.toggle( this.depictsShown() );
 		}
 		if ( job.state === STATES.DONE ) {
 			this.progress.$element.hide();
@@ -14796,8 +14847,19 @@
 				row.$depList.append( el );
 			} );
 		}
-		this.depictsField.toggle( !overExistingFile( this.job ) );
+		this.depictsField.toggle( this.depictsShown() );
 		this.drawDepictsSuggestions();
+	};
+
+	/**
+	 * Whether the Depicts field is on screen: not for a new version of a file
+	 * already on Commons, which keeps what it depicts, nor with the field
+	 * switched off in Settings.
+	 *
+	 * @return {boolean}
+	 */
+	Row.prototype.depictsShown = function () {
+		return !overExistingFile( this.job ) && ( !settings || settings.showDepicts !== false );
 	};
 
 	/**
@@ -14890,7 +14952,8 @@
 		var row = this,
 			names = ( this.job.meta.categories || [] ).slice(),
 			asked = ++this.depictsAsked;
-		if ( !names.length || !api ) {
+		// Nothing asked of Wikidata for a field nobody sees.
+		if ( !names.length || !api || !this.depictsShown() ) {
 			this.$depSuggest.empty().hide();
 			return;
 		}
@@ -15645,7 +15708,7 @@
 			'it is published. Type to search Wikidata, or press a subject its ' +
 			'categories suggest. The star marks the main subject, which Commons ' +
 			'calls prominent. A new version of a file already on Commons keeps ' +
-			'what it has.';
+			'what it has, and Settings can switch this field off.';
 		this.depictsField = helpOnHover( new OO.ui.FieldLayout( this.fDepicts, {
 			label: 'Depicts', align: 'top', classes: [ 'cbu-wide' ], help: depictsHelp } ),
 		depictsHelp );
@@ -15660,8 +15723,9 @@
 					help: 'The small box is the language code. Add a line for ' +
 						'each language this file is described in.' } ),
 				this.captionField,
-				this.depictsField,
 				this.catsField,
+				// Under the categories, whose subjects it suggests.
+				this.depictsField,
 				this.dateField
 			]
 		} );
@@ -16051,11 +16115,18 @@
 			return;
 		}
 		var row = this,
-			wanted = list || [],
 			drawn = this.catsDrawn || ( this.catsDrawn = {} ),
 			mine = {};
 		this.fCats.getValue().forEach( function ( name ) {
 			mine[ templateKey( name ) ] = true;
+		} );
+		// Not a category only this file carries, which its box shows
+		// already. Reported on 2 November 2026: every category chosen came
+		// back as a grey button right under it. One that another file
+		// carries too stays, quiet, as below.
+		var wanted = ( list || [] ).filter( function ( name ) {
+			var key = templateKey( name );
+			return !mine[ key ] || ( catsUsedCount[ key ] || 0 ) > 1;
 		} );
 		var live = {};
 		wanted.forEach( function ( name ) {
@@ -20504,6 +20575,7 @@
 			reuseCats = new OO.ui.CheckboxInputWidget(),
 			sortLangs = new OO.ui.CheckboxInputWidget(),
 			captionsBox = new OO.ui.CheckboxInputWidget(),
+			depictsBox = new OO.ui.CheckboxInputWidget(),
 			showNearby = new OO.ui.CheckboxInputWidget(),
 			keepBytesBox = new OO.ui.CheckboxInputWidget(),
 			prestashBox = new OO.ui.CheckboxInputWidget(),
@@ -20637,6 +20709,7 @@
 			reuseCats.setSelected( settings.reuseCategories !== false );
 			sortLangs.setSelected( !!settings.sortLanguages );
 			captionsBox.setSelected( settings.writeCaptions !== false );
+			depictsBox.setSelected( settings.showDepicts !== false );
 			showNearby.setSelected( settings.showNearby !== false );
 			keepBytesBox.setSelected( settings.keepBytes !== false );
 			prestashBox.setSelected( settings.prestash !== false );
@@ -20679,6 +20752,7 @@
 			settings.reuseCategories = reuseCats.isSelected();
 			settings.sortLanguages = sortLangs.isSelected();
 			settings.writeCaptions = captionsBox.isSelected();
+			settings.showDepicts = depictsBox.isSelected();
 			settings.showNearby = showNearby.isSelected();
 			settings.keepBytes = keepBytesBox.isSelected();
 			settings.prestash = prestashBox.isSelected();
@@ -20758,7 +20832,8 @@
 			}, now ? 0 : 2000 );
 		}
 
-		[ themeInput, showLog, showAllFields, reuseCats, sortLangs, captionsBox, showNearby,
+		[ themeInput, showLog, showAllFields, reuseCats, sortLangs, captionsBox, depictsBox,
+			showNearby,
 			keepBytesBox, prestashBox, inOrderBox, tidyBox, chunkInput
 			]
 			.forEach( function ( widget ) {
@@ -20962,6 +21037,14 @@
 						'search. The Caption field of each file shows what ' +
 						'will be written and can be changed there. Untick this ' +
 						'to publish files without captions.'
+				} ),
+				new OO.ui.FieldLayout( depictsBox, {
+					label: 'A Depicts field, with the subjects the categories suggest',
+					align: 'inline', classes: [ 'cbu-opt' ],
+					help: 'Under the Categories box of each file, what the file ' +
+						'shows, as items of Wikidata, given to it once it is ' +
+						'published. Untick this to have no such field, and ' +
+						'nothing written for it.'
 				} ),
 				new OO.ui.FieldLayout( showNearby, {
 					label: 'Nearby subjects with no image', align: 'inline',
@@ -22483,6 +22566,7 @@
 			captionNote: captionNote,
 			carryCaptions: carryCaptions,
 			captionsStatus: captionsStatus,
+			categoryCounts: categoryCounts,
 			structuredWhat: structuredWhat,
 			depictsList: depictsList,
 			suggestedSubjects: suggestedSubjects,

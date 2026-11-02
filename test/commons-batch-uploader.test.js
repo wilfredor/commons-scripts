@@ -8702,7 +8702,8 @@ t( 'both new display switches reach the Settings panel and come back',
 		[ [ 'showAllFields', 'settings.showAllFields' ],
 			[ 'reuseCats', 'settings.reuseCategories' ],
 			[ 'sortLangs', 'settings.sortLanguages' ],
-			[ 'captionsBox', 'settings.writeCaptions' ]
+			[ 'captionsBox', 'settings.writeCaptions' ],
+			[ 'depictsBox', 'settings.showDepicts' ]
 		].forEach( function ( pair ) {
 			assert.ok( new RegExp( pair[ 0 ] + '\\.setSelected\\(' ).test( fill ),
 				pair[ 0 ] + ' is filled from the stored settings' );
@@ -16581,7 +16582,8 @@ ta( 'a settings page that could not be read is not taken for the defaults', func
 			'var settings = { theme: "auto", chunkSize: "big" }, settingsUnread = unread,',
 			'    filling = false, CHUNK_CHOICES = { big: 1 }, DEFAULT_CHUNK = "big",',
 			'    themeInput = widget, showLog = widget, showAllFields = widget,',
-			'    reuseCats = widget, sortLangs = widget, captionsBox = widget, showNearby = widget,',
+			'    reuseCats = widget, sortLangs = widget, captionsBox = widget, depictsBox = widget,',
+			'    showNearby = widget,',
 			'    keepBytesBox = widget, prestashBox = widget, inOrderBox = widget,',
 			'    tidyBox = widget, chunkInput = widget,',
 			'    langInput = { $input: { attr: function () {} } },',
@@ -18027,7 +18029,8 @@ t( 'the language chosen in Settings is the one a new file starts in', function (
 		'    themeInput = { getValue: function () { return "auto"; } },',
 		'    chunkInput = { getValue: function () { return "big"; } },',
 		'    showLog = unticked, showAllFields = unticked, reuseCats = unticked,',
-		'    sortLangs = unticked, captionsBox = unticked, showNearby = unticked,',
+		'    sortLangs = unticked, captionsBox = unticked, depictsBox = unticked,',
+		'    showNearby = unticked,',
 		'    keepBytesBox = unticked,',
 		'    prestashBox = unticked, inOrderBox = unticked, tidyBox = unticked,',
 		'    langInput = { settledValue: function () { return form.box; } };',
@@ -18199,7 +18202,7 @@ function settingsLanguageHarness( presetLang, storedLang ) {
 			'    themeInput = new Widget( "auto" ), chunkInput = new Widget( "big" ),',
 			'    showLog = new Widget( false ), showAllFields = new Widget( false ),',
 			'    reuseCats = new Widget( false ), sortLangs = new Widget( false ),',
-			'    captionsBox = new Widget( true ),',
+			'    captionsBox = new Widget( true ), depictsBox = new Widget( true ),',
 			'    showNearby = new Widget( false ), keepBytesBox = new Widget( false ),',
 			'    prestashBox = new Widget( false ), inOrderBox = new Widget( false ),',
 			'    tidyBox = new Widget( false ), settingsSaved = { setLabel: function () {} },',
@@ -27560,6 +27563,9 @@ t( 'captions are on unless the settings page turns them off', function () {
 	assert.strictEqual( lib.parseSettings( '{"writeCaptions":false}' ).writeCaptions, false );
 	assert.strictEqual( lib.parseSettings( '{"writeCaptions":"no"}' ).writeCaptions, true,
 		'a value that is not a yes or a no is the default' );
+	assert.deepStrictEqual( [ lib.parseSettings( '{}' ).showDepicts,
+		lib.parseSettings( '{"showDepicts":false}' ).showDepicts ], [ true, false ],
+	'and so is the Depicts field, kept off once switched off' );
 } );
 
 t( 'a caption typed for a description goes where the description is copied', function () {
@@ -28152,6 +28158,30 @@ t( 'what a file depicts is written even with captions off, and alone when that i
 	assert.strictEqual( c.structured, undefined, 'a new version keeps what it depicts' );
 } );
 
+t( 'with the Depicts field switched off, what a file depicts is not written', function () {
+	var a = publishedJob( 'a' ),
+		h = structuredHarness( { jobs: [ a ], settings: { showDepicts: false } } );
+	a.meta.depicts = [ { id: 'Q64', label: 'Berlin' } ];
+	h.queue( a );
+	assert.deepStrictEqual( [ Object.keys( a.structured.labels ), a.structured.depicts ],
+		[ [ 'en', 'de' ], undefined ], 'the captions are noted, what it depicts is not' );
+	var b = publishedJob( 'b' ),
+		later = { jobs: [ b ], go: { b: 'published' }, settings: { showDepicts: false },
+			entities: function () {
+				return { M8: { id: 'M8', labels: {} } };
+			} },
+		h2 = structuredHarness( later );
+	b.structured = { labels: { en: 'A pond' }, depicts: [ { id: 'Q64' } ], tries: 0 };
+	h2.pump();
+	assert.deepStrictEqual( Object.keys( JSON.parse( later.calls[ 1 ][ 1 ].data ) ), [ 'labels' ],
+		'switched off once noted, the depicts go and the captions are written' );
+	var c = publishedJob( 'c' ),
+		h3 = structuredHarness( { jobs: [ c ], settings: { showDepicts: false, writeCaptions: false } } );
+	c.structured = { labels: { en: 'A pond' }, depicts: [ { id: 'Q64' } ], tries: 0 };
+	h3.pump();
+	assert.strictEqual( c.structured, undefined, 'and with both off, nothing is left to write' );
+} );
+
 t( 'the row and its buttons say what is left to write', function () {
 	var DONE = lib.STATES.DONE;
 	assert.deepStrictEqual( [
@@ -28414,6 +28444,27 @@ t( 'the captions are wired in where a file lands, where the queue turns, and whe
 // Asked for on 1 November 2026 with the captions, by somebody who went back to
 // every file to add both. Of 215 files uploaded with this tool, 16 had any.
 
+t( 'the strip under Categories leaves out a category only this file carries', function () {
+	// Reported on 2 November 2026: every category chosen came back as a grey
+	// button right under the box it had just been chosen in.
+	assert.deepStrictEqual( lib.categoryCounts( [
+		{ meta: { categories: [ 'Ponds in Vienna', 'Dehnepark', 'Dehnepark' ] } },
+		{ meta: { categories: [ 'Ponds_in_Vienna' ] } },
+		{ meta: { categories: 'Rivers' } },
+		{ meta: {} }
+	] ), { 'Ponds in Vienna': 2, Dehnepark: 1 }, 'each file counted once, every spelling as one' );
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var render = source.slice( source.indexOf( 'Row.prototype.renderCategoriesUsed' ),
+		source.indexOf( 'Row.prototype.addCategory' ) );
+	assert.ok( /return !mine\[ key \] \|\| \( catsUsedCount\[ key \] \|\| 0 \) > 1;/.test( render ),
+		'a chip for what another file carries, or what this one does not' );
+	assert.ok( /catsUsedCount = categoryCounts\( jobs \);/.test( source.slice(
+		source.indexOf( 'function refreshCategoriesUsed' ),
+		source.indexOf( 'function refreshCategoriesUsed' ) + 700 ) ),
+	'counted in the same burst as the list' );
+} );
+
 t( 'what a file depicts is a list of items of Wikidata, each once', function () {
 	assert.deepStrictEqual( lib.depictsList( { depicts: [
 		{ id: 'Q82425', label: 'Brandenburg Gate', description: 'gate in Berlin', prominent: true },
@@ -28668,7 +28719,7 @@ t( 'the depicts search asks Wikidata in the interface language and can be stoppe
 } );
 
 /** The Depicts field of a row, cut from the source, on stand-ins for OOUI. */
-function depictsRowHarness( meta, job ) {
+function depictsRowHarness( meta, job, settingsValue ) {
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	function cut( from, to ) {
@@ -28767,9 +28818,9 @@ function depictsRowHarness( meta, job ) {
 		this.shown = !!on;
 	};
 	var state = { asked: [], saves: 0 };
-	var env = new Function( 'lib', 'stand', 'state', 'fakeDeferred', [
+	var env = new Function( 'lib', 'stand', 'state', 'fakeDeferred', 'settingsValue', [
 		'var OO = { ui: { ButtonWidget: stand.Widget } },',
-		'    $ = function () { return new stand.El(); }, api = {},',
+		'    $ = function () { return new stand.El(); }, api = {}, settings = settingsValue,',
 		'    depictsList = lib.depictsList;',
 		'function saveJob() { state.saves++; }',
 		'function categorySubjects( names ) { var d = fakeDeferred();',
@@ -28783,7 +28834,7 @@ function depictsRowHarness( meta, job ) {
 		cut( '\t/** The Depicts field of a row, drawn from its metadata. */',
 			'\tRow.prototype.buildForm = function () {' ),
 		'return { Row: Row };'
-	].join( '\n' ) )( lib, { El: El, Widget: Widget }, state, fakeDeferred );
+	].join( '\n' ) )( lib, { El: El, Widget: Widget }, state, fakeDeferred, settingsValue || null );
 	var row = new env.Row( job || { meta: meta } );
 	row.state = state;
 	return row;
@@ -28857,6 +28908,10 @@ t( 'the subjects its categories suggest are offered, newest question first, and 
 	none.drawDepicts();
 	assert.deepStrictEqual( [ none.state.asked.length, none.$depSuggest.shown ], [ 0, false ],
 		'a file with no categories asks nothing' );
+	var off = depictsRowHarness( { categories: [ 'Berlin' ] }, null, { showDepicts: false } );
+	off.drawDepicts();
+	assert.deepStrictEqual( [ off.depictsField.shown, off.state.asked.length ], [ false, 0 ],
+		'switched off in Settings, no field and nothing asked of Wikidata' );
 } );
 
 t( 'the Depicts field is wired in under the Caption field, and follows the categories and copies',
@@ -28868,9 +28923,9 @@ t( 'the Depicts field is wired in under the Caption field, and follows the categ
 			return source.slice( a, source.indexOf( to, a ) );
 		}
 		var fieldset = between( 'this.fieldset = new OO.ui.FieldsetLayout( {', 'this.dateField' );
-		assert.ok( fieldset.indexOf( 'this.depictsField' ) > fieldset.indexOf( 'this.captionField' ) &&
-			fieldset.indexOf( 'this.depictsField' ) < fieldset.indexOf( 'this.catsField' ),
-		'between the caption and the categories' );
+		assert.ok( fieldset.indexOf( 'this.depictsField' ) > fieldset.indexOf( 'this.catsField' ) &&
+			fieldset.indexOf( 'this.catsField' ) > fieldset.indexOf( 'this.captionField' ),
+		'under the categories, whose subjects it suggests' );
 		assert.ok( /this\.depictsField = helpOnHover\( new OO\.ui\.FieldLayout\( this\.fDepicts,/.test( source ),
 			'with its help on hover' );
 		assert.ok( /this\.fDepictsSearch\.on\( 'pick', function \( item \) \{\s*row\.addDepicts\( item \);/
@@ -28881,9 +28936,15 @@ t( 'the Depicts field is wired in under the Caption field, and follows the categ
 			'drawn once the form is built' );
 		assert.ok( /this\.drawDepicts\(\);/.test( between( 'Row.prototype.syncFields = function',
 			'Row.prototype.isSelected' ) ), 'and again when a copy or a preset changes it' );
-		assert.ok( /this\.depictsField\.toggle\( !overExistingFile\( job \) \);/.test(
+		assert.ok( /this\.depictsField\.toggle\( this\.depictsShown\(\) \);/.test(
 			between( 'Row.prototype.refreshStatus = function', 'this.status.setLabel( STATE_LABEL' ) ),
 		'and hidden as soon as the name turns out taken, as a new version keeps what it depicts' );
+		assert.ok( /return !overExistingFile\( this\.job \) && \( !settings \|\| settings\.showDepicts !== false \);/
+			.test( source ), 'which is what depictsShown() says, with the setting' );
+		assert.ok( /if \( this\.depictsField && this\.depictsField\.isVisible\(\) !== this\.depictsShown\(\) \) \{\s*this\.drawDepicts\(\);/
+			.test( between( 'Row.prototype.applyVisibility = function', '\n\t};' ) ),
+		'and Settings changed show or hide it at once, drawn again only then, as this runs ' +
+			'at every refresh and would make its suggestion buttons anew under the pointer' );
 		assert.ok( /this\.fDepictsSearch && this\.fDepictsSearch\.getLookupMenu\(\)/.test(
 			between( 'Row.prototype.dropMenus = function', '\n\t};' ) ),
 		'its search menu, which lives outside the row, goes with the row' );
