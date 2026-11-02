@@ -285,6 +285,11 @@ file is touched.
 # newest first, dated by when it went live.
 PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[User:Wilfredor/commons-batch-uploader|Batch upload]] that you may notice, newest first, one entry per version. A version is one save of the script on Commons, and its number is that save's place in the [[Special:History/User:Wilfredor/commons-batch-uploader.js|page history]]. From version 199 on, the tool gives its number in its log and in every report sent from it. Each entry links to the code of that version and to what changed in it. Before version 175 the changes were noted a day at a time, so each of those entries covers that day's versions. A new version reaches your browser after a hard reload, {{key press|Ctrl|Shift|R}}.
 
+== Version 206 ==
+2 November 2026 · [[Special:PermanentLink/1294912638|code]] · [[Special:Diff/1294905304/1294912638|changes]]
+* A Depicts field under the captions says what the file shows. It searches Wikidata as you type and offers in one press the subjects of the file's categories, and the star marks the main one as prominent. What you choose is saved with the captions once the file is published.
+* What a file depicts can be copied to the files below it, from a box in the copy panel that starts unticked. Presets do not carry it.
+
 == Version 205 ==
 2 November 2026 · [[Special:PermanentLink/1294905304|code]] · [[Special:Diff/1294435231/1294905304|changes]]
 * Once a file is published, it is given a caption in each language of its description, made from the first line of the description. The new Caption field under the description shows each caption before you publish, and you can change it there.
