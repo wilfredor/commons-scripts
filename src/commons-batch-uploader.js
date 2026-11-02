@@ -2138,9 +2138,11 @@
 	 * The words a link shows, for String#replace.
 	 *
 	 * Its label, or its target without the colon that makes it a link. With
-	 * the pipe trick, an empty label, it is the target without its prefix
-	 * and without what is in brackets or after a comma, so [[w:Vienna|]]
-	 * shows "Vienna" and [[Dehnepark (Wien)|]] shows "Dehnepark".
+	 * the pipe trick, an empty label after the pipe, it is the target without
+	 * its prefix and without what is in brackets or after a comma, so a link
+	 * to w:Vienna shows "Vienna" and one to Dehnepark (Wien) shows
+	 * "Dehnepark". Not written out here: saving this page on Commons applies
+	 * the trick to the comment itself.
 	 */
 	function linkWords( whole, target, pipe, label ) {
 		if ( !pipe ) {
