@@ -1861,6 +1861,8 @@ function transferHarness( state ) {
 		'    hasDescription = lib.hasDescription, warningText = lib.warningText,',
 		'    plural = lib.plural, locationTemplate = lib.locationTemplate,',
 		'    topLevelTemplates = lib.topLevelTemplates,',
+		// What setState() reads to note the captions of a published file.
+		'    settings = null, fileCaptions = lib.fileCaptions,',
 		'    mw = { notify: function ( text ) { state.notices.push( String( text ) ); } };',
 		// The real loader, cut from the source, where a test hands one over.
 		'function loadExifTool() { return state.loadExifTool ? state.loadExifTool() :',
@@ -3009,7 +3011,8 @@ function copyPanelHarness( state ) {
 		'    jobs = state.jobs, rows = state.rows, STATES = lib.STATES,',
 		'    causeShown = "", dialog = null,',
 		'    copyFields = lib.copyFields, copyDownTargets = lib.copyDownTargets,',
-		'    syncDescriptionFields = lib.syncDescriptionFields,',
+		'    syncDescriptionFields = lib.syncDescriptionFields, carryCaptions = lib.carryCaptions,',
+		'    descriptionTexts = lib.descriptionTexts, writtenLanguages = lib.writtenLanguages,',
 		'    descriptionList = lib.descriptionList, blankDescriptions = lib.blankDescriptions,',
 		'    hasCopyableMeta = lib.hasCopyableMeta,',
 		'    plural = lib.plural,',
@@ -4255,7 +4258,8 @@ function heldFilesHarness( state ) {
 		'var jobs = state.jobs, presets = state.presets, blobs = {}, rows = {},',
 		'    pendingUndo = {}, flagsFromCheck = false, STATES = lib.STATES,',
 		'    COPYABLE = lib.COPYABLE, CUSTOM_LICENSE = lib.CUSTOM_LICENSE,',
-		'    syncDescriptionFields = lib.syncDescriptionFields,',
+		'    syncDescriptionFields = lib.syncDescriptionFields, carryCaptions = lib.carryCaptions,',
+		'    descriptionTexts = lib.descriptionTexts, writtenLanguages = lib.writtenLanguages,',
 		'    blankDescriptions = lib.blankDescriptions,',
 		'    sanitizeTitle = lib.sanitizeTitle, plural = lib.plural,',
 		'    upgradedElsewhere = false;',
@@ -4489,6 +4493,9 @@ function summaryLine( jobs, blobs, prestashing ) {
 		// the wait for an unread settings page, read off the job.
 		'var missingLanguages = lib.missingLanguages;',
 		'function waitsForSettings( job ) { return !!job.waitsForSettings; }',
+		'function structuredWriting() { return false; }',
+		'function structuredWaiting() { return false; }',
+		'function structuredHeld() { return false; }',
 		source.slice( from, to ),
 		'return summaryText( totals ); }',
 		'return updateSummary();'
@@ -6019,7 +6026,8 @@ function formHarness() {
 		'    mw = { notify: function ( text ) { state.notices.push( String( text ) ); } },',
 		'    languageProblem = lib.languageProblem, descriptionList = lib.descriptionList,',
 		'    blankDescriptions = lib.blankDescriptions, copyFields = lib.copyFields,',
-		'    syncDescriptionFields = lib.syncDescriptionFields,',
+		'    syncDescriptionFields = lib.syncDescriptionFields, carryCaptions = lib.carryCaptions,',
+		'    descriptionTexts = lib.descriptionTexts, writtenLanguages = lib.writtenLanguages,',
 		'    licenseOptionsFor = lib.licenseOptionsFor, isoDate = lib.isoDate,',
 		'    templateFor = lib.templateFor, buildWikitext = lib.buildWikitext,',
 		'    buildWikitextFromFields = lib.buildWikitextFromFields,',
@@ -6040,6 +6048,8 @@ function formHarness() {
 		'function Row( job ) { this.job = job; this.body = { $element: $() };',
 		'    this.$preview = $().hide(); }',
 		'Row.prototype.refreshStatus = function () {};',
+		// The Caption field, which this form does not build.
+		'Row.prototype.drawCaptions = function () {};',
 		// The parts of buildForm a sync can reach, in their order there.
 		'Row.prototype.buildForm = function () {',
 		'    var row = this, job = this.job, m = job.meta;',
@@ -8686,7 +8696,8 @@ t( 'both new display switches reach the Settings panel and come back',
 			source.indexOf( '[ themeInput, showLog' ) + 400 );
 		[ [ 'showAllFields', 'settings.showAllFields' ],
 			[ 'reuseCats', 'settings.reuseCategories' ],
-			[ 'sortLangs', 'settings.sortLanguages' ]
+			[ 'sortLangs', 'settings.sortLanguages' ],
+			[ 'captionsBox', 'settings.writeCaptions' ]
 		].forEach( function ( pair ) {
 			assert.ok( new RegExp( pair[ 0 ] + '\\.setSelected\\(' ).test( fill ),
 				pair[ 0 ] + ' is filled from the stored settings' );
@@ -12359,6 +12370,8 @@ function causesHarness( state ) {
 		'    languageTemplateProblem = lib.languageTemplateProblem,',
 		'    genericName = lib.genericName, overridable = lib.overridable,',
 		'    plural = lib.plural, summaryText = lib.summaryText,',
+		'    captionsStatus = lib.captionsStatus, structuredGo = {}, settings = null,',
+		'    settingsUnread = false, upgradedElsewhere = false,',
 		'    mw = { notify: function () {}, util: { getUrl: function () { return ""; } } },',
 		'    document = { createTextNode: function ( text ) { return text; } },',
 		'    setTimeout = function () { return 0; },',
@@ -12401,6 +12414,11 @@ function causesHarness( state ) {
 		// What a removal does with the menus a row's form put in the page,
 		// once the form has been built, which none is here.
 		'Row.prototype.dropMenus = function () {};',
+		'Row.prototype.drawCaptions = function () {};',
+		'function structuredWriting() { return false; }',
+		'function structuredWaiting() { return false; }',
+		'function structuredHeld() { return false; }',
+		'function captionsTitle() { return ""; }',
 		cut( '\tfunction needsDescription( job ) {',
 			'\t/**\n\t * Whether a list of descriptions says nothing' ),
 		cut( '\tvar tickedByTool = false;', '\t/**\n\t * One file in the batch.' ),
@@ -12418,7 +12436,7 @@ function causesHarness( state ) {
 		'    var row = new Row();',
 		'    row.job = job;',
 		'    [ "status", "panel", "progress", "retry", "force", "remove", "toggle",',
-		'        "locate", "copyDown" ].forEach( function ( name ) {',
+		'        "locate", "copyDown", "saveCaptions" ].forEach( function ( name ) {',
 		'        row[ name ] = env.widget(); } );',
 		'    row.$notes = env.el();',
 		'    rows[ job.id ] = row; } );',
@@ -14221,6 +14239,9 @@ function nearbyHarness( settings ) {
 			'\t\tvar dateGroup = new OO.ui.Widget' ),
 		'}.call( row ) ); }',
 		cut( '\tfunction markItemImaged(', '\tfunction findNearby( job ) {' ),
+		'var structuredGo = {}, settingsUnread = false;',
+		cut( '\t/** Whether a published file is still to be given its captions. */',
+			'\t/**\n\t * Give the published files their captions, one at a time.' ),
 		cut( '\tfunction tidySoon() {',
 			'\t/** Everything the settings decide about what is on screen. */' ),
 		cut( '\tfunction metaWritable( job ) {',
@@ -15546,7 +15567,8 @@ t( 'undoing a preset gives the description back where it is read', function () {
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	var apply = source.slice( source.indexOf( 'function applyPresetTo' ),
 		source.indexOf( 'function presetNamed' ) );
-	assert.ok( /\[ 'description', 'descriptions', 'lang' \]\.forEach/.test( apply ),
+	// The captions among them, which follow the description, see carryCaptions().
+	assert.ok( /\[ 'description', 'descriptions', 'lang', 'captions' \]\.forEach/.test( apply ),
 		'the snapshot covers what applying WRITES, not what the preset holds' );
 	assert.ok( /before\[ key \] = cloneValue\( job\.meta\[ key \] \)/.test( apply ),
 		'and the arrays are cloned, or the snapshot is the live list' );
@@ -15877,7 +15899,8 @@ function presetEditorHarness( state ) {
 		'    CUSTOM_LICENSE = lib.CUSTOM_LICENSE, TEMPLATES = lib.TEMPLATES,',
 		'    UNANSWERED = lib.UNANSWERED,',
 		'    presetFromMeta = lib.presetFromMeta, customLicence = lib.customLicence,',
-		'    syncDescriptionFields = lib.syncDescriptionFields,',
+		'    syncDescriptionFields = lib.syncDescriptionFields, carryCaptions = lib.carryCaptions,',
+		'    descriptionTexts = lib.descriptionTexts, writtenLanguages = lib.writtenLanguages,',
 		'    descriptionList = lib.descriptionList, blankDescriptions = lib.blankDescriptions,',
 		'    licenseOptionsFor = lib.licenseOptionsFor, templateFor = lib.templateFor,',
 		'    templateOptionsFor = lib.templateOptionsFor, templateKey = lib.templateKey,',
@@ -16551,7 +16574,7 @@ ta( 'a settings page that could not be read is not taken for the defaults', func
 			'var settings = { theme: "auto", chunkSize: "big" }, settingsUnread = unread,',
 			'    filling = false, CHUNK_CHOICES = { big: 1 }, DEFAULT_CHUNK = "big",',
 			'    themeInput = widget, showLog = widget, showAllFields = widget,',
-			'    reuseCats = widget, sortLangs = widget, showNearby = widget,',
+			'    reuseCats = widget, sortLangs = widget, captionsBox = widget, showNearby = widget,',
 			'    keepBytesBox = widget, prestashBox = widget, inOrderBox = widget,',
 			'    tidyBox = widget, chunkInput = widget,',
 			'    langInput = { $input: { attr: function () {} } },',
@@ -17867,7 +17890,8 @@ function defaultsHarness( state ) {
 		'var presets = state.presets, presetsUnread = !!state.presetsUnread,',
 		'    settings = state.settings, COPYABLE = lib.COPYABLE,',
 		'    CUSTOM_LICENSE = lib.CUSTOM_LICENSE, templateKey = lib.templateKey,',
-		'    syncDescriptionFields = lib.syncDescriptionFields,',
+		'    syncDescriptionFields = lib.syncDescriptionFields, carryCaptions = lib.carryCaptions,',
+		'    descriptionTexts = lib.descriptionTexts, writtenLanguages = lib.writtenLanguages,',
 		'    blankDescriptions = lib.blankDescriptions;',
 		'function savePresets() { state.saves = ( state.saves || 0 ) + 1;',
 		'    return { then: function ( ok ) { ok(); } }; }',
@@ -17996,7 +18020,8 @@ t( 'the language chosen in Settings is the one a new file starts in', function (
 		'    themeInput = { getValue: function () { return "auto"; } },',
 		'    chunkInput = { getValue: function () { return "big"; } },',
 		'    showLog = unticked, showAllFields = unticked, reuseCats = unticked,',
-		'    sortLangs = unticked, showNearby = unticked, keepBytesBox = unticked,',
+		'    sortLangs = unticked, captionsBox = unticked, showNearby = unticked,',
+		'    keepBytesBox = unticked,',
 		'    prestashBox = unticked, inOrderBox = unticked, tidyBox = unticked,',
 		'    langInput = { settledValue: function () { return form.box; } };',
 		'function setTimeout( fn ) { form.timers.push( fn ); return form.timers.length; }',
@@ -18159,13 +18184,15 @@ function settingsLanguageHarness( presetLang, storedLang ) {
 			'    settingsUnread = false,',
 			'    knownLanguages = state.known, templateExistsCache = state.cache,',
 			'    templateKey = lib.templateKey, languageProblem = lib.languageProblem,',
-			'    syncDescriptionFields = lib.syncDescriptionFields,',
+			'    syncDescriptionFields = lib.syncDescriptionFields, carryCaptions = lib.carryCaptions,',
+		'    descriptionTexts = lib.descriptionTexts, writtenLanguages = lib.writtenLanguages,',
 			'    presetLanguage = lib.presetLanguage, blankDescriptions = lib.blankDescriptions,',
 			'    CHUNK_CHOICES = { big: 1 }, DEFAULT_CHUNK = "big",',
 			'    mw = { notify: function ( text ) { state.notices.push( text ); } },',
 			'    themeInput = new Widget( "auto" ), chunkInput = new Widget( "big" ),',
 			'    showLog = new Widget( false ), showAllFields = new Widget( false ),',
 			'    reuseCats = new Widget( false ), sortLangs = new Widget( false ),',
+			'    captionsBox = new Widget( true ),',
 			'    showNearby = new Widget( false ), keepBytesBox = new Widget( false ),',
 			'    prestashBox = new Widget( false ), inOrderBox = new Widget( false ),',
 			'    tidyBox = new Widget( false ), settingsSaved = { setLabel: function () {} },',
@@ -19945,7 +19972,8 @@ t( 'a published row can be taken off the list', function () {
 		'hiding the button left rows nobody could get rid of' );
 	assert.ok( /The file stays on Commons/.test( source ),
 		'removing a row must say what it does NOT do' );
-	assert.ok( /dialog\.tidyButton\.toggle\( count\.done > 0 \)/.test( source ),
+	// Less the files whose captions are not saved yet, which it leaves.
+	assert.ok( /dialog\.tidyButton\.toggle\( count\.done - heldCaptions > 0 \)/.test( source ),
 		'and clearing them all is offered where it can be seen' );
 } );
 
@@ -21482,11 +21510,16 @@ function bootHarness( env ) {
 		'    paused = !env.running, aborters = env.aborters || {}, publishSent = {},',
 		'    upgradedElsewhere = false, folderResumeAvailable = false, api = null,',
 		'    storageError = null, queueElsewhere = false,',
+		// What a file found published at start-up is noted with for its
+		// captions, the real function. See askWhetherLanded().
+		'    settings = null, settingsUnread = false, fileCaptions = lib.fileCaptions,',
 		'    mw = { loader: { using: function () { return Promise.resolve(); } },',
 		'        config: { get: function ( key ) {',
 		"            return key === 'wgUserName' ? 'Wilfredor' : null; } },",
 		'        notify: function ( text ) { env.notices.push( String( text ) ); },',
 		'        log: { error: function ( text, error ) { env.failed = error; } } };',
+		cut( '\t/**\n\t * Whether a file went up over one already on Commons',
+			'\t/** Whether a published file is still to be given its captions. */' ),
 		'function onWorkspacePage() { return env.workspace !== false; }',
 		'function watchErrors() {}',
 		// What init() puts on the page is run on its own, see initHarness().
@@ -21927,6 +21960,8 @@ function runPump( state ) {
 		// and it holds the reasons that used to block a queue silently.
 		cut( '\tfunction notReadyReason( job ) {', '\tfunction ready( job ) {' ),
 		cut( '\tfunction ready( job ) {', '\tfunction pump() {' ),
+		// The captions of published files, a queue of their own tested apart.
+		'function pumpStructured() {}',
 		cut( '\tfunction pump() {', '\t/**\n\t * Show the batch progress in the tab title.' ),
 		// eligible() asks whether the template was found missing under the
 		// name the file has now, which takes the real name rules.
@@ -22550,6 +22585,9 @@ function titleHarness( settings ) {
 		'function saveJob() {}',
 		'function updateSummary() {}',
 		cut( '\tfunction updateTitle() {', '\t/*\n\t * A written record of what the tool did.' ),
+		'var fileCaptions = lib.fileCaptions, structuredGo = {}, settingsUnread = false;',
+		cut( '\t/**\n\t * Whether a file went up over one already on Commons',
+			'\t/**\n\t * Give the published files their captions, one at a time.' ),
 		cut( '\tfunction setState( job, state ) {',
 			'\t/**\n\t * Which metadata blocks a JPEG head actually carries.' ),
 		cut( '\tfunction tidySoon() {',
@@ -24148,6 +24186,9 @@ function pressHarness( state ) {
 		'    SETTLE_MS = 1500, STATES = lib.STATES, settings = {}, dialog = null,',
 		'    pumpTimer = null, heldForOrder = null, prestashing = {}, rows = {},',
 		'    publishedSinceStart = false, publishedThisRun = {},',
+		// No connection to the wiki, so the captions of published files, which
+		// this does not test, wait for one.
+		'    api = null,',
 		// What the attempts of processJob() hold, which a test hands over from
 		// processHarness() when a press has to reach a real attempt.
 		'    askedNow = state.askedNow || {}, aborters = state.aborters || {},',
@@ -24218,6 +24259,8 @@ function pressHarness( state ) {
 		cut( '\tfunction stashEligible( job ) {', '\t/**\n\t * Send one file to the stash' ),
 		cut( '\tfunction notReadyReason( job ) {', '\tfunction ready( job ) {' ),
 		cut( '\tfunction ready( job ) {', '\tfunction pump() {' ),
+		// The captions of published files, a queue of their own tested apart.
+		'function pumpStructured() {}',
 		cut( '\tfunction pump() {', '\t/**\n\t * Show the batch progress in the tab title.' ),
 		cut( '\tfunction templateFor( job ) {', '\t/**\n\t * What the form knows about a template.' ),
 		cut( '\tfunction templateKey( name ) {',
@@ -27167,6 +27210,1113 @@ ta( 'a refusal with no code still reads as a sentence', function () {
 			state.notices[ 0 ].text );
 	} );
 } );
+
+/* ---------------------------------------------------------------- captions */
+
+// Asked for on 1 November 2026 by somebody who went back to every file
+// afterwards to add a caption. Of 215 files uploaded with this tool, 28 had any.
+
+t( 'a caption is the whole description when it fits, without its last full stop', function () {
+	assert.deepStrictEqual(
+		lib.captionFromDescription( 'Rassemblement contre le racisme le 30 octobre 2026 à Trappes.' ),
+		{ text: 'Rassemblement contre le racisme le 30 octobre 2026 à Trappes', how: 'whole' } );
+	assert.deepStrictEqual( lib.captionFromDescription(
+		'Rassemblement à Trappes. Discours d\'Ali Rabeh.' ),
+	{ text: 'Rassemblement à Trappes. Discours d\'Ali Rabeh', how: 'whole' },
+	'two sentences that fit are kept, as the rule agreed on 1 November 2026 says' );
+	assert.deepStrictEqual( lib.captionFromDescription( 'Храм в г. Москва. Вид с севера.' ),
+		{ text: 'Храм в г. Москва. Вид с севера', how: 'whole' },
+	'so an abbreviation in a short description can cut nothing' );
+	assert.deepStrictEqual( lib.captionFromDescription( '' ), { text: '', how: '' } );
+	assert.deepStrictEqual( lib.captionFromDescription( '<!-- nothing yet -->' ),
+		{ text: '', how: '' }, 'nothing a reader would see is nothing to make a caption from' );
+	assert.deepStrictEqual( lib.captionFromDescription( '東京タワーの夜景。' ),
+		{ text: '東京タワーの夜景', how: 'whole' }, 'nor a Japanese full stop at its end' );
+} );
+
+t( 'a longer description gives its first sentence, and a stop that ends no sentence is passed over',
+	function () {
+		// What follows the first sentence here makes the line too long to be a
+		// caption whole, which is the only time it is cut.
+		function long( first, next ) {
+			return first + '. ' + ( next || 'Second' ) + new Array( 60 ).join( ' word' ) + '.';
+		}
+		[
+			[ 'St. Stephen\'s Cathedral from the north', 'an abbreviation' ],
+			[ 'The west front of the old cathedral of St. Stephen in Vienna',
+				'an abbreviation after many words' ],
+			[ 'Portrait of Prof. Smith at the university', 'a title of four letters' ],
+			[ 'El consultorio médico de la Dra. Pérez en Caracas', 'a Spanish title' ],
+			[ 'Monumento ecuestre del Libertador en la Plaza Gral. San Martín', 'a general' ],
+			[ 'La catedral de la ciudad de Mérida, Edo. Mérida, desde el norte',
+				'a Venezuelan state' ],
+			[ 'Église Saint-Jean-Baptiste, boul. René-Lévesque à Québec', 'a boulevard' ],
+			[ 'Ritratto del Card. Federico Borromeo a Milano', 'a cardinal' ],
+			[ 'Храм в г. Москва', 'a Russian abbreviation', 'Вид' ],
+			[ 'Памятник А. С. Пушкину в Москве', 'Russian initials', 'Вид' ],
+			[ 'Памятник русскому поэту А.С. Пушкину в Москве', 'initials written together',
+				'Вид' ],
+			[ 'Portrait de J.-P. Sartre à Paris', 'initials with a hyphen' ],
+			[ 'Die Röm.-kath. Pfarrkirche von Zwettl', 'a stop inside a word' ],
+			[ 'Kościół pw. Świętej Anny w Krakowie', 'a Polish dedication' ],
+			[ 'Pohled na hlavní oltář kostela sv. Jakuba v Praze', 'a Czech saint after many words' ],
+			[ 'Photographed in the old town of Vienna in Oct. Light rain', 'a month' ],
+			[ 'Taken on Oct. 3, 2026 in Vienna', 'a month, and a figure after it' ],
+			[ 'Bahnhofstr. Ecke Hauptstr. in Wien', 'German streets' ],
+			[ 'Portrait of J. R. R. Tolkien in 1955', 'initials' ],
+			[ 'A U.S. Army jeep in Normandy', 'initials written together' ],
+			[ 'A restored jeep of the U.S. Army in Normandy', 'and after many words' ],
+			[ 'Portrait of É. Zola in Paris', 'an initial with an accent' ],
+			[ 'Demonstration am 3. Oktober im 23. Bezirk', 'German ordinals' ],
+			[ 'A pond... In winter', 'an ellipsis' ],
+			[ 'Built in 1903', 'a year ends one' ],
+			[ 'Map of the 3rd arr. of Paris, in 1900', 'a stop followed by a small letter' ],
+			[ 'Vue de la ville', 'a sentence that starts with an accented capital', 'Église' ],
+			[ 'Вид на город', 'a capital in another script', 'Второе' ],
+			[ 'منظر للمدينة', 'a script with no capitals', 'الثانية' ],
+			[ '"Peace Now! Without Weapons!" at the gate', 'a stop inside a quotation' ],
+			[ '„Frieden Jetzt! Ohne Waffen!“ am Tor', 'inside German marks' ],
+			[ 'Pomnik „Poległym Stoczniowcom 1970” w Gdańsku', 'closed in the Polish way' ],
+			[ 'Das Plakat »Nie wieder. Nirgends.« am Tor', 'inside German guillemets' ],
+			[ 'A 12" vinyl record on a table', 'an inch is no quotation' ],
+			[ 'Widok na kościół parafialny w Krakowie (pw. Świętej Anny) od północy',
+				'an abbreviation in brackets' ],
+			[ 'Portrait of the poet and writer J. Smith in 1900', 'an initial after many words' ],
+			[ 'Detail of the facade of the house at Kirchgasse Hausnr. 5 in Graz',
+				'a figure after an abbreviation the list does not have' ],
+			[ 'The tower of the church of Mariahilf, seen from the courtyard incl. the fountain',
+				'a small letter after one' ],
+			[ 'Blick vom Kahlenberg Bhf. Richtung Wien', 'a short word the list does not have' ]
+		].forEach( function ( c ) {
+			assert.deepStrictEqual( lib.captionFromDescription( long( c[ 0 ], c[ 2 ] ) ),
+				{ text: c[ 0 ], how: 'sentence' }, c[ 1 ] );
+		} );
+		assert.strictEqual( lib.captionFromDescription( 'Is this the bridge? Yes' +
+			new Array( 60 ).join( ' word' ) + '.' ).text, 'Is this the bridge?',
+		'a question keeps its mark' );
+		assert.strictEqual( lib.captionFromDescription( '東京タワーの夜景。' +
+			new Array( 260 ).join( 'あ' ) ).text, '東京タワーの夜景',
+		'a Japanese full stop needs no space after it' );
+		assert.strictEqual( lib.captionFromDescription( '東京タワー！' +
+			new Array( 260 ).join( 'あ' ) ).text, '東京タワー！', 'and a mark of exclamation stays' );
+	} );
+
+t( 'a description of several lines gives its first, with the next when the first only quotes',
+	function () {
+		assert.deepStrictEqual( lib.captionFromDescription( 'Carbide and Carbon Building, ' +
+			'framed by 35 East Wacker\nChicago Landmarks ID: 1263\n{{NRHP|78001124}}' ),
+		{ text: 'Carbide and Carbon Building, framed by 35 East Wacker', how: 'line' },
+		'the lines after it are other facts, and a template among them does not matter' );
+		assert.strictEqual( lib.captionFromDescription( 'A pond<br />Dehnepark, Vienna' ).text,
+			'A pond', 'a <br> ends a line too' );
+		assert.strictEqual( lib.captionFromDescription( '\n\n* A pond in winter\n* Vienna' ).text,
+			'A pond in winter', 'blank lines and the marks of a list are not part of it' );
+		assert.strictEqual( lib.captionFromDescription( '== Summary ==\nA pond in winter' ).text,
+			'A pond in winter', 'nor a heading' );
+		assert.strictEqual( lib.captionFromDescription( '<gallery>\nFile:A.jpg|A pond\n</gallery>\n' +
+			'The ponds of Vienna' ).text, 'The ponds of Vienna', 'nor a gallery' );
+		// As placards at a demonstration were described: the slogan, a blank
+		// line, then what the photograph is.
+		assert.deepStrictEqual( lib.captionFromDescription( '"ONE GENOCIDE DOES NOT JUSTIFY ' +
+			'ANOTHER"\n\nProtesters at Brandenburg Gate, Berlin, on the 3rd of October.' ),
+		{ text: '"ONE GENOCIDE DOES NOT JUSTIFY ANOTHER" Protesters at Brandenburg Gate, ' +
+			'Berlin, on the 3rd of October', how: 'whole' } );
+		assert.deepStrictEqual( lib.captionFromDescription( '"Peace Now!"\n„WELTFRIEDEN“\n' +
+			'Protesters at the gate.\nSecond line.' ),
+		{ text: '"Peace Now!" „WELTFRIEDEN“ Protesters at the gate', how: 'line' },
+		'every placard, then the line' );
+		assert.strictEqual( lib.captionFromDescription( '"Peace Now!" "WORLD PEACE"\n' +
+			'Protesters at the gate' ).text, '"Peace Now!" "WORLD PEACE" Protesters at the gate',
+		'two on one line' );
+		assert.strictEqual( lib.captionFromDescription( '»Nie wieder«\nDemonstration am Tor' ).text,
+			'»Nie wieder« Demonstration am Tor', 'German guillemets quote as well' );
+		assert.strictEqual( lib.captionFromDescription( '”Stoppa kriget”\nDemonstration i ' +
+			'Stockholm' ).text, '”Stoppa kriget” Demonstration i Stockholm', 'and Swedish marks' );
+		assert.strictEqual( lib.captionFromDescription( '「戦争反対」\n東京でのデモ' ).text,
+			'「戦争反対」 東京でのデモ', 'and Japanese ones' );
+		assert.strictEqual( lib.captionFromDescription( '"Mona Lisa" by Leonardo, also known ' +
+			'as "La Gioconda"\nOil on panel' ).text,
+		'"Mona Lisa" by Leonardo, also known as "La Gioconda"',
+		'a line that says something between its quotations is no placard' );
+		assert.deepStrictEqual( lib.captionFromDescription( '"Stop the war".\nProtesters at ' +
+			'the gate. Second' + new Array( 60 ).join( ' word' ) + '.' ),
+		{ text: '"Stop the war". Protesters at the gate', how: 'sentence' },
+		'the line after a placard is cut, not the placard' );
+		assert.strictEqual( lib.captionFromDescription( '"Friedrich Froebel"' ).text,
+			'"Friedrich Froebel"', 'a quotation alone is what there is' );
+		assert.strictEqual( lib.captionFromDescription( '"Marianne Dwight" From a ' +
+			'daguerreotype\nScanned' ).text, '"Marianne Dwight" From a daguerreotype',
+		'a line that goes on after its quotation is a line like any other' );
+		assert.strictEqual( lib.captionFromDescription( 'The palace, seen from\nthe north at ' +
+			'dawn\nVienna' ).text, 'The palace, seen from the north at dawn',
+		'a sentence broken over two lines is one' );
+		assert.strictEqual( lib.captionFromDescription( 'Location:\nVienna, Austria\nMore' ).text,
+			'Location: Vienna, Austria', 'and a line that only names what follows is not alone' );
+		assert.strictEqual( lib.captionFromDescription( 'Portrait of\nGeorge Washington\nOil on ' +
+			'canvas' ).text, 'Portrait of George Washington', 'nor one ending on "of"' );
+		assert.strictEqual( lib.captionFromDescription( 'Retrato de\nSimón Bolívar' ).text,
+			'Retrato de Simón Bolívar', 'or on "de"' );
+	} );
+
+t( 'a first sentence too long for a caption is cut where a phrase ends, and says it was', function () {
+	// As a demonstration in Magdeburg was described, in a first sentence that
+	// opens with when it was rather than with what it shows.
+	var long = 'At the first weekend after the inaugural session on 6 October of the new ' +
+		'State Parliament of Saxony Anhalt (elected in the 2026 Saxony-Anhalt state election ' +
+		'in September), several thousand people demonstrated in Magdeburg against the ' +
+		'participation of the party in the state government, walking from the cathedral ' +
+		'square to the parliament building and back again along the river.';
+	var made = lib.captionFromDescription( long );
+	assert.deepStrictEqual( made, { how: 'clause', text: 'At the first weekend after the ' +
+		'inaugural session on 6 October of the new State Parliament of Saxony Anhalt (elected ' +
+		'in the 2026 Saxony-Anhalt state election in September)' }, 'at the last comma that fits' );
+	assert.ok( /^Shortened from the description/.test( lib.captionNote(
+		{ lang: 'en', text: made.text, made: made.text, how: made.how, own: false } ) ),
+	'and the row says so, since a cut at a comma can lose what the file shows' );
+	var walking = 'Demonstrators walking ' + new Array( 29 ).join( 'slowly ' ) +
+		'through the old town and, ' + new Array( 21 ).join( 'further ' ) + 'on';
+	assert.ok( /through the old town$/.test( lib.captionFromDescription( walking ).text ),
+		'without the "and" before the comma it was cut at' );
+	// With no phrase to end on, the last whole word that fits, and not an "and".
+	var words = lib.captionFromDescription( 'Two ' + new Array( 30 ).join( 'word and ' ) + 'end' );
+	assert.deepStrictEqual( [ words.how, words.text.length, /word$/.test( words.text ) ],
+		[ 'words', 242, true ], words.text );
+	assert.ok( /^Shortened from the description/.test( lib.captionNote(
+		{ text: words.text, how: 'words', own: false } ) ) );
+	var early = lib.captionFromDescription( 'Vienna, ' + new Array( 61 ).join( 'word ' ) + 'end' );
+	assert.deepStrictEqual( [ early.how, early.text.slice( 0, 12 ) ], [ 'words', 'Vienna, word' ],
+		'a comma in the first few words would leave too little to be a caption' );
+} );
+
+t( 'what a caption cannot hold is taken out of it', function () {
+	assert.deepStrictEqual( lib.captionLines( 'The [[Dehnepark|park]] in [[Vienna]], ' +
+		'\'\'winter\'\'<ref>a source</ref> <!-- a note -->' +
+		'[[Category:Parks in Vienna]][[File:Map.png|thumb|a map]]' ),
+	[ 'The park in Vienna, winter' ] );
+	assert.deepStrictEqual( lib.captionLines( 'View of [[w:Vienna|]] and [[Dehnepark (Wien)|]] ' +
+		'from [[Paris, Texas|]], [[:Category:Ponds]]' ),
+	[ 'View of Vienna and Dehnepark from Paris, Category:Ponds' ],
+	'the pipe trick, and a link to a category' );
+	assert.deepStrictEqual( lib.captionLines( 'See [https://example.org the site] ' +
+		'[https://example.org]' ), [ 'See the site' ] );
+	assert.deepStrictEqual( lib.captionLines( 'A pond <!-- old: a -> b --> in winter' ),
+		[ 'A pond in winter' ], 'a comment with an arrow in it' );
+	assert.deepStrictEqual( lib.captionLines( 'A<ref name="x"/> pond<ref>a source</ref> in winter' ),
+		[ 'A pond in winter' ], 'a reference used again does not swallow the words up to the next one' );
+	assert.deepStrictEqual( lib.captionLines( 'H<sub>2</sub>O in a <div>glass</div>, ' +
+		'<span>in</span>winter' ), [ 'H2O in a glass , inwinter' ],
+	'a block stands apart from its words, an inline tag does not, as the page shows them' );
+	assert.deepStrictEqual( lib.captionLines( 'Tom &amp; Jerry&nbsp;mural, caf&#233; ' +
+		'&#xE9;t&eacute;, 30&times;40 cm at 20&deg;C' ),
+	[ 'Tom & Jerry mural, café ét&eacute;, 30×40 cm at 20°C' ],
+	'entities are written out, and one not known is left as typed' );
+} );
+
+t( 'a template shows its words in a caption when they are known, and stops it when they are not',
+	function () {
+		[
+			[ 'View of {{w|Schönbrunn Palace}} from the {{w|Gloriette}} in winter.',
+				'View of Schönbrunn Palace from the Gloriette in winter' ],
+			[ 'The {{w|Wien|city|de}} at night', 'The city at night' ],
+			[ 'The {{w|Wien||de}} at night', 'The Wien at night' ],
+			[ 'A {{w|{{lang|de|Teich}}}} pond', 'A Teich pond' ],
+			[ 'A {{nowrap|10 m}} wall, {{small|seen from below}}', 'A 10 m wall, seen from below' ]
+		].forEach( function ( c ) {
+			assert.strictEqual( lib.captionFromDescription( c[ 0 ] ).text, c[ 1 ], c[ 0 ] );
+		} );
+		[
+			'Church of {{Q|Q12345}} in Vienna.',
+			'A pond {{Location dec|48.2|16.3}}',
+			'{{NRHP|78001124}}\nA building in Chicago',
+			'The {{w|1=Wien}} at night',
+			'A {{w|{{Q|Q1}}}} pond',
+			'A broken {{w|template'
+		].forEach( function ( text ) {
+			assert.deepStrictEqual( lib.captionFromDescription( text ), { text: '', how: 'template' },
+				text );
+		} );
+		assert.strictEqual( lib.captionFromDescription( 'A pond in Vienna. Next to {{Q|Q1}}.' ).text,
+			'A pond in Vienna', 'one after the first sentence is not in the caption' );
+	} );
+
+t( 'a caption starts with a capital, unless its first word is written like iPhone', function () {
+	assert.strictEqual( lib.captionFromDescription( 'pond in the Dehnepark' ).text,
+		'Pond in the Dehnepark' );
+	assert.strictEqual( lib.captionFromDescription( 'église de Trappes' ).text, 'Église de Trappes' );
+	assert.strictEqual( lib.captionFromDescription( 'iPhone 12 on a table' ).text,
+		'iPhone 12 on a table' );
+	assert.deepStrictEqual( [ lib.captionFromDescription( 'https://example.org/pond' ).text,
+		lib.captionFromDescription( 'www.example.org' ).text ],
+	[ 'https://example.org/pond', 'www.example.org' ], 'nor is an address' );
+	assert.deepStrictEqual( [ lib.captionFromDescription( 'izmir limanı', 'tr' ).text,
+		lib.captionFromDescription( 'izmir harbour', 'en' ).text ],
+	[ 'İzmir limanı', 'Izmir harbour' ], 'a dotted capital in Turkish' );
+	// "ß" has no capital of one letter, and "SS" would make a caption of
+	// 250 one character too long for Commons.
+	var full = 'ß' + new Array( 250 ).join( 'a' );
+	assert.deepStrictEqual( [ lib.captionFromDescription( full ).text.length,
+		lib.captionFromDescription( 'ßtraße' ).text ], [ 250, 'ßtraße' ] );
+	// A character of two code units is not cut in half at the limit.
+	var emoji = new Array( 250 ).join( 'a' ) + '🌸' + 'b';
+	assert.deepStrictEqual( [ lib.cutText( emoji, 250 ).length, lib.cutText( 'ab', 1 ) ],
+		[ 249, 'a' ] );
+	assert.strictEqual( lib.fileCaptions( { descriptions: [ { lang: 'en', text: 'x' } ],
+		captions: { en: emoji } } )[ 0 ].text.length, 249, 'nor in a caption typed by hand' );
+} );
+
+t( 'a file has a caption in each language of its description, and one typed on the row wins',
+	function () {
+		function shown( meta ) {
+			return lib.fileCaptions( meta ).map( function ( c ) {
+				return [ c.lang, c.text, c.own ];
+			} );
+		}
+		var meta = { descriptions: [ { lang: 'en', text: 'A pond.' },
+			{ lang: 'de', text: 'Ein Teich.' }, { lang: 'fr', text: '' } ] };
+		assert.deepStrictEqual( shown( meta ), [ [ 'en', 'A pond', false ],
+			[ 'de', 'Ein Teich', false ] ], 'an empty description gives none' );
+		meta.captions = { de: '  Der Teich\nim Winter ', en: '' };
+		assert.deepStrictEqual( shown( meta ), [ [ 'en', '', true ],
+			[ 'de', 'Der Teich im Winter', true ] ], 'emptied means none in that language' );
+		assert.strictEqual( lib.captionNote( lib.fileCaptions( meta )[ 0 ] ),
+			'No caption in this language.' );
+		assert.deepStrictEqual( shown( { raw: '{{Information|description=x}}',
+			descriptions: meta.descriptions } ), [],
+		'a page written by hand, whose fields are not on screen, gets none' );
+		assert.deepStrictEqual( shown( { descriptions: [ { lang: '', text: 'Un estanque' } ] } ), [],
+			'nor a description kept as written, whose language is not known' );
+		assert.deepStrictEqual( shown( { description: 'Ein Teich', lang: 'de' } ),
+			[ [ 'de', 'Ein Teich', false ] ], 'stored before the list of languages' );
+		assert.deepStrictEqual( shown( { descriptions: [ { lang: 'tr', text: 'izmir limanı' } ] } ),
+			[ [ 'tr', 'İzmir limanı', false ] ], 'made in the language it is written in' );
+		assert.deepStrictEqual( shown( { descriptions: [ { lang: ' DE ', text: 'Ein Teich.' },
+			{ lang: 'de', text: 'Noch ein Teich.' } ] } ), [ [ 'de', 'Ein Teich', false ] ],
+		'one caption a language, under its code as Commons writes it' );
+		var held = lib.fileCaptions( { descriptions: [ { lang: 'en', text: 'Church of {{Q|Q1}}' } ] } );
+		assert.deepStrictEqual( held.map( function ( c ) {
+			return [ c.lang, c.text, c.how, c.own ];
+		} ), [ [ 'en', '', 'template', false ] ],
+		'one that cannot be made keeps its line, to say why and to take one typed' );
+		assert.ok( /template/.test( lib.captionNote( held[ 0 ] ) ) );
+	} );
+
+t( 'the line under a caption says what is worth checking in it', function () {
+	assert.ok( /plain text/.test( lib.captionNote( { text: 'See [[Vienna]]', own: true } ) ) );
+	assert.strictEqual( lib.captionNote( { text: 'A pond', own: true, how: 'clause' } ), '',
+		'typed by hand, it was not shortened by anything' );
+	assert.strictEqual( lib.captionNote( { text: 'A pond', own: true, how: 'template' } ), '',
+		'nor held up by a template' );
+	assert.ok( /usual advice/.test( lib.captionNote( { text: new Array( 127 ).join( 'a' ),
+		own: false, how: 'whole' } ) ) );
+	assert.strictEqual( lib.captionNote( { text: new Array( 126 ).join( 'a' ), own: false,
+		how: 'whole' } ), '', 'up to ' + lib.CAPTION_EASY + ' characters is fine' );
+	assert.ok( /^Shortened from the description/.test( lib.captionNote( { text: 'A pond', own: false,
+		how: 'sentence' } ) ), 'a first sentence cut out of a long line is shortened too' );
+	assert.strictEqual( lib.captionNote( { text: 'A pond', own: false, how: 'line' } ), '',
+		'the first of several lines is not' );
+} );
+
+t( 'the row of a published file says where its captions are', function () {
+	var DONE = lib.STATES.DONE;
+	function says( structured, go, settled ) {
+		return lib.captionsStatus( { state: DONE, structured: structured }, go, settled );
+	}
+	assert.strictEqual( says( { tries: 0 }, 'published', true ), 'Saving the captions…' );
+	assert.strictEqual( says( { tries: 1, error: 'the file page could not be read yet' },
+		'published', true ), 'The captions are not saved yet (the file page could not be read ' +
+		'yet), and they will be tried again.' );
+	assert.strictEqual( says( { failed: true, error: 'no right' }, 'published', true ),
+		'The captions could not be saved (no right).' );
+	assert.strictEqual( says( { tries: 0 }, undefined, true ),
+		'The captions were not saved before the page was closed.', 'found on opening the tool' );
+	assert.strictEqual( says( { tries: 0 }, 'published', false ),
+		'The captions wait, as your settings page could not be read.' );
+	assert.strictEqual( says( { tries: 0 }, 'asked', false ), 'Saving the captions…',
+		'asked for by their button, they go whatever the settings page' );
+	assert.strictEqual( lib.captionsStatus( { state: DONE, structured: { tries: 0 } }, 'asked', true,
+		'login' ), 'The captions wait for you to log in again.' );
+	assert.ok( /another tab/.test( lib.captionsStatus( { state: DONE, structured: { tries: 0 } },
+		'published', true, 'tab' ) ), 'nor while another tab has the list' );
+	assert.strictEqual( lib.captionsStatus( { state: DONE, structured: { failed: true,
+		error: 'no right' } }, 'published', true, 'login' ),
+	'The captions could not be saved (no right).', 'a failure is said whatever else' );
+	assert.strictEqual( says( { done: true }, 'published', true ), '' );
+	assert.strictEqual( lib.captionsStatus( { state: DONE }, 'published', true ), '' );
+	assert.strictEqual( lib.captionsStatus( { state: lib.STATES.QUEUED, structured: {} },
+		'published', true ), '' );
+} );
+
+t( 'captions are on unless the settings page turns them off', function () {
+	assert.strictEqual( lib.parseSettings( '{}' ).writeCaptions, true );
+	assert.strictEqual( lib.parseSettings( '{"writeCaptions":false}' ).writeCaptions, false );
+	assert.strictEqual( lib.parseSettings( '{"writeCaptions":"no"}' ).writeCaptions, true,
+		'a value that is not a yes or a no is the default' );
+} );
+
+t( 'a caption typed for a description goes where the description is copied', function () {
+	function copied( target, source, write, fields, fromFile ) {
+		var before = lib.descriptionTexts( target );
+		write( target );
+		lib.carryCaptions( target, source, before, lib.writtenLanguages( target, fields ),
+			fromFile !== false );
+		return target.captions;
+	}
+	var source = { descriptions: [ { lang: 'en', text: 'Kościół św. Anny' },
+		{ lang: 'pl', text: 'Kościół' } ], captions: { en: 'Church of St Anne' } };
+	assert.deepStrictEqual( copied( { descriptions: [ { lang: 'en', text: 'Old' },
+		{ lang: 'de', text: 'Kirche' } ], captions: { de: 'Die Kirche', en: 'Typed for the old one' } },
+	source, function ( t ) {
+		t.descriptions[ 0 ].text = 'Kościół św. Anny';
+	}, [ 'description' ] ), { de: 'Die Kirche', en: 'Church of St Anne' },
+	'the copied language takes the one typed for it, the other keeps its own' );
+	assert.strictEqual( copied( { descriptions: [ { lang: 'en', text: 'A lake' } ],
+		captions: { en: 'Stale' } }, { descriptions: [ { lang: 'en', text: 'A pond' } ] },
+	function ( t ) {
+		t.descriptions[ 0 ].text = 'A pond';
+	}, [ 'descriptions' ] ), undefined, 'with none typed for it, the caption follows it again' );
+	// Found in review: described, copied down, corrected on the first file and
+	// copied down again, the files below kept the caption made the first time.
+	assert.deepStrictEqual( copied( { descriptions: [ { lang: 'en', text: 'A pond' } ] },
+		{ descriptions: [ { lang: 'en', text: 'A pond' } ], captions: { en: 'The pond in winter' } },
+		function () {}, [ 'descriptions' ] ), { en: 'The pond in winter' },
+	'a file that already read the same takes the caption corrected on the source' );
+	assert.deepStrictEqual( copied( { descriptions: [ { lang: 'en', text: 'Old' },
+		{ lang: 'de', text: 'Gleich' } ], captions: { de: 'Meine' } },
+	{ descriptions: [ { lang: 'en', text: 'New' }, { lang: 'de', text: 'Gleich' } ],
+		captions: { de: 'Seine' } }, function ( t ) {
+		t.descriptions[ 0 ].text = 'New';
+	}, [ 'description' ] ), { de: 'Meine' }, 'a language the copy did not write keeps its caption' );
+	assert.strictEqual( copied( { descriptions: [ { lang: 'en', text: 'Old English' } ],
+		captions: { en: 'For the old English' } },
+	{ descriptions: [ { lang: 'de', text: 'Ein Teich' } ], captions: { de: 'Der Teich' } },
+	function ( t ) {
+		t.descriptions[ 0 ].text = 'Ein Teich';
+	}, [ 'description' ] ), undefined,
+	'German text copied into an English box drops the caption of the old English' );
+	assert.strictEqual( copied( { descriptions: [ { lang: 'en', text: 'Old English' } ] },
+		{ descriptions: [ { lang: 'de', text: 'Ein Teich' }, { lang: 'en', text: 'A pond' } ],
+			captions: { en: 'The pond, typed for "A pond"' } }, function ( t ) {
+			t.descriptions[ 0 ].text = 'Ein Teich';
+		}, [ 'description' ] ), undefined,
+	'and does not take the source\'s English caption, typed for another text' );
+	assert.deepStrictEqual( copied( { descriptions: [ { lang: 'en', text: 'A pond' },
+		{ lang: 'fr', text: 'Un étang' } ], captions: { fr: 'Pour l\'ancien' } },
+	{ descriptions: [ { lang: 'en', text: 'A pond' } ] }, function ( t ) {
+		t.descriptions = [ { lang: 'en', text: 'A pond' } ];
+	}, [ 'descriptions' ] ), undefined, 'and one whose description the copy took away goes with it' );
+	// A preset carries no caption, so one typed for the description it
+	// writes over goes, and one for a description it leaves as it was stays.
+	var meta = { description: 'Old', lang: 'en', captions: { en: 'Typed for the old one' },
+		descriptions: [ { lang: 'en', text: 'Old' } ] };
+	lib.applyPreset( meta, { name: 'Ponds', meta: { descriptions: [ { lang: 'en', text: 'A pond' } ] } } );
+	assert.ok( !( 'captions' in meta ) );
+	var same = { description: 'A pond', lang: 'en', captions: { en: 'Mine' },
+		descriptions: [ { lang: 'en', text: 'A pond' } ] };
+	lib.applyPreset( same, { name: 'Ponds', meta: { descriptions: [ { lang: 'en', text: 'A pond' } ] } } );
+	assert.deepStrictEqual( same.captions, { en: 'Mine' },
+		'applying a preset to a file that already reads the same, as the one made from it' );
+	var kept = { description: 'Old', lang: 'en', captions: { en: 'Mine' },
+		descriptions: [ { lang: 'en', text: 'Old' } ] };
+	lib.applyPreset( kept, { name: 'Cats', meta: { categories: [ 'Ponds' ] } } );
+	assert.deepStrictEqual( kept.captions, { en: 'Mine' }, 'nor does one that writes no description' );
+	assert.deepStrictEqual( [ lib.writtenLanguages( { descriptions: [ { lang: 'en', text: 'a' },
+		{ lang: 'de', text: 'b' } ] }, [ 'description' ] ), lib.writtenLanguages( { descriptions: [
+		{ lang: 'en', text: 'a' }, { lang: 'de', text: 'b' } ] }, [ 'descriptions', 'license' ] ),
+	lib.writtenLanguages( { descriptions: [ { lang: 'en', text: 'a' } ] }, [ 'license' ] ) ],
+	[ [ 'en' ], [ 'en', 'de' ], [] ] );
+} );
+
+t( 'copying descriptions down takes the captions typed for them, and Undo puts the old ones back',
+	function () {
+		function file( n, captions ) {
+			var job = { id: 'c' + n, state: lib.STATES.STASHED, meta: {
+				filename: 'Pond ' + n + '.jpg', description: 'Pond ' + n, lang: 'en',
+				descriptions: [ { lang: 'en', text: 'Pond ' + n } ] } };
+			if ( captions ) {
+				job.meta.captions = captions;
+			}
+			return job;
+		}
+		function captions( list ) {
+			return list.map( function ( job ) {
+				return job.meta.captions;
+			} );
+		}
+		var same = file( 3, { en: 'Its own' } );
+		same.meta.description = 'Pond 0';
+		same.meta.descriptions = [ { lang: 'en', text: 'Pond 0' } ];
+		var jobs = [ file( 0, { en: 'The pond in winter' } ), file( 1 ),
+				file( 2, { en: 'Typed for pond 2' } ), same ],
+			state = { jobs: jobs, ticks: [ 'descriptions' ] },
+			h = copyPanelHarness( state );
+		h.panel.down = jobs[ 0 ];
+		h.panel.labelTargets();
+		h.panel.refreshLabels();
+		h.panel.run();
+		assert.deepStrictEqual( captions( jobs ), [ { en: 'The pond in winter' },
+			{ en: 'The pond in winter' }, { en: 'The pond in winter' }, { en: 'The pond in winter' } ],
+		'a file that already read the same takes the caption corrected on the source' );
+		state.undo();
+		assert.deepStrictEqual( captions( jobs ), [ { en: 'The pond in winter' }, undefined,
+			{ en: 'Typed for pond 2' }, { en: 'Its own' } ] );
+	} );
+
+/** The captions queue of published files, cut from the source, against a wiki that is told what to say. */
+function structuredHarness( state ) {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	state.saved = [];
+	state.tidied = 0;
+	state.log = [];
+	state.timers = [];
+	state.cleared = [];
+	state.calls = [];
+	state.refreshed = 0;
+	state.died = 0;
+	state.go = state.go || {};
+	state.rows = state.rows || {};
+	state.jobs.forEach( function ( job ) {
+		state.rows[ job.id ] = { refreshStatus: function () {
+			state.refreshed++;
+		} };
+	} );
+	state.api = state.noApi ? null : {
+		get: function ( params ) {
+			state.calls.push( [ 'get', params ] );
+			var d = fakeDeferred();
+			d.resolve( { entities: state.entities( params ) } );
+			return d.promise();
+		},
+		postWithEditToken: function ( params ) {
+			state.calls.push( [ 'edit', params ] );
+			var d = fakeDeferred();
+			state.edit = d;
+			if ( state.answer ) {
+				state.answer( d, params );
+			}
+			return d.promise();
+		}
+	};
+	return new Function( 'state', 'lib', 'fakeDeferred', [
+		'var STATES = lib.STATES, jobs = state.jobs, rows = state.rows,',
+		'    settings = state.settings === undefined ? { writeCaptions: true } : state.settings,',
+		'    settingsUnread = !!state.settingsUnread, sessionLost = !!state.sessionLost,',
+		'    upgradedElsewhere = !!state.upgradedElsewhere, fileCaptions = lib.fileCaptions,',
+		'    plainWikitext = lib.plainWikitext, $ = { Deferred: fakeDeferred },',
+		'    api = state.api,',
+		'    setTimeout = function ( fn, ms ) { state.timers.push( { fn: fn, ms: ms } );',
+		'        return state.timers.length; },',
+		'    clearTimeout = function ( id ) { if ( id ) { state.cleared.push( id ); } };',
+		'function saveJob( job ) { state.saved.push( job.id ); }',
+		'function tidySoon() { state.tidied++; }',
+		'function logEvent( text, data ) { state.log.push( [ text, data ] ); }',
+		'function sessionDied() { state.died++; sessionLost = true; }',
+		'function updateSummary() { state.summaries = ( state.summaries || 0 ) + 1; }',
+		cut( '\t/** Whether this API code means the login is gone rather than the file. */',
+			'\t/**\n\t * A file that can be asked for now' ),
+		cut( '\t/* ------------------------------------ structured data, after publishing */',
+			'\tfunction setState( job, state ) {' ),
+		'Object.keys( state.go ).forEach( function ( id ) {',
+		'    structuredGo[ id ] = state.go[ id ]; } );',
+		'return { queue: queueStructured, pump: pumpStructured, held: structuredHeld,',
+		'    pending: structuredPending, writing: structuredWriting, ask: askForCaptions,',
+		'    waiting: structuredWaiting, title: captionsTitle, go: structuredGo,',
+		'    loggedIn: function () { sessionLost = false; } };'
+	].join( '\n' ) )( state, lib, fakeDeferred );
+}
+
+// The page title Commons answers with, which is not always the name asked
+// for, as a first letter it capitalises.
+function publishedJob( id, meta ) {
+	return { id: id, state: lib.STATES.DONE, pageTitle: id.toUpperCase() + '.jpg',
+		meta: meta || { filename: id + '.jpg', descriptions: [ { lang: 'en', text: 'A pond.' },
+			{ lang: 'de', text: 'Ein Teich.' } ] } };
+}
+
+function kinds( state ) {
+	return state.calls.map( function ( c ) {
+		return c[ 0 ];
+	} );
+}
+
+t( 'a file is noted for its captions when it lands, unless they are off or the page was there',
+	function () {
+		var job = publishedJob( 'a' ),
+			h = structuredHarness( { jobs: [ job ] } );
+		h.queue( job );
+		assert.deepStrictEqual( job.structured, { labels: { en: 'A pond', de: 'Ein Teich' }, tries: 0 } );
+		var again = JSON.stringify( job.structured );
+		job.meta.descriptions[ 0 ].text = 'Something else.';
+		h.queue( job );
+		assert.strictEqual( JSON.stringify( job.structured ), again,
+			'taken once, as the file was published' );
+		var off = publishedJob( 'b' );
+		structuredHarness( { jobs: [ off ], settings: { writeCaptions: false } } ).queue( off );
+		assert.strictEqual( off.structured, undefined, 'switched off in Settings' );
+		var unread = publishedJob( 'u' );
+		structuredHarness( { jobs: [ unread ], settings: { writeCaptions: false },
+			settingsUnread: true } ).queue( unread );
+		assert.ok( unread.structured, 'noted while the settings page is not read, and asked later' );
+		var version = publishedJob( 'c' );
+		version.nameTaken = true;
+		h.queue( version );
+		assert.strictEqual( version.structured, undefined,
+			'a new version of a file on Commons keeps the page, and the captions, it had' );
+		var over = publishedJob( 'o' );
+		over.warnings = { exists: 'O.jpg' };
+		h.queue( over );
+		var page = publishedJob( 'p' );
+		page.warnings = { 'page-exists': 'P.jpg' };
+		h.queue( page );
+		assert.ok( !over.structured && !page.structured,
+			'nor one published over a name Commons only warned about once it had the file' );
+		var bare = publishedJob( 'd', { filename: 'd.jpg', descriptions: [ { lang: 'en', text: '' } ] } );
+		h.queue( bare );
+		assert.strictEqual( bare.structured, undefined, 'nothing to write, nothing queued' );
+		var emptied = publishedJob( 'e' );
+		emptied.meta.captions = { en: '' };
+		h.queue( emptied );
+		assert.deepStrictEqual( emptied.structured.labels, { de: 'Ein Teich' },
+			'a caption emptied on the row is not written' );
+	} );
+
+t( 'the captions of a file published from this page are added in the languages it has none in',
+	function () {
+		var a = publishedJob( 'a' ),
+			b = publishedJob( 'b' ),
+			state = { jobs: [ a, b ], go: { a: 'published', b: 'published' },
+				entities: function ( params ) {
+					return params.titles === 'File:A.jpg' ?
+						{ M7: { id: 'M7', labels: { de: { language: 'de', value: 'Schon da' } } } } :
+						{ M8: { id: 'M8', missing: '' } };
+				} },
+			h = structuredHarness( state );
+		b.meta.comment = 'Trip to Vienna';
+		h.queue( a );
+		h.queue( b );
+		assert.ok( h.held( a ) && h.pending( a ) && h.writing( a ), 'held from the sweep while it waits' );
+		h.pump();
+		assert.deepStrictEqual( kinds( state ), [ 'get', 'edit' ], 'the first file read, then written' );
+		assert.deepStrictEqual( [ state.calls[ 0 ][ 1 ].action, state.calls[ 0 ][ 1 ].titles ],
+			[ 'wbgetentities', 'File:A.jpg' ], 'under the title Commons gave it' );
+		var edit = state.calls[ 1 ][ 1 ];
+		assert.deepStrictEqual( [ edit.action, edit.id, JSON.parse( edit.data ), edit.summary ],
+			[ 'wbeditentity', 'M7', { labels: { en: { language: 'en', value: 'A pond' } } },
+				'Batch upload' ],
+		'only the language with no caption yet, under the summary that names the tool' );
+		h.pump();
+		assert.strictEqual( state.calls.length, 2, 'and nothing else until it is answered' );
+		var told = state.summaries || 0;
+		state.edit.resolve( { success: 1 } );
+		assert.ok( a.structured.done && !h.held( a ) && !h.pending( a ), 'done, and free to go' );
+		assert.ok( state.summaries > told, 'and the bar is told' );
+		assert.ok( state.tidied > 0 && state.saved.indexOf( 'a' ) !== -1 && state.refreshed > 0,
+			'stored, the row told, and the sweep asked' );
+		assert.deepStrictEqual( state.log[ 0 ], [ 'captions saved', { languages: 'en' } ],
+			'the log names what was written' );
+		assert.deepStrictEqual( kinds( state ), [ 'get', 'edit', 'get', 'edit' ], 'then the next file' );
+		assert.deepStrictEqual( [ JSON.parse( state.calls[ 3 ][ 1 ].data ).labels,
+			state.calls[ 3 ][ 1 ].summary ],
+		[ { en: { language: 'en', value: 'A pond' }, de: { language: 'de', value: 'Ein Teich' } },
+			'Trip to Vienna' ],
+		'a file with no structured data yet gets them all, under the summary the batch was given' );
+		state.edit.resolve( { success: 1 } );
+		assert.ok( b.structured.done );
+		var later = publishedJob( 'l' );
+		later.state = lib.STATES.QUEUED;
+		later.structured = { labels: { en: 'x' }, tries: 0 };
+		assert.ok( !h.pending( later ) && !h.held( later ), 'only a published file' );
+	} );
+
+t( 'opening the tool writes no captions, and their button does', function () {
+	// Found in review before this went live: captions left from an earlier
+	// visit were written the moment the workspace opened, which is a write
+	// nobody clicked for.
+	var a = publishedJob( 'a' ),
+		state = { jobs: [ a ], entities: function () {
+			return { M7: { id: 'M7', labels: {} } };
+		} },
+		h = structuredHarness( state );
+	h.queue( a );
+	h.pump();
+	assert.deepStrictEqual( [ state.calls.length, h.writing( a ), h.held( a ) ], [ 0, false, true ],
+		'noted, kept in the list, and waiting' );
+	h.ask( a );
+	assert.strictEqual( h.go.a, 'asked' );
+	assert.deepStrictEqual( kinds( state ), [ 'get', 'edit' ], 'the press is the click' );
+	state.edit.resolve( { success: 1 } );
+	assert.ok( a.structured.done );
+	var unread = publishedJob( 'u' ),
+		quiet = structuredHarness( { jobs: [ unread ], go: { u: 'published' }, settingsUnread: true,
+			entities: function () {
+				return { M9: { id: 'M9', labels: {} } };
+			} } );
+	quiet.queue( unread );
+	quiet.pump();
+	assert.ok( !quiet.writing( unread ) && quiet.held( unread ),
+		'with the settings page unread, not even the files published here' );
+	quiet.ask( unread );
+	assert.ok( quiet.writing( unread ), 'unless asked for' );
+} );
+
+t( 'captions switched off once they were noted go unwritten', function () {
+	var a = publishedJob( 'a' ),
+		state = { jobs: [ a ], go: { a: 'published' }, settings: { writeCaptions: false },
+			entities: function () {
+				return { M7: { id: 'M7', labels: {} } };
+			} },
+		h = structuredHarness( state );
+	a.structured = { labels: { en: 'A pond' }, tries: 0 };
+	h.pump();
+	assert.deepStrictEqual( [ a.structured, state.calls.length, state.tidied > 0,
+		state.saved.indexOf( 'a' ) !== -1 ], [ undefined, 0, true, true ] );
+} );
+
+t( 'a file whose captions are all there is not edited, one not readable yet is asked again', function () {
+	var a = publishedJob( 'a' ),
+		readable = false,
+		state = { jobs: [ a ], go: { a: 'published' }, entities: function () {
+			return readable ? { M7: { id: 'M7', labels: { en: {}, de: {} } } } :
+				{ '-1': { site: 'commonswiki', title: 'File:A.jpg', missing: '' } };
+		} },
+		h = structuredHarness( state );
+	h.queue( a );
+	h.pump();
+	assert.strictEqual( a.structured.error, 'the file page could not be read yet' );
+	assert.ok( a.structured.retryAt > Date.now() && !a.structured.failed && a.structured.tries === 1 );
+	assert.deepStrictEqual( state.log[ 0 ], [ 'captions not saved',
+		{ error: 'the file page could not be read yet', tries: 1 } ] );
+	h.pump();
+	assert.strictEqual( state.calls.length, 1, 'not before its time' );
+	assert.strictEqual( state.timers.length, 1, 'a timer comes back for it' );
+	assert.ok( state.timers[ 0 ].ms > 29000 && state.timers[ 0 ].ms <= 30050,
+		'when its time comes: ' + state.timers[ 0 ].ms );
+	readable = true;
+	a.structured.retryAt = Date.now() - 1;
+	state.timers[ 0 ].fn();
+	assert.ok( a.structured.done && !a.structured.error && !a.structured.retryAt,
+		'readable now, and already captioned, so done' );
+	assert.deepStrictEqual( kinds( state ), [ 'get', 'get' ], 'with no edit at all' );
+	assert.deepStrictEqual( state.log[ 1 ], [ 'captions saved', { languages: 'none needed' } ] );
+} );
+
+t( 'the timer comes back for the soonest file, not for the one set first', function () {
+	var a = publishedJob( 'a' ),
+		b = publishedJob( 'b' ),
+		state = { jobs: [ a, b ], go: { a: 'published', b: 'published' }, entities: function () {
+			return { '-1': { missing: '' } };
+		} },
+		h = structuredHarness( state );
+	h.queue( a );
+	h.queue( b );
+	h.pump();
+	assert.deepStrictEqual( [ a.structured.tries, b.structured.tries, state.timers.length ],
+		[ 1, 1, 1 ], 'both asked once, and one timer for the soonest' );
+	// Both now wait ten minutes, and the timer is set for then.
+	a.structured.retryAt = b.structured.retryAt = Date.now() + 600000;
+	state.timers[ 0 ].fn();
+	assert.ok( state.timers.length === 2 && state.timers[ 1 ].ms > 590000 );
+	// One due sooner gets a timer of its own, and the later one goes.
+	b.structured.retryAt = Date.now() + 30000;
+	h.pump();
+	assert.strictEqual( state.timers.length, 3, 'not left to wait out the other' );
+	assert.ok( state.timers[ 2 ].ms <= 30050 && state.cleared.indexOf( 2 ) !== -1,
+		'sooner, and the later timer cleared' );
+	h.pump();
+	assert.strictEqual( state.timers.length, 3, 'and only one set for it' );
+} );
+
+t( 'captions refused are tried again a few times, then the row says why and keeps the file', function () {
+	var a = publishedJob( 'a' ),
+		state = { jobs: [ a ], go: { a: 'published' }, entities: function () {
+			return { M7: { id: 'M7', labels: {} } };
+		}, answer: function ( d ) {
+			d.reject( 'permissiondenied', { error: { info: 'You do not have the right.' } } );
+		} },
+		h = structuredHarness( state );
+	h.queue( a );
+	h.pump();
+	// Each failure leaves a timer for the next try, and each timer, once its
+	// time has come, makes that try.
+	for ( var i = 1; i <= 3; i++ ) {
+		assert.strictEqual( state.timers.length, i, 'a timer after try ' + i );
+		a.structured.retryAt = Date.now() - 1;
+		state.timers[ i - 1 ].fn();
+	}
+	assert.strictEqual( a.structured.error, 'You do not have the right.' );
+	assert.ok( a.structured.failed && a.structured.tries === 4 && !a.structured.retryAt,
+		JSON.stringify( a.structured ) );
+	assert.ok( h.held( a ) && !h.pending( a ) && !h.writing( a ),
+		'failed, so kept in the list but not tried again' );
+	assert.strictEqual( state.timers.length, 3, 'and no timer for it' );
+	// Its button starts the tries afresh.
+	state.answer = null;
+	h.ask( a );
+	assert.ok( !a.structured.failed && !a.structured.error && a.structured.tries === 0 &&
+		h.writing( a ), JSON.stringify( a.structured ) );
+	state.edit.resolve( { success: 1 } );
+	assert.ok( a.structured.done );
+	var never = publishedJob( 'n' );
+	h.ask( never );
+	assert.ok( !never.structured && !h.go.n, 'a file with no captions to give has no button to press' );
+	var gone = publishedJob( 'g' );
+	h.queue( gone );
+	gone.cancelled = true;
+	assert.ok( !h.pending( gone ), 'a file taken off the list is let go' );
+	// An answer with no words in it says its code.
+	var c = publishedJob( 'c' ),
+		bare = structuredHarness( { jobs: [ c ], go: { c: 'published' }, entities: function () {
+			return { M9: { id: 'M9', labels: {} } };
+		}, answer: function ( d ) {
+			d.reject( 'failed-save' );
+		} } );
+	bare.queue( c );
+	bare.pump();
+	assert.deepStrictEqual( [ c.structured.error, c.structured.tries ], [ 'failed-save', 1 ] );
+	var offline = publishedJob( 'o' ),
+		none = structuredHarness( { jobs: [ offline ], go: { o: 'published' }, noApi: true } );
+	none.queue( offline );
+	none.pump();
+	assert.ok( none.pending( offline ), 'before the wiki can be asked, nothing is tried' );
+} );
+
+t( 'a moment\'s trouble on Commons spends no try on the captions', function () {
+	var a = publishedJob( 'a' ),
+		state = { jobs: [ a ], go: { a: 'published' }, entities: function () {
+			return { M7: { id: 'M7', labels: {} } };
+		}, answer: function ( d ) {
+			d.reject( 'readonly', { error: { info: 'The wiki is in read-only mode.' } } );
+		} },
+		h = structuredHarness( state );
+	h.queue( a );
+	h.pump();
+	for ( var i = 0; i < 6; i++ ) {
+		a.structured.retryAt = Date.now() - 1;
+		state.timers[ state.timers.length - 1 ].fn();
+	}
+	assert.deepStrictEqual( [ a.structured.tries, a.structured.failed, a.structured.waits,
+		a.structured.error ], [ 0, undefined, 7, 'The wiki is in read-only mode.' ] );
+	assert.ok( a.structured.retryAt - Date.now() > 590000, 'and waits longer as it goes on' );
+	assert.deepStrictEqual( state.log[ 0 ], [ 'captions not saved yet',
+		{ error: 'The wiki is in read-only mode.', waits: 1 } ] );
+	state.answer = null;
+	a.structured.retryAt = Date.now() - 1;
+	state.timers[ state.timers.length - 1 ].fn();
+	state.edit.resolve( { success: 1 } );
+	assert.ok( a.structured.done, 'and goes once Commons takes edits again' );
+	[ 'internal_api_error_DBQueryError', 'http', 'ratelimited', 'maxlag' ].forEach( function ( code ) {
+		var b = publishedJob( 'b' ),
+			bstate = { jobs: [ b ], go: { b: 'published' }, entities: function () {
+				return { M8: { id: 'M8', labels: {} } };
+			}, answer: function ( d ) {
+				d.reject( code, {} );
+			} },
+			broke = structuredHarness( bstate );
+		broke.queue( b );
+		broke.pump();
+		assert.deepStrictEqual( [ b.structured.tries, b.structured.waits ], [ 0, 1 ], code );
+		if ( code === 'http' ) {
+			assert.strictEqual( b.structured.error, 'Commons did not answer' );
+			// Waited out for about an hour, then said, with its button.
+			for ( var i = 0; i < 7; i++ ) {
+				b.structured.retryAt = Date.now() - 1;
+				broke.pump();
+			}
+			assert.deepStrictEqual( [ b.structured.waits, b.structured.failed, b.structured.tries,
+				!!b.structured.retryAt ], [ 8, true, 0, false ], JSON.stringify( b.structured ) );
+			var told = bstate.summaries || 0;
+			broke.ask( b );
+			assert.deepStrictEqual( [ b.structured.waits, !!b.structured.failed,
+				bstate.summaries > told ], [ 1, false, true ],
+			'the button starts the count afresh, tries at once, and the bar is told' );
+		}
+	} );
+} );
+
+t( 'the button of a file whose captions wait says what it would write', function () {
+	var a = publishedJob( 'a' ),
+		state = { jobs: [ a ], noApi: true },
+		h = structuredHarness( state );
+	h.queue( a );
+	assert.ok( h.waiting( a ) );
+	h.ask( a );
+	assert.strictEqual( state.summaries, 1, 'pressed, the bar counts it out of those waiting at once' );
+	assert.strictEqual( h.title( a ),
+		'Gives the file the caption "A pond" in en, the caption "Ein Teich" in de.' );
+} );
+
+t( 'a lost login spends no try on the captions, and stops them until it is back', function () {
+	var a = publishedJob( 'a' ),
+		b = publishedJob( 'b' ),
+		state = { jobs: [ a, b ], go: { a: 'published', b: 'published' }, entities: function () {
+			return { M7: { id: 'M7', labels: {} } };
+		}, answer: function ( d ) {
+			d.reject( 'assertuserfailed', { error: { info: 'You are no longer logged in.' } } );
+		} },
+		h = structuredHarness( state );
+	h.queue( a );
+	h.queue( b );
+	h.pump();
+	assert.deepStrictEqual( [ state.died, a.structured.tries, a.structured.failed,
+		a.structured.error ], [ 1, 0, undefined, 'you are no longer logged in' ] );
+	assert.deepStrictEqual( kinds( state ), [ 'get', 'edit' ], 'and the next file waits too' );
+	assert.ok( !h.writing( b ) && !h.waiting( b ),
+		'neither on its way nor waiting for a button, which could not help' );
+	state.answer = null;
+	h.loggedIn();
+	h.pump();
+	assert.deepStrictEqual( kinds( state ), [ 'get', 'edit', 'get', 'edit' ], 'back, they go' );
+	var held = publishedJob( 'h' ),
+		other = structuredHarness( { jobs: [ held ], go: { h: 'published' }, upgradedElsewhere: true,
+			entities: function () {
+				return {};
+			} } );
+	other.queue( held );
+	other.pump();
+	assert.deepStrictEqual( [ held.structured.tries, other.writing( held ), other.waiting( held ) ],
+		[ 0, false, false ], 'nor while another tab holds the queue' );
+} );
+
+/** The Caption field of a row, cut from the source, on stand-ins for OOUI. */
+function captionRowHarness( meta, settingsValue, built ) {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	function El() {
+		this.kids = [];
+		this.shown = true;
+		this.words = '';
+		this[ 0 ] = this;
+	}
+	El.prototype.addClass = function () {
+		return this;
+	};
+	El.prototype.append = function () {
+		var self = this;
+		[].slice.call( arguments ).forEach( function ( kid ) {
+			if ( kid.parent ) {
+				kid.parent.kids.splice( kid.parent.kids.indexOf( kid ), 1 );
+			}
+			kid.parent = self;
+			self.kids.push( kid );
+		} );
+		return this;
+	};
+	El.prototype.children = function () {
+		var kids = this.kids.slice();
+		return { get: function () {
+			return kids;
+		} };
+	};
+	El.prototype.remove = function () {
+		if ( this.parent ) {
+			this.parent.kids.splice( this.parent.kids.indexOf( this ), 1 );
+			this.parent = null;
+		}
+		return this;
+	};
+	El.prototype.text = function ( words ) {
+		this.words = words;
+		return this;
+	};
+	El.prototype.toggle = function ( on ) {
+		this.shown = !!on;
+		return this;
+	};
+	El.prototype.hide = function () {
+		this.shown = false;
+		return this;
+	};
+	function Widget( config ) {
+		var self = this;
+		this.config = config || {};
+		this.value = '';
+		this.label = this.config.label || '';
+		this.shown = true;
+		this.handlers = {};
+		this.$element = new El();
+		this.$input = { is: function () {
+			return !!self.focused;
+		} };
+	}
+	Widget.prototype.on = function ( name, fn ) {
+		( this.handlers[ name ] = this.handlers[ name ] || [] ).push( fn );
+	};
+	Widget.prototype.emit = function ( name ) {
+		( this.handlers[ name ] || [] ).forEach( function ( fn ) {
+			fn();
+		} );
+	};
+	Widget.prototype.setValue = function ( value ) {
+		this.value = value;
+		this.emit( 'change' );
+	};
+	Widget.prototype.getValue = function () {
+		return this.value;
+	};
+	Widget.prototype.setLabel = function ( label ) {
+		this.label = label;
+	};
+	Widget.prototype.toggle = function ( on ) {
+		this.shown = !!on;
+	};
+	var env = new Function( 'lib', 'stand', 'settingsValue', 'built', [
+		'var OO = { ui: { LabelWidget: stand.Widget, MultilineTextInputWidget: stand.Widget,',
+		'        ButtonWidget: stand.Widget } },',
+		'    $ = function () { return new stand.El(); }, settings = settingsValue,',
+		'    CAPTION_MAX = lib.CAPTION_MAX, fileCaptions = lib.fileCaptions,',
+		'    captionNote = lib.captionNote, saves = 0;',
+		'function saveJob() { saves++; }',
+		cut( '\t/**\n\t * Whether a file went up over one already on Commons',
+			'\t/**\n\t * Note what a file just published' ),
+		'function Row( job ) { this.job = job; this.built = built; this.capRows = {};',
+		'    this.$capList = $(); this.captionField = new stand.Widget(); }',
+		cut( '\tRow.prototype.drawCaptions = function () {', '\tRow.prototype.buildForm = function () {' ),
+		'return { Row: Row, saves: function () { return saves; } };'
+	].join( '\n' ) )( lib, { El: El, Widget: Widget }, settingsValue, built !== false );
+	var row = new env.Row( { meta: meta } );
+	row.saves = env.saves;
+	return row;
+}
+
+t( 'the Caption field follows the description, keeps what was typed, and gives it back', function () {
+	var meta = { descriptions: [ { lang: 'en', text: 'A pond.' },
+			{ lang: 'de', text: 'Ein Teich.' } ] },
+		row = captionRowHarness( meta, { writeCaptions: true } );
+	row.drawCaptions();
+	assert.deepStrictEqual( Object.keys( row.capRows ), [ 'en', 'de' ] );
+	assert.deepStrictEqual( [ row.capRows.en.input.getValue(), row.capRows.en.count.label,
+		row.capRows.en.back.shown, row.captionField.shown, row.saves() ],
+	[ 'A pond', '6/250', false, true, 0 ], 'drawn, and nothing stored for having been drawn' );
+	assert.deepStrictEqual( [ row.capRows.en.input.config.allowLinebreaks,
+		row.capRows.en.input.config.maxLength ], [ false, 250 ],
+	'one line, shown wrapped, no longer than Commons takes' );
+	// Typed by hand, it is kept, with a button that gives it back.
+	row.capRows.en.input.setValue( 'The pond in winter' );
+	assert.strictEqual( meta.captions.en, 'The pond in winter' );
+	assert.ok( row.capRows.en.back.shown && row.saves() === 1 && row.job.editedAt > 0,
+		'stored, as an edit of the file' );
+	meta.descriptions[ 0 ].text = 'A frozen pond.';
+	row.drawCaptions();
+	assert.strictEqual( row.capRows.en.input.getValue(), 'The pond in winter',
+		'a description changed afterwards does not change it' );
+	row.capRows.en.back.emit( 'click' );
+	assert.ok( !( 'en' in meta.captions ) );
+	assert.strictEqual( row.capRows.en.input.getValue(), 'A frozen pond',
+		'given back, it follows the description again' );
+	row.capRows.de.input.setValue( 'Ein Teich' );
+	assert.ok( !( 'de' in meta.captions ), 'typed back to what the description gives, it follows it' );
+	row.capRows.en.input.setValue( 'See [[Vienna]]' );
+	assert.ok( row.capRows.en.$note.shown && /plain text/.test( row.capRows.en.$note.words ),
+		'what is worth checking shows under it' );
+	row.capRows.en.back.emit( 'click' );
+	assert.ok( !row.capRows.en.$note.shown, 'and goes when there is nothing to check' );
+	// The line being typed in is not written over.
+	row.capRows.de.input.focused = true;
+	meta.descriptions[ 1 ].text = 'Ein See.';
+	row.drawCaptions();
+	assert.strictEqual( row.capRows.de.input.getValue(), 'Ein Teich' );
+	row.capRows.de.input.focused = false;
+	// Languages in another order move their lines, and a language taken off
+	// takes its line with it.
+	meta.descriptions.reverse();
+	row.drawCaptions();
+	assert.deepStrictEqual( row.$capList.kids.map( function ( kid ) {
+		return kid === row.capRows.de.$element ? 'de' : 'en';
+	} ), [ 'de', 'en' ] );
+	meta.descriptions.shift();
+	row.drawCaptions();
+	assert.deepStrictEqual( [ Object.keys( row.capRows ), row.$capList.kids.length ], [ [ 'en' ], 1 ] );
+	// A template the caption cannot show leaves the line empty, saying why.
+	meta.descriptions[ 0 ].text = 'Church of {{Q|Q1}}';
+	row.drawCaptions();
+	assert.deepStrictEqual( [ row.capRows.en.input.getValue(), row.captionField.shown,
+		/template/.test( row.capRows.en.$note.words ) ], [ '', true, true ] );
+	meta.descriptions[ 0 ].text = '';
+	row.drawCaptions();
+	assert.strictEqual( row.captionField.shown, false, 'with no description, no field' );
+	meta.descriptions[ 0 ].text = 'A pond.';
+	row.drawCaptions();
+	row.job.nameTaken = true;
+	row.drawCaptions();
+	assert.strictEqual( row.captionField.shown, false,
+		'going up as a new version, which keeps the captions it has, no field' );
+	var off = captionRowHarness( meta, { writeCaptions: false } );
+	off.drawCaptions();
+	assert.strictEqual( off.captionField.shown, false, 'switched off in Settings, the field goes' );
+	var early = captionRowHarness( meta, null, false );
+	early.drawCaptions();
+	assert.deepStrictEqual( Object.keys( early.capRows ), [], 'nothing before the form is built' );
+} );
+
+t( 'the captions are wired in where a file lands, where the queue turns, and where rows are swept',
+	function () {
+		var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+		function between( from, to ) {
+			var a = source.indexOf( from );
+			return source.slice( a, source.indexOf( to, a ) );
+		}
+		assert.ok( /state === STATES\.DONE[\s\S]{0,600}queueStructured\( job \);\s*structuredGo\[ job\.id \] = 'published';/
+			.test( between( 'function setState( job, state )', 'logHeader();' ) ),
+		'a file published from this page has its captions written' );
+		var landed = between( 'function askWhetherLanded', 'logEvent( \'published before the page' );
+		assert.ok( /job\.state = STATES\.DONE;[\s\S]{0,300}queueStructured\( job \)/.test( landed ) &&
+			!/structuredGo/.test( landed ), 'one found published on opening the tool waits' );
+		assert.ok( /pumpStructured\(\);/.test( between( '\tfunction pump() {', 'updateSummary();' ) ),
+			'the queue turns it' );
+		assert.ok( /!structuredHeld\( j \)/.test( between( 'function tidySoon', 'TIDY_MS );' ) ),
+			'and the sweep leaves a file waiting for them' );
+		assert.ok( /j\.state === STATES\.DONE && !structuredHeld\( j \) &&\s*!\( sweeping && settingP18\( j \) \)/
+			.test( between( "dlg.clearButton.on( 'click', function", 'dlg.summary = new' ) ),
+		'clearing published files, by hand or not, leaves those whose captions are not saved' );
+		assert.ok( /if \( structuredHeld\( j \) \) \{\s*heldCaptions\+\+;/.test( source ) &&
+			/plural\( count\.done - heldCaptions, 'published file' \)/.test( source ),
+		'and its button counts only the files it takes' );
+		var status = between( 'Row.prototype.refreshStatus = function', 'this.status.setLabel( STATE_LABEL' );
+		assert.ok( /captionsStatus\( job, structuredGo\[ job\.id \],\s*!!settings && !settingsUnread,\s*sessionLost \? 'login' : upgradedElsewhere \? 'tab' : '' \)/
+			.test( status ), 'the row says where they are' );
+		assert.ok( /this\.saveCaptions\.toggle\( structuredWaiting\( job \) \)\s*\.setTitle\( captionsTitle\( job \) \);/
+			.test( status ) && /captionsNews = !!captionsNote && structuredWriting\( job \);/.test( status ),
+		'with their button when they wait for it, saying what it would write' );
+		assert.ok( /jobs\.filter\( structuredWaiting \)\.forEach\( askForCaptions \);/.test( source ) &&
+			/dialog\.captionsButton\.toggle\( waitingCaptions > 0 \);/.test( source ) &&
+			/if \( structuredWaiting\( j \) \) \{\s*waitingCaptions\+\+;/.test( source ) &&
+			/dlg\.captionsButton\.\$element, dlg\.tidyButton\.\$element/.test( source ),
+		'and one button in the bar for all of them, so a reload is not a click per row' );
+		assert.ok( /j\.state === STATES\.PUBLISHING \|\|\s*structuredWriting\( j \);/.test(
+			between( "addEventListener( 'beforeunload'", '} );' ) ),
+		'leaving the page while captions are being saved asks first' );
+		assert.ok( /this\.drawCaptions\(\);/.test( status ),
+			'and the field is drawn again when the name turns out taken' );
+		assert.ok( /'aria-invalid', notes\.length > \( captionsNews \? 1 : 0 \) \? 'true' : null/
+			.test( source ), 'saving is not marked as something wrong with the file' );
+		assert.ok( /this\.saveCaptions\.on\( 'click', function \(\) \{\s*askForCaptions\( job \);/
+			.test( source ) && /this\.retry\.\$element, this\.saveCaptions\.\$element,/.test( source ),
+		'the button asks for them, among the row\'s other buttons' );
+		var fieldset = between( 'this.fieldset = new OO.ui.FieldsetLayout( {', 'this.dateField' );
+		assert.ok( fieldset.indexOf( 'this.captionField' ) > fieldset.indexOf( 'this.fDesc' ),
+			'the field sits under the description' );
+		assert.ok( /this\.captionField = helpOnHover\( new OO\.ui\.FieldLayout\( this\.fCaption,/.test( source ),
+			'with its help on hover' );
+		assert.ok( /row\.drawCaptions\(\);/.test( between( 'function readDescriptions()', 'pump();' ) ),
+			'it is drawn again as the description is typed' );
+		assert.ok( /this\.built = true;\s*this\.drawCaptions\(\);/.test( source ),
+			'once the form is built' );
+		assert.ok( /this\.drawCaptions\(\);/.test( between( 'Row.prototype.applyVisibility = function',
+			'\n\t};' ) ), 'and when Settings change' );
+	} );
 
 ( function runLater() {
 	var next = later.shift();

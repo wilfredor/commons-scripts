@@ -232,7 +232,8 @@ The [[User:Wilfredor/commons-batch-uploader/Changelog|changelog]] lists the chan
 
 == Notes and limitations ==
 
-* Every row asks for the four things that change from one file to the next. The \
+* Every row asks for the four things that change from one file to the next, \
+with the caption under the description. The \
 rest, source, author, licence, location and other information, is behind one \
 toggle, and that toggle is remembered for every row and every batch, so a field \
 you need once is there from then on.
@@ -251,6 +252,20 @@ for a person, one with no description or with a name Commons refuses, is stepped
 over rather than waited for, and the file the queue ''is'' waiting for says so on \
 its own row. To publish three at once instead, turn off "Publish the files in the \
 order they are listed" in the settings.
+* Once a file is published it is given a caption in each language of its \
+description. The caption is the first line of the description, all of it when it \
+fits in the 250 characters a caption can hold, and otherwise cut where its first \
+sentence ends or at a comma. A line that only quotes a placard or an inscription \
+is read together with the line after it. The '''Caption''' field shows each \
+caption before you publish, and what you type there is what the file gets. Where \
+the caption would hold a template that shows more than plain words, such as the \
+name of a Wikidata item, none is made until you type one. A page written by hand, \
+and a new version of a file already on \
+Commons, get none. The captions are saved from the page the files were published \
+from. When that page was closed first, or Commons refused them, the file stays in \
+the list with a '''Save the captions''' button. A caption someone added to the \
+file in the meantime is left as it is. Like all structured data on Commons, a \
+caption is published under CC0, and Settings can switch captions off.
 * Coordinates typed in the '''Location''' field are written into the JPEG itself as \
 well as onto the file page, when the photograph says something different or carries \
 none of its own. The field says so before it happens, and nothing else inside the \

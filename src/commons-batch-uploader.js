@@ -2016,6 +2016,568 @@
 		return Array.isArray( value ) && !hasDescription( { descriptions: value } );
 	}
 
+	/* -------------------------------------------------------------- captions */
+
+	/*
+	 * A caption is the short line in each language that a file carries in its
+	 * structured data. Asked for on 1 November 2026 by somebody who otherwise
+	 * went back to every file afterwards to add one, and of 215 files uploaded
+	 * with this tool only 28 had any.
+	 *
+	 * Commons allows 250 characters and no markup, and the usual advice for a
+	 * text like this is about 125, the subject first and no "Photo of". So the
+	 * caption is the first line of the description, all of it when it fits,
+	 * and the person can change it. Only a line too long is cut, where its
+	 * first sentence ends or failing that where a phrase does. Tried on the
+	 * 237 descriptions of 209 files uploaded with this tool, 185 were used
+	 * whole and 38 gave their first line. The 14 others were first sentences
+	 * longer than a caption, cut at a comma, and none had to be cut inside a
+	 * phrase. A cut at a comma can lose what the photograph shows, as a
+	 * description opening "At the first weekend after the inaugural
+	 * session..." did, so a shortened caption says so on its row.
+	 */
+	var CAPTION_MAX = 250,
+		CAPTION_EASY = 125;
+
+	// Words a full stop follows without ending a sentence, so that "St.
+	// Stephen's Cathedral" does not make a caption reading "St". Among them
+	// the saints of Polish, Czech and Russian names, "św.", "sv." and "св.",
+	// and the squares and streets of their addresses.
+	var NOT_AN_END = [ 'st', 'ste', 'sts', 'ss', 'sta', 'sto', 'dr', 'dra', 'mr', 'mrs', 'ms',
+		'sr', 'sra', 'srta', 'jr', 'prof', 'rev', 'gen', 'gov', 'capt', 'col', 'lt', 'sgt',
+		'maj', 'adm', 'cdr', 'mgr', 'mme', 'mlle', 'mons', 'ing', 'no', 'nr', 'ca', 'cca',
+		'approx', 'vs', 'etc', 'cf', 'vgl', 'bzw', 'bzgl', 'ggf', 'evtl', 'inkl', 'resp', 'fig',
+		'figs', 'abb', 'vol', 'ed', 'pp', 'inc', 'ltd', 'co', 'dept', 'univ', 'mt', 'ft', 'av',
+		'ave', 'avda', 'blvd', 'rd', 'hwy', 'pza', 'str', 'pl', 'ul', 'al', 'os', 'bd', 'hbf',
+		'jan', 'feb', 'apr', 'jul', 'aug', 'sep', 'sept', 'oct', 'nov', 'dec', 'geb', 'gest',
+		'gebr', 'sv', 'sw', 'św', 'pw', 'hl', 'bl', 'bł', 'ks', 'bp', 'abp', 'kard', 'nám',
+		'nábř', 'tzv', 'jh', 'jhd', 'jhdt', 'г', 'ул', 'пл', 'пр', 'пер', 'наб', 'обл', 'им',
+		'св', 'проф', 'просп', 'акад', 'αγ', 'gral', 'edo', 'boul', 'card', 'dpto', 'depto',
+		'pdte', 'lic', 'arq', 'urb', 'parr', 'mun', 'esq', 'pbro', 'gob', 'cnel', 'tte',
+		'sgto', 'dto', 'cra', 'nro', 'núm', 'num', 'env', 'cie', 'ev', 'kath', 'luth',
+		'ref', 'gem', 'bez', 'kr', 'lkr', 'ehem', 'urspr' ];
+
+	// Words a shortened caption must not end on, in the languages files here
+	// are most often described in.
+	var DANGLING = [ 'and', 'or', 'of', 'in', 'at', 'the', 'a', 'an', 'with', 'by',
+		'for', 'to', 'from', 'on', 'near', 'y', 'o', 'e', 'de', 'del', 'la', 'el', 'los',
+		'las', 'en', 'con', 'und', 'oder', 'im', 'am', 'der', 'die', 'das', 'mit', 'von',
+		'et', 'le', 'les', 'du', 'des', 'au', 'aux', 'da', 'do', 'dos', 'com', 'em' ];
+
+	// Where a template stood whose words are not known, in a line of text.
+	var UNREAD = '\u0001';
+
+	// A line made of quotations and nothing else, the words on a sign or on
+	// an inscription. Not '"Mona Lisa" by Leonardo, also known as "La
+	// Gioconda"', which says something of its own between them.
+	var QUOTE_LINE = /^(?:["„“”«»「『][^"„“”«»「」『』]*["“”»«」』][.!?]?\s*)+$/;
+
+	// What each quotation mark that opens is closed by. The same mark closes
+	// in one language what it opens in another: German opens with „ and
+	// closes with “, which English opens with, Polish closes „ with ”, and
+	// German turns « and » round.
+	var QUOTES = { '"': '"', '„': '“”', '“': '”', '”': '”',
+		'«': '»', '»': '«' };
+
+	// What an entity in a description stands for, of those a caption would
+	// otherwise show as typed.
+	var ENTITIES = { amp: '&', nbsp: ' ', quot: '"', apos: '\'', lt: '<', gt: '>',
+		ndash: '\u2013', mdash: '\u2014', hellip: '\u2026', times: '\u00d7', deg: '\u00b0',
+		plusmn: '\u00b1', middot: '\u00b7', laquo: '\u00ab', raquo: '\u00bb',
+		ldquo: '\u201c', rdquo: '\u201d', lsquo: '\u2018', rsquo: '\u2019', bdquo: '\u201e',
+		euro: '\u20ac', copy: '\u00a9', shy: '' };
+
+	/**
+	 * The words a template in a description shows, when it shows only words.
+	 *
+	 * {{w|Vienna}} and {{w|Wien|Vienna}} show a link, {{lang|de|Teich}} the
+	 * word, {{nowrap}} and {{small}} what they hold. Any other template, or
+	 * one of these given its parameters by name, gives null, since what it
+	 * shows cannot be known without asking the wiki. Taking every template
+	 * out made "View of {{w|Schönbrunn Palace}} from the {{w|Gloriette}}" a
+	 * caption reading "View of from the".
+	 *
+	 * @param {string} inner The template without its braces
+	 * @return {string|null}
+	 */
+	function templateWords( inner ) {
+		var parts = inner.split( '|' ),
+			name = parts[ 0 ].trim().toLowerCase();
+		if ( parts.slice( 1 ).some( function ( part ) {
+			return /^\s*[\w-]+\s*=/.test( part );
+		} ) ) {
+			return null;
+		}
+		if ( name === 'w' && parts.length >= 2 && parts.length <= 4 ) {
+			return ( parts.length > 2 && parts[ 2 ].trim() ? parts[ 2 ] : parts[ 1 ] ).trim();
+		}
+		if ( name === 'lang' && parts.length === 3 ) {
+			return parts[ 2 ].trim();
+		}
+		if ( ( name === 'nowrap' || name === 'small' ) && parts.length === 2 ) {
+			return parts[ 1 ].trim();
+		}
+		return null;
+	}
+
+	/** A text with its entities, &amp; and &#233; alike, written out. */
+	function withoutEntities( s ) {
+		return s.replace( /&(#x[0-9a-f]+|#[0-9]+|[a-z0-9]+);/gi, function ( whole, name ) {
+			var code = /^#x/i.test( name ) ? parseInt( name.slice( 2 ), 16 ) :
+				name.charAt( 0 ) === '#' ? parseInt( name.slice( 1 ), 10 ) : 0;
+			if ( code ) {
+				return code < 0x10000 ? String.fromCharCode( code ) : whole;
+			}
+			name = name.toLowerCase();
+			return Object.prototype.hasOwnProperty.call( ENTITIES, name ) ?
+				ENTITIES[ name ] : whole;
+		} );
+	}
+
+	/**
+	 * The words a link shows, for String#replace.
+	 *
+	 * Its label, or its target without the colon that makes it a link. With
+	 * the pipe trick, an empty label, it is the target without its prefix
+	 * and without what is in brackets or after a comma, so [[w:Vienna|]]
+	 * shows "Vienna" and [[Dehnepark (Wien)|]] shows "Dehnepark".
+	 */
+	function linkWords( whole, target, pipe, label ) {
+		if ( !pipe ) {
+			return target.replace( /^\s*:/, '' );
+		}
+		return label || target.replace( /^.*:/, '' ).replace( /\s*\([^)]*\)\s*$/, '' )
+			.replace( /,.*$/, '' ).trim();
+	}
+
+	/**
+	 * A description as a reader sees it, line by line, for a caption, which
+	 * cannot hold markup.
+	 *
+	 * A link becomes the words it shows. An embedded image, a category, a
+	 * reference and a comment go, and so do bold, italics and the marks of a
+	 * list, a gallery and a heading. A template becomes its words when
+	 * templateWords() knows them and UNREAD when it does not, and so does a
+	 * brace left over from one. A line break, typed or a <br>, starts a new
+	 * line.
+	 *
+	 * @param {string} text
+	 * @return {string[]} The lines with something in them
+	 */
+	function captionLines( text ) {
+		var s = String( text || '' )
+			.replace( /<!--[\s\S]*?-->/g, '' )
+			.replace( /<gallery[^>]*>[\s\S]*?<\/gallery>/gi, '' )
+			.replace( /<ref[^>]*\/>/gi, '' )
+			.replace( /<ref[^>]*>[\s\S]*?<\/ref>/gi, '' )
+			.replace( /\[\[\s*(?:file|image|category)\s*:[^\]]*\]\]/gi, '' )
+			.replace( /\[\[([^\]|]*)(\|?)([^\]]*)\]\]/g, linkWords )
+			.replace( /\[https?:\/\/\S+\s+([^\]]*)\]/g, '$1' )
+			.replace( /\[https?:\/\/\S+\]/g, '' ),
+			before;
+		do {
+			before = s;
+			s = s.replace( /\{\{([^{}]*)\}\}/g, function ( whole, inner ) {
+				var words = templateWords( inner );
+				return words === null ? UNREAD : words;
+			} );
+		} while ( s !== before );
+		return s.replace( /\{\{|\}\}/g, UNREAD )
+			.replace( /<br\s*\/?>/gi, '\n' )
+			// A block stands apart from the words around it and an inline
+			// tag does not, so H<sub>2</sub>O stays H2O, as the page shows it.
+			.replace( /<\/?(?:div|p|li|ul|ol|dl|dd|dt|table|tr|td|th|blockquote|center|hr|h[1-6])\b[^>]*>/gi, ' ' )
+			.replace( /<[^>]+>/g, '' )
+			.replace( /'{2,}/g, '' )
+			.split( '\n' )
+			// A heading names a section, it describes nothing.
+			.filter( function ( line ) {
+				return !/^\s*=+.*=+\s*$/.test( line );
+			} )
+			.map( function ( line ) {
+				return withoutEntities( line ).replace( /^\s*[*#:;]+/, '' )
+					.replace( /\s+/g, ' ' ).trim();
+			} )
+			.filter( Boolean );
+	}
+
+	/**
+	 * Whether a text ends inside a quotation, read mark by mark, see QUOTES.
+	 *
+	 * A straight double quote after a figure is an inch, as in a 12" record.
+	 *
+	 * @param {string} t
+	 * @return {boolean}
+	 */
+	function insideQuotation( t ) {
+		var open = [];
+		for ( var i = 0; i < t.length; i++ ) {
+			var c = t.charAt( i ),
+				closes = open.length ? open[ open.length - 1 ] : '';
+			if ( c === '"' && /[0-9]/.test( t.charAt( i - 1 ) ) ) {
+				continue;
+			}
+			if ( closes.indexOf( c ) !== -1 ) {
+				open.pop();
+			} else if ( Object.prototype.hasOwnProperty.call( QUOTES, c ) ) {
+				open.push( QUOTES[ c ] );
+			}
+		}
+		return open.length > 0;
+	}
+
+	/**
+	 * Up to the first stop that ends a sentence, without a full stop.
+	 *
+	 * Asked only of a line too long to be a caption whole. A stop ends a
+	 * sentence when what follows starts like one, with a capital in a script
+	 * that has them or a letter in one that does not, and when it is not
+	 * inside a quotation. One after a word of NOT_AN_END does not, nor after
+	 * a German street ("Hauptstr."), an ellipsis, an initial, a word with a
+	 * stop inside it ("U.S.", "J.-P.", "Röm.-kath.") or a number of
+	 * up to three figures, the German "am 3. Oktober" and "im 23. Bezirk"
+	 * where a year of four still ends one, nor one
+	 * followed by a figure, which is "Fig. 3" or "Oct. 3" far more often than
+	 * the start of a sentence. Nor one after any other word of three letters
+	 * or fewer, unless five words or more come before it: an abbreviation
+	 * missing from the list leaves a few words, "Retrato de la Dra", and a
+	 * sentence ending on "Tor." is longer. The full stop of Chinese and
+	 * Japanese needs no space after it.
+	 *
+	 * @param {string} s
+	 * @return {string}
+	 */
+	function firstSentence( s ) {
+		var re = /([.!?])\s+["“„«»(\[]?(\S)|([。！？])/g,
+			// What can stand before a word, which is not part of it. Only
+			// that, as any script may follow: stripping all but the letters
+			// of a few left an Arabic word with none, as short as "St".
+			lead = /^[(\[{"'\u201e\u201c\u201d\u00ab\u00bb\u2018\u2019\u00bf\u00a1]+/,
+			m;
+		while ( ( m = re.exec( s ) ) !== null ) {
+			if ( insideQuotation( s.slice( 0, m.index ) ) ) {
+				continue;
+			}
+			if ( m[ 3 ] ) {
+				return s.slice( 0, m.index + ( m[ 3 ] === '。' ? 0 : 1 ) );
+			}
+			var next = m[ 2 ],
+				said = s.slice( 0, m.index ),
+				word = ( /(\S+)$/.exec( said ) || [ '', '' ] )[ 1 ]
+					.toLowerCase().replace( lead, '' );
+			if ( next !== next.toUpperCase() || /[0-9]/.test( next ) ||
+				( m[ 1 ] === '.' && ( word.length <= 1 || NOT_AN_END.indexOf( word ) !== -1 ||
+					/str$/.test( word ) || /\.$/.test( word ) || /\S\.\S/.test( word ) ||
+					/^[0-9]{1,3}$/.test( word ) ||
+					( word.length <= 3 && said.split( /\s+/ ).length < 5 ) ) ) ) {
+				continue;
+			}
+			return s.slice( 0, m.index + ( m[ 1 ] === '.' ? 0 : 1 ) );
+		}
+		return s;
+	}
+
+	/** The first n code units of a text, without half of a character. */
+	function cutText( s, n ) {
+		var cut = s.slice( 0, n );
+		return /[\ud800-\udbff]$/.test( cut ) ? cut.slice( 0, -1 ) : cut;
+	}
+
+	/** A shortened caption without the comma, or the "and", it was cut on. */
+	function withoutDanglingEnd( s ) {
+		var words = s.replace( /[\s,;:(\-]+$/, '' ).split( ' ' );
+		while ( words.length > 1 &&
+			DANGLING.indexOf( words[ words.length - 1 ].toLowerCase() ) !== -1 ) {
+			words.pop();
+		}
+		return words.join( ' ' ).replace( /[\s,;:(\-]+$/, '' );
+	}
+
+	/**
+	 * A caption made from a description, and how it was made.
+	 *
+	 * The first line of the description, all of it when it fits. A first
+	 * line that only quotes takes the line after it, and one that does not
+	 * finish takes the rest of its sentence from the next. A line longer than
+	 * a caption can be is cut where its first sentence ends, and failing that
+	 * at the last comma, semicolon, colon or bracket that fits, and failing
+	 * all of them at the last word that fits. A last full stop goes, as
+	 * captions on Commons carry none, and the first word is capitalised
+	 * unless it is written like iPhone. A template whose words are not known
+	 * gives no caption at all rather than one with a hole in it, unless the
+	 * first sentence is free of it.
+	 *
+	 * @param {string} text A description, markup and all
+	 * @param {string} [lang] The language it is in
+	 * @return {Object} { text, how }; how is 'whole', 'line', 'sentence',
+	 *  'clause', 'words', 'template', or '' when there is nothing to make one from
+	 */
+	function captionFromDescription( text, lang ) {
+		var lines = captionLines( text ),
+			quoted = [];
+		// A first line that only quotes is what the file shows, not what it
+		// is, and alone it reads as the uploader's own words. Of the 237
+		// descriptions tried, 36 opened with the slogans on placards, a line
+		// each, and said on the next line that it was a demonstration at the
+		// Brandenburg Gate. That line comes with them.
+		while ( lines.length > 1 && QUOTE_LINE.test( lines[ 0 ] ) ) {
+			quoted.push( lines.shift() );
+		}
+		// "Location:" alone, a line ending on "of" or "de", or a sentence
+		// broken across two lines, is not a line of its own.
+		while ( lines.length > 1 && ( /[,:;]$/.test( lines[ 0 ] ) ||
+			DANGLING.indexOf( lines[ 0 ].split( ' ' ).pop().toLowerCase() ) !== -1 ||
+			( !/[.!?。！？]$/.test( lines[ 0 ] ) &&
+				lines[ 1 ].charAt( 0 ) !== lines[ 1 ].charAt( 0 ).toUpperCase() ) ) ) {
+			lines.splice( 0, 2, lines[ 0 ] + ' ' + lines[ 1 ] );
+		}
+		var lead = quoted.length ? quoted.join( ' ' ) + ' ' : '',
+			body = lines[ 0 ] || '',
+			s = ( lead + body ).trim(),
+			how = lines.length > 1 ? 'line' : 'whole';
+		if ( !s ) {
+			return { text: '', how: '' };
+		}
+		if ( s.length > CAPTION_MAX || s.indexOf( UNREAD ) !== -1 ) {
+			// The placards stay whole, and the line after them is cut.
+			var first = firstSentence( body );
+			if ( first.length < body.length ) {
+				s = lead + first;
+				how = 'sentence';
+			}
+		}
+		if ( s.length > CAPTION_MAX ) {
+			var head = cutText( s, CAPTION_MAX + 1 ),
+				cut = Math.max( head.lastIndexOf( ', ' ), head.lastIndexOf( '; ' ),
+					head.lastIndexOf( ': ' ), head.lastIndexOf( ' (' ),
+					head.lastIndexOf( ' - ' ) );
+			if ( cut >= 40 ) {
+				s = withoutDanglingEnd( s.slice( 0, cut ) );
+				how = 'clause';
+			} else {
+				s = withoutDanglingEnd( head.slice( 0, Math.max( 0, head.lastIndexOf( ' ' ) ) ) ||
+					cutText( head, CAPTION_MAX ) );
+				how = 'words';
+			}
+		}
+		if ( s.indexOf( UNREAD ) !== -1 ) {
+			return { text: '', how: 'template' };
+		}
+		s = s.replace( /([^A-Z.])\.$/, '$1' ).replace( /。$/, '' ).trim();
+		var word = s.split( ' ' )[ 0 ],
+			// Turkish and Azerbaijani give a dotted i a dotted capital.
+			capital = ( lang === 'tr' || lang === 'az' ) && s.charAt( 0 ) === 'i' ?
+				'\u0130' : s.charAt( 0 ).toUpperCase();
+		// Only where one letter stays one. A "ß" becomes "SS", and a caption
+		// of 250 that starts with one would be refused for its length.
+		if ( capital.length === 1 && capital !== s.charAt( 0 ) &&
+			!/[A-Z]/.test( word.slice( 1 ) ) && !/:\/\/|^www\./i.test( word ) ) {
+			s = capital + s.slice( 1 );
+		}
+		return { text: s, how: how };
+	}
+
+	/**
+	 * The captions a file would be given, one per language of its description.
+	 *
+	 * A caption typed on the row wins over the one made from the description,
+	 * and an emptied one means no caption in that language. A page written by
+	 * hand gets none from here, since its fields, the caption among them, are
+	 * not on screen to be checked.
+	 *
+	 * @param {Object} meta
+	 * @return {Object[]} { lang, text, made, how, own }; made is the caption
+	 *  the description gives, text the one that would be written
+	 */
+	function fileCaptions( meta ) {
+		if ( !meta || ( meta.raw || '' ).trim() ) {
+			return [];
+		}
+		var own = ( meta.captions && typeof meta.captions === 'object' ) ? meta.captions : {},
+			// The list as stored rather than descriptionList(), which calls an
+			// entry with no language English. That entry is the reader's mark
+			// for a description kept as written, in whatever language it is in,
+			// and a caption in English made from it could be in Spanish.
+			list = Array.isArray( meta.descriptions ) && meta.descriptions.length ?
+				meta.descriptions : descriptionList( meta ),
+			seen = {},
+			out = [];
+		list.forEach( function ( item ) {
+			var lang = String( ( item && item.lang ) || '' ).trim().toLowerCase();
+			if ( !lang || seen[ lang ] ) {
+				return;
+			}
+			seen[ lang ] = true;
+			var made = captionFromDescription( String( ( item && item.text ) || '' ), lang ),
+				typed = Object.prototype.hasOwnProperty.call( own, lang ) &&
+					typeof own[ lang ] === 'string';
+			// One that could not be made keeps its line, which says why and
+			// takes one typed by hand.
+			if ( !typed && !made.text && made.how !== 'template' ) {
+				return;
+			}
+			out.push( {
+				lang: lang,
+				text: typed ? cutText( own[ lang ].replace( /\s+/g, ' ' ).trim(), CAPTION_MAX ) :
+					made.text,
+				made: made.text,
+				how: made.how,
+				own: typed
+			} );
+		} );
+		return out;
+	}
+
+	/**
+	 * The text of each language of a description, by its code.
+	 *
+	 * @param {Object} meta
+	 * @return {Object}
+	 */
+	function descriptionTexts( meta ) {
+		var out = {};
+		( Array.isArray( meta.descriptions ) && meta.descriptions.length ?
+			meta.descriptions : descriptionList( meta ) ).forEach( function ( item ) {
+			var lang = String( ( item && item.lang ) || '' ).trim().toLowerCase();
+			if ( lang && !Object.prototype.hasOwnProperty.call( out, lang ) ) {
+				out[ lang ] = String( item.text || '' );
+			}
+		} );
+		return out;
+	}
+
+	/**
+	 * The languages a copy or a preset writes, by the fields it writes.
+	 *
+	 * Every language for the descriptions, and the first for the description
+	 * alone, which is the box that shows it.
+	 *
+	 * @param {Object} meta Once written
+	 * @param {string[]} fields
+	 * @return {string[]}
+	 */
+	function writtenLanguages( meta, fields ) {
+		var now = Object.keys( descriptionTexts( meta ) );
+		return fields.indexOf( 'descriptions' ) !== -1 ? now :
+			fields.indexOf( 'description' ) !== -1 ? now.slice( 0, 1 ) : [];
+	}
+
+	/**
+	 * The captions of a file whose descriptions were just copied or set.
+	 *
+	 * Each language the copy wrote takes the caption typed for that same text
+	 * on the file it came from, or none, so that a caption corrected on one
+	 * file goes down with its description, also onto files that already read
+	 * the same. A language the copy took away takes its caption with it, and
+	 * the others are left as they were. A preset carries no typed caption, so
+	 * it only takes away the one typed for a text it changed, and a file it
+	 * leaves reading the same keeps its own. Found in reviews on 1 November
+	 * 2026, before this went live.
+	 *
+	 * @param {Object} target Metadata whose descriptions were just written
+	 * @param {Object} source The metadata or the preset they came from
+	 * @param {Object} before descriptionTexts() of the target before
+	 * @param {string[]} langs writtenLanguages() of the target
+	 * @param {boolean} fromFile Whether the source is a file, whose typed
+	 *  captions go with its descriptions
+	 */
+	function carryCaptions( target, source, before, langs, fromFile ) {
+		var from = descriptionTexts( source || {} ),
+			now = descriptionTexts( target ),
+			theirs = fromFile && source && source.captions &&
+				typeof source.captions === 'object' ? source.captions : {},
+			mine = target.captions && typeof target.captions === 'object' ?
+				target.captions : {};
+		Object.keys( before ).forEach( function ( lang ) {
+			if ( !Object.prototype.hasOwnProperty.call( now, lang ) ) {
+				delete mine[ lang ];
+			}
+		} );
+		langs.forEach( function ( lang ) {
+			if ( !fromFile && now[ lang ] === before[ lang ] ) {
+				return;
+			}
+			if ( from[ lang ] === now[ lang ] &&
+				Object.prototype.hasOwnProperty.call( theirs, lang ) ) {
+				mine[ lang ] = theirs[ lang ];
+			} else {
+				delete mine[ lang ];
+			}
+		} );
+		if ( Object.keys( mine ).length ) {
+			target.captions = mine;
+		} else {
+			delete target.captions;
+		}
+	}
+
+	/**
+	 * What to say under a caption, or nothing.
+	 *
+	 * @param {Object} c One of fileCaptions()
+	 * @return {string}
+	 */
+	function captionNote( c ) {
+		if ( c.own && !c.text ) {
+			return 'No caption in this language.';
+		}
+		if ( !c.own && c.how === 'template' ) {
+			return 'None is made from this description, as a template in it shows ' +
+				'words that cannot be known here. You can type one.';
+		}
+		if ( c.own && /\[\[|\{\{|<[a-z]/i.test( c.text ) ) {
+			return 'A caption is plain text, so links and templates show as typed.';
+		}
+		// A first sentence too, as a stop the rules took for the end of one
+		// can be an abbreviation they do not know, "Plaza Gral. San Martín".
+		if ( !c.own && ( c.how === 'sentence' || c.how === 'clause' || c.how === 'words' ) ) {
+			return 'Shortened from the description. Check that it still says ' +
+				'what the file shows.';
+		}
+		if ( c.text.length > CAPTION_EASY ) {
+			return 'Long for a caption, where about ' + CAPTION_EASY +
+				' characters is the usual advice.';
+		}
+		return '';
+	}
+
+	/**
+	 * What the row of a published file says about its captions, or nothing.
+	 *
+	 * They take an edit of their own after the upload, see writeStructured().
+	 *
+	 * @param {Object} job
+	 * @param {string} [go] Why they may be written now, see structuredGo
+	 * @param {boolean} [settled] Whether the settings page has been read
+	 * @param {string} [stopped] 'login' while the login is gone, 'tab' once
+	 *  another tab has taken the list over
+	 * @return {string}
+	 */
+	function captionsStatus( job, go, settled, stopped ) {
+		var want = job.structured;
+		if ( job.state !== STATES.DONE || !want || want.done ) {
+			return '';
+		}
+		if ( want.failed ) {
+			return 'The captions could not be saved (' + want.error + ').';
+		}
+		if ( stopped === 'login' ) {
+			return 'The captions wait for you to log in again.';
+		}
+		if ( stopped === 'tab' ) {
+			return 'The captions wait for this page to be reloaded, as another tab ' +
+				'has taken the list over.';
+		}
+		if ( !go ) {
+			return 'The captions were not saved before the page was closed.';
+		}
+		if ( go === 'published' && !settled ) {
+			return 'The captions wait, as your settings page could not be read.';
+		}
+		return want.error ? 'The captions are not saved yet (' + want.error +
+			'), and they will be tried again.' : 'Saving the captions\u2026';
+	}
+
 	// `used`, when given, is a list that each language code the text is
 	// wrapped in gets added to. wrappedLanguages() reads it.
 	function descriptionWikitext( meta, used ) {
@@ -5255,11 +5817,12 @@
 		// kept only the copied one, and the other two were gone for good once
 		// the Undo notice faded. Found 2026-10-16. Ticking the descriptions in
 		// every language is still how a whole list is copied.
-		var others = fields.indexOf( 'description' ) !== -1 &&
-			fields.indexOf( 'descriptions' ) === -1 &&
-			Array.isArray( job.meta.descriptions ) &&
-			!blankDescriptions( job.meta.descriptions ) ?
-			descriptionList( job.meta ).slice( 1 ) : [];
+		var textsBefore = descriptionTexts( job.meta ),
+			others = fields.indexOf( 'description' ) !== -1 &&
+				fields.indexOf( 'descriptions' ) === -1 &&
+				Array.isArray( job.meta.descriptions ) &&
+				!blankDescriptions( job.meta.descriptions ) ?
+				descriptionList( job.meta ).slice( 1 ) : [];
 		copyFields( job.meta, meta, fields );
 		syncDescriptionFields( job.meta, fields );
 		if ( others.length ) {
@@ -5267,6 +5830,9 @@
 			job.meta.descriptions = [ first ].concat( others.filter( function ( item ) {
 				return item.lang !== first.lang && item.text.trim();
 			} ) );
+		}
+		if ( fields.indexOf( 'description' ) !== -1 || fields.indexOf( 'descriptions' ) !== -1 ) {
+			carryCaptions( job.meta, meta, textsBefore, writtenLanguages( job.meta, fields ), true );
 		}
 		job.editedAt = Date.now();
 		// Location is one of the fields that can travel, and the stash holds
@@ -8234,6 +8800,9 @@
 			}
 			prestashJob( early );
 		}
+		// And the captions of what was published, files from before a reload
+		// included, one at a time.
+		pumpStructured();
 		updateSummary();
 		// Something may become eligible purely with the passage of time. A
 		// backoff expiring, or metadata that has settled. Waking says there is
@@ -8690,6 +9259,7 @@
 		// Unknown, not off, while the settings are on their way.
 		add( 'prestash', !settings ? 'unknown' : prestashWanted() ? 'on' : 'off' );
 		add( 'publishInOrder', orderWanted() ? 'on' : 'off' );
+		add( 'captions', !settings || settings.writeCaptions !== false ? 'on' : 'off' );
 		add( 'keepBytes', keepBytesWanted === null ? 'unknown' :
 			keepBytesWanted ? 'on' : 'off' );
 		add( 'downlink', conn.downlink ? conn.downlink + 'Mbit' : undefined );
@@ -8714,6 +9284,7 @@
 			concurrency: CONCURRENCY,
 			prestash: prestashWanted() ? 'on' : 'off',
 			publishInOrder: orderWanted() ? 'on' : 'off',
+			captions: !settings || settings.writeCaptions !== false ? 'on' : 'off',
 			keepBytes: keepBytesWanted === null ? 'unknown' : keepBytesWanted ? 'on' : 'off',
 			downlink: conn.downlink ? conn.downlink + 'Mbit' : undefined,
 			effectiveType: conn.effectiveType,
@@ -8756,6 +9327,309 @@
 		return false;
 	}
 
+	/* ------------------------------------ structured data, after publishing */
+
+	// When a caption that could not be saved is tried again. After the last
+	// try the row says so, and the file stays in the list.
+	var STRUCTURED_BACKOFF = [ 30000, 120000, 600000 ],
+		// How many times a moment's trouble is waited out, about an hour,
+		// before the row says the captions could not be saved and offers
+		// its button. An internal error of Commons that comes back every
+		// time would otherwise be waited on for as long as the page is open.
+		STRUCTURED_WAITS = 7,
+		structuredBusy = false,
+		structuredWake = null,
+		structuredWakeAt = 0,
+		// Which published files may have their captions written now, and why,
+		// in memory only: 'published' from this page, 'asked' by their button.
+		// A reload starts with none, so opening the tool writes nothing by
+		// itself, as CONTRIBUTING.md asks of every write. Found in review on
+		// 1 November 2026, before this went live: captions left over from an
+		// earlier visit were written the moment the workspace opened.
+		structuredGo = {};
+
+	/**
+	 * Whether a refusal is the moment's and not the captions': no answer,
+	 * too many edits, or Commons read-only for maintenance. These spend no
+	 * try, as they spend none of a publish. The review before this went live
+	 * found twelve minutes of them enough to leave a whole batch failed.
+	 *
+	 * @param {string} code
+	 * @return {boolean}
+	 */
+	function structuredTransient( code ) {
+		return code === 'http' || code === 'ratelimited' || code === 'readonly' ||
+			code === 'maxlag' || /^internal_api_error/.test( String( code ) );
+	}
+
+	/**
+	 * Whether a file went up over one already on Commons, as a new version
+	 * of it. The page stays as it was, and so do the captions on it.
+	 *
+	 * @param {Object} job
+	 * @return {boolean}
+	 */
+	function overExistingFile( job ) {
+		var warned = job.warnings || {};
+		return !!job.nameTaken || !!warned.exists || !!warned[ 'page-exists' ];
+	}
+
+	/**
+	 * Note what a file just published is still to be given in structured data.
+	 *
+	 * The captions are taken now, from the form it was published with, since a
+	 * published row cannot be edited and nothing later should change them.
+	 * Only for a page this publish created. A settings page not read yet does
+	 * not stop them being noted, and pumpStructured() asks it again before
+	 * anything is written.
+	 *
+	 * @param {Object} job
+	 */
+	function queueStructured( job ) {
+		if ( job.structured || overExistingFile( job ) ||
+			( settings && !settingsUnread && settings.writeCaptions === false ) ) {
+			return;
+		}
+		var labels = {};
+		fileCaptions( job.meta ).forEach( function ( c ) {
+			if ( c.text ) {
+				labels[ c.lang ] = c.text;
+			}
+		} );
+		if ( Object.keys( labels ).length ) {
+			job.structured = { labels: labels, tries: 0 };
+		}
+	}
+
+	/** Whether a published file is still to be given its captions. */
+	function structuredPending( job ) {
+		return job.state === STATES.DONE && !job.cancelled && !!job.structured &&
+			!job.structured.done && !job.structured.failed;
+	}
+
+	/**
+	 * Whether the tool is giving a published file its captions, by itself.
+	 *
+	 * Those published from this page, once the settings page has been read,
+	 * and those whose button was pressed, while the login lasts and this tab
+	 * holds the list. Any other file still to be given them waits on its
+	 * row, and its button says so.
+	 *
+	 * @param {Object} job
+	 * @return {boolean}
+	 */
+	function structuredWriting( job ) {
+		var go = structuredGo[ job.id ];
+		return structuredPending( job ) && !!go && !sessionLost && !upgradedElsewhere &&
+			( go === 'asked' || ( !!settings && !settingsUnread ) );
+	}
+
+	/**
+	 * What the button of a published file would write, since its form,
+	 * where the captions were shown, cannot be opened again.
+	 *
+	 * @param {Object} job
+	 * @return {string}
+	 */
+	function captionsTitle( job ) {
+		var labels = ( job.structured && job.structured.labels ) || {};
+		return 'Gives the file ' + Object.keys( labels ).map( function ( lang ) {
+			return 'the caption "' + labels[ lang ] + '" in ' + lang;
+		} ).join( ', ' ) + '.';
+	}
+
+	/** Whether a published file's captions wait for their button. */
+	function structuredWaiting( job ) {
+		return structuredHeld( job ) && !structuredWriting( job ) &&
+			!sessionLost && !upgradedElsewhere;
+	}
+
+	/**
+	 * Whether a published file stays in the list for its captions.
+	 *
+	 * While they are being saved, while they wait for their button, and
+	 * after they could not be saved, so that the row can say so. The sweep
+	 * that takes published files off the list leaves it.
+	 *
+	 * @param {Object} job
+	 * @return {boolean}
+	 */
+	function structuredHeld( job ) {
+		return job.state === STATES.DONE && !!job.structured && !job.structured.done;
+	}
+
+	/**
+	 * The button of a published file whose captions are not being written,
+	 * after a reload, an unread settings page or a failure. Pressing it is
+	 * the click that writes them, and it starts their tries afresh.
+	 *
+	 * @param {Object} job
+	 */
+	function askForCaptions( job ) {
+		if ( !structuredHeld( job ) ) {
+			return;
+		}
+		structuredGo[ job.id ] = 'asked';
+		job.structured.tries = 0;
+		delete job.structured.waits;
+		delete job.structured.failed;
+		delete job.structured.retryAt;
+		delete job.structured.error;
+		saveJob( job );
+		if ( rows[ job.id ] ) {
+			rows[ job.id ].refreshStatus();
+		}
+		pumpStructured();
+		// The bar counts the files that wait for this button.
+		updateSummary();
+	}
+
+	/**
+	 * Give the published files their captions, one at a time.
+	 *
+	 * Asked from pump() and from the button. Nothing is written while the
+	 * login is gone or another tab holds the queue. A file that failed waits
+	 * out its backoff, and a timer comes back for the soonest one.
+	 */
+	function pumpStructured() {
+		if ( structuredBusy || !api || sessionLost || upgradedElsewhere ) {
+			return;
+		}
+		// Switched off in Settings once they were noted: they go unwritten.
+		if ( settings && !settingsUnread && settings.writeCaptions === false ) {
+			jobs.forEach( function ( j ) {
+				if ( structuredHeld( j ) ) {
+					delete j.structured;
+					saveJob( j );
+					if ( rows[ j.id ] ) {
+						rows[ j.id ].refreshStatus();
+					}
+					tidySoon();
+				}
+			} );
+		}
+		var now = Date.now(),
+			waiting = jobs.filter( structuredWriting ),
+			job = waiting.filter( function ( j ) {
+				return !( j.structured.retryAt > now );
+			} )[ 0 ];
+		if ( !job ) {
+			var next = waiting.reduce( function ( soonest, j ) {
+				return Math.min( soonest, j.structured.retryAt || Infinity );
+			}, Infinity );
+			// A timer already set for a later file would leave this one
+			// waiting out the other's backoff.
+			if ( next < Infinity && ( !structuredWake || next < structuredWakeAt ) ) {
+				clearTimeout( structuredWake );
+				structuredWakeAt = next;
+				structuredWake = setTimeout( function () {
+					structuredWake = null;
+					pumpStructured();
+				}, Math.max( 0, next - now ) + 50 );
+			}
+			return;
+		}
+		structuredBusy = true;
+		writeStructured( job ).always( function () {
+			structuredBusy = false;
+			saveJob( job );
+			if ( rows[ job.id ] ) {
+				rows[ job.id ].refreshStatus();
+			}
+			tidySoon();
+			pumpStructured();
+			updateSummary();
+		} );
+	}
+
+	/**
+	 * Give one published file its captions.
+	 *
+	 * What the file already has is read first, and only a language it has no
+	 * caption in yet is written, so nothing a person or a bot put there in the
+	 * meantime is replaced. The same read gives the id of the file's
+	 * structured data, which the upload does not answer with.
+	 *
+	 * @param {Object} job
+	 * @return {jQuery.Promise} Settled either way
+	 */
+	function writeStructured( job ) {
+		var want = job.structured,
+			written = [];
+		return api.get( {
+			action: 'wbgetentities',
+			sites: 'commonswiki',
+			titles: 'File:' + ( job.pageTitle || job.meta.filename ),
+			props: 'labels'
+		} ).then( function ( data ) {
+			var entities = ( data && data.entities ) || {},
+				ids = Object.keys( entities ),
+				entity = ids.length === 1 ? entities[ ids[ 0 ] ] : null;
+			// No id means the page cannot be read yet, which a file a few
+			// seconds old sometimes cannot be. It is asked again later.
+			if ( !entity || !/^M\d+$/.test( entity.id || '' ) ) {
+				return $.Deferred().reject( 'notyet' ).promise();
+			}
+			var have = entity.labels || {},
+				labels = {};
+			Object.keys( want.labels ).forEach( function ( lang ) {
+				if ( !have[ lang ] ) {
+					labels[ lang ] = { language: lang, value: want.labels[ lang ] };
+					written.push( lang );
+				}
+			} );
+			if ( !written.length ) {
+				return 'nothing to add';
+			}
+			return api.postWithEditToken( {
+				action: 'wbeditentity',
+				id: entity.id,
+				data: JSON.stringify( { labels: labels } ),
+				summary: job.meta.comment || 'Batch upload'
+			} );
+		} ).then( function () {
+			want.done = true;
+			delete want.error;
+			delete want.retryAt;
+			logEvent( 'captions saved', { languages: written.join( ' ' ) || 'none needed' },
+				job.meta.filename );
+		}, function ( code, result ) {
+			// The login is gone, not the captions. No try is spent, and they
+			// go once it is back, with everything else.
+			if ( sessionCode( code ) ) {
+				want.error = 'you are no longer logged in';
+				sessionDied( null );
+				return;
+			}
+			want.error = code === 'notyet' ? 'the file page could not be read yet' :
+				code === 'http' ? 'Commons did not answer' :
+					plainWikitext( ( result && result.error && result.error.info ) || '' ) ||
+						String( code );
+			if ( structuredTransient( code ) ) {
+				want.waits = ( want.waits || 0 ) + 1;
+				if ( want.waits > STRUCTURED_WAITS ) {
+					want.failed = true;
+					delete want.retryAt;
+				} else {
+					want.retryAt = Date.now() + STRUCTURED_BACKOFF[
+						Math.min( want.waits, STRUCTURED_BACKOFF.length ) - 1 ];
+				}
+				logEvent( 'captions not saved yet', { error: want.error, waits: want.waits },
+					job.meta.filename );
+				return;
+			}
+			want.tries = ( want.tries || 0 ) + 1;
+			if ( want.tries > STRUCTURED_BACKOFF.length ) {
+				want.failed = true;
+				delete want.retryAt;
+			} else {
+				want.retryAt = Date.now() + STRUCTURED_BACKOFF[ want.tries - 1 ];
+			}
+			logEvent( 'captions not saved', { error: want.error, tries: want.tries },
+				job.meta.filename );
+		} );
+	}
+
 	function setState( job, state ) {
 		if ( job.cancelled ) {
 			return;                          // the row is gone, do not resurrect it
@@ -8773,6 +9647,11 @@
 			tidySoon();                      // it is finished, so it can go
 			// By id, so a file told twice that it is published counts once.
 			publishedThisRun[ job.id ] = true;
+			// And its captions, which the sweep armed above, being a timer,
+			// waits for. See structuredHeld(). Published from this page, they
+			// are written without being asked again.
+			queueStructured( job );
+			structuredGo[ job.id ] = 'published';
 		}
 		logHeader();
 		logEvent( 'state ' + state, {
@@ -10738,6 +11617,9 @@
 			// Whether the language templates of a description are published in
 			// alphabetical order rather than in the order they were written.
 			sortLanguages: false,
+			// Whether a published file is given a caption in each language of
+			// its description. See captionFromDescription().
+			writeCaptions: true,
 			// The strip of categories this batch already uses, offered back as
 			// buttons under the Categories field.
 			reuseCategories: true,
@@ -10788,7 +11670,7 @@
 			return out;
 		}
 		[ 'showLog', 'showNearby', 'showAllFields',
-			'reuseCategories', 'sortLanguages', 'keepBytes', 'licensesSeeded',
+			'reuseCategories', 'sortLanguages', 'writeCaptions', 'keepBytes', 'licensesSeeded',
 			'prestash', 'publishInOrder', 'tidyPublished' ].forEach( function ( key ) {
 				if ( typeof stored[ key ] === 'boolean' ) {
 					out[ key ] = stored[ key ];
@@ -11140,7 +12022,7 @@
 		tidyTimer = setTimeout( function () {
 			tidyTimer = null;
 			var done = jobs.filter( function ( j ) {
-				return j.state === STATES.DONE && !settingP18( j );
+				return j.state === STATES.DONE && !settingP18( j ) && !structuredHeld( j );
 			} );
 			if ( done.length && dialog && dialog.clearButton ) {
 				logEvent( 'taking published files off the list', { files: done.length } );
@@ -11483,7 +12365,8 @@
 	 * @return {string[]} the keys that were written
 	 */
 	function applyPreset( meta, preset ) {
-		var written = [];
+		var written = [],
+			textsBefore = descriptionTexts( meta );
 		Object.keys( ( preset && preset.meta ) || {} ).forEach( function ( key ) {
 			var allowed = COPYABLE.some( function ( field ) {
 				return field.key === key;
@@ -11505,6 +12388,9 @@
 			written.push( key );
 		} );
 		syncDescriptionFields( meta, written );
+		if ( written.indexOf( 'description' ) !== -1 || written.indexOf( 'descriptions' ) !== -1 ) {
+			carryCaptions( meta, preset.meta, textsBefore, writtenLanguages( meta, written ), false );
+		}
 		return written;
 	}
 
@@ -11556,7 +12442,8 @@
 		if ( keys.indexOf( 'description' ) !== -1 ||
 			keys.indexOf( 'descriptions' ) !== -1 ||
 			keys.indexOf( 'lang' ) !== -1 ) {
-			[ 'description', 'descriptions', 'lang' ].forEach( function ( key ) {
+			// And the captions, which follow them, see carryCaptions().
+			[ 'description', 'descriptions', 'lang', 'captions' ].forEach( function ( key ) {
 				if ( keys.indexOf( key ) === -1 ) {
 					keys.push( key );
 				}
@@ -12209,6 +13096,13 @@
 			pump();
 		} );
 
+		this.saveCaptions = new OO.ui.ButtonWidget( {
+			label: 'Save the captions', framed: false
+		} );
+		this.saveCaptions.on( 'click', function () {
+			askForCaptions( job );
+		} );
+
 		this.force = new OO.ui.ButtonWidget( {
 			label: 'Publish anyway', flags: [ 'progressive' ],
 			title: 'Commons asked before publishing this one. Pressing this ' +
@@ -12240,8 +13134,8 @@
 		// hundred rows, that is the difference between aiming and not aiming.
 		this.$actions = $( '<div>' ).addClass( 'cbu-actions-col' ).append(
 			this.check.$element, this.toggle.$element, this.copyDown.$element,
-			this.locate.$element, this.retry.$element, this.force.$element,
-			this.remove.$element
+			this.locate.$element, this.retry.$element, this.saveCaptions.$element,
+			this.force.$element, this.remove.$element
 		);
 		// The tag says which preset this file carries, and pressing it is how
 		// you give it one. Reported 2026-09-20: a preset was applied either by
@@ -12690,6 +13584,8 @@
 		if ( !settings ) {
 			return;
 		}
+		// Captions switched on or off in Settings show or hide the field.
+		this.drawCaptions();
 		if ( this.nearbyToggle ) {
 			this.nearbyToggle.toggle( settings.showNearby !== false &&
 				!!jobCoords( this.job ) );
@@ -13239,6 +14135,19 @@
 			notes.push( 'Stopped, and the reason is no longer recorded. ' +
 				'Press Retry to find out whether it still applies.' );
 		}
+		var captionsNote = captionsStatus( job, structuredGo[ job.id ],
+				!!settings && !settingsUnread,
+				sessionLost ? 'login' : upgradedElsewhere ? 'tab' : '' ),
+			// Saving is news about the file, not something wrong with it.
+			captionsNews = !!captionsNote && structuredWriting( job );
+		if ( captionsNote ) {
+			notes.push( captionsNote );
+		}
+		this.saveCaptions.toggle( structuredWaiting( job ) )
+			.setTitle( captionsTitle( job ) );
+		// A name found taken can turn the file into a new version, which
+		// keeps the captions it has.
+		this.drawCaptions();
 		if ( job.state === STATES.DONE ) {
 			this.progress.$element.hide();
 		}
@@ -13270,7 +14179,7 @@
 		// once, and a hundred and forty announcements would be worse than the
 		// noise they replaced.
 		this.panel.$element
-			.attr( 'aria-invalid', notes.length ? 'true' : null )
+			.attr( 'aria-invalid', notes.length > ( captionsNews ? 1 : 0 ) ? 'true' : null )
 			.attr( 'aria-describedby', shared ? 'cbu-shared-problem' : null );
 		// "A file with this name was deleted before" is worth looking into
 		// rather than waving through: it is how a copyright violation comes
@@ -13366,6 +14275,119 @@
 		}
 		this.body.$element.toggle( !!expanded );
 		refreshCollapseAll();
+	};
+
+	/**
+	 * Draw the Caption field from the descriptions and what was typed in it.
+	 *
+	 * A line per language of the description, kept from one drawing to the
+	 * next rather than made again, so that typing a description does not take
+	 * the caret out of a caption, and moved only when the languages change
+	 * order, since moving a box takes the caret out of it too.
+	 */
+	Row.prototype.drawCaptions = function () {
+		if ( !this.built || !this.captionField ) {
+			return;
+		}
+		var row = this,
+			captions = fileCaptions( this.job.meta ),
+			live = {};
+		captions.forEach( function ( c ) {
+			live[ c.lang ] = c;
+		} );
+		Object.keys( this.capRows ).forEach( function ( lang ) {
+			if ( !live[ lang ] ) {
+				row.capRows[ lang ].$element.remove();
+				delete row.capRows[ lang ];
+			}
+		} );
+		var shown = this.$capList.children().get(),
+			wanted = captions.map( function ( c ) {
+				var entry = row.capRows[ c.lang ] || row.addCaptionLine( c.lang );
+				entry.draw( c );
+				return entry.$element[ 0 ];
+			} );
+		if ( wanted.some( function ( el, i ) {
+			return shown[ i ] !== el;
+		} ) ) {
+			wanted.forEach( function ( el ) {
+				row.$capList.append( el );
+			} );
+		}
+		this.captionField.toggle( captions.length > 0 && !overExistingFile( this.job ) &&
+			( !settings || settings.writeCaptions !== false ) );
+	};
+
+	/**
+	 * One line of the Caption field, for one language.
+	 *
+	 * @param {string} lang
+	 * @return {Object} The line, with draw( caption ) to show one
+	 */
+	Row.prototype.addCaptionLine = function ( lang ) {
+		var row = this,
+			job = this.job,
+			entry = {
+				code: new OO.ui.LabelWidget( { label: lang, classes: [ 'cbu-cap-lang' ] } ),
+				// One line of text, shown wrapped, as a shortened caption is
+				// there to be read whole and checked.
+				input: new OO.ui.MultilineTextInputWidget( { maxLength: CAPTION_MAX,
+					rows: 1, autosize: true, allowLinebreaks: false,
+					classes: [ 'cbu-cap-input' ] } ),
+				count: new OO.ui.LabelWidget( { label: '', classes: [ 'cbu-cap-count' ] } ),
+				back: new OO.ui.ButtonWidget( { icon: 'undo', framed: false,
+					title: 'Take the caption from the description again' } ),
+				$note: $( '<div>' ).addClass( 'cbu-field-problem' ).hide(),
+				drawing: false,
+				made: ''
+			};
+		entry.input.on( 'change', function () {
+			if ( entry.drawing ) {
+				return;
+			}
+			var meta = job.meta,
+				value = entry.input.getValue();
+			meta.captions = meta.captions && typeof meta.captions === 'object' ?
+				meta.captions : {};
+			// Typed back to what the description gives, it follows the
+			// description again.
+			if ( value.trim() === entry.made ) {
+				delete meta.captions[ lang ];
+			} else {
+				meta.captions[ lang ] = value;
+			}
+			job.editedAt = Date.now();
+			saveJob( job );
+			row.drawCaptions();
+		} );
+		entry.back.on( 'click', function () {
+			if ( job.meta.captions ) {
+				delete job.meta.captions[ lang ];
+			}
+			job.editedAt = Date.now();
+			saveJob( job );
+			row.drawCaptions();
+		} );
+		entry.$element = $( '<div>' ).addClass( 'cbu-desc-row' ).append(
+			$( '<div>' ).addClass( 'cbu-desc-line' ).append( entry.code.$element,
+				entry.input.$element, entry.count.$element, entry.back.$element ),
+			entry.$note
+		);
+		entry.draw = function ( c ) {
+			entry.made = c.made;
+			// Not under the caret, where what is being typed stays as typed.
+			if ( entry.input.getValue() !== c.text && !entry.input.$input.is( ':focus' ) ) {
+				entry.drawing = true;
+				entry.input.setValue( c.text );
+				entry.drawing = false;
+			}
+			entry.count.setLabel( c.text.length + '/' + CAPTION_MAX );
+			entry.back.toggle( c.own );
+			var note = captionNote( c );
+			entry.$note.text( note ).toggle( !!note );
+		};
+		this.capRows[ lang ] = entry;
+		return entry;
 	};
 
 	Row.prototype.buildForm = function () {
@@ -13509,6 +14531,8 @@
 			saveJob( job );
 			row.refreshStatus();
 			row.refreshPreview();
+			// The captions are made from what was just typed.
+			row.drawCaptions();
 			pump();
 		}
 
@@ -14046,6 +15070,25 @@
 
 		var spec2 = templateSpec( templateFor( job ) );
 
+		// One caption per language of the description, see fileCaptions().
+		// Its lines are kept from one drawing to the next, see drawCaptions().
+		this.$capList = $( '<div>' ).addClass( 'cbu-desc-list' );
+		this.capRows = {};
+		this.fCaption = new OO.ui.Widget( { classes: [ 'cbu-desc-wrap' ] } );
+		this.fCaption.$element.append( this.$capList );
+		var captionHelp = 'A short line in each language of the description, ' +
+			'given to the file as its caption once it is published. It is the ' +
+			'first line of the description, all of it when it fits in 250 ' +
+			'characters and otherwise cut where its first sentence ends or at a ' +
+			'comma, and it follows the description until you change it here. A ' +
+			'caption cannot hold links or templates, and like every caption on ' +
+			'Commons it is published under CC0. A page written by hand, or a new ' +
+			'version of a file already on Commons, gets no caption from here, ' +
+			'and Settings can switch captions off.';
+		this.captionField = helpOnHover( new OO.ui.FieldLayout( this.fCaption, {
+			label: 'Caption', align: 'top', classes: [ 'cbu-wide' ], help: captionHelp } ),
+		captionHelp );
+
 		// What actually changes from one file to the next.
 		this.fieldset = new OO.ui.FieldsetLayout( {
 			classes: [ 'cbu-fields' ],
@@ -14055,6 +15098,7 @@
 					label: 'Description', align: 'top', classes: [ 'cbu-wide' ],
 					help: 'The small box is the language code. Add a line for ' +
 						'each language this file is described in.' } ),
+				this.captionField,
 				this.catsField,
 				this.dateField
 			]
@@ -14419,6 +15463,7 @@
 			)
 		);
 		this.built = true;
+		this.drawCaptions();
 		this.applyMode();
 		this.updateNearbyVisibility();
 		this.renderCategoriesUsed( catsUsedList );
@@ -15557,7 +16602,8 @@
 		if ( kept.some( function ( key ) {
 			return key === 'description' || key === 'descriptions' || key === 'lang';
 		} ) ) {
-			[ 'description', 'descriptions', 'lang' ].forEach( function ( key ) {
+			// And the captions, which follow them, see carryCaptions().
+			[ 'description', 'descriptions', 'lang', 'captions' ].forEach( function ( key ) {
 				if ( kept.indexOf( key ) === -1 ) {
 					kept.push( key );
 				}
@@ -16246,10 +17292,20 @@
 		} );
 		var unbound = 0, undescribed = 0, heldNames = 0, refused = 0, unlicensed = 0,
 			heldTemplates = 0, heldSettings = 0,
+			// Published files whose captions are not saved yet, which the
+			// button that clears published files leaves in the list, and of
+			// them those that wait for their button.
+			heldCaptions = 0, waitingCaptions = 0,
 			// Of the files sent ahead of time, those that wait for a description.
 			sentUndescribed = { uploading: 0, stashed: 0 };
 		jobs.forEach( function ( j ) {
 			count[ j.state ] = ( count[ j.state ] || 0 ) + 1;
+			if ( structuredHeld( j ) ) {
+				heldCaptions++;
+				if ( structuredWaiting( j ) ) {
+					waitingCaptions++;
+				}
+			}
 			if ( !blobs[ j.id ] && j.state !== STATES.DONE && !fullyStashed( j ) ) {
 				unbound++;
 			}
@@ -16367,10 +17423,15 @@
 				'remembered. This asks the browser for them back, once, for the ' +
 				'whole batch.' );
 		}
+		if ( dialog.captionsButton ) {
+			dialog.captionsButton.toggle( waitingCaptions > 0 );
+			dialog.captionsButton.setLabel( 'Save the captions of ' +
+				plural( waitingCaptions, 'published file' ) );
+		}
 		if ( dialog.tidyButton ) {
-			dialog.tidyButton.toggle( count.done > 0 );
-			dialog.tidyButton.setLabel( 'Remove ' + plural( count.done, 'published file' ) +
-				' from this list' );
+			dialog.tidyButton.toggle( count.done - heldCaptions > 0 );
+			dialog.tidyButton.setLabel( 'Remove ' +
+				plural( count.done - heldCaptions, 'published file' ) + ' from this list' );
 			dialog.tidyButton.setTitle( 'They stay on Commons. This only clears ' +
 				'the queue of work that is finished.' );
 		}
@@ -17022,6 +18083,14 @@
 		// Published rows used to be removable only through a menu entry two
 		// levels down, and not at all one by one, so a list that had done its
 		// job stayed on screen for ever.
+		// One press for every file whose captions wait for their button, so a
+		// batch interrupted by a reload is not a click per row.
+		dlg.captionsButton = new OO.ui.ButtonWidget( { flags: [ 'progressive' ] } );
+		dlg.captionsButton.toggle( false );
+		dlg.captionsButton.on( 'click', function () {
+			jobs.filter( structuredWaiting ).forEach( askForCaptions );
+		} );
+
 		dlg.tidyButton = new OO.ui.ButtonWidget( { icon: 'checkAll' } );
 		dlg.tidyButton.toggle( false );
 		dlg.tidyButton.on( 'click', function () {
@@ -18757,8 +19826,12 @@
 		dlg.clearButton.on( 'click', function ( sweeping ) {
 			// Only the automatic sweep says `sweeping`, and only it spares a
 			// row that is still being used to set P18.
+			// Neither leaves a file whose captions are not saved, which would
+			// otherwise lose them without a word. It goes once they are, or
+			// from the bin on its own row.
 			var gone = jobs.filter( function ( j ) {
-				return j.state === STATES.DONE && !( sweeping && settingP18( j ) );
+				return j.state === STATES.DONE && !structuredHeld( j ) &&
+					!( sweeping && settingP18( j ) );
 			} );
 			gone.forEach( function ( j ) {
 				// Marked before the record goes: saveJob refuses a cancelled
@@ -18858,6 +19931,7 @@
 			showAllFields = new OO.ui.CheckboxInputWidget(),
 			reuseCats = new OO.ui.CheckboxInputWidget(),
 			sortLangs = new OO.ui.CheckboxInputWidget(),
+			captionsBox = new OO.ui.CheckboxInputWidget(),
 			showNearby = new OO.ui.CheckboxInputWidget(),
 			keepBytesBox = new OO.ui.CheckboxInputWidget(),
 			prestashBox = new OO.ui.CheckboxInputWidget(),
@@ -18990,6 +20064,7 @@
 			showAllFields.setSelected( !!settings.showAllFields );
 			reuseCats.setSelected( settings.reuseCategories !== false );
 			sortLangs.setSelected( !!settings.sortLanguages );
+			captionsBox.setSelected( settings.writeCaptions !== false );
 			showNearby.setSelected( settings.showNearby !== false );
 			keepBytesBox.setSelected( settings.keepBytes !== false );
 			prestashBox.setSelected( settings.prestash !== false );
@@ -19031,6 +20106,7 @@
 			settings.showAllFields = showAllFields.isSelected();
 			settings.reuseCategories = reuseCats.isSelected();
 			settings.sortLanguages = sortLangs.isSelected();
+			settings.writeCaptions = captionsBox.isSelected();
 			settings.showNearby = showNearby.isSelected();
 			settings.keepBytes = keepBytesBox.isSelected();
 			settings.prestash = prestashBox.isSelected();
@@ -19110,7 +20186,7 @@
 			}, now ? 0 : 2000 );
 		}
 
-		[ themeInput, showLog, showAllFields, reuseCats, sortLangs, showNearby,
+		[ themeInput, showLog, showAllFields, reuseCats, sortLangs, captionsBox, showNearby,
 			keepBytesBox, prestashBox, inOrderBox, tidyBox, chunkInput
 			]
 			.forEach( function ( widget ) {
@@ -19304,6 +20380,16 @@
 						'the page reads the same way every time. Left off ' +
 						'because the first language is often chosen on ' +
 						'purpose, usually the language of the place.'
+				} ),
+				new OO.ui.FieldLayout( captionsBox, {
+					label: 'A caption in each language, taken from the description',
+					align: 'inline', classes: [ 'cbu-opt' ],
+					help: 'Once a file is published, it is given a caption in ' +
+						'each language of its description, which is the short ' +
+						'line Commons shows on the file page and uses in its ' +
+						'search. The Caption field of each file shows what ' +
+						'will be written and can be changed there. Untick this ' +
+						'to publish files without captions.'
 				} ),
 				new OO.ui.FieldLayout( showNearby, {
 					label: 'Nearby subjects with no image', align: 'inline',
@@ -19738,7 +20824,7 @@
 			bar.$element,
 			$( '<div>' ).addClass( 'cbu-rescue' ).append(
 				dlg.reconnectButton.$element, dlg.findButton.$element,
-				dlg.tidyButton.$element
+				dlg.captionsButton.$element, dlg.tidyButton.$element
 			),
 			$( '<div>' ).addClass( 'cbu-summary' ).append( dlg.summary.$element ),
 			dlg.$stickyPanels
@@ -19977,6 +21063,13 @@
 		'.cbu-desc-row .cbu-desc-lang{flex:0 0 9em}',
 		'.cbu-desc-row .cbu-desc-lang input{text-align:center}',
 		'.cbu-desc-row .oo-ui-multilineTextInputWidget{flex:1 1 auto}',
+		// A caption line, its language where the description's language box is.
+		// The 8px is the margin OOUI gives that box.
+		'.cbu-desc-row .cbu-cap-lang{flex:0 0 9em;margin-right:8px;text-align:center;' +
+			'padding-top:.45em}',
+		'.cbu-desc-row .cbu-cap-input{flex:1 1 auto;width:auto;max-width:none}',
+		'.cbu-desc-row .cbu-cap-count{flex:0 0 auto;font-size:.85em;padding-top:.6em;' +
+			'color:var(--color-subtle,#54595d)}',
 		'.cbu-date-group{display:flex;gap:.4em;align-items:flex-start}',
 		'.cbu-date-group .oo-ui-textInputWidget{flex:1 1 auto;max-width:22em}',
 		'.cbu-date-group .oo-ui-popupButtonWidget{flex:0 0 auto}',
@@ -20488,8 +21581,11 @@
 		// then pure obstruction.
 		if ( onWorkspacePage() ) {
 			window.addEventListener( 'beforeunload', function ( e ) {
+				// And while captions are being saved, which a closed page
+				// leaves for a button on each row.
 				if ( jobs.some( function ( j ) {
-					return j.state === STATES.UPLOADING || j.state === STATES.PUBLISHING;
+					return j.state === STATES.UPLOADING || j.state === STATES.PUBLISHING ||
+						structuredWriting( j );
 				} ) ) {
 					e.preventDefault();
 					e.returnValue = '';
@@ -20686,6 +21782,10 @@
 					job.error = null;
 					job.pageTitle = job.meta.filename;
 					job.state = STATES.DONE;
+					// Its captions as well, which setState() would have asked
+					// for. Noted only: found on opening the tool, they wait on
+					// the row for their button.
+					queueStructured( job );
 					// The copy in the browser has done its job, as setState()
 					// says of every published file.
 					if ( job.stored ) {
@@ -20798,6 +21898,17 @@
 			parseSettings: parseSettings,
 			descriptionWikitext: descriptionWikitext,
 			descriptionList: descriptionList,
+			captionLines: captionLines,
+			captionFromDescription: captionFromDescription,
+			fileCaptions: fileCaptions,
+			captionNote: captionNote,
+			carryCaptions: carryCaptions,
+			captionsStatus: captionsStatus,
+			writtenLanguages: writtenLanguages,
+			cutText: cutText,
+			descriptionTexts: descriptionTexts,
+			CAPTION_MAX: CAPTION_MAX,
+			CAPTION_EASY: CAPTION_EASY,
 			hasDescription: hasDescription,
 			blankDescriptions: blankDescriptions,
 			presetLanguage: presetLanguage,
