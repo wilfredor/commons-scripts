@@ -3237,10 +3237,14 @@
         // erased by the save, with the result template then recording the
         // wrong count. Every other writer in this file pins its edit; this one
         // did not.
+        // It is pinned with baserevid and no basetimestamp, as Confirm's save
+        // is (saveConfirmedResult). With basetimestamp MediaWiki ignores a
+        // conflict with the same account, so an edit from another tab in the
+        // moment between the read and the save would be replaced.
         readWikitext( entry.nomPage, opts.api ).then( function ( fresh ) {
             if ( !fresh.exists ) { fail( new Error( 'Nomination page vanished.' ) ); return; }
             if ( fresh.text !== entry.wikitext ) {
-                fail( new Error( 'The nomination changed since this page was loaded,' +
+                fail( new Error( 'The nomination changed since this page was loaded, ' +
                     'most likely a new vote. Nothing was written. Reload and close again so ' +
                     'the tally includes it.' ) );
                 return;
@@ -3255,7 +3259,7 @@
                     ' via [[User:Wilfredor/fpc-archiver.js|fpc-archiver.js]]',
                 nocreate: 1,
                 assert: 'user',
-                basetimestamp: fresh.timestamp
+                baserevid: fresh.revid
             } ) ).then( onSaved, fail );
         }, fail );
 
@@ -3346,8 +3350,11 @@
         }
 
         function fail( e ) {
-            var msg = ( e && e.error && e.error.info ) || JSON.stringify( e );
-            mw.notify( 'Archive failed: ' + msg, { type: 'error', autoHide: false } );
+            // An Error's message is not one of its enumerable properties, so
+            // JSON.stringify gives "{}" for it. That was all a closer saw when
+            // the nomination had changed since the page loaded.
+            var msg = ( e && e.error && e.error.info ) || ( e && e.message ) || JSON.stringify( e );
+            mw.notify( 'Close failed: ' + msg, { type: 'error', autoHide: false } );
             if ( submit ) { submit.disabled = false; submit.textContent = 'Apply close'; }
             if ( cancel ) cancel.disabled = false;
             if ( opts.onDone ) opts.onDone( e );

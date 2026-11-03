@@ -2072,6 +2072,25 @@ test( 'a nomination that changed since the page loaded is offered nothing until 
     assert.deepStrictEqual( V.headingActions( waiting ), { close: false, archive: false, confirm: false } );
 } );
 
+test( 'the Close save names the revision it compared with, not its timestamp', function () {
+    // The same rule as Confirm's save, for the other whole-page save of a
+    // nomination. doSaveClose works on the panel and is not exported, so
+    // this reads its source. With a basetimestamp, MediaWiki would ignore an
+    // edit by the same account between the read and the save.
+    var src = require( 'fs' ).readFileSync(
+            path.join( __dirname, '..', 'src', 'fpc-archiver.js' ), 'utf8' ),
+        start = src.indexOf( 'function doSaveClose(' ),
+        end = src.indexOf( '\n    function ', start + 1 ),
+        body = src.slice( start, end );
+    assert.ok( start > 0 && end > start, 'doSaveClose not found' );
+    assert.ok( /readWikitext\( entry\.nomPage, opts\.api \)/.test( body ), 'the page is not read again' );
+    assert.ok( /baserevid: fresh\.revid/.test( body ), 'the save does not name the revision it read' );
+    assert.strictEqual( body.indexOf( 'basetimestamp:' ), -1, 'the save sends a basetimestamp' );
+    // What a refusal says has to reach the closer. JSON.stringify of an Error
+    // is "{}", and that was the whole notice.
+    assert.ok( /\|\| \( e && e\.message \) \|\|/.test( body ), 'the failure notice drops the message of an Error' );
+} );
+
 test( 'the Confirm panel saves only through the pinned path', function () {
     // A mechanical guard. A save sent from the panel itself would skip the
     // read that the tests above rely on, and none of them would notice; nor
