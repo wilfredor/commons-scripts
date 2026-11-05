@@ -2109,6 +2109,322 @@ test( 'the Confirm panel saves only through the pinned path', function () {
         'the panel does not save through saveConfirmedResult, with the text it was drawn from first' );
 } );
 
+/* ---------------- voting eligibility ---------------- */
+group( 'Who may vote, judged at the time of the vote' );
+
+var E = lib.eligibility;
+var DAY = 86400000;
+var T = function ( iso ) { return Date.parse( iso ); };
+// A hundred edits, one a day from `first`, oldest first, as usercontribs
+// lists them with ucdir=newer.
+function hundredEdits( first ) {
+    var out = [];
+    for ( var i = 0; i < 100; i++ ) out.push( T( first ) + i * DAY );
+    return out;
+}
+
+test( 'the hundred edits are counted outside user and talk pages', function () {
+    var formatted = { '-2': 'Media', '-1': 'Special', '0': '', '1': 'Talk', '2': 'User', '3': 'User talk',
+        '4': 'Commons', '5': 'Commons talk', '6': 'File', '14': 'Category', '100': 'Creator', '101': 'Creator talk' };
+    assert.deepStrictEqual( E.qualifyingNamespaces( formatted ), [ 0, 4, 6, 14, 100 ] );
+    // Without wgFormattedNamespaces, Commons' own list, with neither User nor any talk namespace.
+    var fallback = E.qualifyingNamespaces( null );
+    assert.ok( fallback.indexOf( 0 ) >= 0 && fallback.indexOf( 6 ) >= 0 );
+    assert.ok( fallback.every( function ( n ) { return n !== 2 && n % 2 === 0; } ) );
+} );
+
+test( 'an account qualifies at its hundredth such edit or on its tenth day, whichever is later', function () {
+    var reg = T( '2026-06-03T08:00:00Z' );
+    assert.strictEqual( E.eligibleSince( reg, hundredEdits( '2026-06-03T09:00:00Z' ).slice( 0, 99 ) ), null );
+    var slow = hundredEdits( '2026-06-03T09:00:00Z' );
+    assert.strictEqual( E.eligibleSince( reg, slow ), slow[ 99 ] );
+    // A hundred edits on the first day still wait for the tenth.
+    var fast = [];
+    for ( var i = 0; i < 100; i++ ) fast.push( reg + i * 60000 );
+    assert.strictEqual( E.eligibleSince( reg, fast ), reg + 10 * DAY );
+    // Accounts older than registration dates have none.
+    assert.strictEqual( E.eligibleSince( null, slow ), slow[ 99 ] );
+} );
+
+test( 'a busy account a year old is taken as eligible without counting its edits', function () {
+    var reg = T( '2025-01-01T00:00:00Z' );
+    assert.strictEqual( E.isLongStanding( 1000, reg, reg + 365 * DAY ), true );
+    assert.strictEqual( E.isLongStanding( 1000, reg, reg + 364 * DAY ), false );
+    assert.strictEqual( E.isLongStanding( 999, reg, reg + 900 * DAY ), false );
+    assert.strictEqual( E.isLongStanding( 1000, null, reg ), true );
+    assert.strictEqual( E.isLongStanding( 999, null, reg ), false );
+} );
+
+test( 'REGRESSION: a vote cast before the account qualified is struck, though it qualifies now', function () {
+    // An account cast 13 votes in August 2026 and reached a hundred edits
+    // outside user and talk pages on 8 September. The old check read its
+    // edit count on the day of the close, 221, and counted all of them.
+    var facts = { registration: T( '2022-09-20T05:27:12Z' ), editcount: 221, qualifying: 100,
+        eligibleSince: T( '2026-09-08T09:57:53Z' ) };
+    var early = E.voteProblem( { signer: 'X', sigTime: T( '2026-08-20T10:00:00Z' ) }, facts );
+    assert.ok( early && /not yet eligible when this vote was cast \(eligible from 2026-09-08 09:57 UTC\)/.test( early.reason ),
+        early && early.reason );
+    assert.strictEqual( early.decision, undefined, 'the rule decides this one, not the closer' );
+    assert.strictEqual( E.voteProblem( { signer: 'X', sigTime: T( '2026-09-10T10:00:00Z' ) }, facts ), null );
+    var never = E.voteProblem( { signer: 'Y', sigTime: T( '2026-09-10T10:00:00Z' ) },
+        { registration: T( '2026-06-03T08:03:50Z' ), editcount: 38, qualifying: 32, eligibleSince: null } );
+    assert.strictEqual( never.reason, 'needs 100 edits outside user and talk pages, has 32' );
+} );
+
+test( 'own nominations waive the age and edit rule, not a block for sock puppetry', function () {
+    var young = { registration: T( '2026-10-01T08:37:38Z' ), editcount: 20, qualifying: 12, eligibleSince: null };
+    assert.strictEqual( E.voteProblem( { signer: 'N', sigTime: T( '2026-10-10T02:00:00Z' ) }, young, { isNominator: true } ), null );
+    var sock = { registration: young.registration, editcount: 158, eligibleSince: null,
+        sock: { by: 'Yann', at: '2026-10-30T20:03:54Z', reason: 'Abusing multiple accounts' } };
+    var p = E.voteProblem( { signer: 'N', sigTime: T( '2026-10-27T02:18:00Z' ) }, sock, { isNominator: true } );
+    assert.strictEqual( p.decision, true );
+    assert.strictEqual( p.reason, 'account blocked for abusing multiple accounts by Yann on 2026-10-30' );
+} );
+
+test( 'a sitewide block for sock puppetry is told from any other block', function () {
+    var u = function ( reason, partial ) {
+        return { blockid: 1, blockedby: 'Admin', blockedtimestamp: '2026-10-30T20:03:54Z', blockreason: reason, blockpartial: !!partial };
+    };
+    assert.ok( E.sockBlockOf( u( 'Abusing multiple accounts' ) ) );
+    assert.ok( E.sockBlockOf( u( '[[COM:SOCK|Sockpuppetry]]: see the CU request' ) ) );
+    assert.ok( E.sockBlockOf( u( 'Block evasion' ) ) );
+    assert.ok( E.sockBlockOf( u( 'Long-term abuse' ) ) );
+    assert.strictEqual( E.sockBlockOf( u( 'Vandalism' ) ), null );
+    assert.strictEqual( E.sockBlockOf( u( 'Abusing multiple accounts', true ) ), null, 'a partial block' );
+    assert.strictEqual( E.sockBlockOf( { name: 'Fine' } ), null );
+    var locked = E.voteProblem( { signer: 'L', sigTime: T( '2026-08-26T00:36:00Z' ) },
+        { registration: T( '2023-07-13T14:45:45Z' ), editcount: 76, eligibleSince: null, locked: true } );
+    assert.deepStrictEqual( locked, { decision: true, reason: 'account globally locked' } );
+} );
+
+var MERGED_NOM = [
+    '===[[:File:Mountain.jpg]]===',
+    '*{{Info}} all by [[User:Nom|Nom]] --[[User:Nom|Nom]] ([[User talk:Nom|talk]]) 17:23, 31 October 2026 (UTC)',
+    '*{{Support}} --[[User:Nom|Nom]] ([[User talk:Nom|talk]]) 17:23, 31 October 2026 (UTC)',
+    '*{{s}} --[[User:Famberhorst|Famberhorst]] ([[User talk:Famberhorst|talk]]) 18:41, 2 November 2026 (UTC)' +
+        '*{{s}} -- [[User:Paramanu Sarkar|Paramanu Sarkar]] ([[User talk:Paramanu Sarkar|talk]]) 06:22, 3 November 2026 (UTC)',
+    '*{{s}} -- [[User:Paramanu Sarkar|Paramanu Sarkar]] ([[User talk:Paramanu Sarkar|talk]]) 06:22, 3 November 2026 (UTC)',
+    '*{{s}} --[[User:LexKurochkin|LexKurochkin]] ([[User talk:LexKurochkin|talk]]) 14:01, 3 November 2026 (UTC)'
+].join( '\n' );
+
+test( 'REGRESSION: two votes on one line keep their own signers (Himmeltindan, 3 November 2026)', function () {
+    // One edit pasted a support twice, once right after the "(UTC)" of the
+    // support above it. Read as one line, that support became the second
+    // voter's and was dropped as their repeat.
+    var start = D.nominationStartDate( MERGED_NOM );
+    var signers = V.extractVoteRecords( MERGED_NOM, start, false ).records
+        .filter( function ( r ) { return r.kind === 'support'; } )
+        .map( function ( r ) { return r.signer; } );
+    assert.deepStrictEqual( signers, [ 'Nom', 'Famberhorst', 'Paramanu Sarkar', 'Paramanu Sarkar', 'LexKurochkin' ] );
+    var t = V.tallyVotes( MERGED_NOM, start, false );
+    assert.strictEqual( t.support, 4, 'Nom, Famberhorst, Paramanu Sarkar once, LexKurochkin' );
+    assert.deepStrictEqual( t.repeatVoters, [ 'Paramanu Sarkar' ] );
+} );
+
+test( 'striking one vote of a two-vote line leaves the other one standing', function () {
+    var line = MERGED_NOM.split( '\n' )[ 3 ];
+    var recs = V.extractVoteRecords( line, null, false ).records;
+    assert.strictEqual( recs.length, 2 );
+    var second = V.strikeVoteAt( line, recs[ 1 ].tplStart, recs[ 1 ].segEnd, 'testing' );
+    assert.strictEqual( second.indexOf( '*{{s}} --[[User:Famberhorst' ), 0, 'the first vote is untouched' );
+    assert.ok( /\*<s>\{\{s\}\}<\/s> -- \[\[User:Paramanu Sarkar/.test( second ), second );
+    var first = V.strikeVoteAt( line, recs[ 0 ].tplStart, recs[ 0 ].segEnd, 'testing' );
+    assert.ok( /^\*<s>\{\{s\}\}<\/s> --\[\[User:Famberhorst.*\(UTC\) <small>Ineligible to vote: testing --~~~~<\/small>\*\{\{s\}\} -- \[\[User:Paramanu/.test( first ),
+        'the note stays with the vote it is about: ' + first );
+} );
+
+test( 'REGRESSION: a vote under ":*" or cast mid-sentence is struck, not only left out', function () {
+    // The old strike looked for a template right after the bullet, so these
+    // were dropped from the count and left standing on the page.
+    [ ':*{{Support}} --[[User:A|A]] 10:00, 1 January 2026 (UTC)',
+      '*::Thanks, {{s}} now --[[User:A|A]] 10:00, 1 January 2026 (UTC)' ].forEach( function ( line ) {
+        var r = V.extractVoteRecords( line, null, false ).records[ 0 ];
+        var out = V.strikeVoteAt( line, r.tplStart, r.segEnd, 'testing' );
+        assert.ok( /<s>\{\{(Support|s)\}\}<\/s>/.test( out ), out );
+        assert.ok( / <small>Ineligible to vote: testing --~~~~<\/small>$/.test( out ), out );
+    } );
+    assert.strictEqual( V.strikeVoteAt( 'no template here', 3, null, 'x' ), 'no template here' );
+} );
+
+test( 'a vote below the result template does not count', function () {
+    var wt = [
+        '*{{Info}} --[[User:Nom|Nom]] 10:00, 1 October 2026 (UTC)',
+        '<!-- {{FPC-results-reviewed|support=0}} is written by the closer -->',
+        '*{{s}} --[[User:A|A]] 10:00, 2 October 2026 (UTC)',
+        '{{FPC-results-unreviewed|support=1|oppose=0|neutral=0|featured=no|sig=--[[User:FPCBot|FPCBot]] 13:00, 6 October 2026 (UTC)}}',
+        '*{{s}} --[[User:B|B]] 14:00, 6 October 2026 (UTC)'
+    ].join( '\n' );
+    assert.strictEqual( E.resultLineIndex( wt ), 3, 'the one in a comment is not the result' );
+    var recs = V.extractVoteRecords( wt, new Date( '2026-10-01T10:00:00Z' ), false ).records;
+    var facts = { A: { editcount: 5000, registration: null }, B: { editcount: 5000, registration: null } };
+    var judged = E.judgeRecords( { wikitext: wt, uploader: 'Nom' }, recs, facts );
+    assert.deepStrictEqual( judged.valid.map( function ( r ) { return r.signer; } ), [ 'A' ] );
+    assert.strictEqual( judged.invalid.length, 1 );
+    assert.strictEqual( judged.invalid[ 0 ].reason, 'vote added after the result was posted' );
+} );
+
+test( 'Confirm says why FPCBot\'s count differs, and when the result would change', function () {
+    var twice = E.confirmCheck( { support: 12, oppose: 0, neutral: 0 }, { support: 11, oppose: 0, neutral: 0 },
+        [], [ 'Юрий Д.К.' ], 'featured' );
+    assert.strictEqual( twice.same, false );
+    assert.strictEqual( twice.flips, false );
+    assert.deepStrictEqual( twice.problems, [ { who: 'Юрий Д.К.', kind: '', reason: 'voted more than once; the last vote counts', decision: false } ] );
+    var flip = E.confirmCheck( { support: 7, oppose: 1, neutral: 0 }, { support: 6, oppose: 1, neutral: 0 },
+        [ { signer: 'S', kind: 'support', reason: 'account blocked for abusing multiple accounts', decision: true } ], [], 'featured' );
+    assert.strictEqual( flip.flips, true );
+    assert.strictEqual( flip.result, 'not featured' );
+    assert.strictEqual( flip.problems[ 0 ].decision, true );
+    assert.strictEqual( E.confirmCheck( { support: 9, oppose: 0, neutral: 1 }, { support: 9, oppose: 0, neutral: 1 },
+        [], [], 'featured' ).same, true );
+} );
+
+test( 'the badge, both panels and the close sort the votes with one function', function () {
+    // If one of them judged votes its own way again, the badge could call a
+    // vote invalid that the close then counts, or the other way round.
+    var src = require( 'fs' ).readFileSync( path.join( __dirname, '..', 'src', 'fpc-archiver.js' ), 'utf8' );
+    function body( name ) {
+        var start = src.indexOf( 'function ' + name + '(' );
+        return src.slice( start, src.indexOf( '\n    function ', start + 1 ) );
+    }
+    assert.ok( /judgeRecords\(/.test( body( 'verifyAllVoters' ) ), 'verifyAllVoters' );
+    assert.ok( /judgeRecords\(/.test( body( 'checkNominationVoters' ) ), 'checkNominationVoters' );
+    assert.ok( /judgeRecords\(/.test( body( 'doClose' ) ), 'doClose' );
+    assert.ok( /checkNominationVoters\(/.test( body( 'renderConfirmer' ) ), 'renderConfirmer checks the voters' );
+    assert.ok( /checkNominationVoters\(/.test( body( 'renderCloser' ) ), 'renderCloser checks the voters' );
+    assert.ok( /usprop: 'editcount\|registration\|blockinfo'/.test( body( 'verifyEligibility' ) ), 'blocks are read with the users' );
+    assert.strictEqual( src.indexOf( 'function strikeLine(' ), -1, 'the strike that missed ":*" votes is gone' );
+} );
+
+test( 'the voter and the closer read the voting rule the same way', function () {
+    // fpc-voter.js decides whether to offer a vote and this file whether to
+    // strike it. A vote the first allows and the second strikes is the case
+    // both exist to prevent, so the two readings are compared case by case.
+    var voter = require( path.join( __dirname, '..', 'src', 'fpc-voter.js' ) );
+    var VE = voter.Eligibility, VC = voter.constants, AC = lib.constants;
+    [ 'ELIGIBLE_DAYS', 'ELIGIBLE_EDITS', 'LONG_STANDING_EDITS', 'LONG_STANDING_DAYS' ].forEach( function ( k ) {
+        assert.strictEqual( VC[ k ], AC[ k ], k );
+    } );
+    var formatted = { '0': '', '1': 'Talk', '2': 'User', '3': 'User talk', '4': 'Commons', '6': 'File' };
+    assert.deepStrictEqual( VE.qualifyingNamespaces( formatted ), E.qualifyingNamespaces( formatted ) );
+    assert.deepStrictEqual( VE.qualifyingNamespaces( null ), E.qualifyingNamespaces( null ) );
+    var now = T( '2026-11-04T12:00:00Z' );
+    var regs = [ null, T( '2026-10-30T00:00:00Z' ), T( '2026-06-01T00:00:00Z' ), T( '2024-01-01T00:00:00Z' ) ];
+    var counts = [ 40, 150, 1000, 5000 ];
+    var since = [ undefined, null, T( '2026-11-01T00:00:00Z' ), T( '2026-11-10T00:00:00Z' ) ];
+    var edits = [ hundredEdits( '2026-07-01T00:00:00Z' ), hundredEdits( '2026-07-01T00:00:00Z' ).slice( 0, 60 ) ];
+    regs.forEach( function ( reg ) {
+        edits.forEach( function ( list ) {
+            assert.strictEqual( VE.eligibleSince( reg, list ), E.eligibleSince( reg, list ) );
+        } );
+        counts.forEach( function ( n ) {
+            assert.strictEqual( VE.isLongStanding( n, reg, now ), E.isLongStanding( n, reg, now ) );
+            since.forEach( function ( es ) {
+                if ( es === undefined && !E.isLongStanding( n, reg, now ) ) return; // the voter looks it up first
+                var facts = { registration: reg, editcount: n, eligibleSince: es, qualifying: 0 };
+                var offered = VE.decide( facts, now ).eligible;
+                var counted = E.voteProblem( { signer: 'X', sigTime: now }, facts, { now: now } ) === null;
+                assert.strictEqual( offered, counted, JSON.stringify( facts ) );
+            } );
+        } );
+    } );
+} );
+
+// A wiki that answers the reads verifyEligibility makes, and counts them.
+function eligibilityWiki( users, contribs, locked ) {
+    var calls = { users: 0, usercontribs: [], globaluserinfo: [] };
+    return {
+        calls: calls,
+        get: function ( q ) {
+            return new Promise( function ( resolve ) {
+                setTimeout( function () {
+                    if ( q.list === 'users' ) {
+                        calls.users++;
+                        resolve( { query: { users: q.ususers.split( '|' ).map( function ( name ) {
+                            return users[ name ] ? Object.assign( { name: name }, users[ name ] ) : { name: name, missing: true };
+                        } ) } } );
+                    } else if ( q.list === 'usercontribs' ) {
+                        calls.usercontribs.push( q );
+                        resolve( { query: { usercontribs: ( contribs[ q.ucuser ] || [] ).slice( 0, q.uclimit )
+                            .map( function ( t ) { return { timestamp: new Date( t ).toISOString() }; } ) } } );
+                    } else if ( q.meta === 'globaluserinfo' ) {
+                        calls.globaluserinfo.push( q.guiuser );
+                        resolve( { query: { globaluserinfo: ( locked || {} )[ q.guiuser ] ?
+                            { name: q.guiuser, locked: true } : { name: q.guiuser } } } );
+                    } else {
+                        resolve( {} );
+                    }
+                }, 2 );
+            } );
+        }
+    };
+}
+
+testAsync( 'an account\'s edits are read once, and kept as the moment it qualified', function () {
+    E._reset( {} );
+    var users = { Newer: { registration: '2026-06-03T08:00:00Z', editcount: 221 } };
+    var wiki = eligibilityWiki( users, { Newer: hundredEdits( '2026-06-04T00:00:00Z' ) } );
+    return E.verifyEligibility( [ 'Newer' ], wiki, { firstVote: { Newer: T( '2026-08-20T00:00:00Z' ) } } ).then( function ( facts ) {
+        assert.strictEqual( wiki.calls.usercontribs.length, 1 );
+        var q = wiki.calls.usercontribs[ 0 ];
+        assert.strictEqual( q.ucdir, 'newer' );
+        assert.strictEqual( q.uclimit, 100 );
+        assert.ok( q.ucnamespace.split( '|' ).indexOf( '2' ) < 0 && q.ucnamespace.split( '|' ).indexOf( '3' ) < 0,
+            'User and User talk are left out: ' + q.ucnamespace );
+        assert.strictEqual( facts.Newer.eligibleSince, T( '2026-06-04T00:00:00Z' ) + 99 * DAY );
+        var kept = E._whitelist().Newer;
+        assert.strictEqual( kept.eligibleSince, new Date( facts.Newer.eligibleSince ).toISOString() );
+        // The same page again: nothing is read twice.
+        return E.verifyEligibility( [ 'Newer' ], wiki ).then( function () {
+            assert.strictEqual( wiki.calls.users, 1 );
+            assert.strictEqual( wiki.calls.usercontribs.length, 1 );
+            // A later page load starts from the saved whitelist and reads no edits.
+            E._reset( { Newer: kept } );
+            return E.verifyEligibility( [ 'Newer' ], wiki );
+        } ).then( function ( again ) {
+            assert.strictEqual( wiki.calls.usercontribs.length, 1 );
+            assert.strictEqual( again.Newer.eligibleSince, facts.Newer.eligibleSince );
+        } );
+    } );
+} );
+
+testAsync( 'a long-standing account is not looked up; an entry from before eligibleSince is', function () {
+    E._reset( { Legacy: { eligible: true, editcount: 150, ageDays: 30, checkedAt: '2026-09-01' } } );
+    var users = {
+        Veteran: { registration: '2014-02-13T03:02:07Z', editcount: 60125 },
+        Legacy: { registration: '2026-07-01T00:00:00Z', editcount: 160 }
+    };
+    var wiki = eligibilityWiki( users, { Legacy: hundredEdits( '2026-07-02T00:00:00Z' ) } );
+    return E.verifyEligibility( [ 'Veteran', 'Legacy' ], wiki ).then( function ( facts ) {
+        assert.deepStrictEqual( wiki.calls.usercontribs.map( function ( q ) { return q.ucuser; } ), [ 'Legacy' ] );
+        assert.strictEqual( facts.Veteran.eligible, true );
+        assert.strictEqual( facts.Veteran.eligibleSince, undefined );
+        assert.strictEqual( typeof facts.Legacy.eligibleSince, 'number' );
+    } );
+} );
+
+testAsync( 'locks are read only when one nomination is being closed', function () {
+    E._reset( {} );
+    var users = {
+        Locked: { registration: '2023-07-13T14:45:45Z', editcount: 76 },
+        Sock: { registration: '2026-10-01T08:37:38Z', editcount: 158, blockid: 523359, blockedby: 'Yann',
+            blockedtimestamp: '2026-10-30T20:03:54Z', blockreason: 'Abusing multiple accounts', blockpartial: false }
+    };
+    var wiki = eligibilityWiki( users, {}, { Locked: true } );
+    return E.verifyEligibility( [ 'Locked', 'Sock' ], wiki ).then( function ( facts ) {
+        assert.strictEqual( wiki.calls.globaluserinfo.length, 0, 'the page-wide check reads no locks' );
+        assert.strictEqual( facts.Sock.sock.by, 'Yann' );
+        return E.verifyEligibility( [ 'Locked', 'Sock' ], wiki, { checkLocks: true } );
+    } ).then( function ( facts ) {
+        assert.deepStrictEqual( wiki.calls.globaluserinfo.sort(), [ 'Locked', 'Sock' ] );
+        assert.strictEqual( facts.Locked.locked, true );
+        assert.strictEqual( facts.Locked.eligible, false );
+        assert.strictEqual( facts.Locked.reason, 'account globally locked' );
+        return E.verifyEligibility( [ 'Locked' ], wiki, { checkLocks: true } );
+    } ).then( function () {
+        assert.strictEqual( wiki.calls.globaluserinfo.length, 2, 'a lock is read once' );
+    } );
+} );
+
 /* ---------------- summary ---------------- */
 // A test whose promise never settles leaves Node nothing to wait for, and it
 // exits with code 0 and no summary, which CI reads as a pass. Name the test

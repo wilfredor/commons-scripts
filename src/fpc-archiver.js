@@ -15,6 +15,16 @@
  *   - Cancellation:   {{Withdraw}} / {{FPX}} / {{FPD}}    -> withdrawn / FPXed / FPDed.
  *     (Bot waits 1 day since last edit before archiving.)
  *
+ * Votes that do not count (struck with the reason when closing):
+ *   - after day 9, or below the result template;
+ *   - unsigned, or by an IP;
+ *   - by an account that did not yet have 10 days and 100 edits outside user
+ *     and talk pages when the vote was cast (own nominations excepted);
+ *   - a person's earlier votes, when they voted more than once.
+ * Votes of accounts blocked for sock puppetry or locked globally are listed
+ * for the closer, who decides. Confirm checks FPCBot's count the same way.
+ * fpc-voter.js stops the vote before it is cast in the same cases it can see.
+ *
  * Output template (used by the bot's review step):
  *   {{FPC-results-reviewed|support=X|oppose=Y|neutral=Z|featured=yes|no|gallery=...|sig=~~~~}}
  *
@@ -42,14 +52,33 @@
 
     var VOTING_DAYS = 9;
     var FIFTH_DAY = 5;
+    var DAY_MS = 86400000;
+    // COM:FPC/rules, General rules 4: "Only registered contributors whose
+    // Commons accounts have at least 10 days and 100 constructive, stable
+    // edits on Commons (excluding user and talk pages) can vote." fpc-voter.js
+    // holds the same numbers and reads the rule the same way, and
+    // fpc-archiver.test.js compares the two files: a vote the voter let
+    // through and the closer then strikes is what both are there to prevent.
+    var ELIGIBLE_DAYS = 10;
+    var ELIGIBLE_EDITS = 100;
+    // An account with a thousand edits that was registered a year before the
+    // vote reached its hundred edits outside user and talk pages long before,
+    // so its edits are not looked up one by one. This shortcut can only let a
+    // vote count; it never strikes one.
+    var LONG_STANDING_EDITS = 1000;
+    var LONG_STANDING_DAYS = 365;
+    // Commons' namespaces that are neither User nor talk, as listed by
+    // siteinfo on 2026-11-04, for when wgFormattedNamespaces cannot be read.
+    var QUALIFYING_NS_FALLBACK = [ 0, 4, 6, 8, 10, 12, 14, 100, 102, 104, 106, 460, 486, 828, 1198, 1728, 2600 ];
     // Each user keeps their own whitelist under their own userspace, so the
     // script can be installed by anyone without trying to write to a page they
     // don't own.
     var WHITELIST_PAGE = 'User:' +
         ( ( IS_BROWSER && mw.config.get( 'wgUserName' ) ) || 'Anonymous' ) + '/fpc-eligible-users.json';
-    var WHITELIST_TTL_DAYS = 90; // re-verify eligible users after this many days
     var noms = [];
-    var whitelist = {}; // { username: { eligible, editcount, ageDays, checkedAt } }
+    // { username: { eligible, eligibleSince, editcount, checkedAt } }. Entries
+    // from before eligibleSince also carry ageDays and are looked up again.
+    var whitelist = {};
     var whitelistLoaded = false;
     var whitelistDirty = false;
     // Cache kept by the image-info helper.
@@ -675,79 +704,406 @@
             /^[0-9a-f:]+:[0-9a-f:]+$/i.test( name );
     }
 
-    function isCacheFresh( record ) {
-        if ( !record || !record.checkedAt ) return false;
-        var checked = new Date( record.checkedAt ).getTime();
-        if ( isNaN( checked ) ) return false;
-        var ageDays = ( Date.now() - checked ) / 86400000;
-        return ageDays < WHITELIST_TTL_DAYS;
+    // ─── Voting eligibility ─────────────────────────────────────────────────
+    // Until November 2026 this read an account's whole edit count and its
+    // age on the day of the close. Both err the same way. The count took in
+    // the user and talk pages the rule leaves out, and an account that only
+    // reached a hundred edits after voting looked eligible by the time its
+    // vote was counted: one account cast 13 votes in August 2026 before it
+    // had a hundred edits outside user and talk pages, and every one of them
+    // counted. A vote now counts when the account met the rule at the moment
+    // it was cast.
+    //
+    // That moment does not change once it is known, so the whitelist keeps it
+    // as eligibleSince and no longer expires. Entries written before, which
+    // only say "eligible" as of some day, are looked up again once.
+
+    /**
+     * The namespaces whose edits count toward the hundred, every one that is
+     * neither User nor a talk namespace. The rule says "excluding user and
+     * talk pages" without saying whose talk pages, so all of them are left
+     * out, User talk among them.
+     *
+     * @param {Object|null} formatted wgFormattedNamespaces, id -> name
+     * @return {number[]}
+     */
+    function qualifyingNamespaces( formatted ) {
+        var ids = Object.keys( formatted || {} ).map( Number ).filter( function ( n ) {
+            return !isNaN( n ) && n >= 0 && n % 2 === 0 && n !== 2;
+        } );
+        return ( ids.length ? ids : QUALIFYING_NS_FALLBACK.slice() ).sort( function ( a, b ) { return a - b; } );
     }
 
-    function verifyEligibility( usernames, api ) {
-        // Returns a Promise<{ username: { eligible, reason } }>. Only queries
-        // users that aren't already in the whitelist with a fresh "eligible. True".
+    /**
+     * When an account met the rule: ten days after it was registered and at
+     * its hundredth live edit outside user and talk pages, whichever came
+     * later. The API does not list deleted edits, and the rule asks for stable
+     * ones, so those do not count either.
+     *
+     * @param {number|null} registered Registration time in ms, null for an
+     *  account older than registration dates
+     * @param {number[]} times Its qualifying edits in ms, oldest first
+     * @return {number|null} null while it has fewer than a hundred
+     */
+    function eligibleSince( registered, times ) {
+        if ( !times || times.length < ELIGIBLE_EDITS ) return null;
+        var hundredth = times[ ELIGIBLE_EDITS - 1 ];
+        return typeof registered === 'number' ?
+            Math.max( hundredth, registered + ELIGIBLE_DAYS * DAY_MS ) : hundredth;
+    }
+
+    /**
+     * Whether an account is busy and old enough at `at` for its votes to
+     * count without looking up its edits. Accounts from before registration
+     * dates have none, and with a thousand edits they qualify.
+     *
+     * @param {number} editcount
+     * @param {number|null} registered ms
+     * @param {number} at ms
+     * @return {boolean}
+     */
+    function isLongStanding( editcount, registered, at ) {
+        if ( !( editcount >= LONG_STANDING_EDITS ) ) return false;
+        if ( typeof registered !== 'number' ) return true;
+        return at - registered >= LONG_STANDING_DAYS * DAY_MS;
+    }
+
+    // How Commons administrators word a block for sock puppetry in the block
+    // log: "Abusing multiple accounts", "[[COM:SOCK|Sockpuppetry]]", "Block
+    // evasion", "Long-term abuse". Beyond-X-U and The NMI User were blocked
+    // as "Abusing multiple accounts" on 30 October 2026, after they had voted
+    // on 214 nominations between them.
+    var SOCK_BLOCK_RE = /multiple accounts|sock\s*-?\s*pupp|block[ -]evasion|evad(?:e|es|ed|ing)\s+(?:a\s+|the\s+|their\s+)?block|long[- ]term abuse|\bLTA\b/i;
+
+    /**
+     * The sitewide block of a user from list=users&usprop=blockinfo when it
+     * was given for sock puppetry, or null. A partial block, or a block for
+     * anything else, says nothing about the votes the account cast before.
+     *
+     * @param {Object} u One user of list=users, formatversion 2
+     * @return {Object|null} {by, at, reason}
+     */
+    function sockBlockOf( u ) {
+        if ( !u || !u.blockid || u.blockpartial ) return null;
+        var reason = String( u.blockreason || '' );
+        if ( !SOCK_BLOCK_RE.test( reason ) ) return null;
+        return { by: u.blockedby || '', at: u.blockedtimestamp || '', reason: reason };
+    }
+
+    function utcStamp( ms ) {
+        return new Date( ms ).toISOString().slice( 0, 16 ).replace( 'T', ' ' ) + ' UTC';
+    }
+
+    /**
+     * Why a vote does not count, or null when it does.
+     *
+     * `decision` marks the votes the closer has to decide on: those of an
+     * account blocked for sock puppetry or globally locked. Whether the main
+     * account of a sock puppeteer keeps its own votes was argued at
+     * Commons talk:Featured picture candidates in November 2026 and not
+     * settled, so they are shown and struck only on the closer's say.
+     * Own nominations waive the age and edit rule, never the others.
+     *
+     * @param {Object} r A vote record ({signer, sigTime, late})
+     * @param {Object|null} facts What verifyEligibility found for its signer
+     * @param {Object} [opts] {isNominator, afterResult, now}
+     * @return {Object|null} {reason, decision}
+     */
+    function voteProblem( r, facts, opts ) {
+        opts = opts || {};
+        if ( r.late ) return { reason: 'vote added after the voting period (day 10 or later)' };
+        if ( opts.afterResult ) return { reason: 'vote added after the result was posted' };
+        if ( !r.signer ) return { reason: 'unsigned vote' };
+        if ( !facts ) return { reason: 'unknown user', decision: true };
+        if ( facts.ip ) return { reason: 'IP voter (anonymous)' };
+        if ( facts.missing ) return { reason: 'user not found' };
+        if ( facts.sock ) {
+            return { decision: true, reason: 'account blocked for abusing multiple accounts' +
+                ( facts.sock.by ? ' by ' + facts.sock.by : '' ) +
+                ( facts.sock.at ? ' on ' + String( facts.sock.at ).slice( 0, 10 ) : '' ) };
+        }
+        if ( facts.locked ) return { decision: true, reason: 'account globally locked' };
+        if ( opts.isNominator ) return null;
+        var at = typeof r.sigTime === 'number' ? r.sigTime : ( opts.now || Date.now() );
+        if ( isLongStanding( facts.editcount, facts.registration, at ) ) return null;
+        if ( facts.eligibleSince === null ) {
+            return { reason: 'needs ' + ELIGIBLE_EDITS + ' edits outside user and talk pages, has ' +
+                ( facts.qualifying || 0 ) };
+        }
+        if ( typeof facts.eligibleSince !== 'number' ) {
+            return { reason: 'eligibility could not be checked', decision: true };
+        }
+        if ( at < facts.eligibleSince ) {
+            return { reason: 'not yet eligible when this vote was cast (eligible from ' +
+                utcStamp( facts.eligibleSince ) + ')' };
+        }
+        return null;
+    }
+
+    // What the closer has learnt about each voter, for this page load.
+    var voterFacts = {};
+    var lockChecked = {};
+
+    function formattedNamespaces() {
+        return IS_BROWSER ? mw.config.get( 'wgFormattedNamespaces' ) : null;
+    }
+
+    // At most `limit` requests in flight. Opening the FPC page reads the
+    // voters of sixty nominations at once, and a burst of usercontribs reads
+    // was throttled with HTTP 429 when this was measured.
+    function runLimited( tasks, limit ) {
+        var i = 0;
+        function worker() {
+            if ( i >= tasks.length ) return Promise.resolve();
+            var task = tasks[ i++ ];
+            return Promise.resolve().then( task ).then( worker );
+        }
+        var workers = [];
+        for ( var w = 0; w < Math.min( limit, tasks.length ); w++ ) workers.push( worker() );
+        return Promise.all( workers );
+    }
+
+    function lookupEligibleSince( key, api ) {
+        var f = voterFacts[ key ];
+        return asPromise( api.get( {
+            action: 'query',
+            list: 'usercontribs',
+            ucuser: key,
+            ucdir: 'newer',
+            uclimit: ELIGIBLE_EDITS,
+            ucnamespace: qualifyingNamespaces( formattedNamespaces() ).join( '|' ),
+            ucprop: 'timestamp',
+            format: 'json',
+            formatversion: 2
+        } ) ).then( function ( res ) {
+            var times = ( res && res.query && res.query.usercontribs || [] ).map( function ( c ) {
+                return Date.parse( c.timestamp );
+            } );
+            f.qualifying = times.length;
+            f.eligibleSince = eligibleSince( f.registration, times );
+            if ( f.eligibleSince !== null ) {
+                whitelist[ key ] = {
+                    eligible: true,
+                    eligibleSince: new Date( f.eligibleSince ).toISOString(),
+                    editcount: f.editcount,
+                    checkedAt: new Date().toISOString().slice( 0, 10 )
+                };
+                whitelistDirty = true;
+            }
+        } );
+    }
+
+    function lookupLock( key, api ) {
+        return asPromise( api.get( {
+            action: 'query',
+            meta: 'globaluserinfo',
+            guiuser: key,
+            format: 'json',
+            formatversion: 2
+        } ) ).then( function ( res ) {
+            var g = res && res.query && res.query.globaluserinfo;
+            voterFacts[ key ].locked = !!( g && g.locked );
+            lockChecked[ key ] = true;
+        } );
+    }
+
+    /**
+     * What is known about each voter: registration, edit count, when they
+     * met the voting rule, and a block for sock puppetry. With
+     * `opts.checkLocks` also whether the account is locked globally, which
+     * costs a request per voter and is asked for when one nomination is being
+     * closed, not for the whole page.
+     *
+     * `eligible` and `reason` say whether a vote cast now would count. A vote
+     * cast earlier is judged at its own time by voteProblem().
+     *
+     * @param {string[]} usernames
+     * @param {Object} api
+     * @param {Object} [opts] {firstVote: {user: ms}, checkLocks: boolean}
+     * @return {Promise<Object>} canonical username -> facts
+     */
+    function verifyEligibility( usernames, api, opts ) {
+        opts = opts || {};
+        var firstVote = opts.firstVote || {};
+        var now = Date.now();
         var out = {};
         var toQuery = [];
-        usernames.forEach( function ( name ) {
+        ( usernames || [] ).forEach( function ( name ) {
             var key = canonUser( name );
-            if ( isIp( name ) ) {
-                out[ key ] = { eligible: false, reason: 'IP voter (anonymous)' };
+            if ( !key || Object.prototype.hasOwnProperty.call( out, key ) ) return;
+            if ( isIp( key ) ) {
+                out[ key ] = { ip: true, eligible: false, reason: 'IP voter (anonymous)' };
                 return;
             }
-            var cached = whitelist[ key ];
-            if ( cached && cached.eligible && isCacheFresh( cached ) ) {
-                out[ key ] = { eligible: true };
-                return;
-            }
-            toQuery.push( key );
+            out[ key ] = null;
+            if ( !voterFacts[ key ] ) toQuery.push( key );
         } );
-        if ( !toQuery.length ) return Promise.resolve( out );
-        // Batch: list=users supports up to 50 users at a time
         var batches = [];
         for ( var i = 0; i < toQuery.length; i += 50 ) {
             batches.push( toQuery.slice( i, i + 50 ) );
         }
         return Promise.all( batches.map( function ( batch ) {
-            return api.get( {
+            return asPromise( api.get( {
                 action: 'query',
                 list: 'users',
                 ususers: batch.join( '|' ),
-                usprop: 'editcount|registration',
+                usprop: 'editcount|registration|blockinfo',
                 format: 'json',
                 formatversion: 2
-            } );
+            } ) );
         } ) ).then( function ( results ) {
             results.forEach( function ( res ) {
-                ( res.query && res.query.users || [] ).forEach( function ( u ) {
-                    var key = canonUser( u.name );
-                    if ( u.missing || u.invalid ) {
-                        out[ key ] = { eligible: false, reason: 'user not found' };
-                        return;
-                    }
-                    var edits = u.editcount || 0;
-                    var ageDays = u.registration ? ( Date.now() - new Date( u.registration ).getTime() ) / 86400000 : null;
-                    // Accounts created before ~2005 have no `registration` field. If editcount
-                    // alone proves the account is old enough (≥100 edits accumulated requires
-                    // years of activity), we treat unknown-age as old.
-                    var ageOk = ( ageDays !== null && ageDays >= 10 ) || ( ageDays === null && edits >= 100 );
-                    var eligible = edits >= 100 && ageOk;
-                    var reason = eligible ? '' : ( 'needs ≥10d/≥100 edits, has ' +
-                        ( ageDays !== null ? Math.floor( ageDays ) + 'd' : 'no registration date (very old account)' ) +
-                        ' / ' + edits + ' edits' );
-                    out[ key ] = { eligible: eligible, reason: reason, editcount: edits, ageDays: ageDays !== null ? Math.floor( ageDays ) : null };
-                    if ( eligible ) {
-                        whitelist[ key ] = {
-                            eligible: true,
-                            editcount: edits,
-                            ageDays: ageDays !== null ? Math.floor( ageDays ) : 'pre-2005',
-                            checkedAt: new Date().toISOString().slice( 0, 10 )
-                        };
-                        whitelistDirty = true;
-                    }
+                ( res && res.query && res.query.users || [] ).forEach( function ( u ) {
+                    voterFacts[ canonUser( u.name ) ] = ( u.missing || u.invalid ) ? { missing: true } : {
+                        registration: u.registration ? Date.parse( u.registration ) : null,
+                        editcount: u.editcount || 0,
+                        sock: sockBlockOf( u )
+                    };
                 } );
+            } );
+            var lookups = Object.keys( out ).filter( function ( key ) {
+                var f = voterFacts[ key ];
+                if ( out[ key ] || !f || f.missing || f.eligibleSince !== undefined ) return false;
+                var cached = whitelist[ key ];
+                if ( cached && cached.eligibleSince && !isNaN( Date.parse( cached.eligibleSince ) ) ) {
+                    f.eligibleSince = Date.parse( cached.eligibleSince );
+                    return false;
+                }
+                var at = typeof firstVote[ key ] === 'number' ? firstVote[ key ] : now;
+                return !isLongStanding( f.editcount, f.registration, at );
+            } );
+            return runLimited( lookups.map( function ( key ) {
+                return function () { return lookupEligibleSince( key, api ); };
+            } ), 3 );
+        } ).then( function () {
+            if ( !opts.checkLocks ) return;
+            return runLimited( Object.keys( out ).filter( function ( key ) {
+                return !out[ key ] && voterFacts[ key ] && !voterFacts[ key ].missing && !lockChecked[ key ];
+            } ).map( function ( key ) {
+                return function () { return lookupLock( key, api ); };
+            } ), 3 );
+        } ).then( function () {
+            Object.keys( out ).forEach( function ( key ) {
+                if ( out[ key ] ) return;
+                var f = voterFacts[ key ] || { missing: true };
+                var problem = voteProblem( { signer: key, sigTime: now }, f, { now: now } );
+                out[ key ] = {
+                    missing: !!f.missing,
+                    registration: f.registration,
+                    editcount: f.editcount,
+                    eligibleSince: f.eligibleSince,
+                    qualifying: f.qualifying,
+                    sock: f.sock || null,
+                    locked: f.locked,
+                    eligible: !problem,
+                    reason: problem ? problem.reason : ''
+                };
             } );
             return out;
         } );
+    }
+
+    // The earliest signed vote of each voter, so a long-standing account is
+    // judged at the oldest vote that has to be checked.
+    function firstVoteTimes( records ) {
+        var out = {};
+        ( records || [] ).forEach( function ( r ) {
+            if ( !r.signer || typeof r.sigTime !== 'number' ) return;
+            var key = canonUser( r.signer );
+            if ( !( key in out ) || r.sigTime < out[ key ] ) out[ key ] = r.sigTime;
+        } );
+        return out;
+    }
+
+    // The line of the result template, FPCBot's or a closer's, or null. A vote
+    // below it was added after the nomination was counted: after day 9, or
+    // after a rule of the fifth day had closed the voting, which the rules
+    // treat the same way. One quoted inside a comment or struck is not it.
+    function resultLineIndex( wt ) {
+        var re = /\{\{\s*FPC-(?:delist-)?results-(?:un)?reviewed\b/gi, m;
+        wt = wt || '';
+        while ( ( m = re.exec( wt ) ) !== null ) {
+            var before = wt.slice( 0, m.index );
+            if ( before.lastIndexOf( '<!--' ) > before.lastIndexOf( '-->' ) ) continue;
+            var lineStart = before.lastIndexOf( '\n' ) + 1;
+            var upTo = wt.slice( lineStart, m.index + 2 );
+            if ( isStruckAt( upTo, m.index - lineStart ) || isVerbatimAt( upTo, m.index - lineStart ) ) continue;
+            return ( before.match( /\n/g ) || [] ).length;
+        }
+        return null;
+    }
+
+    /**
+     * Sort the vote records of a nomination into those that count and those
+     * that do not, with the reason for each, the same way for the badge, the
+     * Close panel, the close itself and the Confirm panel, so none of them
+     * can disagree with another about which votes count.
+     *
+     * @param {Object} entry {wikitext, uploader}
+     * @param {Object[]} records From extractVoteRecords
+     * @param {Object} facts From verifyEligibility
+     * @param {Object} [opts] {keepFlagged: count the votes marked `decision`}
+     * @return {Object} {valid: records, invalid: [{signer, reason, kind, decision, record}]}
+     */
+    function judgeRecords( entry, records, facts, opts ) {
+        opts = opts || {};
+        var resultLine = resultLineIndex( entry.wikitext );
+        var nominator = entry.uploader;
+        var now = opts.now || Date.now();
+        var valid = [], invalid = [];
+        ( records || [] ).forEach( function ( r ) {
+            if ( r.kind === 'comment' ) return;
+            var key = r.signer ? canonUser( r.signer ) : '';
+            var problem = voteProblem( r, key ? ( facts && facts[ key ] ) || null : null, {
+                isNominator: !!( nominator && key && norm( key ) === norm( nominator ) ),
+                afterResult: resultLine !== null && r.lineIndex > resultLine,
+                now: now
+            } );
+            if ( problem && problem.decision && opts.keepFlagged ) problem = null;
+            r.invalid = problem ? problem.reason : null;
+            r.decision = !!( problem && problem.decision );
+            if ( problem ) {
+                invalid.push( { signer: r.signer || '(anon)', reason: problem.reason, kind: r.kind,
+                    decision: !!problem.decision, record: r } );
+            } else {
+                valid.push( r );
+            }
+        } );
+        return { valid: valid, invalid: invalid };
+    }
+
+    // Both counts a panel can write once the voters are checked: with the
+    // votes of blocked or locked accounts struck, and with them kept, as the
+    // closer decides. Records stay in page order, since the last vote of a
+    // person is the one that counts.
+    function setCheckedTallies( entry, records, judged ) {
+        entry.invalidVotes = judged.invalid;
+        entry.filteredTally = countOnePerPerson( judged.valid );
+        entry.filteredTallyKeep = countOnePerPerson( ( records || [] ).filter( function ( r ) {
+            return r.kind !== 'comment' && ( !r.invalid || r.decision );
+        } ) );
+    }
+
+    // One nomination's voters checked the way its close will check them,
+    // locks included, so a panel can show the outcome before anything is
+    // written.
+    function checkNominationVoters( entry, api ) {
+        if ( !entry.wikitext ) return Promise.reject( new Error( 'the nomination is not loaded' ) );
+        var records = extractVoteRecords( entry.wikitext, entry.startDate, entry.isDelist ).records;
+        var voters = [], seen = {};
+        records.forEach( function ( r ) {
+            if ( r.kind === 'comment' || !r.signer || seen[ r.signer ] ) return;
+            seen[ r.signer ] = true;
+            voters.push( r.signer );
+        } );
+        return verifyEligibility( voters, api, { firstVote: firstVoteTimes( records ), checkLocks: true } )
+            .then( function ( facts ) {
+                var judged = judgeRecords( entry, records, facts );
+                entry.voteRecords = records;
+                setCheckedTallies( entry, records, judged );
+                renderBadge( entry );
+                return judged;
+            } );
     }
 
     // ─── Under-reviewed queue (read-only triage) ────────────────────────────
@@ -1310,40 +1666,21 @@
             } );
         } );
         if ( !voters.length ) return;
-        var voterCheckPromise = verifyEligibility( voters, api );
+        var allRecords = [];
+        noms.forEach( function ( entry ) {
+            if ( entry.voteRecords ) allRecords = allRecords.concat( entry.voteRecords );
+        } );
+        var voterCheckPromise = verifyEligibility( voters, api, { firstVote: firstVoteTimes( allRecords ) } );
         voterCheckPromise.catch( function ( e ) {
             console.warn( '[fpc-archiver] voter eligibility check failed:', e );
         } );
-        voterCheckPromise.then( function ( eligMap ) {
-            // For each nom, compute filtered tally + invalid list.
+        voterCheckPromise.then( function ( facts ) {
+            // For each nom, compute filtered tally + invalid list. The
+            // records keep their verdict too (r.invalid): the close panel
+            // counts each version of a nomination with alternatives from them.
             noms.forEach( function ( entry ) {
                 if ( !entry.voteRecords ) return;
-                var nominator = entry.uploader;
-                var invalids = [];
-                var valid = [];
-                entry.voteRecords.forEach( function ( r ) {
-                    if ( r.kind === 'comment' ) return;
-                    var reason = null;
-                    if ( r.late ) reason = 'vote after day 9';
-                    else if ( !r.signer ) reason = 'unsigned';
-                    else {
-                        var isNom = nominator && norm( r.signer ) === norm( nominator );
-                        var e = eligMap[ r.signer ];
-                        if ( !isNom && ( !e || !e.eligible ) ) {
-                            reason = ( e && e.reason ) || 'unknown user';
-                        }
-                    }
-                    // Kept on the record too: the close panel counts each
-                    // version of a nomination with alternatives from these.
-                    r.invalid = reason;
-                    if ( reason ) {
-                        invalids.push( { signer: r.signer || '(anon)', reason: reason, kind: r.kind } );
-                    } else {
-                        valid.push( r );
-                    }
-                } );
-                entry.invalidVotes = invalids;
-                entry.filteredTally = countOnePerPerson( valid );
+                setCheckedTallies( entry, entry.voteRecords, judgeRecords( entry, entry.voteRecords, facts ) );
                 renderBadge( entry );
             } );
             updateBulkSummary();
@@ -1554,11 +1891,62 @@
         // sub-thread or after other text, so the close panel can name it.
         // `delist` reads the page as a delisting, where {{Delist}} and {{Keep}}
         // are the votes (see classifyTemplate).
+        // A record also says where on its line it sits: segStart and segEnd
+        // bound the vote's part of the line (see voteSegments) and tplStart is
+        // where its template begins, so a close strikes that template and no
+        // other.
         var deadline = startDate ? startDate.getTime() + VOTING_DAYS * 86400000 : null;
         var lines = wikitext.split( /\n/ );
         var records = [];
         lines.forEach( function ( line, idx ) {
-            var s = line.trim();
+            voteSegments( line ).forEach( function ( seg, k ) {
+                var segText = line.slice( seg.start, seg.end );
+                var lead = segText.length - segText.replace( /^\s+/, '' ).length;
+                var record = readVoteSegment( segText.trim(), k === 0, delist );
+                if ( !record ) return;
+                record.lineIndex = idx;
+                record.raw = line;
+                record.segStart = seg.start;
+                record.segEnd = seg.end;
+                record.tplStart = seg.start + lead + record.tplStart;
+                record.late = deadline !== null && record.sigTime !== null && record.sigTime > deadline;
+                records.push( record );
+            } );
+        } );
+        return { records: records, deadline: deadline };
+    }
+
+    /**
+     * Where the votes on one physical line begin. Usually the line itself.
+     *
+     * A vote can land on the line of the vote above it, straight after that
+     * one's date. On "Himmeltindan from Smoerdalskammen (3).jpg", on
+     * 3 November 2026, one edit pasted a support twice, once on its own line
+     * and once right after the "(UTC)" of the support above. Read as one line
+     * it had one signer, the last, so the support above was taken for the
+     * second voter's and then dropped as their repeat: 12 supports where there
+     * were 13. FPCBot counts templates, not lines, and made it 14.
+     *
+     * @param {string} line
+     * @return {Object[]} [{start, end}], offsets into `line`
+     */
+    function voteSegments( line ) {
+        var out = [], from = 0, m;
+        var re = /\(UTC\)\s*(?=[*#:]+\s*(?:<\s*(?:s|del|strike)\b[^>]*>\s*)?\{\{)/gi;
+        while ( ( m = re.exec( line ) ) !== null ) {
+            var cut = m.index + m[ 0 ].length;
+            if ( cut >= line.length ) break;
+            out.push( { start: from, end: cut } );
+            from = cut;
+        }
+        out.push( { start: from, end: line.length } );
+        return out;
+    }
+
+    // The vote in one segment of a line, trimmed, or null. `tplStart` is the
+    // template's offset inside `s`; the caller makes it one into the line.
+    function readVoteSegment( s, firstOnLine, delist ) {
+        if ( firstOnLine ) {
             // Gate: bullet/colon prefix, optionally followed by a vote-strength
             // word (weak / strong / very weak / very strong / sup) that some
             // voters write OUTSIDE the template, e.g. "*weak {{support}}".
@@ -1571,57 +1959,51 @@
             // What keeps prose from voting by accident is the scan below, which
             // stops at the first template that actually classifies, plus the
             // `informal` flag the close panel shows the closer.
-            if ( !/^[*#:]+/.test( s ) ) return;
-            // The FIRST NON-STRUCK template on the line decides. Testing the
-            // whole line for a strike tag was wrong twice over. It dropped the
-            // live half of a changed vote ("<s>{{Oppose}} CA</s> {{Support}}
-            // fixed"), and it dropped any vote followed by a struck phrase plus
-            // a later template ("{{Support}} <s>license unclear</s> resolved by
-            // {{u|Alice}}"). Stopping at the first LIVE template still prevents
-            // a {{Support}} quoted further down a {{Comment}} line from
-            // counting, which is why we don't simply scan for any vote template.
-            var voteRe = /\{\{\s*([A-Za-z][A-Za-z _-]*?)\s*[}|]/g;
-            var m, name = null, kind = null;
-            while ( ( m = voteRe.exec( s ) ) !== null ) {
-                if ( isStruckAt( s, m.index ) ) continue;
-                if ( isVerbatimAt( s, m.index ) ) continue;
-                var nm = m[ 1 ].toLowerCase().replace( /\s+/g, ' ' ).trim();
-                var kd = classifyTemplate( nm, delist );
-                // Templates that are not votes are stepped over rather than
-                // ending the scan. "*Thanks {{u|Alice}}, {{s}} now" is a support;
-                // stopping at {{u}} threw it away. A quoted {{Support}} further
-                // down a {{Comment}} line is still safe, because {{Comment}}
-                // classifies and therefore stops the scan first.
-                if ( !kd ) continue;
-                name = nm; kind = kd;
-                break;
-            }
-            if ( !kind ) return;
-            // No limit on how far into the line the vote sits. There was one,
-            // eighty characters of text before the template, meant to keep
-            // prose about a vote from counting as one. Measured on the 1,009
-            // nominations of July to October 2026 it kept out no prose at all
-            // and dropped 11 real votes, each the conclusion of a longer
-            // comment, such as "I therefore regretfully {{o}} for now" or "I'm
-            // changing my vote back to {{Oppose}}". One was the second support
-            // of "ОУ „Реџо Рушит“ - Горно Строгомиште 4.jpg", closed with this
-            // script on 31 October 2026 as one support. These lines are
-            // informal, so the close panel still names them.
-            var signer = extractSignerFromLine( s );
-            var sigTime = lineSignatureTime( s );
-            var informal = !/^[*#]+\s*\{\{/.test( s );
-            records.push( {
-                lineIndex: idx,
-                raw: line,
-                name: name,
-                kind: kind,
-                signer: signer,
-                sigTime: sigTime,
-                informal: informal,
-                late: deadline !== null && sigTime !== null && sigTime > deadline
-            } );
-        } );
-        return { records: records, deadline: deadline };
+            if ( !/^[*#:]+/.test( s ) ) return null;
+        }
+        // The FIRST NON-STRUCK template on the line decides. Testing the
+        // whole line for a strike tag was wrong twice over. It dropped the
+        // live half of a changed vote ("<s>{{Oppose}} CA</s> {{Support}}
+        // fixed"), and it dropped any vote followed by a struck phrase plus
+        // a later template ("{{Support}} <s>license unclear</s> resolved by
+        // {{u|Alice}}"). Stopping at the first LIVE template still prevents
+        // a {{Support}} quoted further down a {{Comment}} line from
+        // counting, which is why we don't simply scan for any vote template.
+        var voteRe = /\{\{\s*([A-Za-z][A-Za-z _-]*?)\s*[}|]/g;
+        var m, name = null, kind = null, at = -1;
+        while ( ( m = voteRe.exec( s ) ) !== null ) {
+            if ( isStruckAt( s, m.index ) ) continue;
+            if ( isVerbatimAt( s, m.index ) ) continue;
+            var nm = m[ 1 ].toLowerCase().replace( /\s+/g, ' ' ).trim();
+            var kd = classifyTemplate( nm, delist );
+            // Templates that are not votes are stepped over rather than
+            // ending the scan. "*Thanks {{u|Alice}}, {{s}} now" is a support;
+            // stopping at {{u}} threw it away. A quoted {{Support}} further
+            // down a {{Comment}} line is still safe, because {{Comment}}
+            // classifies and therefore stops the scan first.
+            if ( !kd ) continue;
+            name = nm; kind = kd; at = m.index;
+            break;
+        }
+        if ( !kind ) return null;
+        // No limit on how far into the line the vote sits. There was one,
+        // eighty characters of text before the template, meant to keep
+        // prose about a vote from counting as one. Measured on the 1,009
+        // nominations of July to October 2026 it kept out no prose at all
+        // and dropped 11 real votes, each the conclusion of a longer
+        // comment, such as "I therefore regretfully {{o}} for now" or "I'm
+        // changing my vote back to {{Oppose}}". One was the second support
+        // of "ОУ „Реџо Рушит“ - Горно Строгомиште 4.jpg", closed with this
+        // script on 31 October 2026 as one support. These lines are
+        // informal, so the close panel still names them.
+        return {
+            name: name,
+            kind: kind,
+            signer: extractSignerFromLine( s ),
+            sigTime: lineSignatureTime( s ),
+            informal: !/^[*#]+\s*\{\{/.test( s ),
+            tplStart: at
+        };
     }
 
     // FPCBot's keep templates (KEEP_TEMPLATES in fpc.py), the ones written in
@@ -1990,6 +2372,20 @@
         return t.support >= 7 && t.support >= 2 * t.oppose;
     }
 
+    // FPCBot's numbers in its unreviewed result, or null.
+    function botTally( entry ) {
+        var u = entry && entry.unreviewed && entry.unreviewed.params;
+        if ( !u ) return null;
+        return { support: parseInt( u.support, 10 ) || 0, oppose: parseInt( u.oppose, 10 ) || 0,
+            neutral: parseInt( u.neutral, 10 ) || 0 };
+    }
+
+    // Two counts with the same supports, opposes and neutrals. A count not
+    // made yet (the voters still being checked) matches nothing.
+    function sameTally( a, b ) {
+        return !!( a && b ) && a.support === b.support && a.oppose === b.oppose && a.neutral === b.neutral;
+    }
+
     function computeVerdict( entry ) {
         // Returns { result, reason }.
         var t = entry.tally;
@@ -2180,12 +2576,14 @@
         var panel = document.createElement( 'div' );
         panel.className = 'fpc-archiver-invalid-panel';
         var rows = entry.invalidVotes.map( function ( v ) {
-            return '<li><b>' + kindWord( entry, v.kind ) + '</b> by <code>' + v.signer + '</code>: ' + v.reason + '</li>';
+            return '<li><b>' + kindWord( entry, v.kind ) + '</b> by <code>' + escapeAttr( v.signer ) + '</code>: ' +
+                escapeAttr( v.reason ) + ( v.decision ? ' <i>(the closer decides)</i>' : '' ) + '</li>';
         } ).join( '' );
         panel.innerHTML =
             '<div class="fpc-archiver-head">Invalid votes</div>' +
             '<ul>' + rows + '</ul>' +
-            '<div class="fpc-archiver-info"><i>These votes will be struck (with attribution preserved) when the nomination is closed via this script.</i></div>' +
+            '<div class="fpc-archiver-info"><i>These votes will be struck (with attribution preserved) when the nomination is closed via this script. ' +
+            'Those of blocked or locked accounts are struck only if the closer leaves them unticked in the Close panel.</i></div>' +
             '<button type="button" class="fpc-archiver-cancel">Close</button>';
         entry.head.parentNode.insertBefore( panel, entry.head.nextSibling );
         panel.querySelector( '.fpc-archiver-cancel' ).addEventListener( 'click', function () { panel.remove(); } );
@@ -2403,6 +2801,60 @@
         } );
     }
 
+    /**
+     * What the Confirm panel says once the voters are checked: whether the
+     * votes that count agree with FPCBot's count, the result they give, and
+     * each vote that does not count, with its reason.
+     *
+     * @param {Object} bot FPCBot's {support, oppose, neutral}
+     * @param {Object} mine The votes that count, {support, oppose, neutral}
+     * @param {Object[]} invalid judgeRecords().invalid
+     * @param {string[]} repeats Voters with more than one vote (tallyVotes)
+     * @param {string} botResult 'featured' or 'not featured'
+     * @return {Object} {same, result, flips, problems: [{who, kind, reason, decision}]}
+     */
+    function confirmCheck( bot, mine, invalid, repeats, botResult ) {
+        var same = bot.support === mine.support && bot.oppose === mine.oppose && bot.neutral === mine.neutral;
+        var result = votesPass( mine ) ? 'featured' : 'not featured';
+        var problems = ( invalid || [] ).map( function ( x ) {
+            return { who: x.signer, kind: x.kind, reason: x.reason, decision: !!x.decision };
+        } ).concat( ( repeats || [] ).map( function ( name ) {
+            return { who: name, kind: '', reason: 'voted more than once; the last vote counts', decision: false };
+        } ) );
+        return { same: same, result: result, flips: result !== botResult, problems: problems };
+    }
+
+    function showConfirmCheck( panel, check, bar, submit, entry, api, counts, status, judged ) {
+        var mine = entry.filteredTally || { support: 0, oppose: 0, neutral: 0 };
+        var c = confirmCheck( counts, mine, judged.invalid, entry.tally && entry.tally.repeatVoters, status );
+        var fmt = function ( t ) { return t.support + 'S · ' + t.oppose + 'O · ' + t.neutral + 'N'; };
+        if ( c.same && !c.problems.length ) {
+            check.innerHTML = '✓ Voters checked: the votes that count match FPCBot\'s count (' + fmt( mine ) + ').';
+            return;
+        }
+        var list = c.problems.map( function ( p ) {
+            return '<li>' + ( p.kind ? '<b>' + escapeAttr( kindWord( entry, p.kind ) ) + '</b> by ' : '' ) +
+                '<code>' + escapeAttr( p.who ) + '</code>: ' + escapeAttr( p.reason ) +
+                ( p.decision ? ' <i>(yours to decide in the Close panel)</i>' : '' ) + '</li>';
+        } ).join( '' );
+        check.innerHTML = ( c.same ?
+            'The votes that count match FPCBot\'s count (' + fmt( mine ) + '), but look at these:' :
+            '<span class="fpc-archiver-discrepancy">⚠ FPCBot counted ' + fmt( counts ) +
+                '; the votes that count are ' + fmt( mine ) +
+                ( c.flips ? ', which makes it <b>' + c.result + '</b>, not ' + status : '' ) + '.</span>' ) +
+            ( list ? '<ul>' + list + '</ul>' : '' );
+        var review = document.createElement( 'button' );
+        review.type = 'button';
+        review.className = 'fpc-archiver-submit fpc-archiver-review-count';
+        review.textContent = 'Review and close with the checked count…';
+        // The Close panel writes over FPCBot's result, strikes the votes that
+        // do not count with the reason, and asks about the ones that are the
+        // closer's call. Nothing is written until its Apply.
+        review.addEventListener( 'click', function () { renderCloser( panel, entry, api ); } );
+        bar.insertBefore( review, submit );
+        submit.textContent = c.same ? '✓ Confirm & archive' : '✓ Confirm FPCBot\'s count anyway';
+    }
+
     function renderConfirmer( panel, entry, api ) {
         var wt = entry.wikitext || '';
         if ( !entry.unreviewed ) {
@@ -2447,6 +2899,36 @@
         bar.appendChild( submit );
         bar.appendChild( cancel );
         panel.appendChild( bar );
+
+        // FPCBot counts every vote template on the page, and Confirm copied
+        // that count as it stood, so none of the checks a close makes reached
+        // the nominations the bot closes, which are most of them. Of the 777
+        // nominations closed from August to early November 2026, seven were
+        // recorded with somebody's vote counted twice, among them "Divlji
+        // konji na Stolovima.jpg" and "Halsey @ Hollywood Forever". The votes
+        // are now checked here the way a close checks them, and when the two
+        // counts differ the closer sees why and chooses which to write.
+        var check = document.createElement( 'div' );
+        check.className = 'fpc-archiver-info fpc-archiver-confirm-check';
+        panel.insertBefore( check, bar );
+        if ( entry.hasAlternatives ) {
+            check.innerHTML = '<i>Votes not checked: with alternatives, count them in the Close panel.</i>';
+        } else {
+            submit.disabled = true;
+            submit.textContent = 'Checking the voters…';
+            check.innerHTML = '<i>Checking the voters…</i>';
+            checkNominationVoters( entry, api ).then( function ( judged ) {
+                submit.disabled = false;
+                submit.textContent = '✓ Confirm & archive';
+                showConfirmCheck( panel, check, bar, submit, entry, api, counts, status, judged );
+            }, function ( e ) {
+                submit.disabled = false;
+                submit.textContent = '✓ Confirm & archive';
+                check.innerHTML = '⚠ The voters could not be checked (' +
+                    escapeAttr( ( e && e.message ) || 'network error' ) +
+                    '). Confirming writes FPCBot\'s count unchecked.';
+            } );
+        }
 
         // One line for whatever stopped the save, replaced rather than stacked
         // when the closer tries again.
@@ -2709,6 +3191,12 @@
         // votes under its image, leaving out the ones already found invalid.
         var images = entry.isSet ? [] : alternativeImageLines( entry.wikitext || '' );
         var hasAlts = images.length > 1;
+        // Over FPCBot's result, reached from the Confirm panel when the bot's
+        // count and the checked one differ, the Result follows the votes that
+        // count rather than the bot's featured= flag.
+        if ( entry.unreviewed && !hasAlts && !entry.cancelled && entry.filteredTally ) {
+            suggested = votesPass( entry.filteredTally ) ? 'featured' : 'not featured';
+        }
         var versionTally = {};
         if ( hasAlts ) {
             var allRecords = entry.voteRecords ||
@@ -2771,6 +3259,41 @@
             ( entry.cancelled ? '<br><b>Cancelled:</b> ' + entry.cancelled : '' ) +
             '<br><b>Uploader detected:</b> ' + ( entry.uploader || '(unknown)' );
         panel.appendChild( info );
+
+        // The votes of accounts blocked for sock puppetry or locked globally,
+        // listed before anything is written, with the closer's choice. The
+        // list is redrawn when the panel's own check of the voters comes back
+        // (it reads locks, which the page-wide check does not).
+        var flagBox = document.createElement( 'div' );
+        flagBox.className = 'fpc-archiver-flagged';
+        flagBox.style.display = 'none';
+        panel.appendChild( flagBox );
+        var flaggedShown = 0;
+        function keepFlaggedTicked() {
+            var cb = flagBox.querySelector( '.fpc-archiver-keep-flagged' );
+            return !!( cb && cb.checked );
+        }
+        function renderFlagged() {
+            var list = ( entry.invalidVotes || [] ).filter( function ( x ) { return x.decision; } );
+            var keep = keepFlaggedTicked();
+            flaggedShown = list.length;
+            if ( !list.length ) { flagBox.innerHTML = ''; flagBox.style.display = 'none'; return; }
+            flagBox.style.display = '';
+            flagBox.innerHTML = '<b>⚠ Votes from blocked or locked accounts</b><ul>' +
+                list.map( function ( x ) {
+                    return '<li><b>' + escapeAttr( kindWord( entry, x.kind ) ) + '</b> by <code>' +
+                        escapeAttr( x.signer ) + '</code>: ' + escapeAttr( x.reason ) + '</li>';
+                } ).join( '' ) + '</ul>' +
+                '<label><input type="checkbox" class="fpc-archiver-keep-flagged"' + ( keep ? ' checked' : '' ) +
+                '> Count these votes anyway</label>' +
+                '<div class="fpc-archiver-flagged-note">Left unticked, they are struck with the reason, like any ' +
+                'other invalid vote.</div>';
+            flagBox.querySelector( '.fpc-archiver-keep-flagged' ).addEventListener( 'change', function () {
+                syncResult();
+                renderPreview();
+            } );
+        }
+        renderFlagged();
 
         var form = document.createElement( 'div' );
         form.className = 'fpc-archiver-form';
@@ -2873,9 +3396,21 @@
         // follows the selected version's votes.
         var resultTouched = false;
         function syncResult() {
-            if ( !hasAlts || resultTouched || entry.cancelled ) return;
+            if ( resultTouched || entry.cancelled ) return;
             var sel = panel.querySelector( '.fpc-archiver-result' );
-            if ( sel ) sel.value = votesPass( votesFromFields() ) ? 'featured' : 'not featured';
+            if ( !sel ) return;
+            if ( hasAlts ) {
+                sel.value = votesPass( votesFromFields() ) ? 'featured' : 'not featured';
+            } else if ( checkedTally() ) {
+                // A single picture follows the checked count once there is one,
+                // with or without the votes the closer decides on.
+                sel.value = votesPass( checkedTally() ) ? 'featured' : 'not featured';
+            }
+        }
+        // The votes that count as the panel stands: with the votes of blocked
+        // or locked accounts kept when the closer ticked that, else struck.
+        function checkedTally() {
+            return keepFlaggedTicked() && entry.filteredTallyKeep ? entry.filteredTallyKeep : entry.filteredTally;
         }
 
         function snapshotOpts() {
@@ -2887,14 +3422,14 @@
                 manualResult: resultSel ? resultSel.value : suggested,
                 galleryOverride: galInput ? galInput.value.trim() : '',
                 selectedAlternative: altSel ? altSel.value : '',
-                filteredTally: entry.filteredTally,
-                useUnreviewedTally: ( entry.unreviewed && Object.keys( entry.invalidVotes || {} ).length === 0 )
-                    ? {
-                        support: parseInt( entry.unreviewed.params.support, 10 ) || 0,
-                        oppose: parseInt( entry.unreviewed.params.oppose, 10 ) || 0,
-                        neutral: parseInt( entry.unreviewed.params.neutral, 10 ) || 0
-                    }
-                    : null
+                filteredTally: checkedTally(),
+                // FPCBot's numbers only when they are the ones the close will
+                // write, which is the rule doClose applies. Without the second
+                // half the preview showed the bot's count while the close
+                // wrote the checked one, whenever FPCBot had counted a vote
+                // twice and no vote was invalid.
+                useUnreviewedTally: ( entry.unreviewed && !( entry.invalidVotes || [] ).length &&
+                        sameTally( botTally( entry ), checkedTally() ) ) ? botTally( entry ) : null
             };
             if ( hasAlts ) {
                 // The fields are the count, never the whole-page sum. FPCBot
@@ -2945,8 +3480,23 @@
                 resultTouched = true;
             } );
             syncResult();
+        } else {
+            panel.querySelector( '.fpc-archiver-result' ).addEventListener( 'change', function () {
+                resultTouched = true;
+            } );
         }
         renderPreview();
+        // The check the close itself will make, run now so the panel shows its
+        // outcome first: the votes that count, and the votes the closer has to
+        // decide on, locks included.
+        checkNominationVoters( entry, api ).then( function () {
+            if ( !document.body.contains( panel ) ) return;
+            renderFlagged();
+            syncResult();
+            renderPreview();
+        }, function ( e ) {
+            console.warn( '[fpc-archiver] voter check for the Close panel failed:', e );
+        } );
         panel.querySelectorAll( '.fpc-archiver-result, .fpc-archiver-alt, .fpc-archiver-gallery-input' )
             .forEach( function ( el ) {
                 el.addEventListener( 'change', renderPreview );
@@ -2983,7 +3533,17 @@
                 // again for the chosen version after striking invalid votes.
                 manualTally: hasAlts && anyEdited() ? votesTyped() : null,
                 fieldsTally: hasAlts ? votesFromFields() : null,
-                resultAuto: hasAlts && !resultTouched && !entry.cancelled,
+                resultAuto: !resultTouched && !entry.cancelled,
+                // The votes of blocked or locked accounts: kept only when ticked,
+                // and how many the closer was shown, so a close that finds more
+                // stops and shows them first.
+                keepFlagged: keepFlaggedTicked(),
+                flaggedShown: flaggedShown,
+                onFlagged: function () {
+                    renderFlagged();
+                    syncResult();
+                    renderPreview();
+                },
                 date: dateStr
             } );
         } );
@@ -3062,34 +3622,48 @@
             if ( r.signer && !seen[ r.signer ] ) { seen[ r.signer ] = true; voters.push( r.signer ); }
         } );
 
-        verifyEligibility( voters, opts.api ).then( function ( eligibility ) {
+        // Locks are read here, for this nomination's voters only. The Close
+        // panel has read them already when it was opened from one.
+        verifyEligibility( voters, opts.api, { firstVote: firstVoteTimes( voteRecords ), checkLocks: true } ).then( function ( facts ) {
             // 3. Build strike rewrites and recount.
-            var nominator = entry.uploader; // detectUploader returns the first [[User:X|X]] in the nom, that's the nominator
-            var kept = [];        // the records that count
-            var struckLines = {}; // lineIndex -> { reason }
-            voteRecords.forEach( function ( r ) {
-                var reason = null;
-                if ( r.late ) reason = 'vote added after voting period (day ≥10)';
-                else if ( !r.signer ) reason = 'unsigned vote';
-                else {
-                    var isNominator = nominator && norm( r.signer ) === norm( nominator );
-                    var elig = eligibility[ r.signer ] || { eligible: false, reason: 'unknown user' };
-                    // Rule: own nominations are always allowed to vote
-                    if ( !elig.eligible && !isNominator ) reason = 'voter ineligible: ' + ( elig.reason || 'not in whitelist' );
-                }
-                if ( reason ) {
-                    struckLines[ r.lineIndex ] = { reason: reason };
-                } else {
-                    kept.push( r );
-                }
+            var judged = judgeRecords( entry, voteRecords, facts, { keepFlagged: !!opts.keepFlagged } );
+            var flagged = judged.invalid.filter( function ( v ) { return v.decision; } );
+            // The votes of blocked or locked accounts are the closer's call.
+            // Auto-close has nobody to ask, so it leaves the nomination open;
+            // a panel that has not shown them yet shows them and waits.
+            if ( flagged.length && opts.keepFlagged === undefined && !opts.panel ) {
+                mw.notify( entry.fileTitle + ' left open: ' + flagged.length + ' vote(s) from blocked or ' +
+                    'locked accounts need a decision. Close it from its own panel.', { type: 'warn', autoHide: false } );
+                if ( opts.onDone ) opts.onDone( null, 'skipped' );
+                return;
+            }
+            if ( flagged.length && opts.panel && opts.flaggedShown !== flagged.length ) {
+                setCheckedTallies( entry, voteRecords, judged );
+                if ( opts.onFlagged ) opts.onFlagged( judged );
+                if ( submit ) { submit.disabled = false; submit.textContent = 'Apply close'; }
+                if ( cancel ) cancel.disabled = false;
+                mw.notify( flagged.length + ' vote(s) from blocked or locked accounts were found. ' +
+                    'They are listed in the panel; decide on them and apply again.', { type: 'warn', autoHide: false } );
+                return;
+            }
+            var kept = judged.valid;          // the records that count
+            var struckLines = {};             // lineIndex -> [ { at, end, reason } ]
+            judged.invalid.forEach( function ( v ) {
+                var r = v.record;
+                ( struckLines[ r.lineIndex ] = struckLines[ r.lineIndex ] || [] ).push( {
+                    at: r.tplStart, end: r.segEnd, reason: v.reason
+                } );
             } );
             var counted = countOnePerPerson( kept );
 
-            // 4. Mutate wikitext: strike invalid lines + add small comment.
+            // 4. Mutate wikitext: strike each invalid vote and say why. Right to
+            // left on a line, so the offsets of the votes before it still hold.
             var lines = entry.wikitext.split( /\n/ );
             Object.keys( struckLines ).forEach( function ( k ) {
                 var idx = parseInt( k, 10 );
-                lines[ idx ] = strikeLine( lines[ idx ], struckLines[ k ].reason );
+                struckLines[ k ].sort( function ( a, b ) { return b.at - a.at; } ).forEach( function ( s ) {
+                    lines[ idx ] = strikeVoteAt( lines[ idx ], s.at, s.end, s.reason );
+                } );
             } );
             var strikedText = lines.join( '\n' );
 
@@ -3135,6 +3709,12 @@
             if ( !opts.manualResult ) {
                 if ( entry.cancelled ) result = entry.cancelled;
                 else result = pass ? 'featured' : 'not featured';
+            } else if ( opts.resultAuto && !perVersion && !entry.cancelled ) {
+                // The Result the panel suggested was read off the count before
+                // the voters were checked, or off FPCBot's. Left as suggested,
+                // it follows the count that is written: a nomination left with
+                // six valid supports is not recorded as featured.
+                result = pass ? 'featured' : 'not featured';
             }
             opts.useUnreviewedTally = null;
             // Always use the FILTERED counts in the result template.
@@ -3191,41 +3771,55 @@
         } );
     }
 
-    function strikeLine( line, reason ) {
-        // Real-world Commons convention (e.g. 2013 Bač fortress nom):
-        //   *<s>{{Support}}</s> -- [[User:X|X]] HH:MM (UTC) <small>Ineligible…, sorry --[[User:Closer|Closer]] HH:MM (UTC)</small>
-        // Only the *vote template* is wrapped in <s>; the voter's signature is
-        // preserved for attribution. The closer's reason+signature is added in
-        // a trailing <small>.
-        var bullet = line.match( /^([*#]+\s*)/ );
-        var prefix = bullet ? bullet[ 0 ] : '';
-        var rest = line.slice( prefix.length );
-        var head = rest.match( /^(\s*)\{\{\s*[A-Za-z][A-Za-z _-]*?\s*[}|]/ );
-        if ( !head ) return line; // nothing to strike
-        // Brace-balanced scan: find the }} that closes the FIRST template so
-        // votes with parameters or nested refs (e.g., {{Support|per {{u|X}}}})
-        // get wrapped in full rather than left unstruck.
-        var leadingWS = head[ 1 ].length;
-        var openIdx = leadingWS;
-        var depth = 0;
-        var i = openIdx;
-        while ( i < rest.length - 1 ) {
-            if ( rest.charAt( i ) === '{' && rest.charAt( i + 1 ) === '{' ) { depth++; i += 2; continue; }
-            if ( rest.charAt( i ) === '}' && rest.charAt( i + 1 ) === '}' ) { depth--; i += 2; if ( !depth ) break; continue; }
+    /**
+     * Strike the vote template that starts at `at` and give the reason.
+     *
+     * Real-world Commons convention (e.g. 2013 Bač fortress nom):
+     *   *<s>{{Support}}</s> -- [[User:X|X]] HH:MM (UTC) <small>Ineligible…, sorry --[[User:Closer|Closer]] HH:MM (UTC)</small>
+     * Only the *vote template* is wrapped in <s>; the voter's signature is
+     * preserved for attribution. The closer's reason and signature go at the
+     * end of the vote's part of the line, `end`, so on a line holding two
+     * votes (see voteSegments) the note stays with the vote it is about.
+     *
+     * This used to strike the first template after the bullet and nothing
+     * else, so a vote under ":*", or one cast mid-sentence ("*::Thanks,
+     * {{s}} now"), was left out of the count and left standing on the page,
+     * where a reader saw a vote the result had not counted.
+     *
+     * @param {string} line
+     * @param {number} at Offset of the vote's "{{" in `line`
+     * @param {number} [end] Where the vote's part of the line ends
+     * @param {string} reason
+     * @return {string} The line, unchanged when no template starts at `at`
+     */
+    function strikeVoteAt( line, at, end, reason ) {
+        if ( typeof at !== 'number' || at < 0 || line.slice( at, at + 2 ) !== '{{' ) return line;
+        // Brace-balanced scan: find the }} that closes the template so votes
+        // with parameters or nested refs (e.g., {{Support|per {{u|X}}}}) get
+        // wrapped in full rather than left unstruck.
+        var depth = 0, i = at;
+        while ( i < line.length - 1 ) {
+            if ( line.charAt( i ) === '{' && line.charAt( i + 1 ) === '{' ) { depth++; i += 2; continue; }
+            if ( line.charAt( i ) === '}' && line.charAt( i + 1 ) === '}' ) { depth--; i += 2; if ( !depth ) break; continue; }
             i++;
         }
         if ( depth !== 0 ) return line; // unbalanced, bail out
-        var voteTemplate = rest.slice( openIdx, i );
-        var after = rest.slice( i );
-        return prefix + rest.slice( 0, openIdx ) + '<s>' + voteTemplate.trim() + '</s>' + after +
-            ' <small>Ineligible to vote: ' + reason + ' --~~~~</small>';
+        var stop = typeof end === 'number' && end >= i ? end : line.length;
+        var after = line.slice( i, stop );
+        var trail = after.match( /\s*$/ )[ 0 ];
+        return line.slice( 0, at ) + '<s>' + line.slice( at, i ) + '</s>' +
+            after.slice( 0, after.length - trail.length ) +
+            ' <small>Ineligible to vote: ' + reason + ' --~~~~</small>' + trail + line.slice( stop );
     }
 
     function doSaveClose( opts, newText, struckLines, counted, result ) {
         var entry = opts.entry;
         var submit = opts.panel ? opts.panel.querySelector( '.fpc-archiver-submit' ) : null;
         var cancel = opts.panel ? opts.panel.querySelector( '.fpc-archiver-cancel' ) : null;
-        var struckCount = Object.keys( struckLines ).length;
+        // Votes, not lines: one line can hold two (see voteSegments).
+        var struckCount = Object.keys( struckLines ).reduce( function ( n, k ) {
+            return n + ( struckLines[ k ].length || 1 );
+        }, 0 );
 
         // Re-read before writing, and refuse if the page moved underneath us.
         //
@@ -5905,6 +6499,11 @@
             '.fpc-archiver-invalid-panel { margin:8px 0 16px; padding:10px; border:1px solid #fcd34d; background:#fffbeb; border-radius:6px; max-width:760px; }',
             '.fpc-archiver-invalid-panel ul { margin:6px 0 6px 1.2em; }',
             '.fpc-archiver-invalid-panel code { background:#fef3c7; padding:1px 4px; border-radius:2px; }',
+            // Votes of blocked or locked accounts, shown in the Close panel with
+            // the closer's choice, and the voter check in the Confirm panel.
+            '.fpc-archiver-flagged { margin:8px 0; padding:8px 10px; border:1px solid #fca5a5; background:#fef2f2; border-radius:4px; }',
+            '.fpc-archiver-flagged ul, .fpc-archiver-confirm-check ul { margin:4px 0 6px 1.2em; }',
+            '.fpc-archiver-flagged-note { font-size:0.85em; color:#7f1d1d; margin-top:4px; }',
             '.fpc-archiver-overlimit { padding:1px 8px; border-radius:3px; font-size:0.72em; vertical-align:middle; font-weight:600; background:#fef3c7; color:#92400e; cursor:pointer; }',
             '.fpc-archiver-overlimit:hover { background:#fde68a; }',
             '.fpc-archiver-ol-panel { display:block; margin:6px 0 10px; padding:10px 12px; max-width:560px; border:1px solid #f59e0b; background:#fffbeb; border-radius:6px; font-size:0.85em; color:#1f2937; line-height:1.5; }',
@@ -6022,8 +6621,31 @@
     // verdict, the quota split and the wikitext splicing.
     if ( typeof module !== 'undefined' && module.exports ) {
         module.exports = {
-            constants: { VOTING_DAYS: VOTING_DAYS, FIFTH_DAY: FIFTH_DAY },
+            constants: { VOTING_DAYS: VOTING_DAYS, FIFTH_DAY: FIFTH_DAY,
+                ELIGIBLE_DAYS: ELIGIBLE_DAYS, ELIGIBLE_EDITS: ELIGIBLE_EDITS,
+                LONG_STANDING_EDITS: LONG_STANDING_EDITS, LONG_STANDING_DAYS: LONG_STANDING_DAYS },
+            eligibility: {
+                qualifyingNamespaces: qualifyingNamespaces,
+                eligibleSince: eligibleSince,
+                isLongStanding: isLongStanding,
+                sockBlockOf: sockBlockOf,
+                voteProblem: voteProblem,
+                verifyEligibility: verifyEligibility,
+                firstVoteTimes: firstVoteTimes,
+                resultLineIndex: resultLineIndex,
+                judgeRecords: judgeRecords,
+                confirmCheck: confirmCheck,
+                // A fresh page load: nothing learnt about any voter yet.
+                _reset: function ( list ) {
+                    voterFacts = {};
+                    lockChecked = {};
+                    whitelist = list || {};
+                },
+                _whitelist: function () { return whitelist; }
+            },
             votes: {
+                voteSegments: voteSegments,
+                strikeVoteAt: strikeVoteAt,
                 isStruckAt: isStruckAt,
                 isVerbatimAt: isVerbatimAt,
                 classifyTemplate: classifyTemplate,

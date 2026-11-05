@@ -675,6 +675,39 @@ test( 'lensInfo: matches named lenses, ignores generic EXIF strings', function (
     assert.strictEqual( lib.engine.lensInfo( '' ), null );
 } );
 
+/* ---------------- who may vote ---------------- */
+group( 'Eligibility, the rule as the closer applies it' );
+
+test( 'REGRESSION: edits on user and talk pages no longer make an account eligible', function () {
+    // The old check read the whole edit count, so an account with 120 edits,
+    // most of them on its own user page, was offered the vote buttons and
+    // fpc-archiver.js struck its vote at the close.
+    var E = lib.Eligibility, now = Date.parse( '2026-11-04T12:00:00Z' );
+    var reg = Date.parse( '2026-06-03T08:00:00Z' );
+    assert.strictEqual( E.decide( { registration: reg, editcount: 120, eligibleSince: null, qualifying: 32 }, now ).eligible, false );
+    var d = E.decide( { registration: reg, editcount: 120, eligibleSince: Date.parse( '2026-09-08T09:57:53Z' ), qualifying: 100 }, now );
+    assert.strictEqual( d.eligible, true );
+    assert.strictEqual( d.qualifying, 100 );
+    assert.strictEqual( Math.round( d.ageDays ), 154 );
+    // Not yet: the hundredth such edit came, the tenth day has not.
+    assert.strictEqual( E.decide( { registration: now - 3 * 86400000, editcount: 300,
+        eligibleSince: now + 7 * 86400000 }, now ).eligible, false );
+    // A thousand edits and a year: taken as eligible without counting.
+    assert.strictEqual( E.decide( { registration: Date.parse( '2014-02-13T03:02:07Z' ), editcount: 60125 }, now ).eligible, true );
+} );
+
+test( 'the vote buttons are gated on edits outside user and talk pages, read once per account', function () {
+    var src = fs.readFileSync( path.join( __dirname, '..', 'src', 'fpc-voter.js' ), 'utf8' );
+    var start = src.indexOf( 'var userInfoPromise = ' );
+    var body = src.slice( start, src.indexOf( 'var ctx = {', start ) );
+    assert.ok( start > 0, 'userInfoPromise not found' );
+    assert.ok( /list: 'usercontribs'/.test( body ) && /ucdir: 'newer'/.test( body ), 'the edits are read oldest first' );
+    assert.ok( /ucnamespace: Eligibility\.qualifyingNamespaces\(/.test( body ), 'only the namespaces the rule counts' );
+    assert.ok( /localStorage\.setItem\( eligibleKey/.test( body ), 'the moment it qualified is kept' );
+    assert.ok( /Eligibility\.decide\(/.test( body ) && !/editcount >= ELIGIBLE_EDITS/.test( body ),
+        'eligibility is decided by Eligibility, not by the whole edit count' );
+} );
+
 /* ---------------- summary ---------------- */
 console.log( '\n' + ( fail === 0 ? '✅ ALL PASS' : '❌ FAIL' ) + ', ' + pass + ' passed, ' + fail + ' failed' );
 process.exit( fail === 0 ? 0 : 1 );

@@ -45,6 +45,14 @@
     var FRESH_VOTE_SECONDS = 60;    // speed-bump if voting < this after start
     var ELIGIBLE_DAYS = 10;         // COM:FPC voter eligibility
     var ELIGIBLE_EDITS = 100;       // COM:FPC voter eligibility
+    // The voting rule as fpc-archiver.js applies it when it closes: the
+    // hundred edits are counted outside user and talk pages, and an account
+    // with a thousand edits registered a year ago is taken as eligible without
+    // counting. fpc-archiver.test.js checks both files read it alike, so this
+    // never offers a vote the closer will strike.
+    var LONG_STANDING_EDITS = 1000;
+    var LONG_STANDING_DAYS = 365;
+    var QUALIFYING_NS_FALLBACK = [ 0, 4, 6, 8, 10, 12, 14, 100, 102, 104, 106, 460, 486, 828, 1198, 1728, 2600 ];
     var BATCH_LIMIT = 50;           // API titles= cap (non-bot)
     var MAX_CONCURRENT = 5;         // simultaneous read batches (throttle)
 
@@ -89,6 +97,70 @@
         { tpl: '{{Oversaturated}}', label: 'Oversaturated' },
         { tpl: '{{White balance}}', label: 'White balance' }
     ];
+
+    /* ===================================================================== *
+     *  Eligibility, who may vote (COM:FPC/rules, General rules 4)
+     * ===================================================================== */
+    // "Only registered contributors whose Commons accounts have at least 10
+    // days and 100 constructive, stable edits on Commons (excluding user and
+    // talk pages) can vote. Exception: registered users can always vote in
+    // their own nominations." This used to read the account's whole edit
+    // count, user and talk pages included, so it could offer a vote that
+    // fpc-archiver.js, counting the edits the rule counts, then struck.
+    var Eligibility = {
+        /**
+         * The namespaces whose edits count toward the hundred: neither User
+         * nor any talk namespace, User talk among them.
+         * @param {Object|null} formatted wgFormattedNamespaces, id -> name
+         * @returns {number[]}
+         */
+        qualifyingNamespaces: function ( formatted ) {
+            var ids = Object.keys( formatted || {} ).map( Number ).filter( function ( n ) {
+                return !isNaN( n ) && n >= 0 && n % 2 === 0 && n !== 2;
+            } );
+            return ( ids.length ? ids : QUALIFYING_NS_FALLBACK.slice() ).sort( function ( a, b ) { return a - b; } );
+        },
+
+        /**
+         * When the account met the rule: ten days after registration and at
+         * its hundredth live edit in those namespaces, whichever came later.
+         * @param {number|null} registered ms, null for accounts older than
+         *  registration dates
+         * @param {number[]} times Qualifying edits in ms, oldest first
+         * @returns {number|null} null while it has fewer than a hundred
+         */
+        eligibleSince: function ( registered, times ) {
+            if ( !times || times.length < ELIGIBLE_EDITS ) return null;
+            var hundredth = times[ ELIGIBLE_EDITS - 1 ];
+            return typeof registered === 'number' ?
+                Math.max( hundredth, registered + ELIGIBLE_DAYS * 86400000 ) : hundredth;
+        },
+
+        /** A thousand edits and registered a year before `at`: no need to count. */
+        isLongStanding: function ( editcount, registered, at ) {
+            if ( !( editcount >= LONG_STANDING_EDITS ) ) return false;
+            if ( typeof registered !== 'number' ) return true;
+            return at - registered >= LONG_STANDING_DAYS * 86400000;
+        },
+
+        /**
+         * The person about to vote, at `now`.
+         * @param {Object} info {registration, editcount, eligibleSince, qualifying}
+         * @param {number} now ms
+         * @returns {Object} {eligible, ageDays, editcount, qualifying}
+         */
+        decide: function ( info, now ) {
+            var reg = typeof info.registration === 'number' ? info.registration : null;
+            var eligible = Eligibility.isLongStanding( info.editcount, reg, now ) ||
+                ( typeof info.eligibleSince === 'number' && now >= info.eligibleSince );
+            return {
+                eligible: eligible,
+                ageDays: reg === null ? null : ( now - reg ) / 86400000,
+                editcount: info.editcount || 0,
+                qualifying: typeof info.qualifying === 'number' ? info.qualifying : null
+            };
+        }
+    };
 
     /* ===================================================================== *
      *  Util, pure helpers
@@ -1205,19 +1277,48 @@
         var Api = makeApi( api );
 
         // Current-user eligibility, fetched once and shared (also reachable by
-        // refreshNomSection, unlike the old init-only closure).
+        // refreshNomSection, unlike the old init-only closure). Counted as
+        // fpc-archiver.js counts it at the close: a hundred edits outside user
+        // and talk pages (see Eligibility). Once an account qualifies it always
+        // will, so the moment is kept in localStorage and its edits are read
+        // once per account rather than on every page.
+        var eligibleKey = 'fpcVoter.eligibleSince.' + userName;
         var userInfoPromise = api.get( {
             action: 'query', meta: 'userinfo', uiprop: 'registrationdate|editcount',
             format: 'json', formatversion: 2
         } ).then( function ( res ) {
             var u = ( res && res.query && res.query.userinfo ) || {};
-            var reg = u.registrationdate ? new Date( u.registrationdate ) : null;
-            var ageDays = reg ? ( Date.now() - reg.getTime() ) / 86400000 : null;
-            var edits = u.editcount || 0;
-            // Null registration (very old accounts) -> don't block on age alone.
-            var eligible = ( ageDays === null ? edits >= ELIGIBLE_EDITS : ( ageDays >= ELIGIBLE_DAYS && edits >= ELIGIBLE_EDITS ) );
-            return { ageDays: ageDays, editcount: edits, eligible: eligible };
-        }, function () { return { ageDays: null, editcount: 0, eligible: false }; } );
+            var now = Date.now();
+            var info = {
+                registration: u.registrationdate ? Date.parse( u.registrationdate ) : null,
+                editcount: u.editcount || 0
+            };
+            var known = NaN;
+            try { known = Date.parse( localStorage.getItem( eligibleKey ) || '' ); } catch ( e ) {}
+            if ( !isNaN( known ) ) info.eligibleSince = known;
+            // Nothing to count: busy and old enough, already known, or not a
+            // hundred edits even with user and talk pages in.
+            if ( info.editcount < ELIGIBLE_EDITS && typeof info.eligibleSince !== 'number' ) info.eligibleSince = null;
+            if ( info.eligibleSince !== undefined || Eligibility.isLongStanding( info.editcount, info.registration, now ) ) {
+                return Eligibility.decide( info, now );
+            }
+            return api.get( {
+                action: 'query', list: 'usercontribs', ucuser: userName, ucdir: 'newer',
+                uclimit: ELIGIBLE_EDITS,
+                ucnamespace: Eligibility.qualifyingNamespaces( mw.config.get( 'wgFormattedNamespaces' ) ).join( '|' ),
+                ucprop: 'timestamp', format: 'json', formatversion: 2
+            } ).then( function ( r ) {
+                var times = ( r && r.query && r.query.usercontribs || [] ).map( function ( c ) {
+                    return Date.parse( c.timestamp );
+                } );
+                info.qualifying = times.length;
+                info.eligibleSince = Eligibility.eligibleSince( info.registration, times );
+                if ( info.eligibleSince !== null ) {
+                    try { localStorage.setItem( eligibleKey, new Date( info.eligibleSince ).toISOString() ); } catch ( e ) {}
+                }
+                return Eligibility.decide( info, now );
+            } );
+        } ).then( null, function () { return { ageDays: null, editcount: 0, qualifying: null, eligible: false }; } );
 
         var ctx = { mw: mw, api: api, Api: Api, userName: userName, userInfoPromise: userInfoPromise, observer: null };
 
@@ -1630,8 +1731,12 @@
         var info = nom.userInfo || {};
         if ( !info.eligible && !isNominator ) {
             hideButtons( widget, '.fpc-voter-btn[data-vote-kind="vote"]' );
-            appendBadge( widget, 'voting needs ≥' + ELIGIBLE_DAYS + 'd + ≥' + ELIGIBLE_EDITS +
-                ' edits (you: ' + ( info.ageDays !== null ? info.ageDays.toFixed( 0 ) + 'd' : '?' ) + ', ' + info.editcount + ' edits)',
+            // The rule as the closer applies it, so the person is told the
+            // edits that count, not their whole edit count.
+            appendBadge( widget, 'voting needs an account ' + ELIGIBLE_DAYS + ' days old with ' + ELIGIBLE_EDITS +
+                ' edits outside user and talk pages (you: ' +
+                ( typeof info.ageDays === 'number' ? info.ageDays.toFixed( 0 ) + ' days' : '?' ) + ', ' +
+                ( typeof info.qualifying === 'number' ? info.qualifying + ' such edits' : ( info.editcount || 0 ) + ' edits in all' ) + ')',
                 'fpc-voter-already' );
         }
         // 4. Role restrictions.
@@ -10413,10 +10518,11 @@
      * ===================================================================== */
     if ( typeof module !== 'undefined' && module.exports ) {
         module.exports = {
-            Util: Util, Wikitext: Wikitext, Metrics: Metrics,
+            Util: Util, Wikitext: Wikitext, Metrics: Metrics, Eligibility: Eligibility,
             // Engine core exposed for the Node smoke test (the moved analysis engine).
             engine: { runChecks: runChecks, buildExifSummary: buildExifSummary, buildTechVerdict: buildTechVerdict, classifyGenre: classifyGenre, genreForImage: genreForImage, genreTechniqueFlags: genreTechniqueFlags, focalEquivConsistency: focalEquivConsistency, extractAuthor: extractAuthor, userAliases: userAliases, fpSearchQuery: fpSearchQuery, fpSearchQueries: fpSearchQueries, exifNumber: exifNumber, classifyCamera: classifyCamera, expectedMpForCamera: expectedMpForCamera, lensInfo: lensInfo, detectGallery: detectGallery, exifQualityFlags: exifQualityFlags, brandOf: brandOf, cameraLimits: cameraLimits },
-            constants: { VOTING_DAYS: VOTING_DAYS, MIN_MEGAPIXELS: MIN_MEGAPIXELS, ELIGIBLE_DAYS: ELIGIBLE_DAYS, ELIGIBLE_EDITS: ELIGIBLE_EDITS },
+            constants: { VOTING_DAYS: VOTING_DAYS, MIN_MEGAPIXELS: MIN_MEGAPIXELS, ELIGIBLE_DAYS: ELIGIBLE_DAYS, ELIGIBLE_EDITS: ELIGIBLE_EDITS,
+                LONG_STANDING_EDITS: LONG_STANDING_EDITS, LONG_STANDING_DAYS: LONG_STANDING_DAYS },
             thanks: { enumerateSupporters: enumerateSupporters, resolveRev: resolveRev,
                 _store: { revs: function () { return thankedRevs; }, isThanked: isThanked, markThanked: markThanked, pruneThanked: pruneThanked, TTL: THANKED_TTL_MS } }
         };
