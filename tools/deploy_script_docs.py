@@ -286,6 +286,13 @@ file is touched.
 # newest first, dated by when it went live.
 PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[User:Wilfredor/commons-batch-uploader|Batch upload]] that you may notice, newest first, one entry per version. A version is one save of the script on Commons, and its number is that save's place in the [[Special:History/User:Wilfredor/commons-batch-uploader.js|page history]]. From version 199 on, the tool gives its number in its log and in every report sent from it. Each entry links to the code of that version and to what changed in it. Before version 175 the changes were noted a day at a time, so each of those entries covers that day's versions. A new version reaches your browser after a hard reload, {{key press|Ctrl|Shift|R}}.
 
+== Version 208 ==
+5 November 2026 · [[Special:PermanentLink/1296166238|code]] · [[Special:Diff/1294916795/1296166238|changes]]
+* The log is copied and cleared from two small icons in a bar inside it. The copy icon turns into a check for a moment, and the broom that clears the log offers Undo for a few seconds.
+* "Name the ticked files" is now Rename. It can be pressed with nothing ticked, and its panel then asks you to tick the files. A second press puts the panel away, and Enter in its box renames them.
+* With no files added, the page shows the box to drop them in, which takes whole folders too, and Settings, without greyed-out buttons or a line repeating what the box says.
+* The head of the list says only how many files are ticked, since the line under the toolbar counts the list, and a row shows the file's name on your disk only when its name on Commons is something other than that name tidied up.
+
 == Version 207 ==
 2 November 2026 · [[Special:PermanentLink/1294916795|code]] · [[Special:Diff/1294912638/1294916795|changes]]
 * The Depicts field comes under the categories, whose subjects it suggests, and Settings can switch it off, which hides it on every file and writes nothing for it.
