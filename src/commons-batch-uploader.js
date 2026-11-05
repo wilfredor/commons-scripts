@@ -5758,7 +5758,12 @@
 	 */
 	function summaryText( counts ) {
 		if ( !counts.total ) {
-			return 'No files yet, use Select files or Add a folder to start';
+			// Nothing, and the line is not shown, see .cbu-has-files. The box
+			// above it says what to do, with the one button there is to press.
+			// This used to say it again, "No files yet, use Select files or Add
+			// a folder to start", and went on naming "Add a folder" for six
+			// weeks after that button was taken off. Found 4 November 2026.
+			return '';
 		}
 		var parts = [ plural( counts.total, 'file' ) ];
 		function add( n, one, many ) {
@@ -9255,11 +9260,20 @@
 	 * is the long session, where the run being watched is two hundred lines
 	 * below the three runs before it.
 	 *
+	 * Undo instead of a question, for a few seconds after. Since 4 November
+	 * 2026 the broom that calls this is a small icon right beside the one that
+	 * copies the record, so the slip of a pointer is the likely way to press
+	 * it, and the record is the half of a bug report nothing else can give
+	 * back. A question every time is a question people learn to click through.
+	 *
 	 * The live transfer lines are left alone. They are not a record, they are
 	 * what is happening right now, and taking them away would be the log lying
 	 * about an upload still on the wire.
 	 */
 	function clearLog() {
+		var kept = logLines,
+			keptStarted = logStarted,
+			keptHeader = logHeaderWritten;
 		logLines = [];
 		// The +12.4s on every line is measured from the start of the record, so
 		// a record starting here has to start its clock here, or the first line
@@ -9273,6 +9287,24 @@
 		// empty, so clearing it took the log and the button that cleared it off
 		// the screen together, which reads as a fault and not as an empty log.
 		logEvent( 'log cleared' );
+		var cleared = logLines[ logLines.length - 1 ],
+			undo = new OO.ui.ButtonWidget( { label: 'Undo', framed: false } );
+		undo.on( 'click', function () {
+			undo.setDisabled( true );        // one offer, one use
+			// The record as it was, then whatever has been written since, all
+			// but the line saying it was cleared, under the same cap.
+			logLines = kept.concat( logLines.filter( function ( entry ) {
+				return entry !== cleared;
+			} ) ).slice( -4000 );
+			logStarted = keptStarted;
+			logHeaderWritten = keptHeader || logHeaderWritten;
+			// Drawn again whole, since lines are coming back at the front.
+			logDrawn = false;
+			renderLog();
+		} );
+		mw.notify( $( '<span>' ).append(
+			document.createTextNode( 'Log cleared. ' ), undo.$element
+		) );
 	}
 
 	/** Bytes as a person reads them, and as small as stays exact. */
@@ -14197,7 +14229,7 @@
 			// what it used to do: the button promised a folder and asked for a
 			// title. Found on 2026-09-29 while taking the second naming button
 			// off the bar.
-			return { label: 'Name them from one pattern', button: 'renameButton',
+			return { label: 'Rename them from one pattern', button: 'renameButton',
 				ticks: true };
 		}
 		if ( key === 'unbound' ) {
@@ -14435,7 +14467,7 @@
 		if ( this.nameField ) {
 			this.nameField.setNotices( this.hashTyped && job.state !== STATES.DONE ? [
 				'A # cannot be part of a title, so it has been taken out. To ' +
-				'number a set, tick the files and press "Name the ticked files", ' +
+				'number a set, tick the files and press Rename on the toolbar, ' +
 				'where ## becomes 01, 02, 03. If the # was not a number, write ' +
 				'it out, as in "C sharp".' ] : [] );
 		}
@@ -14688,7 +14720,11 @@
 				} ).text( shown ) :
 				$( '<span>' ).text( shown );
 		this.title.$element.empty().append( $name );
-		if ( job.name && job.name !== shown ) {
+		// Only where it says something the title does not. Found 4 November
+		// 2026. A file comes in named after its name on disk, cleaned, so a
+		// camera's IMG_0042.JPG is IMG 0042.jpg, and every row of a fresh
+		// batch showed the same name twice, once with underscores.
+		if ( job.name && sanitizeTitle( job.name ) !== shown ) {
 			this.title.$element.append(
 				$( '<span>' ).addClass( 'cbu-local-name' ).text( job.name )
 			);
@@ -15067,7 +15103,7 @@
 		this.fName = new OO.ui.TextInputWidget( { value: m.filename } );
 		this.fName.on( 'change', onChange( 'filename', function () {
 			// Somebody who types "Wien ##" here has asked for a numbered set,
-			// which is what "Name the ticked files" does, and this box was
+			// which is what Rename on the toolbar does, and this box was
 			// deleting the hashes one keystroke at a time and saying nothing:
 			// a # cannot be part of a MediaWiki title, so sanitizeTitle turns
 			// it into a space. The stripping stays, the silence does not. Kept
@@ -15084,8 +15120,8 @@
 		var nameHelp = 'The title of the file on Commons, the part after File:, ' +
 			'ending with its extension, such as .jpg. A title cannot hold ' +
 			'# < > [ ] | { } : or /, so they turn into spaces as you type. To ' +
-			'number a set, tick its files and press "Name the ticked files" on ' +
-			'the toolbar. A ## in the pattern becomes 01, 02, 03 in the order ' +
+			'number a set, tick its files and press Rename on the toolbar. ' +
+			'A ## in the pattern becomes 01, 02, 03 in the order ' +
 			'of the list. The name is checked against Commons while you type, ' +
 			'and the row says if it is taken, was deleted before, or is wanted ' +
 			'by another file of this batch.';
@@ -18044,7 +18080,10 @@
 			// one thing and did another, with the sentence that would have
 			// said so switched off.
 			var blocked = !jobs.length;
-			dialog.startButton.setDisabled( blocked );
+			// Hidden, not greyed out, over an empty list. Asked for on 4
+			// November 2026: with nothing added the toolbar was two disabled
+			// buttons under the box that holds the only thing there is to do.
+			dialog.startButton.setDisabled( blocked ).toggle( !blocked );
 			dialog.startButton.setTitle( !paused || readyToStart ? '' :
 				( !jobs.length ? 'Choose some files first' :
 					undescribed ? 'A file needs a description before it can be sent' :
@@ -18092,15 +18131,21 @@
 			dialog.presetButton.setDisabled( false );
 		}
 		if ( dialog.renameButton ) {
-			dialog.renameButton.setDisabled( !selected );
-			dialog.renameButton.setTitle( selected ? '' :
-				( jobs.length ? 'Tick the files to name first' :
-					'Add some files first' ) );
+			// Away over an empty list, as Publish is. Its panel asks for files.
+			dialog.renameButton.toggle( !!jobs.length );
+			dialog.renameButton.setTitle(
+				'Give the ticked files one name, numbered in list order' );
 		}
 		// The rename panel is open above the list with every checkbox still
 		// live, so a tick changes what it is promising.
 		if ( dialog.refreshRename && dialog.$rename.is( ':visible' ) ) {
-			dialog.refreshRename();
+			if ( jobs.length ) {
+				dialog.refreshRename();
+			} else {
+				// The list emptied under it, and its button has gone.
+				dialog.$rename.hide();
+				dialog.refreshRename = null;
+			}
 		}
 		// And so is the bar of presets, whose heading says what a press
 		// writes to, the aimed file or the ticked ones.
@@ -18133,9 +18178,12 @@
 				'Nothing has been published yet' );
 		}
 		if ( dialog.headCount ) {
-			dialog.headCount.setLabel( selected ?
-				plural( selected, 'file' ) + ' selected of ' + jobs.length :
-				plural( jobs.length, 'file' ) );
+			// What the box beside it has done, and only once it has done
+			// something. The size of the list is said by the line under the
+			// toolbar, which stays on screen, and the two counts of one list,
+			// "6 files" there and "3 files selected of 6" here, were one
+			// number said twice. Found 4 November 2026.
+			dialog.headCount.setLabel( selected ? selected + ' selected' : '' );
 			dialog.$listHead.toggle( jobs.length > 0 &&
 				!dialog.$setup.is( ':visible' ) );
 			// One bin, and what it removes follows the ticks, which is how
@@ -18201,8 +18249,7 @@
 				}
 			} );
 			if ( lines.length ) {
-				shared.push( { key: key, n: sharedCauses[ key ], text: lines.join( ' / ' ),
-					named: true } );
+				shared.push( { key: key, n: sharedCauses[ key ], text: lines.join( ' / ' ) } );
 			} else if ( remedyFor( key ) ) {
 				// Unless the group has a way out. Two files that want one name,
 				// or a name taken on Commons, each say which name and whose, so
@@ -18210,8 +18257,7 @@
 				// group left the bar with the one button that names them all.
 				// It stays, under the name of its cause, which is true of them
 				// all.
-				shared.push( { key: key, n: sharedCauses[ key ], text: label,
-					named: false } );
+				shared.push( { key: key, n: sharedCauses[ key ], text: label } );
 			}
 		} );
 		shared.sort( function ( a, b ) {
@@ -18229,11 +18275,12 @@
 			// and success, not those of mw.notify. Found 2026-10-24. Asked for
 			// 'warn', which it does not know, the bar drew these and the
 			// stopped files below as a grey notice with the information icon.
+			// Without "The rows name it rather than repeating it." after the
+			// groups since 4 November 2026: a sentence about how the page is
+			// arranged, read every time, by people who can see the rows.
 			notice = { type: 'warning', groups: shared, text: shared.map( function ( g ) {
 				return plural( g.n, 'file' ) + ': ' + g.text;
-			} ).join( '  ·  ' ) + ( shared.some( function ( g ) {
-				return g.named;
-			} ) ? '  The rows name it rather than repeating it.' : '' ) };
+			} ).join( '  ·  ' ) };
 		} else if ( count.error ) {
 			// "3 need attention" is a count, not a reason. The bar says what
 			// KIND of attention, because the three kinds have three different
@@ -18369,7 +18416,11 @@
 								'. Type one title for them; a number is added ' +
 								'to each.' );
 						}
-						dialog[ fix.button ].emit( 'click' );
+						// `true`: open, never shut. A second press of the
+						// rename button puts its panel away, and this press
+						// is for the panel whether or not it is open already.
+						// The folder button takes no argument and ignores it.
+						dialog[ fix.button ].emit( 'click', true );
 					} );
 					dialog.notice.$element.append( doIt.$element );
 				}
@@ -20146,10 +20197,30 @@
 		// On the toolbar in its own right since 2026-09-25. It was the second
 		// of two entries in a menu, and the first of those was the button
 		// beside it, so the menu was a lid over one thing.
+		//
+		// Rename since 4 November 2026, asked for in those words. It said
+		// "Name the ticked files", which is long and names the precondition
+		// rather than the action. The ellipsis says it asks for something
+		// before it acts, as Presets beside it does. And it no longer sits
+		// greyed out until files are ticked: a disabled button cannot say why
+		// it is disabled, and pressed with nothing ticked this one opens its
+		// panel and asks for the files there. No pencil either: every row has
+		// one, and it opens that file's form, so the same icon on the toolbar
+		// promised the same thing and did another.
 		dlg.renameButton = new OO.ui.ButtonWidget( {
-			label: 'Name the ticked files\u2026', icon: 'edit'
+			label: 'Rename\u2026'
 		} );
-		dlg.renameButton.on( 'click', function () {
+		dlg.renameButton.on( 'click', function ( keepOpen ) {
+			// A second press puts it away, as Presets does. The bar above the
+			// list presses it with `keepOpen` after ticking the files of a
+			// problem, and that press is for the panel, so it stays open.
+			if ( dlg.$rename.is( ':visible' ) ) {
+				if ( keepOpen !== true ) {
+					dlg.$rename.hide();
+					dlg.refreshRename = null;
+				}
+				return;
+			}
 			dlg.$stickyPanels.append( dlg.$rename );
 			dlg.$rename.empty().show();
 			var input = new OO.ui.TextInputWidget( {
@@ -20159,7 +20230,7 @@
 			var sample = new OO.ui.LabelWidget( { label: '' } );
 			var heading = $( '<div>' ).addClass( 'cbu-nearby-head' );
 			var apply = new OO.ui.ButtonWidget( {
-				label: 'Name the ticked files',
+				label: 'Rename',
 				flags: [ 'primary', 'progressive' ]
 			} );
 			/*
@@ -20182,16 +20253,24 @@
 				var picked = writableSelection(),
 					skipped = selectedJobs().length - picked.length,
 					pattern = input.getValue().trim();
-				heading.text( !picked.length && skipped ?
-					'Every ticked file is already published, and a published ' +
-						'file keeps the name it went up with.' :
-					'Name ' + plural( picked.length, 'ticked file' ) +
-						' from one pattern, numbered in the order they are ' +
-						'listed:' + ( skipped ? ' Published files keep the ' +
-							'name they went up with.' : '' ) );
+				// Only what the button, the box and its help do not say already.
+				// Found 4 November 2026: the heading said "Rename 3 ticked files
+				// from one pattern, numbered in the order they are listed" over
+				// a box whose example and help said it, beside a button saying
+				// "Rename 3 files". Nothing ticked is a step still to take, so
+				// that, and a file the rename leaves out, are what is left.
+				var says = !picked.length && !skipped ?
+					'Tick the files to rename in the list.' :
+					!picked.length ?
+						'Every ticked file is already published, and a published ' +
+							'file keeps the name it went up with.' :
+						skipped ? 'Published files keep the name they went up ' +
+							'with, so ' + plural( skipped, 'ticked file' ) + ' ' +
+							( skipped === 1 ? 'is' : 'are' ) + ' left as ' +
+							( skipped === 1 ? 'it is' : 'they are' ) + '.' : '';
+				heading.text( says ).toggle( !!says );
 				apply.setLabel( picked.length ?
-					'Name ' + plural( picked.length, 'file' ) :
-					'Name the ticked files' );
+					'Rename ' + plural( picked.length, 'file' ) : 'Rename' );
 				apply.setDisabled( !picked.length || !pattern );
 				sample.setLabel( pattern && picked.length ?
 					'First: ' + nameFromPattern( pattern, 0, picked.length,
@@ -20231,7 +20310,14 @@
 				} );
 				dlg.$rename.hide();
 				dlg.refreshRename = null;
-				mw.notify( 'Named ' + plural( picked.length, 'file' ) + ' and unticked them.' );
+				mw.notify( 'Renamed ' + plural( picked.length, 'file' ) + ' and unticked them.' );
+			} );
+			// Enter in the box does what the button beside it does, as in any
+			// form with one action.
+			input.on( 'enter', function () {
+				if ( !apply.isDisabled() ) {
+					apply.emit( 'click' );
+				}
 			} );
 			var cancel = new OO.ui.ButtonWidget( { label: 'Cancel' } );
 			cancel.on( 'click', function () {
@@ -20260,6 +20346,10 @@
 					.append( apply.$element, cancel.$element )
 			);
 			refresh();                       // fill the heading, label and preview
+			// The pattern is the one thing to type, so the caret goes there.
+			// It can be typed before the files are ticked, and the preview
+			// fills in as they are.
+			input.focus();
 		} );
 
 		dlg.onlyProblems = new OO.ui.ToggleButtonWidget( { label: '' } );
@@ -20551,8 +20641,14 @@
 		// y confusion" (2026-09-25). A folder still comes in whole by being
 		// dragged onto this panel, which asks nothing and takes several at
 		// once, so that is what the line under the button says.
-		dlg.$dropHint = $( '<div>' ).addClass( 'cbu-drop-hint' ).text(
-			'Or drag them in, whole folders included, several at a time.' );
+		//
+		// One line, since 4 November 2026. OOUI's own "Drop files here" sat
+		// above a line of ours saying "Or drag them in, whole folders
+		// included", two sentences about one gesture, so its line now says
+		// both. OOUI writes that line once, when the widget is made, and
+		// never again; if it ever stops existing, its own words stay.
+		dlg.picker.$element.find( '.oo-ui-selectFileInputWidget-dropLabel' )
+			.text( 'Drop files or whole folders here' );
 
 		dlg.$setup = $( '<div>' ).addClass( 'cbu-settings' ).hide();
 		// The batch fields that used to sit here, template, licence, source,
@@ -21140,10 +21236,21 @@
 		} ).$element );
 
 		dlg.$logText = $( '<pre>' ).addClass( 'cbu-log' );
+		/*
+		 * Two small icons in the bar of the box itself, not two labelled
+		 * buttons on a line of their own above it.
+		 *
+		 * Asked for on 4 November 2026: the copy icon alone, small, inside the
+		 * log, and a broom for clearing it. The labels stay for screen
+		 * readers, which is what invisibleLabel keeps, and the title says the
+		 * same to a pointer. Each target is 24 px square, the minimum of WCAG
+		 * 2.2 SC 2.5.8, around a 16 px icon, the small size of Codex.
+		 */
 		// A record nobody can hand over is a record nobody uses. This is the
 		// text people paste into a bug report, so it has to leave in one piece.
 		dlg.logCopy = new OO.ui.ButtonWidget( {
-			label: 'Copy the log', icon: 'copy', framed: false
+			label: 'Copy the log', invisibleLabel: true, title: 'Copy the log',
+			icon: 'copy', framed: false
 		} );
 		dlg.logCopy.on( 'click', function () {
 			// The plain half: colours are for reading, a bug report wants text.
@@ -21152,6 +21259,7 @@
 			} ).join( '\n' );
 			if ( navigator.clipboard && navigator.clipboard.writeText ) {
 				navigator.clipboard.writeText( text ).then( function () {
+					logCopied();
 					mw.notify( plural( logLines.length, 'line' ) + ' copied.' );
 				}, function () {
 					mw.notify( 'The browser would not let the script copy it. ' +
@@ -21162,21 +21270,38 @@
 			mw.notify( 'This browser has no clipboard for scripts. Select the ' +
 				'text and copy it by hand.', { type: 'warn' } );
 		} );
-		// After Copy, and in that order on purpose: the record cannot be got
-		// back, and the button that hands it over is the one to meet first.
+		/*
+		 * The answer where the eye already is: the icon turns into a check for
+		 * two seconds, as GitHub's and Carbon's copy buttons do, and goes back.
+		 * The notice the click sends still says how many lines went, and it is
+		 * what a screen reader hears, since notices are announced politely.
+		 */
+		var copiedTimer = null;
+		function logCopied() {
+			clearTimeout( copiedTimer );
+			dlg.logCopy.setIcon( 'check' ).setTitle( 'Copied' );
+			copiedTimer = setTimeout( function () {
+				dlg.logCopy.setIcon( 'copy' ).setTitle( 'Copy the log' );
+			}, 2000 );
+		}
+		// After Copy, and in that order on purpose: the record goes, and the
+		// button that hands it over is the one to meet first. A broom, not the
+		// bin: on this page the bin removes files from the list, and one icon
+		// meaning two things is how a click lands on the wrong one. Undo is
+		// offered for a moment after, see clearLog().
 		dlg.logClear = new OO.ui.ButtonWidget( {
-			label: 'Clear the log', icon: 'trash', framed: false,
-			title: 'Start the record again from here. The queue and the files ' +
-				'are untouched; the lines are not kept, so copy them first if ' +
-				'you need them.'
+			label: 'Clear the log', invisibleLabel: true, icon: 'cbuBroom',
+			framed: false,
+			title: 'Clear the log. The queue and the files are untouched, and ' +
+				'Undo brings the lines back for a few seconds.'
 		} );
 		dlg.logClear.on( 'click', clearLog );
 		dlg.$log = $( '<div>' ).addClass( 'cbu-log-wrap' ).append(
-			// The heading and its two actions on one line, the actions on the
-			// right, where the eye is already going when it has finished
-			// reading the heading.
+			// The name of the box and its two actions in a bar at its top,
+			// inside the same dark space, the actions on the right, where the
+			// eye is already going when it has finished reading the name.
 			$( '<div>' ).addClass( 'cbu-log-head' ).append(
-				$( '<div>' ).addClass( 'cbu-nearby-head' ).text( 'Log' ),
+				$( '<div>' ).addClass( 'cbu-log-title' ).text( 'Log' ),
 				$( '<div>' ).addClass( 'cbu-log-actions' ).append(
 					dlg.logCopy.$element, dlg.logClear.$element
 				)
@@ -21191,6 +21316,13 @@
 		// want is always in the place your eye already went.
 		dlg.headCount = new OO.ui.LabelWidget( { label: '' } );
 		dlg.headSelectAll = new OO.ui.CheckboxInputWidget();
+		// Its name, which "6 files" beside it stood in for until 4 November
+		// 2026, when that count went to the line under the toolbar. A box with
+		// no name is read out as "checkbox, not checked".
+		dlg.headSelectAll.$input.attr( {
+			'aria-label': 'Tick every file shown',
+			title: 'Tick every file shown'
+		} );
 		dlg.headSelectAll.on( 'change', function () {
 			if ( dlg.unaskRemoveList ) {
 				dlg.unaskRemoveList();       // a question nobody is answering
@@ -21518,8 +21650,7 @@
 			$intro,
 			$( '<div>' ).addClass( 'cbu-top' ).append(
 				dlg.picker.$element,
-				$( '<div>' ).addClass( 'cbu-top-more' ).append( dlg.$folders ),
-				dlg.$dropHint
+				$( '<div>' ).addClass( 'cbu-top-more' ).append( dlg.$folders )
 			),
 			dlg.notice.$element,
 			$sticky,
@@ -21735,23 +21866,52 @@
 		'.cbu-date-group{display:flex;gap:.4em;align-items:flex-start}',
 		'.cbu-date-group .oo-ui-textInputWidget{flex:1 1 auto;max-width:22em}',
 		'.cbu-date-group .oo-ui-popupButtonWidget{flex:0 0 auto}',
-		'.cbu-log-wrap{margin:1em 0}',
+		// One dark box, its bar and its record together. The border is for the
+		// dark theme, where the page around it is nearly as dark as it is.
+		'.cbu-log-wrap{margin:1em 0;background:#0d1117;border:1px solid #30363d;' +
+			'border-radius:3px;overflow:hidden}',
 		'.cbu-log-head{display:flex;align-items:center;justify-content:space-between;' +
-			'gap:.5em;flex-wrap:wrap}',
-		'.cbu-log-actions{display:flex;gap:.2em;flex-wrap:wrap}',
-		// The heading carries a bottom margin for when it sits above something.
-		// On this row it sits beside something, and the margin tips it off centre.
-		'.cbu-log-head .cbu-nearby-head{margin-bottom:0}',
+			'gap:.5em;padding:2px 4px 2px .75em;border-bottom:1px solid #21262d}',
+		'.cbu-log-title{color:#8b949e;font-size:.8em;' +
+			'font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}',
+		'.cbu-log-actions{display:flex;gap:2px}',
+		// Small, and still 24 px to aim at, see the buttons. OOUI places the
+		// icon of a frameless button absolutely and pads the button around
+		// it; here it is centred in a square instead. Marked important, as
+		// OOUI's stylesheet loads after this one and these are its elements.
+		'.cbu-log-actions .oo-ui-buttonWidget{margin:0!important}',
+		'.cbu-log-actions .oo-ui-buttonElement-button{display:flex!important;' +
+			'align-items:center;justify-content:center;width:24px;height:24px;' +
+			'min-width:24px!important;min-height:24px!important;padding:0!important;' +
+			'border-radius:2px}',
+		'.cbu-log-actions .oo-ui-buttonElement-button:hover,' +
+			'.cbu-log-actions .oo-ui-buttonElement-button:focus{' +
+			'background:rgba(255,255,255,.12)!important}',
+		// OOUI icons are black, and this bar is dark whatever the theme, so
+		// they are turned white here as the dark theme turns them everywhere.
+		'.cbu-log-actions .oo-ui-iconElement-icon{position:static!important;' +
+			'width:16px!important;height:16px!important;min-width:16px!important;' +
+			'min-height:16px!important;background-size:16px 16px!important;' +
+			'filter:invert(1)!important;opacity:.7}',
+		'.cbu-log-actions .oo-ui-buttonElement-button:hover .oo-ui-iconElement-icon,' +
+			'.cbu-log-actions .oo-ui-buttonElement-button:focus .oo-ui-iconElement-icon' +
+			'{opacity:1}',
+		// Neither Codex nor OOUI has a broom. Drawn for this on the 20 px grid
+		// of their icons, black like theirs, so it takes the same treatment.
+		'.cbu-workspace .oo-ui-icon-cbuBroom{background-image:url(' +
+			'"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2020%2020%22%3E%3Cg%20transform%3D%22rotate(45%2010%2010)%22%3E%3Crect%20x%3D%228.9%22%20y%3D%22-1.7%22%20width%3D%222.2%22%20height%3D%229.6%22%20rx%3D%221.1%22%2F%3E%3Crect%20x%3D%226.2%22%20y%3D%228.5%22%20width%3D%227.6%22%20height%3D%222.3%22%20rx%3D%22.6%22%2F%3E%3Cpath%20d%3D%22M6%2011.6h2.3l-.45%206.5H4.5zm3%200h2v6.5H9zm2.7%200H14l1.5%206.5h-3.35z%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E")}',
 		'.cbu-folders{margin:0;display:flex;flex-wrap:wrap;align-items:center;' +
 			'gap:.4em;font-size:.9em;justify-content:center}',
 		'.cbu-folders-label{color:#54595d}',
 		'.cbu-folder-chip{display:inline-flex;align-items:center;gap:.2em;' +
 			'padding:.1em .2em .1em .6em;border:1px solid var(--border-color-base,#c8ccd1);' +
 			'border-radius:2px;background:var(--background-color-neutral,#f8f9fa)}',
+		// The skin gives a <pre> a border and a margin of its own, and the box
+		// around this one already has both.
 		'.cbu-log{background:#0d1117;color:#c9d1d9;font-size:.8em;padding:.6em;' +
 			'max-height:22em;overflow:auto;white-space:pre;' +
 			'font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;' +
-			'line-height:1.45;border-radius:3px}',
+			'line-height:1.45;margin:0;border:0;border-radius:0}',
 		'.cbu-log-t{color:#484f58}',
 		'.cbu-log-since{color:#6e7681}',
 		'.cbu-log-file{color:#79c0ff}',
@@ -21860,7 +22020,7 @@
 			[ '.cbu-manager .cbu-nearby-item', 'border-bottom-color:#3c4043' ],
 			[ '.cbu-preset-chip,.cbu-cat-chip', 'background:#27292d;' +
 				'border-color:#54595d;color:#eaecf0' ],
-			[ '.cbu-drop-hint,.cbu-folders-label', 'color:#a2a9b1' ],
+			[ '.cbu-folders-label', 'color:#a2a9b1' ],
 			[ '.oo-ui-messageWidget',
 				'background:#1b1f23;border-color:#54595d;color:#eaecf0' ],
 			[ '.oo-ui-fieldsetLayout,.cbu-settings-head',
@@ -22130,8 +22290,9 @@
 		'.cbu-intro-again{margin-top:.6em;font-size:.9em;color:#54595d}',
 		'.cbu-top-more{display:flex;gap:1em;align-items:center;flex-wrap:wrap;' +
 			'justify-content:center}',
-		'.cbu-drop-hint{font-size:.9em;color:#54595d;text-align:center}',
-		'.cbu-has-files .cbu-drop-hint{display:none}',
+		// An empty list has no line under the toolbar: summaryText() says
+		// nothing then, and the box above says what to do.
+		'.cbu-workspace:not(.cbu-has-files) .cbu-summary{display:none}',
 		// With files in the list this is no longer a landing pad, so it gives
 		// the room back to the list.
 		'.cbu-has-files .cbu-top{padding:.5em .9em}'

@@ -210,8 +210,9 @@ name again for every photograph. The idea is \
 button means those files and says so, "Publish 3 ticked files": only those go, the \
 queue stays waiting, and the files you have not corrected yet are still safe to \
 work on.
-* '''Name a whole set from one pattern''', with '''Name the ticked files'''. Tick \
-the photographs, type the name once, and they are numbered in the order they are \
+* '''Name a whole set from one pattern''', with '''Rename'''. Tick \
+the photographs, or press Rename first and it asks for them, type the name once, \
+and they are numbered in the order they are \
 listed: "Wien" over twelve files gives "Wien 01.jpg" to "Wien 12.jpg". A '''#''' in \
 the pattern says where the number goes, and how many you type is the fewest digits \
 it will use, so "Wien ## 2023-12-14" gives "Wien 01 2023-12-14.jpg". A set of more \

@@ -3353,8 +3353,9 @@ t( 'a hash typed into the name box is explained, not silently eaten', function (
 		'a note about the keystrokes must not survive a reload' );
 	var status = source.slice( source.indexOf( 'Row.prototype.refreshStatus' ),
 		source.indexOf( 'Row.prototype.refreshTitle' ) );
+	// By the name the button has had since 4 November 2026.
 	assert.ok( /this\.hashTyped && job\.state !== STATES\.DONE/.test( status ) &&
-		/Name the ticked/.test( status ),
+		/press Rename on the toolbar/.test( status ),
 		'and the note says where the numbering actually lives' );
 	// Under the box the # was typed into. Reported on 31 October 2026: among
 	// the notes of the row it was "not really obvious".
@@ -3375,7 +3376,7 @@ t( 'a hash typed into the name box is explained, not silently eaten', function (
 		.test( made ), 'and its text shows on hover' );
 	var help = made.replace( /'\s*\+\s*\n\s*'/g, '' );
 	assert.ok( /# < > \[ \] \| \{ \} : or \//.test( help ) &&
-		/Name the ticked files/.test( help ) && /## in the pattern/.test( help ),
+		/press Rename on the toolbar/.test( help ) && /## in the pattern/.test( help ),
 	'it says what a title cannot hold and where the numbering is' );
 	[ '#', '<', '>', '[', ']', '|', '{', '}', ':', '/' ].forEach( function ( c ) {
 		assert.strictEqual( lib.sanitizeTitle( 'A' + c + 'B.jpg' ), 'A B.jpg',
@@ -4661,7 +4662,7 @@ t( 'a file sent ahead of time without a description still says it needs one', fu
 		h.dialog.notice.shown, h.dialog.notice.label ],
 	[ '10 files · 10 still need a description',
 		'A file needs a description before it can be sent', true,
-		'10 files: Needs a description  The rows name it rather than repeating it.' ],
+		'10 files: Needs a description' ],
 	'THE BUG: Publish said nothing was ready, and no bar said why' );
 
 	// A row with no copy of its file on this computer says its bytes are up,
@@ -6598,10 +6599,29 @@ t( 'the summary reports the problems it has', function () {
 	assert.ok( busy.indexOf( 'waiting to be selected' ) === -1 );
 } );
 
-t( 'an empty queue says what to do instead of counting nothing', function () {
+t( 'an empty queue leaves saying what to do to the box that does it', function () {
+	// Found 4 November 2026. Over an empty list the page said what to do
+	// three times: "Select files" and "Drop files here" in the box, "Or drag
+	// them in, whole folders included" under it, and "No files yet, use
+	// Select files or Add a folder to start" under two greyed-out buttons,
+	// naming "Add a folder" six weeks after that button was taken off.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	assert.strictEqual( lib.summaryText( { total: 0, done: 0, inFlight: 0,
-		stashed: 0, error: 0, undescribed: 0, unbound: 0 } ),
-	'No files yet, use Select files or Add a folder to start' );
+		stashed: 0, error: 0, undescribed: 0, unbound: 0 } ), '',
+	'the line under the toolbar has nothing to count' );
+	assert.ok( source.indexOf( "'.cbu-workspace:not(.cbu-has-files) .cbu-summary{display:none}'" ) !== -1 &&
+		/dialog\.content\.\$element\.toggleClass\( 'cbu-has-files', jobs\.length > 0 \)/.test( source ),
+	'and is not shown while the list is empty' );
+	assert.ok( /dialog\.startButton\.setDisabled\( blocked \)\.toggle\( !blocked \)/.test( source ) &&
+		/dialog\.renameButton\.toggle\( !!jobs\.length \)/.test( source ),
+	'Publish and Rename are away over an empty list, not greyed out' );
+	// One line in the box for the one gesture, the widget's own.
+	assert.ok( /dlg\.picker\.\$element\.find\( '\.oo-ui-selectFileInputWidget-dropLabel' \)\s*\n\s*\.text\( 'Drop files or whole folders here' \)/
+		.test( source ), 'the drop line says folders too' );
+	assert.ok( !/cbu-drop-hint|\$dropHint/.test( source ),
+		'and there is no second line saying it again' );
+	assert.ok( !/Add a folder to start/.test( source ), 'THE BUG: a button that is not there' );
 } );
 
 t( 'every clause agrees in number', function () {
@@ -8394,8 +8414,27 @@ function logHarness( settings ) {
 	var env = new Function( 'dialog', 'settings', [
 		'var dlg = dialog, jobs = [], rows = {}, keepBytesWanted = null,',
 		'    settingsUnread = false, storageFull = false,',
-		'    document = { documentElement: {} };',
-		'function $() { return { toggleClass: function () { return this; } }; }',
+		'    document = { documentElement: {},',
+		'        createTextNode: function ( text ) { return { text: text }; } },',
+		// What clearLog offers: a notice holding a button that can be pressed.
+		'    notified = [],',
+		'    mw = { notify: function ( message ) { notified.push( message ); } },',
+		'    OO = { ui: { ButtonWidget: function ( config ) {',
+		'        var button = this, handlers = {};',
+		'        this.config = config;',
+		'        this.disabled = false;',
+		'        this.on = function ( name, fn ) { handlers[ name ] = fn; };',
+		'        this.press = function () { if ( !button.disabled ) { handlers.click(); } };',
+		'        this.setDisabled = function ( on ) { button.disabled = on; return button; };',
+		'        this.$element = { widget: this };',
+		'    } } };',
+		'function $() {',
+		'    var el = { parts: [], toggleClass: function () { return el; },',
+		'        append: function () {',
+		'            el.parts = el.parts.concat( Array.prototype.slice.call( arguments ) );',
+		'            return el; } };',
+		'    return el;',
+		'}',
 		'function updateSummary() {}',
 		'function refreshCategoriesUsed() {}',
 		'function tidySoon() {}',
@@ -8410,7 +8449,8 @@ function logHarness( settings ) {
 		'    logProgressEnd: logProgressEnd, clearLog: clearLog,',
 		'    applySettings: applySettings, showScreen: dlg.showScreen,',
 		'    record: function () { return logLines; },',
-		'    live: function () { return logLive; } };'
+		'    live: function () { return logLive; },',
+		'    notified: notified };'
 	].join( '\n' ) )( dialog, settings );
 	env.dialog = dialog;
 	env.dom = dom;
@@ -8518,6 +8558,86 @@ t( 'a new line in the log costs one line, not the whole record again', function 
 	env.applySettings();
 	assert.deepStrictEqual( env.dom.lines(), env.wanted(),
 		'switched back on, it holds what was written while it was off' );
+} );
+
+t( 'the broom clears the log, and Undo brings it back with what came after', function () {
+	// Asked for on 4 November 2026: the two buttons of the log became two
+	// small icons in a bar inside it, and the broom sits right beside the
+	// copy icon. A slip of the pointer is then the likely way to clear the
+	// record, the half of a bug report that nothing else can give back, so it
+	// is offered back for a moment instead of being asked about every time.
+	var settings = lib.parseSettings( '{"showLog":true}' ),
+		env = logHarness( settings );
+	function plain() {
+		return env.record().map( function ( entry ) {
+			return entry.plain;
+		} );
+	}
+	env.applySettings();
+	env.logEvent( 'stash start', {}, 'A.jpg' );
+	env.logEvent( 'stash done', {}, 'A.jpg' );
+	var before = plain();
+	env.clearLog();
+	assert.deepStrictEqual( [ env.record().length, /log cleared$/.test( plain()[ 0 ] ) ],
+		[ 1, true ], 'cleared, it says so in one line' );
+	var notice = env.notified[ env.notified.length - 1 ],
+		undo = ( notice.parts.filter( function ( part ) {
+			return part && part.widget;
+		} )[ 0 ] || {} ).widget;
+	assert.ok( undo && undo.config.label === 'Undo', 'and the notice offers it back' );
+	// The queue goes on between the clear and the press.
+	env.logEvent( 'published', {}, 'B.jpg' );
+	undo.press();
+	var after = plain();
+	assert.deepStrictEqual( after.slice( 0, 2 ), before, 'the record as it was' );
+	assert.ok( after.length === 3 && /B\.jpg {2}published$/.test( after[ 2 ] ),
+		'then what came after, and not the line saying it was cleared: ' +
+		JSON.stringify( after ) );
+	assert.deepStrictEqual( env.dom.lines(), env.wanted(), 'and the panel shows it' );
+	env.logEvent( 'state done', {}, 'B.jpg' );
+	undo.press();
+	assert.strictEqual( env.record().length, 4, 'one offer, one use' );
+} );
+
+t( 'the log is copied and cleared from two small icons inside its own box', function () {
+	// Asked for on 4 November 2026: "the copy icon alone, very small, inside
+	// the log", and a broom instead of a button called Clear the log. Two
+	// labelled buttons on a line of their own above the box took a line for
+	// two actions on one box.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var ui = source.slice( source.indexOf( "dlg.$logText = $( '<pre>' )" ),
+		source.indexOf( 'dlg.headCount = new' ) );
+	assert.ok( ui.length > 1000, 'the slice must still hold the log' );
+	// Icons, with the label kept for screen readers and the title for a pointer.
+	assert.ok( /label: 'Copy the log', invisibleLabel: true, title: 'Copy the log',\s*\n\s*icon: 'copy'/
+		.test( ui ), 'copy is an icon that still has a name' );
+	assert.ok( /label: 'Clear the log', invisibleLabel: true, icon: 'cbuBroom'/.test( ui ),
+		'clear is a broom that still has a name' );
+	assert.ok( !/icon: 'trash'/.test( ui ),
+		'not the bin, which on this page removes files from the list' );
+	// Inside the box: its bar and its record are children of the one wrap,
+	// and the name the separate heading carried is in the bar.
+	assert.ok( /addClass\( 'cbu-log-wrap' \)\.append\([\s\S]*addClass\( 'cbu-log-head' \)[\s\S]*addClass\( 'cbu-log-title' \)\.text\( 'Log' \)[\s\S]*dlg\.\$logText\s*\)\.hide\(\)/
+		.test( ui ), 'the icons are in a bar inside the box' );
+	assert.ok( !/cbu-nearby-head' \)\.text\( 'Log' \)/.test( ui ), 'and not on a line above it' );
+	// Neither Codex nor OOUI has a broom, so it is drawn, and drawn black like
+	// their icons, which the bar turns white with the rest.
+	var broom = /\.cbu-workspace \.oo-ui-icon-cbuBroom\{background-image:url\(' \+\s*\n\s*'"data:image\/svg\+xml,([^"]+)"\)\}/
+		.exec( source );
+	assert.ok( broom, 'the broom has a picture' );
+	var svg = decodeURIComponent( broom[ 1 ] );
+	assert.ok( /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 20 20">/.test( svg ) &&
+		!/fill="(?!none)/.test( svg ), 'on the 20 px grid, in the default black' );
+	assert.ok( /\.cbu-log-actions \.oo-ui-iconElement-icon\{[^}]*' \+\s*\n\s*'[^}]*filter:invert\(1\)!important/
+		.test( source ), 'turned white on the dark bar in either theme' );
+	// Small to see, still 24 px to aim at: WCAG 2.2 SC 2.5.8.
+	assert.ok( /min-width:24px!important;min-height:24px!important/.test( source ),
+		'a 24 px target round each icon' );
+	// Copying answers where the eye is, with a check that goes back.
+	assert.ok( /dlg\.logCopy\.setIcon\( 'check' \)/.test( ui ) &&
+		/dlg\.logCopy\.setIcon\( 'copy' \)\.setTitle\( 'Copy the log' \);\s*\n\s*\}, 2000 \)/
+			.test( ui ), 'a check mark for two seconds' );
 } );
 
 t( 'a truncated stash is thrown away and sent again, not published', function () {
@@ -11077,7 +11197,7 @@ t( 'the cure for a refused name is offered where the problem is', function () {
 	// was pressed rather than a set of its own.
 	var fn = source.slice( source.indexOf( 'var fix = remedyFor( g.key );' ),
 		source.indexOf( 'dialog.content.$element.toggleClass' ) );
-	assert.ok( /label: fix\.label/.test( fn ) && /Name them from one pattern/.test( source ),
+	assert.ok( /label: fix\.label/.test( fn ) && /Rename them from one pattern/.test( source ),
 		'the way out is drawn with the words of the remedy' );
 	assert.ok( /\.setSelected\( mine\.indexOf\( j \) !== -1 \)/.test( fn ),
 		'it ticks exactly the files of that cause' );
@@ -12237,8 +12357,10 @@ t( 'one problem holding up many files says itself once', function () {
 		assert.ok( !new RegExp( "'" + key + "'" ).test( rem ),
 			key + ' is left without a button on purpose' );
 	} );
-	// One behaviour behind two doors, not two behaviours that drift.
-	assert.ok( /dialog\[ fix\.button \]\.emit\( 'click' \)/.test( source ),
+	// One behaviour behind two doors, not two behaviours that drift. Pressed
+	// with `true` since 4 November 2026, when a second press of Rename came to
+	// put its panel away: this press is for the panel, open or not.
+	assert.ok( /dialog\[ fix\.button \]\.emit\( 'click', true \)/.test( source ),
 		'the group presses the control that already exists' );
 	// The naming panel acts on the ticked files, so those remedies tick the
 	// files of the cause first; finding a folder does not read the selection.
@@ -12522,8 +12644,7 @@ t( 'the bar says what the files of a group share, not what the first of them say
 	var h = causesHarness( ahead );
 	h.drawAll();
 	h.summary();
-	assert.strictEqual( h.bar(),
-		'10 files: Needs a description  The rows name it rather than repeating it.',
+	assert.strictEqual( h.bar(), '10 files: Needs a description',
 		'THE BUG: the bar said all ten were being sent ahead of time' );
 	assert.deepStrictEqual( [ h.shows( 'p0' ).short, h.shows( 'p1' ).short ], [ false, true ],
 		'the file with something of its own to say keeps its sentence' );
@@ -12533,8 +12654,7 @@ t( 'the bar says what the files of a group share, not what the first of them say
 	var d = causesHarness( deleted );
 	d.drawAll();
 	d.summary();
-	assert.strictEqual( d.bar(),
-		'10 files: Needs a description  The rows name it rather than repeating it.',
+	assert.strictEqual( d.bar(), '10 files: Needs a description',
 		'THE BUG: all ten were said to have been deleted twice before' );
 
 	// Five files not on this computer, the first with a deletion history of
@@ -12549,8 +12669,8 @@ t( 'the bar says what the files of a group share, not what the first of them say
 	a.drawAll();
 	a.summary();
 	assert.strictEqual( a.bar(), '5 files: Not on this computer any more: press the ' +
-		'magnifier in this row to find it in a folder  The rows name it rather than ' +
-		'repeating it.', 'THE BUG: all five were said to have been deleted before' );
+		'magnifier in this row to find it in a folder',
+	'THE BUG: all five were said to have been deleted before' );
 
 	// Names that say nothing give every row a sentence of its own, so no row
 	// stops explaining and the bar has nothing to say for them. It said the
@@ -12585,8 +12705,7 @@ t( 'the bar says what the files of a group share, not what the first of them say
 	m.drawAll();
 	m.summary();
 	assert.strictEqual( m.bar(), '10 files: Needs a description / Needs a description · ' +
-		'Coordinates will be written into the file  ·  4 files: Needs a licence template' +
-		'  The rows name it rather than repeating it.',
+		'Coordinates will be written into the file  ·  4 files: Needs a licence template',
 	'every line a row stopped saying is in the bar, under its own cause' );
 	assert.deepStrictEqual( [ m.shows( 'p0' ), m.shows( 'p6' ), m.shows( 'q0' ) ], [
 		{ text: 'Needs a description', short: true, describedBy: 'cbu-shared-problem' },
@@ -12621,7 +12740,7 @@ t( 'a row names a shared problem exactly while four rows say it, and says it aga
 			return h.shows( 'p' + i );
 		} ).concat( [ h.bar() ] ), [ 0, 1, 2, 3 ].map( function () {
 			return { text: 'Stopped', short: true, describedBy: 'cbu-shared-problem' };
-		} ).concat( [ '4 files: ' + why + '  The rows name it rather than repeating it.' ] ),
+		} ).concat( [ '4 files: ' + why ] ),
 		'THE BUG: the four rows went on repeating what the bar said' );
 
 		// A fifth draws its own row and nothing else.
@@ -23038,6 +23157,92 @@ t( 'the rename panel promises what it will actually do', function () {
 		'no second loop that can drift from it' );
 } );
 
+t( 'Rename can be pressed with nothing ticked, and its panel asks for the files', function () {
+	// Asked for on 4 November 2026: "Name the ticked files…" became Rename,
+	// and pressed with nothing ticked it asks for the files to rename. It sat
+	// greyed out until something was ticked, and a disabled button cannot say
+	// why it is disabled: its tooltip did, on hover only.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.ok( /dlg\.renameButton = new OO\.ui\.ButtonWidget\( \{\s*label: 'Rename\\u2026'\s*\} \);/
+		.test( source ), 'one verb, and the ellipsis of a command that asks first' );
+	// And no pencil: every row has one, and there it opens the file's form.
+	assert.ok( !/label: 'Rename\\u2026', icon:/.test( source ),
+		'the toolbar does not borrow the icon of the rows' );
+	var sum = source.slice( source.indexOf( 'if ( dialog.renameButton )' ),
+		source.indexOf( 'if ( dialog.renameButton )' ) + 400 );
+	assert.ok( /dialog\.renameButton\.toggle\( !!jobs\.length \)/.test( sum ) &&
+		!/renameButton\.setDisabled/.test( sum ),
+	'only an empty list puts it away, and nothing greys it out' );
+	assert.ok( !/renameButton\.setDisabled\( !selected \)/.test( source ),
+		'THE BUG: greyed out until a file was ticked' );
+	var panel = source.slice( source.indexOf( "dlg.renameButton.on( 'click'" ),
+		source.indexOf( 'dlg.onlyProblems = new' ) );
+	assert.ok( panel.length > 800, 'the slice must still hold the panel' );
+	assert.ok( /var says = !picked\.length && !skipped \?\s*\n\s*'Tick the files to rename in the list\.'/
+		.test( panel ), 'with nothing ticked, the panel asks for the files' );
+	// The heading says only what nothing else on the panel says. With files
+	// ticked and none left out, that is nothing: the button says how many, and
+	// the box, its example and its help say how.
+	assert.ok( /skipped \? 'Published files keep the name they went up ' \+[\s\S]{0,300}: '';\s*\n\s*heading\.text\( says \)\.toggle\( !!says \);/
+		.test( panel ), 'and is away when it would only repeat the button' );
+	assert.ok( !/' from one pattern, numbered in the order they are ' \+/.test( panel ),
+		'THE BUG: "Rename 3 ticked files from one pattern…" over "Rename 3 files"' );
+	assert.ok( /'Rename ' \+ plural\( picked\.length, 'file' \) : 'Rename'/.test( panel ),
+		'and its button says how many it will rename' );
+	// A second press puts it away, as Presets does beside it. The bar above
+	// the list presses it to open it on the files it has just ticked, and
+	// that press must never shut it.
+	assert.ok( /function \( keepOpen \) \{[\s\S]{0,400}if \( dlg\.\$rename\.is\( ':visible' \) \) \{\s*\n\s*if \( keepOpen !== true \) \{\s*\n\s*dlg\.\$rename\.hide\(\);/
+		.test( panel ), 'a second press shuts it' );
+	assert.ok( /dialog\[ fix\.button \]\.emit\( 'click', true \)/.test( source ),
+		'and the remedy opens it whether or not it is open' );
+	// The pattern is the one thing to type.
+	assert.ok( /input\.focus\(\);\s*\n\t\t\} \);/.test( panel ), 'the caret goes to the box' );
+	assert.ok( /input\.on\( 'enter', function \(\) \{\s*\n\s*if \( !apply\.isDisabled\(\) \) \{\s*\n\s*apply\.emit\( 'click' \);/
+		.test( panel ), 'and Enter renames, when the button could' );
+} );
+
+t( 'a row names its file on disk only when that says something the title does not', function () {
+	// Found 4 November 2026, in a screenshot of a fresh batch. A file comes in
+	// named after its name on disk, cleaned, so every row showed the same
+	// name twice: IMG 20260810 143000.jpg, and IMG_20260810_143000.jpg beside it.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var fn = source.slice( source.indexOf( 'Row.prototype.refreshTitle' ),
+		source.indexOf( 'Row.prototype.setExpanded' ) );
+	assert.ok( /if \( job\.name && sanitizeTitle\( job\.name \) !== shown \) \{/.test( fn ),
+		'compared with the name it would get by itself' );
+	assert.ok( /filename: sanitizeTitle\( file\.name \)/.test( source ),
+		'which is the name a new file is given' );
+	assert.strictEqual( lib.sanitizeTitle( 'IMG_20260810_143000.JPG' ),
+		'IMG 20260810 143000.jpg', 'so a camera name and its title are one name' );
+	assert.notStrictEqual( lib.sanitizeTitle( 'IMG_20260810_143000.JPG' ),
+		'Castillo de Santa Rosa 01.jpg', 'and a renamed file still shows where it came from' );
+} );
+
+t( 'the list is counted once, and the head of the list counts only what is ticked', function () {
+	// Found 4 November 2026. "6 files" under the toolbar and "3 files selected
+	// of 6" over the list were one number said twice, a few lines apart. The
+	// line under the toolbar stays on screen while the list scrolls, so it
+	// keeps the size of the list, and the head says what its box has done.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var head = source.slice( source.indexOf( 'if ( dialog.headCount ) {' ),
+		source.indexOf( 'dialog.$listHead.toggle(' ) );
+	assert.ok( /dialog\.headCount\.setLabel\( selected \? selected \+ ' selected' : '' \);/
+		.test( head ), 'the ticked files, or nothing' );
+	assert.ok( !/' selected of '|plural\( jobs\.length, 'file' \)/.test( head ),
+		'THE BUG: the size of the list, a second time' );
+	assert.strictEqual( lib.summaryText( { total: 6, done: 0, inFlight: 0, stashed: 0,
+		error: 0, undescribed: 6, unbound: 0 } ), '6 files · 6 still need a description',
+	'which the line under the toolbar says' );
+	// The count beside the box was all that named it. A box with no name is
+	// read out as "checkbox, not checked".
+	assert.ok( /dlg\.headSelectAll\.\$input\.attr\( \{\s*\n\s*'aria-label': 'Tick every file shown',/
+		.test( source ), 'the box above the list has a name of its own' );
+} );
+
 t( 'an underscore in a blacklist rule means a space too', function () {
 	// Measured against the live blacklist on 2026-09-20 by asking Commons
 	// about the same titles with action=titleblacklist. Four rules were
@@ -24253,6 +24458,8 @@ function pressHarness( state ) {
 		// buttons.
 		'var button = { label: "", title: "",',
 		'    setDisabled: function () { return button; },',
+		// Away over an empty list since 4 November 2026, as OOUI hides one.
+		'    toggle: function () { return button; },',
 		'    setTitle: function ( title ) { button.title = title; return button; },',
 		'    setLabel: function ( label ) { button.label = label; return button; },',
 		'    setFlags: function () { return button; } };',
