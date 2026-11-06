@@ -40,6 +40,10 @@
 
     // ----- constants ------------------------------------------------------
     var SCRIPT_LINK = '[[User:Wilfredor/fpc-voter.js|fpc-voter.js]]';
+    // Which save of the script is running. upload_fpc_scripts.py writes
+    // "v<n> <time>" here, n being the save's place in the page history and so
+    // its entry in User:Wilfredor/fpc-voter/Changelog; the working copy says dev.
+    var SCRIPT_VERSION = 'dev';
     var VOTING_DAYS = 9;            // COM:FPC voting period (verified current)
     var MIN_MEGAPIXELS = 2;         // COM:FPC#Resolution hard minimum (raster)
     var FRESH_VOTE_SECONDS = 60;    // speed-bump if voting < this after start
@@ -575,82 +579,58 @@
         },
 
         /**
-         * Tally top-level, non-struck votes. @returns {{support,oppose,neutral,keep,delist}}
+         * The votes that count, as fpc-archiver.js counts them at the close
+         * (see Count): one per person, the last one, replies included, late and
+         * unsigned votes left out. A delisting is counted with its own votes,
+         * Delist and Keep. @returns {{support,oppose,neutral,keep,delist}}
          */
-        tallyVotes: function ( wt ) {
-            var lines = ( wt || '' ).split( /\n/ );
-            var c = { support: 0, oppose: 0, neutral: 0, keep: 0, delist: 0 };
-            lines.forEach( function ( line ) {
-                var t = line.trim();
-                if ( !/^[*#]+/.test( t ) || line.indexOf( '{{' ) < 0 ) return;
-                // The operative vote on a line is its FIRST non-struck
-                // vote-bearing template, scanning all templates, so a same-line
-                // changed mind ("<s>{{Oppose}}</s> {{Support}}") counts as one
-                // Support instead of zero (which would otherwise drive a false
-                // "hopeless" 5th-day verdict).
-                var scanFrom = 0, start, label = null;
-                while ( ( start = line.indexOf( '{{', scanFrom ) ) >= 0 ) {
-                    var bal = Wikitext._balancedTemplate( line, scanFrom );
-                    if ( !bal ) break;
-                    scanFrom = bal.end;
-                    if ( Wikitext._isStruckAt( line, start ) ) continue;
-                    var nm = bal.raw.match( /^\{\{\s*([A-Za-z][A-Za-z _&-]*?)\s*[|}]/ );
-                    if ( !nm ) continue;
-                    var lb = Wikitext.voteLabel( nm[ 1 ] );
-                    if ( lb ) { label = lb; break; }
-                }
-                if ( label === 'Support' ) c.support++;
-                else if ( label === 'Oppose' ) c.oppose++;
-                else if ( label === 'Neutral' ) c.neutral++;
-                else if ( label === 'Keep' ) c.keep++;
-                else if ( label === 'Delist' ) c.delist++;
-            } );
-            return c;
+        tallyVotes: function ( wt, delist ) {
+            var t = Count.tally( wt, Wikitext.votingStart( wt ), !!delist );
+            return delist ?
+                { support: 0, oppose: 0, neutral: t.neutral, keep: t.oppose, delist: t.support } :
+                { support: t.support, oppose: t.oppose, neutral: t.neutral, keep: 0, delist: 0 };
+        },
+
+        /** When voting began: nine days before the end the page gives, else the nomination's signature. */
+        votingStart: function ( wt ) {
+            var end = Wikitext.votingEndDate( wt );
+            return end ? new Date( end.getTime() - VOTING_DAYS * 86400000 ) : Wikitext.nominationStartDate( wt );
+        },
+
+        /** The label this file uses for a kind Count reads. */
+        countLabel: function ( kind, delist ) {
+            if ( kind === 'support' ) return delist ? 'Delist' : 'Support';
+            if ( kind === 'oppose' ) return delist ? 'Keep' : 'Oppose';
+            return kind === 'neutral' ? 'Neutral' : null;
         },
 
         /**
-         * Per-vote timeline: [{ kind, t }] where kind is the operative
-         * Support/Oppose/Neutral/Keep/Delist on a vote line and t is the line's
-         * last signed UTC timestamp (the signer's). Struck votes are skipped.
+         * Per-vote timeline: [{ kind, t }] of the votes that count (see
+         * tallyVotes), kind being Support/Oppose/Neutral, or Delist/Keep on a
+         * delisting, and t the time of the voter's signature.
          */
-        voteTimeline: function ( wt ) {
-            var lines = ( wt || '' ).split( /\n/ );
-            var tsRe = new RegExp( TS_RE_SRC, 'g' );
-            var out = [];
-            lines.forEach( function ( line ) {
-                var t = line.trim();
-                if ( !/^[*#]+/.test( t ) || line.indexOf( '{{' ) < 0 ) return;
-                var scanFrom = 0, start, label = null;
-                while ( ( start = line.indexOf( '{{', scanFrom ) ) >= 0 ) {
-                    var bal = Wikitext._balancedTemplate( line, scanFrom );
-                    if ( !bal ) break;
-                    scanFrom = bal.end;
-                    if ( Wikitext._isStruckAt( line, start ) ) continue;
-                    var nm = bal.raw.match( /^\{\{\s*([A-Za-z][A-Za-z _&-]*?)\s*[|}]/ );
-                    if ( !nm ) continue;
-                    var lb = Wikitext.voteLabel( nm[ 1 ] );
-                    if ( lb ) { label = lb; break; }
-                }
-                if ( !label ) return;
-                var m, last = null; tsRe.lastIndex = 0;
-                while ( ( m = tsRe.exec( line ) ) ) last = m;
-                if ( !last ) return;
-                out.push( { kind: label, t: Date.UTC( +last[ 5 ], MONTHS[ last[ 4 ] ], +last[ 3 ], +last[ 1 ], +last[ 2 ] ) } );
+        voteTimeline: function ( wt, delist ) {
+            return Count.counted( wt, Wikitext.votingStart( wt ), !!delist ).filter( function ( r ) {
+                return typeof r.sigTime === 'number';
+            } ).map( function ( r ) {
+                return { kind: Wikitext.countLabel( r.kind, delist ), t: r.sigTime };
             } );
-            return out;
         },
 
         /**
          * Characterise the VOTE PATTERN of a nomination (snowball / contested /
          * quiet), a "look here" signal, never an accusation. Returns
-         * { s, o, n, total, spanH, supSpanFromStartH, supBeforeOpp, label, tone }
-         * or null when there are no votes.
+         * { s, o, n, total, spanH, supSpanFromStartH, supBeforeOpp, label, tone, delist }
+         * or null when there are no votes. On a delisting `s` counts the
+         * delist votes, the side that passes, and `o` the keep votes: sided the
+         * other way, six delist votes and no keep read as "contested (0S/6O)".
          */
-        votePattern: function ( wt, startDate ) {
-            var tl = Wikitext.voteTimeline( wt );
+        votePattern: function ( wt, startDate, delist ) {
+            var tl = Wikitext.voteTimeline( wt, delist );
             if ( !tl.length ) return null;
-            var sup = tl.filter( function ( v ) { return v.kind === 'Support' || v.kind === 'Keep'; } );
-            var opp = tl.filter( function ( v ) { return v.kind === 'Oppose' || v.kind === 'Delist'; } );
+            var pro = delist ? 'Delist' : 'Support', con = delist ? 'Keep' : 'Oppose';
+            var sup = tl.filter( function ( v ) { return v.kind === pro; } );
+            var opp = tl.filter( function ( v ) { return v.kind === con; } );
             var neu = tl.filter( function ( v ) { return v.kind === 'Neutral'; } );
             var s = sup.length, o = opp.length, n = neu.length, total = s + o + n;
             var times = tl.map( function ( v ) { return v.t; } ).sort( function ( a, b ) { return a - b; } );
@@ -666,7 +646,7 @@
             else if ( o === 0 && s >= 5 ) { label = 'unanimous'; tone = 'snowball'; }
             else if ( o > 0 ) { label = 'contested'; tone = 'contested'; }
             else { label = 'building'; tone = 'quiet'; }
-            return { s: s, o: o, n: n, total: total, spanH: spanH, supSpanFromStartH: supSpanFromStartH, supBeforeOpp: supBeforeOpp, label: label, tone: tone };
+            return { s: s, o: o, n: n, total: total, spanH: spanH, supSpanFromStartH: supSpanFromStartH, supBeforeOpp: supBeforeOpp, label: label, tone: tone, delist: !!delist };
         },
 
         /**
@@ -725,6 +705,365 @@
             return null;
         }
     };
+
+    /* ===================================================================== *
+     *  Count, the votes of a nomination as fpc-archiver.js counts them
+     * ===================================================================== */
+    // The voter showed one count and the closer wrote another. Its own tally
+    // read only the top-level lines, so a vote cast in a reply did not count,
+    // and it added a vote twice when somebody voted twice; the vote report had
+    // a third reading, and took the first user link on a line for the voter,
+    // so "per [[User:X]]" was X's vote. Both decide things a voter sees: the
+    // rules of the fifth day hide the vote buttons, and the report says how
+    // many supports are missing.
+    //
+    // The functions below are copied from fpc-archiver.js without a change,
+    // and fpc-archiver.test.js runs both files over real nominations and
+    // fails if they ever count differently. Fix a reading in both files.
+    var Count = ( function () {
+        var KEEP_TEMPLATE_RE = /^(keep|k|vote keep|vkeep|vk|strong keep|weak keep|wk|vwk|behalten|behold|conserver|garder|mantenere?|manter|savi)$/;
+
+        var SIG_STAMP_SRC = '(\\d{1,2}):(\\d{2}),\\s+(\\d{1,2})\\s+(January|February|March|April|' +
+            'May|June|July|August|September|October|November|December)\\s+(\\d{4})\\s*\\(UTC\\)';
+
+        var SOCK_BLOCK_RE = /multiple accounts|sock\s*-?\s*pupp|block[ -]evasion|evad(?:e|es|ed|ing)\s+(?:a\s+|the\s+|their\s+)?block|long[- ]term abuse|\bLTA\b/i;
+
+        function isStruckAt( s, idx ) {
+            var re = /<\s*(\/?)\s*(?:s|del|strike)\s*>/gi;
+            var depth = 0, m;
+            while ( ( m = re.exec( s ) ) !== null ) {
+                if ( m.index >= idx ) break;
+                depth += m[ 1 ] ? -1 : 1;
+            }
+            return depth > 0;
+        }
+
+        function isVerbatimAt( s, idx ) {
+            var re = /<\s*(\/?)\s*(nowiki|code|pre|syntaxhighlight|tt)\b[^>]*>/gi;
+            var open = {}, m, any = 0;
+            while ( ( m = re.exec( s ) ) !== null ) {
+                if ( m.index >= idx ) break;
+                var tag = m[ 2 ].toLowerCase();
+                open[ tag ] = ( open[ tag ] || 0 ) + ( m[ 1 ] ? -1 : 1 );
+            }
+            for ( var k in open ) if ( open[ k ] > 0 ) any = 1;
+            return !!any;
+        }
+
+        function classifyTemplate( name, delist ) {
+            // Aliases (case-folded, single-space normalised in caller):
+            //   support / s / sup / vote support / strong support / weak support / ws / weak s / strong s
+            //   oppose  / o / opp / vote oppose  / strong oppose  / weak oppose  / wo / weak o / strong o
+            //   neutral / n
+            // A delisting is voted with {{Delist}} and {{Keep}}, and FPCBot counts
+            // nothing else there for or against, so a {{Support}} on one is not a
+            // vote. Delist is the side that passes, so it takes the place of
+            // support and keep that of oppose, and the counting, the eligibility
+            // check and the rules work on a delisting unchanged. kindWord() gives
+            // them their own names on screen.
+            if ( delist ) {
+                if ( name === 'delist' ) return 'support';
+                if ( KEEP_TEMPLATE_RE.test( name.replace( /_/g, ' ' ) ) ) return 'oppose';
+            } else {
+                if ( /^(s|sup|support|vote support|strong support|ws|weak support|weak s|strong s)$/.test( name ) ) return 'support';
+                if ( /^(o|opp|oppose|vote oppose|strong oppose|wo|weak oppose|weak o|strong o)$/.test( name ) ) return 'oppose';
+            }
+            if ( /^(n|neutral|weak neutral|weak n)$/.test( name ) ) return 'neutral';
+            if ( /^(c|cmt|comment|info|i|question|q|request|r)$/.test( name ) ) return 'comment';
+            return '';
+        }
+
+        function signatureTail( rest ) {
+            var s = rest;
+            // Templates from the inside out, since a signature can nest them, as
+            // ArionStar's {{#ifeq:{{lc:{{padleft:|5|…}}}}|user:|…}} does, then the
+            // links left, which are the signature's own or the template's.
+            while ( /\{\{[^{}]*\}\}/.test( s ) ) {
+                s = s.replace( /\{\{[^{}]*\}\}/g, '' );
+            }
+            s = s.replace( /\[\[[^[\]]*\]\]/g, '' )
+                .replace( /<[^>]*>/g, '' )
+                .replace( /'{2,}/g, '' )
+                .replace( /&[a-z]+;|&#\d+;/gi, '' )
+                .replace( /[\s.,;:!?()[\]|*~"'\u2019\u2022\u00b7\u2013\u2014-]+/g, '' );
+            return s.length <= 2;
+        }
+
+        function extractSignerFromLine( line ) {
+            var links = [];
+            var re = /\[\[\s*:?\s*(?:User(?:[ _]talk)?|Special[ _]?:?[ _]?Contributions)\s*[:/]\s*([^\]|]+?)\s*(?:\|[^\]]*)?\]\]/gi;
+            var m;
+            while ( ( m = re.exec( line ) ) !== null ) {
+                var target = m[ 1 ].trim();
+                var pgm = target.match( /^\{\{\s*(?:PAGENAME|ucfirst|lc|uc)\s*:\s*([^}]+?)\s*\}\}$/i );
+                if ( pgm ) target = pgm[ 1 ].trim();
+                target = target.replace( /[#/].*$/, '' ).trim();
+                if ( target ) links.push( { user: canonUser( target ), end: m.index + m[ 0 ].length } );
+            }
+            if ( !links.length ) return null;
+            // The last link, when nothing but a signature follows it. This is the
+            // usual case, and also a signature without a date after a date quoted
+            // earlier in the comment.
+            var last = links[ links.length - 1 ];
+            if ( signatureTail( line.slice( last.end ) ) ) return last.user;
+            // Otherwise the last link standing just before a date, when the line
+            // goes on after the signature, as in "--[[User:A|A]] 10:00, 1 January
+            // 2026 (UTC) see also [[User:B|B]]", or as Crisco 1492 signs and then
+            // adds "<small>edited 18:55, 19 October 2026 (UTC)</small>".
+            var stamps = [], sm, stampRe = new RegExp( SIG_STAMP_SRC, 'g' );
+            while ( ( sm = stampRe.exec( line ) ) !== null ) stamps.push( sm.index );
+            for ( var i = links.length - 1; i >= 0; i-- ) {
+                var next = stamps.filter( function ( at ) { return at >= links[ i ].end; } )[ 0 ];
+                if ( next !== undefined && signatureTail( line.slice( links[ i ].end, next ) ) ) {
+                    return links[ i ].user;
+                }
+            }
+            return null;
+        }
+
+        function canonUser( s ) {
+            s = ( s || '' ).replace( /_/g, ' ' ).trim();
+            if ( !s ) return '';
+            return s.charAt( 0 ).toUpperCase() + s.slice( 1 );
+        }
+
+        function lineSignatureTime( line ) {
+            var re = new RegExp( SIG_STAMP_SRC, 'g' );
+            var months = { January: 0, February: 1, March: 2, April: 3, May: 4, June: 5, July: 6, August: 7, September: 8, October: 9, November: 10, December: 11 };
+            var m, last = null;
+            while ( ( m = re.exec( line ) ) !== null ) last = m;
+            if ( !last ) return null;
+            return Date.UTC( +last[ 5 ], months[ last[ 4 ] ], +last[ 3 ], +last[ 1 ], +last[ 2 ] );
+        }
+
+        function voteSegments( line ) {
+            var out = [], from = 0, m;
+            var re = /\(UTC\)\s*(?=[*#:]+\s*(?:<\s*(?:s|del|strike)\b[^>]*>\s*)?\{\{)/gi;
+            while ( ( m = re.exec( line ) ) !== null ) {
+                var cut = m.index + m[ 0 ].length;
+                if ( cut >= line.length ) break;
+                out.push( { start: from, end: cut } );
+                from = cut;
+            }
+            out.push( { start: from, end: line.length } );
+            return out;
+        }
+
+        function readVoteSegment( s, firstOnLine, delist ) {
+            if ( firstOnLine ) {
+                // Gate: bullet/colon prefix, optionally followed by a vote-strength
+                // word (weak / strong / very weak / very strong / sup) that some
+                // voters write OUTSIDE the template, e.g. "*weak {{support}}".
+                // Without this leniency Rhododendrites-style "weak {{support}}"
+                // votes were dropped at the line-level filter and never reached
+                // the classifier.
+                // Gate on the bullet only. Requiring the template to open the line
+                // dropped votes cast mid-sentence, which is how people write when
+                // they change their mind in a sub-thread: "*::Thanks, {{s}} now.".
+                // What keeps prose from voting by accident is the scan below, which
+                // stops at the first template that actually classifies, plus the
+                // `informal` flag the close panel shows the closer.
+                if ( !/^[*#:]+/.test( s ) ) return null;
+            }
+            // The FIRST NON-STRUCK template on the line decides. Testing the
+            // whole line for a strike tag was wrong twice over. It dropped the
+            // live half of a changed vote ("<s>{{Oppose}} CA</s> {{Support}}
+            // fixed"), and it dropped any vote followed by a struck phrase plus
+            // a later template ("{{Support}} <s>license unclear</s> resolved by
+            // {{u|Alice}}"). Stopping at the first LIVE template still prevents
+            // a {{Support}} quoted further down a {{Comment}} line from
+            // counting, which is why we don't simply scan for any vote template.
+            var voteRe = /\{\{\s*([A-Za-z][A-Za-z _-]*?)\s*[}|]/g;
+            var m, name = null, kind = null, at = -1;
+            while ( ( m = voteRe.exec( s ) ) !== null ) {
+                if ( isStruckAt( s, m.index ) ) continue;
+                if ( isVerbatimAt( s, m.index ) ) continue;
+                var nm = m[ 1 ].toLowerCase().replace( /\s+/g, ' ' ).trim();
+                var kd = classifyTemplate( nm, delist );
+                // Templates that are not votes are stepped over rather than
+                // ending the scan. "*Thanks {{u|Alice}}, {{s}} now" is a support;
+                // stopping at {{u}} threw it away. A quoted {{Support}} further
+                // down a {{Comment}} line is still safe, because {{Comment}}
+                // classifies and therefore stops the scan first.
+                if ( !kd ) continue;
+                name = nm; kind = kd; at = m.index;
+                break;
+            }
+            if ( !kind ) return null;
+            // No limit on how far into the line the vote sits. There was one,
+            // eighty characters of text before the template, meant to keep
+            // prose about a vote from counting as one. Measured on the 1,009
+            // nominations of July to October 2026 it kept out no prose at all
+            // and dropped 11 real votes, each the conclusion of a longer
+            // comment, such as "I therefore regretfully {{o}} for now" or "I'm
+            // changing my vote back to {{Oppose}}". One was the second support
+            // of "ОУ „Реџо Рушит“ - Горно Строгомиште 4.jpg", closed with this
+            // script on 31 October 2026 as one support. These lines are
+            // informal, so the close panel still names them.
+            return {
+                name: name,
+                kind: kind,
+                signer: extractSignerFromLine( s ),
+                sigTime: lineSignatureTime( s ),
+                informal: !/^[*#]+\s*\{\{/.test( s ),
+                tplStart: at
+            };
+        }
+
+        function extractVoteRecords( wikitext, startDate, delist ) {
+            // Returns list of vote records: { lineIndex, raw, name, kind, signer, sigTime, informal }
+            // for every line starting with a bullet (*/#) OR a colon-indent (:)
+            // that carries a vote/comment template. FPCBot counts every live vote
+            // template on the page, at any indent and anywhere in the line. This
+            // parser is stricter in one way only, the first template on a line
+            // that classifies decides, so a {{Support}} quoted on a {{Comment}}
+            // line stays a comment. The `informal` flag marks a vote cast in a
+            // sub-thread or after other text, so the close panel can name it.
+            // `delist` reads the page as a delisting, where {{Delist}} and {{Keep}}
+            // are the votes (see classifyTemplate).
+            // A record also says where on its line it sits: segStart and segEnd
+            // bound the vote's part of the line (see voteSegments) and tplStart is
+            // where its template begins, so a close strikes that template and no
+            // other.
+            var deadline = startDate ? startDate.getTime() + VOTING_DAYS * 86400000 : null;
+            var lines = wikitext.split( /\n/ );
+            var records = [];
+            lines.forEach( function ( line, idx ) {
+                voteSegments( line ).forEach( function ( seg, k ) {
+                    var segText = line.slice( seg.start, seg.end );
+                    var lead = segText.length - segText.replace( /^\s+/, '' ).length;
+                    var record = readVoteSegment( segText.trim(), k === 0, delist );
+                    if ( !record ) return;
+                    record.lineIndex = idx;
+                    record.raw = line;
+                    record.segStart = seg.start;
+                    record.segEnd = seg.end;
+                    record.tplStart = seg.start + lead + record.tplStart;
+                    record.late = deadline !== null && record.sigTime !== null && record.sigTime > deadline;
+                    records.push( record );
+                } );
+            } );
+            return { records: records, deadline: deadline };
+        }
+
+        function countOnePerPerson( records ) {
+            var out = { support: 0, oppose: 0, neutral: 0 },
+                seen = {};
+            ( records || [] ).slice().reverse().forEach( function ( r ) {
+                if ( r.kind !== 'support' && r.kind !== 'oppose' && r.kind !== 'neutral' ) return;
+                if ( r.signer ) {
+                    var k = canonUser( r.signer );
+                    if ( seen[ k ] ) return;
+                    seen[ k ] = true;
+                }
+                out[ r.kind ]++;
+            } );
+            return out;
+        }
+
+        function resultLineIndex( wt ) {
+            var re = /\{\{\s*FPC-(?:delist-)?results-(?:un)?reviewed\b/gi, m;
+            wt = wt || '';
+            while ( ( m = re.exec( wt ) ) !== null ) {
+                var before = wt.slice( 0, m.index );
+                if ( before.lastIndexOf( '<!--' ) > before.lastIndexOf( '-->' ) ) continue;
+                var lineStart = before.lastIndexOf( '\n' ) + 1;
+                var upTo = wt.slice( lineStart, m.index + 2 );
+                if ( isStruckAt( upTo, m.index - lineStart ) || isVerbatimAt( upTo, m.index - lineStart ) ) continue;
+                return ( before.match( /\n/g ) || [] ).length;
+            }
+            return null;
+        }
+
+        function sockBlockOf( u ) {
+            if ( !u || !u.blockid || u.blockpartial ) return null;
+            var reason = String( u.blockreason || '' );
+            if ( !SOCK_BLOCK_RE.test( reason ) ) return null;
+            return { by: u.blockedby || '', at: u.blockedtimestamp || '', reason: reason };
+        }
+
+        /**
+         * The votes that count, as the close counts them: live, signed, cast
+         * within the voting period and above any result template, and only the
+         * last one of each person.
+         *
+         * @param {string} wt
+         * @param {Date|null} start When the voting period began
+         * @param {boolean} delist A delisting, whose votes are Delist and Keep
+         * @returns {Object[]} Vote records ({kind, signer, sigTime, lineIndex, …})
+         */
+        function counted( wt, start, delist ) {
+            var resultLine = resultLineIndex( wt || '' );
+            var live = extractVoteRecords( wt || '', start || null, !!delist ).records.filter( function ( r ) {
+                return r.kind !== 'comment' && !r.late && !!r.signer &&
+                    ( resultLine === null || r.lineIndex <= resultLine );
+            } );
+            var seen = {}, out = [];
+            live.slice().reverse().forEach( function ( r ) {
+                var k = canonUser( r.signer );
+                if ( seen[ k ] ) return;
+                seen[ k ] = true;
+                out.push( r );
+            } );
+            return out.reverse();
+        }
+
+        /** {support, oppose, neutral} of the votes that count. */
+        function tally( wt, start, delist ) {
+            return countOnePerPerson( counted( wt, start, delist ) );
+        }
+
+        /**
+         * People who voted more than once, whose earlier votes FPCBot still
+         * counts: the bot reads templates, not signatures.
+         * @returns {string[]}
+         */
+        function repeatVoters( wt, start, delist ) {
+            var n = {}, out = [];
+            extractVoteRecords( wt || '', start || null, !!delist ).records.forEach( function ( r ) {
+                if ( r.kind === 'comment' || !r.signer ) return;
+                var k = canonUser( r.signer );
+                n[ k ] = ( n[ k ] || 0 ) + 1;
+                if ( n[ k ] === 2 ) out.push( k );
+            } );
+            return out;
+        }
+
+        /**
+         * The counted votes cast by accounts blocked for sock puppetry, and the
+         * count without them, which is what the nomination stands at if the
+         * closer strikes them.
+         *
+         * @param {string} wt
+         * @param {Date|null} start
+         * @param {boolean} delist
+         * @param {Object} blocks canonical name -> sockBlockOf() result or null
+         * @returns {Object} {votes: [{signer, kind, block}], without: {support, oppose, neutral}}
+         */
+        function blockedVotes( wt, start, delist, blocks ) {
+            var votes = [], rest = [];
+            counted( wt, start, delist ).forEach( function ( r ) {
+                var b = blocks && blocks[ canonUser( r.signer ) ];
+                if ( b ) votes.push( { signer: r.signer, kind: r.kind, block: b } );
+                else rest.push( r );
+            } );
+            return { votes: votes, without: countOnePerPerson( rest ) };
+        }
+
+        return {
+            voteSegments: voteSegments,
+            extractSignerFromLine: extractSignerFromLine,
+            canonUser: canonUser,
+            lineSignatureTime: lineSignatureTime,
+            extractVoteRecords: extractVoteRecords,
+            resultLineIndex: resultLineIndex,
+            sockBlockOf: sockBlockOf,
+            counted: counted,
+            tally: tally,
+            repeatVoters: repeatVoters,
+            blockedVotes: blockedVotes
+        };
+    }() );
 
     /* ===================================================================== *
      *  Metrics, imageinfo -> display model + flags + panel
@@ -1249,9 +1588,9 @@
         if ( mw.config.get( 'wgNamespaceNumber' ) === -1 ) return;
         var page = mw.config.get( 'wgPageName' ) || '';
         if ( !/^Commons:Featured_picture_candidates(\/|$)/.test( page ) ) return;
-        // Build stamp, lets us confirm which version is actually running in the
-        // browser (vs. a stale CDN/browser-cached copy) instead of guessing.
-        try { console.info( '[fpc-voter] build 2026-06-19, deep inspect' ); } catch ( e ) {}
+        // Which version is running in this browser, as opposed to a stale
+        // cached copy, so a report can name it instead of guessing.
+        try { console.info( '[fpc-voter] ' + SCRIPT_VERSION ); } catch ( e ) {}
         var userName = mw.config.get( 'wgUserName' );
         if ( !userName ) return; // anonymous, voting blocked anyway
 
@@ -1583,7 +1922,7 @@
             return {
                 nomPage: nomPage, wikitext: wt, revid: rev.revid, timestamp: rev.timestamp,
                 nominator: nominator,
-                votePattern: Wikitext.votePattern( wt, start ),
+                votePattern: Wikitext.votePattern( wt, start, /\/removal\//i.test( nomPage ) ),
                 priorVotes: Wikitext.findUserVotes( wt, ctx.userName ),
                 closed: Wikitext.isClosed( wt ),
                 cancelled: Wikitext.detectCancellation( wt, nominator ),
@@ -1699,13 +2038,14 @@
      * --------------------------------------------------------------------- */
     function applyContext( ctx, widget, nom ) {
         // Reset: drop any prior badges / generated buttons, keep the hint.
-        Array.prototype.slice.call( widget.querySelectorAll( '.fpc-voter-btn, .fpc-voter-already, .fpc-voter-nominator, .fpc-voter-votepattern' ) )
+        Array.prototype.slice.call( widget.querySelectorAll( '.fpc-voter-btn, .fpc-voter-already, .fpc-voter-nominator, .fpc-voter-votepattern, .fpc-voter-blocked' ) )
             .forEach( function ( el ) { el.remove(); } );
         if ( nom.missing ) {
             appendBadge( widget, 'nomination subpage not found / deleted', 'fpc-voter-already' );
             return;
         }
         widget._nom = nom;
+        if ( !nom.closed ) flagBlockedVotes( ctx, widget, nom );
         buildToolbarButtons( ctx, widget, nom );
         renderVotePatternBadge( widget, nom.votePattern );
 
@@ -1803,17 +2143,110 @@
     function appendBadge( widget, text, cls ) {
         var b = document.createElement( 'span' ); b.className = cls; b.textContent = text; widget.appendChild( b );
     }
+    // Accounts blocked for sock puppetry among the people whose votes count,
+    // read with one list=users request per fifty new names and kept for the
+    // page. Shown while the nomination is open, when one more vote can still
+    // settle it: on 30 October 2026 two accounts of one person were blocked
+    // after voting on 214 nominations, and the closed ones that rested on their
+    // votes could then only be argued over.
+    var voterBlocks = {};          // canonical name -> Count.sockBlockOf() or null
+    var voterBlocksPending = {};   // canonical name -> the read under way
+
+    function readVoterBlocks( api, names ) {
+        var waits = [], fresh = [];
+        names.forEach( function ( n ) {
+            if ( Object.prototype.hasOwnProperty.call( voterBlocks, n ) ) return;
+            if ( voterBlocksPending[ n ] ) {
+                if ( waits.indexOf( voterBlocksPending[ n ] ) < 0 ) waits.push( voterBlocksPending[ n ] );
+                return;
+            }
+            if ( fresh.indexOf( n ) < 0 ) fresh.push( n );
+        } );
+        for ( var i = 0; i < fresh.length; i += 50 ) {
+            ( function ( batch ) {
+                var p = Promise.resolve( api.get( {
+                    action: 'query', list: 'users', ususers: batch.join( '|' ), usprop: 'blockinfo',
+                    format: 'json', formatversion: 2
+                } ) ).then( function ( res ) {
+                    ( res && res.query && res.query.users || [] ).forEach( function ( u ) {
+                        voterBlocks[ Count.canonUser( u.name ) ] = Count.sockBlockOf( u );
+                    } );
+                    batch.forEach( function ( n ) {
+                        if ( !Object.prototype.hasOwnProperty.call( voterBlocks, n ) ) voterBlocks[ n ] = null;
+                        delete voterBlocksPending[ n ];
+                    } );
+                }, function () {
+                    // Unread, so the next hydration asks again; no warning is shown.
+                    batch.forEach( function ( n ) { delete voterBlocksPending[ n ]; } );
+                } );
+                batch.forEach( function ( n ) { voterBlocksPending[ n ] = p; } );
+                waits.push( p );
+            }( fresh.slice( i, i + 50 ) ) );
+        }
+        return Promise.all( waits ).then( function () { return voterBlocks; } );
+    }
+
+    /**
+     * What the warning says: whose vote, why the account is blocked, and where
+     * the nomination stands without those votes, which is where it stands if
+     * the closer strikes them.
+     *
+     * @param {Object} b Count.blockedVotes()
+     * @param {boolean} delist
+     * @returns {string}
+     */
+    function blockedVotesText( b, delist ) {
+        var pro = delist ? 'delist vote' : 'support', con = delist ? 'keep vote' : 'oppose';
+        var kindName = function ( k ) { return k === 'support' ? pro : k === 'oppose' ? con : k; };
+        var plural = function ( n, w ) { return n + ' ' + w + ( n === 1 ? '' : 's' ); };
+        var lines = b.votes.map( function ( v ) {
+            return v.signer + ' (' + kindName( v.kind ) + '): blocked for abusing multiple accounts' +
+                ( v.block.by ? ' by ' + v.block.by : '' ) +
+                ( v.block.at ? ' on ' + String( v.block.at ).slice( 0, 10 ) : '' ) + '.';
+        } );
+        var w = b.without;
+        var passes = w.support >= 7 && w.support >= 2 * w.oppose;
+        var need = Math.max( 7 - w.support, 2 * w.oppose - w.support );
+        lines.push( 'Without ' + ( b.votes.length === 1 ? 'it' : 'them' ) + ': ' + plural( w.support, pro ) + ', ' +
+            plural( w.oppose, con ) + ', which ' + ( passes ? 'passes.' : 'needs ' + plural( need, 'more ' + pro ) + '.' ) );
+        lines.push( 'Whether such votes count is for the closer to decide.' );
+        return lines.join( '\n' );
+    }
+
+    function flagBlockedVotes( ctx, widget, nom ) {
+        if ( !nom.wikitext ) return;
+        var delist = !!nom.isRemoval;
+        var names = Count.counted( nom.wikitext, nom.startDate, delist ).map( function ( r ) {
+            return Count.canonUser( r.signer );
+        } );
+        if ( !names.length ) return;
+        readVoterBlocks( ctx.api, names ).then( function ( blocks ) {
+            var b = Count.blockedVotes( nom.wikitext, nom.startDate, delist, blocks );
+            Array.prototype.slice.call( widget.querySelectorAll( '.fpc-voter-blocked' ) )
+                .forEach( function ( el ) { el.remove(); } );
+            if ( !b.votes.length ) return;
+            var badge = document.createElement( 'span' );
+            badge.className = 'fpc-voter-blocked';
+            badge.textContent = '⚠ ' + ( b.votes.length === 1 ? '1 vote' : b.votes.length + ' votes' ) +
+                ' from a blocked account';
+            badge.title = blockedVotesText( b, delist );
+            widget.appendChild( badge );
+        }, function () {} );
+    }
+
     function renderVotePatternBadge( widget, p ) {
         if ( !p || !p.total ) return;
         var b = document.createElement( 'span' );
         b.className = 'fpc-voter-votepattern fpc-voter-votepattern-' + ( p.tone || 'quiet' );
-        b.textContent = 'pattern: ' + p.label + ' (' + p.s + 'S/' + p.o + 'O' + ( p.n ? '/' + p.n + 'N' : '' ) + ')';
+        b.textContent = 'pattern: ' + p.label + ' (' + p.s + ( p.delist ? 'D/' : 'S/' ) + p.o + ( p.delist ? 'K' : 'O' ) +
+            ( p.n ? '/' + p.n + 'N' : '' ) + ')';
         var title = 'Voting pattern only; not evidence by itself. ' +
-            p.s + ' support/keep, ' + p.o + ' oppose/delist, ' + p.n + ' neutral.';
+            p.s + ( p.delist ? ' delist, ' : ' support, ' ) + p.o + ( p.delist ? ' keep, ' : ' oppose, ' ) + p.n + ' neutral.';
         if ( p.supSpanFromStartH !== null && p.supSpanFromStartH !== undefined ) {
             title += ' Supports arrived across about ' + formatHours( p.supSpanFromStartH ) + ' from nomination start.';
         }
-        if ( p.o > 0 ) title += ' Supports before first oppose/delist: ' + p.supBeforeOpp + '.';
+        if ( p.o > 0 ) title += ( p.delist ? ' Delist votes before the first keep: ' : ' Supports before the first oppose: ' ) +
+            p.supBeforeOpp + '.';
         b.title = title;
         widget.appendChild( b );
     }
@@ -2952,7 +3385,7 @@
         'DC-GH5': 'Panasonic Lumix DC-GH5',
         'DC-GH5M2': 'Panasonic Lumix DC-GH5M2',
         'DC-GH6': 'Panasonic Lumix DC-GH6',
-        'DC-GH7': 'Panasonic Lumix GH7',
+        'DC-GH7': 'Panasonic Lumix DC-GH7',
         'DC-GX80': 'Panasonic Lumix DMC-GX8',
         'DC-GX9': 'Panasonic Lumix DC-GX9',
         'DMC-GH1': 'Panasonic Lumix DMC-GH1',
@@ -3122,14 +3555,14 @@
         'Mavic 2 Zoom': 'DJI Mavic',
         'Mavic 3': 'DJI Mavic',
         'Mavic 3 Pro': 'DJI Mavic',
-        'Mavic Air': 'DJI Mavic Air',
-        'Mavic Air 2': 'DJI Mavic Air',
+        'Mavic Air': 'DJI Air',
+        'Mavic Air 2': 'DJI Air',
         'Mavic Pro': 'DJI Mavic',
         'Mi 13 Ultra': 'Xiaomi 13',
         'Mi 14 Ultra': 'Xiaomi 14',
-        'Mini 2': 'DJI Mavic Mini',
-        'Mini 3': 'DJI Mavic Mini',
-        'Mini 3 Pro': 'DJI Mavic Mini',
+        'Mini 2': 'DJI Mini',
+        'Mini 3': 'DJI Mini',
+        'Mini 3 Pro': 'DJI Mini',
         'NEX-5N': 'Sony NEX-5',
         'NEX-5R': 'Sony NEX-5R',
         'NEX-5T': 'Sony NEX-5T',
@@ -3253,9 +3686,12 @@
         'RICOH GR IIIx': 'Ricoh GR (large sensor compact camera)',
         'SIGMA fp': 'Sigma fp',
         'SIGMA fp L': 'Sigma fp',
-        'SM-S901': 'Samsung Galaxy S20',
-        'SM-S908': 'Samsung Galaxy S20',
-        'SM-S918': 'Samsung Galaxy S22',
+        // SM-S901/S908 are the Galaxy S22 / S22 Ultra, SM-S918 the S23 Ultra,
+        // SM-S928 the S24 Ultra (the S9x1/S9x6/S9x8 codes run by generation).
+        'SM-S901': 'Samsung Galaxy S22',
+        'SM-S908': 'Samsung Galaxy S22',
+        'SM-S918': 'Samsung Galaxy S23',
+        'SM-S928': 'Samsung Galaxy S24',
         'X-A3': 'Fujifilm X-A3',
         'X-A5': 'Fujifilm X-A5',
         'X-A7': 'Fujifilm X-A7',
@@ -3318,7 +3754,32 @@
         'iPhone X': 'IPhone X',
         'iPhone XR': 'IPhone XR',
         'iPhone XS': 'IPhone XS',
-        'iPhone XS Max': 'IPhone XS'
+        'iPhone XS Max': 'IPhone XS',
+        // Added 2026-11-05 for the cameras of June–November 2026 nominations that
+        // had no link. Each title was resolved on en.wikipedia (redirects followed)
+        // and checked to cover the model; series articles stand in where the
+        // model has none (the α7 article covers the α7R, α7C, α7CR and α7C II).
+        'EOS R6m2': 'Canon EOS R6 Mark II', 'EOS R5m2': 'Canon EOS R5 Mark II', 'EOS M50m2': 'Canon EOS M50 Mark II',
+        'EOS DIGITAL REBEL XTi': 'Canon EOS 400D', 'EOS REBEL T2i': 'Canon EOS 550D', 'EOS REBEL T3i': 'Canon EOS 600D',
+        'EOS REBEL T5': 'Canon EOS 1200D', 'EOS REBEL T5i': 'Canon EOS 700D',
+        'PowerShot SX700 HS': 'Canon PowerShot S', 'DIGITAL IXUS 860 IS': 'Canon Digital IXUS',
+        'ILCE-7RM5': 'Sony α7R V', 'ILCE-7RM4A': 'Sony α7R IV', 'ILCE-7RM4': 'Sony α7R IV',
+        'ILCE-7RM3A': 'Sony α7R III', 'ILCE-7RM3': 'Sony α7R III', 'ILCE-7RM2': 'Sony α7R II', 'ILCE-7R': 'Sony α7',
+        'ILCE-7CR': 'Sony α7', 'ILCE-7CM2': 'Sony α7', 'ILCE-7C': 'Sony α7',
+        'DSC-RX1RM2': 'Sony Cyber-shot DSC-RX1', 'DSC-RX10M3': 'Sony RX', 'DSC-RX100M7A': 'Sony Cyber-shot DSC-RX100 series',
+        'DSC-HX90V': 'Sony Cyber-shot DSC-HX90V', 'DSC-HX400V': 'Sony Cyber-shot DSC-HX400V',
+        'NEX-F3': 'Sony NEX-F3', 'NEX-3': 'Sony NEX-5', 'SLT-A77V': 'Sony Alpha 77', 'DSLR-A100': 'Sony Alpha 100', 'DSLR-A350': 'Sony Alpha 350',
+        'NIKON ZR': 'Nikon ZR', 'NIKON D2Xs': 'Nikon D2X',
+        'DC-FZ10002': 'Panasonic Lumix DMC-FZ1000', 'DMC-FZ1000': 'Panasonic Lumix DMC-FZ1000', 'DMC-FZ200': 'Panasonic Lumix DMC-FZ200',
+        'DMC-FZ28': 'Panasonic Lumix DMC-FZ28', 'DMC-G80': 'Panasonic Lumix DMC-G85/G80', 'DC-S5M2': 'Panasonic Lumix DC-S5', 'DC-S5': 'Panasonic Lumix DC-S5',
+        'LEICA D-Lux 4': 'Panasonic Lumix DMC-LX3', 'E-P1': 'Olympus PEN E-P1', 'GR IV': 'Ricoh GR (large sensor compact camera)', 'X-M5': 'Fujifilm X-M5',
+        'X1D': 'Hasselblad', 'X2D 100C': 'Hasselblad', 'HASSELBLAD Stellar': 'Sony Cyber-shot DSC-RX100 series',
+        'P45+': 'Phase One (company)', 'iXH 150MP': 'Phase One (company)',
+        'L1D-20c': 'DJI Mavic', 'L2D-20c': 'DJI Mavic', 'FC220': 'DJI Mavic', 'FC2204': 'DJI Mavic', 'FC4170': 'DJI Mavic', 'FC4382': 'DJI Mavic',
+        'FC2103': 'DJI Air', 'FC3170': 'DJI Air', 'FC3411': 'DJI Air', 'FC8282': 'DJI Air', 'FC8284': 'DJI Air',
+        'FC7203': 'DJI Mini', 'FC7303': 'DJI Mini', 'FC3582': 'DJI Mini', 'FC3682': 'DJI Mini', 'FC8482': 'DJI Mini', 'FC6310': 'DJI Phantom',
+        'Galaxy S23 Ultra': 'Samsung Galaxy S23', 'Galaxy S24 Ultra': 'Samsung Galaxy S24', 'Galaxy A14': 'Samsung Galaxy A14',
+        'OPPO Find X7 Ultra': 'Oppo Find X7', 'OnePlus 13': 'OnePlus 13'
     };
 
     var CAMERA_NOMINAL_MP = {
@@ -3452,11 +3913,19 @@
         'FC6310': 20.1,    // DJI Phantom 4 Pro, 1"
         'FC6520': 20.8,    // DJI Inspire 2 (X5S), 4/3
         'FC3170': 48,      // DJI Mavic Air 2, 1/2" 48 MP
-        'FC4170': 48,      // DJI Air 3
-        'FC7203': 12,      // DJI Mini 2, 1/2.3" 12 MP
-        'FC2204': 48,      // DJI Air 2S successor / Air 3 variants
+        'FC4170': 12,      // DJI Mavic 3 tele camera (162 mm eq.), 1/2" 12 MP
+        'FC7203': 12,      // DJI Mavic Mini (2019), 1/2.3" 12 MP
+        'FC2204': 12,      // DJI Mavic 2 Zoom (2018), 1/2.3" 12 MP
         'FC8482': 48,      // DJI Mini 4 Pro (2023), 1/1.3" 48MP (12MP is the binned mode)
-        'FC8284': 12,      // DJI Mini 3
+        'FC8284': 48,      // DJI Air 3 medium tele (70 mm eq.), 1/1.3" 48 MP
+        // Checked 2026-11-05 (see DRONE_SENSOR): the FC4170, FC2204, FC8284 and
+        // FC7203 lines above were corrected the same day, they had other drones' specs.
+        'L2D-20c': 20,     // DJI Mavic 3 / 3 Classic / 3 Pro Hasselblad camera, 4/3 20 MP
+        'FC4382': 48,      // DJI Mavic 3 Pro medium tele (70 mm eq.), 1/1.3" 48 MP
+        'FC8282': 48,      // DJI Air 3 wide (2023), 1/1.3" 48 MP
+        'FC3582': 48,      // DJI Mini 3 Pro (2022), 1/1.3" 48 MP
+        'FC3682': 12,      // DJI Mini 3 (2022), 1/1.3" 12 MP
+        'FC7303': 12,      // DJI Mini 2 (2020), 1/2.3" 12 MP
         'FC220': 12.4,     // DJI Mavic Pro original, 1/2.3"
         'FC230': 12.4,     // DJI Phantom 4
         'FC300S': 12.4,    // DJI Phantom 3 Pro
@@ -3478,6 +3947,19 @@
         'ZV-E10M2': 26, 'NEX-F3': 16.1, 'SLT-A55V': 16.2, 'SLT-A77V': 24.3, 'SLT-A77': 24.3, 'DSC-R1': 10.3,
         'DMC-GF2': 12.1, 'DMC-G1': 12.1, 'DMC-G80': 16, 'DC-FZ10002': 20.1,
         'E-P1': 12.3, 'XF10': 24.2, 'HERO9 Black': 20, 'NIKON ZR': 24.5,
+        // Added 2026-11-05 from the cameras of the 1,424 files nominated June to
+        // November 2026 that the table missed, specs from the manufacturers.
+        // Phones list the main camera; their usual 12 MP / 24 MP files are the
+        // pixel-binned output, which the native-resolution check accepts.
+        'EOS R5m2': 45, 'EOS REBEL T3i': 18, 'EOS REBEL T2i': 18,
+        'NIKON D2Xs': 12.4, 'NEX-3': 14.2, 'DSLR-A350': 14.2,
+        'X-M5': 26.1, 'GR IV': 25.7, 'HASSELBLAD Stellar': 20.2, 'LEICA D-Lux 4': 10.1,
+        'DSC-RX100M7A': 20.1, 'DSC-HX90V': 18.2, 'DSC-HX400V': 20.4,
+        'DMC-FZ1000': 20.1, 'DMC-FZ200': 12.1, 'DMC-FZ28': 10.1, 'DMC-TZ5': 9.1, 'DC-G100': 20.3,
+        'PowerShot SX700 HS': 16.1, 'DIGITAL IXUS 860 IS': 8,
+        'Galaxy S23 Ultra': 200, 'Galaxy S24 Ultra': 200, 'Galaxy A14': 50, 'SM-A215': 16,
+        'vivo X200 Pro': 50, 'OPPO Find X7 Ultra': 50, 'OnePlus 13': 50, 'realme C65 5G': 50, 'motorola one hyper': 64,
+        'iXH 150MP': 151,
         // Medium-format digital BACKS (real cameras, fixed sensor MP). Specs
         // verified 2026-06-13. Multishot ceilings (H5D-50c MS, Sinar 54H) are in
         // CAMERA_HIGHRES_MP. Flatbed/repro SCANNERS are handled by classifyCamera
@@ -3536,7 +4018,17 @@
         'Canon EOS 50D': [3200, 8000], 'Canon EOS 60D': [6400, 8000], 'Canon EOS 40D': [1600, 8000],
         'Canon EOS R': [40000, 8000], 'Canon EOS R5': [51200, 8000], 'Canon EOS R3': [102400, 64000],
         'E-M5MarkII': [25600, 16000], 'E-M1MarkIII': [25600, 32000], 'OM-1': [102400, 32000],
-        'PENTAX K-5 II': [12800, 8000], 'GFX 100S': [12800, 16000], 'FUJIFILM X-T5': [12800, 180000]
+        'PENTAX K-5 II': [12800, 8000], 'GFX 100S': [12800, 16000], 'FUJIFILM X-T5': [12800, 180000],
+        // Added 2026-11-05 for the most used bodies of June–November 2026 nominations,
+        // from the manufacturers' spec sheets. 'NIKON Z 6' would also match the
+        // Z 6_2 and Z 6_3 ('_' ends a name), so the Z 6_3, which reaches 1/16000
+        // electronically, has its own line.
+        'Canon EOS 250D': [25600, 4000], 'Canon EOS 200D II': [25600, 4000], 'Canon EOS 200D': [25600, 4000],
+        'Canon EOS 800D': [25600, 4000], 'Canon EOS M50m2': [25600, 4000], 'Canon EOS R10': [32000, 16000],
+        'Canon EOS R8': [102400, 16000], 'Canon EOS R6 Mark III': [64000, 16000], 'Canon EOS R5m2': [51200, 32000],
+        'NIKON Z 7_2': [25600, 8000], 'NIKON Z 6_3': [64000, 16000], 'NIKON Z 6': [51200, 8000],
+        'NIKON D3500': [25600, 4000], 'NIKON D3300': [12800, 4000],
+        'DSC-RX1RM2': [25600, 4000], 'ILCE-7CR': [32000, 8000], 'ILCE-7M4': [51200, 8000]
     };
 
     var CAMERA_RELEASE_YEAR = {
@@ -3582,7 +4074,7 @@
         'Pixel 9': 2024, 'Pixel 8': 2023, 'Pixel 7': 2022, 'Pixel 6': 2021, 'Pixel 5': 2020,
         'DC-GH5': 2017, 'DMC-GH3': 2012, 'DMC-GH4': 2014, 'DMC-GH1': 2009,
         'FC2103': 2018, 'FC3411': 2021, 'L1D-20c': 2018, 'FC2403': 2021, 'FC6310': 2016,
-        'FC6520': 2016, 'FC3170': 2020, 'FC4170': 2024, 'FC7203': 2020, 'FC8482': 2023,
+        'FC6520': 2016, 'FC3170': 2020, 'FC4170': 2021, 'FC7203': 2019, 'FC8482': 2023,
         'FC220': 2016, 'FC230': 2016, 'FC300S': 2015, 'FC300X': 2015,
         'COOLPIX P7100': 2011, 'COOLPIX P900': 2015, 'COOLPIX P1000': 2018, 'COOLPIX A': 2013,
         'PowerShot G1 X Mark III': 2017, 'PowerShot G7 X Mark III': 2019, 'PowerShot G7 X Mark II': 2016,
@@ -3684,7 +4176,7 @@
         // Coolpix missing
         'COOLPIX P7000': 2010, 'COOLPIX 8800': 2004, 'COOLPIX 5400': 2003,
         // DJI drones missing
-        'FC4170': 2024, 'FC8284': 2022, 'FC2204': 2024,
+        'FC8284': 2023, 'FC2204': 2018,
         // Added 2026-06-13 (3-month FPC scan), release years for the new MP entries.
         'EOS REBEL T5i': 2013, 'EOS REBEL T4i': 2012, 'EOS REBEL T5': 2014, 'EOS REBEL T3': 2011, 'EOS REBEL SL1': 2013,
         'EOS Rebel T7i': 2017, 'EOS Kiss X4': 2010, 'EOS DIGITAL REBEL XS': 2008, 'EOS-1D Mark III': 2007,
@@ -3693,99 +4185,187 @@
         'E-P1': 2009, 'XF10': 2018, 'HERO9 Black': 2020, 'NIKON ZR': 2025,
         // Medium-format digital backs.
         'P45+': 2007, 'P65+': 2008, 'H 25': 2004, 'Leaf Aptus-II 12': 2010,
-        'Hasselblad H4D-40': 2010, 'Hasselblad H5D-50c MS': 2014, 'CFMS': 2006, 'Sinar 54H': 2002
+        'Hasselblad H4D-40': 2010, 'Hasselblad H5D-50c MS': 2014, 'CFMS': 2006, 'Sinar 54H': 2002,
+        // Added 2026-11-05 with the megapixel entries of the same day. The
+        // RX100M7A is the RX100 VII sold in another kit; 2019 is the VII's year.
+        'EOS R5m2': 2024, 'EOS REBEL T3i': 2011, 'EOS REBEL T2i': 2010,
+        'NIKON D2Xs': 2006, 'NEX-3': 2010, 'DSLR-A350': 2008, 'E-510': 2007,
+        'X-M5': 2024, 'GR IV': 2025, 'HASSELBLAD Stellar': 2013, 'LEICA D-Lux 4': 2008,
+        'DSC-RX100M7A': 2019, 'DSC-HX90V': 2015, 'DSC-HX400V': 2014,
+        'DMC-FZ1000': 2014, 'DMC-FZ200': 2012, 'DMC-FZ28': 2008, 'DMC-TZ5': 2008, 'DC-G100': 2020,
+        'PowerShot SX700 HS': 2014, 'DIGITAL IXUS 860 IS': 2007,
+        'Galaxy S23 Ultra': 2023, 'Galaxy S24 Ultra': 2024, 'Galaxy A14': 2023, 'SM-A215': 2020,
+        'vivo X200 Pro': 2024, 'OPPO Find X7 Ultra': 2024, 'OnePlus 13': 2024, 'realme C65 5G': 2024, 'motorola one hyper': 2019,
+        'L2D-20c': 2021, 'FC4382': 2023, 'FC8282': 2023, 'FC3582': 2022, 'FC3682': 2022, 'FC7303': 2020
     };
 
-    function sensorSpecs( cameraType, model ) {
+    // DJI camera modules by their EXIF Model code: [ width mm, height mm, label ].
+    // Checked 2026-11-05 against the English Wikipedia redirect from each code
+    // (FC7303 → DJI Mini#Mini 2, L2D-20c → DJI Mavic#DJI Mavic 3, FC4170 and
+    // FC4382 → the Mavic 3 series, …), DJI's spec sheets, and the focal length
+    // the files record (FC4382 at 19.35 mm is the 70 mm-equivalent tele on a
+    // 1/1.3" sensor; FC4170 at 29.9 mm is the 162 mm one on a 1/2" sensor).
+    var DRONE_SENSOR = {
+        'L2D-20c': [ 17.3, 13, '4/3 (DJI Mavic 3 Hasselblad)' ],
+        'FC6520': [ 17.3, 13, '4/3 (DJI Zenmuse X5S)' ],
+        'L1D-20c': [ 13.2, 8.8, '1" (DJI Mavic 2 Pro Hasselblad)' ],
+        'FC6310': [ 13.2, 8.8, '1" (DJI Phantom 4 Pro)' ],
+        'FC3411': [ 13.2, 8.8, '1" (DJI Air 2S)' ],
+        'FC4382': [ 9.6, 7.2, '1/1.3" (DJI Mavic 3 Pro 70 mm)' ],
+        'FC8282': [ 9.6, 7.2, '1/1.3" (DJI Air 3 wide)' ],
+        'FC8284': [ 9.6, 7.2, '1/1.3" (DJI Air 3 70 mm)' ],
+        'FC8482': [ 9.6, 7.2, '1/1.3" (DJI Mini 4 Pro)' ],
+        'FC3582': [ 9.6, 7.2, '1/1.3" (DJI Mini 3 Pro)' ],
+        'FC3682': [ 9.6, 7.2, '1/1.3" (DJI Mini 3)' ],
+        'FC3170': [ 6.4, 4.8, '1/2" (DJI Mavic Air 2)' ],
+        'FC4170': [ 6.4, 4.8, '1/2" (DJI Mavic 3 tele)' ],
+        'FC2103': [ 6.17, 4.55, '1/2.3" (DJI Mavic Air)' ],
+        'FC2204': [ 6.17, 4.55, '1/2.3" (DJI Mavic 2 Zoom)' ],
+        'FC220': [ 6.17, 4.55, '1/2.3" (DJI Mavic Pro)' ],
+        'FC7203': [ 6.17, 4.55, '1/2.3" (DJI Mavic Mini)' ],
+        'FC7303': [ 6.17, 4.55, '1/2.3" (DJI Mini 2)' ],
+        'FC330': [ 6.17, 4.55, '1/2.3" (DJI Phantom 4)' ],
+        'FC300X': [ 6.17, 4.55, '1/2.3" (DJI Phantom 3 Professional)' ],
+        'FC1102': [ 6.17, 4.55, '1/2.3" (DJI Spark)' ]
+    };
+    var _droneSensorKeys = null;
+
+    // Sensor of a camera: crop factor, size in mm and a label. The make is
+    // optional but lets brand-only rules (Fujifilm, Nikon, Ricoh, DJI) apply
+    // when the model alone does not name the brand ("D780", "GR IV", "FC3582").
+    // Order matters: the specific models first, then brand defaults, then the
+    // generic fallback by kind.
+    function sensorSpecs( cameraType, model, make ) {
         if ( !cameraType ) return null;
         var s = ( model || '' ).toLowerCase();
+        var full = ( ( make || '' ) + ' ' + ( model || '' ) ).toLowerCase();
         var kind = cameraType.kind;
         var crop, wMm, hMm, label, approx = false;
-        // 1. Specific model patterns first. NOTE: ordering matters, most
-        // specific brands first, then brand-defaults, then generic kind
-        // fallback.
+        function set( c, w, h, l, a ) { crop = c; wMm = w; hMm = h; label = l; approx = !!a; }
+        var droneKey = null;
+        if ( kind === 'drone' ) {
+            if ( !_droneSensorKeys ) _droneSensorKeys = _sortedKeysByLen( DRONE_SENSOR );
+            droneKey = _matchCameraKey( make, model, _droneSensorKeys );
+        }
+        var nikon = /\bnikon\b/.test( full ), fuji = /\bfuji/.test( full );
 
-        // ── Canon EOS, split Full-Frame vs APS-C explicitly ──
-        // FF: 5D/5DS/5DS R, 6D, 1D X, 1Ds, R/R1/R3/R5/R5C/R6/R6 Mark II/Mark III/R8/RP
-        if ( /eos (?:5d|5ds|6d|1d ?x|1ds|r\b|r1\b|r3\b|r5\b|r5c\b|r5 ?mark|r6\b|r6 ?mark|r8\b|rp\b)/i.test( s ) ) {
-            crop = 1.0; wMm = 36; hMm = 24; label = 'Full Frame (Canon)';
-        // APS-C: M-series, R7/R10/R50/R100, all xxD/xxxD/xxxxD DSLRs
-        } else if ( /eos m\d?\b|eos r ?(?:7|10|50|100)\b|eos[ -]?[1-9]d\b|eos[ -]?\d{2,4}d\b/i.test( s ) ) {
-            crop = 1.6; wMm = 22.3; hMm = 14.9; label = 'APS-C (Canon)';
+        if ( droneKey ) {
+            var ds = DRONE_SENSOR[ droneKey ];
+            set( Math.round( 43.27 / Math.sqrt( ds[ 0 ] * ds[ 0 ] + ds[ 1 ] * ds[ 1 ] ) * 10 ) / 10, ds[ 0 ], ds[ 1 ], ds[ 2 ] );
+
+        // ── Canon EOS: full frame, APS-H (1D before the 1D X), APS-C ──
+        } else if ( /eos[ -]?(?:5d|6d|1d ?x|1ds|r\b|r1\b|r3\b|r5(?:\b|c\b|m\d|\s?mark)|r6(?:\b|m\d|\s?mark)|r8\b|rp\b)/.test( s ) ) {
+            set( 1.0, 36, 24, 'Full Frame (Canon)' );
+        } else if ( /eos[ -]?1d\b/.test( s ) ) {
+            set( 1.3, 28.1, 18.7, 'APS-H (Canon EOS-1D)' );
+        } else if ( /eos m\d*(?:m\d)?\b|eos r ?(?:7|10|50|100)\b|eos[ -]?[1-9]d\b|eos[ -]?\d{2,4}d\b|eos d\d{2}\b|\brebel\b|\bkiss\b/.test( s ) ) {
+            set( 1.6, 22.3, 14.9, 'APS-C (Canon)' );
+
+        // ── Pentax: every digital K body but the K-1 is APS-C ──
         } else if ( /\bpentax\b.*\bk-?1\b/.test( s ) || /\bk-1\b/.test( s ) ) {
-            crop = 1.0; wMm = 36; hMm = 24; label = 'Full Frame (Pentax K-1)';
-        } else if ( /pentax k-?(?:3|5|7|30|50|70|100|200|r\b|s\d?|x\b|m\b)/.test( s ) ) {
-            crop = 1.5; wMm = 23.5; hMm = 15.6; label = 'APS-C (Pentax)';
+            set( 1.0, 36, 24, 'Full Frame (Pentax K-1)' );
+        } else if ( /\bpentax k-?\w+|\bpentax \*ist/.test( s ) ) {
+            set( 1.5, 23.5, 15.6, 'APS-C (Pentax)' );
         } else if ( /\bpentax 645/.test( s ) ) {
-            crop = 0.79; wMm = 44; hMm = 33; label = 'Medium Format (Pentax 645)';
+            set( 0.79, 44, 33, 'Medium Format (Pentax 645)' );
 
-        // ── Sony, split FF vs APS-C ──
-        // Sony FF: A99/A900/A850, ILCE-1/7/9 (and all sub-variants), 7C/7CR/7CM2
-        } else if ( /\bslt-a ?(?:99|900)|dslr-a ?(?:900|850)|ilca-99\b|ilca-99 ?m2|ilce-(?:1|9)(?:m\d)?\b|ilce-7\w*/i.test( s ) ) {
-            crop = 1.0; wMm = 36; hMm = 24; label = 'Full Frame (Sony)';
-        // Sony APS-C: SLT-A33/55/65/77, ILCA-77, NEX, ILCE-3xxx/5xxx/6xxx
-        } else if ( /\bslt-a|ilca-77|nex-|ilce-(?:3|5|6)\d{3}\b|a6\d00\b/.test( s ) ) {
-            crop = 1.5; wMm = 23.5; hMm = 15.6; label = 'APS-C (Sony)';
+        // ── Sony: full frame (incl. the RX1 compacts), APS-C (incl. the
+        // DSLR-A bodies other than the A850/A900), 1" RX, small Cyber-shots ──
+        } else if ( /\bslt-a ?(?:99|900)|dslr-a ?(?:900|850)|ilca-99\b|ilca-99 ?m2|ilce-(?:1|9)(?:m\d)?\b|ilce-7\w*|dsc-rx1(?!0)\w*|zv-e1\b/.test( s ) ) {
+            set( 1.0, 36, 24, 'Full Frame (Sony)' );
+        } else if ( /\bslt-a|ilca-\w+|dslr-a\d+|nex-|ilce-(?:3|5|6)\d{3}\b|a6\d00\b|zv-e10\w*/.test( s ) ) {
+            set( 1.5, 23.5, 15.6, 'APS-C (Sony)' );
+        } else if ( /dsc-rx10\w*|dsc-rx100\w*|dsc-rx0\w*|\bzv-1\w*/.test( s ) ) {
+            set( 2.7, 13.2, 8.8, '1" (Sony RX)' );
+        } else if ( /\bdsc-(?:hx|wx|w|h|tx|t|qx|s)\d/.test( s ) ) {
+            set( 5.6, 6.17, 4.55, 'compact sensor (~1/2.3")', true );
 
-        // ── Nikon, split FX (FF) vs DX (APS-C) ──
-        // Nikon FX (FF): D6/D5/D4/D3 flagships, D850/810/800/780/750/700/610/600/Df
-        } else if ( /\bnikon d(?:850|810a?|800e?|780|750|700|610|600|f|[3-6])\b/i.test( s ) ) {
-            crop = 1.0; wMm = 36; hMm = 24; label = 'Full Frame (Nikon FX)';
-        // Nikon Z FF (mirrorless)
-        } else if ( /\bnikon z ?(?:9|8|7|6|5|f)\b/i.test( s ) ) {
-            crop = 1.0; wMm = 36; hMm = 24; label = 'Full Frame (Nikon Z)';
-        // Nikon Z DX: Z 50, Z 30, Z fc
-        } else if ( /\bnikon z ?(?:50|30|fc)\b/i.test( s ) ) {
-            crop = 1.5; wMm = 23.5; hMm = 15.6; label = 'APS-C (Nikon Z DX)';
-        // Nikon DX (APS-C), D3000/5000/7000 series, D40-D500 prosumer
-        } else if ( /\bnikon d\w+/i.test( s ) ) {
-            crop = 1.5; wMm = 23.5; hMm = 15.6; label = 'APS-C (Nikon DX)';
+        // ── Nikon: FX, Z full frame, Z DX, Nikon 1, DX ──
+        } else if ( nikon && /(?:^|\s)d(?:850|810a?|800e?|780|750|700|610|600|f|[3-6][sx]?)\b/.test( s ) ) {
+            set( 1.0, 36, 24, 'Full Frame (Nikon FX)' );
+        } else if ( nikon && /\bz ?(?:9|8|7|6|5|f|r)(?:_\d)?\b/.test( s ) ) {
+            set( 1.0, 36, 24, 'Full Frame (Nikon Z)' );
+        } else if ( nikon && /\bz ?(?:50|30|fc)(?:_\d)?\b/.test( s ) ) {
+            set( 1.5, 23.5, 15.6, 'APS-C (Nikon Z DX)' );
+        } else if ( nikon && /\b1 [jsv]\d/.test( s ) ) {
+            set( 2.7, 13.2, 8.8, '1" (Nikon 1)' );
+        } else if ( nikon && /(?:^|\s)d\d+\w*/.test( s ) ) {
+            set( 1.5, 23.5, 15.6, 'APS-C (Nikon DX)' );
+        } else if ( nikon && /coolpix a\b/.test( s ) ) {
+            set( 1.5, 23.6, 15.6, 'APS-C (Nikon Coolpix A)' );
+        } else if ( nikon && /coolpix (?:p7\d00|p6000|5400)\b/.test( s ) ) {
+            set( 4.6, 7.44, 5.58, 'compact sensor (~1/1.7")' );
+        } else if ( nikon && /coolpix (?:p\d{3,4}|b\d{3}|s\d{3,4}|l\d{2,3}|a\d{3,4}|w\d{3})\b/.test( s ) ) {
+            set( 5.6, 6.17, 4.55, 'compact sensor (~1/2.3")', true );
 
-        } else if ( /x-?t|x-?h|x-?pro|x-?e|x-?s|x100|x10\b|x20\b|x30\b|x70\b|xq\d/.test( s ) ) {
-            crop = 1.5; wMm = 23.5; hMm = 15.6; label = 'APS-C (Fujifilm X)';
+        // ── Fujifilm: GFX before X ("gfx100s" contains "x100"); the X10/X20/
+        // X30/XQ compacts are 2/3", not APS-C ──
         } else if ( /\bgfx/.test( s ) ) {
-            crop = 0.79; wMm = 44; hMm = 33; label = 'Medium Format (Fujifilm GFX)';
+            set( 0.79, 43.8, 32.9, 'Medium Format (Fujifilm GFX)' );
+        } else if ( fuji && /\bx-?(?:10|20|30)\b|\bxq\d|\bxf1\b|\bx-?s1\b/.test( s ) ) {
+            set( 3.9, 8.8, 6.6, '2/3" (Fujifilm)' );
+        } else if ( fuji && /\bx-?(?:t|h|e|s|m|a)\d+\w*|\bx-?pro\d*|\bx100\w*|\bx70\b|\bxf10\b/.test( s ) ) {
+            set( 1.5, 23.5, 15.6, 'APS-C (Fujifilm X)' );
+
+        // ── Medium-format backs and bodies: the 54×40 mm "full-frame 645"
+        // sensors (IQ4 150MP, IQ3 100MP, iXH, H6D-100c, P65+), the P45+, then
+        // the common 44×33 mm size ──
+        } else if ( kind === 'mediumformat' && /\b(?:iq4|iq3 ?100|ixh|150 ?mp|h6d-?(?:100|400)c|p65|iq[1-3]?80)/.test( full ) ) {
+            set( 0.64, 53.4, 40, 'Medium Format (54×40 mm)' );
+        } else if ( kind === 'mediumformat' && /\bp45/.test( full ) ) {
+            set( 0.7, 49.1, 36.8, 'Medium Format (49×37 mm)' );
         } else if ( kind === 'mediumformat' ) {
-            crop = 0.79; wMm = 44; hMm = 33; label = 'Medium Format';
+            set( 0.79, 44, 33, 'Medium Format' );
+
         } else if ( /e-?(?:3|5|30|330|410|420|450|500|510|520|600|620)\b/.test( s ) ) {
             // Older Olympus 4/3 (same dimensions as M4/3)
-            crop = 2.0; wMm = 17.3; hMm = 13; label = 'Four Thirds (Olympus)';
+            set( 2.0, 17.3, 13, 'Four Thirds (Olympus)' );
+
+        // ── Panasonic: S full frame, 1" compacts, Four Thirds compacts ──
+        } else if ( /\bdc-s\d\w*/.test( s ) ) {
+            set( 1.0, 36, 24, 'Full Frame (Panasonic S)' );
+        } else if ( /(?:dmc|dc)-(?:fz1000\w*|fz2500|fz2000|tz10[01]|tz110|tz20[02]|zs[12]00|lx1[05])\b/.test( s ) ) {
+            set( 2.7, 13.2, 8.8, '1" (Panasonic)' );
+        } else if ( /(?:dmc|dc)-lx100\w*|\bd-lux ?[78]\b/.test( s ) ) {
+            set( 2.2, 17.3, 13, 'Four Thirds (multi-aspect compact)' );
+        } else if ( /(?:dmc|dc)-(?:fz|tz|zs|fs|fh|sz|ts|ft|xs)\d/.test( s ) ) {
+            set( 5.6, 6.17, 4.55, 'compact sensor (~1/2.3")', true );
+
+        // ── Ricoh GR: APS-C since 2013; the GR DIGITAL line is 1/1.7" ──
+        } else if ( /ricoh|pentax/.test( full ) && /\bgr\b/.test( s ) && !/gr digital/.test( s ) ) {
+            set( 1.5, 23.5, 15.6, 'APS-C (Ricoh GR)' );
+
+        // ── Canon compacts: 1" G X, 1.5" G1 X, APS-C G1 X Mark III, 1/1.7"
+        // G and S, 1/2.3" SX / IXUS / ELPH / A ──
+        } else if ( /\bg[579] ?x\b/.test( s ) ) {
+            set( 2.7, 13.2, 8.8, '1" (Canon G-series)' );
+        } else if ( /\bg1 ?x mark ?iii\b/.test( s ) ) {
+            set( 1.6, 22.3, 14.9, 'APS-C (Canon G1 X Mark III)' );
+        } else if ( /\bg1 ?x\b/.test( s ) ) {
+            set( 1.9, 18.7, 14, '1.5" (Canon G1 X)' );
+        } else if ( /powershot (?:g\d+|s\d+)\b/.test( s ) ) {
+            set( 4.6, 7.44, 5.58, 'compact sensor (~1/1.7")' );
+        } else if ( /powershot (?:sx|a)\d+|\bixus\b|\belph\b|\bixy\b/.test( s ) ) {
+            set( 5.6, 6.17, 4.55, 'compact sensor (~1/2.3")', true );
+
+        // ── Hasselblad Stellar: a Sony RX100 under another name ──
+        } else if ( kind === 'compact' && /\bstellar\b/.test( full ) ) {
+            set( 2.7, 13.2, 8.8, '1" (Hasselblad Stellar)' );
+
         } else if ( kind === 'mirrorless' && cameraType.aspect === 1.333 ) {
-            crop = 2.0; wMm = 17.3; hMm = 13; label = 'Micro 4/3';
+            set( 2.0, 17.3, 13, 'Micro 4/3' );
         } else if ( kind === 'mirrorless' || kind === 'dslr' ) {
-            crop = 1.0; wMm = 36; hMm = 24; label = 'Full Frame';
+            set( 1.0, 36, 24, 'Full Frame' );
         } else if ( kind === 'phone' ) {
-            crop = 5.5; wMm = 6.4; hMm = 4.8; label = 'phone sensor (~1/2.55")';
-            approx = true;
-        } else if ( kind === 'compact' && /dsc-rx|rx ?1|rx ?10|rx ?100/.test( s ) ) {
-            crop = 2.7; wMm = 13.2; hMm = 8.8; label = '1" (Sony RX)';
-        } else if ( kind === 'compact' && /\bgr ?(?:ii|iii|iiix|d|digital)\b/.test( s ) ) {
-            crop = 1.5; wMm = 23.5; hMm = 15.6; label = 'APS-C (Ricoh GR)';
-        } else if ( kind === 'compact' && /\bg(?:7|9) ?x|g1 ?x|powershot g/.test( s ) ) {
-            crop = 2.7; wMm = 13.2; hMm = 8.8; label = '1" (Canon G-series)';
+            set( 5.5, 6.4, 4.8, 'phone sensor (~1/2.55")', true );
         } else if ( kind === 'compact' ) {
-            crop = 4.0; wMm = 7.6; hMm = 5.7; label = 'compact sensor (~1/1.7")';
-            approx = true;
-        } else if ( kind === 'drone' && ( /mavic ?3 ?pro|mavic ?3\b/.test( s ) || /\bfc2403\b/.test( s ) ) ) {
-            crop = 2.0; wMm = 17.3; hMm = 13; label = '4/3 (DJI Mavic 3)';
-        } else if ( kind === 'drone' && ( /mavic ?2 ?pro/.test( s ) || /\bfc3411\b/.test( s ) || /\bl1d-?20c\b/.test( s ) ) ) {
-            crop = 2.7; wMm = 13.2; hMm = 8.8; label = '1" (Mavic 2 Pro)';
-        } else if ( kind === 'drone' && /air ?2s|inspire ?2|\bfc(?:2103|6310|6520)\b/.test( s ) ) {
-            crop = 2.7; wMm = 13.2; hMm = 8.8; label = '1" (DJI 1-inch drone)';
-        } else if ( kind === 'drone' && /air ?2\b|\bfc(?:3170|4170|2204)\b/.test( s ) ) {
-            crop = 4.7; wMm = 6.4; hMm = 4.8; label = '1/2" (DJI Mavic Air)';
-        } else if ( kind === 'drone' && /mini ?2|mini ?3|\bfc(?:7203|8482|8284)\b/.test( s ) ) {
-            crop = 5.5; wMm = 6.2; hMm = 4.6; label = '1/2.3" (DJI Mini)';
-        } else if ( kind === 'drone' && /phantom ?(?:3|4)|mavic ?(?:pro|air)\b|\bfc(?:220|230|300)/.test( s ) ) {
-            crop = 5.5; wMm = 6.2; hMm = 4.6; label = '1/2.3" (DJI Phantom/Mavic Pro/Air)';
+            set( 4.0, 7.6, 5.7, 'compact sensor (~1/1.7")', true );
+        } else if ( kind === 'drone' && ( /mavic ?3\b|mavic ?3 ?pro/.test( s ) || /\bfc2403\b/.test( s ) ) ) {
+            set( 2.0, 17.3, 13, '4/3 (DJI Mavic 3)' );
         } else if ( kind === 'drone' ) {
-            crop = 5.5; wMm = 6.2; hMm = 4.6; label = '1/2.3" (small drone sensor)';
-            approx = true;
-        } else if ( kind === 'aerial' ) {
-            // Aerial/satellite, vary wildly; assume nothing.
-            return null;
+            set( 5.5, 6.2, 4.6, '1/2.3" (small drone sensor)', true );
         } else {
-            // Truly unknown kind, no sensor info we can show.
+            // Aerial/satellite, scanners, line-scan and unknown kinds: no sensor we can show.
             return null;
         }
         var sensorMm2 = wMm * hMm;
@@ -3804,6 +4384,133 @@
     function pixelPitchUm( sensorMm2, megapixels ) {
         if ( !sensorMm2 || !megapixels ) return null;
         return Math.sqrt( sensorMm2 / megapixels );
+    }
+
+    // Where diffraction costs detail on a sensor, from its pixel pitch: it
+    // starts near f/(2 × pitch µm) and is plain at 100% by f/(4 × pitch µm), so
+    // a 4 µm sensor stays crisp to about f/8 and is visibly softer by f/16, a
+    // 61 MP full frame (3.8 µm) by f/15, a 24 MP one (6 µm) only past f/22.
+    // Null for a guessed sensor (phones, unlisted compacts) or no megapixels;
+    // callers then keep fixed thresholds by sensor class.
+    function diffractionApertures( sensor, camera ) {
+        var mp = camera && camera.mp;
+        if ( !sensor || sensor.approx || !mp ) return null;
+        var pitch = pixelPitchUm( sensor.sensorMm2, mp );
+        if ( !pitch || pitch < 0.5 || pitch > 15 ) return null;
+        return { pitch: pitch, onset: 2 * pitch, visible: 4 * pitch };
+    }
+
+    // "an APS-C (Canon) sensor", "a Micro 4/3 sensor".
+    function aSensor( label ) {
+        return ( /^[AEIOU]/.test( label ) ? 'an ' : 'a ' ) + label + ' sensor';
+    }
+
+    // A computed f-number, such as a diffraction limit: f/7.5, f/8.8, f/15.
+    function fNumTxt( n ) {
+        return n < 10 ? String( Math.round( n * 10 ) / 10 ) : String( Math.round( n ) );
+    }
+
+    // A lens aperture as the lens is marked: the APEX MaxApertureValue gives
+    // 5.66 for an f/5.6 lens and 7.0 for an f/7.1 one, so a value within 3% of a
+    // third stop is that stop; anything else (DJI's f/1.7) is kept as read.
+    var F_STOPS = [ 0.95, 1, 1.1, 1.2, 1.4, 1.6, 1.8, 2, 2.2, 2.5, 2.8, 3.2, 3.5, 4, 4.5, 5, 5.6, 6.3, 7.1, 8, 9, 10, 11, 13, 14, 16, 18, 20, 22, 25, 29, 32, 36, 40, 45, 51, 57, 64 ];
+    function fStopTxt( n ) {
+        for ( var i = 0; i < F_STOPS.length; i++ ) {
+            if ( Math.abs( Math.log( n / F_STOPS[ i ] ) ) < 0.03 ) return String( F_STOPS[ i ] );
+        }
+        return fNumTxt( n );
+    }
+
+    // The spec a lens name carries: "RF100-500mm F4.5-7.1 L IS USM" is a
+    // 100–500 mm zoom opening to f/4.5 at 100 mm and f/7.1 at 500 mm. Returns
+    // the focal range, the widest aperture at each end (null when the name has
+    // none, as in "10.0 - 18.0 mm"), macro, stabilisation, and a teleconverter
+    // named in the string ("+ MC-20", "+1.4x"), whose factor the focal range
+    // and apertures already include. Null when the name has no focal length.
+    function lensSpecFromName( name ) {
+        var s = String( name || '' ).trim();
+        if ( !s ) return null;
+        var fr = s.match( /(\d{1,4}(?:\.\d)?)\s*[-–~]\s*(\d{1,4}(?:\.\d)?)\s*mm/i );
+        var fp = !fr && s.match( /(?:^|[^\d.])(\d{1,4}(?:\.\d)?)\s*mm/i );
+        if ( !fr && !fp ) return null;
+        var lo = parseFloat( fr ? fr[ 1 ] : fp[ 1 ] ), hi = fr ? parseFloat( fr[ 2 ] ) : lo;
+        if ( !( lo >= 1 && hi >= lo && hi <= 2000 ) ) return null;
+        // Aperture markers only: "f/2.8", an F after a space, a bracket or "mm"
+        // ("XF18-55mmF2.8-4"), then "1:2.8". Never an F glued to a mount prefix
+        // ("EF24-70" is not f/24), and "1:" last so a "1:1 macro" is not f/1.
+        var AP = '(\\d{1,2}(?:\\.\\d{1,2})?)(?:\\s*[-–]\\s*(\\d{1,2}(?:\\.\\d{1,2})?))?';
+        var am = s.match( new RegExp( '(?:f\\/|(?:^|[\\s(]|mm)F)\\s*' + AP, 'i' ) ) || s.match( new RegExp( '1:\\s*' + AP ) );
+        var wide = am ? parseFloat( am[ 1 ] ) : null;
+        var tele = am && am[ 2 ] ? parseFloat( am[ 2 ] ) : wide;
+        if ( !( wide >= 0.7 && wide <= 45 && tele >= wide && tele <= 64 ) ) wide = tele = null;
+        var tc = 1, tm;
+        if ( ( tm = s.match( /\b(?:MC|TC)-?(1\.?4|1\.?7|2\.?0)(?:E|x|TC)?\b/i ) ) ) tc = tm[ 1 ].indexOf( '.' ) >= 0 ? parseFloat( tm[ 1 ] ) : parseInt( tm[ 1 ], 10 ) / 10;
+        else if ( ( tm = s.match( /\bSEL(14|20)TC\b/i ) ) ) tc = parseInt( tm[ 1 ], 10 ) / 10;
+        else if ( ( tm = s.match( /(?:\+|\bextender\b|\btele-?converter\b)\s*(?:RF|EF|Z)?\s*(1\.4|1\.7|2(?:\.0)?)\s*x/i ) ) ) tc = parseFloat( tm[ 1 ] );
+        return {
+            focal: [ lo * tc, hi * tc ],
+            aperture: wide ? [ Math.round( wide * tc * 10 ) / 10, Math.round( tele * tc * 10 ) / 10 ] : null,
+            macro: /\b(?:macro|micro)\b/i.test( s ),
+            stabilized: /\b(?:IS|OSS|VR|VC|OS|OIS|O\.I\.S)\b/.test( s ),
+            teleconverter: tc > 1 ? tc : null
+        };
+    }
+
+    // The widest aperture the lens had at the focal length used. EXIF
+    // MaxApertureValue records it (APEX: N = √2^Av), for the focal in use and
+    // with any teleconverter; without it, the lens name gives it for a prime, a
+    // constant-aperture zoom, or a zoom used at either end of its range.
+    function maxApertureAt( meta, spec, focalMm ) {
+        var av = meta && meta.MaxApertureValue ? parseFloat( exifNumber( meta.MaxApertureValue, 3 ) ) : NaN;
+        if ( av > 0 && av < 10 ) return { n: Math.pow( Math.SQRT2, av ), from: 'exif' };
+        if ( !spec || !spec.aperture ) return null;
+        var a = spec.aperture, f = spec.focal;
+        if ( a[ 0 ] === a[ 1 ] ) return { n: a[ 0 ], from: 'lens' };
+        if ( focalMm > 0 && focalMm <= f[ 0 ] * 1.05 ) return { n: a[ 0 ], from: 'lens' };
+        if ( focalMm > 0 && focalMm >= f[ 1 ] * 0.95 ) return { n: a[ 1 ], from: 'lens' };
+        return null;
+    }
+
+    // How the exposure sat against the lens: wide open, or how many stops down
+    // from wide open. Lenses are softest wide open (corners above all) and
+    // sharpest one to three stops down, so this is what explains a soft frame.
+    // Null without an f-number; maxAp null when the lens maximum is unknown or
+    // the f-number is wider than it (an adapted or speed-boosted lens).
+    function apertureContext( meta, lensName ) {
+        var fnum = meta && ( meta.FNumber || meta.ApertureValue ) ? parseFloat( exifNumber( meta.FNumber || meta.ApertureValue, 2 ) ) : NaN;
+        if ( !( fnum > 0 ) ) return null;
+        var spec = lensSpecFromName( lensName );
+        var max = maxApertureAt( meta, spec, parseFloat( exifNumber( meta.FocalLength || '', 1 ) ) );
+        if ( !max || fnum < max.n * 0.94 ) return { fnum: fnum, spec: spec, maxAp: null, stops: null, wideOpen: null };
+        var stops = 2 * Math.log( fnum / max.n ) / Math.LN2;
+        return { fnum: fnum, spec: spec, maxAp: max.n, from: max.from, stops: stops, wideOpen: stops < 0.17 };
+    }
+
+    // Stops as photographers count them, in thirds: "⅔ stop", "1⅓ stops", "2 stops".
+    function stopsTxt( stops ) {
+        var t = Math.round( stops * 3 ), whole = Math.floor( t / 3 ), third = t % 3;
+        var frac = third === 1 ? '⅓' : third === 2 ? '⅔' : '';
+        return ( whole ? whole : '' ) + frac + ( t <= 3 ? ' stop' : ' stops' );
+    }
+
+    // "100–500 mm, f/4.5–7.1" from a lensSpecFromName result.
+    function lensFocalTxt( ls ) {
+        var r = function ( n ) { return String( Math.round( n * 10 ) / 10 ); };
+        var f = ls.focal[ 0 ] === ls.focal[ 1 ] ? r( ls.focal[ 0 ] ) + ' mm' : r( ls.focal[ 0 ] ) + '–' + r( ls.focal[ 1 ] ) + ' mm';
+        var a = ls.aperture ? ( ls.aperture[ 0 ] === ls.aperture[ 1 ] ? ', f/' + ls.aperture[ 0 ] : ', f/' + ls.aperture[ 0 ] + '–' + ls.aperture[ 1 ] ) : '';
+        return f + a;
+    }
+
+    // The pixel-binned outputs of a quad-Bayer sensor: a 48 MP phone or drone
+    // camera saves 12 MP by default (2×2 binning), a 200 MP one 12.5 MP or
+    // 50 MP, and 48 MP iPhones 24 MP. A file at one of these sizes is the camera
+    // working as designed, not a crop or a downsized export.
+    function binnedOutputsMp( camera, cameraType, make ) {
+        if ( !camera || !cameraType || !( cameraType.kind === 'phone' || cameraType.kind === 'drone' ) || camera.mp < 40 ) return [];
+        var out = [ camera.mp / 4 ];
+        if ( camera.mp >= 160 ) out.push( camera.mp / 16 );
+        if ( /apple/i.test( make || '' ) ) out.push( camera.mp / 2 );
+        return out;
     }
 
     // Depth of field & hyperfocal distance using the standard circle of confusion
@@ -4429,6 +5136,9 @@
     function _cameraKeyRegex( key ) {
         if ( _cameraKeyRe[ key ] ) return _cameraKeyRe[ key ];
         var esc = key.replace( /[.*+?^${}()|[\]\\]/g, '\\$&' ).replace( /\s+/g, '\\s*' );
+        // Samsung writes the model code with a market suffix ("SM-S918B",
+        // "SM-S918U"), so an SM- key takes one more letter or digit.
+        if ( /^SM-[A-Z]\d{3}$/i.test( key ) ) esc += '[a-z0-9]?';
         var re = new RegExp( '(?:^|[^a-z0-9])' + esc + '(?:[^a-z0-9]|$)', 'i' );
         _cameraKeyRe[ key ] = re;
         return re;
@@ -4489,7 +5199,32 @@
         'RF800mm F11 IS STM': { maxAp: 11, focal: [ 800, 800 ], sweet: [ 11, 11 ], macro: false, grade: 'specialty', use: 'super-tele', note: 'Fixed f/11; surprisingly sharp centre, needs light + high ISO.' },
         'EF70-300mm f/4-5.6 IS II USM': { maxAp: 4, focal: [ 70, 300 ], sweet: [ 8, 8 ], macro: false, grade: 'consumer', use: 'tele', note: 'Decent consumer tele; soft at 300 mm wide open.' },
         'EF-S18-135mm f/3.5-5.6 IS STM': { maxAp: 3.5, focal: [ 18, 135 ], sweet: [ 5.6, 8 ], macro: false, grade: 'consumer', use: 'travel/general', note: 'All-rounder; soft corners wide open and at 135 mm.' },
-        'XF18-55mmF2.8-4 R LM OIS': { maxAp: 2.8, focal: [ 18, 55 ], sweet: [ 5.6, 8 ], macro: false, grade: 'prosumer', use: 'kit-plus standard', note: 'Above-average kit zoom; sharp centre.' }
+        'XF18-55mmF2.8-4 R LM OIS': { maxAp: 2.8, focal: [ 18, 55 ], sweet: [ 5.6, 8 ], macro: false, grade: 'prosumer', use: 'kit-plus standard', note: 'Above-average kit zoom; sharp centre.' },
+        // Added 2026-11-05: the most used named lenses of the files nominated June
+        // to November 2026 (the generic "18.0-55.0 mm f/3.5-5.6" strings carry
+        // no model and are read by lensSpecFromName instead). Focal range,
+        // aperture, magnification and year from the makers; the notes are facts,
+        // not optical verdicts, and sweetRule marks a sweet spot set by the usual
+        // rule (about two stops down from wide open, earlier on Micro 4/3, where
+        // diffraction starts sooner), not measured for the lens.
+        'RF100-500mm F4.5-7.1 L IS USM': { maxAp: 4.5, focal: [ 100, 500 ], sweet: [ 8, 8 ], sweetRule: true, macro: false, grade: 'pro', use: 'wildlife tele', note: 'Canon L super-telephoto zoom (2020), f/7.1 at the long end; takes the RF 1.4× and 2× extenders from 300 mm.' },
+        'NIKKOR Z 24-70mm f/2.8 S': { maxAp: 2.8, focal: [ 24, 70 ], sweet: [ 5.6, 8 ], sweetRule: true, macro: false, grade: 'pro', use: 'standard zoom', note: 'Nikon Z S-line standard zoom, constant f/2.8 (the name also matches the 2025 S II).' },
+        'EF-M18-55mm f/3.5-5.6 IS STM': { maxAp: 3.5, focal: [ 18, 55 ], sweet: [ 5.6, 8 ], sweetRule: true, macro: false, grade: 'consumer', use: 'kit zoom', note: 'Canon EOS M kit zoom (2012), 29–88 mm equivalent.' },
+        'EF-S55-250mm f/4-5.6 IS STM': { maxAp: 4, focal: [ 55, 250 ], sweet: [ 8, 8 ], sweetRule: true, macro: false, grade: 'consumer', use: 'tele zoom', note: 'Canon APS-C kit telephoto (2013), 88–400 mm equivalent.' },
+        'M.40-150mm F2.8': { maxAp: 2.8, focal: [ 40, 150 ], sweet: [ 4, 5.6 ], sweetRule: true, macro: false, grade: 'pro', use: 'tele zoom', note: 'Olympus M.Zuiko PRO telephoto zoom (2014), 80–300 mm equivalent; takes the MC-14 and MC-20 teleconverters.' },
+        'OM 90mm F3.5': { maxAp: 3.5, focal: [ 90, 90 ], sweet: [ 5.6, 5.6 ], sweetRule: true, macro: true, mag: 2, grade: 'pro', use: 'macro', note: 'OM System M.Zuiko 90mm F3.5 Macro IS PRO (2024): 2:1 magnification, lens stabilisation.' },
+        'OLYMPUS M.12-100mm F4.0': { maxAp: 4, focal: [ 12, 100 ], sweet: [ 4, 5.6 ], sweetRule: true, macro: false, grade: 'pro', use: 'travel/standard zoom', note: 'Olympus M.Zuiko PRO all-in-one zoom (2016), 24–200 mm equivalent, lens IS that works with the body IS.' },
+        'OLYMPUS M.60mm F2.8 Macro': { maxAp: 2.8, focal: [ 60, 60 ], sweet: [ 4, 5.6 ], sweetRule: true, macro: true, grade: 'prosumer', use: 'macro', note: 'Olympus 1:1 macro (2012), 120 mm equivalent.' },
+        'FE 24-105mm F4 G OSS': { maxAp: 4, focal: [ 24, 105 ], sweet: [ 5.6, 8 ], sweetRule: true, macro: false, grade: 'prosumer', use: 'standard zoom', note: 'Sony G standard zoom (2017), constant f/4.' },
+        'EF24-105mm f/4L IS USM': { maxAp: 4, focal: [ 24, 105 ], sweet: [ 5.6, 8 ], sweetRule: true, macro: false, grade: 'pro', use: 'standard zoom', note: 'Canon L standard zoom (2005), constant f/4.' },
+        'NIKKOR Z 180-600mm f/5.6-6.3 VR': { maxAp: 5.6, focal: [ 180, 600 ], sweet: [ 8, 8 ], sweetRule: true, macro: false, grade: 'prosumer', use: 'wildlife tele', note: 'Nikon Z super-telephoto zoom (2023), internal zooming.' },
+        'EF50mm f/1.4 USM': { maxAp: 1.4, focal: [ 50, 50 ], sweet: [ 2.8, 5.6 ], sweetRule: true, macro: false, grade: 'prosumer', use: 'standard prime', note: 'Canon standard prime (1993).' },
+        'GF35-70mmF4.5-5.6 WR': { maxAp: 4.5, focal: [ 35, 70 ], sweet: [ 8, 8 ], sweetRule: true, macro: false, grade: 'prosumer', use: 'standard zoom', note: 'Fujifilm GFX compact standard zoom (2019), 28–55 mm equivalent.' },
+        'EF-S18-55mm f/4-5.6 IS STM': { maxAp: 4, focal: [ 18, 55 ], sweet: [ 5.6, 8 ], sweetRule: true, macro: false, grade: 'consumer', use: 'kit zoom', note: 'Canon APS-C kit zoom (2017).' },
+        'EF-S60mm f/2.8 Macro USM': { maxAp: 2.8, focal: [ 60, 60 ], sweet: [ 5.6, 8 ], sweetRule: true, macro: true, grade: 'prosumer', use: 'macro', note: 'Canon APS-C 1:1 macro (2004), 96 mm equivalent.' },
+        'TAMRON SP 60mm f/2 Di II Macro': { maxAp: 2, focal: [ 60, 60 ], sweet: [ 4, 5.6 ], sweetRule: true, macro: true, grade: 'prosumer', use: 'macro', note: 'Tamron APS-C 1:1 macro (2009) that opens to f/2.' },
+        'TAMRON SP 15-30mm F2.8 Di VC USD': { maxAp: 2.8, focal: [ 15, 30 ], sweet: [ 5.6, 8 ], sweetRule: true, macro: false, grade: 'prosumer', use: 'ultra-wide zoom', note: 'Tamron full-frame ultra-wide zoom, stabilised (VC); the name also matches the G2.' },
+        'RF24-105mm F4-7.1 IS STM': { maxAp: 4, focal: [ 24, 105 ], sweet: [ 8, 8 ], sweetRule: true, macro: false, grade: 'consumer', use: 'kit zoom', note: 'Canon RF kit zoom (2020), f/7.1 at the long end.' }
     };
     var _lensKeys = null;
     function _normLens( s ) { return String( s || '' ).toLowerCase().replace( /[^a-z0-9]/g, '' ); }
@@ -4503,7 +5238,7 @@
         for ( var i = 0; i < _lensKeys.length; i++ ) {
             if ( n.indexOf( _lensKeys[ i ].n ) >= 0 ) {
                 var d = LENS_DB[ _lensKeys[ i ].k ];
-                return { name: _lensKeys[ i ].k, maxAp: d.maxAp, focal: d.focal, sweet: d.sweet, macro: !!d.macro, grade: d.grade, use: d.use, note: d.note };
+                return { name: _lensKeys[ i ].k, maxAp: d.maxAp, focal: d.focal, sweet: d.sweet, sweetRule: !!d.sweetRule, macro: !!d.macro, mag: d.mag || null, grade: d.grade, use: d.use, note: d.note };
             }
         }
         return null;
@@ -4526,13 +5261,20 @@
         // = scan area × dpi), so the native-MP / diffraction / DoF checks do not
         // apply. Detect and label them so reviewers see "digitized by scanner"
         // instead of a misleading "not in DB" or a bogus MP/panorama flag.
-        if ( /\b(cruse|metis|i2s\b|zeutschel|bookeye|qidenus|treventus|crowley|scanmate|howtek|imacon|flextight|coolscan|filmscan|microtek|plustek|opticfilm|silverfast)\b/.test( combined ) ||
-                /epson (expression|perfection|gt-)|expression \d+xl|kaiser (scando|copylizer)|\bscando\b|\bicoss\b|cruse synchron|drum scan/.test( combined ) ) {
+        if ( /\b(cruse|metis|i2s\b|zeutschel|bookeye|qidenus|treventus|crowley|scanmate|howtek|imacon|flextight|coolscan|filmscan|microtek|plustek|opticfilm|silverfast|canoscan)\b/.test( combined ) ||
+                /epson (expression|perfection|gt-)|expression \d+xl|kaiser (scando|copylizer)|\bscando\b|\bicoss\b|cruse synchron|drum scan|\blide ?\d{2,3}\b/.test( combined ) ) {
             return { kind: 'scanner', icon: '🖨️', label: 'flatbed/repro scanner', aspect: null };
         }
-        // Drone keywords
+        // Line-scan cameras (industrial, used for line-scan photos of trains and
+        // the like): one row of pixels records the subject as it moves past, so
+        // the long side is set by how long the scan ran, not by a sensor size.
+        if ( /\b(alkeria|line[ -]?scan|linescan)\b/.test( combined ) ) {
+            return { kind: 'linescan', icon: '📏', label: 'line-scan camera', aspect: null };
+        }
+        // Drone keywords (L1D-20c / L2D-20c are the Hasselblad cameras of the
+        // DJI Mavic 2 Pro and Mavic 3, whose EXIF Make is "Hasselblad").
         if ( /\b(dji|mavic|phantom|inspire|spark|air ?2|mini ?2|mini ?3|fpv|autel|skydio|hubsan|fimi)\b/.test( combined ) ||
-                /\bfc\d{3,4}\b|l1d-?20c\b/.test( combined ) ) {
+                /\bfc\d{3,4}\b|\bl[12]d-?20c\b/.test( combined ) ) {
             // Most photographic drones: FT sensor (Mavic 2/3 Pro, Inspire) → 4:3.
             // 1" sensor drones (Air 2S) → 3:2. Default null (unknown), caller falls back.
             return { kind: 'drone', icon: '🛰️', label: 'drone/aerial', aspect: null };
@@ -4553,43 +5295,54 @@
         }
         // Medium-format BEFORE generic mirrorless (Fuji GFX, Hasselblad X1D/X2D
         // are mirrorless bodies but with MF sensors → 4:3 native, not 3:2).
-        if ( /\b(iq[1-4]|h5d|h6d|x1d|x2d|cfv|907x|phase one|gfx ?\d|gfx100)\b/.test( combined ) ) {
+        // Model numbers run on (GFX100S, M50m2, Z50_2, RX1RM2), so the patterns
+        // below end each name with \w* before the closing \b: a bare \d\b would
+        // fail on the second digit and drop the body to the brand fallback.
+        if ( /\b(iq[1-4]\w*|h[1-6]d\w*|x1d\w*|x2d\w*|cfv\w*|907x|phase one|gfx ?\d+\w*|pentax 645\w*)\b/.test( combined ) ) {
             return { kind: 'mediumformat', icon: '📸', label: 'medium format', aspect: 1.333 };
         }
-        // Micro Four Thirds + Four Thirds (4:3 native, classified as mirrorless
-        // body but with different aspect from full-frame mirrorless).
-        if ( /\b(om-|olympus|e-m\d|e-pl|pen-f|dc-g\d|dc-gh\d|dc-gx\d|dmc-g\d|dmc-gh\d|dmc-gx\d|lumix g)\b/.test( combined ) ) {
+        // Olympus / OM compacts and the Four Thirds DSLRs carry the "olympus"
+        // make too, so they are told apart before the Micro Four Thirds rule.
+        if ( /\b(tg-\d+|xz-\d+|stylus\w*|sh-\d+|sp-\d{3}\w*)\b/.test( combined ) ) {
+            return { kind: 'compact', icon: '📸', label: 'compact', aspect: 1.333 };
+        }
+        if ( /olympus/.test( combined ) && /\be-(?:1|3|5|30|300|330|400|410|420|450|500|510|520|600|620)\b/.test( combined ) ) {
+            return { kind: 'dslr', icon: '📷', label: 'DSLR (Olympus 4/3)', aspect: 1.333 };
+        }
+        // Micro Four Thirds (4:3 native, mirrorless bodies with a different
+        // aspect from full-frame mirrorless).
+        if ( /\b(om-|olympus|e-m\d\w*|e-pl?\d+\w*|pen-f|(?:dc|dmc)-g[hxfm]?\d+\w*|lumix g)\b/.test( combined ) ) {
             return { kind: 'mirrorless', icon: '🎥', label: 'mirrorless (Four Thirds)', aspect: 1.333 };
         }
-        // Full-frame / APS-C mirrorless (3:2 native)
-        if ( /\b(eos r\d|eos m\d|ilce-|nikon z|x-?t\d|x-?h\d|x-?pro|x-?e\d|x-?s\d|x100|dc-s\d|leica m|leica sl|leica q)\b/.test( combined ) ) {
+        // Full-frame / APS-C mirrorless (3:2 native). "eos r" must not take the
+        // Rebel DSLRs, hence the lookahead.
+        if ( /\b(eos r(?!ebel)\w*|eos m\w*|ilce-\w+|zv-e\w+|nikon z ?\w*|x-?(?:t|h|e|s|m|a)\d+\w*|x-?pro\d*|x100\w*|xf10|x70|dc-s\d\w*|leica (?:m|sl|q|cl|tl)\w*)\b/.test( combined ) ) {
             return { kind: 'mirrorless', icon: '🎥', label: 'mirrorless', aspect: 1.5 };
         }
         // DSLRs (3:2 native, Canon/Nikon/Pentax/Sony A-mount). Also Sony SLT
-        // (translucent mirror) and older Olympus E-3xx/E-5/E-30 (DSLR 4/3).
-        // Note on regexes: model numbers with multiple digits (D850, D3200,
-        // 5D Mark IV) need \w+ rather than \d, otherwise the trailing \b
-        // fails when a digit is followed by another digit.
-        if ( /\b(eos[ -]?\d{1,4}d|eos[ -]?1ds?|nikon d\w+|pentax k-?\w+|dslr-a\w*|ilca-\w+|slt-a\w+|\bd[3-6]\b)\b/i.test( combined ) ) {
+        // (translucent mirror).
+        if ( /\b(eos[ -]?\d{1,4}d\w*|eos[ -]?d\d+|eos (?:digital )?rebel\w*|eos kiss\w*|nikon d\w+|pentax k-?\w+|dslr-a\w*|ilca-\w+|slt-a\w+|\bd[3-6]\b)\b/i.test( combined ) ) {
             return { kind: 'dslr', icon: '📷', label: 'DSLR', aspect: 1.5 };
         }
-        // Older Olympus E-3/E-5/E-30/E-410/E-510/E-620, DSLR 4/3 system
-        if ( /\b(e-?3|e-?5|e-?30|e-?330|e-?410|e-?420|e-?450|e-?500|e-?510|e-?520|e-?600|e-?620)\b/i.test( combined ) ) {
-            return { kind: 'dslr', icon: '📷', label: 'DSLR (Olympus 4/3)', aspect: 1.333 };
-        }
-        // Sony NEX (older E-mount mirrorless APS-C)
-        if ( /\bnex-?\d/.test( combined ) ) {
+        // Sony NEX (older E-mount mirrorless APS-C: NEX-3, NEX-5N, NEX-C3, NEX-F3)
+        if ( /\bnex-?[a-z]?\d+\w*/.test( combined ) ) {
             return { kind: 'mirrorless', icon: '🎥', label: 'mirrorless (Sony NEX APS-C)', aspect: 1.5 };
         }
         // Sigma (DP, dp Quattro, fp)
         if ( /\b(sigma fp|sigma sd|sigma dp)/.test( combined ) ) {
             return { kind: 'mirrorless', icon: '🎥', label: 'mirrorless (Sigma)', aspect: 1.5 };
         }
-        // Compact / fixed-lens
-        if ( /\b(dsc-rx|rx100|rx10|rx1|gr ?ii|gr ?iii|gr ?iiix|gr ?d|x10|x20|x30|x70|xq\d|g1 ?x|g7 ?x|g9 ?x|powershot g\d|d-lux|c-lux|v-lux|lx\d|lf-?1)\b/.test( combined ) ) {
+        // Compact / fixed-lens, 3:2 sensors (Sony RX, Ricoh GR, 1" Lumix, Canon G X).
+        if ( /\b(dsc-rx\w*|zv-1\w*|x10|x20|x30|xq\d|xf1|g1 ?x\w*|g[579] ?x\w*|d-lux\w*|c-lux\w*|v-lux\w*|lf-?1|stellar)\b/.test( combined ) ||
+                ( /\bricoh\b/.test( combined ) && /\bgr\b/.test( combined ) ) ||
+                /\b(?:dmc|dc)-(?:fz1000\w*|fz2500|fz2000|tz10[01]|tz110|tz20[02]|zs[12]00|lx1[05])\b/.test( combined ) ) {
             return { kind: 'compact', icon: '📸', label: 'compact', aspect: 1.5 };
         }
-        if ( /\b(coolpix|powershot|tg-\d)\b/.test( combined ) ) {
+        // Small-sensor compacts and bridges (4:3): Lumix FZ/TZ/LX, Cyber-shot
+        // HX/WX, PowerShot/IXUS, Coolpix.
+        if ( /\b(coolpix|powershot|ixus|elph|ixy|tg-\d)\b/.test( combined ) ||
+                /\b(?:dmc|dc)-(?:fz|tz|zs|lx|fx|fs|fh|sz|ts|ft|xs)\d+\w*/.test( combined ) ||
+                /\bdsc-(?:hx|wx|w|h|tx|t|qx|s)\d+\w*/.test( combined ) ) {
             return { kind: 'compact', icon: '📸', label: 'compact', aspect: 1.333 };
         }
         // Action cameras
@@ -4851,7 +5604,7 @@
             cameraType.kind === 'unknown' || cameraType.kind === 'scanner' ) ) return null;
         var feq = parseFloat( exifNumber( meta.FocalLengthIn35mmFilm || meta.FocalLengthIn35mmFormat || meta.FocalLength35efl || '', 1 ) );
         var freal = parseFloat( exifNumber( meta.FocalLength || '', 1 ) );
-        var spec = sensorSpecs( cameraType, model );
+        var spec = sensorSpecs( cameraType, model, make );
         // Insufficient / unusable metadata → no flag (missing or zero ⇒ no warning).
         if ( !( feq > 0 ) || !( freal > 0 ) || !spec || !spec.crop || spec.approx ) return null;
         var baseCrop = spec.crop;
@@ -4926,16 +5679,28 @@
     function exifQualityFlags( imageinfo, meta, cameraType, panorama ) {
         var flags = [];
         if ( !meta ) meta = {};
+        var make = metaStr( meta.Make ).trim();
+        var model = metaStr( meta.Model ).trim();
+        // The sensor, when it is known rather than guessed (phones and unlisted
+        // compacts are approximate): its size scales the ISO and focal rules below.
+        var sensor = sensorSpecs( cameraType, model, make );
+        var knownSensor = sensor && !sensor.approx ? sensor : null;
 
-        // ISO
+        // ISO. Noise follows the total light the sensor gathers, so the same ISO
+        // is noisier on a smaller sensor: ISO 3200 on Micro 4/3 (a quarter of
+        // the full-frame area) is about ISO 12800 on full frame. The thresholds
+        // are full-frame ones, applied to that equivalent, but not below ISO
+        // 400: a small sensor at its base ISO is doing the best it can.
         var iso = parseInt( meta.ISOSpeedRatings || meta.ISO || '', 10 );
         if ( !isNaN( iso ) && iso > 0 ) {
-            if ( iso >= 12800 ) flags.push( { level: 'warn', name: 'Very high ISO',
-                note: 'ISO ' + iso + '. Heavy luminance and chroma noise is almost certain at this sensitivity, check shadow areas at 100% for grain and colour blotches.' } );
-            else if ( iso >= 6400 ) flags.push( { level: 'info', name: 'High ISO',
-                note: 'ISO ' + iso + '. Visible noise likely in shadows; sharpness may also drop slightly as in-camera NR kicks in.' } );
-            else if ( iso >= 3200 ) flags.push( { level: 'info', name: 'Elevated ISO',
-                note: 'ISO ' + iso + 'modern full-frame and APS-C bodies handle this cleanly; expect only mild grain.' } );
+            var isoEq = knownSensor && iso >= 400 ? Math.round( iso * knownSensor.crop * knownSensor.crop / 100 ) * 100 : iso;
+            var isoTxt = 'ISO ' + iso + ( isoEq !== iso ? ' on ' + aSensor( knownSensor.label ) + ' (about ISO ' + isoEq + ' full-frame equivalent in noise)' : '' );
+            if ( isoEq >= 12800 ) flags.push( { level: 'warn', name: 'Very high ISO',
+                note: isoTxt + '. Heavy luminance and chroma noise is almost certain at this sensitivity, check shadow areas at 100% for grain and colour blotches.' } );
+            else if ( isoEq >= 6400 ) flags.push( { level: 'info', name: 'High ISO',
+                note: isoTxt + '. Visible noise likely in shadows; sharpness may also drop slightly as in-camera NR kicks in.' } );
+            else if ( isoEq >= 3200 ) flags.push( { level: 'info', name: 'Elevated ISO',
+                note: isoTxt + '. Modern full-frame and APS-C bodies handle this cleanly; expect only mild grain.' } );
         }
 
         // Exposure / motion blur
@@ -4945,7 +5710,14 @@
             // Rational-safe: meta.FocalLength is an EXIF rational ("3000/10" =
             // 300mm); a bare parseFloat would read it as 3000mm and falsely
             // trip the reciprocal-rule motion-blur flag.
-            var focal35 = parseFloat( exifNumber( meta.FocalLengthIn35mmFilm || meta.FocalLengthIn35mmFormat || meta.FocalLength || '', 0 ) );
+            // Canon never writes the 35 mm equivalent, so the raw focal length
+            // stands in; on a crop body it must be scaled by the crop, or 250 mm
+            // on an APS-C Canon (400 mm equivalent) would be held to 1/250 s.
+            var focal35 = parseFloat( exifNumber( meta.FocalLengthIn35mmFilm || meta.FocalLengthIn35mmFormat || '', 0 ) );
+            if ( !( focal35 > 0 ) ) {
+                focal35 = parseFloat( exifNumber( meta.FocalLength || '', 1 ) );
+                if ( focal35 > 0 && knownSensor ) focal35 = Math.round( focal35 * knownSensor.crop );
+            }
             var reciprocal = focal35 > 0 ? 1 / focal35 : null;
             if ( expSec >= 1 ) {
                 flags.push( { level: 'info', name: 'Long exposure',
@@ -5000,8 +5772,6 @@
         }
 
         // EXIF stripped (no camera fields at all)
-        var make = metaStr( meta.Make ).trim();
-        var model = metaStr( meta.Model ).trim();
         var dtOrig = metaStr( meta.DateTimeOriginal || meta.DateTime ).trim();
         if ( !make && !model && !dtOrig ) {
             flags.push( { level: 'info', name: 'No EXIF metadata',
@@ -5041,10 +5811,10 @@
             var nowY = new Date().getUTCFullYear();
             if ( py2 > nowY ) {
                 flags.push( { level: 'warn', name: 'EXIF date in the future',
-                    note: 'EXIF DateTimeOriginal year is ' + py2 + 'in the future. The camera clock was wrong or the EXIF was edited.' } );
+                    note: 'EXIF DateTimeOriginal year is ' + py2 + ', in the future. The camera clock was wrong or the EXIF was edited.' } );
             } else if ( py2 < 1990 && ( make || model ) ) {
                 flags.push( { level: 'warn', name: 'Implausible EXIF date',
-                    note: 'EXIF DateTimeOriginal year ' + py2 + ' predates digital cameras like the ' + ( make + ' ' + model ).trim() + 'clock wrong or EXIF edited.' } );
+                    note: 'EXIF DateTimeOriginal year ' + py2 + ' predates digital cameras like the ' + ( make + ' ' + model ).trim() + ', so the clock was wrong or the EXIF was edited.' } );
             }
         }
 
@@ -5098,7 +5868,7 @@
                 fnum0 < lensApWide * 0.66 ) {
                 flags.push( { level: 'warn', name: 'Aperture wider than the lens allows',
                     note: 'EXIF LensModel "' + lensStr + '" opens to f/' + lensApWide + ' at its widest, but FNumber reads f/' + fnum0 +
-                        'wider than the lens physically allows (a speed-booster margin is already allowed). Usually edited EXIF or a wrong lens tag.' } );
+                        ', wider than the lens physically allows (a speed-booster margin is already allowed). Usually edited EXIF or a wrong lens tag.' } );
             }
         }
 
@@ -5132,7 +5902,15 @@
         // same helper the capabilities readout near line ~7897 already uses).
         var fnum = ( meta.FNumber || meta.ApertureValue )
             ? parseFloat( exifNumber( meta.FNumber || meta.ApertureValue, 2 ) ) : NaN;
-        if ( !isNaN( fnum ) && fnum > 0 && cameraType ) {
+        // From the pixel pitch when the sensor and its megapixels are known
+        // (a 61 MP full frame softens by f/15, a 24 MP one only past f/22);
+        // otherwise the fixed thresholds by sensor class below.
+        var diff = diffractionApertures( knownSensor, expectedMpForCamera( make, model ) );
+        if ( !isNaN( fnum ) && fnum > 0 && diff && fnum >= diff.visible ) {
+            flags.push( { level: 'info', name: 'Diffraction-limited aperture',
+                note: 'f/' + fnum + ' on ' + aSensor( knownSensor.label ) + ' with ' + diff.pitch.toFixed( 2 ) + ' µm pixels: diffraction starts to soften fine detail near f/' + fNumTxt( diff.onset ) +
+                    ' and is visible at 100% from about f/' + fNumTxt( diff.visible ) + '. For maximum sharpness next time stay near f/' + fNumTxt( diff.onset ) + ', or stop down only as far as the depth of field needs.' } );
+        } else if ( !isNaN( fnum ) && fnum > 0 && cameraType && !diff ) {
             var diffThresh = 22; // FF: f/22 starts to diffract
             if ( cameraType.kind === 'phone' || cameraType.kind === 'compact' ) diffThresh = 8;
             else if ( /^m43|olympus|panasonic/i.test( ( make + ' ' + model ) ) ) diffThresh = 11;
@@ -5162,7 +5940,7 @@
         // would be redundant. Skip "Cropped aspect ratio" for panoramas (they
         // are inherently wide; comparison to camera native AR doesn't apply).
         var isHighConfPanorama = panorama && panorama.confidence === 'high';
-        if ( imageinfo.width && imageinfo.height && !isHighConfPanorama ) {
+        if ( imageinfo.width && imageinfo.height && !isHighConfPanorama && !( cameraType && cameraType.kind === 'linescan' ) ) {
             var ar = Math.max( imageinfo.width, imageinfo.height ) / Math.min( imageinfo.width, imageinfo.height );
             if ( ar >= 2.2 ) {
                 flags.push( { level: 'info', name: 'Panorama aspect ratio',
@@ -5381,7 +6159,14 @@
         var focusStack = detectFocusStack( meta, wt );
         var hdr = detectHdr( meta, wt );
         var sizeCheck = null;
-        if ( panorama && panorama.confidence === 'high' ) {
+        if ( cameraType && cameraType.kind === 'linescan' ) {
+            // A line-scan image is long by design: one side is the sensor line,
+            // the other the scan duration, so there is no native frame to match.
+            sizeCheck = { name: 'Line-scan camera', pass: true,
+                note: 'EXIF device "' + ( make + ' ' + model ).trim() + '" is a line-scan camera: a single row of pixels records the subject as it moves past, so one side of the image is the sensor line (' +
+                    Math.min( imageinfo.width || 0, imageinfo.height || 0 ) + ' px here) and the other is set by how long the scan ran. The native-resolution, panorama and crop checks do not apply. ' +
+                    'Judge the scan itself: the subject moving at an even speed (no stretched or squashed parts), a clean background without banding, and sharp detail along the line.' };
+        } else if ( panorama && panorama.confidence === 'high' ) {
             // Panorama detected → camera-native math doesn't apply (image is
             // larger than a single frame). Report it as panorama instead.
             var pNote = 'Image is a stitched panorama' +
@@ -5396,7 +6181,17 @@
         } else if ( camera && pixels > 0 ) {
             var actualMp = pixels / 1e6;
             var ratio = actualMp / camera.mp;
-            var nativeDims = nativeDimensionsFor( camera, cameraType );
+            // Phones and drones with quad-Bayer sensors save a pixel-binned file
+            // by default (12 MP from 48 MP); below the full size, compare with the
+            // nearest binned output at or above the file instead.
+            var binnedMp = null;
+            if ( ratio < 0.9 ) {
+                binnedOutputsMp( camera, cameraType, make ).sort( function ( a, b ) { return a - b; } ).some( function ( b ) {
+                    if ( actualMp <= b * 1.15 ) { binnedMp = b; return true; }
+                    return false;
+                } );
+            }
+            var nativeDims = nativeDimensionsFor( binnedMp ? { mp: binnedMp } : camera, cameraType );
             var crop = cropAnalysis( imageinfo, nativeDims );
             // A high-confidence panorama is already handled in the earlier
             // branch. Reaching this branch means: no panorama template, no
@@ -5418,6 +6213,14 @@
                 pass = true;
                 note = 'Image is at full resolution: ' + actualMp.toFixed( 1 ) + ' MP from a ' + camera.mp + ' MP ' + camera.name +
                     ', which is ' + ( ratio * 100 ).toFixed( 0 ) + '% of native.';
+            } else if ( binnedMp && actualMp >= binnedMp * 0.9 ) {
+                pass = true;
+                note = 'Image is at full resolution for the camera\'s pixel-binned mode: ' + actualMp.toFixed( 1 ) + ' MP from a ' + camera.mp + ' MP ' + camera.name +
+                    ', whose sensor merges neighbouring pixels into a ' + ( Math.round( binnedMp * 10 ) / 10 ) + ' MP file by default. Not a crop or a downsized export.';
+            } else if ( binnedMp ) {
+                pass = false;
+                note = actualMp.toFixed( 1 ) + ' MP from a ' + camera.mp + ' MP ' + camera.name + ', which is ' + ( actualMp / binnedMp * 100 ).toFixed( 0 ) + '% of its ' + ( Math.round( binnedMp * 10 ) / 10 ) +
+                    ' MP pixel-binned output (the default file of this sensor). Likely cropped or exported below native. Check sharpness and crop direction.';
             } else if ( ratio > 1.15 ) {
                 pass = false;
                 note = actualMp.toFixed( 1 ) + ' MP from a ' + camera.mp + ' MP ' + camera.name +
@@ -6436,6 +7239,14 @@
         if ( C.camKind === 'phone' || C.camKind === 'compact' ) C.diffraction = 8;
         else if ( /m43|olympus|panasonic|lumix|four thirds|om-/i.test( mm ) ) C.diffraction = 11;
         else if ( /fujifilm|x-t|x-h|x-pro|x100|aps-?c/i.test( mm ) || C.camKind === 'mirrorless' ) C.diffraction = 16;
+        // Where diffraction is visible on this very sensor, from its pixel pitch,
+        // when the sensor and its megapixels are known; the class values above
+        // stay for phones and unlisted bodies.
+        try {
+            var dAp = ct ? diffractionApertures( sensorSpecs( ct, C.model, C.make ), cam ) : null;
+            if ( dAp ) { C.diffraction = +fNumTxt( dAp.visible ); C.pixelPitch = dAp.pitch; }
+        } catch ( e ) {}
+        try { C.aperture = apertureContext( meta, C.lensModel ); } catch ( e ) { C.aperture = null; }
         return C;
     }
 
@@ -6452,6 +7263,7 @@
         var isWide = C.focal35 && C.focal35 <= 35;
         var fastAperture = C.fnum && C.fnum <= 2.8;
         var diffraction = C.fnum && C.fnum >= C.diffraction;
+        var wideOpen = !!( C.aperture && C.aperture.wideOpen );
         var demandsCornerSharp = /landscape|architecture|aerial/.test( g );
         var demandsLowNoise = /landscape|architecture|product|repro|still/.test( g );
         var tolShallow = /macro|wildlife|portrait|bird/.test( g );
@@ -6462,11 +7274,12 @@
         if ( M.sharp ) {
             var soft = M.sharp.critPct < 20, softCorners = M.sharp.cornerRatio < 0.4;
             if ( tolShallow && ( soft || softCorners ) ) {
-                expected.push( 'Low overall sharpness (' + M.sharp.critPct.toFixed( 0 ) + '% of the frame critically sharp) is by design for ' + label + ( isTele ? ' on a ' + ( C.focal35 ? C.focal35 + 'mm ' : '' ) + 'telephoto' : isMacroLens ? ' with a macro lens' : fastAperture ? ' at f/' + C.fnum : '' ) + 'most of the frame is intentional bokeh. The right test is whether the in-focus subject is tack-sharp, not the overall %.' );
+                expected.push( 'Low overall sharpness (' + M.sharp.critPct.toFixed( 0 ) + '% of the frame critically sharp) is by design for ' + label + ( isTele ? ' on a ' + ( C.focal35 ? C.focal35 + 'mm ' : '' ) + 'telephoto' : isMacroLens ? ' with a macro lens' : fastAperture ? ' at f/' + C.fnum : '' ) + ', most of the frame is intentional bokeh. The right test is whether the in-focus subject is tack-sharp, not the overall %.' );
             } else if ( ( soft || softCorners ) && diffraction ) {
-                expected.push( 'Softness is consistent with diffraction at f/' + C.fnum + ' (past ~f/' + C.diffraction + ' for this sensor)' + ( isMacroLens ? ', the normal depth-vs-sharpness trade-off in macro' : '' ) + 'physics, not technique.' );
+                expected.push( 'Softness is consistent with diffraction at f/' + C.fnum + ' (past ~f/' + C.diffraction + ' for this sensor)' + ( isMacroLens ? ', the normal depth-vs-sharpness trade-off in macro' : '' ) + ', physics, not technique.' );
             } else if ( softCorners && demandsCornerSharp ) {
-                concern.push( label.charAt( 0 ).toUpperCase() + label.slice( 1 ) + ' is judged on edge-to-edge sharpness, but the corners are soft' + ( C.fnum && !diffraction ? ' with no diffraction excuse at f/' + C.fnum : '' ) + 'a real weakness here.' );
+                concern.push( label.charAt( 0 ).toUpperCase() + label.slice( 1 ) + ' is judged on edge-to-edge sharpness, but the corners are soft' + ( C.fnum && !diffraction ? ' with no diffraction excuse at f/' + C.fnum : '' ) +
+                    ( wideOpen ? ', shot wide open (one or two stops down usually sharpens the corners)' : '' ) + ', a real weakness here.' );
             } else if ( soft ) {
                 concern.push( 'Only ' + M.sharp.critPct.toFixed( 0 ) + '% of the frame is critically sharp and neither the aperture (' + ( C.fnum ? 'f/' + C.fnum : 'n/a' ) + ') nor the genre explains it, check focus and shake.' );
             }
@@ -6478,11 +7291,14 @@
                     expected.push( 'Known trait of the ' + C.lens.name + ': ' + C.lens.note );
                 }
             }
+            if ( softCorners && wideOpen && !demandsCornerSharp && !( C.lens && /soft corner|wide open/i.test( C.lens.note || '' ) ) ) {
+                expected.push( 'The corners are softer than the centre at f/' + C.fnum + ' with the lens wide open, where almost every lens is weakest at the edges; one or two stops down usually evens it out.' );
+            }
         }
         if ( M.noise ) {
             if ( M.noise.noiseShadow > 9 ) {
                 if ( tolHighIso && C.iso && C.iso >= 3200 ) expected.push( 'Shadow noise (σ ' + M.noise.noiseShadow.toFixed( 1 ) + ') is normal at ISO ' + C.iso + ', which ' + label + ' routinely needs, acceptable.' );
-                else if ( C.iso && C.iso <= 200 ) concern.push( 'Noise at only ISO ' + C.iso + ' is unexpected' + ( demandsLowNoise ? '; ' + label + ' is judged strictly on cleanliness' : '' ) + 'likely a heavy crop or pushed shadows.' );
+                else if ( C.iso && C.iso <= 200 ) concern.push( 'Noise at only ISO ' + C.iso + ' is unexpected' + ( demandsLowNoise ? '; ' + label + ' is judged strictly on cleanliness' : '' ) + ', likely a heavy crop or pushed shadows.' );
                 else concern.push( 'Shadow noise is high (σ ' + M.noise.noiseShadow.toFixed( 1 ) + ')' + ( C.iso ? ' at ISO ' + C.iso : '' ) + ( demandsLowNoise ? ', and clean output matters for ' + label : '' ) + '.' );
             }
             if ( M.noise.blockRatio > 1.5 ) concern.push( 'Visible JPEG 8×8 blocking, over-compression that hurts in any genre.' );
@@ -6497,7 +7313,7 @@
         if ( M.freq ) {
             if ( M.freq.oversize ) concern.push( 'The file is larger than this camera\'s sensor can produce, upscaled in software, a hard problem in every genre.' );
             else if ( M.freq.effFraction < 0.6 ) {
-                if ( tolShallow ) expected.push( 'Lower effective resolution matches the shallow-DoF look of ' + label + 'much of the frame is intentionally out of focus.' );
+                if ( tolShallow ) expected.push( 'Lower effective resolution matches the shallow-DoF look of ' + label + ', much of the frame is intentionally out of focus.' );
                 else concern.push( 'Effective resolution (~' + M.freq.detailMP.toFixed( 1 ) + ' MP real) sits well below the pixel count, the image is soft for its size.' );
             }
             if ( M.freq.hasPeak ) concern.push( 'A periodic frequency pattern was found, check for moiré or a generative-AI grid.' );
@@ -6772,7 +7588,7 @@
         if ( C && C.iso ) {
             if ( noiseShadow > 9 && C.iso >= 3200 ) { nparts.push( 'At ISO ' + C.iso + ' this much shadow noise is expected and acceptable for the exposure.' ); if ( nvt === 'warn' ) nvt = 'good'; }
             else if ( noiseShadow > 8 && C.iso <= 200 ) { nparts.push( 'Noticeable noise at only ISO ' + C.iso + ' is unusual, likely a heavy crop, pushed shadows, or a long exposure.' ); if ( nvt === 'good' ) nvt = 'warn'; }
-            else if ( noiseFlat > 0 && noiseFlat < 1.1 && C.iso >= 1600 ) { nparts.push( 'Very clean for ISO ' + C.iso + 'consistent with capable high-ISO hardware or (watch for) aggressive denoise.' ); }
+            else if ( noiseFlat > 0 && noiseFlat < 1.1 && C.iso >= 1600 ) { nparts.push( 'Very clean for ISO ' + C.iso + ', consistent with capable high-ISO hardware or (watch for) aggressive denoise.' ); }
         }
         if ( !nparts.length ) nparts.push( 'Clean: low noise, no compression blocking, negligible fringing.' );
         return { html: html, verdict: { tone: nvt, text: nparts.join( ' ' ) }, summary: 'noise σ ' + noiseFlat.toFixed( 1 ) + ' · block ×' + blockRatio.toFixed( 2 ), metrics: { noiseFlat: noiseFlat, noiseShadow: noiseShadow, blockRatio: blockRatio, caIdx: caIdx } };
@@ -7255,7 +8071,7 @@
         // "500mm equivalent" for a 50 mm frame. The raw value is also not a
         // 35 mm equivalent, so the fallback must be scaled by the body's crop.
         var canvasSpecs = checks.__cameraType
-            ? sensorSpecs( checks.__cameraType, metaStr( canvasMeta.Model ) ) : null;
+            ? sensorSpecs( checks.__cameraType, metaStr( canvasMeta.Model ), metaStr( canvasMeta.Make ) ) : null;
         var canvasCrop = canvasSpecs && canvasSpecs.crop ? canvasSpecs.crop : null;
         var canvasFocal35 = parseFloat( exifNumber(
             canvasMeta.FocalLengthIn35mmFilm || canvasMeta.FocalLengthIn35mmFormat, 1 ) );
@@ -7284,24 +8100,24 @@
             if ( c.name === 'Possible motion blur' && sharpEnough ) {
                 c.pass = true;
                 c.name = 'Slow shutter (image still sharp)';
-                c.note += 'but image actually measures ' + sharpnessText( m.sharpness ) +
-                    ', likely tripod / IS / flash compensated';
+                c.note += ' But the image measures ' + sharpnessText( m.sharpness ) +
+                    ', so a tripod, stabilisation or flash likely held it steady.';
             }
             if ( c.name === 'Very high ISO' && m.contrast > 50 && verySharp ) {
                 c.pass = true;
                 c.name = 'High ISO (image still clean)';
-                c.note += 'but image measures ' + sharpnessText( m.sharpness ) + ' and contrasty, noise reduction likely effective';
+                c.note += ' But the image measures ' + sharpnessText( m.sharpness ) + ' and contrasty, so noise reduction was likely effective.';
             }
             // 1. Diffraction warning + canvas sharpness
             if ( c.name === 'Diffraction-limited aperture' ) {
                 if ( m.sharpness >= 150 ) {
                     c.pass = true;
                     c.name = 'Stopped-down but sharp';
-                    c.note += 'image actually measures ' + sharpnessText( m.sharpness ) + ', so diffraction is not a problem here';
+                    c.note += ' The image measures ' + sharpnessText( m.sharpness ) + ', so diffraction is not a problem here.';
                 } else if ( m.sharpness < 60 ) {
                     c.pass = false;
                     c.name = 'Diffraction softness confirmed';
-                    c.note += 'and image measures ' + sharpnessText( m.sharpness ) + 'diffraction likely the cause';
+                    c.note += ' The image measures ' + sharpnessText( m.sharpness ) + ', diffraction is the likely cause.';
                 }
             }
             // 2. Native resolution + crop reconciliation.
@@ -7668,35 +8484,45 @@
     }
 
     // ─── Per-nomination vote report ─────────────────────────────────────────
-    // The nomination-level counterpart to the project-wide audit of 1,575 closed
+    // The nomination-level counterpart to the project-wide audit of closed
     // nominations. Everything here describes THE NOMINATION against corpus
     // baselines, never the people who voted, which that audit showed carries no
     // information the tally does not already hold.
+    //
+    // Recomputed on 5 November 2026 over 2,872 closed nominations: the 1,575 of
+    // the first audit and those of June to November 2026, counted with Count
+    // (one vote per person, the last, replies included). 2,491 of them were
+    // decided by their votes; withdrawn, FPXed and FPDed ones, delistings and
+    // nominations with alternatives are left out. Run over the first audit's
+    // nominations alone, the same method gives back its figures: its promotion
+    // table to 1.1 points on average and its percentiles to within a point.
     var CORPUS = {
-        opposeRate: 0.058,      // project-wide share of votes that are opposes
-        medianSupport: 12,      // median supports among promoted nominations
+        opposeRate: 0.048,      // project-wide share of votes that are opposes
+        medianSupport: 13,      // median supports among promoted nominations (12 before)
         q1Support: 10,
         q3Support: 16,
         medianVotes: 12,        // median total votes per nomination
-        zeroMarginShare: 0.04,  // promotions that passed by exactly one vote
-        stalledDay: 5           // 68% of neglected failures got nothing after this
+        zeroMarginShare: 0.05,  // promotions that passed by exactly one vote (4% before)
+        stalledDay: 5           // 63% of neglected failures got nothing after this
     };
-    // Percentile of a support count among the 1,154 promoted nominations.
-    var SUPPORT_PCTL = [ [ 7, 1 ], [ 9, 9 ], [ 11, 31 ], [ 13, 51 ], [ 16, 75 ], [ 20, 95 ] ];
+    // Percentile of a support count among the 2,043 promoted nominations.
+    var SUPPORT_PCTL = [ [ 7, 0 ], [ 9, 10 ], [ 11, 31 ], [ 13, 49 ], [ 16, 72 ], [ 20, 92 ] ];
 
     // Historical promotion rate by age band, support band and whether any
-    // opposition is present, over the 1,297 closed nominations whose vote
-    // timeline could be reconstructed. Key is "<age><support><oppose>":
+    // opposition is present, over the 2,457 closed nominations whose vote
+    // timeline could be reconstructed. Each nomination is looked at once in
+    // each age band, on its last day (2, 4, 6 and 9 days), if it was still open
+    // then. Key is "<age><support><oppose>":
     //   age     0 = ≤2d   1 = 3-4d   2 = 5-6d   3 = 7-9d
     //   support 0 = 0-2   1 = 3-5    2 = 6-8    3 = 9+
     //   oppose  0 = none  1 = one or more
     // Only cells with 20 or more nominations behind them are present; anything
     // else reports nothing rather than a number invented from a handful.
-    var OUTCOME = { '000': 36, '001': 7, '010': 83, '011': 45, '020': 100, '021': 85,
-        '030': 100, '100': 4, '101': 0, '110': 54, '111': 25, '120': 96, '121': 77,
-        '130': 100, '131': 99, '200': 0, '201': 0, '210': 27, '211': 11, '220': 94,
-        '221': 74, '230': 100, '231': 96, '301': 0, '311': 4, '320': 84, '321': 61,
-        '330': 100, '331': 97 };
+    var OUTCOME = { '000': 36, '001': 10, '010': 88, '011': 49, '020': 100, '021': 85,
+        '030': 100, '031': 98, '100': 6, '101': 1, '110': 60, '111': 31, '120': 98, '121': 77,
+        '130': 100, '131': 99, '200': 0, '201': 1, '210': 29, '211': 14, '220': 97,
+        '221': 73, '230': 100, '231': 98, '300': 0, '301': 0, '310': 0, '311': 0,
+        '320': 88, '321': 64, '330': 100, '331': 98 };
 
     function outcomeRate( ageDays, S, O ) {
         if ( typeof ageDays !== 'number' || ageDays < 0 ) return null;
@@ -7711,13 +8537,6 @@
         for ( var i = 0; i < SUPPORT_PCTL.length; i++ ) if ( s >= SUPPORT_PCTL[ i ][ 0 ] ) p = SUPPORT_PCTL[ i ][ 1 ];
         return p;
     }
-
-    // Votes with their timestamps, in order. Self-contained so the report does
-    // not depend on the per-user helpers elsewhere in this file.
-    var REPORT_VOTE_RE = /^[*#:]+\s*(?:<\s*(?:s|del|strike)\s*>\s*)?(?:(?:very\s+)?(?:weak|strong)\s+)?\{\{\s*([A-Za-z][A-Za-z _-]*?)\s*[}|]/i;
-    var REPORT_TS_RE = /(\d{1,2}):(\d{2}),\s+(\d{1,2})\s+(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{4})\s*\(UTC\)/g;
-    var REPORT_MONTHS = { January: 0, February: 1, March: 2, April: 3, May: 4, June: 5,
-        July: 6, August: 7, September: 8, October: 9, November: 10, December: 11 };
 
     // Topical activity of frequent reviewers, kept in a page the user owns
     // rather than baked into this script: it is data about named people, so it
@@ -7777,56 +8596,46 @@
     // Built from wikitext already in hand, no extra requests, and it grows as
     // more of the page is scrolled into view.
     var pageVoters = {};
-    var REPORT_USER_RE = /\[\[\s*User:([^\]|/]+)/;
 
     function recordPageVoters( nomPage, wt ) {
-        ( wt || '' ).split( /\n/ ).forEach( function ( line ) {
-            var s = line.trim();
-            if ( !REPORT_VOTE_RE.test( s ) ) return;
-            var u = REPORT_USER_RE.exec( s );
-            if ( !u ) return;
-            var name = u[ 1 ].trim().replace( /_/g, ' ' );
+        voteSigners( nomPage, wt ).forEach( function ( name ) {
             ( pageVoters[ name ] = pageVoters[ name ] || {} )[ nomPage ] = true;
         } );
+    }
+
+    // Who has a live vote on a nomination, read the way the close reads it:
+    // the signer is the last user link before the date, so "per [[User:X]]" in
+    // somebody's comment is not a vote by X. It used to be the first user link.
+    function voteSigners( nomPage, wt ) {
+        var seen = {}, out = [];
+        Count.extractVoteRecords( wt || '', null, /\/removal\//i.test( nomPage || '' ) ).records.forEach( function ( r ) {
+            if ( r.kind === 'comment' || !r.signer || seen[ r.signer ] ) return;
+            seen[ r.signer ] = true;
+            out.push( r.signer );
+        } );
+        return out;
     }
 
     // How many of this nomination's reviewers are also active on the rest of the
     // page? A panel of regulars and a panel of passers-by are different things,
     // and it is the one contrast between voters that needs no history lookup.
     function panelShape( nomPage, wt ) {
-        var here = {}, total = 0, regulars = 0;
-        ( wt || '' ).split( /\n/ ).forEach( function ( line ) {
-            var s = line.trim();
-            if ( !REPORT_VOTE_RE.test( s ) ) return;
-            var u = REPORT_USER_RE.exec( s );
-            if ( !u ) return;
-            var name = u[ 1 ].trim().replace( /_/g, ' ' );
-            if ( here[ name ] ) return;
-            here[ name ] = true;
-            total++;
+        var voters = voteSigners( nomPage, wt ), regulars = 0;
+        voters.forEach( function ( name ) {
             var seen = pageVoters[ name ] ? Object.keys( pageVoters[ name ] ).length : 0;
             if ( seen >= 3 ) regulars++;
         } );
-        return { total: total, regulars: regulars, voters: Object.keys( here ) };
+        return { total: voters.length, regulars: regulars, voters: voters };
     }
 
-    function reportVotes( wt ) {
-        var out = [];
-        ( wt || '' ).split( /\n/ ).forEach( function ( line ) {
-            var s = line.trim();
-            var m = REPORT_VOTE_RE.exec( s );
-            if ( !m ) return;
-            if ( /^[*#:]+\s*<\s*(?:s|del|strike)\s*>/i.test( s ) ) return;   // struck
-            var name = m[ 1 ].toLowerCase().replace( /\s+/g, ' ' );
-            var kind = /^(s|sup|support|vote support|strong support|ws|weak support)$/.test( name ) ? 'S'
-                : ( /^(o|opp|oppose|vote oppose|strong oppose|wo|weak oppose)$/.test( name ) ? 'O' : null );
-            if ( !kind ) return;
-            REPORT_TS_RE.lastIndex = 0;
-            var t = null, mm;
-            while ( ( mm = REPORT_TS_RE.exec( s ) ) !== null ) t = mm;   // signature is last
-            out.push( { kind: kind, at: t ? Date.UTC( +t[ 5 ], REPORT_MONTHS[ t[ 4 ] ], +t[ 3 ], +t[ 1 ], +t[ 2 ] ) : null } );
+    // The votes the report weighs, the ones that count (see Count): supports
+    // and opposes, or delist and keep votes on a delisting, with their times.
+    function reportVotes( wt, delist ) {
+        return Count.counted( wt, Wikitext.votingStart( wt ), !!delist ).filter( function ( r ) {
+            return r.kind === 'support' || r.kind === 'oppose';
+        } ).map( function ( r ) {
+            return { kind: r.kind === 'support' ? 'S' : 'O', at: typeof r.sigTime === 'number' ? r.sigTime : null };
         } );
-        return out;
     }
 
     function passes( S, O ) { return S >= 7 && S >= 2 * O; }
@@ -7848,8 +8657,8 @@
         return flips / runs;
     }
 
-    function nominationReport( wt, startMs ) {
-        var votes = reportVotes( wt );
+    function nominationReport( wt, startMs, delist ) {
+        var votes = reportVotes( wt, delist );
         var S = 0, O = 0, last = null, first = null;
         votes.forEach( function ( v ) {
             v.kind === 'S' ? S++ : O++;
@@ -7874,7 +8683,7 @@
     function toggleVoteReport( entry, btn ) {
         var open = entry.head.parentNode.querySelector( '.fpc-voter-report[data-for="' + escapeAttr( entry.nomPage ) + '"]' );
         if ( open ) { open.remove(); btn.classList.remove( 'is-open' ); return; }
-        var r = nominationReport( entry.nomWikitext, entry.nomStartMs );
+        var r = nominationReport( entry.nomWikitext, entry.nomStartMs, /\/removal\//i.test( entry.nomPage || '' ) );
         var panel = panelShape( entry.nomPage, entry.nomWikitext );
         var subj = entry.gallery ? String( entry.gallery ).split( '/' )[ 0 ].split( '#' )[ 0 ].trim() : null;
         var match = subjectMatch( panel.voters, subj );
@@ -7895,13 +8704,26 @@
             says.push( 'Needs ' + r.needSupport + ' more support' + ( r.needSupport === 1 ? '' : 's' ) +
                 ' to reach the threshold.' );
         } else if ( r.opposesToFlip <= 1 ) {
-            says.push( 'One more oppose would sink it, about 4% of all promotions were this close.' );
+            says.push( 'One more oppose would sink it, about 5% of all promotions were this close.' );
         } else {
             says.push( 'Passing with ' + r.opposesToFlip + ' opposes of room.' );
         }
         if ( r.quietDays !== null && r.quietDays >= 3 && !r.passing ) {
             says.push( 'No vote for ' + Math.floor( r.quietDays ) +
                 ' days, nominations that stall like this rarely recover.' );
+        }
+        // About the count, not the reviewer: whether some of the votes in it
+        // may be struck. Read from the blocks the toolbar has already fetched.
+        var blocked = Count.blockedVotes( entry.nomWikitext, entry.nomStartMs ? new Date( entry.nomStartMs ) : null,
+            /\/removal\//i.test( entry.nomPage || '' ), voterBlocks );
+        if ( blocked.votes.length ) {
+            var bw = blocked.without, bPass = passes( bw.support, bw.oppose );
+            var bNeed = Math.max( 7 - bw.support, 2 * bw.oppose - bw.support );
+            says.push( ( blocked.votes.length === 1 ? 'One vote' : blocked.votes.length + ' votes' ) +
+                ' in this count ' + ( blocked.votes.length === 1 ? 'is' : 'are' ) +
+                ' from an account blocked for abusing multiple accounts; without ' +
+                ( blocked.votes.length === 1 ? 'it' : 'them' ) + ' it ' +
+                ( bPass ? 'still passes.' : 'needs ' + bNeed + ' more support' + ( bNeed === 1 ? '' : 's' ) + '.' ) );
         }
         if ( r.fragility !== null && r.fragility > 0.25 ) {
             says.push( 'The result rests on who turned up: it would change ' +
@@ -7937,7 +8759,7 @@
             bar +
             '<p class="rp-says">' + escapeAttr( says.join( ' ' ) ) + '</p>' +
             '<div class="rp-detail">' + detail + '</div>' +
-            '<div class="rp-foot">Compared with 1,575 closed nominations. Describes the nomination, ' +
+            '<div class="rp-foot">Compared with 2,872 closed nominations. Describes the nomination, ' +
             'not the reviewers, who casts a vote carries no information the tally does not already hold.</div>';
         var host = entry.head.nextElementSibling;
         entry.head.parentNode.insertBefore( box, host ? host.nextSibling : entry.head.nextSibling );
@@ -8003,7 +8825,7 @@
             rbtn.type = 'button';
             rbtn.className = 'fpc-voter-report-btn';
             rbtn.textContent = '📊 Vote report';
-            rbtn.title = 'How this nomination stands against 1,575 closed ones';
+            rbtn.title = 'How this nomination stands against 2,872 closed ones';
             rbtn.addEventListener( 'click', function () { toggleVoteReport( entry, rbtn ); } );
             // A re-render replaces the button; if the reader had the report
             // open, keep it looking open rather than silently desyncing.
@@ -8834,7 +9656,7 @@
         ( imageinfo.commonmetadata || [] ).forEach( function ( m ) { meta[ m.name ] = m.value; } );
         var make = metaStr( meta.Make ), model = metaStr( meta.Model );
         var cameraType = classifyCamera( make, model, meta );
-        var sensor = sensorSpecs( cameraType, model );
+        var sensor = sensorSpecs( cameraType, model, make );
         var focal = meta.FocalLength ? parseFloat( exifNumber( meta.FocalLength, 1 ) ) : null;
         var focal35 = ( meta.FocalLengthIn35mmFormat || meta.FocalLengthIn35mmFilm ) ?
             parseInt( meta.FocalLengthIn35mmFormat || meta.FocalLengthIn35mmFilm, 10 ) : null;
@@ -8899,7 +9721,7 @@
             ? model : ( make + ' ' + model ).trim();
         var lens = metaStr( meta.LensModel || meta.Lens ).trim();
         var cameraType = classifyCamera( make, model, meta );
-        var sensor = sensorSpecs( cameraType, model );
+        var sensor = sensorSpecs( cameraType, model, make );
         var focal = meta.FocalLength ? parseFloat( exifNumber( meta.FocalLength, 1 ) ) : null;
         var focal35 = ( meta.FocalLengthIn35mmFormat || meta.FocalLengthIn35mmFilm ) ?
             parseInt( meta.FocalLengthIn35mmFormat || meta.FocalLengthIn35mmFilm, 10 ) : null;
@@ -8975,14 +9797,22 @@
                 var lensTip = '';
                 try {
                     var li = lensInfo( lens );
+                    var ls = lensSpecFromName( lens );
+                    var tcTxt = ls && ls.teleconverter ? '\nWith a ' + ls.teleconverter + '× teleconverter: ' + lensFocalTxt( ls ) + ' in use.' : '';
                     if ( li ) {
                         var sw = li.sweet[ 0 ] === li.sweet[ 1 ] ? 'f/' + li.sweet[ 0 ] : 'f/' + li.sweet[ 0 ] + '–' + li.sweet[ 1 ];
                         lensTip = helpIcon(
                             li.name + '\n\n' +
-                            'Sharpness sweet spot: ' + sw + ( li.macro ? '\nMacro: ~1:1' : '' ) +
-                            '\nMax aperture: f/' + li.maxAp + ' · ' + li.use + ' · ' + li.grade + '-grade\n\n' +
+                            ( li.sweetRule ? 'Typical sweet spot (the usual rule, not measured for this lens): ' : 'Sharpness sweet spot: ' ) + sw +
+                            ( li.macro ? '\nMacro: ' + ( li.mag ? li.mag + ':1' : '~1:1' ) : '' ) +
+                            '\nMax aperture: f/' + li.maxAp + ' · ' + li.use + ' · ' + li.grade + '-grade' + tcTxt + '\n\n' +
                             li.note + '\n\n' +
                             'From the curated FPC lens database, used to put the deep-inspection sharpness/aperture calls in context.'
+                        );
+                    } else if ( ls ) {
+                        lensTip = helpIcon(
+                            lens + '\n\n' + lensFocalTxt( ls ) + ( ls.macro ? '\nMacro lens' : '' ) + ( ls.stabilized ? '\nOptically stabilised' : '' ) + tcTxt + '\n\n' +
+                            'Read from the lens name' + ( ls.teleconverter ? ' (the teleconverter is included in these figures)' : '' ) + '. Most lenses are sharpest about two stops down from wide open and softest, above all in the corners, wide open.'
                         );
                     }
                 } catch ( e ) {}
@@ -9056,8 +9886,20 @@
                 ctxNotes.push( 'long lens (' + Math.round( focalEq ) + 'mm eq.) below the 1/focal reciprocal, needs IS or a tripod for sharpness' );
             }
             if ( shutSec >= 1 ) ctxNotes.push( 'long exposure (' + ( shutterStr || shutSec + 's' ) + '), tripod territory' );
+            // The aperture against the lens (wide open is where lenses are
+            // softest, corners above all) and against the sensor (past where
+            // diffraction shows at 100% for its pixel size).
+            var apc = apertureContext( meta, lens );
+            if ( apc && apc.maxAp ) {
+                if ( apc.wideOpen ) ctxNotes.push( 'shot wide open (f/' + fStopTxt( apc.maxAp ) + ' is the lens\'s widest at this focal length), where lenses are softest, above all in the corners' );
+                else if ( apc.stops >= 0.3 ) ctxNotes.push( stopsTxt( apc.stops ) + ' down from the lens\'s widest (f/' + fStopTxt( apc.maxAp ) + ')' );
+            }
+            var dfr = diffractionApertures( sensor, expectedMpForCamera( make, model ) );
+            if ( dfr && fnum >= dfr.visible ) ctxNotes.push( 'f/' + fStopTxt( fnum ) + ' is past where diffraction visibly softens this sensor (about f/' + fNumTxt( dfr.visible ) + ' for its ' + dfr.pitch.toFixed( 2 ) + ' µm pixels)' );
+            else if ( dfr && fnum >= dfr.onset ) ctxNotes.push( 'at f/' + fStopTxt( fnum ) + ' diffraction is starting to soften fine detail (from about f/' + fNumTxt( dfr.onset ) + ' for this sensor\'s ' + dfr.pitch.toFixed( 2 ) + ' µm pixels), still mild' );
+            if ( apc && apc.spec && apc.spec.teleconverter ) ctxNotes.push( 'with a ' + apc.spec.teleconverter + '× teleconverter (' + lensFocalTxt( apc.spec ) + ')' );
             var isoCeil = sensor ? ( sensor.crop <= 1.05 ? 6400 : sensor.crop <= 1.7 ? 3200 : 1600 ) : 3200;
-            if ( iso >= isoCeil * 2 ) ctxNotes.push( 'ISO ' + iso + ' is high for ' + ( sensor ? sensor.label : 'this sensor class' ) + 'expect some noise' );
+            if ( iso >= isoCeil * 2 ) ctxNotes.push( 'ISO ' + iso + ' is high for ' + ( sensor ? sensor.label : 'this sensor class' ) + ', expect some noise' );
             var ctxLine = light + ' <small>(EV ' + ev.toFixed( 0 ) + ')</small>';
             if ( ctxNotes.length ) ctxLine += '<br><small>· ' + ctxNotes.join( '<br>· ' ) + '</small>';
             ctxLine += helpIcon(
@@ -10418,6 +11260,7 @@
             '.fpc-voter-votepattern-contested { background:#ffedd5; color:#9a3412; }',
             '.fpc-voter-votepattern-quiet { background:#e5e7eb; color:#374151; }',
             '.fpc-voter-already { display:inline-block; background:#fee2e2; color:#991b1b; padding:2px 8px; border-radius:3px; font-size:0.85em; font-weight:600; }',
+            '.fpc-voter-blocked { display:inline-block; background:#fef3c7; color:#92400e; padding:2px 8px; border-radius:3px; font-size:0.85em; font-weight:600; cursor:help; }',
             '.fpc-voter-nominator { display:inline-block; background:#dbeafe; color:#1e40af; padding:2px 8px; border-radius:3px; font-size:0.85em; font-weight:600; }',
             // metrics
             '@media (max-width:640px){ .fpc-voter-panel{max-width:100%;} }',
@@ -10518,10 +11361,14 @@
      * ===================================================================== */
     if ( typeof module !== 'undefined' && module.exports ) {
         module.exports = {
-            Util: Util, Wikitext: Wikitext, Metrics: Metrics, Eligibility: Eligibility,
+            Util: Util, Wikitext: Wikitext, Metrics: Metrics, Eligibility: Eligibility, Count: Count,
+            report: { nominationReport: nominationReport, panelShape: panelShape, blockedVotesText: blockedVotesText,
+                readVoterBlocks: readVoterBlocks, _voterBlocks: function () { return voterBlocks; } },
             // Engine core exposed for the Node smoke test (the moved analysis engine).
-            engine: { runChecks: runChecks, buildExifSummary: buildExifSummary, buildTechVerdict: buildTechVerdict, classifyGenre: classifyGenre, genreForImage: genreForImage, genreTechniqueFlags: genreTechniqueFlags, focalEquivConsistency: focalEquivConsistency, extractAuthor: extractAuthor, userAliases: userAliases, fpSearchQuery: fpSearchQuery, fpSearchQueries: fpSearchQueries, exifNumber: exifNumber, classifyCamera: classifyCamera, expectedMpForCamera: expectedMpForCamera, lensInfo: lensInfo, detectGallery: detectGallery, exifQualityFlags: exifQualityFlags, brandOf: brandOf, cameraLimits: cameraLimits },
-            constants: { VOTING_DAYS: VOTING_DAYS, MIN_MEGAPIXELS: MIN_MEGAPIXELS, ELIGIBLE_DAYS: ELIGIBLE_DAYS, ELIGIBLE_EDITS: ELIGIBLE_EDITS,
+            engine: { runChecks: runChecks, buildExifSummary: buildExifSummary, buildTechVerdict: buildTechVerdict, classifyGenre: classifyGenre, genreForImage: genreForImage, genreTechniqueFlags: genreTechniqueFlags, focalEquivConsistency: focalEquivConsistency, extractAuthor: extractAuthor, userAliases: userAliases, fpSearchQuery: fpSearchQuery, fpSearchQueries: fpSearchQueries, exifNumber: exifNumber, classifyCamera: classifyCamera, expectedMpForCamera: expectedMpForCamera, lensInfo: lensInfo, detectGallery: detectGallery, exifQualityFlags: exifQualityFlags, brandOf: brandOf, cameraLimits: cameraLimits,
+                sensorSpecs: sensorSpecs, cameraReleaseYear: cameraReleaseYear, pixelPitchUm: pixelPitchUm,
+                lensSpecFromName: lensSpecFromName, apertureContext: apertureContext },
+            constants: { SCRIPT_VERSION: SCRIPT_VERSION, VOTING_DAYS: VOTING_DAYS, MIN_MEGAPIXELS: MIN_MEGAPIXELS, ELIGIBLE_DAYS: ELIGIBLE_DAYS, ELIGIBLE_EDITS: ELIGIBLE_EDITS,
                 LONG_STANDING_EDITS: LONG_STANDING_EDITS, LONG_STANDING_DAYS: LONG_STANDING_DAYS },
             thanks: { enumerateSupporters: enumerateSupporters, resolveRev: resolveRev,
                 _store: { revs: function () { return thankedRevs; }, isThanked: isThanked, markThanked: markThanked, pruneThanked: pruneThanked, TTL: THANKED_TTL_MS } }

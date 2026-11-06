@@ -675,6 +675,381 @@ test( 'lensInfo: matches named lenses, ignores generic EXIF strings', function (
     assert.strictEqual( lib.engine.lensInfo( '' ), null );
 } );
 
+/* ---------------- cameras and lenses, read with the EXIF ---------------- */
+group( 'Cameras and lenses of the 2026 nominations, read with the EXIF' );
+
+function sensorOf( make, model ) {
+    var E = lib.engine, ct = E.classifyCamera( make, model, {} );
+    var sp = E.sensorSpecs( ct, model, make );
+    return { kind: ct && ct.kind, label: sp ? sp.label : null, crop: sp ? sp.crop : null, approx: sp ? sp.approx : null };
+}
+function metaList( o ) { return Object.keys( o ).map( function ( k ) { return { name: k, value: o[ k ] }; } ); }
+function checkNamed( checks, name ) { return checks.filter( function ( c ) { return c.name === name; } )[ 0 ] || null; }
+
+test( 'REGRESSION: the sensors the model patterns misread', function () {
+    // "gfx100s" contains "x100" and "pixel" contains "xe": both read as Fujifilm X APS-C.
+    assert.strictEqual( sensorOf( 'FUJIFILM', 'GFX100S II' ).label, 'Medium Format (Fujifilm GFX)' );
+    assert.strictEqual( sensorOf( 'FUJIFILM', 'GFX100S' ).kind, 'mediumformat' );
+    assert.strictEqual( sensorOf( 'Google', 'Pixel 8 Pro' ).kind, 'phone' );
+    assert.ok( sensorOf( 'Google', 'Pixel 8 Pro' ).approx, 'a phone sensor is approximate, not APS-C' );
+    // "EOS-1D X" has a hyphen the full-frame pattern did not allow; the 1D Mark IV is APS-H.
+    assert.strictEqual( sensorOf( 'Canon', 'Canon EOS-1D X Mark III' ).label, 'Full Frame (Canon)' );
+    assert.strictEqual( sensorOf( 'Canon', 'Canon EOS-1D Mark IV' ).crop, 1.3 );
+    // Run-on model numbers fell to the brand fallback, "assumed full frame".
+    assert.strictEqual( sensorOf( 'Canon', 'Canon EOS M50m2' ).label, 'APS-C (Canon)' );
+    assert.strictEqual( sensorOf( 'Canon', 'Canon EOS R5m2' ).label, 'Full Frame (Canon)' );
+    assert.strictEqual( sensorOf( 'Canon', 'Canon EOS R50' ).label, 'APS-C (Canon)', 'R50 is not an R5' );
+    assert.strictEqual( sensorOf( 'Canon', 'Canon EOS REBEL T3i' ).label, 'APS-C (Canon)' );
+    assert.strictEqual( sensorOf( 'Canon', 'Canon EOS DIGITAL REBEL XTi' ).label, 'APS-C (Canon)', '"xti" is not an X-T' );
+    assert.strictEqual( sensorOf( 'Canon', 'Canon EOS 5DS R' ).kind, 'dslr' );
+    assert.strictEqual( sensorOf( 'NIKON CORPORATION', 'NIKON Z50_2' ).label, 'APS-C (Nikon Z DX)' );
+    assert.strictEqual( sensorOf( 'NIKON CORPORATION', 'NIKON Z 7_2' ).label, 'Full Frame (Nikon Z)' );
+    assert.strictEqual( sensorOf( 'NIKON', 'D780' ).label, 'Full Frame (Nikon FX)', 'a model without the brand' );
+    assert.strictEqual( sensorOf( 'Panasonic', 'DC-S5M2' ).label, 'Full Frame (Panasonic S)' );
+    assert.strictEqual( sensorOf( 'Panasonic', 'DC-FZ10002' ).label, '1" (Panasonic)' );
+    assert.strictEqual( sensorOf( 'Panasonic', 'DMC-FZ200' ).label, 'compact sensor (~1/2.3")' );
+    assert.strictEqual( sensorOf( 'RICOH IMAGING COMPANY, LTD.', 'RICOH GR IV' ).label, 'APS-C (Ricoh GR)' );
+    assert.ok( sensorOf( 'RICOH', 'GR DIGITAL IV' ).approx, 'the GR DIGITAL line is a small-sensor compact' );
+    assert.strictEqual( sensorOf( 'FUJIFILM', 'X-M5' ).label, 'APS-C (Fujifilm X)' );
+    assert.strictEqual( sensorOf( 'FUJIFILM', 'X30' ).label, '2/3" (Fujifilm)' );
+    // Sony: the DSLR-A bodies other than the A850/A900 are APS-C; RX1 is full frame, RX10/RX100 1".
+    assert.strictEqual( sensorOf( 'SONY', 'DSLR-A350' ).label, 'APS-C (Sony)' );
+    assert.strictEqual( sensorOf( 'SONY', 'DSLR-A900' ).label, 'Full Frame (Sony)' );
+    assert.deepStrictEqual( [ sensorOf( 'SONY', 'DSC-RX1RM2' ).kind, sensorOf( 'SONY', 'DSC-RX1RM2' ).label ], [ 'compact', 'Full Frame (Sony)' ] );
+    assert.strictEqual( sensorOf( 'SONY', 'DSC-RX10M3' ).label, '1" (Sony RX)' );
+    assert.strictEqual( sensorOf( 'SONY', 'DSC-RX100M7A' ).label, '1" (Sony RX)' );
+    assert.strictEqual( sensorOf( 'SONY', 'DSC-HX90V' ).label, 'compact sensor (~1/2.3")' );
+    // Canon compacts: the G X are 1", the older G are 1/1.7", not all 1".
+    assert.strictEqual( sensorOf( 'Canon', 'Canon PowerShot G7 X Mark II' ).label, '1" (Canon G-series)' );
+    assert.strictEqual( sensorOf( 'Canon', 'Canon PowerShot G16' ).label, 'compact sensor (~1/1.7")' );
+    assert.strictEqual( sensorOf( 'Canon', 'Canon DIGITAL IXUS 860 IS' ).kind, 'compact' );
+    assert.strictEqual( sensorOf( 'HASSELBLAD', 'Stellar' ).label, '1" (Hasselblad Stellar)' );
+    assert.strictEqual( sensorOf( 'OLYMPUS IMAGING CORP.', 'E-510' ).kind, 'dslr' );
+    assert.strictEqual( sensorOf( 'OM Digital Solutions', 'TG-7' ).kind, 'compact' );
+    // Devices with no sensor size of their own.
+    assert.strictEqual( sensorOf( 'Alkeria', 'Alkeria Necta N4K2-7C' ).kind, 'linescan' );
+    assert.strictEqual( sensorOf( 'Canon', 'LiDE 400' ).kind, 'scanner' );
+} );
+
+test( 'REGRESSION: DJI camera modules, by their EXIF code', function () {
+    var E = lib.engine;
+    function mp( model, make ) { var c = E.expectedMpForCamera( make || 'DJI', model ); return c ? c.mp : null; }
+    // The Mavic 3 tele (162 mm, 1/2") was listed as a 48 MP Air 3 from 2024, so its 12 MP
+    // files read as "25% of native" and a 2022 photo as older than the drone.
+    assert.strictEqual( mp( 'FC4170' ), 12 );
+    assert.strictEqual( E.cameraReleaseYear( 'DJI', 'FC4170' ), 2021 );
+    assert.strictEqual( sensorOf( 'DJI', 'FC4170' ).label, '1/2" (DJI Mavic 3 tele)' );
+    assert.ok( !hasFlag( flagsOf( { Make: 'DJI', Model: 'FC4170', DateTimeOriginal: '2022:07:31 10:00:00' } ), 'Date predates camera' ) );
+    // The Mavic 2 Zoom was listed as a 48 MP drone from 2024; the Mini 4 Pro as 1/2.3".
+    assert.strictEqual( mp( 'FC2204' ), 12 );
+    assert.strictEqual( E.cameraReleaseYear( 'DJI', 'FC2204' ), 2018 );
+    assert.strictEqual( sensorOf( 'DJI', 'FC8482' ).label, '1/1.3" (DJI Mini 4 Pro)' );
+    assert.strictEqual( sensorOf( 'DJI', 'FC2103' ).label, '1/2.3" (DJI Mavic Air)', 'the first Mavic Air is not 1"' );
+    assert.strictEqual( sensorOf( 'DJI', 'FC6520' ).label, '4/3 (DJI Zenmuse X5S)' );
+    // The Hasselblad camera of the Mavic 3 has make "Hasselblad": a drone, 4/3, 20 MP.
+    assert.strictEqual( sensorOf( 'Hasselblad', 'L2D-20c' ).kind, 'drone' );
+    assert.strictEqual( sensorOf( 'Hasselblad', 'L2D-20c' ).crop, 2 );
+    assert.strictEqual( mp( 'L2D-20c', 'Hasselblad' ), 20 );
+    assert.strictEqual( mp( 'FC4382' ), 48 );
+    assert.strictEqual( mp( 'FC3682' ), 12 );
+} );
+
+test( 'cameras of June–November 2026 nominations resolve, aliases included', function () {
+    var E = lib.engine;
+    function cam( make, model ) { var c = E.expectedMpForCamera( make, model ); return c ? [ c.name, c.mp, E.cameraReleaseYear( make, model ) ] : null; }
+    assert.deepStrictEqual( cam( 'Canon', 'Canon EOS R5m2' ), [ 'EOS R5m2', 45, 2024 ] );
+    assert.deepStrictEqual( cam( 'RICOH IMAGING COMPANY, LTD.', 'RICOH GR IV' ), [ 'GR IV', 25.7, 2025 ] );
+    assert.deepStrictEqual( cam( 'NIKON CORPORATION', 'NIKON D2Xs' ), [ 'NIKON D2Xs', 12.4, 2006 ] );
+    assert.deepStrictEqual( cam( 'FUJIFILM', 'X-M5' ), [ 'X-M5', 26.1, 2024 ] );
+    assert.deepStrictEqual( cam( 'samsung', 'Galaxy S23 Ultra' ), [ 'Galaxy S23 Ultra', 200, 2023 ] );
+    assert.deepStrictEqual( cam( 'Phase One', 'iXH 150MP' ), [ 'iXH 150MP', 151, null ] );
+    // The boundary-aware matcher keeps neighbours apart.
+    assert.strictEqual( cam( 'SONY', 'NEX-3' )[ 1 ], 14.2 );
+    assert.strictEqual( E.expectedMpForCamera( 'SONY', 'NEX-3N' ), null, 'NEX-3 does not swallow NEX-3N' );
+    assert.strictEqual( cam( 'Canon', 'Canon EOS R5' )[ 0 ], 'EOS R5' );
+    // Limits: the Z 6III reaches 1/16000 electronically although 'NIKON Z 6' also
+    // matches its name; the R5 Mark II reaches 1/32000; a 250D tops out at 1/4000.
+    assert.ok( !hasFlag( flagsOf( { Make: 'NIKON CORPORATION', Model: 'NIKON Z 6_3', ExposureTime: '1/16000' } ), 'Shutter faster than the camera allows' ) );
+    assert.ok( hasFlag( flagsOf( { Make: 'NIKON CORPORATION', Model: 'NIKON Z 6_2', ExposureTime: '1/16000' } ), 'Shutter faster than the camera allows' ) );
+    assert.ok( !hasFlag( flagsOf( { Make: 'Canon', Model: 'Canon EOS R5m2', ExposureTime: '1/32000' } ), 'Shutter faster than the camera allows' ) );
+    assert.ok( hasFlag( flagsOf( { Make: 'Canon', Model: 'Canon EOS 250D', ExposureTime: '1/8000' } ), 'Shutter faster than the camera allows' ) );
+} );
+
+test( 'REGRESSION: the Wikipedia link of a camera is its own article', function () {
+    function link( make, model ) {
+        var html = lib.engine.buildExifSummary( { width: 4000, height: 3000, commonmetadata: metaList( { Make: make, Model: model } ) }, '' );
+        var m = /class="fpc-exif-cam-link" href="https:\/\/en\.wikipedia\.org\/wiki\/([^"]+)"/.exec( html );
+        return m ? decodeURIComponent( m[ 1 ] ) : null;
+    }
+    // SM-S918 is the Galaxy S23 Ultra; the table sent it to the S22 article.
+    assert.strictEqual( link( 'samsung', 'SM-S918B' ), 'Samsung_Galaxy_S23' );
+    assert.strictEqual( link( 'samsung', 'SM-S908B' ), 'Samsung_Galaxy_S22' );
+    assert.strictEqual( link( 'Canon', 'Canon EOS R6m2' ), 'Canon_EOS_R6_Mark_II' );
+    assert.strictEqual( link( 'SONY', 'ILCE-7RM5' ), 'Sony_α7R_V' );
+    assert.strictEqual( link( 'Hasselblad', 'L2D-20c' ), 'DJI_Mavic' );
+} );
+
+test( 'ISO is judged by the light the sensor gathers, not the number alone', function () {
+    function isoFlag( make, model, iso ) {
+        var f = lib.engine.exifQualityFlags( { width: 6000, height: 4000, mime: 'image/jpeg', size: 9e6 },
+            { Make: make, Model: model, ISOSpeedRatings: String( iso ) }, lib.engine.classifyCamera( make, model, {} ), null );
+        var hit = f.filter( function ( x ) { return /^(Very high ISO|High ISO|Elevated ISO)$/.test( x.name ); } )[ 0 ];
+        return hit ? hit.name : null;
+    }
+    // ISO 6400 is "high" on full frame but about ISO 16000 on APS-C and 25600 on Micro 4/3.
+    assert.strictEqual( isoFlag( 'Canon', 'Canon EOS R5', 6400 ), 'High ISO' );
+    assert.strictEqual( isoFlag( 'Canon', 'Canon EOS R10', 6400 ), 'Very high ISO' );
+    assert.strictEqual( isoFlag( 'OM Digital Solutions', 'OM-1', 3200 ), 'Very high ISO' );
+    // Medium format gathers more light: ISO 6400 on a GFX is only "elevated".
+    assert.strictEqual( isoFlag( 'FUJIFILM', 'GFX100S II', 6400 ), 'Elevated ISO' );
+    // A small sensor at its base ISO is not flagged, and a phone keeps the plain number.
+    assert.strictEqual( isoFlag( 'DJI', 'FC3170', 110 ), null );
+    assert.strictEqual( isoFlag( 'Apple', 'iPhone 15 Pro', 1600 ), null );
+    var note = lib.engine.exifQualityFlags( { width: 6000, height: 4000 }, { Make: 'Canon', Model: 'Canon EOS R10', ISOSpeedRatings: '6400' },
+        lib.engine.classifyCamera( 'Canon', 'Canon EOS R10', {} ), null ).filter( function ( x ) { return x.name === 'Very high ISO'; } )[ 0 ].note;
+    assert.ok( /^ISO 6400 on an APS-C \(Canon\) sensor \(about ISO 16400 full-frame equivalent in noise\)\./.test( note ), note );
+} );
+
+test( 'REGRESSION: the hand-holding rule uses the crop when the 35 mm focal is missing', function () {
+    function blur( make, model, focal, shutter ) {
+        return hasFlag( lib.engine.exifQualityFlags( { width: 6000, height: 4000 },
+            { Make: make, Model: model, FocalLength: focal, ExposureTime: shutter }, lib.engine.classifyCamera( make, model, {} ), null ), 'Possible motion blur' );
+    }
+    // Canon never writes FocalLengthIn35mmFilm: 250 mm on an APS-C Canon is 400 mm equivalent.
+    assert.ok( blur( 'Canon', 'Canon EOS 250D', '250/1', '1/160' ), '1/160 s at 400 mm equivalent' );
+    assert.ok( !blur( 'Canon', 'Canon EOS R5', '250/1', '1/160' ), '1/160 s at 250 mm on full frame is within twice the rule' );
+} );
+
+test( 'diffraction is placed by the pixel pitch of the sensor', function () {
+    function diff( make, model, f ) {
+        return lib.engine.exifQualityFlags( { width: 6000, height: 4000 }, { Make: make, Model: model, FNumber: f },
+            lib.engine.classifyCamera( make, model, {} ), null ).filter( function ( x ) { return x.name === 'Diffraction-limited aperture'; } )[ 0 ] || null;
+    }
+    // A 61 MP full frame (3.76 µm) is visibly softened by f/16; a 24 MP one only past f/22.
+    var a7r5 = diff( 'SONY', 'ILCE-7RM5', '16/1' );
+    assert.ok( a7r5 && /3\.76 µm/.test( a7r5.note ) && /from about f\/15\b/.test( a7r5.note ), a7r5 && a7r5.note );
+    assert.strictEqual( diff( 'SONY', 'ILCE-7M3', '16/1' ), null );
+    // REGRESSION: the old "d7" pattern took the full-frame D750 for APS-C (f/16 limit).
+    assert.strictEqual( diff( 'NIKON CORPORATION', 'NIKON D750', '20/1' ), null );
+    // Phones keep the fixed small-sensor threshold.
+    assert.ok( diff( 'Apple', 'iPhone 15 Pro', '8/1' ) );
+} );
+
+test( 'a lens name carries its own spec, teleconverter included', function () {
+    var L = lib.engine.lensSpecFromName;
+    var rf = L( 'RF100-500mm F4.5-7.1 L IS USM' );
+    assert.deepStrictEqual( [ rf.focal, rf.aperture, rf.stabilized, rf.teleconverter ], [ [ 100, 500 ], [ 4.5, 7.1 ], true, null ] );
+    assert.deepStrictEqual( L( 'XF18-55mmF2.8-4 R LM OIS' ).aperture, [ 2.8, 4 ], 'an F glued to "mm"' );
+    assert.deepStrictEqual( L( 'EF24-70mm f/2.8L II USM' ).aperture, [ 2.8, 2.8 ], 'the EF prefix is not f/24' );
+    assert.strictEqual( L( 'EF24-70mm' ).aperture, null );
+    assert.ok( L( 'EF-S60mm f/2.8 Macro USM' ).macro );
+    var mc = L( 'M.40-150mm F2.8 + MC-20' );
+    assert.deepStrictEqual( [ mc.focal, mc.aperture, mc.teleconverter ], [ [ 80, 300 ], [ 5.6, 5.6 ], 2 ] );
+    assert.deepStrictEqual( L( 'RF100-500mm F4.5-7.1 L IS USM +1.4x' ).focal, [ 140, 700 ] );
+    assert.strictEqual( L( 'MC-11' ), null, 'a mount adapter is neither a lens nor a teleconverter' );
+    assert.deepStrictEqual( L( '10.0 - 18.0 mm' ).focal, [ 10, 18 ] );
+    assert.strictEqual( L( '' ), null );
+} );
+
+test( 'wide open, or how many stops down, from MaxApertureValue or the lens name', function () {
+    var A = lib.engine.apertureContext;
+    // MaxApertureValue is APEX: 5.615 is f/7.1, the RF100-500 at 500 mm.
+    var open = A( { FNumber: '71/10', FocalLength: '500/1', MaxApertureValue: '8321/1482' }, 'RF100-500mm F4.5-7.1 L IS USM' );
+    assert.ok( open.wideOpen, 'f/7.1 at 500 mm is wide open' );
+    var third = A( { FNumber: '8/1', FocalLength: '500/1', MaxApertureValue: '8321/1482' }, 'RF100-500mm F4.5-7.1 L IS USM' );
+    assert.ok( !third.wideOpen && third.stops > 0.3 && third.stops < 0.45, String( third.stops ) );
+    // Without MaxApertureValue, a constant-aperture zoom or a prime still knows its maximum.
+    var two = A( { FNumber: '56/10', FocalLength: '50/1' }, 'EF24-70mm f/2.8L II USM' );
+    assert.ok( Math.abs( two.stops - 2 ) < 0.01 );
+    // A variable-aperture zoom in mid-range does not: no guess.
+    assert.strictEqual( A( { FNumber: '8/1', FocalLength: '300/1' }, 'RF100-500mm F4.5-7.1 L IS USM' ).maxAp, null );
+    // Canon writes MaxApertureValue 0/1 when it does not know: ignored.
+    assert.strictEqual( A( { FNumber: '71/10', FocalLength: '270/1', MaxApertureValue: '0/1' }, 'RF100-500mm F4.5-7.1 L IS USM' ).maxAp, null );
+    // A wider f-number than the lens allows (adapter, speed booster) gives no context.
+    assert.strictEqual( A( { FNumber: '14/10', FocalLength: '50/1' }, 'EF24-70mm f/2.8L II USM' ).maxAp, null );
+} );
+
+test( 'the shooting context says wide open, stops down, teleconverter and diffraction', function () {
+    function ctx( meta ) {
+        var html = lib.engine.buildExifSummary( { width: 5184, height: 3888, commonmetadata: metaList( meta ) }, '' );
+        var i = html.indexOf( 'Shooting context' );
+        return i < 0 ? '' : html.slice( i, html.indexOf( 'fpc-help', i ) );
+    }
+    var gull = ctx( { Make: 'OM Digital Solutions', Model: 'OM-1', Lens: 'M.40-150mm F2.8 + MC-20', FNumber: '71/10', FocalLength: '300/1',
+        MaxApertureValue: '5/1', ExposureTime: '1/2000', ISOSpeedRatings: '400' } );
+    assert.ok( /⅔ stop down from the lens's widest \(f\/5\.6\)/.test( gull ), gull );
+    assert.ok( /with a 2× teleconverter \(80–300 mm, f\/5\.6\)/.test( gull ), gull );
+    assert.ok( /diffraction is starting to soften fine detail \(from about f\/6\.6 for this sensor's 3\.32 µm pixels\)/.test( gull ), gull );
+    var drone = ctx( { Make: 'DJI', Model: 'FC8282', Lens: '24.0 mm f/1.7', FNumber: '17/10', FocalLength: '672/100',
+        MaxApertureValue: '153/100', ExposureTime: '1/2500', ISOSpeedRatings: '100' } );
+    assert.ok( /shot wide open \(f\/1\.7 is the lens's widest/.test( drone ), 'DJI\'s f/1.7 stays f/1.7: ' + drone );
+} );
+
+test( 'the lens tooltip: curated facts, a rule-of-thumb sweet spot said so, or the spec of the name', function () {
+    function tip( lens ) {
+        var html = lib.engine.buildExifSummary( { width: 6000, height: 4000, commonmetadata: metaList( { Make: 'Canon', Model: 'Canon EOS R5', Lens: lens } ) }, '' );
+        var m = /fpc-exif-lens[\s\S]*?data-fpc-tip="([^"]*)"/.exec( html );
+        return m ? m[ 1 ] : '';
+    }
+    assert.ok( /Typical sweet spot \(the usual rule, not measured for this lens\)/.test( tip( 'RF100-500mm F4.5-7.1 L IS USM' ) ) );
+    assert.ok( /Sharpness sweet spot: f\/5\.6–8/.test( tip( 'EF100mm f/2.8L Macro IS USM' ) ), 'measured entries keep their wording' );
+    assert.ok( /Macro: 2:1/.test( tip( 'OM 90mm F3.5 Macro IS PRO' ) ) );
+    var generic = tip( '18.0-55.0 mm f/3.5-5.6' );
+    assert.ok( /18–55 mm, f\/3\.5–5\.6/.test( generic ) && /Read from the lens name/.test( generic ), generic );
+} );
+
+test( 'phones and drones: the pixel-binned file is the camera\'s full output', function () {
+    function size( make, model, w, h ) {
+        var checks = lib.engine.runChecks( 'File:X.jpg', { width: w, height: h, mime: 'image/jpeg', size: w * h / 3, commonmetadata: metaList( { Make: make, Model: model } ) }, '', [] );
+        return checkNamed( checks, 'Native camera resolution' );
+    }
+    var iphone = size( 'Apple', 'iPhone 16 Pro Max', 4032, 3024 );
+    assert.ok( iphone.pass && /pixel-binned mode/.test( iphone.note ), iphone.note );
+    assert.ok( size( 'Apple', 'iPhone 16 Pro Max', 5712, 4284 ).pass, 'the 24 MP iPhone default' );
+    assert.ok( size( 'samsung', 'Galaxy S23 Ultra', 4000, 3000 ).pass, '200 MP binned 16 to 1' );
+    assert.ok( size( 'DJI', 'FC8482', 8064, 6048 ).pass, 'the full 48 MP mode' );
+    var crop = size( 'DJI', 'FC8482', 2828, 2121 );
+    assert.ok( !crop.pass && /50% of its 12 MP pixel-binned output/.test( crop.note ), crop.note );
+    // A camera that is not quad-Bayer gets no such allowance.
+    assert.ok( /25% of native pixels/.test( size( 'Canon', 'Canon EOS R5', 4096, 2732 ).note ) );
+} );
+
+test( 'a line-scan photograph is not judged as a crop or a panorama', function () {
+    var checks = lib.engine.runChecks( 'File:Train.jpg', { width: 24740, height: 4096, mime: 'image/jpeg', size: 13e6,
+        commonmetadata: metaList( { Make: 'Alkeria', Model: 'Alkeria Necta N4K2-7C' } ) }, '', [] );
+    var ls = checkNamed( checks, 'Line-scan camera' );
+    assert.ok( ls && ls.pass && /sensor line \(4096 px here\)/.test( ls.note ), ls && ls.note );
+    assert.strictEqual( checkNamed( checks, 'Native camera resolution' ), null );
+    assert.strictEqual( checkNamed( checks, 'Panorama aspect ratio' ), null );
+} );
+
+test( 'REGRESSION: notes built from pieces keep their separators', function () {
+    var future = flagsOf( { Make: 'Canon', Model: 'Canon EOS R5', DateTimeOriginal: '2099:01:01 10:00:00' } )
+        .filter( function ( f ) { return f.name === 'EXIF date in the future'; } )[ 0 ];
+    assert.ok( /year is 2099, in the future\./.test( future.note ), future.note );
+    var wide = flagsOf( { Make: 'Canon', Model: 'Canon EOS R5', LensModel: 'EF24-70mm f/2.8L II USM', FNumber: '14/10' } )
+        .filter( function ( f ) { return f.name === 'Aperture wider than the lens allows'; } )[ 0 ];
+    assert.ok( /f\/1\.4, wider than the lens/.test( wide.note ), wide.note );
+} );
+
+/* ---------------- the count, as the closer counts ---------------- */
+group( 'Count, the votes as fpc-archiver.js counts them' );
+
+function sig( user, day ) {
+    return ' --[[User:' + user + '|' + user + ']] ([[User talk:' + user + '|talk]]) 10:00, ' + day + ' May 2025 (UTC)';
+}
+var NOM_INFO = '[[File:Pic.jpg|400px]]\n*{{Info}} all by me' + sig( 'Nom', 1 ) + '\n';
+
+test( 'REGRESSION: a vote cast twice counts once, so the fifth day does not close it early', function () {
+    // Ten support lines from nine people. The old tally made it ten, the
+    // rules of the fifth day called it a clear winner and the vote buttons
+    // disappeared, while the closer counts nine and the voting goes on.
+    var lines = [];
+    for ( var i = 0; i < 9; i++ ) lines.push( '*{{Support}}' + sig( 'U' + i, 2 ) );
+    lines.push( '*{{s}} still a support' + sig( 'U0', 3 ) );
+    var wt = NOM_INFO + lines.join( '\n' );
+    assert.strictEqual( W.tallyVotes( wt ).support, 9 );
+    assert.strictEqual( W.checkFifthDayRule( wt, 6, {} ), null );
+    assert.deepStrictEqual( lib.Count.repeatVoters( wt, null, false ), [ 'U0' ] );
+} );
+
+test( 'REGRESSION: a vote cast in a reply counts, as FPCBot and the closer count it', function () {
+    var wt = NOM_INFO + '*{{Support}}' + sig( 'A', 2 ) + '\n*:I agree with A, {{s}}' + sig( 'B', 3 );
+    assert.strictEqual( W.tallyVotes( wt ).support, 2 );
+    assert.strictEqual( lib.report.nominationReport( wt, null, false ).support, 2 );
+} );
+
+test( 'REGRESSION: two votes on one line are two votes, each with its own signer', function () {
+    var wt = NOM_INFO + '*{{s}}' + sig( 'Famberhorst', 2 ) + '*{{s}}' + sig( 'Paramanu Sarkar', 3 ) + '\n' +
+        '*{{s}}' + sig( 'Paramanu Sarkar', 3 );
+    assert.strictEqual( W.tallyVotes( wt ).support, 2 );
+    assert.deepStrictEqual( lib.report.panelShape( 'Commons:Featured picture candidates/File:Pic.jpg', wt ).voters,
+        [ 'Famberhorst', 'Paramanu Sarkar' ] );
+} );
+
+test( 'REGRESSION: "per [[User:X]]" in a comment is not a vote by X', function () {
+    // The report took the first user link on a line for the voter.
+    var wt = NOM_INFO + '*{{Support}} per [[User:Xavier|Xavier]], fine' + sig( 'Yvonne', 2 );
+    assert.deepStrictEqual( lib.report.panelShape( 'Commons:Featured picture candidates/File:Pic.jpg', wt ).voters, [ 'Yvonne' ] );
+} );
+
+test( 'a delisting is counted with its own votes', function () {
+    var wt = '*{{Info}} reason' + sig( 'Nom', 1 ) + '\n*{{Delist}}' + sig( 'Nom', 1 ) + '\n*{{Delist}}' + sig( 'A', 2 ) +
+        '\n*{{Keep}}' + sig( 'B', 2 );
+    var t = W.tallyVotes( wt, true );
+    assert.strictEqual( t.delist, 2 );
+    assert.strictEqual( t.keep, 1 );
+    assert.strictEqual( t.support, 0 );
+    assert.strictEqual( lib.report.nominationReport( wt, null, true ).support, 2, 'the report weighs delist votes as its pro side' );
+} );
+
+test( 'REGRESSION: six delist votes and no keep are unanimous, not "contested (0S/6O)"', function () {
+    // The pattern sided {{Delist}} with the opposes, so the Red Panda
+    // delisting of November 2026 read as contested.
+    var lines = [ '*{{Info}} reason' + sig( 'Nom', 1 ) ];
+    for ( var i = 0; i < 6; i++ ) lines.push( '*{{Delist}}' + sig( 'D' + i, 2 + i ) );
+    var p = W.votePattern( lines.join( '\n' ), new Date( Date.UTC( 2025, 4, 1, 10, 0 ) ), true );
+    assert.strictEqual( p.s, 6 );
+    assert.strictEqual( p.o, 0 );
+    assert.strictEqual( p.label, 'unanimous' );
+    assert.strictEqual( p.delist, true );
+    var kept = W.votePattern( lines.join( '\n' ) + '\n*{{Keep}} still fine' + sig( 'K', 9 ), null, true );
+    assert.strictEqual( kept.label, 'contested' );
+    assert.strictEqual( kept.o, 1 );
+} );
+
+test( 'votes from blocked accounts: whose, why, and where the nomination stands without them', function () {
+    var lines = [];
+    for ( var i = 0; i < 6; i++ ) lines.push( '*{{Support}}' + sig( 'U' + i, 2 ) );
+    lines.push( '*{{Support}}' + sig( 'The NMI User', 2 ) );
+    for ( var j = 0; j < 3; j++ ) lines.push( '*{{Oppose}} crop' + sig( 'O' + j, 3 ) );
+    var wt = NOM_INFO + lines.join( '\n' );
+    var block = lib.Count.sockBlockOf( { name: 'The NMI User', blockid: 1, blockedby: 'Yann',
+        blockedtimestamp: '2026-10-30T20:04:36Z', blockreason: 'Abusing multiple accounts', blockpartial: false } );
+    var b = lib.Count.blockedVotes( wt, null, false, { 'The NMI User': block, U0: null } );
+    assert.deepStrictEqual( b.votes.map( function ( v ) { return v.signer; } ), [ 'The NMI User' ] );
+    assert.deepStrictEqual( b.without, { support: 6, oppose: 3, neutral: 0 } );
+    assert.strictEqual( lib.report.blockedVotesText( b, false ),
+        'The NMI User (support): blocked for abusing multiple accounts by Yann on 2026-10-30.\n' +
+        'Without it: 6 supports, 3 opposes, which needs 1 more support.\n' +
+        'Whether such votes count is for the closer to decide.' );
+    // A block for anything else says nothing about a vote cast before it.
+    assert.strictEqual( lib.Count.sockBlockOf( { name: 'X', blockid: 2, blockreason: 'Vandalism' } ), null );
+} );
+
+test( 'the vote report quotes the corpus its tables were computed on, and the tables are well formed', function () {
+    // Recomputed on 5 November 2026 over 2,872 closed nominations. A later
+    // update that changes the tables and not the sentences, or the other way
+    // round, would make the report state figures it was not computed on.
+    var src = fs.readFileSync( path.join( __dirname, '..', 'src', 'fpc-voter.js' ), 'utf8' );
+    var said = ( src.match( /(?:Compared with|stands against|over) (\d{1,3}(?:,\d{3})+) closed (?:nominations|ones)/g ) || [] )
+        .map( function ( m ) { return m.match( /\d{1,3}(?:,\d{3})+/ )[ 0 ]; } );
+    assert.ok( said.length >= 3, said.join( ' ' ) );
+    said.forEach( function ( n ) { assert.strictEqual( n, said[ 0 ], 'the corpus is quoted as ' + said.join( ' / ' ) ); } );
+    var outcome = src.slice( src.indexOf( 'var OUTCOME = {' ), src.indexOf( '};', src.indexOf( 'var OUTCOME = {' ) ) );
+    var cells = outcome.match( /'(\d{3})': (\d+)/g ) || [];
+    assert.ok( cells.length >= 25, cells.length + ' cells' );
+    cells.forEach( function ( c ) {
+        var m = c.match( /'([0-3])([0-3])([01])': (\d+)/ );
+        assert.ok( m && +m[ 4 ] <= 100, c );
+    } );
+    var pctl = JSON.parse( src.match( /var SUPPORT_PCTL = (\[[^;]+\]);/ )[ 1 ] );
+    pctl.forEach( function ( p, i ) {
+        if ( i ) assert.ok( p[ 0 ] > pctl[ i - 1 ][ 0 ] && p[ 1 ] >= pctl[ i - 1 ][ 1 ], 'SUPPORT_PCTL rises' );
+    } );
+} );
+
+test( 'the toolbar, the timeline and the report read votes through Count only', function () {
+    var src = fs.readFileSync( path.join( __dirname, '..', 'src', 'fpc-voter.js' ), 'utf8' );
+    assert.strictEqual( src.indexOf( 'REPORT_VOTE_RE' ), -1, 'the report\'s own vote reading is gone' );
+    assert.strictEqual( src.indexOf( 'REPORT_USER_RE' ), -1, 'and its first-link signer' );
+    [ 'tallyVotes: function', 'voteTimeline: function', 'function reportVotes(' ].forEach( function ( head ) {
+        var at = src.indexOf( head );
+        assert.ok( at > 0, head );
+        assert.ok( /Count\.(tally|counted)\(/.test( src.slice( at, at + 900 ) ), head + ' does not use Count' );
+    } );
+} );
+
 /* ---------------- who may vote ---------------- */
 group( 'Eligibility, the rule as the closer applies it' );
 

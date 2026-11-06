@@ -2425,6 +2425,91 @@ testAsync( 'locks are read only when one nomination is being closed', function (
     } );
 } );
 
+/* ---------------- the voter counts as the close does ---------------- */
+group( 'The voter\'s count is this file\'s count' );
+
+var VOTER = require( path.join( __dirname, '..', 'src', 'fpc-voter.js' ) );
+
+test( 'the voter counts every nomination of the corpus as the close does', function () {
+    // 58 real nominations of August to November 2026: each one on which the
+    // voter's old tally and the closer's count differed (a vote cast twice, a
+    // vote in a reply, a vote after day 9, two votes on one line), and some
+    // delistings, sets, alternatives and withdrawn ones. On all 840 of that
+    // period the two now agree; on 45 they did not, and on 9 the rules of the
+    // fifth day would have shown or hidden the vote buttons wrongly.
+    var corpus = JSON.parse( require( 'fs' ).readFileSync( path.join( __dirname, 'fpc-tally-corpus.json' ), 'utf8' ) );
+    var titles = Object.keys( corpus );
+    assert.ok( titles.length >= 50, titles.length + ' nominations' );
+    titles.forEach( function ( t ) {
+        var wt = corpus[ t ], delist = /\/removal\//.test( t );
+        var start = VOTER.Wikitext.votingStart( wt );
+        var line = E.resultLineIndex( wt );
+        var closer = V.countOnePerPerson( V.extractVoteRecords( wt, start, delist ).records.filter( function ( r ) {
+            return r.kind !== 'comment' && !r.late && r.signer && ( line === null || r.lineIndex <= line );
+        } ) );
+        assert.deepStrictEqual( VOTER.Count.tally( wt, start, delist ), closer, t );
+    } );
+} );
+
+test( 'the voter\'s copy of the vote reading is this file\'s, function by function', function () {
+    // The corpus can only show the cases it holds. The code itself is
+    // compared too, so a fix made in one file and not the other fails here.
+    var fs = require( 'fs' );
+    var mine = fs.readFileSync( path.join( __dirname, '..', 'src', 'fpc-archiver.js' ), 'utf8' );
+    var theirs = fs.readFileSync( path.join( __dirname, '..', 'src', 'fpc-voter.js' ), 'utf8' );
+    function body( src, head ) {
+        var at = src.indexOf( head );
+        assert.ok( at >= 0, head );
+        var lineStart = src.lastIndexOf( '\n', at ) + 1;
+        var indent = src.slice( lineStart, at );
+        var end = head.indexOf( 'function ' ) === 0 ?
+            src.indexOf( '\n' + indent + '}\n', at ) + indent.length + 3 :
+            src.indexOf( ';\n', at ) + 1;
+        return src.slice( at, end ).split( '\n' ).map( function ( l ) { return l.trim(); } ).join( '\n' );
+    }
+    [ 'isStruckAt', 'isVerbatimAt', 'classifyTemplate', 'signatureTail', 'extractSignerFromLine', 'canonUser',
+      'lineSignatureTime', 'voteSegments', 'readVoteSegment', 'extractVoteRecords', 'countOnePerPerson',
+      'resultLineIndex', 'sockBlockOf' ].forEach( function ( name ) {
+        var head = 'function ' + name + '(';
+        assert.strictEqual( body( theirs, head ), body( mine, head ), name + ' differs between the two files' );
+    } );
+    [ 'KEEP_TEMPLATE_RE', 'SIG_STAMP_SRC', 'SOCK_BLOCK_RE' ].forEach( function ( name ) {
+        var head = 'var ' + name + ' = ';
+        assert.strictEqual( body( theirs, head ), body( mine, head ), name + ' differs between the two files' );
+    } );
+} );
+
+testAsync( 'the voter reads blocks once per name, fifty at a time', function () {
+    var asked = [];
+    var names = [];
+    for ( var i = 0; i < 60; i++ ) names.push( 'Voter' + i );
+    var api = { get: function ( q ) {
+        asked.push( q.ususers.split( '|' ).length );
+        assert.strictEqual( q.usprop, 'blockinfo' );
+        return new Promise( function ( resolve ) {
+            setTimeout( function () {
+                resolve( { query: { users: q.ususers.split( '|' ).map( function ( n ) {
+                    return n === 'Voter7' ? { name: n, blockid: 9, blockedby: 'Yann', blockedtimestamp: '2026-10-30T20:03:54Z',
+                        blockreason: 'Abusing multiple accounts', blockpartial: false } : { name: n };
+                } ) } } );
+            }, 2 );
+        } );
+    } };
+    // Two nominations hydrate at once and share most of their voters.
+    return Promise.all( [
+        VOTER.report.readVoterBlocks( api, names.slice( 0, 55 ) ),
+        VOTER.report.readVoterBlocks( api, names.slice( 5, 60 ) )
+    ] ).then( function () {
+        assert.deepStrictEqual( asked, [ 50, 5, 5 ], 'each name is asked for once' );
+        var blocks = VOTER.report._voterBlocks();
+        assert.strictEqual( blocks.Voter7.by, 'Yann' );
+        assert.strictEqual( blocks.Voter8, null );
+        return VOTER.report.readVoterBlocks( api, [ 'Voter3', 'Voter59' ] );
+    } ).then( function () {
+        assert.strictEqual( asked.length, 3, 'nothing is asked for again' );
+    } );
+} );
+
 /* ---------------- summary ---------------- */
 // A test whose promise never settles leaves Node nothing to wait for, and it
 // exits with code 0 and no summary, which CI reads as a pass. Name the test

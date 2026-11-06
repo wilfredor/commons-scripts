@@ -551,6 +551,137 @@ A thorough review of the tool found a long list of defects. The ones closest to 
 * First releases. Describe the files first and upload them in a background queue, with presets, settings, the date and coordinates read from the photograph, and a check of each name against the title blacklist and against files deleted under it.
 """
 
+# The documentation of fpc-voter. It was kept on the wiki until November 2026,
+# so it has its own layout rather than the infobox of doc(); the --update run
+# keeps the wiki page equal to this text.
+PAGES['User:Wilfredor/fpc-voter'] = """== Overview ==
+
+'''fpc-voter''' is a browser userscript for [[Commons:Featured picture candidates|Featured picture candidates]] (FPC) participants. It adds Support / Oppose / Neutral / Question / Info / Comment / Request / Withdraw buttons under every nomination, so you vote and comment without scrolling, switching to edit mode, or copying the {{tl|Support}} template by hand. Multi-image (alternative) nominations get separate vote buttons per alt, and you can strike or change your own vote with one click.
+
+It also reads each candidacy for you: the tally as the closer will count it, a report comparing the nomination with the ones closed before it, and next to every nominated image a technical panel built from the file's metadata, with what the camera, the lens and the settings mean for the picture.
+
+* Source: [[User:Wilfredor/fpc-voter.js]], kept in the [https://gitlab.wikimedia.org/wilfredor2/commons-scripts commons-scripts repository] with its tests
+* Changes: [[User:Wilfredor/fpc-voter/Changelog]]
+* Companion script: [[User:Wilfredor/fpc-archiver]], which closes and archives the candidacies
+
+== Install ==
+
+Add this single line to your [[Special:MyPage/common.js|common.js]]:
+
+ mw.loader.load('/w/index.php?title=User:Wilfredor/fpc-voter.js&action=raw&ctype=text/javascript');
+
+Hard-refresh any FPC page after install or after a script update, {{key press|Ctrl|Shift|R}}.
+
+== What it does ==
+
+=== Vote / comment toolbar ===
+
+Appears at the bottom of every open nomination (right where votes accumulate). Eight buttons: Support / Oppose / Neutral / Question / Info / Comment / Request / Withdraw, and Delist / Keep on a delisting. Clicking one opens a small panel with an optional rationale textarea, validates a few things, then appends a properly-formatted vote line ({{code|* &#123;&#123;Support&#125;&#125; rationale --[[User:Wilfredor|Wilfredor]] ([[User talk:Wilfredor|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 17:30, 28 May 2026 (UTC)}}) to the nomination subpage. It writes only to the nomination subpage, only on a click, one edit at a time.
+
+=== Alternative-aware voting ===
+
+When the nomination has more than one image in the body:
+
+* Per-alt buttons appear in the toolbar (e.g., '''Support alt 2''', '''Oppose alt 2'''). The button is labelled with the alt slot and locks the saved template to {{tl|Support|alt 2}} so the closer can tally votes per alternative.
+* If you have already voted on alt 1, the alt-1 buttons disappear and only alt-2 stays visible: '''you can vote separately on each alternative.'''
+* The "vote" buttons hide entirely once every alt is covered by one of your votes.
+
+=== Edit my vote ===
+
+When you have a previous vote on the nom, an '''✏ Edit my vote''' button appears next to the "Already voted" badge. The panel offers four options:
+
+# Strike only: wraps your existing vote in <code>&lt;s&gt;</code>…<code>&lt;/s&gt;</code> and appends a striking-note signed with your timestamp.
+# Strike and re-vote as Support
+# Strike and re-vote as Oppose
+# Strike and re-vote as Neutral
+
+For multi-alt nominations the panel also offers an alt picker so the new vote targets a specific alternative. Both writes are idempotent: re-running on an already-struck line changes nothing.
+
+=== Pre-submit checks ===
+
+* '''Oppose rationale''': when you click Oppose, the script checks the rationale text for unhelpful canonical phrases ("I don't like it", "you can do better"), comparative-only opposes without naming an image issue, and politically-framed opposes that don't cite a visual or technical problem. If any pattern matches, you get a confirm dialog asking if you really want to submit ''as is''.
+* '''Nom-age check''': if the nomination was created less than 60 seconds before your vote, a confirm dialog asks whether you actually evaluated the image (the FPC rules require honest review, not reflex voting).
+* '''Already-voted detection''': the script scans the nom for your previous vote ''at any indent level'' (including {{tl|s}}-only confirmations buried in discussion threads) so you don't accidentally double-vote. A vote belongs to the user whose signature closes it, so "per [[User:Bob|Bob]]" in someone else's rationale is never taken as Bob's vote.
+
+=== Voting eligibility / role gating ===
+
+* Anonymous users are blocked (FPC requires a registered account).
+* Vote buttons (Support / Oppose / Neutral) hide unless your account is at least 10 days old and has at least 100 edits outside user and talk pages, as [[Commons:Featured picture candidates/rules#General rules|rule 4]] asks. [[User:Wilfredor/fpc-archiver|fpc-archiver]] applies the same rule when it closes a nomination, so the script never offers you a vote that the closer would strike. The nominator of the candidate may always vote. Your edits are counted once; after that the script remembers when your account qualified.
+* Role-restricted buttons hide automatically: Withdraw / Info only show if you're the nominator; Oppose / Neutral only show if you're not.
+* The "closed", "withdrawn", "FPXed", "FPDed" and 5th-day-rule states, and the end of the nine-day voting period, hide all vote buttons.
+
+=== Compact toolbar layout ===
+
+A single inline row under each nom: non-vote buttons (Comment / Question / Info / Request / Withdraw) live on the left, per-alt vote buttons on the right, and the "Already voted" badge + ✏ Edit-my-vote button appear once you've voted. Nothing is duplicated even on subpages with <code>====Alternative====</code> sub-headings.
+
+=== The count ===
+
+Next to every nomination the script shows how old it is, the tally so far and what it still needs. The tally is the one [[User:Wilfredor/fpc-archiver|fpc-archiver]] will use to close the nomination, read the same way, and the tests of both scripts check that they agree:
+
+* One vote per person, the last one cast: a vote cast twice counts once, so the 5th-day rule is not reached early.
+* Only signed votes count, cast before the result and before the voting period ended. Struck votes do not count; a vote placed in a reply does.
+* "per <nowiki>[[User:X]]</nowiki>" in somebody's comment is not a vote by X, and two votes pasted on one line keep their own signers.
+* On a delisting, Delist and Keep are counted the way Support and Oppose are on a nomination.
+
+A vote from an account blocked for sock puppetry (abusing multiple accounts, evading a block, long-term abuse) is marked with an amber badge. The vote report then names the vote, who blocked the account and when, and where the nomination stands without it. Whether such a vote counts is for the closer to decide.
+
+=== Vote report ===
+
+[[File:FPC voter user script on Wikimedia Commons, vote report.jpg|thumb|right|420px|The vote report of a candidate: age, tally, how large the reviewing panel is so far, and how often comparable nominations were promoted.]]
+
+The '''Vote report''' button compares the nomination with 2,872 closed nominations, counted the same way: how far it is from passing, how large the reviewing panel is so far, and how often nominations in the same position, at the same age, were promoted. It describes the nomination, not the reviewers.
+
+=== Technical panel ===
+
+[[File:FPC voter user script on Wikimedia Commons, technical panel.jpg|thumb|right|420px|The technical panel, read from the file metadata: camera and lens, capture settings, output size against the native resolution of the camera, authorship, use across the wikis and provenance.]]
+
+Next to every nominated image, read from the file's metadata and its description page:
+
+* '''Camera and sensor''': the body, its release year and a link to its Wikipedia article; the sensor size, crop factor and pixel pitch. Drones are recognised by the camera code their files carry (FC3582, L2D-20c and so on). Phones and cameras the script does not know get an approximate sensor, marked as such.
+* '''Lens''': the focal range and the apertures read from the lens name, any teleconverter named in it, and for the most used lenses a few facts such as the year, the macro magnification or the stabilisation.
+* '''Capture''': focal length, aperture, shutter and ISO, with the full-frame equivalents on a smaller sensor.
+* '''Shooting context''': how much light there was (EV), and what the settings mean for this camera and lens. Whether the photo was taken wide open, where lenses are softest and the corners above all, or how many stops down. From which aperture diffraction softens this sensor, which depends on its pixel size: about f/15 on a 61 MP full frame, only past f/22 on a 24 MP one. A long lens used below the 1/focal hand-holding speed, and an ISO that is high for the size of the sensor.
+* '''Output''': the pixel count against the camera's native resolution, which tells a crop or a downsized export from an upscale or an undisclosed stitch. The pixel-binned files of phones and drones (12 MP from a 48 MP sensor), the high-resolution modes of sensor-shift bodies, panoramas, scans and line-scan photographs are recognised for what they are.
+* '''When & where''', '''author''' (with how many featured pictures they have), '''educational value''' (use across the wikis), '''other assessments''' and '''provenance''' (colour space and software).
+
+The readiness pill sums up the automatic checks: description, source, author, date, categories, licence, coordinates for a place, and a resolution of at least 2 MP. It also flags EXIF that cannot be right: a date before the camera came out, an ISO or a shutter speed the body cannot reach, a focal length outside the lens's range, an aperture wider than the lens, a 35 mm equivalent that does not fit the sensor, or software known for generating images.
+
+'''Deep inspect''' measures the image itself: sharpness across the frame and in the corners, noise, exposure and the detail it actually resolves, and weighs each finding against the likely genre. A soft corner is fine on a 600 mm wildlife shot and a real weakness on an architecture nomination.
+
+== Reporting bugs ==
+
+Please open issues on my [[User talk:Wilfredor|talk page]] or on [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues GitLab]. Useful to include: the nomination subpage, the version the script names in the browser console when it starts ({{code|[fpc-voter] v…}}) and any console error visible in DevTools (F12).
+
+== Source ==
+
+The JavaScript lives at [[User:Wilfredor/fpc-voter.js]] and is developed in the [https://gitlab.wikimedia.org/wilfredor2/commons-scripts commons-scripts repository], where its tests run. It is uploaded by a Python helper that escapes wikitext brackets and tildes inside the script source so it doesn't accidentally tag pages or sign as me.
+
+== See also ==
+
+* [[User:Wilfredor/fpc-voter/Changelog]]: the changes you may notice, one entry per version
+* [[User:Wilfredor/fpc-archiver]]: the companion closing and archiving script
+* [[Commons:Featured picture candidates/rules]]: the rules the script implements
+
+[[Category:User scripts by Wilfredor|fpc-voter]]
+"""
+
+PAGES['User:Wilfredor/fpc-voter/Changelog'] = """The changes to [[User:Wilfredor/fpc-voter|FPC voter]] that you may notice, newest first, one entry per version. A version is one save of the script on Commons, and its number is that save's place in the [[Special:History/User:Wilfredor/fpc-voter.js|page history]]. From version 133 on, the script names its version in the browser console when it starts. Each entry links to the code of that version and to what changed in it. A new version reaches your browser after a hard reload, {{key press|Ctrl|Shift|R}}.
+
+== Version 133 ==
+6 November 2026 · [[Special:PermanentLink/1296666225|code]] · [[Special:Diff/1296168966/1296666225|changes]]
+* The tally under each nomination is counted as the closer counts it: one vote per person, signed, cast before the result and before the voting period ended, a vote in a reply included, and Delist and Keep on a delisting.
+* A vote from an account blocked for sock puppetry is marked with an amber badge, and the vote report says where the nomination stands without it; whether it counts is for the closer.
+* The vote report compares the nomination with 2,872 closed nominations, counted the same way.
+* The technical panel gives the right sensor for cameras it misread, among them the Fujifilm GFX, the Canon EOS M50 Mark II and EOS-1D X, the Nikon Z50 II, the Panasonic S5 II and FZ1000 II, the Sony RX compacts and the DJI drones, knows the cameras of this year's nominations and links each to its own Wikipedia article.
+* Shooting context says whether the photo was taken wide open or how many stops down, with which teleconverter, and from which aperture diffraction softens that particular sensor; the lens tooltip gives the focal range and apertures read from the lens name.
+* ISO is weighed by the size of the sensor, the hand-holding rule uses the crop factor when the camera does not record the 35 mm focal length, phone and drone files at their usual pixel-binned size are no longer called cropped, and line-scan photographs get a check of their own.
+
+== Versions 1 to 132 ==
+23 May 2026 to 5 November 2026 · [[Special:PermanentLink/1296168966|code]] · [[Special:History/User:Wilfredor/fpc-voter.js|history]]
+* First releases. Vote and comment buttons under every nomination, separate votes on each alternative, Edit my vote, the checks before a vote is saved, the technical panel next to each image (it came from fpc-archiver), the readiness pill and the vote report. The edit summaries in the page history say what each save changed.
+* Version 132 offers the vote buttons only to an account the closer will count: ten days old, with a hundred edits outside user and talk pages, as rule 4 asks.
+"""
+
 PAGES['User:Wilfredor/justReplace'] = doc(
     'justReplace',
     infobox('justReplace',
@@ -846,7 +977,6 @@ TAGS = {
 
 # Existing documentation pages that only need the category appended.
 APPEND_CATEGORY = {
-    'User:Wilfredor/fpc-voter': 'fpc-voter',
     'User:Wilfredor/fpc-archiver': 'fpc-archiver',
     'User:Wilfredor/webamp': 'webamp',
 }
