@@ -932,6 +932,32 @@ test( 'REGRESSION: notes built from pieces keep their separators', function () {
     assert.ok( /f\/1\.4, wider than the lens/.test( wide.note ), wide.note );
 } );
 
+test( 'REGRESSION: a slow shutter the image answers is a pass, without its "(warning)"', function () {
+    // As seen on Citerne souterraine d'Henchir Rougga.jpg: the note read
+    // "…before flagging. (warning) But the image measures exceptional detail…".
+    var entry = { readiness: { checks: [ { name: 'Possible motion blur', pass: false,
+        note: 'Shutter 1/5s at 17mm equivalent. Confirm with measured sharpness before flagging. (warning)' } ],
+        imageinfo: { width: 6000, height: 4000, commonmetadata: metaList( { Make: 'SONY', Model: 'ILCE-7RM5' } ) } } };
+    lib.engine.appendCanvasChecks( entry, { sharpness: 4058, meanLuminance: 110, contrast: 60, cast: 'neutral', saturation: 0.3,
+        castMagnitude: 0.01, clipLow: 0.001, clipHigh: 0.001, channelClipHigh: { r: 0, g: 0, b: 0 }, highlightCast: null } );
+    var c = checkNamed( entry.readiness.checks, 'Slow shutter (image still sharp)' );
+    assert.ok( c && c.pass, 'the sharp image settles the warning' );
+    assert.ok( /before flagging\. But the image measures/.test( c.note ) && !/\(warning\)/.test( c.note ), c.note );
+} );
+
+test( 'REGRESSION: the sentences the screenshots caught have their separators back', function () {
+    var src = fs.readFileSync( path.join( __dirname, '..', 'src', 'fpc-voter.js' ), 'utf8' );
+    [
+        [ /Deep inspection: ' \+ escapeAttr\( name \)/, 'the deep inspection title ("Deep inspection,Citerne…")' ],
+        [ /\? ', a real weakness for ' \+ gName/, 'the corner note ("(26%)a real weakness")' ],
+        [ /'✓ No image-quality issues, ' \+ sFailed\.length/, 'the FP-ready pill title ("issues,1 process")' ],
+        [ /\+ ', kept locally'/, 'a failed options save ("(code)kept locally")' ],
+        [ /\? ', pick one:' : ':'/, 'the wikitext editor label ("vote/commentpick one")' ],
+        [ /escapeAttr\( title \) \+ ', open the Wikipedia article"/, 'the sensor box tooltip' ],
+        [ /\+ ', so the image was enlarged beyond the sensor/, 'the upscaling note ("nativelythe image")' ]
+    ].forEach( function ( p ) { assert.ok( p[ 0 ].test( src ), p[ 1 ] ); } );
+} );
+
 /* ---------------- the count, as the closer counts ---------------- */
 group( 'Count, the votes as fpc-archiver.js counts them' );
 

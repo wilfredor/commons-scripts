@@ -1577,7 +1577,7 @@
                 saveBtn.disabled = false;
                 if ( mw && mw.notify ) mw.notify( 'FPC-Helper preferences saved.', { type: 'success' } );
             }, function ( code ) {
-                st.textContent = 'Save failed' + ( code ? ' (' + code + ')' : '' ) + 'kept locally';
+                st.textContent = 'Save failed' + ( code ? ' (' + code + ')' : '' ) + ', kept locally';
                 saveBtn.disabled = false;
             } );
         } );
@@ -3083,7 +3083,7 @@
         function render( lines, idxs ) {
             panel.innerHTML = '';
             var lab = document.createElement( 'div' ); lab.className = 'fpc-voter-label';
-            lab.textContent = 'Edit the actual wikitext of this vote/comment' + ( idxs.length > 1 ? 'pick one:' : ':' );
+            lab.textContent = 'Edit the actual wikitext of this vote/comment' + ( idxs.length > 1 ? ', pick one:' : ':' );
             panel.appendChild( lab );
             var sel = null;
             if ( idxs.length > 1 ) {
@@ -5082,7 +5082,7 @@
                 'repeating-linear-gradient(90deg,rgba(0,0,0,0.18) 0 1px,transparent 1px 3px);' +
             'box-shadow:inset 0 0 0 1px rgba(255,255,255,0.22),inset 0 -1px 0 1px rgba(0,0,0,0.35);';
         var url = sensorWikiUrl( sensor );
-        return '<a class="fpc-sensor-box" href="' + escapeAttr( url ) + '" target="_blank" rel="noopener" title="' + escapeAttr( title ) + 'open Wikipedia article">' +
+        return '<a class="fpc-sensor-box" href="' + escapeAttr( url ) + '" target="_blank" rel="noopener" title="' + escapeAttr( title ) + ', open the Wikipedia article">' +
             '<span class="fpc-sensor-box-active" style="' + innerStyle + '"></span>' +
             '</a>';
     }
@@ -7505,7 +7505,7 @@
             else { sparts.push( critPct.toFixed( 0 ) + '% of the frame carries crisp detail.' ); }
             if ( ratio < 0.35 ) {
                 if ( svt === 'good' ) svt = 'warn';
-                sparts.push( 'Corners are much softer than the centre (' + ( ratio * 100 ).toFixed( 0 ) + '%)' + ( /landscape|architecture|aerial/.test( ( C && C.genreKey ) || '' ) ? 'a real weakness for ' + gName + ', which is judged on edge-to-edge sharpness' : '' ) + '.' );
+                sparts.push( 'Corners are much softer than the centre (' + ( ratio * 100 ).toFixed( 0 ) + '%)' + ( /landscape|architecture|aerial/.test( ( C && C.genreKey ) || '' ) ? ', a real weakness for ' + gName + ', which is judged on edge-to-edge sharpness' : '' ) + '.' );
             } else if ( ratio > 0.7 ) { sparts.push( 'Sharpness holds up evenly from centre to corners.' ); }
             if ( ( svt !== 'good' ) && diffraction ) {
                 sparts.push( 'Some of this is diffraction at f/' + C.fnum + ' (past ~f/' + C.diffraction + ' for this sensor), physics, not technique.' );
@@ -7740,7 +7740,7 @@
         var fracTxt = ( effFraction * 100 ).toFixed( 0 ) + '%';
         if ( oversize ) {
             vt = 'bad';
-            parts.push( 'The file is ' + nominalMP.toFixed( 1 ) + ' MP but ' + escapeAttr( C.cameraLabel || ( C.make + ' ' + C.model ).trim() || 'this camera' ) + ' captures only ~' + camNative.toFixed( 0 ) + ' MP natively' + ( C.highResMp ? ' (' + C.highResMp + ' MP in pixel-shift)' : '' ) + 'the image was enlarged beyond the sensor, i.e. upscaled in software.' );
+            parts.push( 'The file is ' + nominalMP.toFixed( 1 ) + ' MP but ' + escapeAttr( C.cameraLabel || ( C.make + ' ' + C.model ).trim() || 'this camera' ) + ' captures only ~' + camNative.toFixed( 0 ) + ' MP natively' + ( C.highResMp ? ' (' + C.highResMp + ' MP in pixel-shift)' : '' ) + ', so the image was enlarged beyond the sensor, i.e. upscaled in software.' );
             parts.push( effFraction < 0.7 ? 'The frequency spectrum agrees: real detail only reaches ' + fracTxt + ' of Nyquist (~' + detailMP.toFixed( 1 ) + ' MP effective).' : 'Curiously the spectrum still shows detail to ' + fracTxt + ' of Nyquist, check whether it was upscaled then re-sharpened.' );
         } else if ( effFraction < 0.55 ) {
             vt = 'bad';
@@ -7777,7 +7777,7 @@
         modal.innerHTML =
             '<div class="fpc-deep-back"></div>' +
             '<div class="fpc-deep-card">' +
-                '<div class="fpc-deep-head"><span class="fpc-deep-title">🔬 Deep inspection,' + escapeAttr( name ) + '</span>' +
+                '<div class="fpc-deep-head"><span class="fpc-deep-title">🔬 Deep inspection: ' + escapeAttr( name ) + '</span>' +
                     '<button type="button" class="fpc-deep-x" title="Close">×</button></div>' +
                 '<div class="fpc-deep-tabs">' +
                     '<button type="button" data-tab="overview" class="on">Overview</button>' +
@@ -8096,24 +8096,27 @@
         // heuristic is almost certainly a false alarm (tripod, IS, flash, etc).
         var sharpEnough = m.sharpness >= 100;
         var verySharp = m.sharpness >= 250;
+        // A warning the measurement answers becomes a pass, so it also loses
+        // the "(warning)" the flag list put at the end of its note.
+        var settled = function ( note ) { return String( note || '' ).replace( / \(warning\)$/, '' ); };
         checks.forEach( function ( c ) {
             if ( c.name === 'Possible motion blur' && sharpEnough ) {
                 c.pass = true;
                 c.name = 'Slow shutter (image still sharp)';
-                c.note += ' But the image measures ' + sharpnessText( m.sharpness ) +
+                c.note = settled( c.note ) + ' But the image measures ' + sharpnessText( m.sharpness ) +
                     ', so a tripod, stabilisation or flash likely held it steady.';
             }
             if ( c.name === 'Very high ISO' && m.contrast > 50 && verySharp ) {
                 c.pass = true;
                 c.name = 'High ISO (image still clean)';
-                c.note += ' But the image measures ' + sharpnessText( m.sharpness ) + ' and contrasty, so noise reduction was likely effective.';
+                c.note = settled( c.note ) + ' But the image measures ' + sharpnessText( m.sharpness ) + ' and contrasty, so noise reduction was likely effective.';
             }
             // 1. Diffraction warning + canvas sharpness
             if ( c.name === 'Diffraction-limited aperture' ) {
                 if ( m.sharpness >= 150 ) {
                     c.pass = true;
                     c.name = 'Stopped-down but sharp';
-                    c.note += ' The image measures ' + sharpnessText( m.sharpness ) + ', so diffraction is not a problem here.';
+                    c.note = settled( c.note ) + ' The image measures ' + sharpnessText( m.sharpness ) + ', so diffraction is not a problem here.';
                 } else if ( m.sharpness < 60 ) {
                     c.pass = false;
                     c.name = 'Diffraction softness confirmed';
@@ -8796,7 +8799,7 @@
                 // Only fixups, no quality defects → keep the neutral OK palette.
                 pill.classList.add( 'fpc-archiver-ready-ok' );
                 pill.textContent = '✓ FP-ready · ' + sFailed.length + ' fixup' + ( sFailed.length > 1 ? 's' : '' );
-                pill.title = '✓ No image-quality issues,' + sFailed.length + ' process/metadata fixup' +
+                pill.title = '✓ No image-quality issues, ' + sFailed.length + ' process/metadata fixup' +
                     ( sFailed.length > 1 ? 's' : '' ) + '. Click for details.';
             } else {
                 // Severity-weighted colour from QUALITY fails only; critical ×2.
@@ -11367,7 +11370,7 @@
             // Engine core exposed for the Node smoke test (the moved analysis engine).
             engine: { runChecks: runChecks, buildExifSummary: buildExifSummary, buildTechVerdict: buildTechVerdict, classifyGenre: classifyGenre, genreForImage: genreForImage, genreTechniqueFlags: genreTechniqueFlags, focalEquivConsistency: focalEquivConsistency, extractAuthor: extractAuthor, userAliases: userAliases, fpSearchQuery: fpSearchQuery, fpSearchQueries: fpSearchQueries, exifNumber: exifNumber, classifyCamera: classifyCamera, expectedMpForCamera: expectedMpForCamera, lensInfo: lensInfo, detectGallery: detectGallery, exifQualityFlags: exifQualityFlags, brandOf: brandOf, cameraLimits: cameraLimits,
                 sensorSpecs: sensorSpecs, cameraReleaseYear: cameraReleaseYear, pixelPitchUm: pixelPitchUm,
-                lensSpecFromName: lensSpecFromName, apertureContext: apertureContext },
+                lensSpecFromName: lensSpecFromName, apertureContext: apertureContext, appendCanvasChecks: appendCanvasChecks },
             constants: { SCRIPT_VERSION: SCRIPT_VERSION, VOTING_DAYS: VOTING_DAYS, MIN_MEGAPIXELS: MIN_MEGAPIXELS, ELIGIBLE_DAYS: ELIGIBLE_DAYS, ELIGIBLE_EDITS: ELIGIBLE_EDITS,
                 LONG_STANDING_EDITS: LONG_STANDING_EDITS, LONG_STANDING_DAYS: LONG_STANDING_DAYS },
             thanks: { enumerateSupporters: enumerateSupporters, resolveRev: resolveRev,

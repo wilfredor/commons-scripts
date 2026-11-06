@@ -149,9 +149,9 @@ PAGES['User:Wilfredor/commons-batch-uploader'] = doc(
     'commons-batch-uploader',
     infobox('commons-batch-uploader',
             'Describe a batch of files first, upload them in a background queue',
-            '[[User:Wilfredor|Wilfredor]]', 'Experimental', '2026-10-23',
-            SHOT % ('Batch upload user script on Wikimedia Commons, metadata form.jpg',
-                    'The form of one queued file')),
+            '[[User:Wilfredor|Wilfredor]]', 'Experimental', '2026-11-05',
+            SHOT % ('Batch upload user script on Wikimedia Commons, queue with one file.png',
+                    'A file in the list, waiting for its description')),
     """== Overview ==
 
 '''commons-batch-uploader''' is an alternative to [[Special:UploadWizard]] for large \
@@ -170,6 +170,17 @@ still typing.
 
 [[File:Batch upload user script on Wikimedia Commons, copying metadata down the queue.jpg|thumb|center|600px|Copying the metadata of one file down the queue, one checkbox per field]]
 
+== Opening it ==
+
+[[File:Batch upload user script on Wikimedia Commons, sidebar link.png|thumb|right|200px|The link in the sidebar, after Upload file]]
+
+Once installed, the tool is one click away: '''Batch upload''' sits right after Upload file in the sidebar, and [[Special:UploadWizard|UploadWizard]] gains a button under its file picker, '''Batch upload, describe first, upload in the background'''. Both open [[Special:BlankPage/batch-upload]], the page the tool works on. Its first screen asks only for the files: drop them, or whole folders, into the box, or pick them with '''Select files'''.
+{{clear}}
+<gallery widths="360px" heights="240px">
+File:Batch upload user script on Wikimedia Commons, button in UploadWizard.png|The button under UploadWizard's file picker
+File:Batch upload user script on Wikimedia Commons, empty batch.png|The first screen: files or whole folders go into the box
+</gallery>
+
 == What it does that UploadWizard does not ==
 
 These four are what the tool says on its own first screen, and they are the reasons to use it rather than [[Special:UploadWizard]]:
@@ -187,6 +198,17 @@ panel is remembered, so the files in it are found again by themselves the next t
 files picked one at a time are matched back to their metadata by name, size and \
 modification date, and the bar at the top offers to find them in a folder in one \
 dialog rather than asking for three hundred files again.
+
+== Describing a file ==
+
+[[File:Batch upload user script on Wikimedia Commons, queue with one file.png|thumb|right|400px|A file in the list: its name on Commons, its preset, whether it has been sent, and what it still needs]]
+
+Each file is a row of the list, with its thumbnail, its name on Commons, the preset it carries, whether it has been sent yet, and what it still needs before it can be published. The pencil opens its form, which asks first for what changes from one file to the next: the name on Commons, the description in as many languages as you like, the categories, what the file depicts, and the date, read from the photograph. The description template, source, author, licence, location, other information and any further parameter of the template are behind one toggle, '''··· Source, author, licence, location, other information''', which stays as you leave it for every file. '''Edit code''' describes the file with the wikitext of its page instead, and going back to '''Fields''' reads that page into them. '''Save as preset''' keeps the fields for the next batch.
+{{clear}}
+<gallery widths="360px" heights="250px">
+File:Batch upload user script on Wikimedia Commons, form.png|The form as it opens, with what changes from one file to the next
+File:Batch upload user script on Wikimedia Commons, form with every field.png|The same form with every field shown
+</gallery>
 
 == Describing a batch of small batches ==
 
@@ -226,6 +248,31 @@ that file carries and pressing it offers the others, under that row, so giving o
 file a preset in a queue of three hundred is not a drag across the whole list. A \
 preset can still be dragged onto a file, and pressing one in the bar applies it to \
 everything ticked.
+
+== Presets ==
+
+[[File:Batch upload user script on Wikimedia Commons, new preset.png|thumb|right|320px|A new preset: its name and the fields it gives a file]]
+
+A preset is a set of metadata with a name, such as "Museo Alejandro Otero" or "Scanned book, PD-old", for the files of one subject. '''Presets…''' lists them and makes new ones. A preset can carry the description template, a description and its language, categories, source, author, licence, location, date and other information. The preset marked Default is what every new file starts with. A preset is given to a file from the tag beside its name or by dragging it onto the file, and to every ticked file from the bar. The presets are kept on <code>User:''you''/commons-batch-uploader-presets.json</code>.
+{{clear}}
+
+== Settings ==
+
+[[File:Batch upload user script on Wikimedia Commons, settings.png|thumb|center|800px|The settings: presets, licence templates, what you want to see, and what is sent, in what order, and what is kept]]
+
+'''Settings''' opens four cards:
+
+* '''Your metadata presets''': the presets, which of them is the Default, a new one, or all of them as JSON.
+* '''Your licence templates''': what the licence box offers. The ones that come with the tool are yours to rename or remove, the one marked Default is the licence a new file gets, and "Another template…" always stays, for a licence that is not on the list.
+* '''What you want to see''': the theme; the language a description starts in, which is that of the Default preset and follows your interface language when left empty; whether source, author, licence and the rest are always shown; the categories this batch already uses, as buttons; descriptions in alphabetical order of language; a caption in each language, taken from the description; the Depicts field; nearby subjects with no image; and a running log of everything the tool does.
+* '''What is sent, in what order, and what is kept''': how much to send in one request, taking files off the list once they are published, sending the files as soon as they are added, publishing them in the order they are listed, and keeping a copy of the files in this browser.
+
+[[File:Batch upload user script on Wikimedia Commons, request size setting.png|thumb|right|300px|How much to send in one request]]
+
+Sending up to 32 MB at a time is the fastest. Measured against Commons, a 24 MB photograph took 24.5 seconds in one request and 30.8 seconds in five, so each extra request costs about a second and a half; the price is that a failure part way through sends more again, so on a connection that drops, 10 MB or 5 MB is safer. Sending the files as soon as they are added puts them in your own upload stash on Commons, which is private to you, before they are described: nothing is published by it, and a file already sent never has to be found on this computer again. Keeping a copy in this browser lets a batch carry on after the tab is closed or the computer is turned off; each copy is deleted the moment its file is published, and no more than half the space the browser offers is used.
+
+The settings are kept as JSON on <code>User:''you''/commons-batch-uploader-settings.json</code>, which '''Edit this page as JSON''' opens.
+{{clear}}
 
 == What changed ==
 
@@ -574,9 +621,17 @@ Hard-refresh any FPC page after install or after a script update, {{key press|Ct
 
 == What it does ==
 
+[[File:FPC voter user script on Wikimedia Commons, nomination with technical panel.png|thumb|center|900px|A nomination with the script running. Above the image: its age, the tally and what it still needs, the FP-ready pill and the Vote report button. Beside it, the technical panel. Under the votes, the vote toolbar and the pattern of the votes so far. The photograph is [[:File:Citerne souterraine d'Henchir Rougga.jpg]] by [[User:Skander zarrad|Skander zarrad]].]]
+
 === Vote / comment toolbar ===
 
-Appears at the bottom of every open nomination (right where votes accumulate). Eight buttons: Support / Oppose / Neutral / Question / Info / Comment / Request / Withdraw, and Delist / Keep on a delisting. Clicking one opens a small panel with an optional rationale textarea, validates a few things, then appends a properly-formatted vote line ({{code|* &#123;&#123;Support&#125;&#125; rationale --[[User:Wilfredor|Wilfredor]] ([[User talk:Wilfredor|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 17:30, 28 May 2026 (UTC)}}) to the nomination subpage. It writes only to the nomination subpage, only on a click, one edit at a time.
+[[File:FPC voter user script on Wikimedia Commons, More menu and quick critiques.png|thumb|right|360px|The More menu of the toolbar, with the quick critiques that go into a comment. Behind it, a delisting with its Delist and replace and Keep buttons.]]
+
+Appears at the bottom of every open nomination (right where votes accumulate): Support, Weak support, Oppose, Weak oppose and Neutral, and a '''··· More''' menu with Question, Comment and Request, plus Info and Withdraw for the nominator. On a delisting the votes are Delist and replace and Keep. Clicking one opens a small panel with an optional rationale textarea, validates a few things, then appends a properly-formatted vote line ({{code|* &#123;&#123;Support&#125;&#125; rationale --[[User:Wilfredor|Wilfredor]] ([[User talk:Wilfredor|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 17:30, 28 May 2026 (UTC)}}) to the nomination subpage. It writes only to the nomination subpage, only on a click, one edit at a time.
+
+The More menu also offers '''quick critiques''': {{tl|OE}}, {{tl|UE}}, {{tl|CA}}, {{tl|OOF}}, {{tl|Dust}}, {{tl|Bad crop}}, {{tl|Overprocessed}}, {{tl|Oversaturated}} and {{tl|White balance}}. They go into a comment, where you add your own words to them.
+
+Next to the buttons a badge sums up the votes so far: ''building'', ''low engagement'' (fewer than three votes), ''unanimous'' (five supports or more and no oppose), ''rapid unanimous'' (the same within two days of the start) or ''contested'' (at least one oppose), with the count of each side.
 
 === Alternative-aware voting ===
 
@@ -612,7 +667,7 @@ For multi-alt nominations the panel also offers an alt picker so the new vote ta
 
 === Compact toolbar layout ===
 
-A single inline row under each nom: non-vote buttons (Comment / Question / Info / Request / Withdraw) live on the left, per-alt vote buttons on the right, and the "Already voted" badge + ✏ Edit-my-vote button appear once you've voted. Nothing is duplicated even on subpages with <code>====Alternative====</code> sub-headings.
+A single inline row under each nom: the vote buttons (one set per alternative), the ··· More menu for everything else, and the pattern badge. The "Already voted" badge and the ✏ Edit my vote button appear once you've voted. Nothing is duplicated even on subpages with <code>====Alternative====</code> sub-headings.
 
 === The count ===
 
@@ -633,8 +688,6 @@ The '''Vote report''' button compares the nomination with 2,872 closed nominatio
 
 === Technical panel ===
 
-[[File:FPC voter user script on Wikimedia Commons, technical panel.jpg|thumb|right|420px|The technical panel, read from the file metadata: camera and lens, capture settings, output size against the native resolution of the camera, authorship, use across the wikis and provenance.]]
-
 Next to every nominated image, read from the file's metadata and its description page:
 
 * '''Camera and sensor''': the body, its release year and a link to its Wikipedia article; the sensor size, crop factor and pixel pitch. Drones are recognised by the camera code their files carry (FC3582, L2D-20c and so on). Phones and cameras the script does not know get an approximate sensor, marked as such.
@@ -644,9 +697,47 @@ Next to every nominated image, read from the file's metadata and its description
 * '''Output''': the pixel count against the camera's native resolution, which tells a crop or a downsized export from an upscale or an undisclosed stitch. The pixel-binned files of phones and drones (12 MP from a 48 MP sensor), the high-resolution modes of sensor-shift bodies, panoramas, scans and line-scan photographs are recognised for what they are.
 * '''When & where''', '''author''' (with how many featured pictures they have), '''educational value''' (use across the wikis), '''other assessments''' and '''provenance''' (colour space and software).
 
-The readiness pill sums up the automatic checks: description, source, author, date, categories, licence, coordinates for a place, and a resolution of at least 2 MP. It also flags EXIF that cannot be right: a date before the camera came out, an ISO or a shutter speed the body cannot reach, a focal length outside the lens's range, an aperture wider than the lens, a 35 mm equivalent that does not fit the sensor, or software known for generating images.
+=== Readiness checks ===
 
-'''Deep inspect''' measures the image itself: sharpness across the frame and in the corners, noise, exposure and the detail it actually resolves, and weighs each finding against the likely genre. A soft corner is fine on a 600 mm wildlife shot and a real weakness on an architecture nomination.
+[[File:FPC voter user script on Wikimedia Commons, readiness checks.png|thumb|right|420px|The checks behind the FP-ready pill: here one possible issue, a missing depicts statement with a button that suggests one, and thirteen checks passed. The photograph is [[:File:Citerne souterraine d'Henchir Rougga.jpg]] by [[User:Skander zarrad|Skander zarrad]].]]
+
+The FP-ready pill above the image sums up the automatic checks, and a click on it lists them, each with what it found: description, source, author, date, categories, licence, coordinates for a place, a depicts statement (with a button that suggests one from the categories), and a resolution of at least 2 MP. They also flag EXIF that cannot be right: a date before the camera came out, an ISO or a shutter speed the body cannot reach, a focal length outside the lens's range, an aperture wider than the lens, a 35 mm equivalent that does not fit the sensor, or software known for generating images. A warning the image itself answers is turned into a pass: a slow shutter on a picture that measures sharp says that a tripod or stabilisation held it.
+
+The pill reads '''✓ FP-ready''' when nothing is wrong with the image, with the count of fixups the file page still needs (a gallery line, a depicts statement). Otherwise it shows '''⚠''' and the number of image-quality issues, and the top of the technical panel names the main one.
+
+=== Hover zoom ===
+
+[[File:FPC voter user script on Wikimedia Commons, hover zoom at 100 percent.png|thumb|right|360px|The hover zoom shows the image at 100% under the pointer. The photograph is [[:File:Citerne souterraine d'Henchir Rougga.jpg]] by [[User:Skander zarrad|Skander zarrad]].]]
+
+Pointing at a nominated image opens a round loupe with that part of the image at 100%, the size at which sharpness and noise are judged, without opening the file. {{key press|Esc}} switches it off and on, and the options can hide it.
+
+{{clear}}
+=== Deep inspection ===
+
+<gallery widths="320px" heights="320px">
+File:FPC voter user script on Wikimedia Commons, deep inspection.png|The Overview tab: the score, what it is weighed against, the concerns left and one line per measurement.
+File:FPC voter user script on Wikimedia Commons, deep inspection, exposure.png|The Exposure tab: clipped shadows marked in blue, and the histogram of the three channels.
+</gallery>
+
+'''Deep inspect''', under the technical panel, measures the image itself, on a copy of up to 4096 pixels from the server, and opens its findings in six tabs:
+
+* '''Overview''': a composite technical-quality score out of 10, computed from the measurements and not an aesthetic rating (composition is left out), the genre, camera, lens and settings the findings are weighed against, and the concerns that remain for that type of photograph.
+* '''ELA''': error level analysis, which can point at pasted or retouched areas but can never clear an image.
+* '''Sharpness''': how much of the frame is critically sharp, and the corners against the centre.
+* '''Exposure''': clipped highlights marked in red and blocked shadows in blue on the image, and the histogram.
+* '''Noise''': noise in the shadows and flat areas, JPEG blocking and fringing.
+* '''Resolution''': the detail the image really resolves against its pixel count, which tells a soft or upscaled file from a sharp one.
+
+Each finding is weighed against the likely genre: a soft corner is fine on a 600 mm wildlife shot and a real weakness on an architecture nomination, and the same holds for noise at a high ISO or a shallow depth of field. They are hints of where to look at 100%, not verdicts.
+
+=== Options ===
+
+[[File:FPC voter user script on Wikimedia Commons, options.png|thumb|right|200px|The options, opened from the ⚙ button.]]
+
+The '''⚙''' button at the bottom right of the page opens the options: a dark, light or automatic theme, the accent colour, the text size, the width of the technical panel, which parts to show (the technical panel, the FP-ready pill, the hover zoom, the help icons, the animations), which vote buttons to show, and which sections of the technical panel. '''Hide past votes until hover''' blurs the other votes of each nomination until you point at them, so you can judge the image before you see how others voted.
+
+'''Save''' keeps the options on a page of your own, <code>User:''you''/fpc-voter.json</code>, so they follow you to any browser; '''Reset''' brings back the defaults.
+{{clear}}
 
 == Reporting bugs ==
 
@@ -666,6 +757,11 @@ The JavaScript lives at [[User:Wilfredor/fpc-voter.js]] and is developed in the 
 """
 
 PAGES['User:Wilfredor/fpc-voter/Changelog'] = """The changes to [[User:Wilfredor/fpc-voter|FPC voter]] that you may notice, newest first, one entry per version. A version is one save of the script on Commons, and its number is that save's place in the [[Special:History/User:Wilfredor/fpc-voter.js|page history]]. From version 133 on, the script names its version in the browser console when it starts. Each entry links to the code of that version and to what changed in it. A new version reaches your browser after a hard reload, {{key press|Ctrl|Shift|R}}.
+
+== Version 134 ==
+6 November 2026 · [[Special:PermanentLink/1296937112|code]] · [[Special:Diff/1296666225/1296937112|changes]]
+* Notes that ran two pieces together read as sentences again: the deep inspection title, the corner note under Sharpness, the tooltip of the FP-ready pill, the note on an upscaled file, the label of the wikitext editor, the tooltip of the sensor box and a failed save of the options.
+* A warning the image itself answers, such as a slow shutter on a photograph that measures sharp, no longer keeps "(warning)" in its note once it has turned into a pass.
 
 == Version 133 ==
 6 November 2026 · [[Special:PermanentLink/1296666225|code]] · [[Special:Diff/1296168966/1296666225|changes]]

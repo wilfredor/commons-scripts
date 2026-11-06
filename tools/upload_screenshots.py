@@ -16,6 +16,8 @@ DATE = "2026-08-25"
 
 CREDIT = ("The photograph in the screenshot is the uploader's own file "
           "[[:File:Cesta Indigena, Museo Paranaense, Curitiba.jpg]].")
+# For a photograph of the uploader's that is not on Commons (yet).
+OWN = "The photograph in it is the uploader's own work."
 
 FILES = [
     ("batch-uploader-fields.jpg",
@@ -65,6 +67,127 @@ FILES = [
      "resolution of the camera, authorship and provenance read from the file "
      "metadata."),
 
+    # The FPC voter as of version 133, November 2026.
+    ("fpc-voter-nomination.png",
+     "FPC voter user script on Wikimedia Commons, nomination with technical panel.png",
+     "Screenshot of the FPC voter user script on a featured picture candidate "
+     "page on Wikimedia Commons. Above the image are the age of the nomination, "
+     "its tally and what it still needs, the FP-ready pill and the Vote report "
+     "button. Beside it is the technical panel read from the file metadata: "
+     "camera and sensor, lens, capture settings, shooting context (how far the "
+     "lens was stopped down and from which aperture diffraction softens this "
+     "sensor), likely genre, output size against the native resolution, when "
+     "and where, author, educational value, other assessments and provenance. "
+     "Under the votes is the vote toolbar with the pattern of the votes so far."),
+
+    ("fpc-voter-deep-inspection.png",
+     "FPC voter user script on Wikimedia Commons, deep inspection.png",
+     "Screenshot of the deep inspection of the FPC voter user script on "
+     "Wikimedia Commons, Overview tab: a composite technical-quality score "
+     "computed from the measurements, the genre, camera, lens and settings it "
+     "is weighed against, the concerns that remain for this type of "
+     "photograph, and one line per measurement (exposure, sharpness, noise and "
+     "compression, resolution, error level analysis)."),
+
+    ("fpc-voter-deep-exposure.png",
+     "FPC voter user script on Wikimedia Commons, deep inspection, exposure.png",
+     "Screenshot of the Exposure tab of the deep inspection of the FPC voter "
+     "user script on Wikimedia Commons: the image with its clipped shadows "
+     "marked in blue, and the histogram of the three colour channels."),
+
+    ("fpc-voter-more-menu.png",
+     "FPC voter user script on Wikimedia Commons, More menu and quick critiques.png",
+     "Screenshot of the vote toolbar of the FPC voter user script on Wikimedia "
+     "Commons with its More menu open: Question, Comment and Request, and the "
+     "quick critiques that are added to a comment (overexposed, underexposed, "
+     "chromatic aberration, out of focus, dust spots, bad crop, overprocessed, "
+     "oversaturated, white balance). Behind it is a delisting candidate with "
+     "its tally and its Delist and replace and Keep buttons."),
+
+    ("fpc-voter-loupe.png",
+     "FPC voter user script on Wikimedia Commons, hover zoom at 100 percent.png",
+     "Screenshot of the hover zoom (loupe) of the FPC voter user script on "
+     "Wikimedia Commons. It shows the part of the nominated image under the "
+     "pointer at 100%, the size at which reviewers judge sharpness and noise."),
+
+    ("fpc-voter-readiness.png",
+     "FPC voter user script on Wikimedia Commons, readiness checks.png",
+     "Screenshot of the readiness checks of the FPC voter user script on "
+     "Wikimedia Commons, opened from the FP-ready pill of a featured picture "
+     "candidate: one possible issue (no depicts statement, with a button that "
+     "suggests one from the categories) and thirteen checks passed, among them "
+     "the description, source, author, date and categories of the file page, "
+     "the licence, the native camera resolution, a slow shutter reconciled "
+     "with the measured sharpness, and the white balance."),
+
+    ("fpc-voter-options.png",
+     "FPC voter user script on Wikimedia Commons, options.png",
+     "Screenshot of the options of the FPC voter user script on Wikimedia "
+     "Commons, opened from its gear button: theme, accent colour, text size, "
+     "width of the technical panel, which parts to show, which vote buttons "
+     "to show and which sections of the technical panel, with Reset and Save."),
+
+    # The batch uploader as of version 208, November 2026.
+    ("batch-uploader-sidebar.png",
+     "Batch upload user script on Wikimedia Commons, sidebar link.png",
+     "Screenshot of the Participate menu of the Wikimedia Commons sidebar with "
+     "the Batch upload link that the Batch upload user script adds after "
+     "Upload file."),
+
+    ("batch-uploader-uploadwizard.png",
+     "Batch upload user script on Wikimedia Commons, button in UploadWizard.png",
+     "Screenshot of the Upload step of UploadWizard on Wikimedia Commons with "
+     "the button the Batch upload user script adds under the file picker: "
+     "Batch upload, describe first, upload in the background."),
+
+    ("batch-uploader-empty.png",
+     "Batch upload user script on Wikimedia Commons, empty batch.png",
+     "Screenshot of the Batch upload user script on Wikimedia Commons before "
+     "any file is added: the box to select files or drop files and whole "
+     "folders, Presets and Settings."),
+
+    ("batch-uploader-queue.png",
+     "Batch upload user script on Wikimedia Commons, queue with one file.png",
+     "Screenshot of the Batch upload user script on Wikimedia Commons with one "
+     "file in the list: the Publish, Rename, Presets and Settings buttons, the "
+     "count of files that still need a description, and the row of the file "
+     "with its thumbnail, its name on Commons, its preset, its state and its "
+     "buttons. " + OWN),
+
+    ("batch-uploader-form.png",
+     "Batch upload user script on Wikimedia Commons, form.png",
+     "Screenshot of the form of one file in the Batch upload user script on "
+     "Wikimedia Commons, as it opens: the name on Commons, the description "
+     "and its language, the categories, what the file depicts and the date, "
+     "with the other fields behind one toggle. " + OWN),
+
+    ("batch-uploader-form-full.png",
+     "Batch upload user script on Wikimedia Commons, form with every field.png",
+     "Screenshot of the form of one file in the Batch upload user script on "
+     "Wikimedia Commons with every field shown: name, description, "
+     "categories, depicts, date, description template, source, author, "
+     "licence, location, other information and further parameters of the "
+     "description template. " + OWN),
+
+    ("batch-uploader-new-preset.png",
+     "Batch upload user script on Wikimedia Commons, new preset.png",
+     "Screenshot of the form that creates a metadata preset in the Batch "
+     "upload user script on Wikimedia Commons: its name, description "
+     "template, description, categories, source, author, licence, "
+     "description language, location, date and other information."),
+
+    ("batch-uploader-settings.png",
+     "Batch upload user script on Wikimedia Commons, settings.png",
+     "Screenshot of the settings of the Batch upload user script on Wikimedia "
+     "Commons: the metadata presets, the licence templates, what you want to "
+     "see, and what is sent, in what order, and what is kept."),
+
+    ("batch-uploader-request-size.png",
+     "Batch upload user script on Wikimedia Commons, request size setting.png",
+     "Screenshot of the setting of the Batch upload user script on Wikimedia "
+     "Commons that chooses how much is sent in one request: up to 32 MB, up "
+     "to 10 MB or 5 MB at a time."),
+
     ("promotion-filer.png",
      "Promotion filer user script on Wikimedia Commons, Quality Images run.png",
      "Screenshot of the promotion filer user script on Wikimedia Commons. The "
@@ -85,19 +208,43 @@ DATE_OF = {
     "Promotion filer user script on Wikimedia Commons, Quality Images run.png":
         "2026-09-27",
 }
+for _local, _title, _desc in FILES:
+    if _local.endswith(".png") and _local.startswith(("fpc-voter-", "batch-uploader-")):
+        DATE_OF[_title] = "2026-11-06"
+
+# A screenshot that shows somebody else's photograph is a derivative of it: it
+# names the photograph and its author and carries the photograph's licence
+# next to the screenshot one. File on Commons, author, licence template, name.
+CITERNE = ("Citerne souterraine d'Henchir Rougga.jpg", "Skander zarrad",
+           "cc-by-sa-4.0", "CC BY-SA 4.0")
+PHOTO_IN = {
+    "FPC voter user script on Wikimedia Commons, nomination with technical panel.png": CITERNE,
+    "FPC voter user script on Wikimedia Commons, deep inspection.png": CITERNE,
+    "FPC voter user script on Wikimedia Commons, deep inspection, exposure.png": CITERNE,
+    "FPC voter user script on Wikimedia Commons, hover zoom at 100 percent.png": CITERNE,
+    "FPC voter user script on Wikimedia Commons, readiness checks.png": CITERNE,
+}
 
 
 def page_text(description, title=None):
+    photo = PHOTO_IN.get(title)
+    source, licence = "{{own}}", "{{Wikimedia-screenshot}}\n"
+    if photo:
+        fname, author, tpl, name = photo
+        description += (" The photograph shown is [[:File:%s]] by [[User:%s|%s]], "
+                        "licensed under %s." % (fname, author, author, name))
+        source = "{{own}}, showing [[:File:%s]]" % fname
+        licence += "{{%s|1=Wilfredor (screenshot), %s (photograph)}}\n" % (tpl, author)
     return (
         "=={{int:filedesc}}==\n"
         "{{Information\n"
         "|description={{en|1=" + description + "}}\n"
         "|date=" + DATE_OF.get(title, DATE) + "\n"
-        "|source={{own}}\n"
+        "|source=" + source + "\n"
         "|author=[[User:Wilfredor|Wilfredor]]\n"
         "}}\n\n"
         "=={{int:license-header}}==\n"
-        "{{Wikimedia-screenshot}}\n\n"
+        + licence + "\n"
         + CATS + "\n"
     )
 
