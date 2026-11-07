@@ -533,7 +533,17 @@
             var raw;
             try { raw = decodeURIComponent( hrefPart ); }
             catch ( e ) { raw = hrefPart; }
-            if ( /^File:/.test( raw ) ) return 'Commons:Featured picture candidates/' + raw;
+            // Without an [edit] link (logged out, or section editing turned
+            // off in the preferences) only the file is known. A delisting
+            // lives under removal/, and says so in its heading, which the
+            // form that opens one writes as "[[:File:X]] (delist)"
+            // (Template:FPCdelistNewPreload). Read as a nomination, the Red
+            // Panda delisting pointed at a page that does not exist
+            // (7 November 2026). Spaces, as the [edit] link gives the title.
+            if ( /^File:/.test( raw ) ) {
+                return 'Commons:Featured picture candidates/' +
+                    ( /\(\s*delist\b/i.test( head.textContent || '' ) ? 'removal/' : '' ) + raw.replace( /_/g, ' ' );
+            }
         }
         return null;
     }
@@ -1868,6 +1878,32 @@
         return kind === 'support' ? 'delist' : kind === 'oppose' ? 'keep' : kind;
     }
 
+    // The words of a result. FPCBot's DelistCandidate writes
+    // FPC-delist-results-…, with delist=, keep= and delisted= where a
+    // nomination has support=, oppose= and featured=, and ends the heading
+    // with "delisted" or "not delisted" (fix_heading).
+    function resultWords( entry ) {
+        var d = !!( entry && entry.isDelist );
+        return {
+            yes: d ? 'delisted' : 'featured',
+            no: d ? 'not delisted' : 'not featured',
+            flag: d ? 'delisted' : 'featured',
+            pro: d ? 'delist' : 'support',
+            con: d ? 'keep' : 'oppose',
+            template: d ? 'FPC-delist-results-' : 'FPC-results-'
+        };
+    }
+
+    // A count as the panels show it, "8S · 1O · 0N", or on a delisting
+    // "8 delist · 1 keep · 0 neutral", where an S and an O would name votes
+    // nobody cast.
+    function tallyText( entry, t ) {
+        if ( entry && entry.isDelist ) {
+            return t.support + ' delist · ' + t.oppose + ' keep · ' + t.neutral + ' neutral';
+        }
+        return t.support + 'S · ' + t.oppose + 'O · ' + t.neutral + 'N';
+    }
+
     // A delist-and-replace nomination. FPCBot (is_delist_and_replace) knows one
     // by a second full-size image or by a vote template of its own, and leaves
     // both the count and the work to a person.
@@ -2373,10 +2409,13 @@
     }
 
     // FPCBot's numbers in its unreviewed result, or null.
+    // On a delisting they are delist= and keep=, and read as support= and
+    // oppose= they were none.
     function botTally( entry ) {
         var u = entry && entry.unreviewed && entry.unreviewed.params;
         if ( !u ) return null;
-        return { support: parseInt( u.support, 10 ) || 0, oppose: parseInt( u.oppose, 10 ) || 0,
+        var w = resultWords( entry );
+        return { support: parseInt( u[ w.pro ], 10 ) || 0, oppose: parseInt( u[ w.con ], 10 ) || 0,
             neutral: parseInt( u.neutral, 10 ) || 0 };
     }
 
@@ -2494,9 +2533,7 @@
             bits.push( 'delist and replace, counted by hand' );
         } else if ( entry.verdict.result !== 'leave open' ) {
             badge.classList.add( 'fpc-archiver-badge-expired' );
-            // FPCBot closes a delisting, not this script, so the badge says
-            // what the rules give rather than offering a close.
-            bits.push( ( delist ? 'result → ' : 'ready to close → ' ) + entry.verdict.result );
+            bits.push( 'ready to close → ' + entry.verdict.result );
         } else if ( entry.ageDays !== null ) {
             badge.classList.add( 'fpc-archiver-badge-open' );
             bits.push( Math.max( 0, ( VOTING_DAYS - entry.ageDays ) ).toFixed( 1 ) + 'd remaining' );
@@ -2544,16 +2581,20 @@
         // otherwise compute. Stops a parallel quota-recompute or an inner
         // re-render from surfacing a second-trigger button on top of the
         // panel that is already running the same work.
-        // A delisting is closed by FPCBot and confirmed by hand. All three
-        // buttons run the work of a nomination, and the close refused a
-        // delisting only after it had been offered.
+        // A delisting is closed and confirmed with its own result template
+        // (see doClose), and FPCBot parks it from there. Two are left to a
+        // person, as FPCBot leaves them: delist and replace, which nobody
+        // counts by machine, and a withdrawn delisting, which FPCBot moves
+        // to the log by itself.
         // A nomination a Confirm found changed since the page was loaded is
         // not offered again until a reload shows what changed.
-        var open = !entry.actionInProgress && !entry.isDelist && !entry.changedSinceLoad;
+        var delistable = !entry.isDelist || ( !entry.delistAndReplace && !entry.cancelled );
+        var open = !entry.actionInProgress && delistable && !entry.changedSinceLoad;
         // Archive shows only for noms that have a result template (manually
         // closed, awaiting FPCBot) AND haven't been archived in this session
         // yet. Once archived, every step is idempotent so re-running is safe,
         // but visually surfacing the button again would just confuse.
+        // Never on a delisting: Archive runs the parking of a promotion.
         var hasResultTpl = !!entry.wikitext && /\{\{\s*FPC-results-reviewed\b/i.test( entry.wikitext );
         return {
             // Close is hidden for any nom that ALREADY has a result template,
@@ -2585,7 +2626,7 @@
             '<div class="fpc-archiver-info"><i>These votes will be struck (with attribution preserved) when the nomination is closed via this script. ' +
             'Those of blocked or locked accounts are struck only if the closer leaves them unticked in the Close panel.</i></div>' +
             '<button type="button" class="fpc-archiver-cancel">Close</button>';
-        entry.head.parentNode.insertBefore( panel, entry.head.nextSibling );
+        openPanelUnder( entry, panel );
         panel.querySelector( '.fpc-archiver-cancel' ).addEventListener( 'click', function () { panel.remove(); } );
     }
 
@@ -2611,9 +2652,10 @@
     function readyForAutoClose( n ) {
         if ( n.status !== 'loaded' ) return false;
         if ( n.alreadyClosed ) return false;
-        // A delisting is FPCBot's to close (see renderBadge). Before it was
-        // told apart, one with no support votes went into the bulk close as
-        // "not featured" from its fifth day.
+        // A delisting is closed from its own panel, where the closer sees the
+        // delist and keep votes before a picture loses its star. Before it
+        // was told apart, one with no support votes went into the bulk close
+        // as "not featured" from its fifth day.
         if ( n.isDelist ) return false;
         if ( n.verdict.result === 'leave open' ) return false;
         // With alternatives, which version won and by how many votes is the
@@ -2671,7 +2713,7 @@
         var panel = document.createElement( 'div' );
         panel.className = 'fpc-archiver-panel';
         panel.innerHTML = '<div class="fpc-archiver-status">Loading…</div>';
-        entry.head.parentNode.insertBefore( panel, entry.head.nextSibling );
+        openPanelUnder( entry, panel );
         setActionInProgress( entry, true );
         loadNom( entry, api ).then( function () {
             if ( entry.status !== 'loaded' ) {
@@ -2692,7 +2734,7 @@
         var panel = document.createElement( 'div' );
         panel.className = 'fpc-archiver-panel';
         panel.innerHTML = '<div class="fpc-archiver-status">Loading…</div>';
-        entry.head.parentNode.insertBefore( panel, entry.head.nextSibling );
+        openPanelUnder( entry, panel );
         setActionInProgress( entry, true );
         var loadPromise = ( entry.status === 'loaded' && entry.wikitext )
             ? Promise.resolve()
@@ -2717,7 +2759,7 @@
         var panel = document.createElement( 'div' );
         panel.className = 'fpc-archiver-panel';
         panel.innerHTML = '<div class="fpc-archiver-status">Loading…</div>';
-        entry.head.parentNode.insertBefore( panel, entry.head.nextSibling );
+        openPanelUnder( entry, panel );
         setActionInProgress( entry, true );
         var loadPromise = ( entry.status === 'loaded' && entry.wikitext )
             ? Promise.resolve()
@@ -2777,7 +2819,8 @@
         return readWikitext( entry.nomPage, api ).then( function ( fresh ) {
             var refusal = !fresh.exists ? 'vanished' :
                 fresh.text === loadedText ? '' :
-                /\{\{\s*FPC-results-reviewed\b/i.test( fresh.text ) ? 'reviewed' : 'changed';
+                new RegExp( '\\{\\{\\s*' + resultWords( entry ).template + 'reviewed\\b', 'i' ).test( fresh.text ) ?
+                    'reviewed' : 'changed';
             if ( refusal ) {
                 var err = new Error( CONFIRM_REFUSALS[ refusal ] );
                 err.code = refusal;
@@ -2810,12 +2853,15 @@
      * @param {Object} mine The votes that count, {support, oppose, neutral}
      * @param {Object[]} invalid judgeRecords().invalid
      * @param {string[]} repeats Voters with more than one vote (tallyVotes)
-     * @param {string} botResult 'featured' or 'not featured'
+     * @param {string} botResult 'featured' or 'not featured', on a delisting
+     *  'delisted' or 'not delisted'
+     * @param {boolean} [delist] A delisting, whose words those are
      * @return {Object} {same, result, flips, problems: [{who, kind, reason, decision}]}
      */
-    function confirmCheck( bot, mine, invalid, repeats, botResult ) {
+    function confirmCheck( bot, mine, invalid, repeats, botResult, delist ) {
         var same = bot.support === mine.support && bot.oppose === mine.oppose && bot.neutral === mine.neutral;
-        var result = votesPass( mine ) ? 'featured' : 'not featured';
+        var words = resultWords( { isDelist: !!delist } );
+        var result = votesPass( mine ) ? words.yes : words.no;
         var problems = ( invalid || [] ).map( function ( x ) {
             return { who: x.signer, kind: x.kind, reason: x.reason, decision: !!x.decision };
         } ).concat( ( repeats || [] ).map( function ( name ) {
@@ -2826,8 +2872,8 @@
 
     function showConfirmCheck( panel, check, bar, submit, entry, api, counts, status, judged ) {
         var mine = entry.filteredTally || { support: 0, oppose: 0, neutral: 0 };
-        var c = confirmCheck( counts, mine, judged.invalid, entry.tally && entry.tally.repeatVoters, status );
-        var fmt = function ( t ) { return t.support + 'S · ' + t.oppose + 'O · ' + t.neutral + 'N'; };
+        var c = confirmCheck( counts, mine, judged.invalid, entry.tally && entry.tally.repeatVoters, status, entry.isDelist );
+        var fmt = function ( t ) { return tallyText( entry, t ); };
         if ( c.same && !c.problems.length ) {
             check.innerHTML = '✓ Voters checked: the votes that count match FPCBot\'s count (' + fmt( mine ) + ').';
             return;
@@ -2852,24 +2898,28 @@
         // closer's call. Nothing is written until its Apply.
         review.addEventListener( 'click', function () { renderCloser( panel, entry, api ); } );
         bar.insertBefore( review, submit );
-        submit.textContent = c.same ? '✓ Confirm & archive' : '✓ Confirm FPCBot\'s count anyway';
+        submit.textContent = c.same ? confirmLabel( entry ) : '✓ Confirm FPCBot\'s count anyway';
+    }
+
+    // Confirm archives a nomination too. A delisting it only confirms, and
+    // FPCBot parks it (see showDelistHandover).
+    function confirmLabel( entry ) {
+        return entry && entry.isDelist ? '✓ Confirm' : '✓ Confirm & archive';
     }
 
     function renderConfirmer( panel, entry, api ) {
         var wt = entry.wikitext || '';
+        var words = resultWords( entry );
         if ( !entry.unreviewed ) {
-            panel.innerHTML = '<div class="fpc-archiver-error">No {{FPC-results-unreviewed}} template in this nom.</div>';
+            panel.innerHTML = '<div class="fpc-archiver-error">No {{' + words.template +
+                'unreviewed}} template in this nom.</div>';
             return;
         }
         var u = entry.unreviewed.params || {};
-        var fp = ( u.featured || '' ).toLowerCase();
-        var status = ( fp === 'yes' ) ? 'featured' : 'not featured';
-        var galleryLink = u.gallery || extractGalleryFromResultTemplate( wt );
-        var counts = {
-            support: parseInt( u.support, 10 ) || 0,
-            oppose:  parseInt( u.oppose,  10 ) || 0,
-            neutral: parseInt( u.neutral, 10 ) || 0
-        };
+        var fp = ( u[ words.flag ] || '' ).toLowerCase();
+        var status = ( fp === 'yes' ) ? words.yes : words.no;
+        var galleryLink = entry.isDelist ? '' : u.gallery || extractGalleryFromResultTemplate( wt );
+        var counts = botTally( entry );
 
         panel.innerHTML = '';
         var head = document.createElement( 'div' );
@@ -2881,9 +2931,13 @@
         info.className = 'fpc-archiver-info';
         info.innerHTML =
             "<b>FPCBot's verdict:</b> <code>" + status + '</code>' +
-            '<br><b>Bot tally:</b> ' + counts.support + 'S · ' + counts.oppose + 'O · ' + counts.neutral + 'N' +
-            '<br><b>Gallery:</b> ' + ( galleryLink ? '<code>' + galleryLink + '</code>' : '<i>(none)</i>' ) +
-            '<br><small>Click <b>Confirm &amp; archive</b> to rewrite the bot\'s {{FPC-results-unreviewed}} as a signed {{FPC-results-reviewed}}, update the heading, and run the full 9-step parking procedure.</small>';
+            '<br><b>Bot tally:</b> ' + tallyText( entry, counts ) +
+            ( entry.isDelist ?
+                '<br><small>Click <b>Confirm</b> to rewrite the bot\'s {{FPC-delist-results-unreviewed}} as a signed ' +
+                    '{{FPC-delist-results-reviewed}} and update the heading. FPCBot parks it at its next run.</small>' :
+                '<br><b>Gallery:</b> ' + ( galleryLink ? '<code>' + galleryLink + '</code>' : '<i>(none)</i>' ) +
+                '<br><small>Click <b>Confirm &amp; archive</b> to rewrite the bot\'s {{FPC-results-unreviewed}} as a signed ' +
+                    '{{FPC-results-reviewed}}, update the heading, and run the full 9-step parking procedure.</small>' );
         panel.appendChild( info );
 
         var bar = document.createElement( 'div' );
@@ -2891,7 +2945,7 @@
         var submit = document.createElement( 'button' );
         submit.type = 'button';
         submit.className = 'fpc-archiver-submit fpc-archiver-submit-confirm';
-        submit.textContent = '✓ Confirm & archive';
+        submit.textContent = confirmLabel( entry );
         var cancel = document.createElement( 'button' );
         cancel.type = 'button';
         cancel.className = 'fpc-archiver-cancel';
@@ -2919,11 +2973,11 @@
             check.innerHTML = '<i>Checking the voters…</i>';
             checkNominationVoters( entry, api ).then( function ( judged ) {
                 submit.disabled = false;
-                submit.textContent = '✓ Confirm & archive';
+                submit.textContent = confirmLabel( entry );
                 showConfirmCheck( panel, check, bar, submit, entry, api, counts, status, judged );
             }, function ( e ) {
                 submit.disabled = false;
-                submit.textContent = '✓ Confirm & archive';
+                submit.textContent = confirmLabel( entry );
                 check.innerHTML = '⚠ The voters could not be checked (' +
                     escapeAttr( ( e && e.message ) || 'network error' ) +
                     '). Confirming writes FPCBot\'s count unchecked.';
@@ -2947,7 +3001,13 @@
             submit.disabled = true; submit.textContent = 'Saving…';
             cancel.disabled = true;
             // Build the converted template. ~~~~ expands server-side on save.
-            var lines = [
+            var lines = entry.isDelist ? [
+                '{{FPC-delist-results-reviewed',
+                '|delist=' + counts.support,
+                '|keep=' + counts.oppose,
+                '|neutral=' + counts.neutral,
+                '|delisted=' + ( status === 'delisted' ? 'yes' : 'no' )
+            ] : [
                 '{{FPC-results-reviewed',
                 '|support=' + counts.support,
                 '|oppose=' + counts.oppose,
@@ -2955,7 +3015,7 @@
                 '|featured=' + ( status === 'featured' ? 'yes' : 'no' )
             ];
             if ( galleryLink ) lines.push( '|gallery=' + galleryLink );
-            if ( u.alternative ) lines.push( '|alternative=' + u.alternative );
+            if ( u.alternative && !entry.isDelist ) lines.push( '|alternative=' + u.alternative );
             lines.push( '|sig=--' + '~' + '~~' + '~' );
             lines.push( '}}' );
             var newTemplate = lines.join( '' );
@@ -2963,15 +3023,28 @@
             newText = updateHeadingLine( newText, status );
 
             var summary = "Confirming FPCBot's auto-close as " + status +
-                ' (' + counts.support + 's/' + counts.oppose + 'o/' + counts.neutral + 'n)' +
+                ' (' + ( entry.isDelist ?
+                    counts.support + ' delist/' + counts.oppose + ' keep/' + counts.neutral + ' neutral' :
+                    counts.support + 's/' + counts.oppose + 'o/' + counts.neutral + 'n' ) + ')' +
                 ' via [[User:Wilfredor/fpc-archiver.js|fpc-archiver]]';
             saveConfirmedResult( entry, wt, newText, summary, api ).then( function () {
                 var stale = panel.querySelector( '.fpc-archiver-confirm-problem' );
                 if ( stale ) stale.remove();
                 entry.wikitext = newText;
                 entry.alreadyClosed = true;
-                entry.reviewed = findResultTemplate( newText, 'FPC-results-reviewed' );
+                entry.reviewed = findResultTemplate( newText, words.template + 'reviewed' );
                 entry.unreviewed = null;
+                if ( entry.isDelist ) {
+                    info.style.display = 'none';
+                    check.style.display = 'none';
+                    removeBar( bar );
+                    showDelistHandover( panel, status );
+                    setActionInProgress( entry, false );
+                    renderBadge( entry );
+                    mw.notify( 'Confirmed: ' + entry.nomPage + ' ' + status + '. FPCBot parks it at its next run.',
+                        { type: 'success' } );
+                    return;
+                }
                 renderBadge( entry );
                 // See doSaveClose: renderBadge here would surface the Archive
                 // button during the post-close sequence that's about to run
@@ -3035,6 +3108,14 @@
                     entry.lastRevTime = e.fresh.timestamp;
                     analyse( entry );
                     renderBadge( entry );
+                    if ( entry.isDelist ) {
+                        // There is no Archive for a delisting: FPCBot parks
+                        // it from the result that is there now.
+                        showProblem( 'A reviewed result was saved on this delisting after the page was loaded, ' +
+                            'so nothing was written. FPCBot parks it from that result.' );
+                        submit.textContent = confirmLabel( entry );
+                        return;
+                    }
                     showProblem( e.message );
                     var arc = submit.cloneNode( false );
                     arc.className = 'fpc-archiver-submit fpc-archiver-submit-archive';
@@ -3053,7 +3134,7 @@
                     entry.changedSinceLoad = true;
                     renderBadge( entry );
                     showProblem( e.message );
-                    submit.textContent = '✓ Confirm & archive';
+                    submit.textContent = confirmLabel( entry );
                     return;
                 }
                 showProblem( 'Confirm failed: ' + ( ( e && e.message ) || e ) );
@@ -3177,7 +3258,8 @@
         var t = entry.tally;
         var v = entry.verdict;
         var dateStr = new Date().toISOString().slice( 0, 10 );
-        var suggested = v.result === 'leave open' ? 'featured' : v.result;
+        var words = resultWords( entry );
+        var suggested = v.result === 'leave open' ? words.yes : v.result;
         panel.innerHTML = '';
         var head = document.createElement( 'div' );
         head.className = 'fpc-archiver-head';
@@ -3189,13 +3271,15 @@
         // With alternatives every vote belongs to one version, and the count
         // above is all of them added together. Count each version from the
         // votes under its image, leaving out the ones already found invalid.
-        var images = entry.isSet ? [] : alternativeImageLines( entry.wikitext || '' );
+        // A delisting the panel is offered for has one picture (see
+        // headingActions).
+        var images = entry.isSet || entry.isDelist ? [] : alternativeImageLines( entry.wikitext || '' );
         var hasAlts = images.length > 1;
         // Over FPCBot's result, reached from the Confirm panel when the bot's
         // count and the checked one differ, the Result follows the votes that
         // count rather than the bot's featured= flag.
         if ( entry.unreviewed && !hasAlts && !entry.cancelled && entry.filteredTally ) {
-            suggested = votesPass( entry.filteredTally ) ? 'featured' : 'not featured';
+            suggested = votesPass( entry.filteredTally ) ? words.yes : words.no;
         }
         var versionTally = {};
         if ( hasAlts ) {
@@ -3206,7 +3290,7 @@
             } ), images, firstSignedLineOf( entry.wikitext ) );
         }
         var votesLine = '<b>My tally' + ( hasAlts ? ' (whole page, every version)' : '' ) + ':</b> ' +
-            t.support + 'S · ' + t.oppose + 'O · ' + t.neutral + 'N';
+            tallyText( entry, t );
         // Votes cast outside a top-level bullet, or mid-sentence in a reply, are
         // counted but named here. They are the ones a closer most often wants to
         // look at with their own eyes, and until now they were counted silently.
@@ -3217,7 +3301,7 @@
         if ( loose.length ) {
             votesLine += '<br><b>Counted from a sub-thread, please check:</b> ' +
                 loose.map( function ( r ) {
-                    return escapeAttr( ( r.signer || '?' ) + ' (' + r.kind + ', line ' + ( r.lineIndex + 1 ) + ')' );
+                    return escapeAttr( ( r.signer || '?' ) + ' (' + kindWord( entry, r.kind ) + ', line ' + ( r.lineIndex + 1 ) + ')' );
                 } ).join( ', ' );
         }
         var discrepancy = null;
@@ -3226,9 +3310,8 @@
             // Missing params in the bot template → treat as 0 (otherwise
             // NaN propagates through the delta math and the panel always
             // flags a spurious discrepancy).
-            var us = parseInt( u.support, 10 ) || 0;
-            var uo = parseInt( u.oppose, 10 )  || 0;
-            var un = parseInt( u.neutral, 10 ) || 0;
+            var ub = botTally( entry );
+            var us = ub.support, uo = ub.oppose, un = ub.neutral;
             // Compare tallies. The script's count is authoritative for the
             // numbers it would write, including sub-thread / informal votes
             // FPCBot misses. A divergence almost always means the bot OR the
@@ -3239,14 +3322,13 @@
                 discrepancy = { deltaS: deltaS, deltaO: deltaO, deltaN: deltaN, u: u };
             }
             var botLine = '<b>Bot tally (unreviewed):</b> ' +
-                us + 'S · ' + uo + 'O · ' + un + 'N · featured=' + u.featured;
+                tallyText( entry, ub ) + ' · ' + words.flag + '=' + escapeAttr( u[ words.flag ] || '' );
             if ( discrepancy ) {
+                var signed = function ( n ) { return ( n >= 0 ? '+' : '' ) + n; };
                 botLine = '<span class="fpc-archiver-discrepancy">⚠ ' + botLine +
                     ' &nbsp;&nbsp;<b>Δ vs my tally:</b> ' +
-                    ( deltaS >= 0 ? '+' : '' ) + deltaS + 'S · ' +
-                    ( deltaO >= 0 ? '+' : '' ) + deltaO + 'O · ' +
-                    ( deltaN >= 0 ? '+' : '' ) + deltaN + 'N' +
-                    'REVIEW the discussion before applying</span>';
+                    tallyText( entry, { support: signed( deltaS ), oppose: signed( deltaO ), neutral: signed( deltaN ) } ) +
+                    ', REVIEW the discussion before applying</span>';
             } else {
                 botLine += ' <i>(matches my tally)</i>';
             }
@@ -3255,7 +3337,7 @@
         info.innerHTML =
             votesLine +
             '<br><b>Age:</b> ' + ( entry.ageDays !== null ? entry.ageDays.toFixed( 1 ) + ' days' : '(unknown)' ) +
-            '<br><b>Suggested:</b> <code>' + v.result + '</code>,' + v.reason +
+            '<br><b>Suggested:</b> <code>' + v.result + '</code>, ' + v.reason +
             ( entry.cancelled ? '<br><b>Cancelled:</b> ' + entry.cancelled : '' ) +
             '<br><b>Uploader detected:</b> ' + ( entry.uploader || '(unknown)' );
         panel.appendChild( info );
@@ -3298,7 +3380,8 @@
         var form = document.createElement( 'div' );
         form.className = 'fpc-archiver-form';
         var galleryRow = '';
-        if ( !entry.gallery && !( entry.unreviewed && entry.unreviewed.params.gallery ) ) {
+        // A delisting goes in no gallery.
+        if ( !entry.isDelist && !entry.gallery && !( entry.unreviewed && entry.unreviewed.params.gallery ) ) {
             galleryRow = '<label><b>Gallery</b> <small>(no `gallery=` detected in nom; required if featured)</small>:<br>' +
                 '<input type="text" class="fpc-archiver-gallery-input" placeholder="Places/Architecture/Bridges#Germany" size="60"></label>';
         }
@@ -3349,13 +3432,18 @@
                     } ).join( '; ' ) + '</div></div>';
             }
         }
+        // A delisting is delisted or not. Withdrawn ones are FPCBot's, and
+        // FPX and FPD are for nominations.
+        var choices = entry.isDelist ?
+            [ [ 'delisted', 'delisted (loses its star)' ], [ 'not delisted', 'not delisted (stays featured)' ] ] :
+            [ [ 'featured', 'featured (promoted)' ], [ 'not featured', 'not featured' ], [ 'withdrawn', 'withdrawn' ],
+                [ 'FPXed', 'FPXed' ], [ 'FPDed', 'FPDed' ] ];
         form.innerHTML =
             '<label><b>Result:</b> <select class="fpc-archiver-result">' +
-                '<option value="featured"' + ( suggested === 'featured' ? ' selected' : '' ) + '>featured (promoted)</option>' +
-                '<option value="not featured"' + ( suggested === 'not featured' ? ' selected' : '' ) + '>not featured</option>' +
-                '<option value="withdrawn"' + ( suggested === 'withdrawn' ? ' selected' : '' ) + '>withdrawn</option>' +
-                '<option value="FPXed"' + ( suggested === 'FPXed' ? ' selected' : '' ) + '>FPXed</option>' +
-                '<option value="FPDed"' + ( suggested === 'FPDed' ? ' selected' : '' ) + '>FPDed</option>' +
+                choices.map( function ( c ) {
+                    return '<option value="' + c[ 0 ] + '"' + ( suggested === c[ 0 ] ? ' selected' : '' ) + '>' +
+                        c[ 1 ] + '</option>';
+                } ).join( '' ) +
             '</select></label>' +
             altRow +
             votesRow +
@@ -3400,11 +3488,11 @@
             var sel = panel.querySelector( '.fpc-archiver-result' );
             if ( !sel ) return;
             if ( hasAlts ) {
-                sel.value = votesPass( votesFromFields() ) ? 'featured' : 'not featured';
+                sel.value = votesPass( votesFromFields() ) ? words.yes : words.no;
             } else if ( checkedTally() ) {
                 // A single picture follows the checked count once there is one,
                 // with or without the votes the closer decides on.
-                sel.value = votesPass( checkedTally() ) ? 'featured' : 'not featured';
+                sel.value = votesPass( checkedTally() ) ? words.yes : words.no;
             }
         }
         // The votes that count as the panel stands: with the votes of blocked
@@ -3452,8 +3540,9 @@
             preview.innerHTML =
                 '<b>Will write:</b>' +
                 '<br><b>Result:</b> <code>' + snap.manualResult + '</code>' +
-                '<br><b>Gallery:</b> ' + ( gallery ? '<code>' + escapeAttr( gallery ) + '</code>' : '<i>(none)</i>' ) +
-                '<br><b>Votes:</b> ' + tallyForPreview.support + 'S · ' + tallyForPreview.oppose + 'O · ' + tallyForPreview.neutral + 'N' +
+                ( entry.isDelist ? '' :
+                    '<br><b>Gallery:</b> ' + ( gallery ? '<code>' + escapeAttr( gallery ) + '</code>' : '<i>(none)</i>' ) ) +
+                '<br><b>Votes:</b> ' + tallyText( entry, tallyForPreview ) +
                 ( hasAlts ? ( anyEdited() ? ' <i>(as you corrected them)</i>' : ' <i>(under the selected image)</i>' ) : '' ) +
                 ( ( !entry.isSet && altFiles.length > 1 ) ? '<br><b>Selected alternative:</b> ' + altText : '' ) +
                 '<br><b>Template:</b> <code style="word-break:break-all; font-size:0.85em;">' + escapeAttr( tpl ) + '</code>';
@@ -3553,6 +3642,12 @@
         var entry = opts.entry;
         var t = opts.useUnreviewedTally || opts.filteredTally || entry.tally;
         var result = opts.manualResult || entry.verdict.result;
+        // The template FPCBot's DelistCandidate writes, reviewed. A plain
+        // delisting has one picture, so neither a gallery nor an alternative.
+        if ( entry.isDelist ) {
+            return '{{FPC-delist-results-reviewed|delist=' + t.support + '|keep=' + t.oppose +
+                '|neutral=' + t.neutral + '|delisted=' + ( result === 'delisted' ? 'yes' : 'no' ) + '|sig=~~~~}}';
+        }
         var featured = result === 'featured' ? 'yes' : 'no';
         var params = [
             'support=' + t.support,
@@ -3578,13 +3673,14 @@
     function updateHeadingLine( wt, result ) {
         // Append ", featured" or ", not featured" to the first === ... === heading.
         // Treat any non-'featured' (withdrawn/FPXed/FPDed/not featured) as 'not featured'.
-        var keyword = result === 'featured' ? 'featured' : 'not featured';
+        // A delisting's are "delisted" and "not delisted", as FPCBot writes them.
+        var keyword = /^(?:featured|delisted|not delisted)$/.test( result ) ? result : 'not featured';
         var headRe = /^(\s*===\s*)(.*?)(\s*===\s*)$/m;
         var m = wt.match( headRe );
         if ( !m ) return wt;
         var title = m[ 2 ].trim();
         // Strip any existing ", featured"/", not featured" suffix
-        title = title.replace( /,\s*(?:not\s+)?featured\s*$/i, '' ).trim();
+        title = title.replace( /,\s*(?:not\s+)?(?:featured|delisted)\s*$/i, '' ).trim();
         var newTitle = title + ', ' + keyword;
         // Function replacement: titles with literal $1/$& must not be reparsed
         // as backreferences when the replacement string is interpolated.
@@ -3594,17 +3690,23 @@
     }
 
     function doClose( opts ) {
-        // Refuse delist ("removal/") nominations BEFORE anything is written.
-        // The backstop inside postCloseActions fires far too late. By then
-        // doClose has already saved the result template and suffixed the
-        // heading, leaving a nomination to REMOVE a picture recorded as
-        // "featured", the exact inverse of its outcome. Nothing is disabled
-        // yet at this point, so an early return leaves the panel usable.
-        if ( opts.entry && /^Commons:Featured picture candidates\/removal\//i.test( opts.entry.nomPage || '' ) ) {
-            mw.notify( 'Delist (removal/) nominations are not supported by this script,' +
-                'leave them to FPCBot or close them by hand.', { type: 'error', autoHide: false } );
+        // A delisting is closed with its own template and words (see
+        // resultWords). Two kinds are refused before anything is written,
+        // the ones FPCBot leaves to a person: delist and replace, and a
+        // withdrawn delisting, which FPCBot moves to the log itself. Nothing
+        // is disabled yet at this point, so an early return leaves the panel
+        // usable.
+        var delistRefusal = opts.entry && opts.entry.isDelist && (
+            opts.entry.delistAndReplace || estimateImageCount( opts.entry.wikitext || '' ) > 1 ||
+                hasDelistAndReplaceVote( opts.entry.wikitext || '' ) ?
+                'A delist-and-replace nomination is counted and processed by hand, as FPCBot leaves it.' :
+            opts.entry.cancelled ?
+                'This delisting is ' + opts.entry.cancelled + '; FPCBot moves it to the log a day after its last edit.' : '' );
+        if ( delistRefusal ) {
+            mw.notify( delistRefusal + ' Nothing was written.', { type: 'error', autoHide: false } );
             return;
         }
+        var words = resultWords( opts.entry );
         var submit = opts.panel ? opts.panel.querySelector( '.fpc-archiver-submit' ) : null;
         var cancel = opts.panel ? opts.panel.querySelector( '.fpc-archiver-cancel' ) : null;
         if ( submit ) { submit.disabled = true; submit.textContent = 'Verifying voters…'; }
@@ -3684,7 +3786,7 @@
             // is all of them added together. The closer's corrected numbers
             // win, otherwise the chosen version's own votes, counted after the
             // striking above.
-            var images = !entry.isSet && opts.selectedAlternative ?
+            var images = !entry.isSet && !entry.isDelist && opts.selectedAlternative ?
                 alternativeImageLines( entry.wikitext ) : [];
             var perVersion = images.length > 1;
             if ( perVersion ) {
@@ -3700,7 +3802,7 @@
                 // judged again on the count that is written. A closer's own
                 // choice stands.
                 if ( opts.resultAuto ) {
-                    result = votesPass( T ) ? 'featured' : 'not featured';
+                    result = votesPass( T ) ? words.yes : words.no;
                 }
             }
             var pass = T.support >= 7 && T.support >= 2 * T.oppose;
@@ -3708,13 +3810,13 @@
             // Use manualResult if user picked, otherwise auto-decide based on filtered tally.
             if ( !opts.manualResult ) {
                 if ( entry.cancelled ) result = entry.cancelled;
-                else result = pass ? 'featured' : 'not featured';
+                else result = pass ? words.yes : words.no;
             } else if ( opts.resultAuto && !perVersion && !entry.cancelled ) {
                 // The Result the panel suggested was read off the count before
                 // the voters were checked, or off FPCBot's. Left as suggested,
                 // it follows the count that is written: a nomination left with
                 // six valid supports is not recorded as featured.
-                result = pass ? 'featured' : 'not featured';
+                result = pass ? words.yes : words.no;
             }
             opts.useUnreviewedTally = null;
             // Always use the FILTERED counts in the result template.
@@ -3729,12 +3831,8 @@
             // miscount. The close-panel UI already surfaced the Δ to the
             // closer at this point.
             if ( !perVersion && entry.unreviewed && Object.keys( struckLines ).length === 0 ) {
-                var bs = parseInt( entry.unreviewed.params.support, 10 );
-                var bo = parseInt( entry.unreviewed.params.oppose, 10 );
-                var bn = parseInt( entry.unreviewed.params.neutral, 10 );
-                if ( bs === T.support && bo === T.oppose && bn === T.neutral ) {
-                    opts.useUnreviewedTally = { support: bs, oppose: bo, neutral: bn };
-                }
+                var bot = botTally( entry );
+                if ( sameTally( bot, T ) ) opts.useUnreviewedTally = bot;
             }
             opts.manualResult = result;
             var tpl = buildResultTemplate( opts );
@@ -3746,7 +3844,7 @@
             // the new result onto a vote line and left the tail of FPCBot's
             // template behind. The template is found again in the text that
             // is saved.
-            var botTpl = entry.unreviewed && findResultTemplate( strikedText, 'FPC-results-unreviewed' );
+            var botTpl = entry.unreviewed && findResultTemplate( strikedText, words.template + 'unreviewed' );
             if ( botTpl ) {
                 newText = strikedText.slice( 0, botTpl.start ) + tpl + strikedText.slice( botTpl.end );
             } else {
@@ -3848,7 +3946,9 @@
                 title: entry.nomPage,
                 text: newText,
                 summary: 'Close ' + entry.nomPage + ': ' + result +
-                    ' (' + counted.support + 's/' + counted.oppose + 'o/' + counted.neutral + 'n' +
+                    ' (' + ( entry.isDelist ?
+                        counted.support + ' delist/' + counted.oppose + ' keep/' + counted.neutral + ' neutral' :
+                        counted.support + 's/' + counted.oppose + 'o/' + counted.neutral + 'n' ) +
                     ( struckCount ? ', ' + struckCount + ' invalid struck' : '' ) + ')' +
                     ' via [[User:Wilfredor/fpc-archiver.js|fpc-archiver.js]]',
                 nocreate: 1,
@@ -3877,6 +3977,24 @@
             // should drop the pill now.
             checkQuotaLimits();
             saveWhitelist( opts.api ).catch( function () {} );
+            if ( entry.isDelist ) {
+                // The parking below is a promotion's. A delisting is parked
+                // by FPCBot from the reviewed result just saved, at its next
+                // run (see showDelistHandover).
+                entry.reviewed = findResultTemplate( newText, 'FPC-delist-results-reviewed' );
+                entry.unreviewed = null;
+                hidePreActionInfo( opts.panel );
+                removeBar( opts.panel && opts.panel.querySelector( '.fpc-archiver-bar' ) );
+                var delistPreview = opts.panel && opts.panel.querySelector( '.fpc-archiver-preview' );
+                if ( delistPreview ) delistPreview.style.display = 'none';
+                showDelistHandover( opts.panel, result );
+                setActionInProgress( entry, false );
+                renderBadge( entry );
+                finishKeepPanel( 'Closed: ' + result +
+                    ( struckCount ? ' (' + struckCount + ' invalid vote(s) struck)' : '' ) +
+                    '. FPCBot parks it at its next run.' );
+                return;
+            }
             // Don\'t refreshNomSection on close, that re-parses the page and
             // wipes every sibling between this nom\'s heading and the next,
             // including the post-close progress panel. The Archive flow
@@ -3957,6 +4075,18 @@
 
     function norm( s ) {
         return ( s || '' ).replace( /[_\s]+/g, ' ' ).trim().toLowerCase();
+    }
+
+    // Where a panel opens: under the row of badges and buttons, which both
+    // scripts look for right under the heading. Opened between the two, a
+    // badge redrawn while the panel was open (the voter check of the Close
+    // and Confirm panels redraws it) went into a second row above the panel,
+    // and the first kept its old badge under the panel until the page was
+    // reloaded (7 November 2026).
+    function openPanelUnder( entry, panel ) {
+        var row = entry.head.nextElementSibling,
+            after = row && row.classList && row.classList.contains( 'fpc-widgets-row' ) ? row : entry.head;
+        after.parentNode.insertBefore( panel, after.nextSibling );
     }
 
     // Shared per-heading container that sits BELOW the nom title so widgets
@@ -6065,23 +6195,23 @@
                 // list while no FP-list/Assessments/etc. edits happened, and
                 // FPCBot wouldn't pick it back up either (it keys off the same
                 // signal). Better to leave everything in place for manual fix.
-                // Delist ("removal/") nominations are NOT implemented. Their
-                // success keyword is "delisted", not "featured", and the work
-                // is the inverse of promotion (drop from the FP list and every
-                // gallery, set featured=2). computeVerdict has no delist branch
-                // so a passing removal comes through as "featured", and
-                // entry.fileTitle is then the un-stripped "removal/File:X.jpg",
-                // which is not a real title. Running the promotion sequence on
-                // that writes a broken entry onto the FP landing page and tags
-                // the picture being removed as featured. Refuse instead.
+                // The parking of a delisting is FPCBot's. Its work is the
+                // inverse of a promotion (drop from the FP list and every
+                // gallery, set featured=2), and entry.fileTitle is the
+                // un-stripped "removal/File:X.jpg", which is not a real title.
+                // Running the promotion sequence on it would write a broken
+                // entry onto the FP landing page and tag the picture being
+                // removed as featured. Close and Confirm save a delisting's
+                // result and stop before this (see showDelistHandover); this
+                // stays as the backstop for any other way in.
                 if ( /^removal\//i.test( subpageRel ) ) {
-                    onProgress( '✗ HALT: this is a delist (removal/) nomination, not supported. ' +
-                        'Leave it to FPCBot or handle it by hand.' );
-                    logStep( 'preflight', 'HALT', 'delist nomination unsupported' );
-                    mw.notify( 'Post-close refused: delist nominations are not supported by this script.',
+                    onProgress( '✗ HALT: a delisting is parked by FPCBot from its reviewed result, ' +
+                        'not by this script.' );
+                    logStep( 'preflight', 'HALT', 'delisting, parked by FPCBot' );
+                    mw.notify( 'Post-close refused: a delisting is parked by FPCBot from its reviewed result.',
                         { type: 'error', autoHide: false } );
                     clearPending( subpageName );
-                    throw permanentError( 'Delist (removal/) nominations are not supported.' );
+                    throw permanentError( 'A delisting is parked by FPCBot; nothing was written.' );
                 }
                 if ( status === FPC.SUCCESS_KEYWORD && !gallery ) {
                     onProgress( '✗ HALT: featured but gallery= is empty or invalid. ' +
@@ -6422,6 +6552,22 @@
         panel.appendChild( div );
     }
 
+    // What happens to a delisting once its reviewed result is saved, said in
+    // the panel. FPCBot parks it at its next run (05:00, 13:00 and 21:00 UTC,
+    // Candidate.park): it adds the word to the heading when it is missing,
+    // takes a delisted picture out of the list of recent FPs, its galleries
+    // and {{Assessments}}, and moves the nomination to the log. That is the
+    // inverse of the parking this script runs for a promotion, and FPCBot has
+    // done it alone for every delisting so far.
+    function showDelistHandover( panel, result ) {
+        showPostClosePanel( panel, result );
+        appendPostCloseLine( panel, '✓ Result and heading saved' );
+        appendPostCloseLine( panel, '↷ ' + ( result === 'delisted' ?
+            'FPCBot takes the picture out of the FP list, its galleries and {{Assessments}} and moves the ' +
+                'nomination to the log at its next run (05:00, 13:00 or 21:00 UTC)' :
+            'FPCBot moves the nomination to the log at its next run (05:00, 13:00 or 21:00 UTC)' ) );
+    }
+
     function appendPostCloseLine( panel, line ) {
         if ( !panel ) return;
         var ul = panel.querySelector( '.fpc-archiver-postclose-log' );
@@ -6703,6 +6849,14 @@
                 firstSignedLineOf: firstSignedLineOf,
                 votesPass: votesPass,
                 readyForAutoClose: readyForAutoClose,
+                doClose: doClose,
+                headingNomPage: headingNomPage,
+                openPanelUnder: openPanelUnder,
+                buildResultTemplate: buildResultTemplate,
+                updateHeadingLine: updateHeadingLine,
+                botTally: botTally,
+                resultWords: resultWords,
+                tallyText: tallyText,
                 chosenAlternative: chosenAlternative,
                 currentResultParams: currentResultParams,
                 titleFromWikitext: titleFromWikitext,

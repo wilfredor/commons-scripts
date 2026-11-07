@@ -328,7 +328,9 @@ test( 'a delisting never goes into the bulk close, nor into the under-reviewed l
     assert.deepStrictEqual( Q.underReviewedNoms().map( function ( n ) { return n.fileTitle; } ), [ 'nomination' ] );
 } );
 
-test( 'a delisting offers no Close, Archive or Confirm, a nomination in the same state does', function () {
+test( 'REGRESSION: a delisting offers Close and Confirm, never Archive', function () {
+    // The closer could neither close a delisting nor confirm FPCBot's close
+    // of one: all three buttons were hidden on every delisting.
     function entry( extra ) {
         var e = { verdict: { result: 'not featured' }, alreadyClosed: false, archived: false,
             wikitext: '[[File:A.jpg|300px]]' };
@@ -337,18 +339,154 @@ test( 'a delisting offers no Close, Archive or Confirm, a nomination in the same
     }
     var ready = entry( {} );
     assert.strictEqual( V.headingActions( ready ).close, true );
-    assert.strictEqual( V.headingActions( entry( { isDelist: true, verdict: { result: 'not delisted' } } ) ).close, false );
+    assert.strictEqual( V.headingActions( entry( { isDelist: true, verdict: { result: 'not delisted' } } ) ).close, true );
+    assert.strictEqual( V.headingActions( entry( { isDelist: true, verdict: { result: 'leave open' } } ) ).close, false );
     var waiting = { unreviewed: { params: {} }, verdict: { result: 'not featured' } };
     assert.strictEqual( V.headingActions( entry( waiting ) ).confirm, true );
     waiting.isDelist = true;
-    assert.strictEqual( V.headingActions( entry( waiting ) ).confirm, false );
+    waiting.verdict = { result: 'not delisted' };
+    assert.deepStrictEqual( V.headingActions( entry( waiting ) ), { close: false, archive: false, confirm: true } );
+    // Archive runs the parking of a promotion. FPCBot parks a delisting.
     var reviewed = { wikitext: '[[File:A.jpg|300px]]\n{{FPC-results-reviewed|support=1}}', alreadyClosed: true };
     assert.strictEqual( V.headingActions( entry( reviewed ) ).archive, true );
     reviewed.isDelist = true;
-    assert.strictEqual( V.headingActions( entry( reviewed ) ).archive, false );
+    reviewed.wikitext = '[[File:A.jpg|300px]]\n{{FPC-delist-results-reviewed|delist=1|keep=0|neutral=0|delisted=no|sig=x}}';
+    assert.deepStrictEqual( V.headingActions( entry( reviewed ) ), { close: false, archive: false, confirm: false } );
     // and nothing is offered while a flow is running
     assert.deepStrictEqual( V.headingActions( entry( { actionInProgress: true } ) ),
         { close: false, archive: false, confirm: false } );
+} );
+
+test( 'REGRESSION: without an [edit] link, a delisting is still found under removal/', function () {
+    // Logged out, or with section editing turned off, the heading has only
+    // the file link, and the Red Panda delisting was read as a nomination of
+    // "File:Red_Panda.JPG", a page that does not exist.
+    function heading( text, file, edit ) {
+        return {
+            textContent: text,
+            querySelector: function ( sel ) {
+                if ( /mw-editsection/.test( sel ) ) return edit ? { href: edit } : null;
+                return { getAttribute: function () { return '/wiki/' + file; } };
+            }
+        };
+    }
+    assert.strictEqual( A.headingNomPage( heading( 'File:Red Panda.JPG (delist)', 'File:Red_Panda.JPG' ) ),
+        'Commons:Featured picture candidates/removal/File:Red Panda.JPG' );
+    assert.strictEqual( A.headingNomPage( heading( 'Gulf fritillary, Brazil', 'File:Gulf_fritillary_(Agraulis_vanillae).jpg' ) ),
+        'Commons:Featured picture candidates/File:Gulf fritillary (Agraulis vanillae).jpg' );
+    // The [edit] link, when there is one, names the page, even where the
+    // heading does not say "(delist)", as older delistings do not.
+    var hadLocation = 'location' in global;
+    if ( !hadLocation ) global.location = { href: 'https://commons.wikimedia.org/wiki/Commons:Featured_picture_candidates' };
+    try {
+        assert.strictEqual( A.headingNomPage( heading( 'File:A.jpg, not delisted[edit]', 'File:A.jpg',
+            '/w/index.php?title=Commons:Featured_picture_candidates/removal/File:A.jpg&action=edit&section=T-1' ) ),
+            'Commons:Featured picture candidates/removal/File:A.jpg' );
+    } finally {
+        if ( !hadLocation ) delete global.location;
+    }
+} );
+
+test( 'delist and replace, and a withdrawn delisting, are left to a person as FPCBot leaves them', function () {
+    function entry( extra ) {
+        var e = { isDelist: true, alreadyClosed: false, archived: false, wikitext: '[[File:A.jpg|300px]]' };
+        for ( var k in extra ) e[ k ] = extra[ k ];
+        return e;
+    }
+    var none = { close: false, archive: false, confirm: false };
+    assert.deepStrictEqual( V.headingActions( entry( { delistAndReplace: true, verdict: { result: 'leave open' },
+        unreviewed: { params: { delist: 'X', keep: 'X', neutral: 'X', delisted: 'X' } } } ) ), none );
+    assert.deepStrictEqual( V.headingActions( entry( { cancelled: 'withdrawn', verdict: { result: 'withdrawn' } } ) ), none );
+} );
+
+test( 'REGRESSION: a delisting is written with FPCBot\'s delist template, which its park step reads', function () {
+    // FPCBot parks a delisting from {{FPC-delist-results-reviewed}} and
+    // nothing else (VERIFIED_DELIST_RESULT_REGEX, kept here as fpc.py has
+    // it). Written as a nomination's template it would stay in the list
+    // for good, recorded as featured=no.
+    var VERIFIED = /\{\{\s*FPC-delist-results-reviewed\s*\|\s*delist\s*=\s*(\d+)\s*\|\s*keep\s*=\s*(\d+)\s*\|\s*neutral\s*=\s*(\d+)\s*\|\s*delisted\s*=\s*(\w+).*?\}\}/;
+    var e = { isDelist: true, verdict: { result: 'not delisted' }, tally: { support: 9, oppose: 9, neutral: 9 } };
+    var kept = A.buildResultTemplate( { entry: e, filteredTally: { support: 3, oppose: 6, neutral: 0 } } );
+    assert.strictEqual( kept, '{{FPC-delist-results-reviewed|delist=3|keep=6|neutral=0|delisted=no|sig=~~~~}}' );
+    assert.deepStrictEqual( kept.match( VERIFIED ).slice( 1 ), [ '3', '6', '0', 'no' ] );
+    var gone = A.buildResultTemplate( { entry: e, manualResult: 'delisted',
+        filteredTally: { support: 8, oppose: 1, neutral: 2 } } );
+    assert.deepStrictEqual( gone.match( VERIFIED ).slice( 1 ), [ '8', '1', '2', 'yes' ] );
+    // The heading ends as fix_heading ends it.
+    var head = '===[[:File:A.jpg]] (delist)===\n[[File:A.jpg|300px]]';
+    assert.strictEqual( A.updateHeadingLine( head, 'not delisted' ),
+        '===[[:File:A.jpg]] (delist), not delisted===\n[[File:A.jpg|300px]]' );
+    assert.strictEqual( A.updateHeadingLine( A.updateHeadingLine( head, 'not delisted' ), 'delisted' ),
+        '===[[:File:A.jpg]] (delist), delisted===\n[[File:A.jpg|300px]]' );
+    // and a nomination keeps its own words
+    assert.strictEqual( A.updateHeadingLine( '===[[:File:A.jpg]]===', 'withdrawn' ), '===[[:File:A.jpg]], not featured===' );
+    assert.ok( /^\{\{FPC-results-reviewed\|support=3\|oppose=6\|/.test( A.buildResultTemplate( {
+        entry: { verdict: { result: 'not featured' } }, filteredTally: { support: 3, oppose: 6, neutral: 0 } } ) ) );
+} );
+
+test( 'REGRESSION: FPCBot\'s count of a delisting is read from delist= and keep=', function () {
+    // Read as support= and oppose=, it was 0 and 0, and the Confirm panel
+    // would have written that over FPCBot's count.
+    var e = { isDelist: true, unreviewed: { params: { delist: '3', keep: '6', neutral: '1', delisted: 'no' } } };
+    assert.deepStrictEqual( A.botTally( e ), { support: 3, oppose: 6, neutral: 1 } );
+    assert.strictEqual( A.tallyText( e, A.botTally( e ) ), '3 delist · 6 keep · 1 neutral' );
+    assert.deepStrictEqual( A.botTally( { unreviewed: { params: { support: '7', oppose: '1' } } } ),
+        { support: 7, oppose: 1, neutral: 0 } );
+    var c = lib.eligibility.confirmCheck( { support: 7, oppose: 1, neutral: 0 }, { support: 6, oppose: 1, neutral: 0 },
+        [], [], 'delisted', true );
+    assert.strictEqual( c.result, 'not delisted' );
+    assert.strictEqual( c.flips, true );
+    assert.strictEqual( lib.eligibility.confirmCheck( { support: 3, oppose: 6, neutral: 0 },
+        { support: 3, oppose: 6, neutral: 0 }, [], [], 'not delisted', true ).flips, false );
+} );
+
+test( 'a panel opens under the row of badges, so a badge redrawn meanwhile replaces the old one', function () {
+    // Opened between the heading and the row, the panel hid the row from
+    // renderBadge, which then made a second row above it and left the old
+    // badge standing under the panel.
+    var src = require( 'fs' ).readFileSync( path.join( __dirname, '..', 'src', 'fpc-archiver.js' ), 'utf8' );
+    assert.strictEqual( src.indexOf( 'insertBefore( panel, entry.head.nextSibling )' ), -1, 'a panel still opens right under the heading' );
+    assert.ok( ( src.match( /openPanelUnder\( entry, panel \);/g ) || [] ).length >= 4 );
+    // A heading, its row and the rest of the nomination, as siblings.
+    function node( cls ) {
+        var n = { classList: { contains: function ( c ) { return c === cls; } }, nextElementSibling: null, nextSibling: null };
+        return n;
+    }
+    var head = node( 'mw-heading' ), row = node( 'fpc-widgets-row' ), body = node( 'p' ), order = [ head, row, body ];
+    var parent = { insertBefore: function ( n, ref ) {
+        order.splice( ref ? order.indexOf( ref ) : order.length, 0, n );
+        order.forEach( function ( x, i ) { x.nextElementSibling = x.nextSibling = order[ i + 1 ] || null; } );
+    } };
+    order.forEach( function ( x, i ) { x.parentNode = parent; x.nextElementSibling = x.nextSibling = order[ i + 1 ] || null; } );
+    var panel = node( 'fpc-archiver-panel' );
+    A.openPanelUnder( { head: head }, panel );
+    assert.deepStrictEqual( order.map( function ( x ) { return x === head ? 'head' : x === row ? 'row' : x === panel ? 'panel' : 'body'; } ),
+        [ 'head', 'row', 'panel', 'body' ] );
+} );
+
+test( 'a delisting\'s Close and Confirm save its result and stop before a promotion\'s parking', function () {
+    // The parking this script runs is a promotion's, and on a delisting it
+    // would tag the picture being removed as featured. FPCBot parks a
+    // delisting from the reviewed result.
+    var src = require( 'fs' ).readFileSync( path.join( __dirname, '..', 'src', 'fpc-archiver.js' ), 'utf8' );
+    function body( name ) {
+        var start = src.indexOf( 'function ' + name + '(' );
+        return src.slice( start, src.indexOf( '\n    function ', start + 1 ) );
+    }
+    [ 'doSaveClose', 'renderConfirmer' ].forEach( function ( name ) {
+        var b = body( name ),
+            delist = b.indexOf( 'if ( entry.isDelist ) {' ),
+            handover = b.indexOf( 'showDelistHandover(', delist ),
+            back = b.indexOf( 'return;', handover ),
+            parking = b.indexOf( 'postCloseActions(' );
+        assert.ok( delist > 0 && handover > delist && back > handover, name + ' hands a delisting over' );
+        assert.ok( parking > back, name + ' reaches the parking before it stops for a delisting' );
+        assert.ok( b.indexOf( 'recordPendingClose(' ) > back, name + ' records a delisting for a resumed parking' );
+    } );
+    var confirm = body( 'renderConfirmer' );
+    [ "'{{FPC-delist-results-reviewed'", "'|delist='", "'|keep='", "'|delisted='" ].forEach( function ( part ) {
+        assert.ok( confirm.indexOf( part ) > 0, 'Confirm does not write ' + part );
+    } );
 } );
 
 test( 'every reading of an entry\'s votes says whether it is a delisting', function () {
@@ -2109,6 +2247,97 @@ test( 'the Confirm panel saves only through the pinned path', function () {
         'the panel does not save through saveConfirmedResult, with the text it was drawn from first' );
 } );
 
+// A wiki that answers what a close asks: the voters, every one of them a
+// long-standing account with no block and no lock, and the pages. It keeps
+// every save, so a test can see that nothing but the nomination was written.
+function closeWiki( pages ) {
+    var wiki = { pages: pages, saves: [] };
+    function later( v ) { return new Promise( function ( r ) { setTimeout( function () { r( v ); }, 2 ); } ); }
+    wiki.get = function ( q ) {
+        if ( q.list === 'users' ) {
+            return later( { query: { users: q.ususers.split( '|' ).map( function ( name ) {
+                return { name: name, registration: '2012-01-01T00:00:00Z', editcount: 40000 };
+            } ) } } );
+        }
+        if ( q.meta === 'globaluserinfo' ) return later( { query: { globaluserinfo: { name: q.guiuser } } } );
+        if ( !Object.prototype.hasOwnProperty.call( pages, q.titles ) ) {
+            return later( { query: { pages: [ { title: q.titles, missing: true } ] } } );
+        }
+        return later( { query: { pages: [ { title: q.titles, revisions: [ { revid: 1293008323,
+            timestamp: '2026-10-30T07:00:00Z', slots: { main: { content: pages[ q.titles ] } } } ] } ] } } );
+    };
+    wiki.postWithToken = function ( type, p ) {
+        wiki.saves.push( p );
+        pages[ p.title ] = p.text;
+        return later( { edit: { result: 'Success' } } );
+    };
+    return wiki;
+}
+
+testAsync( 'REGRESSION: the Golden-Mantled delisting closes as FPCBot closes it, and nothing else is written', function () {
+    // George Chernilevsky confirmed it on 30 October 2026 as 3 delist,
+    // 6 keep, not delisted. Closed here, the archiver refused it outright.
+    var NOM = 'Commons:Featured picture candidates/removal/File:Golden-Mantled Ground Squirrel, Mount Rainier, July 2006.jpg',
+        pages = {};
+    pages[ NOM ] = delistSample();
+    var wiki = closeWiki( pages ),
+        entry = { nomPage: NOM, isDelist: true, wikitext: pages[ NOM ],
+            fileTitle: 'removal/File:Golden-Mantled Ground Squirrel, Mount Rainier, July 2006.jpg' };
+    V.analyse( entry );
+    assert.strictEqual( entry.verdict.result, 'not delisted' );
+    lib.eligibility._reset( {} );
+    Q._setNoms( [] );
+    var notices = [], hadDocument = 'document' in global, notify = global.mw.notify;
+    global.mw.notify = function ( msg ) { notices.push( msg ); };
+    if ( !hadDocument ) global.document = { querySelector: function () { return null; } };
+    function restore() {
+        global.mw.notify = notify;
+        if ( !hadDocument ) delete global.document;
+    }
+    return new Promise( function ( resolve, reject ) {
+        A.doClose( { api: wiki, entry: entry, onDone: function ( err, msg ) {
+            if ( err ) reject( err ); else resolve( msg );
+        } } );
+    } ).then( function ( msg ) {
+        restore();
+        assert.strictEqual( wiki.saves.length, 1, 'only the nomination is written: ' +
+            wiki.saves.map( function ( s ) { return s.title; } ).join( ', ' ) );
+        var save = wiki.saves[ 0 ], text = pages[ NOM ];
+        assert.strictEqual( save.title, NOM );
+        assert.strictEqual( save.baserevid, 1293008323 );
+        assert.ok( /: not delisted \(3 delist\/6 keep\/0 neutral\)/.test( save.summary ), save.summary );
+        assert.strictEqual( text.split( '\n' )[ 0 ],
+            '===[[:File:Golden-Mantled Ground Squirrel, Mount Rainier, July 2006.jpg]] (delist), not delisted===' );
+        assert.ok( /\(UTC\)\n\n\{\{FPC-delist-results-reviewed\|delist=3\|keep=6\|neutral=0\|delisted=no\|sig=~~~~\}\}\n$/
+            .test( text ), text.slice( -200 ) );
+        assert.strictEqual( text.indexOf( 'FPC-results-' ), -1 );
+        assert.strictEqual( entry.alreadyClosed, true );
+        assert.ok( /FPCBot parks it/.test( msg ), msg );
+    }, function ( e ) {
+        restore();
+        throw e;
+    } );
+} );
+
+testAsync( 'a delist-and-replace nomination is refused before anything is written', function () {
+    var NOM = 'Commons:Featured picture candidates/removal/File:A.jpg', pages = {};
+    pages[ NOM ] = '===[[:File:A.jpg]] (delist)===\n[[File:A.jpg|300px]]\n[[File:B.jpg|300px]]\n' +
+        '*{{Delistandreplace}} sharper --[[User:Bob|Bob]] 09:00, 2 January 2026 (UTC)';
+    var wiki = closeWiki( pages ),
+        entry = { nomPage: NOM, isDelist: true, wikitext: pages[ NOM ] };
+    V.analyse( entry );
+    var notices = [], notify = global.mw.notify, done = false;
+    global.mw.notify = function ( msg ) { notices.push( msg ); };
+    A.doClose( { api: wiki, entry: entry, manualResult: 'delisted', onDone: function () { done = true; } } );
+    global.mw.notify = notify;
+    return settle().then( function () {
+        assert.strictEqual( wiki.saves.length, 0 );
+        assert.strictEqual( done, false );
+        assert.ok( /delist-and-replace/.test( notices.join( ' ' ) ) && /Nothing was written/.test( notices.join( ' ' ) ),
+            notices.join( ' | ' ) );
+    } );
+} );
+
 /* ---------------- voting eligibility ---------------- */
 group( 'Who may vote, judged at the time of the vote' );
 
@@ -2469,7 +2698,8 @@ test( 'the voter\'s copy of the vote reading is this file\'s, function by functi
     }
     [ 'isStruckAt', 'isVerbatimAt', 'classifyTemplate', 'signatureTail', 'extractSignerFromLine', 'canonUser',
       'lineSignatureTime', 'voteSegments', 'readVoteSegment', 'extractVoteRecords', 'countOnePerPerson',
-      'resultLineIndex', 'sockBlockOf' ].forEach( function ( name ) {
+      'resultLineIndex', 'sockBlockOf', 'charFromCode', 'titleFromWikitext', 'alternativeImageLines',
+      'firstSignedLineOf', 'estimateImageCount', 'hasDelistAndReplaceVote' ].forEach( function ( name ) {
         var head = 'function ' + name + '(';
         assert.strictEqual( body( theirs, head ), body( mine, head ), name + ' differs between the two files' );
     } );

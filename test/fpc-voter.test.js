@@ -958,6 +958,128 @@ test( 'REGRESSION: the sentences the screenshots caught have their separators ba
     ].forEach( function ( p ) { assert.ok( p[ 0 ].test( src ), p[ 1 ] ); } );
 } );
 
+/* ---------------- alternatives and delistings ---------------- */
+group( 'Alternatives and delistings, as the close reads them' );
+
+function sigOn( user, hhmm, day ) {
+    return ' --[[User:' + user + '|' + user + ']] ([[User talk:' + user + '|talk]]) ' + hhmm + ', ' + day + ' November 2026 (UTC)';
+}
+// A nomination shaped like "Zeedijk bij Koehool. 27-07-2026. (d.j.b.) 04.jpg"
+// on 7 November 2026: ten supports for the picture, then an alternative
+// posted under its own heading, with a vote from Me on it alone.
+function altNomination() {
+    var end = Math.floor( Date.now() / 1000 ) + 4 * 86400; // five days into the voting
+    var out = [ '===[[:File:Dike.jpg]]===', '{{FPVotingPeriodFlag|' + end + '}}',
+        '[[File:Dike.jpg|500x320px|The dike at low tide]]', '',
+        '*\'\'\'Gallery:\'\'\' [[Commons:Featured pictures/Places]]',
+        '*{{Info}} The mudflats at low tide.' + sigOn( 'Nom', '05:36', 2 ),
+        '*{{Support}}' + sigOn( 'Nom', '05:37', 2 ) ];
+    for ( var i = 1; i <= 9; i++ ) out.push( '*{{s}}' + sigOn( 'Voter' + i, '1' + i + ':00', 3 ) );
+    out.push( '', '==== Alternative, another version====',
+        '[[File:Dike a.jpg| A crop of it.|475px]]',
+        '*{{Info}} The same, cropped.',
+        '*{{Support}} This crop works.' + sigOn( 'Me', '07:41', 4 ) );
+    return out.join( '\n' );
+}
+function contextOf( wt, nomPage ) {
+    var nom;
+    lib.toolbar.loadNomContext( { Api: { revision: function () {
+        return { then: function ( f ) { nom = f( { wikitext: wt, revid: 1, timestamp: '2026-11-07T00:00:00Z' } ); return this; } };
+    } }, userName: 'Me' }, nomPage );
+    return nom;
+}
+
+test( 'REGRESSION: an alternative posted under its own heading after the votes is a version', function () {
+    var nom = contextOf( altNomination(), 'Commons:Featured picture candidates/File:Dike.jpg' );
+    assert.deepStrictEqual( nom.images, [ 'File:Dike.jpg', 'File:Dike a.jpg' ] );
+    assert.ok( nom.isAltNom, 'THE BUG: only the images above the first vote were looked at, so it had one' );
+    // Its ten supports at day five made it "clear-winner" when the alternative
+    // went unseen, and the vote buttons were taken away.
+    assert.strictEqual( nom.fifthDayClosed, null, 'THE BUG: the fifth-day rule added up both versions' );
+} );
+
+test( 'REGRESSION: a vote on the alternative leaves the picture open to a vote', function () {
+    var mine = lib.toolbar.votesByVersion( altNomination(), 'Me', true );
+    assert.deepStrictEqual( mine.map( function ( v ) { return v.alt; } ), [ 'alt 2' ],
+        'THE BUG: a plain vote under the alternative was taken for one on the picture' );
+} );
+
+test( 'a vote goes under the version it is for, without "alt N"', function () {
+    var wt = altNomination(), vs = lib.Count.versions( wt );
+    var line = '* {{Support}} --~~~~';
+    var main = lib.Count.placeVote( wt, vs, 0, line ).split( '\n' );
+    var at = main.indexOf( line );
+    assert.ok( /Voter9/.test( main[ at - 1 ] ) && main[ at + 2 ] === '==== Alternative, another version====',
+        'THE BUG: a vote for the picture was appended under the alternative' );
+    var alt = lib.Count.placeVote( wt, vs, 1, line ).split( '\n' );
+    assert.strictEqual( alt[ alt.length - 1 ], line, 'the last version takes it at the end' );
+    // {{Support|alt 2}} shows "alt 2" in place of "Support".
+    var src = fs.readFileSync( path.join( __dirname, '..', 'src', 'fpc-voter.js' ), 'utf8' );
+    assert.ok( src.indexOf( "'|' + altParam + '}}'" ) === -1, 'THE BUG: the version was written into the template' );
+} );
+
+test( 'on the alternatives of the corpus, a vote lands where the close counts it', function () {
+    var corpus = JSON.parse( fs.readFileSync( path.join( __dirname, 'fpc-tally-corpus.json' ), 'utf8' ) ), seen = 0;
+    Object.keys( corpus ).forEach( function ( t ) {
+        var wt = corpus[ t ].text || corpus[ t ];
+        if ( /\/removal\/|\/Set\//.test( t ) || /<gallery/i.test( wt ) ) return;
+        var vs = lib.Count.versions( wt );
+        if ( vs.length < 2 ) return;
+        seen++;
+        vs.forEach( function ( _, k ) {
+            var line = '*{{Support}} PROBE' + sigOn( 'Probe', '10:00', 7 );
+            var out = lib.Count.placeVote( wt, vs, k, line ), at = out.split( '\n' ).indexOf( line );
+            assert.strictEqual( lib.Count.versionOfLine( lib.Count.versions( out ), at ), k, t + ', version ' + ( k + 1 ) );
+        } );
+    } );
+    assert.ok( seen >= 8, 'the corpus holds nominations with alternatives (' + seen + ')' );
+} );
+
+test( 'Edit my vote strikes the vote on one version and leaves the other', function () {
+    var wt = altNomination().replace( /\*\{\{s\}\}( --\[\[User:Voter1\|)/, '*{{Support}} --[[User:Me|Me]] 09:00, 3 November 2026 (UTC)\n*{{s}}$1' );
+    var vs = lib.Count.versions( wt );
+    var out = lib.Wikitext.strikeUserVotes( wt, 'Me', 'changed my mind', function ( line ) { return lib.Count.versionOfLine( vs, line ) === 1; } );
+    var mine = lib.Wikitext.findUserVotes( out, 'Me' );
+    assert.deepStrictEqual( mine.map( function ( v ) { return [ lib.Count.versionOfLine( vs, v.line ), v.struck ]; } ),
+        [ [ 0, false ], [ 1, true ] ], 'only the vote on the alternative is struck' );
+} );
+
+test( 'REGRESSION: a delisting is voted Delist or Keep; Delist and replace only where it applies', function () {
+    var plain = contextOf( '===[[:File:Old.jpg]] (delist)===\n[[File:Old.jpg|300px]]\n*{{Info}} Too small.' + sigOn( 'Nom', '04:42', 1 ) +
+        '\n*{{Delist}}' + sigOn( 'A', '05:00', 1 ), 'Commons:Featured picture candidates/removal/File:Old.jpg' );
+    var labels = function ( nom ) { return lib.toolbar.voteSetFor( nom ).filter( function ( v ) { return v.isVote; } ).map( function ( v ) { return v.label; } ); };
+    assert.deepStrictEqual( labels( plain ), [ 'Delist', 'Keep' ],
+        'THE BUG: it offered "Delist and replace", which is no delist vote and turns the nomination over to a person' );
+    assert.strictEqual( lib.toolbar.voteSetFor( plain )[ 0 ].tpl, '{{Delist}}' );
+    var replace = contextOf( '===[[:File:Old.jpg]] (delist and replace)===\n[[File:Old.jpg|300px]] [[File:New.jpg|300px]]\n*{{Info}} A better scan.' +
+        sigOn( 'Nom', '04:42', 1 ), 'Commons:Featured picture candidates/removal/File:Old.jpg' );
+    assert.ok( replace.delistAndReplace, 'two images make it delist-and-replace, as FPCBot reads it' );
+    assert.deepStrictEqual( labels( replace ), [ 'Delist and replace', 'Delist', 'Keep' ] );
+    assert.strictEqual( lib.toolbar.voteSetFor( replace )[ 0 ].tpl, '{{Delistandreplace}}' );
+    var voted = contextOf( '===[[:File:Old.jpg]] (delist)===\n[[File:Old.jpg|300px]]\n*{{Info}} x' + sigOn( 'Nom', '04:42', 1 ) +
+        '\n*{{Delistandreplace}}' + sigOn( 'B', '05:00', 1 ), 'Commons:Featured picture candidates/removal/File:Old.jpg' );
+    assert.ok( voted.delistAndReplace, 'and so does a delist-and-replace vote' );
+} );
+
+test( 'a nomination written whole is pinned by its revision alone', function () {
+    // A vote placed under its version, Edit my vote and the edit of a vote
+    // line all save the whole page. With a basetimestamp MediaWiki passes over
+    // a conflict with the same account (ApiEditPage leaves wpEdittime unset
+    // only without one), so a comment saved from another tab in between was
+    // lost. fpc-archiver.js pins its whole-page saves the same way.
+    var src = fs.readFileSync( path.join( __dirname, '..', 'src', 'fpc-voter.js' ), 'utf8' );
+    var whole = src.split( "postWithToken( 'csrf', {" ).slice( 1 ).map( function ( s ) {
+        return s.slice( 0, s.indexOf( '} )' ) );
+    } ).filter( function ( s ) { return /title: nomPage, text:/.test( s ); } );
+    assert.ok( whole.length >= 2, 'found ' + whole.length + ' whole-page saves of a nomination' );
+    whole.forEach( function ( s ) {
+        assert.ok( /baserevid:/.test( s ), 'unpinned: ' + s.slice( 0, 80 ) );
+        assert.strictEqual( s.indexOf( 'basetimestamp' ), -1, 'pinned by its timestamp: ' + s.slice( 0, 80 ) );
+    } );
+    assert.ok( src.indexOf( 'if ( !params.text ) params.basetimestamp = rev.timestamp;' ) > 0,
+        'a vote placed under its version is sent with a basetimestamp' );
+} );
+
 /* ---------------- the count, as the closer counts ---------------- */
 group( 'Count, the votes as fpc-archiver.js counts them' );
 
@@ -1107,6 +1229,380 @@ test( 'the vote buttons are gated on edits outside user and talk pages, read onc
     assert.ok( /localStorage\.setItem\( eligibleKey/.test( body ), 'the moment it qualified is kept' );
     assert.ok( /Eligibility\.decide\(/.test( body ) && !/editcount >= ELIGIBLE_EDITS/.test( body ),
         'eligibility is decided by Eligibility, not by the whole edit count' );
+} );
+
+/* ---------------- the More list and the information box on the page ---------------- */
+group( 'More list and information box' );
+
+// Cuts a function declared at the top of the script's closure out of the
+// source and builds it with the names it uses handed in, so the real code
+// runs here against a small stand-in for the page.
+function voterFunction( name, scope ) {
+    var src = fs.readFileSync( path.join( __dirname, '..', 'src', 'fpc-voter.js' ), 'utf8' );
+    var start = src.indexOf( '\n    function ' + name + '( ' );
+    assert.ok( start > 0, name + ' not found' );
+    var end = src.indexOf( '\n    }\n', start );
+    var names = Object.keys( scope );
+    var make = Function.apply( null, names.concat( src.slice( start, end + 6 ) + '\nreturn ' + name + ';' ) );
+    return make.apply( null, names.map( function ( k ) { return scope[ k ]; } ) );
+}
+
+// Just enough of a page for those functions. Elements hold children,
+// classes, styles, attributes and listeners, a test gives them their boxes,
+// and animation frames run when the test says so. With popovers, elements
+// can be shown in the top layer as in a current browser, which closes a
+// popover taken out of the page and refuses to hide one that is not in it.
+function fakePage( popovers ) {
+    var frames = {}, nextFrame = 1, doc;
+    function El( tag ) {
+        var el = this;
+        el.tagName = tag.toUpperCase();
+        el.children = [];
+        el.parentNode = null;
+        el.style = {};
+        el.dataset = {};
+        el.attrs = {};
+        el.on = {};
+        el.className = '';
+        el.classList = {
+            contains: function ( c ) { return el.className.split( ' ' ).indexOf( c ) >= 0; },
+            add: function ( c ) { if ( !el.classList.contains( c ) ) el.className = ( el.className + ' ' + c ).trim(); },
+            remove: function ( c ) { el.className = el.className.split( ' ' ).filter( function ( x ) { return x !== c; } ).join( ' ' ); },
+            toggle: function ( c ) {
+                if ( el.classList.contains( c ) ) { el.classList.remove( c ); return false; }
+                el.classList.add( c );
+                return true;
+            }
+        };
+    }
+    El.prototype.appendChild = function ( c ) {
+        if ( c.parentNode ) c.parentNode.removeChild( c );
+        c.parentNode = this;
+        this.children.push( c );
+        return c;
+    };
+    El.prototype.removeChild = function ( c ) {
+        this.children.splice( this.children.indexOf( c ), 1 );
+        c.parentNode = null;
+        ( function shut( n ) { n.popoverOpen = false; n.children.forEach( shut ); }( c ) );
+        return c;
+    };
+    El.prototype.remove = function () { if ( this.parentNode ) this.parentNode.removeChild( this ); };
+    El.prototype.contains = function ( n ) { for ( ; n; n = n.parentNode ) { if ( n === this ) return true; } return false; };
+    El.prototype.setAttribute = function ( k, v ) { this.attrs[ k ] = String( v ); };
+    El.prototype.addEventListener = function ( t, fn ) { ( this.on[ t ] = this.on[ t ] || [] ).push( fn ); };
+    El.prototype.removeEventListener = function ( t, fn ) {
+        var l = this.on[ t ] || [];
+        if ( l.indexOf( fn ) >= 0 ) l.splice( l.indexOf( fn ), 1 );
+    };
+    El.prototype.fire = function ( t, props ) {
+        var ev = { type: t, target: this, preventDefault: function () {}, stopPropagation: function () {} };
+        Object.keys( props || {} ).forEach( function ( k ) { ev[ k ] = props[ k ]; } );
+        ( this.on[ t ] || [] ).slice().forEach( function ( fn ) { fn( ev ); } );
+    };
+    El.prototype.closest = function () { return null; };
+    El.prototype.getBoundingClientRect = function () { return this.rect; };
+    if ( popovers ) {
+        El.prototype.showPopover = function () { this.popoverOpen = true; };
+        El.prototype.hidePopover = function () {
+            if ( !doc.contains( this ) ) throw new Error( 'InvalidStateError, the popover is not in the page' );
+            this.popoverOpen = false;
+        };
+        El.prototype.matches = function ( sel ) { return sel === ':popover-open' && !!this.popoverOpen; };
+    }
+    doc = new El( '#document' );
+    doc.body = doc.appendChild( new El( 'body' ) );
+    doc.createElement = function ( t ) { return new El( t ); };
+    return {
+        El: El,
+        document: doc,
+        requestAnimationFrame: function ( fn ) { frames[ nextFrame ] = fn; return nextFrame++; },
+        cancelAnimationFrame: function ( id ) { delete frames[ id ]; },
+        frame: function () {
+            var due = frames;
+            frames = {};
+            Object.keys( due ).forEach( function ( k ) { due[ k ](); } );
+        },
+        pending: function () { return Object.keys( frames ).length; }
+    };
+}
+
+function moreList( page, scrolled ) {
+    var build = voterFunction( 'buildMoreDropdown', {
+        document: page.document,
+        window: scrolled || { pageXOffset: 0, pageYOffset: 0 },
+        requestAnimationFrame: page.requestAnimationFrame,
+        cancelAnimationFrame: page.cancelAnimationFrame,
+        CRITIQUE_TAGS: [],
+        openPanel: function () {}
+    } );
+    var widget = page.document.body.appendChild( new page.El( 'div' ) );
+    build( {}, widget, { nomPage: 'Commons:Featured picture candidates/File:Nom.jpg' },
+        [ { label: 'Comment', role: 'any' } ], [ { label: 'Comment' } ] );
+    var wrap = widget.children[ 0 ];
+    var m = { widget: widget, wrap: wrap, btn: wrap.children[ 0 ], menu: wrap.children[ 1 ] };
+    m.btn.rect = { top: 500, bottom: 524, left: 300, right: 380 };
+    return m;
+}
+
+function presses( page ) { return ( page.document.on.mousedown || [] ).length; }
+
+test( 'the More list opens in the top layer under its button, in page coordinates, above the information box of the next nomination', function () {
+    var page = fakePage( true );
+    var m = moreList( page, { pageXOffset: 20, pageYOffset: 1000 } );
+    assert.strictEqual( m.menu.attrs.popover, 'manual', 'a popover the script opens and closes itself' );
+    m.btn.fire( 'click' );
+    assert.ok( m.menu.popoverOpen, 'opening it puts it in the top layer' );
+    assert.ok( m.wrap.classList.contains( 'open' ) );
+    assert.strictEqual( m.menu.style.top, '1527px', 'just under its button, where the page has it' );
+    assert.strictEqual( m.menu.style.left, '320px' );
+    // The image above grows with the list open, and the toolbar moves down.
+    m.btn.rect = { top: 600, bottom: 624, left: 300, right: 380 };
+    page.frame();
+    assert.strictEqual( m.menu.style.top, '1627px', 'it follows its button' );
+    page.document.fire( 'mousedown', { target: page.document.body } );
+    assert.ok( !m.menu.popoverOpen && !m.wrap.classList.contains( 'open' ), 'a press elsewhere closes it' );
+    assert.strictEqual( page.pending(), 0, 'it stops following the button' );
+    assert.strictEqual( presses( page ), 0, 'and stops listening for presses' );
+    m.btn.fire( 'click' );
+    m.btn.fire( 'click' );
+    assert.ok( !m.menu.popoverOpen && !m.wrap.classList.contains( 'open' ), 'its own button closes it again' );
+    assert.strictEqual( page.pending(), 0 );
+    assert.strictEqual( presses( page ), 0 );
+} );
+
+test( 'an open More list whose toolbar a refresh took away closes, without hiding a popover the browser already closed', function () {
+    var page = fakePage( true );
+    var m = moreList( page );
+    m.btn.fire( 'click' );
+    m.widget.remove();
+    // The stand-in, like a browser, refuses to hide a popover out of the page.
+    page.frame();
+    assert.ok( !m.wrap.classList.contains( 'open' ), 'it is closed' );
+    assert.strictEqual( page.pending(), 0, 'nothing runs on every frame any more' );
+    assert.strictEqual( presses( page ), 0 );
+} );
+
+test( 'an open More list whose button was taken away closes instead of going to the top of the page', function () {
+    var page = fakePage( true );
+    var m = moreList( page );
+    m.btn.fire( 'click' );
+    // A new set of buttons takes the old button away. Out of the page, it
+    // reports a box at the corner.
+    m.btn.remove();
+    m.btn.rect = { top: 0, bottom: 0, left: 0, right: 0 };
+    page.frame();
+    assert.ok( !m.menu.popoverOpen && !m.wrap.classList.contains( 'open' ), 'it is closed' );
+    assert.strictEqual( m.menu.style.top, '527px', 'and stayed where it was' );
+    assert.strictEqual( page.pending(), 0 );
+} );
+
+test( 'a More list the browser closed by itself, as when its toolbar is moved, is closed for the script too', function () {
+    var page = fakePage( true );
+    var m = moreList( page );
+    m.btn.fire( 'click' );
+    var parent = m.widget.parentNode;
+    m.widget.remove();
+    parent.appendChild( m.widget );
+    page.frame();
+    assert.ok( !m.wrap.classList.contains( 'open' ), 'its state follows the browser' );
+    assert.strictEqual( page.pending(), 0 );
+    m.btn.fire( 'click' );
+    assert.ok( m.menu.popoverOpen, 'and one click opens it again' );
+} );
+
+test( 'the More list closes when focus moves on to something outside it, and only then', function () {
+    var page = fakePage( true );
+    var m = moreList( page );
+    m.btn.fire( 'click' );
+    m.wrap.fire( 'focusout', { relatedTarget: m.menu.children[ 0 ] } );
+    assert.ok( m.menu.popoverOpen, 'moving to one of its items keeps it open' );
+    m.wrap.fire( 'focusout', { relatedTarget: null } );
+    assert.ok( m.menu.popoverOpen, 'a press on something that takes no focus is left to the press handler' );
+    var next = page.document.body.appendChild( new page.El( 'button' ) );
+    m.wrap.fire( 'focusout', { relatedTarget: next } );
+    assert.ok( !m.menu.popoverOpen && !m.wrap.classList.contains( 'open' ), 'tabbing out of it closes it' );
+    assert.strictEqual( page.pending(), 0 );
+} );
+
+test( 'in a browser without popovers the More list opens in place, as before', function () {
+    var page = fakePage( false );
+    var m = moreList( page );
+    assert.ok( !( 'popover' in m.menu.attrs ), 'no popover attribute' );
+    m.btn.fire( 'click' );
+    assert.ok( m.wrap.classList.contains( 'open' ), 'the class shows it under the button' );
+    assert.strictEqual( m.menu.style.top, undefined, 'nothing places it from the script' );
+    assert.strictEqual( page.pending(), 0 );
+    page.document.fire( 'mousedown', { target: page.document.body } );
+    assert.ok( !m.wrap.classList.contains( 'open' ), 'a press elsewhere closes it' );
+} );
+
+test( 'the More list in the top layer keeps to the page, and new buttons take the old list away', function () {
+    var src = fs.readFileSync( path.join( __dirname, '..', 'src', 'fpc-voter.js' ), 'utf8' );
+    assert.ok( src.indexOf( "'.fpc-voter-more-menu:popover-open { display:block; position:absolute; inset:auto; margin:0; }'," ) > 0,
+        'in page coordinates, so the page grows to show all of it' );
+    assert.ok( src.indexOf( "widget.querySelectorAll( '.fpc-voter-btn, .fpc-voter-more-wrap, .fpc-voter-already," ) > 0,
+        'applyContext removes the wrap of the old list with the old buttons' );
+} );
+
+// The nomination's image as MediaWiki renders it, 320 by 480, in a figure,
+// and the information box beside it, whose height a test sets.
+function boxPage( animate ) {
+    var page = fakePage( false );
+    var clock = 0, boxHeight = { value: 834 }, onPage = [];
+    Object.defineProperty( page.El.prototype, 'offsetHeight', { configurable: true, get: function () { return boxHeight.value; } } );
+    page.document.querySelectorAll = function ( sel ) {
+        if ( /exif-side/.test( sel ) ) {
+            return page.document.body.children.filter( function ( c ) { return /exif-side/.test( c.className ); } );
+        }
+        return onPage.filter( function ( i ) { return page.document.body.contains( i ); } );
+    };
+    function image( loaded ) {
+        var i = new page.El( 'img' );
+        i.src = i.currentSrc = 'https://upload.wikimedia.org/wikipedia/commons/thumb/0/0e/Nom.jpg/330px-Nom.jpg';
+        i.complete = loaded;
+        i.naturalWidth = loaded ? 3000 : 0;
+        i.style.width = '';
+        i.style.height = '';
+        Object.defineProperty( i, 'offsetWidth', { get: function () { return parseFloat( i.style.width ) || 320; } } );
+        Object.defineProperty( i, 'offsetHeight', { get: function () { return parseFloat( i.style.height ) || 480; } } );
+        i.getBoundingClientRect = function () { return { top: 100, left: 40, right: 40 + i.offsetWidth, bottom: 100 + i.offsetHeight }; };
+        i.closest = function ( sel ) {
+            return /figure/.test( sel ) && i.parentNode && i.parentNode.tagName === 'FIGURE' ? i.parentNode : null;
+        };
+        onPage.push( i );
+        return i;
+    }
+    var section = page.document.body.appendChild( new page.El( 'div' ) );
+    function place( img ) {
+        var f = new page.El( 'figure' );
+        f.style.minHeight = '';
+        f.style.minWidth = '';
+        f.appendChild( img );
+        section.appendChild( f );
+        return img;
+    }
+    var attach = voterFunction( 'attachAsideToImage', {
+        document: page.document,
+        window: { scrollX: 0, scrollY: 0, matchMedia: function () { return { matches: false }; }, performance: { now: function () { return clock; } } },
+        requestAnimationFrame: page.requestAnimationFrame,
+        cancelAnimationFrame: page.cancelAnimationFrame,
+        prefs: { showInfoBox: true, animate: !!animate },
+        buildExifSummary: function () { return 'EXIF'; },
+        triggerGeocodeForElement: function () {},
+        triggerAuthorFpCount: function () {},
+        resolveCameraLinkInside: function () {},
+        mountDeepInspectButton: function () {}
+    } );
+    return {
+        page: page, image: image, place: place, boxHeight: boxHeight,
+        attach: function ( img ) { attach( img, { width: 3000, height: 4500 }, 'File:Nom.jpg', '' ); },
+        // A refresh brings fresh HTML for the same picture.
+        rerender: function ( old, next ) { section.removeChild( old.parentNode ); return place( next ); },
+        tick: function ( ms ) { clock += ms || 0; page.frame(); },
+        box: function () { return page.document.querySelectorAll( '.fpc-archiver-exif-side' )[ 0 ]; }
+    };
+}
+
+test( 'an image a refresh puts back is grown to its information box again, so the box covers no vote', function () {
+    var p = boxPage( false );
+    var first = p.place( p.image( true ) );
+    p.attach( first );
+    assert.strictEqual( first.style.height, '834px', 'the image is grown to the height of its box' );
+    assert.strictEqual( first.parentNode.style.minHeight, '834px', 'and its figure with it' );
+    var second = p.rerender( first, p.image( true ) );
+    p.tick();
+    assert.strictEqual( second.style.height, '834px', 'the new image is grown to the box as well' );
+    assert.strictEqual( second.style.width, '556px', 'keeping its shape' );
+    assert.strictEqual( second.parentNode.style.minHeight, '834px', 'and so is its figure' );
+    p.tick();
+    assert.strictEqual( p.box().style.left, ( 40 + 556 + 8 ) + 'px', 'the box stays beside it' );
+    p.box()._cleanup();
+    assert.strictEqual( second.style.height, '', 'taking the box away gives the image its own size back' );
+    assert.strictEqual( second.parentNode.style.minHeight, '', 'and its figure too' );
+    assert.strictEqual( p.page.pending(), 0 );
+} );
+
+test( 'with animations on, an image a refresh puts back grows to its information box', function () {
+    var p = boxPage( true );
+    var first = p.place( p.image( true ) );
+    p.attach( first );
+    p.tick( 400 );
+    p.tick();
+    assert.strictEqual( first.style.height, '834px' );
+    assert.strictEqual( p.box().style.opacity, '1', 'the box shows once the image has grown' );
+    var second = p.rerender( first, p.image( true ) );
+    p.tick();
+    p.tick( 200 );
+    var mid = parseFloat( second.style.height );
+    assert.ok( mid > 480 && mid < 834, 'it is growing, ' + second.style.height );
+    p.tick( 200 );
+    assert.strictEqual( second.style.height, '834px', 'and ends as tall as the box' );
+} );
+
+test( 'an image a refresh puts back before it has loaded is grown at once, from the size of the first', function () {
+    var p = boxPage( false );
+    var first = p.place( p.image( true ) );
+    p.attach( first );
+    var second = p.rerender( first, p.image( false ) );
+    p.tick();
+    assert.strictEqual( second.style.height, '834px', 'the votes are not covered while it loads' );
+    second.complete = true;
+    second.naturalWidth = 3000;
+    second.fire( 'load' );
+    p.tick();
+    assert.strictEqual( second.style.height, '834px', 'and it keeps that size once loaded' );
+    p.boxHeight.value = 700;
+    p.tick();
+    assert.strictEqual( second.style.height, '700px', 'its load did not take the grown size for its own' );
+} );
+
+test( 'when neither image had loaded, the one a refresh puts back is grown once it loads', function () {
+    var p = boxPage( false );
+    var first = p.place( p.image( false ) );
+    p.attach( first );
+    var second = p.rerender( first, p.image( false ) );
+    p.tick();
+    assert.strictEqual( second.style.height, '', 'its size is not known yet' );
+    second.complete = true;
+    second.naturalWidth = 3000;
+    second.fire( 'load' );
+    p.tick();
+    assert.strictEqual( second.style.height, '834px', 'it is grown to the box once loaded' );
+} );
+
+test( 'an image that comes back already grown is measured at its own size, not stuck at the grown one', function () {
+    var p = boxPage( false );
+    var first = p.place( p.image( true ) );
+    p.attach( first );
+    // A copy of the grown node, inline sizes and all.
+    var copy = p.image( true );
+    copy.style.width = '556px';
+    copy.style.height = '834px';
+    var second = p.rerender( first, copy );
+    second.parentNode.style.minHeight = '834px';
+    p.tick();
+    p.boxHeight.value = 700;
+    p.tick();
+    assert.strictEqual( second.style.height, '700px', 'it follows a box that got shorter' );
+    p.box()._cleanup();
+    assert.strictEqual( second.style.height, '', 'and gets its own size back when the box goes' );
+    assert.strictEqual( second.parentNode.style.minHeight, '' );
+} );
+
+test( 'an old image that finishes loading after a refresh does not measure the grown new one', function () {
+    var p = boxPage( false );
+    var first = p.place( p.image( false ) );
+    p.attach( first );
+    var second = p.rerender( first, p.image( true ) );
+    p.tick();
+    assert.strictEqual( second.style.height, '834px' );
+    first.complete = true;
+    first.naturalWidth = 3000;
+    first.fire( 'load' );
+    p.boxHeight.value = 700;
+    p.tick();
+    assert.strictEqual( second.style.height, '700px', 'a shorter box still gets an image as tall as itself' );
 } );
 
 /* ---------------- summary ---------------- */

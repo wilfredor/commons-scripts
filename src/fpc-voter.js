@@ -79,9 +79,16 @@
         { key: 'r', label: 'Request',  tpl: '{{Request}}',  color: '#0f766e', isVote: false, role: 'any' },
         { key: 'w', label: 'Withdraw', tpl: '{{Withdraw}}', color: '#92400e', isVote: false, role: 'nominator' }
     ];
-    // Removal / delist nominations use a different vote vocabulary.
+    // Removal / delist nominations use a different vote vocabulary. A
+    // delisting is voted with {{Delist}} and {{Keep}}, the only votes FPCBot
+    // and fpc-archiver.js count there. {{Delistandreplace}} belongs to a
+    // delist-and-replace nomination: it is not counted as a delist vote, and
+    // one of them makes FPCBot leave the whole nomination to a person. This
+    // list offered it, and not {{Delist}}, on every delisting until
+    // 7 November 2026; voteSetFor() now offers it only where it applies.
     var DELIST_VOTES = [
-        { key: 'd', label: 'Delist and replace', tpl: '{{Delist and replace}}', color: '#b91c1c', isVote: true,  role: 'any' },
+        { key: 'dr', label: 'Delist and replace', tpl: '{{Delistandreplace}}', color: '#9a3412', isVote: true,  role: 'any', replaceOnly: true },
+        { key: 'd', label: 'Delist',   tpl: '{{Delist}}',   color: '#b91c1c', isVote: true,  role: 'any' },
         { key: 'k', label: 'Keep',     tpl: '{{Keep}}',     color: '#1a7f37', isVote: true,  role: 'any' },
         { key: 'q', label: 'Question', tpl: '{{Question}}', color: '#9333ea', isVote: false, role: 'any' },
         { key: 'i', label: 'Info',     tpl: '{{Info}}',     color: '#0369a1', isVote: false, role: 'nominator' },
@@ -527,8 +534,12 @@
          * with a strike note. Defensively re-verifies the signer of each line
          * belongs to `name` before touching it. Idempotent. @returns {string}
          */
-        strikeUserVotes: function ( wt, name, reason ) {
-            var votes = Wikitext.findUserVotes( wt, name );
+        strikeUserVotes: function ( wt, name, reason, onlyLine ) {
+            // `onlyLine`, when given, picks the votes to strike by their line:
+            // the ones on one version of a nomination with alternatives.
+            var votes = Wikitext.findUserVotes( wt, name ).filter( function ( v ) {
+                return !onlyLine || onlyLine( v.line );
+            } );
             if ( !votes.length ) return wt;
             var lines = ( wt || '' ).split( /\n/ );
             // Splice by recorded offset, RIGHT TO LEFT within each line, so an
@@ -1050,6 +1061,149 @@
             return { votes: votes, without: countOnePerPerson( rest ) };
         }
 
+
+        // ----- Versions and delistings, as fpc-archiver.js reads them --------
+        // Copied from fpc-archiver.js function by function, like the vote
+        // reading above, and compared with it by fpc-archiver.test.js. The
+        // voter took the versions of a nomination from the images above the
+        // first vote, so an alternative posted under its own heading once the
+        // votes had begun, which is how most are posted, went unseen: a vote on
+        // one version hid the buttons of the other, a vote was appended under
+        // the last version whatever it was meant for, and the fifth-day rule
+        // added up the votes of both. Found 7 November 2026.
+        function charFromCode( n ) {
+            if ( !( n > 0 && n <= 0x10FFFF ) ) {
+                return '';
+            }
+            if ( n <= 0xFFFF ) {
+                return String.fromCharCode( n );
+            }
+            n -= 0x10000;
+            return String.fromCharCode( 0xD800 + ( n >> 10 ), 0xDC00 + ( n & 0x3FF ) );
+        }
+
+        function titleFromWikitext( raw ) {
+            var named = { amp: '&', quot: '"', apos: '\'', lt: '<', gt: '>', nbsp: ' ' };
+            return String( raw || '' )
+                .replace( /<!--[\s\S]*?(?:-->|$)/g, '' )
+                .replace( /&#(\d+);/g, function ( all, n ) { return charFromCode( parseInt( n, 10 ) ); } )
+                .replace( /&#x([0-9a-f]+);/gi, function ( all, n ) { return charFromCode( parseInt( n, 16 ) ); } )
+                .replace( /&(amp|quot|apos|lt|gt|nbsp);/g, function ( all, name ) { return named[ name ]; } )
+                .replace( /(?:%[0-9A-Fa-f]{2})+/g, function ( run ) {
+                    try {
+                        return decodeURIComponent( run );
+                    } catch ( e ) {
+                        return run;
+                    }
+                } )
+                .replace( /_/g, ' ' )
+                .replace( /\s+/g, ' ' )
+                .trim()
+                .replace( /^:\s*/, '' );
+        }
+
+        /**
+         * The candidate images of a nomination with the line each first appears
+         * on, in page order. Same rules as detectAlternativeFiles(), which reads
+         * its list from here.
+         *
+         * @param {string} wt Nomination wikitext
+         * @return {Object[]} [{file: 'File:X.jpg', line: 6}, ...]
+         */
+        function alternativeImageLines( wt ) {
+            var TS = /\d{1,2}:\d{2}, \d{1,2} \w+ \d{4} \(UTC\)/;
+            var MEDIA_RE = /\.(?:jpe?g|png|tiff?|gif|svg|webp|xcf)$/i;
+            var seen = {};
+            var images = [];
+            ( wt || '' ).split( /\n/ ).forEach( function ( line, lineIndex ) {
+                if ( TS.test( line ) ) return;   // signed vote/comment line, its images aren't alternatives
+                var links = line.match( /\[\[\s*(?:File|Image):[^\]]+\]\]/gi ) || [];
+                links.forEach( function ( link ) {
+                    var inner = link.slice( 2, -2 );
+                    var pxMatch = inner.match( /\|\s*(\d+)\s*px\b/i );
+                    if ( pxMatch && parseInt( pxMatch[ 1 ], 10 ) < 100 ) return;
+                    // Read as MediaWiki reads a link, so "&amp;" or "%27" in the
+                    // wikitext gives the file's real name.
+                    var name = titleFromWikitext( inner.split( '|' )[ 0 ] );
+                    name = name.replace( /^Image:/i, 'File:' );
+                    if ( !/^File:/i.test( name ) ) name = 'File:' + name;
+                    if ( !MEDIA_RE.test( name ) ) return;
+                    if ( seen[ name ] ) return;
+                    seen[ name ] = true;
+                    images.push( { file: name, line: lineIndex } );
+                } );
+            } );
+            return images;
+        }
+
+        function firstSignedLineOf( wt ) {
+            var TS = /\d{1,2}:\d{2}, \d{1,2} \w+ \d{4} \(UTC\)/,
+                lines = ( wt || '' ).split( /\n/ );
+            for ( var i = 0; i < lines.length; i++ ) {
+                if ( TS.test( lines[ i ] ) ) return i;
+            }
+            return Infinity;
+        }
+
+        function estimateImageCount( wt ) {
+            // Crude: count [[File:.*]] occurrences that look like full-size images
+            // (no |thumb|, no |XX px under 100). Used only for the 5th-day rule.
+            var images = wt.match( /\[\[\s*File:[^\]]+\]\]/gi ) || [];
+            var count = 0;
+            images.forEach( function ( link ) {
+                var inner = link.slice( 2, -2 );
+                if ( /\|\s*thumb\s*[|\]]/i.test( inner ) ) return;
+                var pxMatch = inner.match( /\|\s*(\d+)\s*px\b/i );
+                if ( pxMatch && parseInt( pxMatch[ 1 ], 10 ) < 100 ) return;
+                count++;
+            } );
+            return count;
+        }
+
+        function hasDelistAndReplaceVote( wt ) {
+            var s = ( wt || '' ).replace( /<!--[\s\S]*?-->/g, '' );
+            var re = /\{\{\s*(?:delistandreplace|delist[ _]and[ _]replace|dar|d&r)\s*[}|]/gi, m;
+            while ( ( m = re.exec( s ) ) !== null ) {
+                if ( !isStruckAt( s, m.index ) && !isVerbatimAt( s, m.index ) ) return true;
+            }
+            return false;
+        }
+
+        // The versions of a nomination voted on apart, as the close reads them
+        // (tallyByVersion in fpc-archiver.js): the first candidate image, and
+        // every one shown below the first signature, each with its line. The
+        // pictures above the first signature belong to the nominator's text.
+        function versions( wt ) {
+            var first = firstSignedLineOf( wt );
+            return alternativeImageLines( wt ).filter( function ( im, i ) {
+                return i === 0 || im.line > first;
+            } );
+        }
+
+        // The version a line of the page belongs to, by its index in `vs`: the
+        // last one shown above it, as the close gives each vote to the version
+        // it was cast under. A line above them all belongs to the first.
+        function versionOfLine( vs, lineIndex ) {
+            var owner = 0;
+            ( vs || [] ).forEach( function ( im, i ) {
+                if ( im.line <= lineIndex ) owner = i;
+            } );
+            return owner;
+        }
+
+        // The page with `line` added at the end of the votes of version `k`:
+        // before the blank lines, the heading and any unsigned line that open
+        // the next version, or at the end of the page for the last one.
+        function placeVote( wt, vs, k, line ) {
+            var lines = String( wt || '' ).replace( /\s+$/, '' ).split( '\n' );
+            if ( !vs || k >= vs.length - 1 ) return lines.join( '\n' ) + '\n' + line;
+            var at = vs[ k + 1 ].line,
+                signed = new RegExp( SIG_STAMP_SRC );
+            while ( at > 0 && !/^\s*[*#:]/.test( lines[ at - 1 ] ) && !signed.test( lines[ at - 1 ] ) ) at--;
+            lines.splice( at, 0, line );
+            return lines.join( '\n' );
+        }
+
         return {
             voteSegments: voteSegments,
             extractSignerFromLine: extractSignerFromLine,
@@ -1061,7 +1215,14 @@
             counted: counted,
             tally: tally,
             repeatVoters: repeatVoters,
-            blockedVotes: blockedVotes
+            blockedVotes: blockedVotes,
+            alternativeImageLines: alternativeImageLines,
+            firstSignedLineOf: firstSignedLineOf,
+            estimateImageCount: estimateImageCount,
+            hasDelistAndReplaceVote: hasDelistAndReplaceVote,
+            versions: versions,
+            versionOfLine: versionOfLine,
+            placeVote: placeVote
         };
     }() );
 
@@ -1916,8 +2077,13 @@
             var start = end ? new Date( end.getTime() - VOTING_DAYS * 86400000 ) : Wikitext.nominationStartDate( wt );
             var ageDays = start ? ( Date.now() - start.getTime() ) / 86400000 : null;
             var nominator = Wikitext.detectNominator( wt );
-            var images = Wikitext.detectImages( wt );
-            var isAltNom = Wikitext.isAltNomination( wt, nomPage, images );
+            var isRemoval = /\/removal\//i.test( nomPage );
+            var isSet = /\/Set\//i.test( nomPage ) || Wikitext.hasGallery( wt );
+            // The versions voted on apart, read as the close reads them, so a
+            // version posted under its own heading after the votes began counts.
+            var versions = isRemoval || isSet ? [] : Count.versions( wt );
+            var isAltNom = versions.length > 1;
+            var images = isAltNom ? versions.map( function ( v ) { return v.file; } ) : Wikitext.detectImages( wt );
             var expired = end ? Date.now() >= end.getTime() : ( ageDays !== null && ageDays >= VOTING_DAYS );
             return {
                 nomPage: nomPage, wikitext: wt, revid: rev.revid, timestamp: rev.timestamp,
@@ -1928,9 +2094,12 @@
                 cancelled: Wikitext.detectCancellation( wt, nominator ),
                 startDate: start, endDate: end, ageDays: ageDays, expired: expired,
                 fifthDayClosed: Wikitext.checkFifthDayRule( wt, ageDays, { nomPage: nomPage, isAltNom: isAltNom, images: images } ),
-                images: images, isAltNom: isAltNom,
-                isRemoval: /\/removal\//i.test( nomPage ),
-                isSet: /\/Set\//i.test( nomPage ) || Wikitext.hasGallery( wt )
+                images: images, isAltNom: isAltNom, versions: versions,
+                isRemoval: isRemoval,
+                // As FPCBot and fpc-archiver.js tell one: more than one image,
+                // or a delist-and-replace vote already cast.
+                delistAndReplace: isRemoval && ( Count.estimateImageCount( wt ) > 1 || Count.hasDelistAndReplaceVote( wt ) ),
+                isSet: isSet
             };
         } );
     }
@@ -1938,7 +2107,10 @@
     /* --------------------------------------------------------------------- *
      *  Toolbar
      * --------------------------------------------------------------------- */
-    function voteSetFor( nom ) { return nom.isRemoval ? DELIST_VOTES : PROMO_VOTES; }
+    function voteSetFor( nom ) {
+        if ( !nom.isRemoval ) return PROMO_VOTES;
+        return DELIST_VOTES.filter( function ( v ) { return !v.replaceOnly || nom.delistAndReplace; } );
+    }
 
     function findWidget( nomPage ) {
         var rows = document.querySelectorAll( '.fpc-voter-toolbar' );
@@ -1998,7 +2170,40 @@
         btn.title = 'Comment / Question / Request / Info / Withdraw and quick critique tags ({{OE}}, {{CA}}, …)';
         var menu = document.createElement( 'div' );
         menu.className = 'fpc-voter-more-menu';
-        function closeMenu() { wrap.classList.remove( 'open' ); document.removeEventListener( 'mousedown', onDoc, true ); }
+        // The list opens in the browser's top layer, above everything on the
+        // page. Seen on 6 November 2026 on the candidate list, where it opened
+        // under the information box of the nomination below. That box hangs
+        // from the body with a z-index of 9998, and this list lives in the page
+        // content, which Vector makes a stacking context of its own
+        // (.vector-body and .mw-page-container both have z-index 0), so no
+        // z-index given to the list could lift it over the box. A browser
+        // without popovers keeps the list where it was, as before.
+        var topLayer = typeof menu.showPopover === 'function';
+        if ( topLayer ) menu.setAttribute( 'popover', 'manual' );
+        var following = 0;
+        // In the top layer the list is placed in page coordinates, so that it
+        // scrolls with the page and makes the page longer when it reaches past
+        // the end, as it did in place. Placed against the window, its last
+        // items could not be scrolled to at the foot of a nomination page.
+        // While open it is put back under its button on every frame, as the
+        // image above grows when its box fills in. It closes once its button
+        // has left the page, as when a refresh or a new set of buttons takes
+        // the old ones away, and once the browser has closed it by itself.
+        function placeMenu() {
+            if ( !document.body.contains( btn ) || !menu.matches( ':popover-open' ) ) { closeMenu(); return; }
+            var r = btn.getBoundingClientRect();
+            menu.style.top = ( r.bottom + window.pageYOffset + 3 ) + 'px';
+            menu.style.left = ( r.left + window.pageXOffset ) + 'px';
+            following = requestAnimationFrame( placeMenu );
+        }
+        function closeMenu() {
+            wrap.classList.remove( 'open' );
+            document.removeEventListener( 'mousedown', onDoc, true );
+            if ( topLayer ) {
+                cancelAnimationFrame( following );
+                if ( menu.matches( ':popover-open' ) ) menu.hidePopover();
+            }
+        }
         function onDoc( e ) { if ( !wrap.contains( e.target ) ) closeMenu(); }
         function addItem( label, role, cls, onClick ) {
             var it = document.createElement( 'button' );
@@ -2026,8 +2231,16 @@
         }
         btn.addEventListener( 'click', function ( e ) {
             e.preventDefault(); e.stopPropagation();
-            if ( wrap.classList.toggle( 'open' ) ) document.addEventListener( 'mousedown', onDoc, true );
-            else document.removeEventListener( 'mousedown', onDoc, true );
+            if ( wrap.classList.contains( 'open' ) ) { closeMenu(); return; }
+            wrap.classList.add( 'open' );
+            document.addEventListener( 'mousedown', onDoc, true );
+            if ( topLayer ) { menu.showPopover(); placeMenu(); }
+        } );
+        // Left open from the keyboard, the list in the top layer would cover
+        // everything, this script's own windows too, so it closes once focus
+        // moves on to something outside it.
+        wrap.addEventListener( 'focusout', function ( e ) {
+            if ( e.relatedTarget && !wrap.contains( e.relatedTarget ) && wrap.classList.contains( 'open' ) ) closeMenu();
         } );
         wrap.appendChild( btn ); wrap.appendChild( menu );
         widget.appendChild( wrap );
@@ -2037,8 +2250,10 @@
      *  Gating, show/hide buttons by nom state, eligibility, role, prior votes.
      * --------------------------------------------------------------------- */
     function applyContext( ctx, widget, nom ) {
-        // Reset: drop any prior badges / generated buttons, keep the hint.
-        Array.prototype.slice.call( widget.querySelectorAll( '.fpc-voter-btn, .fpc-voter-already, .fpc-voter-nominator, .fpc-voter-votepattern, .fpc-voter-blocked' ) )
+        // Reset: drop any prior badges / generated buttons, keep the hint. The
+        // wrap of the More list goes as well, or each new set of buttons left
+        // an empty one behind, its list still open when it had been.
+        Array.prototype.slice.call( widget.querySelectorAll( '.fpc-voter-btn, .fpc-voter-more-wrap, .fpc-voter-already, .fpc-voter-nominator, .fpc-voter-votepattern, .fpc-voter-blocked' ) )
             .forEach( function ( el ) { el.remove(); } );
         if ( nom.missing ) {
             appendBadge( widget, 'nomination subpage not found / deleted', 'fpc-voter-already' );
@@ -2111,7 +2326,10 @@
         // Multi-alt: render per-alt vote rows for uncovered alts.
         hideButtons( widget, '.fpc-voter-btn[data-vote-kind="vote"]' );
         var covered = {};
-        live.forEach( function ( v ) { covered[ v.alt === '' ? 'alt 1' : v.alt ] = true; } );
+        live.forEach( function ( v ) {
+            v.alt = 'alt ' + ( Count.versionOfLine( nom.versions, v.line ) + 1 );
+            covered[ v.alt ] = true;
+        } );
         widget._uncoveredAlts = nom.images.map( function ( _, i ) { return 'alt ' + ( i + 1 ); } )
             .filter( function ( a ) { return !covered[ a ]; } );
         if ( live.length ) { appendBadge( widget, 'You voted: ' + live.map( describeVote ).join( '; ' ), 'fpc-voter-already' ); appendEditVoteButton( ctx, widget ); }
@@ -2267,6 +2485,16 @@
         btn.addEventListener( 'click', function ( e ) { e.preventDefault(); openEditVotePanel( ctx, widget, widget._nomPage ); } );
         widget.appendChild( btn );
     }
+    // The user's live votes on a page. With alternatives each carries the
+    // version it sits under, 'alt 1' for the first, as the close counts it.
+    function votesByVersion( wt, userName, alternatives ) {
+        var vs = alternatives ? Count.versions( wt ) : [];
+        return Wikitext.findUserVotes( wt, userName ).filter( function ( v ) { return !v.struck; } ).map( function ( v ) {
+            if ( alternatives ) v.alt = 'alt ' + ( Count.versionOfLine( vs, v.line ) + 1 );
+            return v;
+        } );
+    }
+
     function describeVote( v ) {
         var s = v.label;
         if ( v.alt ) s += ' (' + v.alt + ')';
@@ -2318,10 +2546,10 @@
         if ( vote.isVote ) {
             submitBtn.disabled = true;
             ctx.Api.revision( nomPage ).then( function ( rev ) {
-                var prior = rev.missing ? [] : Wikitext.findUserVotes( rev.wikitext, ctx.userName ).filter( function ( v ) { return !v.struck; } );
+                var prior = rev.missing ? [] : votesByVersion( rev.wikitext, ctx.userName, !!altSelect );
                 function gate() {
                     var sel = altSelect ? Wikitext.normalizeAlt( altSelect.value.replace( /^alt\s*/i, '' ) ) : '';
-                    var conflict = prior.filter( function ( v ) { return ( v.alt === '' ? 'alt 1' : v.alt ) === ( sel || 'alt 1' ); } );
+                    var conflict = prior.filter( function ( v ) { return v.alt === ( sel || 'alt 1' ); } );
                     if ( !altSelect && prior.length ) conflict = prior; // single-image: any prior blocks
                     if ( conflict.length ) {
                         status.className = 'fpc-voter-status fpc-voter-status-block';
@@ -2372,11 +2600,9 @@
         if ( !nom || !nom.isAltNom || images.length <= 1 ) return null;
         var label = document.createElement( 'label' );
         label.className = 'fpc-voter-alt-label';
-        label.textContent = 'For which alternative?';
+        label.textContent = 'For which version?';
         var sel = document.createElement( 'select' );
         sel.className = 'fpc-voter-alt';
-        var none = document.createElement( 'option' ); none.value = ''; none.textContent = '(no specific alt, generic vote)';
-        sel.appendChild( none );
         images.forEach( function ( f, i ) {
             var opt = document.createElement( 'option' ); opt.value = 'alt ' + ( i + 1 ); opt.textContent = 'alt ' + ( i + 1 ) + ', ' + f; sel.appendChild( opt );
         } );
@@ -2410,8 +2636,8 @@
             // Submit-time duplicate re-check (TOCTOU guard).
             var altSelect = panel.querySelector( '.fpc-voter-alt' );
             var sel = altSelect && altSelect.value ? Wikitext.normalizeAlt( altSelect.value.replace( /^alt\s*/i, '' ) ) : '';
-            var prior = Wikitext.findUserVotes( rev.wikitext, ctx.userName ).filter( function ( v ) { return !v.struck; } );
-            var conflict = altSelect ? prior.filter( function ( v ) { return ( v.alt === '' ? 'alt 1' : v.alt ) === ( sel || 'alt 1' ); } ) : prior;
+            var prior = votesByVersion( rev.wikitext, ctx.userName, !!altSelect );
+            var conflict = altSelect ? prior.filter( function ( v ) { return v.alt === ( sel || 'alt 1' ); } ) : prior;
             if ( conflict.length ) { failPanel( panel, vote, 'you already voted (' + conflict.map( describeVote ).join( '; ' ) + '), reload to edit it' ); return; }
             doSubmitVote( ctx, nomPage, vote, rationale, panel, rev );
         }, function ( e ) {
@@ -2430,21 +2656,37 @@
         }
         var altSelect = panel.querySelector( '.fpc-voter-alt' );
         var altParam = altSelect && altSelect.value ? altSelect.value : '';
-        var tpl = vote.tpl;
-        if ( altParam ) tpl = tpl.replace( /\}\}$/, function () { return '|' + altParam + '}}'; } );
-        var line = '* ' + tpl + ( rationale ? ' ' + rationale : '' ) + ' --~~~~';
+        // No "|alt 2" in the template: {{Support|alt 2}} shows "alt 2" instead
+        // of "Support", and the close reads the version from where the vote
+        // sits, not from it. The vote goes under its version instead.
+        var line = '* ' + vote.tpl + ( rationale ? ' ' + rationale : '' ) + ' --~~~~';
+        var vs = rev && rev.wikitext ? Count.versions( rev.wikitext ) : [];
+        var k = altParam ? parseInt( altParam.replace( /\D/g, '' ), 10 ) - 1 : 0;
         var submitBtn = panel.querySelector( '.fpc-voter-submit' );
         var cancelBtn = panel.querySelector( '.fpc-voter-cancel' );
         submitBtn.disabled = true; cancelBtn.disabled = true; submitBtn.textContent = 'Submitting…';
         var params = {
-            action: 'edit', title: nomPage, appendtext: '\n' + line,
-            summary: 'Voting ' + vote.label + ' via ' + SCRIPT_LINK,
+            action: 'edit', title: nomPage,
+            summary: 'Voting ' + vote.label + ( altParam && vs[ k ] ? ' on ' + vs[ k ].file : '' ) + ' via ' + SCRIPT_LINK,
             // assertuser pins the edit to the account the script gated on; a
             // mid-session account switch yields assertuserfailed instead of a
             // mis-attributed vote signed by the new account.
             nocreate: 1, assert: 'user', assertuser: ctx.userName
         };
-        if ( rev && rev.revid ) { params.baserevid = rev.revid; params.basetimestamp = rev.timestamp; params.starttimestamp = rev.curtimestamp; }
+        // A version followed by another is written into the page read above,
+        // whose revision the edit is pinned to; the last one, or a nomination
+        // with one image, is appended as before.
+        if ( altParam && vs.length > 1 && k >= 0 && k < vs.length - 1 ) params.text = Count.placeVote( rev.wikitext, vs, k, line );
+        else params.appendtext = '\n' + line;
+        // A page written whole is pinned by its revision alone (7 November
+        // 2026). Given a basetimestamp, MediaWiki passes over a conflict with
+        // the same account, so a comment saved from another tab in between
+        // would be lost; with baserevid alone it merges or refuses.
+        if ( rev && rev.revid ) {
+            params.baserevid = rev.revid;
+            if ( !params.text ) params.basetimestamp = rev.timestamp;
+            params.starttimestamp = rev.curtimestamp;
+        }
         ctx.api.postWithToken( 'csrf', params ).done( function ( res ) {
             if ( res && res.edit && res.edit.result === 'Success' ) {
                 ctx.mw.notify( vote.label + ' vote submitted on ' + nomPage, { type: 'success' } );
@@ -2474,19 +2716,20 @@
         actionLabel.style.cssText = 'display:block;font-size:0.9em;margin-bottom:6px;';
         actionLabel.innerHTML = '<b>Action:</b> ';
         var actionSelect = document.createElement( 'select' );
-        var actions = nom.isRemoval
-            ? [ { v: 'strike', t: 'Strike only' }, { v: 'Delist and replace', t: 'Strike and re-vote: Delist and replace' }, { v: 'Keep', t: 'Strike and re-vote: Keep' } ]
-            : [ { v: 'strike', t: 'Strike only' }, { v: 'Support', t: 'Strike and re-vote: Support' }, { v: 'Oppose', t: 'Strike and re-vote: Oppose' }, { v: 'Neutral', t: 'Strike and re-vote: Neutral' } ];
+        var actions = [ { v: 'strike', t: 'Strike only' } ].concat( voteSetFor( nom ).filter( function ( v ) {
+            return v.isVote && !/^Weak /.test( v.label );
+        } ).map( function ( v ) { return { v: v.label, t: 'Strike and re-vote: ' + v.label }; } ) );
         actions.forEach( function ( o ) { var opt = document.createElement( 'option' ); opt.value = o.v; opt.textContent = o.t; actionSelect.appendChild( opt ); } );
         actionLabel.appendChild( actionSelect );
         panel.appendChild( actionLabel );
 
         var altSelect = null;
         if ( nom.isAltNom && ( nom.images || [] ).length > 1 ) {
-            var al = document.createElement( 'label' ); al.className = 'fpc-voter-alt-label'; al.textContent = 'New vote target alt (if re-voting):';
+            var al = document.createElement( 'label' ); al.className = 'fpc-voter-alt-label'; al.textContent = 'On which version:';
             altSelect = document.createElement( 'select' ); altSelect.className = 'fpc-voter-alt';
-            var none = document.createElement( 'option' ); none.value = ''; none.textContent = '(generic)'; altSelect.appendChild( none );
             nom.images.forEach( function ( f, i ) { var opt = document.createElement( 'option' ); opt.value = 'alt ' + ( i + 1 ); opt.textContent = 'alt ' + ( i + 1 ) + ', ' + f; altSelect.appendChild( opt ); } );
+            // The version of the first vote there is to change.
+            if ( prior.length && prior[ 0 ].alt ) altSelect.value = prior[ 0 ].alt;
             al.appendChild( document.createElement( 'br' ) ); al.appendChild( altSelect ); panel.appendChild( al );
         }
 
@@ -2512,27 +2755,33 @@
                 ctx.Api.freshRevision( nomPage ).then( function ( rev ) {
                     if ( rev.missing ) { fail( 'subpage missing' ); return; }
                     var oldWt = rev.wikitext;
-                    var newWt = Wikitext.strikeUserVotes( oldWt, ctx.userName, reason );
+                    // With alternatives only the votes on the chosen version
+                    // are struck, and the new one goes under that version.
+                    var vs = altSelect ? Count.versions( oldWt ) : [];
+                    var k = altSelect ? parseInt( altSelect.value.replace( /\D/g, '' ), 10 ) - 1 : 0;
+                    var newWt = Wikitext.strikeUserVotes( oldWt, ctx.userName, reason, altSelect ? function ( line ) {
+                        return Count.versionOfLine( vs, line ) === k;
+                    } : null );
                     if ( newWt === oldWt && action === 'strike' ) { fail( 'nothing to strike (vote already struck, or not found by signature)' ); return; }
                     if ( action !== 'strike' ) {
-                        var cfg = ( nom.isRemoval ? DELIST_VOTES : PROMO_VOTES ).filter( function ( v ) { return v.label === action; } )[ 0 ];
+                        var cfg = voteSetFor( nom ).filter( function ( v ) { return v.label === action; } )[ 0 ];
                         if ( !cfg ) { fail( 'unknown action' ); return; }
-                        var altParam = altSelect && altSelect.value ? altSelect.value : '';
-                        var tpl = cfg.tpl;
-                        if ( altParam ) tpl = tpl.replace( /\}\}$/, function () { return '|' + altParam + '}}'; } );
                         // Build by concatenation, NEVER as a replace() replacement:
                         // `reason` is free text the voter typed, and a replacement
                         // string expands $&, $`, $' and $N. A rationale containing
                         // a backtick-dollar pasted the whole preceding wikitext
                         // into the vote line.
-                        newWt = newWt.replace( /\s*$/, '' ) +
-                            '\n* ' + tpl + ( reason ? ' ' + reason : '' ) + ' --~~~~\n';
+                        var newLine = '* ' + cfg.tpl + ( reason ? ' ' + reason : '' ) + ' --~~~~';
+                        newWt = altSelect && vs.length > 1 ? Count.placeVote( newWt, vs, k, newLine ) + '\n' :
+                            newWt.replace( /\s*$/, '' ) + '\n' + newLine + '\n';
                     }
                     ctx.api.postWithToken( 'csrf', {
                         action: 'edit', title: nomPage, text: newWt,
                         summary: ( action === 'strike' ? 'Striking my vote' : 'Changing my vote to ' + action ) + ' via ' + SCRIPT_LINK,
                         nocreate: 1, assert: 'user', assertuser: ctx.userName,
-                        baserevid: rev.revid, basetimestamp: rev.timestamp, starttimestamp: rev.curtimestamp
+                        // The whole page, so pinned by its revision alone, as a
+                        // vote placed under its version is (see doSubmitVote).
+                        baserevid: rev.revid, starttimestamp: rev.curtimestamp
                     } ).done( function ( er ) {
                         if ( er && er.edit && er.edit.result === 'Success' ) {
                             ctx.mw.notify( 'Vote updated on ' + nomPage, { type: 'success' } );
@@ -3140,7 +3389,8 @@
                             action: 'edit', title: nomPage, text: newWt,
                             summary: 'Editing my vote via ' + SCRIPT_LINK,
                             nocreate: 1, assert: 'user', assertuser: ctx.userName,
-                            baserevid: fr.revid, basetimestamp: fr.timestamp, starttimestamp: fr.curtimestamp
+                            // Pinned by the revision alone (see doSubmitVote).
+                            baserevid: fr.revid, starttimestamp: fr.curtimestamp
                         } ).done( function ( er ) {
                             if ( er && er.edit && er.edit.result === 'Success' ) {
                                 ctx.mw.notify( 'Your vote was updated on ' + nomPage, { type: 'success' } );
@@ -9482,11 +9732,28 @@
                 // re-renders that briefly tear out then re-insert content.
                 var replacement = findReplacementImg();
                 if ( replacement ) {
+                    // An old image still loading must not measure the new one
+                    // later, once that one has been grown.
+                    img.removeEventListener( 'load', captureBase );
                     img = replacement;
                     imgContainer = img.closest( '.thumb, figure.mw-default-size, figure[typeof~="mw:File"], figure.mw-halign-right, figure.mw-halign-left, figure.mw-halign-center, figure.mw-halign-none, .floatright, .floatleft' );
                     thumbInner = img.closest( '.thumbinner, figure, .gallerybox' );
                     detachedSinceFrame = 0;
                     aside.style.display = 'block';
+                    // The new node comes at the size the page gives it, and
+                    // nothing had sized it to the box. Seen on 6 November 2026,
+                    // after a vote refreshed the nomination, the box kept its
+                    // height beside an image half as tall and covered the votes
+                    // under it. So the new image gets the page's own sizes back,
+                    // in case it is a node that comes back already grown, and is
+                    // grown to the box on this same frame. It is the same picture
+                    // at the same URL, so while it loads the size measured on the
+                    // first one holds. Its own load is waited for only when the
+                    // first never had one, as by then it may have been grown.
+                    restoreSize();
+                    lastScaleH = -1;
+                    if ( img.complete && img.naturalWidth ) captureBase();
+                    else if ( !baseH ) img.addEventListener( 'load', captureBase, { once: true } );
                     // Continue this frame with the new img.
                 } else {
                     aside.style.display = 'none';
@@ -11155,6 +11422,7 @@
             '.fpc-voter-more-btn { background:#475569; }',
             '.fpc-voter-more-menu { display:none; position:absolute; left:0; top:100%; margin-top:3px; z-index:9999; min-width:200px; background:#fff; border:1px solid #cbd5e1; border-radius:6px; box-shadow:0 6px 20px rgba(0,0,0,0.18); padding:4px; max-height:60vh; overflow-y:auto; }',
             '.fpc-voter-more-wrap.open .fpc-voter-more-menu { display:block; }',
+            '.fpc-voter-more-menu:popover-open { display:block; position:absolute; inset:auto; margin:0; }',
             '.fpc-voter-menu-item { display:block; width:100%; text-align:left; background:none; border:0; padding:5px 10px; font-size:0.9em; color:#1f2937; cursor:pointer; border-radius:4px; }',
             '.fpc-voter-menu-item:hover { background:#eff6ff; }',
             '.fpc-voter-menu-item.fpc-voter-tag { color:#92400e; }',
@@ -11365,6 +11633,7 @@
     if ( typeof module !== 'undefined' && module.exports ) {
         module.exports = {
             Util: Util, Wikitext: Wikitext, Metrics: Metrics, Eligibility: Eligibility, Count: Count,
+            toolbar: { loadNomContext: loadNomContext, voteSetFor: voteSetFor, votesByVersion: votesByVersion },
             report: { nominationReport: nominationReport, panelShape: panelShape, blockedVotesText: blockedVotesText,
                 readVoterBlocks: readVoterBlocks, _voterBlocks: function () { return voterBlocks; } },
             // Engine core exposed for the Node smoke test (the moved analysis engine).

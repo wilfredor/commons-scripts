@@ -630,21 +630,22 @@ Hard-refresh any FPC page after install or after a script update, {{key press|Ct
 
 === Vote / comment toolbar ===
 
-[[File:FPC voter user script on Wikimedia Commons, More menu and quick critiques.png|thumb|right|360px|The More menu of the toolbar, with the quick critiques that go into a comment. Behind it, a delisting with its Delist and replace and Keep buttons.]]
+[[File:FPC voter user script on Wikimedia Commons, More menu and quick critiques.png|thumb|right|360px|The More menu of the toolbar, with the quick critiques that go into a comment.]]
 
-Appears at the bottom of every open nomination (right where votes accumulate): Support, Weak support, Oppose, Weak oppose and Neutral, and a '''··· More''' menu with Question, Comment and Request, plus Info and Withdraw for the nominator. On a delisting the votes are Delist and replace and Keep. Clicking one opens a small panel with an optional rationale textarea, validates a few things, then appends a properly-formatted vote line ({{code|* &#123;&#123;Support&#125;&#125; rationale --[[User:Wilfredor|Wilfredor]] ([[User talk:Wilfredor|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 17:30, 28 May 2026 (UTC)}}) to the nomination subpage. It writes only to the nomination subpage, only on a click, one edit at a time.
+Appears at the bottom of every open nomination (right where votes accumulate): Support, Weak support, Oppose, Weak oppose and Neutral, and a '''··· More''' menu with Question, Comment and Request, plus Info and Withdraw for the nominator. On a delisting the votes are Delist and Keep, written {{tl|Delist}} and {{tl|Keep}}. Delist and replace is offered only where the nomination already puts a replacement forward, with a second image or a vote for one, because FPCBot leaves such a nomination to a person to count. Clicking one opens a small panel with an optional rationale textarea, validates a few things, then appends a properly-formatted vote line ({{code|* &#123;&#123;Support&#125;&#125; rationale --[[User:Wilfredor|Wilfredor]] ([[User talk:Wilfredor|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 17:30, 28 May 2026 (UTC)}}) to the nomination subpage. It writes only to the nomination subpage, only on a click, one edit at a time.
 
 The More menu also offers '''quick critiques''': {{tl|OE}}, {{tl|UE}}, {{tl|CA}}, {{tl|OOF}}, {{tl|Dust}}, {{tl|Bad crop}}, {{tl|Overprocessed}}, {{tl|Oversaturated}} and {{tl|White balance}}. They go into a comment, where you add your own words to them.
 
 Next to the buttons a badge sums up the votes so far: ''building'', ''low engagement'' (fewer than three votes), ''unanimous'' (five supports or more and no oppose), ''rapid unanimous'' (the same within two days of the start) or ''contested'' (at least one oppose), with the count of each side.
 
-=== Alternative-aware voting ===
+=== Voting on alternatives ===
 
-When the nomination has more than one image in the body:
+When the nomination offers more than one version, an alternative posted later under its own heading included:
 
-* Per-alt buttons appear in the toolbar (e.g., '''Support alt 2''', '''Oppose alt 2'''). The button is labelled with the alt slot and locks the saved template to {{tl|Support|alt 2}} so the closer can tally votes per alternative.
-* If you have already voted on alt 1, the alt-1 buttons disappear and only alt-2 stays visible: '''you can vote separately on each alternative.'''
-* The "vote" buttons hide entirely once every alt is covered by one of your votes.
+* Each version has its own buttons: '''Support alt 1''' for the original, '''Support alt 2''' for the first alternative, and so on.
+* The vote is a plain {{tl|Support}}, written under the version it is for, after the last vote there. That is how the closer and [[User:Wilfredor/fpc-archiver|fpc-archiver]] count it, each vote for the picture it sits under. The edit summary names the file.
+* '''You can vote separately on each version.''' Once you have voted on one, its buttons give way and the others stay; they all hide once every version has your vote.
+* The 5th-day rule is not applied to a nomination with alternatives, as FPCBot does not apply it there, so the buttons stay until the voting period ends.
 
 === Edit my vote ===
 
@@ -655,7 +656,7 @@ When you have a previous vote on the nom, an '''✏ Edit my vote''' button appea
 # Strike and re-vote as Oppose
 # Strike and re-vote as Neutral
 
-For multi-alt nominations the panel also offers an alt picker so the new vote targets a specific alternative. Both writes are idempotent: re-running on an already-struck line changes nothing.
+On a delisting the new vote is Delist or Keep. With alternatives the panel asks '''On which version''': only your vote on that version is struck, and the new one goes under it. Both writes are idempotent: re-running on an already-struck line changes nothing.
 
 === Pre-submit checks ===
 
@@ -668,7 +669,7 @@ For multi-alt nominations the panel also offers an alt picker so the new vote ta
 * Anonymous users are blocked (FPC requires a registered account).
 * Vote buttons (Support / Oppose / Neutral) hide unless your account is at least 10 days old and has at least 100 edits outside user and talk pages, as [[Commons:Featured picture candidates/rules#General rules|rule 4]] asks. [[User:Wilfredor/fpc-archiver|fpc-archiver]] applies the same rule when it closes a nomination, so the script never offers you a vote that the closer would strike. The nominator of the candidate may always vote. Your edits are counted once; after that the script remembers when your account qualified.
 * Role-restricted buttons hide automatically: Withdraw / Info only show if you're the nominator; Oppose / Neutral only show if you're not.
-* The "closed", "withdrawn", "FPXed", "FPDed" and 5th-day-rule states, and the end of the nine-day voting period, hide all vote buttons.
+* The "closed", "withdrawn", "FPXed", "FPDed" and 5th-day-rule states (the last for a single picture), and the end of the nine-day voting period, hide all vote buttons.
 
 === Compact toolbar layout ===
 
@@ -762,6 +763,15 @@ The JavaScript lives at [[User:Wilfredor/fpc-voter.js]] and is developed in the 
 """
 
 PAGES['User:Wilfredor/fpc-voter/Changelog'] = """The changes to [[User:Wilfredor/fpc-voter|FPC voter]] that you may notice, newest first, one entry per version. A version is one save of the script on Commons, and its number is that save's place in the [[Special:History/User:Wilfredor/fpc-voter.js|page history]]. From version 133 on, the script names its version in the browser console when it starts. Each entry links to the code of that version and to what changed in it. A new version reaches your browser after a hard reload, {{key press|Ctrl|Shift|R}}.
+
+== Version 135 ==
+7 November 2026 · [[Special:PermanentLink/1297224086|code]] · [[Special:Diff/1296937112/1297224086|changes]]
+* On a nomination with an alternative each version has its own buttons, and your vote is written as a plain Support under the version it is for, where the close counts it; an alternative posted later under its own heading counts as a version too. The edit summary names the file.
+* The 5th-day rule no longer hides the buttons of a nomination with alternatives, which FPCBot does not close early either.
+* Edit my vote asks on which version: only your vote there is struck, and the new one goes under it.
+* A delisting is voted Delist or Keep. Delist and replace, which FPCBot leaves to a person to count, is offered only where the nomination already puts a replacement forward.
+* A vote that rewrites the nomination, as a vote under the original does, merges with an edit you made in another tab in the meantime, or stops, instead of replacing it.
+* The More list opens above the information box of the nomination below it.
 
 == Version 134 ==
 6 November 2026 · [[Special:PermanentLink/1296937112|code]] · [[Special:Diff/1296666225/1296937112|changes]]
