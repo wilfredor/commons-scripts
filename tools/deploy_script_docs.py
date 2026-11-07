@@ -333,6 +333,11 @@ file is touched.
 # newest first, dated by when it went live.
 PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[User:Wilfredor/commons-batch-uploader|Batch upload]] that you may notice, newest first, one entry per version. A version is one save of the script on Commons, and its number is that save's place in the [[Special:History/User:Wilfredor/commons-batch-uploader.js|page history]]. From version 199 on, the tool gives its number in its log and in every report sent from it. Each entry links to the code of that version and to what changed in it. Before version 175 the changes were noted a day at a time, so each of those entries covers that day's versions. A new version reaches your browser after a hard reload, {{key press|Ctrl|Shift|R}}.
 
+== Version 209 ==
+7 November 2026 · [[Special:PermanentLink/1297136256|code]] · [[Special:Diff/1296166238/1297136256|changes]]
+* A caption never carries a wiki link: a link from the description, or one typed into the Caption box, is written as the words it shows, so [[w:Gloriette]] gives "Gloriette" and a link inside an embedded image leaves nothing behind.
+* In Settings, the name of a preset or a licence keeps the width of its longest word, so "Default" is no longer drawn over the fields of its preset.
+
 == Version 208 ==
 5 November 2026 · [[Special:PermanentLink/1296166238|code]] · [[Special:Diff/1294916795/1296166238|changes]]
 * The log is copied and cleared from two small icons in a bar inside it. The copy icon turns into a check for a moment, and the broom that clears the log offers Undo for a few seconds.

@@ -2141,22 +2141,82 @@
 		} );
 	}
 
+	/*
+	 * What takes a link to another wiki or into another namespace. A link
+	 * with no label shows it as part of its words, [[w:Gloriette]] reading
+	 * "w:Gloriette" on the page, and a caption is no place for it. The wikis
+	 * by the names Commons knows them by and the namespaces, in any case, as
+	 * MediaWiki reads them, and a language only in small letters, since a
+	 * title can start with a short word and a colon of its own.
+	 */
+	var LINK_PREFIX = new RegExp( '^(?:w|wikipedia|wikt|wiktionary|q|wikiquote|s|' +
+			'wikisource|b|wikibooks|n|wikinews|v|wikiversity|voy|wikivoyage|d|wikidata|' +
+			'c|commons|m|meta|species|wikispecies|mw|f|wikifunctions|category|file|' +
+			'image|media|special|template|help|user|portal|creator|institution)\\s*:\\s*', 'i' ),
+		LANGUAGE_PREFIX = /^(?:[a-z]{2,3}(?:-[a-z0-9]{2,8})*|simple)\s*:\s*/;
+
+	/**
+	 * The words a link with no label shows, without what only takes it
+	 * somewhere: the colon in front, the wiki, the language, the namespace,
+	 * and the section after a #. Found 4 November 2026. [[w:Gloriette]] gave
+	 * a caption reading "w:Gloriette", [[:en:Caracas]] one reading
+	 * "en:Caracas" and [[:Category:Ponds]] one reading "Category:Ponds".
+	 *
+	 * @param {string} target
+	 * @return {string}
+	 */
+	function pageWords( target ) {
+		var t = target.replace( /^\s*:/, '' ).trim(),
+			before;
+		do {
+			before = t;
+			t = t.replace( LINK_PREFIX, '' ).replace( LANGUAGE_PREFIX, '' );
+		} while ( t !== before );
+		var hash = t.indexOf( '#' );
+		return ( hash > 0 ? t.slice( 0, hash ) : t.replace( /^#/, '' ) ).trim();
+	}
+
 	/**
 	 * The words a link shows, for String#replace.
 	 *
-	 * Its label, or its target without the colon that makes it a link. With
-	 * the pipe trick, an empty label after the pipe, it is the target without
-	 * its prefix and without what is in brackets or after a comma, so a link
-	 * to w:Vienna shows "Vienna" and one to Dehnepark (Wien) shows
-	 * "Dehnepark". Not written out here: saving this page on Commons applies
-	 * the trick to the comment itself.
+	 * Its label, or its target as pageWords() reads it. With the pipe trick,
+	 * an empty label after the pipe, it is the target without its prefix and
+	 * without what is in brackets or after a comma, so a link to w:Vienna
+	 * shows "Vienna" and one to Dehnepark (Wien) shows "Dehnepark". Not
+	 * written out here: saving this page on Commons applies the trick to the
+	 * comment itself.
 	 */
 	function linkWords( whole, target, pipe, label ) {
 		if ( !pipe ) {
-			return target.replace( /^\s*:/, '' );
+			return pageWords( target );
 		}
 		return label || target.replace( /^.*:/, '' ).replace( /\s*\([^)]*\)\s*$/, '' )
 			.replace( /,.*$/, '' ).trim();
+	}
+
+	/**
+	 * A text with its links as the words they show, for a caption.
+	 *
+	 * Innermost first, so that a link in the caption of an embedded image is
+	 * words by the time the image goes, whole. Found 4 November 2026: after
+	 * [[File:Map.png|thumb|Location of [[Caracas]]]] a caption began with
+	 * "]]". What is left of a link that never closed, or that closed twice,
+	 * goes too, as a caption cannot show a link and two brackets in one are
+	 * never what it means to say.
+	 *
+	 * @param {string} s
+	 * @return {string}
+	 */
+	function linksAsWords( s ) {
+		var before;
+		do {
+			before = s;
+			s = s.replace( /\[\[\s*(?:file|image|category)\s*:(?:(?!\[\[)[^\]])*\]\]/gi, '' )
+				.replace( /\[\[((?:(?!\[\[)[^\]|])*)(\|?)((?:(?!\[\[)[^\]])*)\]\]/g, linkWords );
+		} while ( s !== before );
+		return s.replace( /\[https?:\/\/\S+\s+([^\]]*)\]/g, '$1' )
+			.replace( /\[https?:\/\/\S+\]/g, '' )
+			.replace( /\[\[|\]\]/g, '' );
 	}
 
 	/**
@@ -2174,15 +2234,11 @@
 	 * @return {string[]} The lines with something in them
 	 */
 	function captionLines( text ) {
-		var s = String( text || '' )
-			.replace( /<!--[\s\S]*?-->/g, '' )
-			.replace( /<gallery[^>]*>[\s\S]*?<\/gallery>/gi, '' )
-			.replace( /<ref[^>]*\/>/gi, '' )
-			.replace( /<ref[^>]*>[\s\S]*?<\/ref>/gi, '' )
-			.replace( /\[\[\s*(?:file|image|category)\s*:[^\]]*\]\]/gi, '' )
-			.replace( /\[\[([^\]|]*)(\|?)([^\]]*)\]\]/g, linkWords )
-			.replace( /\[https?:\/\/\S+\s+([^\]]*)\]/g, '$1' )
-			.replace( /\[https?:\/\/\S+\]/g, '' ),
+		var s = linksAsWords( String( text || '' )
+				.replace( /<!--[\s\S]*?-->/g, '' )
+				.replace( /<gallery[^>]*>[\s\S]*?<\/gallery>/gi, '' )
+				.replace( /<ref[^>]*\/>/gi, '' )
+				.replace( /<ref[^>]*>[\s\S]*?<\/ref>/gi, '' ) ),
 			before;
 		do {
 			before = s;
@@ -2427,8 +2483,12 @@
 			}
 			out.push( {
 				lang: lang,
-				text: typed ? cutText( own[ lang ].replace( /\s+/g, ' ' ).trim(), CAPTION_MAX ) :
-					made.text,
+				// A link typed into the box, or pasted with the sentence it was
+				// in, goes as the words it shows. Found 4 November 2026: it was
+				// written as typed, brackets and all, and a caption shows them,
+				// since it cannot hold a link.
+				text: typed ? cutText( linksAsWords( own[ lang ] ).replace( /\s+/g, ' ' ).trim(),
+					CAPTION_MAX ) : made.text,
 				made: made.text,
 				how: made.how,
 				own: typed
@@ -2534,8 +2594,9 @@
 			return 'None is made from this description, as a template in it shows ' +
 				'words that cannot be known here. You can type one.';
 		}
-		if ( c.own && /\[\[|\{\{|<[a-z]/i.test( c.text ) ) {
-			return 'A caption is plain text, so links and templates show as typed.';
+		// Not a link any more, which fileCaptions() writes as its words.
+		if ( c.own && /\{\{|<[a-z]/i.test( c.text ) ) {
+			return 'A caption is plain text, so templates and tags show as typed.';
 		}
 		// A first sentence too, as a stop the rules took for the end of one
 		// can be an abbreviation they do not know, "Plaza Gral. San Martín".
@@ -22067,8 +22128,13 @@
 		'.cbu-preset-default{background:#36c;color:#fff;border-radius:2px;' +
 			'padding:.1em .5em;font-size:.85em}',
 		'.cbu-settings-body .cbu-panel-head{display:none}',
+		// The name of a preset or a licence is never narrower than its
+		// longest word. Seen 2026-11-06 in a screenshot of Settings: with
+		// minmax(0,1fr) the fields beside it took the room, and a name of one
+		// word, "Default", was drawn over them. The fields give way instead,
+		// cut with an ellipsis by the rule below.
 		'.cbu-manager .cbu-nearby-item{display:grid;align-items:center;' +
-			'grid-template-columns:minmax(0,1fr) minmax(0,auto) auto auto auto;' +
+			'grid-template-columns:minmax(min-content,1fr) minmax(0,auto) auto auto auto;' +
 			'gap:.2em .6em;padding:.35em 0;' +
 			'border-bottom:1px solid var(--border-color-subtle,#eaecf0)}',
 		'.cbu-manager .cbu-nearby-item>*{min-width:0}',
@@ -22722,6 +22788,8 @@
 			descriptionWikitext: descriptionWikitext,
 			descriptionList: descriptionList,
 			captionLines: captionLines,
+			linksAsWords: linksAsWords,
+			pageWords: pageWords,
 			captionFromDescription: captionFromDescription,
 			fileCaptions: fileCaptions,
 			captionNote: captionNote,

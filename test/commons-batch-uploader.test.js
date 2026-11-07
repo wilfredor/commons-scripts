@@ -17387,6 +17387,18 @@ t( 'the help of the presets bar and of Settings is not cut to one line', functio
 		'THE BUG: every sentence of the panel was held to one line' );
 } );
 
+t( 'the name of a preset or a licence in Settings never runs into the text beside it', function () {
+	// Seen 6 November 2026 in a screenshot of Settings: "Default" was drawn
+	// over the fields of its preset, "Defaultplate, source, author…". The
+	// column of the name could shrink below its longest word, which cannot
+	// wrap, so the word spilled into the column of the fields beside it.
+	var css = stylesheet();
+	assert.ok( /\.cbu-manager \.cbu-nearby-item\{[^}]*grid-template-columns:minmax\(min-content,1fr\)/.test( css ),
+		'the name is never narrower than its longest word' );
+	assert.ok( !/\.cbu-manager \.cbu-nearby-item\{[^}]*grid-template-columns:minmax\(0,1fr\)/.test( css ),
+		'THE BUG: the column of the name shrank and the name ran over its fields' );
+} );
+
 t( 'in the dark theme a button that is disabled, pressed in or chosen still looks it', function () {
 	// Found 2026-10-23. The dark rules give every framed button one colour
 	// at important weight, which outweighs the colours OOUI draws its states
@@ -27612,9 +27624,11 @@ t( 'what a caption cannot hold is taken out of it', function () {
 		'\'\'winter\'\'<ref>a source</ref> <!-- a note -->' +
 		'[[Category:Parks in Vienna]][[File:Map.png|thumb|a map]]' ),
 	[ 'The park in Vienna, winter' ] );
+	// The category by its name, without the namespace since 4 November 2026,
+	// see the test of links with no label further down.
 	assert.deepStrictEqual( lib.captionLines( 'View of [[w:Vienna|]] and [[Dehnepark (Wien)|]] ' +
 		'from [[Paris, Texas|]], [[:Category:Ponds]]' ),
-	[ 'View of Vienna and Dehnepark from Paris, Category:Ponds' ],
+	[ 'View of Vienna and Dehnepark from Paris, Ponds' ],
 	'the pipe trick, and a link to a category' );
 	assert.deepStrictEqual( lib.captionLines( 'See [https://example.org the site] ' +
 		'[https://example.org]' ), [ 'See the site' ] );
@@ -27629,6 +27643,47 @@ t( 'what a caption cannot hold is taken out of it', function () {
 		'&#xE9;t&eacute;, 30&times;40 cm at 20&deg;C' ),
 	[ 'Tom & Jerry mural, café ét&eacute;, 30×40 cm at 20°C' ],
 	'entities are written out, and one not known is left as typed' );
+} );
+
+t( 'no caption carries a wiki link, made from a description or typed', function () {
+	// Reported on 4 November 2026: wiki links were turning up in captions.
+	// A link with no label kept what takes it to another wiki or namespace,
+	// a link inside an embedded image left the "]]" of the image behind, a
+	// bracket that never closed stayed, and a caption typed by hand was
+	// written as typed, brackets and all.
+	[
+		[ 'The [[w:Gloriette]] in [[w:Vienna]]', 'The Gloriette in Vienna' ],
+		[ '[[:en:Caracas]] at night', 'Caracas at night' ],
+		[ '[[w:es:Plaza Bolívar]] at dusk', 'Plaza Bolívar at dusk' ],
+		[ '[[:Category:Plaza Bolívar (Caracas)]] at dusk', 'Plaza Bolívar (Caracas) at dusk' ],
+		[ '[[File:Map.png|thumb|Location of [[Caracas]]]] The cathedral', 'The cathedral' ],
+		// Innermost first: read outermost, the image went only as far as its
+		// first inner link, and "and Petare" stayed in the caption.
+		[ 'The view [[File:Map.png|thumb|Location of [[Caracas]] and [[Petare]]]] from the hill',
+			'The view from the hill' ],
+		[ '[[Plaza Bolívar|Plaza [[Bolívar]]]] at noon', 'Plaza Bolívar at noon' ],
+		[ 'See [[Caracas#History]] and [[#Notes]]', 'See Caracas and Notes' ],
+		[ 'The [[Caracas cathedral at noon', 'The Caracas cathedral at noon' ],
+		// A title with a colon of its own keeps it: only a wiki, a namespace
+		// or a language in small letters is taken off.
+		[ 'A [[Star Wars: Episode IV]] poster', 'A Star Wars: Episode IV poster' ],
+		[ '[[Ana: A Story]] cover', 'Ana: A Story cover' ],
+		// What worked keeps working.
+		[ 'View of [[:es:Plaza Bolívar|Plaza Bolívar]], [[w:es:Caracas|Caracas]]',
+			'View of Plaza Bolívar, Caracas' ],
+		[ '[[d:Q1533|Caracas]] skyline', 'Caracas skyline' ]
+	].forEach( function ( c ) {
+		var made = lib.captionFromDescription( c[ 0 ], 'en' ).text;
+		assert.strictEqual( made, c[ 1 ], c[ 0 ] );
+		assert.ok( !/\[|\]/.test( made ), 'THE BUG: a bracket in ' + made );
+	} );
+	assert.strictEqual( lib.pageWords( 'W:Gloriette' ), 'Gloriette', 'a wiki in any case' );
+	assert.strictEqual( lib.pageWords( 'pt-br:Brasília' ), 'Brasília', 'a language with a region' );
+	// Typed by hand: the same words a description gives, and the rest as typed.
+	var typed = lib.fileCaptions( { descriptions: [ { lang: 'en', text: 'A pond' } ],
+		captions: { en: 'The [[w:Gloriette|Gloriette]] in [[w:Vienna]]' } } );
+	assert.deepStrictEqual( [ typed[ 0 ].text, typed[ 0 ].own ], [ 'The Gloriette in Vienna', true ],
+		'THE BUG: written to Commons with its brackets' );
 } );
 
 t( 'a template shows its words in a caption when they are known, and stops it when they are not',
@@ -27720,7 +27775,12 @@ t( 'a file has a caption in each language of its description, and one typed on t
 	} );
 
 t( 'the line under a caption says what is worth checking in it', function () {
-	assert.ok( /plain text/.test( lib.captionNote( { text: 'See [[Vienna]]', own: true } ) ) );
+	// A template typed into a caption shows as typed. A link no longer does:
+	// fileCaptions() writes it as its words, since 4 November 2026, so it
+	// never reaches this line, and the line does not say it would.
+	assert.ok( /plain text/.test( lib.captionNote( { text: 'See {{w|Vienna}}', own: true } ) ) );
+	assert.ok( !/link/.test( lib.captionNote( { text: 'See {{w|Vienna}}', own: true } ) ),
+		'THE BUG: it said links show as typed, which they no longer do' );
 	assert.strictEqual( lib.captionNote( { text: 'A pond', own: true, how: 'clause' } ), '',
 		'typed by hand, it was not shortened by anything' );
 	assert.strictEqual( lib.captionNote( { text: 'A pond', own: true, how: 'template' } ), '',
@@ -28545,11 +28605,18 @@ t( 'the Caption field follows the description, keeps what was typed, and gives i
 		'given back, it follows the description again' );
 	row.capRows.de.input.setValue( 'Ein Teich' );
 	assert.ok( !( 'de' in meta.captions ), 'typed back to what the description gives, it follows it' );
-	row.capRows.en.input.setValue( 'See [[Vienna]]' );
+	row.capRows.en.input.setValue( 'See {{w|Vienna}}' );
 	assert.ok( row.capRows.en.$note.shown && /plain text/.test( row.capRows.en.$note.words ),
 		'what is worth checking shows under it' );
 	row.capRows.en.back.emit( 'click' );
 	assert.ok( !row.capRows.en.$note.shown, 'and goes when there is nothing to check' );
+	// A link typed there is kept as typed and shown, once the caret has left
+	// the box, as the words that will be written. Reported 4 November 2026.
+	row.capRows.en.input.setValue( 'See [[w:Vienna]]' );
+	assert.deepStrictEqual( [ meta.captions.en, row.capRows.en.input.getValue(),
+		row.capRows.en.$note.shown ], [ 'See [[w:Vienna]]', 'See Vienna', false ],
+	'THE BUG: the brackets went to Commons as they were typed' );
+	row.capRows.en.back.emit( 'click' );
 	// The line being typed in is not written over.
 	row.capRows.de.input.focused = true;
 	meta.descriptions[ 1 ].text = 'Ein See.';
