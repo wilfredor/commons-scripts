@@ -1515,6 +1515,11 @@
 
 	/* --------------------------------------------------------- boot */
 
+	// The helpers are exported under Node so the tests can reach them.
+	// ResourceLoader gives a gadget a module object as well, so having one
+	// does not mean Node, and the start-up below goes on. Found on 2026-11-11,
+	// getting the script ready to be a gadget: it stopped here, and as a
+	// gadget it would have done nothing at all. Only the lack of mw stops it.
 	if ( typeof module !== 'undefined' && module.exports ) {
 		module.exports = {
 			splitParams: splitParams,
@@ -1532,7 +1537,6 @@
 			renameProblem: renameProblem,
 			renamePermissions: renamePermissions
 		};
-		return;
 	}
 
 	if ( typeof mw === 'undefined' ) {

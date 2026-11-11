@@ -444,4 +444,48 @@ t( 'the pencil does not promise a rename this account cannot do', function () {
 		'true of everybody and is written again when they do' );
 } );
 
+t( 'run by ResourceLoader, as a gadget is, it starts, and one copy runs on a page', function () {
+	// Found on 2026-11-11. ResourceLoader runs a gadget inside
+	// function ( $, jQuery, require, module ) and hands it a module object,
+	// as Node hands one to these tests. The script took that for Node,
+	// exported its helper and stopped, so as a gadget it did nothing. Run here
+	// the way ResourceLoader runs it, and the way a copy imported from a
+	// user's common.js runs, with no module.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-listfiles-editor.js' ), 'utf8' );
+	function run( win, module, config ) {
+		var asked = [],
+			mw = {
+				config: { get: function ( key ) {
+					return key in config ? config[ key ] : null;
+				} },
+				loader: { using: function ( modules ) {
+					asked.push( modules[ 0 ] );
+					return { then: function () {} };
+				} }
+			},
+			document = { hidden: false, addEventListener: function () {} };
+		new Function( '$', 'jQuery', 'require', 'module', 'mw', 'window', 'document', source )(
+			null, null, null, module, mw, win, document );
+		return asked;
+	}
+	var list = { wgUserName: 'Wilfredor', wgCanonicalSpecialPageName: 'Listfiles' },
+		gadget = { exports: {} };
+	assert.deepStrictEqual( run( {}, gadget, list ), [ 'oojs-ui-core' ],
+		'THE BUG: as a gadget it took ResourceLoader for Node and never started' );
+	assert.strictEqual( typeof gadget.exports.renamePermissions, 'function',
+		'and its helper is still exported, which harms nothing' );
+	assert.deepStrictEqual( run( {}, undefined, list ), [ 'oojs-ui-core' ],
+		'imported from a user page it starts as before' );
+	assert.deepStrictEqual( run( {}, gadget, { wgUserName: 'Wilfredor',
+		wgCanonicalSpecialPageName: 'Upload' } ), [], 'and only on the list of files' );
+	assert.deepStrictEqual( run( {}, gadget, { wgCanonicalSpecialPageName: 'Listfiles' } ), [],
+		'and only logged in' );
+	var page = {};
+	run( page, gadget, list );
+	assert.deepStrictEqual( run( page, undefined, list ), [],
+		'a second copy on the same page, the gadget beside the line in common.js, ' +
+		'leaves it to the first' );
+} );
+
 console.log( '\n' + passed + ' assertions groups passed' );
