@@ -181,8 +181,8 @@ USAGE = """Deploy the Commons user scripts.
 
     python3 tools/upload_fpc_scripts.py "<edit summary>" <target> [<target> ...]
 
-Targets: voter, nominator, archiver, batch, exif, listfiles, subcat, coords,
-social, webamp, filer
+Targets: voter, nominator, archiver, batch, exif, loader, listfiles, subcat,
+coords, social, webamp, filer
 
 The first argument becomes the EDIT SUMMARY on Commons, so a flag typed there
 ends up in the page history. Passing something that looks like a flag stops the
@@ -222,6 +222,13 @@ def main():
     if "exif" in targets:
         print(upload(c, "exif-surgery.js",
                      "User:Wilfredor/commons-batch-uploader-exif.js", summary))
+    # What the batch uploader runs on every page once it is a gadget, the link
+    # and nothing else, loading the tool on the two pages that use it. From a
+    # user page it loads the tool from its user page, so the gadget can be
+    # tried before it exists.
+    if "loader" in targets:
+        print(upload(c, "commons-batch-uploader-loader.js",
+                     "User:Wilfredor/commons-batch-uploader-loader.js", summary))
     # Files your own promoted pictures into your own categories, from the
     # notices the bots leave on your talk page.
     if "filer" in targets:

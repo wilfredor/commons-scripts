@@ -1496,7 +1496,8 @@ ta( 'a writer that could not be fetched leaves the file to be sent again, not st
 			h;
 		var loadExifTool = new Function( 'env', [
 			'var exifTool = null, $ = env.$, mw = env.mw, window = env.window,',
-			'    EXIF_TOOL_PAGE = "User:Example/exif.js";',
+			'    EXIF_TOOL_PAGE = "User:Example/exif.js", AS_GADGET = false,',
+			'    EXIF_GADGET = "ext.gadget.example-exif";',
 			source.slice( source.indexOf( '\tfunction loadExifTool() {' ),
 				source.indexOf( '\t/**\n\t * Produce the File that should actually be uploaded' ) ),
 			'return loadExifTool;'
@@ -21844,7 +21845,8 @@ function initHarness( env ) {
 		'var STATES = lib.STATES, CSS = "", UI_MODULES = [], jobs = [], defaults = {},',
 		'    jpegmeta = null, api = null, storageError = null, $ = env.$,',
 		'    queueElsewhere = !!env.elsewhere,',
-		'    document = { hidden: false, getElementById: function () { return null; } },',
+		'    document = { hidden: false, getElementById: function ( id ) {',
+		'        return id === "t-cbu" && env.linkThere ? {} : null; } },',
 		'    window = { addEventListener: function () {} },',
 		'    setTimeout = function () {},',
 		'    mw = { Api: function () {},',
@@ -29274,6 +29276,271 @@ t( 'the Depicts field is wired in under the Caption field, and follows the categ
 			'and a rebuild does not count the questions afresh' );
 		assert.ok( /DepictsLookup\.prototype\.onLookupMenuChoose = function \( option \) \{\s*this\.emit\( 'pick', option\.getData\(\) \);\s*this\.setValue\( '' \);/
 			.test( source ), 'the search box says what was picked and empties itself' );
+	} );
+
+/* ------------------------------------------------------- as a gadget */
+
+t( 'run by ResourceLoader, as a gadget is, the tool starts, and one copy runs on a page',
+	function () {
+		// Found 2026-11-11, getting the tool ready to be a gadget.
+		// ResourceLoader runs a gadget inside function ( $, jQuery, require,
+		// module ) and hands it a module object, as Node hands one to these
+		// tests. The script took that for Node, exported its helpers and
+		// stopped, so as a gadget it would have done nothing at all. Run here
+		// the way ResourceLoader runs it, and the way a copy imported from a
+		// user's common.js runs, with no module.
+		var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+		function run( win, module, user ) {
+			var asked = [],
+				never = { then: function () {
+					return never;
+				}, catch: function () {
+					return never;
+				} },
+				mw = {
+					config: { get: function ( key ) {
+						return key === 'wgUserName' ? ( user === undefined ? 'Wilfredor' : user ) :
+							null;
+					} },
+					loader: { using: function ( modules ) {
+						asked.push( modules );
+						return never;
+					} }
+				};
+			new Function( '$', 'jQuery', 'require', 'module', 'mw', 'window', source )(
+				null, null, null, module, mw, win );
+			return asked;
+		}
+		var gadget = { exports: {} };
+		assert.deepStrictEqual( run( {}, gadget ), [ [ 'mediawiki.api', 'mediawiki.util' ] ],
+			'THE BUG: as a gadget it took ResourceLoader for Node and never started' );
+		assert.strictEqual( typeof gadget.exports.uploadSummary, 'function',
+			'and its helpers are still exported, which harms nothing' );
+		assert.deepStrictEqual( run( {}, undefined ), [ [ 'mediawiki.api', 'mediawiki.util' ] ],
+			'imported from a user page it starts as before' );
+		assert.deepStrictEqual( run( {}, gadget, null ), [ ], 'and logged out it does nothing' );
+		var page = {};
+		run( page, gadget );
+		assert.deepStrictEqual( run( page, undefined ), [ ],
+			'a second copy on the same page, the gadget beside the line in common.js, ' +
+			'leaves it to the first' );
+		assert.strictEqual( page.commonsBatchUploader, 'dev', 'which says which version runs' );
+	} );
+
+ta( 'as a gadget the EXIF writer is loaded as a gadget too, and never from a user page',
+	function () {
+		// A gadget that fetches code from a user's page runs code no interface
+		// administrator has seen, and this one fetched its EXIF writer from
+		// User:Wilfredor/commons-batch-uploader-exif.js wherever it ran.
+		var source = fs.readFileSync(
+				path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+			tool = { findMetadataSegments: function () {} },
+			page = {},
+			calls = [];
+		function loader( asGadget ) {
+			return new Function( 'env', [
+				'var exifTool = null, $ = env.$, mw = env.mw, window = env.window,',
+				'    EXIF_TOOL_PAGE = "User:Example/exif.js", AS_GADGET = env.asGadget,',
+				'    EXIF_GADGET = "ext.gadget.example-exif";',
+				source.slice( source.indexOf( '\tfunction loadExifTool() {' ),
+					source.indexOf( '\t/**\n\t * Produce the File that should actually be uploaded' ) ),
+				'return loadExifTool;'
+			].join( '\n' ) )( {
+				asGadget: asGadget,
+				window: page,
+				$: { Deferred: jqDeferred, getScript: function ( url ) {
+					calls.push( 'fetched ' + url );
+					page.cbuExifSurgery = tool;
+					return jqDeferred().resolve( '', 'success' ).promise();
+				} },
+				mw: {
+					util: { getUrl: function ( title ) {
+						return '/w/index.php?title=' + title;
+					} },
+					loader: { using: function ( name ) {
+						calls.push( 'using ' + name );
+						return jqDeferred().resolve( function ( wanted ) {
+							calls.push( 'required ' + wanted );
+							return tool;
+						} ).promise();
+					} }
+				}
+			} );
+		}
+		return loader( true )().then( function ( got ) {
+			assert.strictEqual( got, tool, 'the writer' );
+			assert.deepStrictEqual( calls,
+				[ 'using ext.gadget.example-exif', 'required ext.gadget.example-exif' ],
+				'loaded by its gadget name, with nothing fetched from a user page' );
+			calls.length = 0;
+			return loader( false )();
+		} ).then( function ( got ) {
+			assert.strictEqual( got, tool, 'the writer' );
+			assert.deepStrictEqual( calls, [ 'fetched /w/index.php?title=User:Example/exif.js' ],
+				'imported from a user page, it fetches its other half from beside it' );
+		} );
+	} );
+
+ta( 'a database a newer copy of the tool has upgraded is opened as it is found', function () {
+	// The gadget will run a release behind the copy on the user page, and
+	// someone who used that copy and then turns to the gadget has a database
+	// at a version the gadget does not know. Opened at its own version it
+	// fails with VersionError, and the tool could not start at all.
+	var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+		a = source.indexOf( '\tfunction openDb() {' ),
+		b = source.indexOf( '\tfunction tx( mode ) {', a );
+	assert.ok( a !== -1 && b > a, 'could not cut openDb()' );
+	function opened( found ) {
+		var asked = [],
+			indexedDB = { open: function ( name, version ) {
+				var req = {};
+				asked.push( version === undefined ? 'as found' : 'at ' + version );
+				setTimeout( function () {
+					if ( found.error ) {
+						req.error = { name: found.error };
+						req.onerror();
+					} else if ( version !== undefined && version < found.version ) {
+						req.error = { name: 'VersionError' };
+						req.onerror();
+					} else {
+						req.result = { version: version === undefined ? found.version : version };
+						req.onsuccess();
+					}
+				}, 0 );
+				return req;
+			} },
+			openDb = new Function( 'indexedDB', 'mw', [
+				'var DB_NAME = "commons-batch-uploader", DB_VERSION = 3;',
+				source.slice( a, b ),
+				'return openDb;'
+			].join( '\n' ) )( indexedDB, {} );
+		return openDb().then( function ( db ) {
+			return asked.join( ', ' ) + ', version ' + db.version;
+		}, function ( error ) {
+			return asked.join( ', ' ) + ', refused with ' + error.name;
+		} );
+	}
+	return Promise.all( [ opened( { version: 4 } ), opened( { version: 3 } ),
+		opened( { error: 'UnknownError' } ) ] ).then( function ( said ) {
+		assert.deepStrictEqual( said, [ 'at 3, as found, version 4', 'at 3, version 3',
+			'at 3, refused with UnknownError' ],
+		'THE BUG: a database a version ahead was refused; any other failure is still one' );
+	} );
+} );
+
+t( 'the tool adds its link only where nothing has put it there already', function () {
+	// As a gadget the loader puts it there on every page, and the tool, loaded
+	// after it on the workspace and UploadWizard, would have added a second.
+	assert.deepStrictEqual( initHarness( {} ).links, [ 't-cbu' ], 'run on its own it adds it' );
+	assert.deepStrictEqual( initHarness( { linkThere: true } ).links, [ ],
+		'with the loader there first it leaves it alone' );
+} );
+
+t( 'the gadget\'s loader makes the tool\'s own link, and loads the tool on every page it acts on',
+	function () {
+		// The loader is what runs on every page when the tool is a gadget, so
+		// what it does has to stay what the tool does when it runs on its
+		// own. Held to it here rather than trusted to be copied right.
+		var loaderSource = fs.readFileSync( path.join( __dirname, '..', 'src',
+				'commons-batch-uploader-loader.js' ), 'utf8' ),
+			core = fs.readFileSync( path.join( __dirname, '..', 'src',
+				'commons-batch-uploader.js' ), 'utf8' );
+		function visit( config, options ) {
+			options = options || {};
+			var seen = { links: [], loaded: [] },
+				upload = { id: 'n-uploadbtn', nextElementSibling: 'the link after Upload file',
+					parentNode: { id: 'p-participate', parentNode: null } },
+				document = { body: {}, getElementById: function ( id ) {
+					if ( id === 't-cbu' ) {
+						return options.linkThere ? {} : null;
+					}
+					return id === 'n-uploadbtn' ? upload : null;
+				} },
+				mw = {
+					config: { get: function ( key ) {
+						return key in config ? config[ key ] : null;
+					} },
+					loader: {
+						using: function () {
+							return { then: function ( fn ) {
+								fn();
+							} };
+						},
+						load: function ( what ) {
+							seen.loaded.push( what );
+						}
+					},
+					util: {
+						getUrl: function ( title, query ) {
+							return '/w/index.php?title=' + title + ( query ?
+								'&action=' + query.action + '&ctype=' + query.ctype : '' );
+						},
+						addPortletLink: function () {
+							seen.links.push( Array.prototype.slice.call( arguments ) );
+						}
+					}
+				},
+				$ = function ( fn ) {
+					fn();
+				};
+			new Function( '$', 'jQuery', 'require', 'module', 'mw', 'document', loaderSource )(
+				$, $, null, options.gadget ? { exports: {} } : undefined, mw, document );
+			return seen;
+		}
+		function on( special, title ) {
+			return { wgUserName: 'Wilfredor', wgCanonicalSpecialPageName: special,
+				wgPageName: title };
+		}
+		var article = visit( on( false, 'File:Example.jpg' ) );
+		assert.deepStrictEqual( article.links, [ [ 'p-participate',
+			'/w/index.php?title=Special:BlankPage/batch-upload', 'Batch upload', 't-cbu',
+			'Describe a batch of files first, upload them in the background', null,
+			'the link after Upload file' ] ], 'the link, right after Upload file' );
+		assert.deepStrictEqual( article.loaded, [ ], 'and nothing else on an ordinary page' );
+		assert.deepStrictEqual( visit( on( 'Blankpage', 'Special:BlankPage/batch-upload' ),
+			{ gadget: true } ).loaded, [ 'ext.gadget.commons-batch-uploader-core' ],
+		'as a gadget the tool is loaded as its hidden gadget' );
+		assert.deepStrictEqual( visit( on( 'UploadWizard', 'Special:UploadWizard' ) ).loaded,
+			[ '/w/index.php?title=User:Wilfredor/commons-batch-uploader.js&action=raw' +
+				'&ctype=text/javascript' ],
+		'imported from a user page, from the page of the tool' );
+		assert.deepStrictEqual( visit( on( false, 'Main_Page' ), { linkThere: true } ).links, [ ],
+			'a link already there is left alone' );
+		assert.deepStrictEqual( visit( { wgUserName: null } ), { links: [], loaded: [] },
+			'and logged out nothing happens' );
+
+		// The same link as the tool's own. Its words and its id are read out of
+		// both files, so a change to one without the other fails here.
+		var call = /addPortletLink\(\s*where, ([^,]+), ('[^']*'), ('[^']*'),\s*('[^']*'),\s*null, uploadLink \? uploadLink\.nextElementSibling : null\s*\)/;
+		assert.deepStrictEqual( call.exec( loaderSource ).slice( 2 ), call.exec( core ).slice( 2 ),
+			'the same words, id and tooltip as the link the tool makes' );
+		var workspace = /WORKSPACE_PAGE = '([^']+)'/;
+		assert.strictEqual( workspace.exec( loaderSource )[ 1 ], workspace.exec( core )[ 1 ],
+			'pointing at the same workspace' );
+
+		// Every page the tool acts on, the loader loads it on. The tool asks
+		// which page it is in exactly three places, the two halves of
+		// onWorkspacePage() and the UploadWizard test in init(), and a fourth
+		// would be a page the gadget never loads it on.
+		var asks = core.match( /mw\.config\.get\( 'wg(CanonicalSpecialPageName|PageName|NamespaceNumber|Action|Title|RelevantPageName|CanonicalNamespace|IsArticle)' \)/g );
+		assert.deepStrictEqual( asks, [ "mw.config.get( 'wgCanonicalSpecialPageName' )",
+			"mw.config.get( 'wgPageName' )", "mw.config.get( 'wgCanonicalSpecialPageName' )" ],
+		'the tool acts on a page of its own choosing that the loader knows nothing of' );
+		var onWorkspacePage = new Function( 'mw', core.slice( core.indexOf( '\tfunction onWorkspacePage() {' ),
+			core.indexOf( '\tfunction buildWorkspace() {' ) ) + 'return onWorkspacePage;' );
+		[ [ 'Blankpage', 'Special:BlankPage/batch-upload' ], [ 'Blankpage', 'Special:BlankPage/Batch-Upload' ],
+			[ 'Blankpage', 'Special:BlankPage' ], [ 'Blankpage', 'Special:BlankPage/other' ],
+			[ 'UploadWizard', 'Special:UploadWizard' ], [ 'Upload', 'Special:Upload' ],
+			[ false, 'File:Example.jpg' ], [ false, 'Batch-upload' ] ].forEach( function ( where ) {
+			var config = on( where[ 0 ], where[ 1 ] ),
+				acts = onWorkspacePage( { config: { get: function ( key ) {
+					return config[ key ];
+				} } } )() || where[ 0 ] === 'UploadWizard';
+			assert.strictEqual( visit( config, { gadget: true } ).loaded.length, acts ? 1 : 0,
+				where[ 1 ] + ( acts ? ' needs the tool' : ' does not' ) );
+		} );
 	} );
 
 ( function runLater() {

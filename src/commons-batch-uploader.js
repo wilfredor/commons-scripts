@@ -66,6 +66,9 @@
 		// by the folder drop handler that sits above every row.
 		PRESET_MIME = 'application/x-cbu-preset',
 		DB_NAME = 'commons-batch-uploader',
+		// Only ever raised, and only to add a store. A copy of the tool a
+		// release behind, the gadget beside the copy on a user page, opens
+		// the database as it finds it. See openDb().
 		DB_VERSION = 3,
 		STORE = 'jobs',
 		HANDLES = 'handles',
@@ -257,6 +260,15 @@
 		REPORT_LOG_LINES = 40,
 		REPORT_ERROR_LINES = 10,
 		EXIF_TOOL_PAGE = 'User:Wilfredor/commons-batch-uploader-exif.js',
+		// The same file as a hidden gadget, which is where it comes from when
+		// this tool runs as a gadget. See loadExifTool().
+		EXIF_GADGET = 'ext.gadget.commons-batch-uploader-exif',
+		// Whether ResourceLoader runs this file, as it does a gadget. It gives
+		// the file a module object, the way Node does, but only a browser has
+		// mw. Imported from a user's own page the file runs as a bare script,
+		// with no module at all.
+		AS_GADGET = typeof module !== 'undefined' && !!module && !!module.exports &&
+			typeof mw !== 'undefined',
 		// The EXIF block is at the front of a JPEG and can never exceed 64 KB,
 		// so the edits only ever need the head of the file. The rest is passed
 		// through as a Blob slice, which is what makes editing a 700 MB file
@@ -267,15 +279,28 @@
 
 	var exifTool = null;
 
-	/** Load the byte-surgery half on demand, the first time it is needed. */
+	/**
+	 * Load the byte-surgery half on demand, the first time it is needed.
+	 *
+	 * A gadget loads it as the gadget it is then, by name. Code fetched from a
+	 * user's page is code no interface administrator has looked at, and a
+	 * gadget must not run any.
+	 */
 	function loadExifTool() {
 		if ( exifTool ) {
 			return $.Deferred().resolve( exifTool ).promise();
 		}
-		return $.getScript(
-			mw.util.getUrl( EXIF_TOOL_PAGE, { action: 'raw', ctype: 'text/javascript' } )
-		).then( function () {
-			exifTool = window.cbuExifSurgery;
+		var loading = AS_GADGET ?
+			mw.loader.using( EXIF_GADGET ).then( function ( req ) {
+				return req( EXIF_GADGET );
+			} ) :
+			$.getScript(
+				mw.util.getUrl( EXIF_TOOL_PAGE, { action: 'raw', ctype: 'text/javascript' } )
+			).then( function () {
+				return window.cbuExifSurgery;
+			} );
+		return loading.then( function ( tool ) {
+			exifTool = tool;
 			return exifTool;
 		}, function () {
 			// A request that got no answer, said the way mediawiki.api says
@@ -509,6 +534,20 @@
 				resolve( req.result );
 			};
 			req.onerror = function () {
+				// A newer copy of this tool has raised the version already,
+				// as the copy on a user page does to someone who then turns
+				// to the gadget a release behind it. A version only ever adds
+				// a store, so the one found holds every store this copy uses.
+				if ( req.error && req.error.name === 'VersionError' ) {
+					var asFound = indexedDB.open( DB_NAME );
+					asFound.onsuccess = function () {
+						resolve( asFound.result );
+					};
+					asFound.onerror = function () {
+						reject( asFound.error );
+					};
+					return;
+				}
 				reject( req.error );
 			};
 			// Another tab holding the old version blocks the upgrade. Say so at
@@ -22533,11 +22572,16 @@
 		var uploadLink = document.getElementById( 'n-uploadbtn' ) ||
 				document.getElementById( 't-upload' ),
 			where = ( uploadLink && portletOf( uploadLink ) ) || 'p-tb';
-		mw.util.addPortletLink(
-			where, workspaceUrl(), 'Batch upload', 't-cbu',
-			'Describe a batch of files first, upload them in the background',
-			null, uploadLink ? uploadLink.nextElementSibling : null
-		);
+		// As a gadget the link is put there by the loader, which runs on every
+		// page, and this file is loaded only where it is needed. See
+		// commons-batch-uploader-loader.js, which puts it in the same place.
+		if ( !document.getElementById( 't-cbu' ) ) {
+			mw.util.addPortletLink(
+				where, workspaceUrl(), 'Batch upload', 't-cbu',
+				'Describe a batch of files first, upload them in the background',
+				null, uploadLink ? uploadLink.nextElementSibling : null
+			);
+		}
 
 		// And offer the handoff exactly where the waiting happens. Directly under
 		// UploadWizard's own "Select media files to share" button.
@@ -22765,7 +22809,9 @@
 	}
 
 	// The pure helpers are exported under Node so commons-batch-uploader.test.js
-	// can exercise them; the browser bootstrap runs only when `mw` is present.
+	// can exercise them. ResourceLoader gives a gadget a module object too, so
+	// having one does not mean Node, and the start-up below goes on. Only the
+	// lack of mw stops it.
 	if ( typeof module !== 'undefined' && module.exports ) {
 		module.exports = {
 			sanitizeTitle: sanitizeTitle,
@@ -22897,12 +22943,20 @@
 			buildReportWikitext: buildReportWikitext,
 			WORKSPACE_PAGE: WORKSPACE_PAGE
 		};
-		return;
 	}
 
 	if ( typeof mw === 'undefined' || mw.config.get( 'wgUserName' ) === null ) {
 		return;
 	}
+
+	// One copy per page. With the gadget switched on and the line in the
+	// user's own common.js still there, both copies would run, and the second
+	// would find the queue taken by the first and say it is open in another
+	// tab. The first copy to get here is the one that runs.
+	if ( window.commonsBatchUploader ) {
+		return;
+	}
+	window.commonsBatchUploader = SCRIPT_VERSION;
 
 	var storageError = null,
 		// Another tab of this browser runs the queue. See takeQueue().
