@@ -714,6 +714,54 @@ ta( 'a publish Commons refused has its stash asked about like any other', functi
 	} );
 } );
 
+t( 'an upload and the captions after it name the tool in their summary, and link its page',
+	function () {
+		// Asked for on 2026-11-11. Every upload said only "Batch upload", so the
+		// history of a file did not say what had put it there, and the files
+		// uploaded with the tool could not be told from any others. The
+		// captions are covered where they are written, see "the captions of a
+		// file published from this page".
+		var source = fs.readFileSync(
+				path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+			docPage = /\bDOC_PAGE = '([^']+)'/.exec( source )[ 1 ],
+			link = '[[' + docPage + '|commons-batch-uploader]]';
+		function cut( from, to ) {
+			var a = source.indexOf( from ),
+				b = source.indexOf( to, a );
+			assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+			return source.slice( a, b );
+		}
+		assert.strictEqual( lib.uploadSummary( { meta: {} } ), 'Batch upload using ' + link,
+			'the tool named, linked to the page its own help link opens' );
+		assert.strictEqual( lib.uploadSummary( { meta: { comment: 'Batch upload' } } ),
+			'Batch upload using ' + link,
+			'a queue saved by an earlier version, whose files all hold "Batch upload"' );
+		assert.strictEqual( lib.uploadSummary( { meta: { comment: '  Trip to Vienna ' } } ),
+			'Trip to Vienna (using ' + link + ')', 'a summary of its own keeps the tool after it' );
+		// What the real publish() sends, cut out of the source.
+		var sent = [],
+			api = { postWithEditToken: function ( params ) {
+				sent.push( params );
+				return fakeDeferred().resolve( { upload: { result: 'Success' } } ).promise();
+			} },
+			publish = new Function( 'api', '$', [
+				'function logEvent() {}',
+				'function buildWikitext() { return "page"; }',
+				'var setTimeout = function () {};',
+				cut( '\tvar ASYNC_BYTES = 100 * 1024 * 1024,',
+					'\t/**\n\t * How many bytes to put in one request.' ),
+				cut( '\tfunction publish( job, overWarnings ) {',
+					'\t/**\n\t * Warnings the user may legitimately wave through.' ),
+				'return publish;'
+			].join( '\n' ) )( api, { Deferred: fakeDeferred } );
+		publish( { id: 'a', filekey: 'A', offset: 0, stashedSize: 10,
+			meta: { filename: 'A.jpg', comment: 'Batch upload' } } );
+		assert.deepStrictEqual( sent.map( function ( params ) {
+			return [ params.action, params.filename, params.comment ];
+		} ), [ [ 'upload', 'A.jpg', 'Batch upload using ' + link ] ],
+		'THE BUG: a file in a queue saved before the change was still published as "Batch upload"' );
+	} );
+
 ta( 'a publish over 100 MiB refused in the answer to its request has its stash asked about like any other',
 	function () {
 		// Found in review on 2026-10-25. A publish over ASYNC_BYTES that
@@ -3699,7 +3747,7 @@ t( 'a file that holds only what every new file is given is not a source', functi
 	function added( name ) {
 		// The way addFiles() makes a new job's metadata.
 		return lib.applyDefaults( { filename: name, description: '',
-			date: '2026-10-23', categories: [], location: '', comment: 'Batch upload' } );
+			date: '2026-10-23', categories: [], location: '' } );
 	}
 	var fresh = added( 'DSC_0042.JPG' );
 	assert.ok( !lib.hasCopyableMeta( fresh ),
@@ -12499,7 +12547,7 @@ function causesHarness( state ) {
 		'    genericName = lib.genericName, overridable = lib.overridable,',
 		'    plural = lib.plural, summaryText = lib.summaryText,',
 		'    captionsStatus = lib.captionsStatus, structuredGo = {}, settings = null,',
-		'    structuredWhat = lib.structuredWhat,',
+		'    structuredWhat = lib.structuredWhat, uploadSummary = lib.uploadSummary,',
 		'    settingsUnread = false, upgradedElsewhere = false,',
 		'    mw = { notify: function () {}, util: { getUrl: function () { return ""; } } },',
 		'    document = { createTextNode: function ( text ) { return text; } },',
@@ -27991,7 +28039,7 @@ function structuredHarness( state ) {
 		'    settingsUnread = !!state.settingsUnread, sessionLost = !!state.sessionLost,',
 		'    upgradedElsewhere = !!state.upgradedElsewhere, fileCaptions = lib.fileCaptions,',
 		'    depictsList = lib.depictsList, depictsClaims = lib.depictsClaims,',
-		'    structuredWhat = lib.structuredWhat,',
+		'    structuredWhat = lib.structuredWhat, uploadSummary = lib.uploadSummary,',
 		'    plainWikitext = lib.plainWikitext, $ = { Deferred: fakeDeferred },',
 		'    api = state.api,',
 		'    setTimeout = function ( fn, ms ) { state.timers.push( { fn: fn, ms: ms } );',
@@ -28092,7 +28140,7 @@ t( 'the captions of a file published from this page are added in the languages i
 		var edit = state.calls[ 1 ][ 1 ];
 		assert.deepStrictEqual( [ edit.action, edit.id, JSON.parse( edit.data ), edit.summary ],
 			[ 'wbeditentity', 'M7', { labels: { en: { language: 'en', value: 'A pond' } } },
-				'Batch upload' ],
+				'Batch upload using [[User:Wilfredor/commons-batch-uploader|commons-batch-uploader]]' ],
 		'only the language with no caption yet, under the summary that names the tool' );
 		h.pump();
 		assert.strictEqual( state.calls.length, 2, 'and nothing else until it is answered' );
@@ -28108,7 +28156,7 @@ t( 'the captions of a file published from this page are added in the languages i
 		assert.deepStrictEqual( [ JSON.parse( state.calls[ 3 ][ 1 ].data ).labels,
 			state.calls[ 3 ][ 1 ].summary ],
 		[ { en: { language: 'en', value: 'A pond' }, de: { language: 'de', value: 'Ein Teich' } },
-			'Trip to Vienna' ],
+			'Trip to Vienna (using [[User:Wilfredor/commons-batch-uploader|commons-batch-uploader]])' ],
 		'a file with no structured data yet gets them all, under the summary the batch was given' );
 		state.edit.resolve( { success: 1 } );
 		assert.ok( b.structured.done );

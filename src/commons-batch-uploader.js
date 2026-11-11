@@ -6965,7 +6965,7 @@
 			params = {
 				filename: job.meta.filename,
 				text: buildWikitext( job ),
-				comment: job.meta.comment || 'Batch upload',
+				comment: uploadSummary( job ),
 				ignorewarnings: !!overWarnings
 			};
 		if ( big ) {
@@ -7054,6 +7054,29 @@
 		// .then() makes a new promise and the queue aborts jobs through this.
 		chain.abort = request.abort;
 		return chain;
+	}
+
+	/**
+	 * The summary of an upload, and of the captions written after it.
+	 *
+	 * It names the tool and links its page, so the history of every file
+	 * uploaded with it says what put it there and where to read about it, and
+	 * those files can be counted from their summaries. A file added by an
+	 * earlier version was given 'Batch upload' to carry, and a queue saved then
+	 * still holds it, so that one counts as no summary of its own.
+	 *
+	 * @param {Object} job
+	 * @return {string}
+	 */
+	function uploadSummary( job ) {
+		// DOC_PAGE, spelt out. This page is read as wikitext, and a link put
+		// together from the name would point at a page named after the code.
+		var link = '[[User:Wilfredor/commons-batch-uploader|commons-batch-uploader]]',
+			own = String( ( job.meta && job.meta.comment ) || '' ).trim();
+		if ( !own || own === 'Batch upload' ) {
+			return 'Batch upload using ' + link;
+		}
+		return own + ' (using ' + link + ')';
 	}
 
 	/**
@@ -9874,7 +9897,7 @@
 				action: 'wbeditentity',
 				id: entity.id,
 				data: JSON.stringify( change ),
-				summary: job.meta.comment || 'Batch upload'
+				summary: uploadSummary( job )
 			} );
 		} ).then( function () {
 			var saved = { languages: written.join( ' ' ) || 'none needed' };
@@ -17687,8 +17710,7 @@
 					description: '',
 					date: day,
 					categories: [],
-					location: '',
-					comment: 'Batch upload'
+					location: ''
 				} )
 			};
 			blobs[ job.id ] = file;
@@ -22754,6 +22776,7 @@
 			copyFields: copyFields,
 			plural: plural,
 			summaryText: summaryText,
+			uploadSummary: uploadSummary,
 			exifDateToIso: exifDateToIso,
 			isoDate: isoDate,
 			nearbyQuery: nearbyQuery,
