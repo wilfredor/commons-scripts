@@ -29291,6 +29291,7 @@ t( 'run by ResourceLoader, as a gadget is, the tool starts, and one copy runs on
 		// user's common.js runs, with no module.
 		var source = fs.readFileSync(
 			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+		var warned = [];
 		function run( win, module, user ) {
 			var asked = [],
 				never = { then: function () {
@@ -29306,6 +29307,9 @@ t( 'run by ResourceLoader, as a gadget is, the tool starts, and one copy runs on
 					loader: { using: function ( modules ) {
 						asked.push( modules );
 						return never;
+					} },
+					log: { warn: function ( text ) {
+						warned.push( text );
 					} }
 				};
 			new Function( '$', 'jQuery', 'require', 'module', 'mw', 'window', source )(
@@ -29321,11 +29325,54 @@ t( 'run by ResourceLoader, as a gadget is, the tool starts, and one copy runs on
 			'imported from a user page it starts as before' );
 		assert.deepStrictEqual( run( {}, gadget, null ), [ ], 'and logged out it does nothing' );
 		var page = {};
+		assert.deepStrictEqual( warned, [ ], 'nothing to say while one copy runs' );
 		run( page, gadget );
 		assert.deepStrictEqual( run( page, undefined ), [ ],
 			'a second copy on the same page, the gadget beside the line in common.js, ' +
 			'leaves it to the first' );
 		assert.strictEqual( page.commonsBatchUploader, 'dev', 'which says which version runs' );
+		assert.deepStrictEqual( warned, [ '[commons-batch-uploader] dev did not start, ' +
+			'since dev runs on this page already' ],
+		'and the copy that stays out says so in the console, since which one runs is a race' );
+	} );
+
+t( 'the core and the loader tell a gadget from a user script and from Node alike', function () {
+	// Found in review on 2026-11-11. The tests above set AS_GADGET by hand, so
+	// true or false in its place left every one of them green, and a gadget
+	// fetching a user page would have passed. Here it is the expression in
+	// each file, in each of the three places they run.
+	[ 'commons-batch-uploader.js', 'commons-batch-uploader-loader.js' ].forEach( function ( file ) {
+		var source = fs.readFileSync( path.join( __dirname, '..', 'src', file ), 'utf8' ),
+			found = /AS_GADGET = ([\s\S]+?)[,;]\n/.exec( source ),
+			asGadget = new Function( 'module', 'mw', 'return ' + found[ 1 ] + ';' );
+		assert.deepStrictEqual( [
+			asGadget( { exports: {} }, {} ),
+			asGadget( undefined, {} ),
+			asGadget( { exports: {} }, undefined )
+		], [ true, false, false ],
+		file + ' as a gadget, imported from a user page, and under Node' );
+	} );
+} );
+
+t( 'as a gadget, an EXIF writer that could not be loaded stops the file and says to reload',
+	function () {
+		// Found in review on 2026-11-11. ResourceLoader marks a module whose
+		// request failed as failed, and every later using() of it is refused
+		// at once without asking again, so "try again later" would have spent
+		// every try in a second and still not sent the file.
+		function refused( code ) {
+			return function () {
+				return fakeDeferred().reject( code ).promise();
+			};
+		}
+		var job = { id: 'c', state: lib.STATES.NEW, errorInfo: '', meta: { filename: 'C.jpg' } },
+			h = processHarness( { blobs: { c: { type: 'image/jpeg' } },
+				edits: { latitude: 1, longitude: 2 }, loadExifTool: refused( 'exif-unloaded' ) } );
+		h.fileForUpload( job );
+		assert.deepStrictEqual( [ job.state, job.errorCode, job.error ], [ lib.STATES.ERROR,
+			'exif-failed', 'The part of this tool that rewrites the EXIF could not be loaded, ' +
+				'so nothing was sent. Reload the page and press Retry.' ],
+		'stopped, in words that say what to do' );
 	} );
 
 ta( 'as a gadget the EXIF writer is loaded as a gadget too, and never from a user page',
@@ -29379,7 +29426,33 @@ ta( 'as a gadget the EXIF writer is loaded as a gadget too, and never from a use
 			assert.strictEqual( got, tool, 'the writer' );
 			assert.deepStrictEqual( calls, [ 'fetched /w/index.php?title=User:Example/exif.js' ],
 				'imported from a user page, it fetches its other half from beside it' );
+			// The gadget whose request failed, as ResourceLoader then refuses
+			// every using() of it.
+			var failed = jqDeferred();
+			failed.reject( new Error( 'Dependency ext.gadget.example-exif failed to load' ) );
+			return withUsing( failed.promise() );
+		} ).then( function ( outcome ) {
+			assert.strictEqual( outcome, 'refused with exif-unloaded',
+				'as a gadget a writer that did not load is final for the page, not a retry' );
 		} );
+		function withUsing( answer ) {
+			var refusedLoader = new Function( 'env', [
+				'var exifTool = null, $ = env.$, mw = env.mw, window = env.window,',
+				'    EXIF_TOOL_PAGE = "User:Example/exif.js", AS_GADGET = true,',
+				'    EXIF_GADGET = "ext.gadget.example-exif";',
+				source.slice( source.indexOf( '\tfunction loadExifTool() {' ),
+					source.indexOf( '\t/**\n\t * Produce the File that should actually be uploaded' ) ),
+				'return loadExifTool;'
+			].join( '\n' ) )( { window: page, $: { Deferred: jqDeferred },
+				mw: { loader: { using: function () {
+					return answer;
+				} } } } );
+			return refusedLoader().then( function () {
+				return 'loaded';
+			}, function ( code ) {
+				return 'refused with ' + code;
+			} );
+		}
 	} );
 
 ta( 'a database a newer copy of the tool has upgraded is opened as it is found', function () {
@@ -29500,7 +29573,7 @@ t( 'the gadget\'s loader makes the tool\'s own link, and loads the tool on every
 			'the link after Upload file' ] ], 'the link, right after Upload file' );
 		assert.deepStrictEqual( article.loaded, [ ], 'and nothing else on an ordinary page' );
 		assert.deepStrictEqual( visit( on( 'Blankpage', 'Special:BlankPage/batch-upload' ),
-			{ gadget: true } ).loaded, [ 'ext.gadget.commons-batch-uploader-core' ],
+			{ gadget: true } ).loaded, [ 'ext.gadget.commons-batch-uploader.core' ],
 		'as a gadget the tool is loaded as its hidden gadget' );
 		assert.deepStrictEqual( visit( on( 'UploadWizard', 'Special:UploadWizard' ) ).loaded,
 			[ '/w/index.php?title=User:Wilfredor/commons-batch-uploader.js&action=raw' +

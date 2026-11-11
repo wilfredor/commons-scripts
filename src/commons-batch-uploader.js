@@ -261,8 +261,10 @@
 		REPORT_ERROR_LINES = 10,
 		EXIF_TOOL_PAGE = 'User:Wilfredor/commons-batch-uploader-exif.js',
 		// The same file as a hidden gadget, which is where it comes from when
-		// this tool runs as a gadget. See loadExifTool().
-		EXIF_GADGET = 'ext.gadget.commons-batch-uploader-exif',
+		// this tool runs as a gadget. The tool's own gadget lists it among its
+		// dependencies, so the two arrive together or not at all. See
+		// loadExifTool().
+		EXIF_GADGET = 'ext.gadget.commons-batch-uploader.exif',
 		// Whether ResourceLoader runs this file, as it does a gadget. It gives
 		// the file a module object, the way Node does, but only a browser has
 		// mw. Imported from a user's own page the file runs as a bare script,
@@ -308,7 +310,13 @@
 			// 2026-10-23. The failure came as jQuery's request object, which
 			// stopped the file as one whose EXIF could not be rewritten, with
 			// [object Object] for the reason.
-			return $.Deferred().reject( 'http' ).promise();
+			//
+			// Not as a gadget. ResourceLoader marks a module whose request
+			// failed as failed, and every later using() of it fails at once
+			// without asking again, so until the page is reloaded each try
+			// would fail the same way. Found in review on 2026-11-11. The file
+			// is stopped instead, with a sentence that says to reload.
+			return $.Deferred().reject( AS_GADGET ? 'exif-unloaded' : 'http' ).promise();
 		} );
 	}
 
@@ -444,6 +452,9 @@
 						'its end, so the coordinates cannot be written into it, and ' +
 						'nothing was sent. Empty the Location field to upload it as it ' +
 						'is, without them.' :
+				reason === 'exif-unloaded' ?
+					'The part of this tool that rewrites the EXIF could not be loaded, ' +
+						'so nothing was sent. Reload the page and press Retry.' :
 				'The EXIF could not be rewritten' + ( typeof reason === 'string' ?
 					' (' + reason + ')' : '' ) + ', so nothing was sent.';
 			// The code goes with the sentence. A code left over from an earlier
@@ -22952,8 +22963,14 @@
 	// One copy per page. With the gadget switched on and the line in the
 	// user's own common.js still there, both copies would run, and the second
 	// would find the queue taken by the first and say it is open in another
-	// tab. The first copy to get here is the one that runs.
+	// tab. The first copy to get here is the one that runs, which is a matter
+	// of which request comes back first, so the other says in the console
+	// which version it left the page to.
 	if ( window.commonsBatchUploader ) {
+		if ( mw.log && mw.log.warn ) {
+			mw.log.warn( '[commons-batch-uploader] ' + SCRIPT_VERSION + ' did not start, ' +
+				'since ' + window.commonsBatchUploader + ' runs on this page already' );
+		}
 		return;
 	}
 	window.commonsBatchUploader = SCRIPT_VERSION;

@@ -21,7 +21,7 @@
 ( function () {
 	'use strict';
 
-	var CORE_GADGET = 'ext.gadget.commons-batch-uploader-core',
+	var CORE_GADGET = 'ext.gadget.commons-batch-uploader.core',
 		CORE_PAGE = 'User:Wilfredor/commons-batch-uploader.js',
 		WORKSPACE_PAGE = 'Special:BlankPage/batch-upload',
 		// Whether ResourceLoader runs this file, as it does a gadget. The same
