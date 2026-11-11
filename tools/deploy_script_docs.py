@@ -333,6 +333,10 @@ file is touched.
 # newest first, dated by when it went live.
 PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[User:Wilfredor/commons-batch-uploader|Batch upload]] that you may notice, newest first, one entry per version. A version is one save of the script on Commons, and its number is that save's place in the [[Special:History/User:Wilfredor/commons-batch-uploader.js|page history]]. From version 199 on, the tool gives its number in its log and in every report sent from it. Each entry links to the code of that version and to what changed in it. Before version 175 the changes were noted a day at a time, so each of those entries covers that day's versions. A new version reaches your browser after a hard reload, {{key press|Ctrl|Shift|R}}.
 
+== Version 210 ==
+11 November 2026 · [[Special:PermanentLink/1299673235|code]] · [[Special:Diff/1297136256/1299673235|changes]]
+* Each upload, and the captions written after it, now has the summary "Batch upload using commons-batch-uploader", with a link to the tool's page, so the history of every file says how it came to Commons.
+
 == Version 209 ==
 7 November 2026 · [[Special:PermanentLink/1297136256|code]] · [[Special:Diff/1296166238/1297136256|changes]]
 * A caption never carries a wiki link: a link from the description, or one typed into the Caption box, is written as the words it shows, so [[w:Gloriette]] gives "Gloriette" and a link inside an embedded image leaves nothing behind.
