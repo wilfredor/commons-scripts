@@ -11653,6 +11653,7 @@ t( 'nothing is sent ahead of time before the settings say whether to', function 
 		'}',
 		'$.extend = function ( into ) { return into; };',
 		'function buildWorkspace() { return { content: { $element: {} } }; }',
+		'function closableNotices() {}',
 		'function updateFolderBar() {}',
 		'function loadSettings() { settings = { prestash: true }; return now( settings ); }',
 		'function settleDefaultLanguage() {}',
@@ -18762,6 +18763,7 @@ function undoHarness( state ) {
 		'    jobs = state.jobs, blobs = state.blobs || {}, rows = state.rows || {},',
 		'    aborters = {}, askedNow = state.askedNow || {},',
 		'    noteLines = {}, dialog = null, lastTicked = null,',
+		'    settings = state.settings || null, logLines = state.logLines || [],',
 		'    mw = { notify: function ( text ) { state.notices.push( text ); } },',
 		'    document = { createTextNode: function ( text ) { return text; } },',
 		'    OO = { ui: { ButtonWidget: function () {',
@@ -18771,7 +18773,14 @@ function undoHarness( state ) {
 		'        state.offers.push( button ); } } };',
 		'var setTimeout = function ( fn ) {',
 		'    state.timers.push( fn ); return state.timers.length; };',
-		'function $() { return { append: function () { return this; } }; }',
+		// What a notice says is kept, so a test can read it.
+		'function $() { var el = { parts: [], append: function () {',
+		'    el.parts = el.parts.concat( Array.prototype.slice.call( arguments ) );',
+		'    return el; } }; return el; }',
+		// The record emptied and put back as clearLog() does it, counted. What
+		// the two do to the record is held by the test of the broom.
+		'function emptyLog() { state.emptied = ( state.emptied || 0 ) + 1;',
+		'    return function () { state.logBack = ( state.logBack || 0 ) + 1; }; }',
 		'function saveJob( job ) { if ( !job.cancelled ) {',
 		'    state.saved.push( JSON.parse( JSON.stringify( job ) ) ); } }',
 		'function deleteJob() {}',
@@ -23073,10 +23082,15 @@ t( 'the reuse strip is drawn, kept current and switchable off', function () {
 	// Every path that changes a file's categories without going through the
 	// row's own change handler has to say so, or the strip goes stale on the
 	// operations that spread categories across a batch.
+	// Each function whole, to the brace that closes it. A window of 4000
+	// characters stopped short of the end of removeJobs once it learned to
+	// take the log along, on 2026-11-11, and would have passed a call left
+	// in the function after it just as well.
 	[ 'function applyCopiedMeta', 'function applyPresetTo', 'function removeJobs' ]
 		.forEach( function ( name ) {
-			var fn = source.slice( source.indexOf( name ),
-				source.indexOf( name ) + 4000 );
+			var at = source.indexOf( name ),
+				fn = source.slice( at, source.indexOf( '\n\t}\n', at ) );
+			assert.ok( at !== -1 && fn.length > 200, 'could not cut ' + name );
 			assert.ok( /refreshCategoriesUsed\(\)/.test( fn ),
 				name + ' has to refresh the strip: syncForm and rebuildForm ' +
 				'write the widget under the syncing guard, so onChange never ' +
@@ -29614,6 +29628,133 @@ t( 'the gadget\'s loader makes the tool\'s own link, and loads the tool on every
 			assert.strictEqual( visit( config, { gadget: true } ).loaded.length, acts ? 1 : 0,
 				where[ 1 ] + ( acts ? ' needs the tool' : ' does not' ) );
 		} );
+	} );
+
+/* ------------------------------------------------- notices and the log */
+
+t( 'every notice of the workspace gets one close button, and it closes the notice', function () {
+	// Asked for on 2026-11-11. MediaWiki closes a notice wherever it is
+	// clicked, and nothing on the notice says so.
+	var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+		a = source.indexOf( '\tfunction equipNotices( area ) {' ),
+		b = source.indexOf( '\tfunction mountWorkspace() {', a );
+	assert.ok( a !== -1 && b > a, 'could not cut equipNotices()' );
+	var closed = [];
+	function note( className ) {
+		var self = { className: className, firstChild: { was: 'first' }, inserted: [],
+			querySelector: function ( selector ) {
+				return selector === '.cbu-notice-close' ? self.button || null : null;
+			},
+			insertBefore: function ( child, before ) {
+				self.inserted.push( before );
+				self.button = child;
+			} };
+		self.notice = { close: function () {
+			closed.push( className );
+		} };
+		return self;
+	}
+	var timed = note( 'mw-notification mw-notification-autohide mw-notification-visible' ),
+		lasting = note( 'mw-notification mw-notification-noautohide mw-notification-type-error' ),
+		other = note( 'mw-notification-area-overlay' ),
+		area = { children: [ timed, lasting, other ] },
+		equipNotices = new Function( 'document', '$', source.slice( a, b ) +
+			'return equipNotices;' )( {
+			createElement: function ( tag ) {
+				var element = { tag: tag, attributes: {}, listeners: {},
+					setAttribute: function ( name, value ) {
+						element.attributes[ name ] = value;
+					},
+					addEventListener: function ( type, fn ) {
+						element.listeners[ type ] = fn;
+					} };
+				return element;
+			}
+		}, function ( node ) {
+			return { data: function ( key ) {
+				return key === 'mw-notification' ? node.notice : undefined;
+			} };
+		} );
+	equipNotices( area );
+	[ timed, lasting ].forEach( function ( each ) {
+		var button = each.button;
+		assert.deepStrictEqual( [ button.tag, button.type, button.className, button.title,
+			button.attributes[ 'aria-label' ], button.textContent, each.inserted ],
+		[ 'button', 'button', 'cbu-notice-close', 'Close', 'Close', '×', [ { was: 'first' } ] ],
+		'a real button, first in the notice, that says what it does' );
+	} );
+	assert.strictEqual( other.button, undefined, 'and only on notices' );
+	equipNotices( area );
+	assert.deepStrictEqual( [ timed.inserted.length, lasting.inserted.length ], [ 1, 1 ],
+		'once, however often the area changes' );
+	lasting.button.listeners.click();
+	assert.deepStrictEqual( closed, [ lasting.className ], 'and pressing it closes its notice' );
+
+	// On the workspace alone, where the notices are this tool's, and on every
+	// notice that comes after.
+	var mount = source.slice( source.indexOf( '\tfunction mountWorkspace() {' ),
+		source.indexOf( '\n\t}\n', source.indexOf( '\tfunction mountWorkspace() {' ) ) );
+	assert.ok( /dialog = buildWorkspace\(\);\s*closableNotices\(\);/.test( mount ),
+		'set up when the workspace is built' );
+	assert.strictEqual( ( source.match( /closableNotices\(\)/g ) || [] ).length, 2,
+		'and from nowhere else: the definition and that one call' );
+	assert.ok( /\.observe\( area, \{ childList: true \} \)/.test( source ),
+		'every notice that comes later gets one too' );
+} );
+
+t( 'emptying the whole list takes the log on screen with it, and one Undo brings back both',
+	function () {
+		// Asked for on 2026-11-11. A log left from the batch before reads as
+		// part of the next one.
+		function said( state ) {
+			return state.notices[ state.notices.length - 1 ].parts[ 0 ];
+		}
+		function files() {
+			return [ { id: 'a', name: 'a.jpg', state: lib.STATES.NEW, meta: { filename: 'A.jpg' } },
+				{ id: 'b', name: 'b.jpg', state: lib.STATES.NEW, meta: { filename: 'B.jpg' } } ];
+		}
+		var state = { jobs: files(), settings: { showLog: true }, logLines: [ 'a line' ] },
+			h = undoHarness( state );
+		h.removeJobs( state.jobs.slice(), 'the whole list, 2 files', true );
+		assert.deepStrictEqual( [ h.listed(), state.emptied, said( state ) ],
+			[ [], 1, 'Removed the whole list, 2 files, and cleared the log. ' ],
+			'the files and the log go, in one notice' );
+		state.offers[ 0 ].press();
+		assert.deepStrictEqual( [ h.listed(), state.logBack ], [ [ 'a', 'b' ], 1 ],
+			'and its one Undo puts back both' );
+
+		// Too late for the files, and still in time for the log, which has no
+		// offer that runs out.
+		state = { jobs: files(), settings: { showLog: true }, logLines: [ 'a line' ] };
+		h = undoHarness( state );
+		h.removeJobs( state.jobs.slice(), 'the whole list, 2 files', true );
+		state.timers.forEach( function ( run ) {
+			run();
+		} );
+		state.offers[ 0 ].press();
+		assert.deepStrictEqual( [ h.listed(), state.logBack, state.notices.filter( tooLate ).length ],
+			[ [], 1, 1 ], 'the log comes back even when the files are too late to' );
+
+		// A log that is not on screen is still what a report sends, so it stays.
+		[ [ { showLog: false }, [ 'a line' ], true, 'switched off' ],
+			[ { showLog: true }, [], true, 'with nothing in it' ],
+			[ { showLog: true }, [ 'a line' ], undefined, 'when only some files go' ],
+			[ null, [ 'a line' ], true, 'before the settings are read' ] ].forEach( function ( c ) {
+			var kept = { jobs: files(), settings: c[ 0 ], logLines: c[ 1 ] };
+			undoHarness( kept ).removeJobs( kept.jobs.slice(), 'the whole list, 2 files', c[ 2 ] );
+			assert.deepStrictEqual( [ kept.emptied, said( kept ) ],
+				[ undefined, 'Removed the whole list, 2 files. ' ], 'the log stays ' + c[ 3 ] );
+		} );
+
+		// The bin that empties the list asks for it, and the one for the
+		// ticked files does not.
+		var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+		assert.ok( source.indexOf( "removeJobs( whole, 'the whole list, ' + " +
+			"plural( whole.length, 'file' ), true );" ) !== -1, 'the whole list takes the log' );
+		assert.ok( source.indexOf( "removeJobs( doomed, plural( doomed.length, 'file' ) + " +
+			"' from the list' );" ) !== -1, 'the ticked files leave it' );
 	} );
 
 ( function runLater() {

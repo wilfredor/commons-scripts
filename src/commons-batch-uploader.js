@@ -9405,6 +9405,26 @@
 	 * about an upload still on the wire.
 	 */
 	function clearLog() {
+		var putBack = emptyLog(),
+			undo = new OO.ui.ButtonWidget( { label: 'Undo', framed: false } );
+		undo.on( 'click', function () {
+			undo.setDisabled( true );        // one offer, one use
+			putBack();
+		} );
+		mw.notify( $( '<span>' ).append(
+			document.createTextNode( 'Log cleared. ' ), undo.$element
+		) );
+	}
+
+	/**
+	 * Empty the record, and hand back what puts it as it was.
+	 *
+	 * Apart from clearLog() so that emptying the whole list can take the log
+	 * with it and offer one Undo for both, as the bin that empties it does.
+	 *
+	 * @return {Function} puts the record back, with whatever came after it
+	 */
+	function emptyLog() {
 		var kept = logLines,
 			keptStarted = logStarted,
 			keptHeader = logHeaderWritten;
@@ -9421,10 +9441,8 @@
 		// empty, so clearing it took the log and the button that cleared it off
 		// the screen together, which reads as a fault and not as an empty log.
 		logEvent( 'log cleared' );
-		var cleared = logLines[ logLines.length - 1 ],
-			undo = new OO.ui.ButtonWidget( { label: 'Undo', framed: false } );
-		undo.on( 'click', function () {
-			undo.setDisabled( true );        // one offer, one use
+		var cleared = logLines[ logLines.length - 1 ];
+		return function () {
 			// The record as it was, then whatever has been written since, all
 			// but the line saying it was cleared, under the same cap.
 			logLines = kept.concat( logLines.filter( function ( entry ) {
@@ -9435,10 +9453,7 @@
 			// Drawn again whole, since lines are coming back at the front.
 			logDrawn = false;
 			renderLog();
-		} );
-		mw.notify( $( '<span>' ).append(
-			document.createTextNode( 'Log cleared. ' ), undo.$element
-		) );
+		};
 	}
 
 	/** Bytes as a person reads them, and as small as stays exact. */
@@ -14008,8 +14023,12 @@
 	 *
 	 * @param {Object[]} doomed Jobs to remove
 	 * @param {string} label What the notification says was removed
+	 * @param {boolean} [withLog] Empty the log too, as emptying the whole list
+	 *  does, so that the next batch starts on a clean record. Only a log that
+	 *  is on screen, since a hidden one is still what a report sends, and the
+	 *  same Undo brings it back.
 	 */
-	function removeJobs( doomed, label ) {
+	function removeJobs( doomed, label, withLog ) {
 		if ( !doomed.length ) {
 			return;
 		}
@@ -14083,7 +14102,11 @@
 			} );
 		}, UNDO_MS );
 
-		var undo = new OO.ui.ButtonWidget( { label: 'Undo', framed: false } );
+		// Asked for on 2026-11-11. After the files, so the removal's own lines
+		// are not the first of the new record.
+		var putLogBack = withLog && settings && settings.showLog && logLines.length ?
+				emptyLog() : null,
+			undo = new OO.ui.ButtonWidget( { label: 'Undo', framed: false } );
 		undo.on( 'click', function () {
 			// Only what this removal took. A file put back some other way and
 			// binned again belongs to the newer offer, and its own Undo.
@@ -14091,13 +14114,19 @@
 				return pendingUndo[ id ] === offered[ id ];
 			} ) );
 			undo.setDisabled( true );        // one offer, one use
+			// The record has no offer that runs out, so it comes back even
+			// when the files are too late to.
+			if ( putLogBack ) {
+				putLogBack();
+			}
 			if ( !back ) {
 				mw.notify( 'Too late, those files are gone from the list.',
 					{ type: 'warn' } );
 			}
 		} );
 		mw.notify( $( '<span>' ).append(
-			document.createTextNode( 'Removed ' + label + '. ' ), undo.$element
+			document.createTextNode( 'Removed ' + label +
+				( putLogBack ? ', and cleared the log' : '' ) + '. ' ), undo.$element
 		) );
 		// A file that has left the queue stops lending it its categories, and
 		// stops counting towards the problem it shared with the others.
@@ -21531,7 +21560,7 @@
 					return;
 				}
 				unaskRemoveList();
-				removeJobs( whole, 'the whole list, ' + plural( whole.length, 'file' ) );
+				removeJobs( whole, 'the whole list, ' + plural( whole.length, 'file' ), true );
 				stayedPublishing( jobs );
 				// Published rows are not part of this. They leave on their own
 				// a few seconds after they land, and the one thing worse than
@@ -21836,11 +21865,70 @@
 
 
 	/** Take over the content area of Special:BlankPage with the workspace. */
+	/**
+	 * A close button on every notice of the workspace.
+	 *
+	 * Asked for on 2026-11-11. MediaWiki closes a notice wherever it is
+	 * clicked, which nothing on the notice says, and most of them go by
+	 * themselves after a few seconds while the rest stay until then. Only on
+	 * the workspace, where the notices are this tool's. Elsewhere it leaves
+	 * the wiki's own alone.
+	 */
+	function closableNotices() {
+		mw.loader.using( 'mediawiki.notification' ).then( function () {
+			// MediaWiki makes its area once the page is ready, from a ready
+			// handler of its own that is ahead of this one.
+			$( function () {
+				var area = document.getElementById( 'mw-notification-area' );
+				if ( !area ) {
+					return;
+				}
+				equipNotices( area );
+				new MutationObserver( function () {
+					equipNotices( area );
+				} ).observe( area, { childList: true } );
+			} );
+		} );
+	}
+
+	/**
+	 * Give each notice in the area that has no close button one.
+	 *
+	 * A real button, first in the notice, so it can be reached from the
+	 * keyboard as well, where a notice could not be closed at all. Its click
+	 * reaches the notice, which MediaWiki closes, and it closes it too, in
+	 * case MediaWiki ever stops. Closing twice does nothing.
+	 *
+	 * @param {HTMLElement} area
+	 */
+	function equipNotices( area ) {
+		Array.prototype.forEach.call( area.children, function ( note ) {
+			if ( !/(^|\s)mw-notification(\s|$)/.test( note.className ) ||
+				note.querySelector( '.cbu-notice-close' ) ) {
+				return;
+			}
+			var button = document.createElement( 'button' );
+			button.type = 'button';
+			button.className = 'cbu-notice-close';
+			button.title = 'Close';
+			button.setAttribute( 'aria-label', 'Close' );
+			button.textContent = '×';
+			button.addEventListener( 'click', function () {
+				var notice = $( note ).data( 'mw-notification' );
+				if ( notice && notice.close ) {
+					notice.close();
+				}
+			} );
+			note.insertBefore( button, note.firstChild );
+		} );
+	}
+
 	function mountWorkspace() {
 		if ( dialog ) {
 			return;
 		}
 		dialog = buildWorkspace();
+		closableNotices();
 		updateFolderBar();                   // say which folders are on file
 		// Files added from now until the Default preset is in wait for it,
 		// and are let in however the reading ends. See heldFiles.
@@ -22433,7 +22521,15 @@
 		'.cbu-workspace:not(.cbu-has-files) .cbu-summary{display:none}',
 		// With files in the list this is no longer a landing pad, so it gives
 		// the room back to the list.
-		'.cbu-has-files .cbu-top{padding:.5em .9em}'
+		'.cbu-has-files .cbu-top{padding:.5em .9em}',
+		// The close button of a notice, see equipNotices(). Floated into the
+		// top corner rather than placed there, so it changes nothing about how
+		// MediaWiki positions and animates the notice itself, and in the
+		// notice's own colour, which follows the wiki's dark mode.
+		'.cbu-notice-close{float:right;margin:-.35em -1em 0 .5em;padding:0 .3em;' +
+			'border:0;background:none;color:inherit;font:inherit;font-size:1.3em;' +
+			'line-height:1;opacity:.55;cursor:pointer}',
+		'.cbu-notice-close:hover,.cbu-notice-close:focus{opacity:1}'
 	].join( '\n' );
 
 	var started = false;
