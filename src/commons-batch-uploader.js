@@ -14019,14 +14019,30 @@
 	}
 
 	/**
+	 * Whether emptying the whole list empties the log too.
+	 *
+	 * Only a log that is on screen, since a hidden one is still what a report
+	 * sends. And only when nothing the bin leaves in the list is still at
+	 * work, a publish Commons has not answered or captions not yet written,
+	 * whose next lines would land in a record without their beginning, the
+	 * part a report about them needs. Found in review on 2026-11-11.
+	 *
+	 * @return {boolean}
+	 */
+	function logGoesWithList() {
+		return !!( settings && settings.showLog ) && !jobs.some( function ( job ) {
+			return beyondRecall( job ) || structuredHeld( job );
+		} );
+	}
+
+	/**
 	 * Take files out of the list, and offer one Undo for the lot.
 	 *
 	 * @param {Object[]} doomed Jobs to remove
 	 * @param {string} label What the notification says was removed
 	 * @param {boolean} [withLog] Empty the log too, as emptying the whole list
-	 *  does, so that the next batch starts on a clean record. Only a log that
-	 *  is on screen, since a hidden one is still what a report sends, and the
-	 *  same Undo brings it back.
+	 *  does, so that the next batch starts on a clean record, when
+	 *  logGoesWithList() allows it. The same Undo brings it back.
 	 */
 	function removeJobs( doomed, label, withLog ) {
 		if ( !doomed.length ) {
@@ -14104,21 +14120,24 @@
 
 		// Asked for on 2026-11-11. After the files, so the removal's own lines
 		// are not the first of the new record.
-		var putLogBack = withLog && settings && settings.showLog && logLines.length ?
+		var putLogBack = withLog && logLines.length && logGoesWithList() ?
 				emptyLog() : null,
 			undo = new OO.ui.ButtonWidget( { label: 'Undo', framed: false } );
 		undo.on( 'click', function () {
+			// The record first. Putting the files back pumps the queue, whose
+			// first line would otherwise write a second session header into
+			// the middle of the record, timed from the clear. Found in review
+			// on 2026-11-11. It has no offer that runs out, so it comes back
+			// even when the files are too late to.
+			if ( putLogBack ) {
+				putLogBack();
+			}
 			// Only what this removal took. A file put back some other way and
 			// binned again belongs to the newer offer, and its own Undo.
 			var back = restoreAllRemoved( ids.filter( function ( id ) {
 				return pendingUndo[ id ] === offered[ id ];
 			} ) );
 			undo.setDisabled( true );        // one offer, one use
-			// The record has no offer that runs out, so it comes back even
-			// when the files are too late to.
-			if ( putLogBack ) {
-				putLogBack();
-			}
 			if ( !back ) {
 				mw.notify( 'Too late, those files are gone from the list.',
 					{ type: 'warn' } );
@@ -18365,12 +18384,14 @@
 			dialog.headRemoveAll.setTitle( !inList ?
 				'Nothing here to remove' :
 				dialog.headRemoveAll.confirming ?
-					'Press again to take all ' + inList + ' out of the list' :
+					'Press again to take all ' + inList + ' out of the list' +
+						( logGoesWithList() ? ' and clear the log' : '' ) :
 					removable ?
 						'Remove ' + plural( removable, 'ticked file' ) :
-						'Take all ' + inList + ' out of this list. The ones ' +
-							'already published stay, and nothing is deleted ' +
-							'on Commons.' );
+						'Take all ' + inList + ' out of this list' +
+							( logGoesWithList() ? ' and clear the log' : '' ) +
+							'. The ones already published stay, and nothing is ' +
+							'deleted on Commons.' );
 			dialog.headRemoveAll.setFlags( {
 				destructive: true, primary: !!dialog.headRemoveAll.confirming
 			} );
@@ -21864,7 +21885,6 @@
 	}
 
 
-	/** Take over the content area of Special:BlankPage with the workspace. */
 	/**
 	 * A close button on every notice of the workspace.
 	 *
@@ -21877,9 +21897,11 @@
 	function closableNotices() {
 		mw.loader.using( 'mediawiki.notification' ).then( function () {
 			// MediaWiki makes its area once the page is ready, from a ready
-			// handler of its own that is ahead of this one.
+			// handler of its own that is ahead of this one. By its id, which
+			// MediaWiki calls deprecated, and by its class if the id goes.
 			$( function () {
-				var area = document.getElementById( 'mw-notification-area' );
+				var area = document.getElementById( 'mw-notification-area' ) ||
+					document.querySelector( '.mw-notification-area' );
 				if ( !area ) {
 					return;
 				}
@@ -21899,17 +21921,21 @@
 	 * reaches the notice, which MediaWiki closes, and it closes it too, in
 	 * case MediaWiki ever stops. Closing twice does nothing.
 	 *
+	 * Its class is its own. cbu-notice-close is the close button of the
+	 * workspace's message bar, and a rule for this one under that name moved
+	 * that one over the message it closes. Found in review on 2026-11-11.
+	 *
 	 * @param {HTMLElement} area
 	 */
 	function equipNotices( area ) {
 		Array.prototype.forEach.call( area.children, function ( note ) {
 			if ( !/(^|\s)mw-notification(\s|$)/.test( note.className ) ||
-				note.querySelector( '.cbu-notice-close' ) ) {
+				note.querySelector( '.cbu-toast-close' ) ) {
 				return;
 			}
 			var button = document.createElement( 'button' );
 			button.type = 'button';
-			button.className = 'cbu-notice-close';
+			button.className = 'cbu-toast-close';
 			button.title = 'Close';
 			button.setAttribute( 'aria-label', 'Close' );
 			button.textContent = '×';
@@ -21923,6 +21949,7 @@
 		} );
 	}
 
+	/** Take over the content area of Special:BlankPage with the workspace. */
 	function mountWorkspace() {
 		if ( dialog ) {
 			return;
@@ -22525,11 +22552,13 @@
 		// The close button of a notice, see equipNotices(). Floated into the
 		// top corner rather than placed there, so it changes nothing about how
 		// MediaWiki positions and animates the notice itself, and in the
-		// notice's own colour, which follows the wiki's dark mode.
-		'.cbu-notice-close{float:right;margin:-.35em -1em 0 .5em;padding:0 .3em;' +
-			'border:0;background:none;color:inherit;font:inherit;font-size:1.3em;' +
-			'line-height:1;opacity:.55;cursor:pointer}',
-		'.cbu-notice-close:hover,.cbu-notice-close:focus{opacity:1}'
+		// notice's own colour, which follows the wiki's dark mode. Only inside
+		// a notice, so the rule can never reach a button of the workspace.
+		'.mw-notification>.cbu-toast-close{float:right;margin:-.35em -1em 0 .5em;' +
+			'padding:0 .3em;border:0;background:none;color:inherit;font:inherit;' +
+			'font-size:1.3em;line-height:1;opacity:.55;cursor:pointer}',
+		'.mw-notification>.cbu-toast-close:hover,' +
+			'.mw-notification>.cbu-toast-close:focus{opacity:1}'
 	].join( '\n' );
 
 	var started = false;

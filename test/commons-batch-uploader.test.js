@@ -18764,6 +18764,7 @@ function undoHarness( state ) {
 		'    aborters = {}, askedNow = state.askedNow || {},',
 		'    noteLines = {}, dialog = null, lastTicked = null,',
 		'    settings = state.settings || null, logLines = state.logLines || [],',
+		'    publishSent = state.publishSent || {},',
 		'    mw = { notify: function ( text ) { state.notices.push( text ); } },',
 		'    document = { createTextNode: function ( text ) { return text; } },',
 		'    OO = { ui: { ButtonWidget: function () {',
@@ -18780,7 +18781,11 @@ function undoHarness( state ) {
 		// The record emptied and put back as clearLog() does it, counted. What
 		// the two do to the record is held by the test of the broom.
 		'function emptyLog() { state.emptied = ( state.emptied || 0 ) + 1;',
-		'    return function () { state.logBack = ( state.logBack || 0 ) + 1; }; }',
+		'    return function () { state.logBack = ( state.logBack || 0 ) + 1;',
+		'        ( state.order || [] ).push( "log back" ); }; }',
+		cut( '\tfunction beyondRecall( job ) {', '\t/**\n\t * What went wrong, in words.' ),
+		cut( '\tfunction structuredHeld( job ) {',
+			'\t/**\n\t * The button of a published file whose captions' ),
 		'function saveJob( job ) { if ( !job.cancelled ) {',
 		'    state.saved.push( JSON.parse( JSON.stringify( job ) ) ); } }',
 		'function deleteJob() {}',
@@ -18796,7 +18801,8 @@ function undoHarness( state ) {
 		'    state.counted = jobs.filter( function ( job ) {',
 		'    return job.nameClash; } ).map( function ( job ) { return job.id; } ); }',
 		'function refreshCategoriesUsed() {}',
-		'function pump() { state.pumps = ( state.pumps || 0 ) + 1; }',
+		'function pump() { state.pumps = ( state.pumps || 0 ) + 1;',
+		'    ( state.order || [] ).push( "pump" ); }',
 		cut( '\tfunction markNameClashes( list ) {', '\t/**\n\t * Look over the whole batch at once' ),
 		// And how many passes over the whole list the real name check makes.
 		'var clashCheck = markNameClashes;',
@@ -29644,7 +29650,7 @@ t( 'every notice of the workspace gets one close button, and it closes the notic
 	function note( className ) {
 		var self = { className: className, firstChild: { was: 'first' }, inserted: [],
 			querySelector: function ( selector ) {
-				return selector === '.cbu-notice-close' ? self.button || null : null;
+				return selector === '.cbu-toast-close' ? self.button || null : null;
 			},
 			insertBefore: function ( child, before ) {
 				self.inserted.push( before );
@@ -29681,7 +29687,7 @@ t( 'every notice of the workspace gets one close button, and it closes the notic
 		var button = each.button;
 		assert.deepStrictEqual( [ button.tag, button.type, button.className, button.title,
 			button.attributes[ 'aria-label' ], button.textContent, each.inserted ],
-		[ 'button', 'button', 'cbu-notice-close', 'Close', 'Close', '×', [ { was: 'first' } ] ],
+		[ 'button', 'button', 'cbu-toast-close', 'Close', 'Close', '×', [ { was: 'first' } ] ],
 		'a real button, first in the notice, that says what it does' );
 	} );
 	assert.strictEqual( other.button, undefined, 'and only on notices' );
@@ -29699,9 +29705,79 @@ t( 'every notice of the workspace gets one close button, and it closes the notic
 		'set up when the workspace is built' );
 	assert.strictEqual( ( source.match( /closableNotices\(\)/g ) || [] ).length, 2,
 		'and from nowhere else: the definition and that one call' );
-	assert.ok( /\.observe\( area, \{ childList: true \} \)/.test( source ),
-		'every notice that comes later gets one too' );
+
+	// Its rules reach only the inside of a notice. Found in review on
+	// 2026-11-11. The button first took the class of the close button of the
+	// workspace's message bar, and its rule lifted that one over the message.
+	var rules = source.slice( source.indexOf( '\tvar CSS = [' ),
+		source.indexOf( '].join( \'\\n\' );', source.indexOf( '\tvar CSS = [' ) ) );
+	var selectors = ( rules.match( /[^'{}]*cbu-toast-close[^{]*\{/g ) || [] ).join( '' )
+		.replace( /'\s*\+\s*'/g, '' ).replace( /\{/g, ',' ).split( ',' ).map( function ( one ) {
+			return one.trim();
+		} ).filter( Boolean );
+	assert.ok( selectors.length >= 3 && selectors.every( function ( one ) {
+		return one.indexOf( '.mw-notification>.cbu-toast-close' ) === 0;
+	} ), 'every rule for it is scoped to a notice: ' + JSON.stringify( selectors ) );
+	assert.strictEqual( ( source.match( /cbu-toast-close/g ) || [] ).length,
+		2 + selectors.length, 'and the name is its own, used by equipNotices() and those rules' );
 } );
+
+t( 'the close buttons are set up once MediaWiki\'s area is there, and on what comes later',
+	function () {
+		// Found in review on 2026-11-11. The test above ran equipNotices()
+		// only, so the first pass, the module asked for and the area looked
+		// up could all be wrong with every test green.
+		var source = fs.readFileSync(
+				path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+			a = source.indexOf( '\tfunction closableNotices() {' ),
+			b = source.indexOf( '\t/**\n\t * Give each notice in the area', a );
+		assert.ok( a !== -1 && b > a, 'could not cut closableNotices()' );
+		var watcher = null;
+		function run( found ) {
+			var seen = [];
+			new Function( 'mw', '$', 'document', 'MutationObserver', 'equipNotices',
+				source.slice( a, b ) + 'closableNotices();' )(
+				{ loader: { using: function ( name ) {
+					seen.push( 'using ' + name );
+					return { then: function ( fn ) {
+						fn();
+					} };
+				} } },
+				function ( fn ) {
+					seen.push( 'ready' );
+					fn();
+				},
+				{
+					getElementById: function ( id ) {
+						return id === 'mw-notification-area' ? found.byId || null : null;
+					},
+					querySelector: function ( selector ) {
+						return selector === '.mw-notification-area' ? found.byClass || null : null;
+					}
+				},
+				function ( callback ) {
+					this.observe = function ( target, options ) {
+						seen.push( [ 'observe', target.name, options ] );
+						watcher = callback;
+					};
+				},
+				function ( area ) {
+					seen.push( 'equip ' + area.name );
+				} );
+			return seen;
+		}
+		var seen = run( { byId: { name: 'by id' }, byClass: { name: 'by class' } } );
+		assert.deepStrictEqual( seen, [ 'using mediawiki.notification', 'ready', 'equip by id',
+			[ 'observe', 'by id', { childList: true } ] ],
+		'after the module and the page, the notices already there, then a watch on the area' );
+		watcher();
+		assert.strictEqual( seen[ seen.length - 1 ], 'equip by id', 'and each one that comes later' );
+		assert.deepStrictEqual( run( { byClass: { name: 'by class' } } ).slice( 2 ),
+			[ 'equip by class', [ 'observe', 'by class', { childList: true } ] ],
+			'by its class, if MediaWiki drops the id it calls deprecated' );
+		assert.deepStrictEqual( run( {} ), [ 'using mediawiki.notification', 'ready' ],
+			'and with no area, nothing' );
+	} );
 
 t( 'emptying the whole list takes the log on screen with it, and one Undo brings back both',
 	function () {
@@ -29720,9 +29796,39 @@ t( 'emptying the whole list takes the log on screen with it, and one Undo brings
 		assert.deepStrictEqual( [ h.listed(), state.emptied, said( state ) ],
 			[ [], 1, 'Removed the whole list, 2 files, and cleared the log. ' ],
 			'the files and the log go, in one notice' );
+		state.order = [];
 		state.offers[ 0 ].press();
 		assert.deepStrictEqual( [ h.listed(), state.logBack ], [ [ 'a', 'b' ], 1 ],
 			'and its one Undo puts back both' );
+		// Found in review on 2026-11-11. The files put back pump the queue,
+		// whose first line wrote a second session header into the middle of a
+		// record that was not back yet.
+		assert.deepStrictEqual( state.order.slice( 0, 2 ), [ 'log back', 'pump' ],
+			'the record first, before the queue writes a line into it' );
+
+		// Found in review on 2026-11-11. The bin leaves a file Commons is
+		// already publishing, and a published one whose captions are still to
+		// be written, and their next lines would land in a record without the
+		// beginning a report about them needs.
+		var sending = { id: 'p', name: 'p.jpg', state: lib.STATES.PUBLISHING,
+				meta: { filename: 'P.jpg' } },
+			captioning = { id: 'c', name: 'c.jpg', state: lib.STATES.DONE,
+				structured: { labels: { en: 'x' } }, meta: { filename: 'C.jpg' } };
+		[ [ sending, { p: true } ], [ captioning, {} ] ].forEach( function ( c ) {
+			var busy = { jobs: files().concat( [ c[ 0 ] ] ), settings: { showLog: true },
+				logLines: [ 'a line' ], publishSent: c[ 1 ] };
+			undoHarness( busy ).removeJobs( busy.jobs.slice( 0, 2 ),
+				'the whole list, 2 files', true );
+			assert.deepStrictEqual( [ busy.emptied, said( busy ) ],
+				[ undefined, 'Removed the whole list, 2 files. ' ],
+				'the log stays while ' + c[ 0 ].name + ' is still at work' );
+		} );
+		var answered = { jobs: files().concat( [ { id: 'd', name: 'd.jpg',
+				state: lib.STATES.DONE, structured: { done: true }, meta: { filename: 'D.jpg' } } ] ),
+			settings: { showLog: true }, logLines: [ 'a line' ] };
+		undoHarness( answered ).removeJobs( answered.jobs.slice( 0, 2 ),
+			'the whole list, 2 files', true );
+		assert.strictEqual( answered.emptied, 1, 'but not for a published file that is done' );
 
 		// Too late for the files, and still in time for the log, which has no
 		// offer that runs out.
@@ -29755,6 +29861,12 @@ t( 'emptying the whole list takes the log on screen with it, and one Undo brings
 			"plural( whole.length, 'file' ), true );" ) !== -1, 'the whole list takes the log' );
 		assert.ok( source.indexOf( "removeJobs( doomed, plural( doomed.length, 'file' ) + " +
 			"' from the list' );" ) !== -1, 'the ticked files leave it' );
+		// And the bin says so before it is pressed, in both of its sentences
+		// about the whole list, under the same rule the removal follows.
+		var tip = source.slice( source.indexOf( 'dialog.headRemoveAll.setDisabled' ),
+			source.indexOf( 'dialog.headRemoveAll.setFlags' ) );
+		assert.strictEqual( ( tip.match( /\( logGoesWithList\(\) \? ' and clear the log' : '' \)/g ) ||
+			[] ).length, 2, 'the tooltip names the log when it will go' );
 	} );
 
 ( function runLater() {
