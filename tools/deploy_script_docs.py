@@ -333,6 +333,11 @@ file is touched.
 # newest first, dated by when it went live.
 PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[User:Wilfredor/commons-batch-uploader|Batch upload]] that you may notice, newest first, one entry per version. A version is one save of the script on Commons, and its number is that save's place in the [[Special:History/User:Wilfredor/commons-batch-uploader.js|page history]]. From version 199 on, the tool gives its number in its log and in every report sent from it. Each entry links to the code of that version and to what changed in it. Before version 175 the changes were noted a day at a time, so each of those entries covers that day's versions. A new version reaches your browser after a hard reload, {{key press|Ctrl|Shift|R}}.
 
+== Version 212 ==
+11 November 2026 · [[Special:PermanentLink/1299766536|code]] · [[Special:Diff/1299728151/1299766536|changes]]
+* Each notice at the top right has a close button, so it can be closed before it goes by itself, from the keyboard too.
+* Emptying the whole list with the bin also clears the log when it is shown, so the next batch starts on a clean record, and the tooltip of the bin says so. Undo brings back both. The log stays while a file is still being published or its captions are still to be written.
+
 == Version 211 ==
 11 November 2026 · [[Special:PermanentLink/1299728151|code]] · [[Special:Diff/1299673235/1299728151|changes]]
 * Nothing changes when you use it. This version gets the tool ready to be offered as a gadget, and a page that loads it twice now runs only one copy.
