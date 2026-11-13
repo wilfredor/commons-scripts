@@ -53,7 +53,12 @@
 	'use strict';
 
 	var QI_TEMPLATE = 'QICpromoted',
-		FP_TEMPLATES = [ 'FPpromotion', 'FPpromotionSet2' ],
+		// A promoted set is announced by one notice that names the SET, with
+		// its files in a gallery FPCBot writes right above it. FPpromotionSet is
+		// the shape until August 2025, its parameter the whole nomination page;
+		// FPpromotionSet2 the one since, its parameter the set's title.
+		SET_TEMPLATES = [ 'FPpromotionSet', 'FPpromotionSet2' ],
+		FP_TEMPLATES = [ 'FPpromotion' ].concat( SET_TEMPLATES ),
 		// The API takes fifty titles a request, and twenty pages of talk
 		// archive at once is already more wikitext than any of them.
 		READ_BATCH = 20,
@@ -82,15 +87,24 @@
 		var out = [],
 			seen = {},
 			text = String( wikitext || '' );
+		function add( title ) {
+			if ( title && !seen[ title ] ) {
+				seen[ title ] = true;
+				out.push( title );
+			}
+		}
 		templates.forEach( function ( name ) {
 			var re = new RegExp( '\\{\\{\\s*' + name.replace( /[.*+?^${}()|[\]\\]/g, '\\$&' ) +
 				'\\s*\\|\\s*([^|}\n]+)', 'gi' ),
+				set = SET_TEMPLATES.indexOf( name ) !== -1,
 				m;
 			while ( ( m = re.exec( text ) ) ) {
-				var title = normaliseTitle( m[ 1 ] );
-				if ( title && !seen[ title ] ) {
-					seen[ title ] = true;
-					out.push( title );
+				if ( set ) {
+					// The parameter is the set, not a file; the files are the
+					// gallery above the notice.
+					( ( setGallery( text, m.index ) || {} ).files || [] ).forEach( add );
+				} else {
+					add( normaliseTitle( m[ 1 ] ) );
 				}
 			}
 		} );
@@ -98,21 +112,80 @@
 	}
 
 	/**
-	 * How many set promotions are in this wikitext.
+	 * The gallery of a set notice, and the files in it.
 	 *
-	 * {{FPpromotionSet2}} names the SET, whose title has no namespace, and the
-	 * files of that set are in a gallery the closer writes beside it rather
-	 * than in the template. So a set is not something this can file, and the
-	 * one thing worse than not filing it is not saying so: the count is shown
-	 * with the plan. This author has never had one, 0 of 170 FP notices on
-	 * 2026-09-27, which is why it is a sentence and not a parser.
+	 * FPCBot announces a promoted set with a gallery of its files and, on the
+	 * very next line, the notice naming the set. The first set this author had
+	 * promoted, on 2026-11-12, is what showed that reading only the notice
+	 * finds nothing to file: its two pictures were in the gallery and nowhere
+	 * else. Measured on 2026-11-13 over the talk pages that carry set notices,
+	 * 51 of the old shape and 21 of the new: every gallery was directly above
+	 * its notice with nothing but whitespace between. That is what is required
+	 * here, so a gallery further up, which is somebody else's, is never read
+	 * and never taken off a page.
+	 *
+	 * The old shape writes the first file on the same line as the gallery tag
+	 * and no captions; the new one indents each file and captions it. Both are
+	 * a title before the first pipe of a line.
+	 *
+	 * @param {string} text
+	 * @param {number} at Index of the {{ that opens the set notice
+	 * @return {Object|null} { start, end, files, complete } where start..end is
+	 *  the gallery with its tags, and complete says every line of it was a file;
+	 *  null when the notice has no gallery of its own
+	 */
+	function setGallery( text, at ) {
+		var before = String( text || '' ).slice( 0, at ),
+			close = /<\/gallery\s*>(\s*)$/i.exec( before );
+		if ( !close ) {
+			return null;
+		}
+		var start = before.toLowerCase().lastIndexOf( '<gallery', close.index ),
+			opened = start === -1 ? -1 : before.indexOf( '>', start );
+		if ( opened === -1 || opened > close.index ) {
+			return null;
+		}
+		var files = [],
+			complete = true;
+		before.slice( opened + 1, close.index ).split( '\n' ).forEach( function ( line ) {
+			if ( !line.trim() ) {
+				return;
+			}
+			var title = normaliseTitle( line.split( '|' )[ 0 ] );
+			if ( !title ) {
+				complete = false;
+			} else if ( files.indexOf( title ) === -1 ) {
+				files.push( title );
+			}
+		} );
+		return files.length ? {
+			start: start,
+			end: close.index + close[ 0 ].length - close[ 1 ].length,
+			files: files,
+			complete: complete
+		} : null;
+	}
+
+	/**
+	 * How many set notices in this wikitext have no gallery that can be read.
+	 *
+	 * Those name a set and nothing this can file, and the one thing worse than
+	 * not filing them is not saying so: the count is shown with the plan.
 	 *
 	 * @param {string} wikitext
 	 * @return {number}
 	 */
-	function setNotices( wikitext ) {
-		return ( String( wikitext || '' )
-			.match( /\{\{\s*FPpromotionSet2\s*\|/gi ) || [] ).length;
+	function unreadSets( wikitext ) {
+		var text = String( wikitext || '' ),
+			re = new RegExp( '\\{\\{\\s*(?:' + SET_TEMPLATES.join( '|' ) + ')\\s*\\|', 'gi' ),
+			n = 0,
+			m;
+		while ( ( m = re.exec( text ) ) ) {
+			if ( !setGallery( text, m.index ) ) {
+				n++;
+			}
+		}
+		return n;
 	}
 
 	/**
@@ -662,38 +735,62 @@
 	 *    signatures. One sentence from anybody and the section stays, with the
 	 *    notices that are still pending in it.
 	 *
+	 * A set notice is the notice and the gallery of files above it, and it goes
+	 * whole or not at all: only when EVERY file of the gallery is filed, and
+	 * the two are cut separately, so that rule 2 would hold even if something
+	 * ever stood between them.
+	 *
 	 * @param {string} wikitext
 	 * @param {Object} filed title -> true
 	 * @param {string[]} templates
-	 * @return {Object} { text, files: [], sections: [] }
+	 * @return {Object} { text, files: [], sections: [], notices: n } where files
+	 *  are the pictures whose notices went and notices how many notices that was
 	 */
 	function stripNotices( wikitext, filed, templates ) {
 		var text = String( wikitext || '' ),
 			names = templates.join( '|' ).replace( /[.*+?^${}()[\]\\]/g, '\\$&' ),
 			opener = new RegExp( '\\{\\{\\s*(?:' + names + ')\\s*\\|', 'gi' ),
+			setCall = new RegExp( '^\\{\\{\\s*(?:' + SET_TEMPLATES.join( '|' ) + ')\\s*\\|', 'i' ),
 			// The heading keeps its own newline, so a section is its heading
 			// plus everything up to the next one.
 			parts = text.split( /(?=^==[^=][^\n]*==\s*$)/m ),
 			removedFiles = [],
 			removedSections = [],
+			removedNotices = 0,
 			out = [];
+
+		function allFiled( files ) {
+			return files.every( function ( file ) {
+				return !!filed[ file ];
+			} );
+		}
 
 		parts.forEach( function ( part ) {
 			var head = /^(==[^=][^\n]*==\s*)$/m.exec( part.split( '\n' )[ 0 ] ),
 				body = part,
 				gone = [];
 			opener.lastIndex = 0;
+			// Each cut is [ from, to, the files it is the notice of ]. A set's
+			// gallery is a cut with no files: it is not a notice, it goes with one.
 			var m, cuts = [];
 			while ( ( m = opener.exec( part ) ) ) {
 				var end = templateEnd( part, m.index );
 				if ( end === -1 ) {
 					continue;
 				}
-				var call = part.slice( m.index, end ),
-					first = call.slice( call.indexOf( '|' ) + 1 ).split( /[|}]/ )[ 0 ],
-					file = normaliseTitle( first );
-				if ( file && filed[ file ] ) {
-					cuts.push( [ m.index, end, file ] );
+				var call = part.slice( m.index, end );
+				if ( setCall.test( call ) ) {
+					var gallery = setGallery( part, m.index );
+					if ( gallery && gallery.complete && allFiled( gallery.files ) ) {
+						cuts.push( [ gallery.start, gallery.end, [] ] );
+						cuts.push( [ m.index, end, gallery.files ] );
+					}
+				} else {
+					var first = call.slice( call.indexOf( '|' ) + 1 ).split( /[|}]/ )[ 0 ],
+						file = normaliseTitle( first );
+					if ( file && filed[ file ] ) {
+						cuts.push( [ m.index, end, [ file ] ] );
+					}
 				}
 				opener.lastIndex = end;
 			}
@@ -703,7 +800,10 @@
 			}
 			for ( var i = cuts.length - 1; i >= 0; i-- ) {
 				body = body.slice( 0, cuts[ i ][ 0 ] ) + body.slice( cuts[ i ][ 1 ] );
-				gone.push( cuts[ i ][ 2 ] );
+				Array.prototype.push.apply( gone, cuts[ i ][ 2 ] );
+				if ( cuts[ i ][ 2 ].length ) {
+					removedNotices++;
+				}
 			}
 			// Lines the cut emptied are not blank lines somebody wrote.
 			var lines = body.split( '\n' ),
@@ -734,7 +834,8 @@
 		return {
 			text: out.join( '' ).replace( /\n{3,}/g, '\n\n' ).replace( /\s+$/, '' ) + '\n',
 			files: removedFiles,
-			sections: removedSections
+			sections: removedSections,
+			notices: removedNotices
 		};
 	}
 
@@ -769,7 +870,8 @@
 			namesSomebody: namesSomebody,
 			sourceField: sourceField,
 			inUserSpace: inUserSpace,
-			setNotices: setNotices,
+			setGallery: setGallery,
+			unreadSets: unreadSets,
 			stripNotices: stripNotices,
 			signatureOnly: signatureOnly,
 			templateEnd: templateEnd,
@@ -779,6 +881,7 @@
 			categoryCandidates: categoryCandidates,
 			pickExisting: pickExisting,
 			QI_TEMPLATE: QI_TEMPLATE,
+			SET_TEMPLATES: SET_TEMPLATES,
 			FP_TEMPLATES: FP_TEMPLATES
 		};
 		return;
@@ -1354,7 +1457,7 @@
 				sets = 0;
 			Object.keys( texts ).forEach( function ( title ) {
 				if ( kind === 'fp' ) {
-					sets += setNotices( texts[ title ] );
+					sets += unreadSets( texts[ title ] );
 				}
 				filesInNotices( texts[ title ], templates ).forEach( function ( file ) {
 					if ( !seen[ file ] ) {
@@ -1427,7 +1530,8 @@
 		// so the button can say it, and done again later against a fresh read,
 		// so that a notice which arrives in between is not written over.
 		var preview = stripNotices( talkText, noticeNames( plan.filed ), templates );
-		var toTidy = preview.files.length;
+		// Notices, not files: a set of two pictures is one notice to take off.
+		var toTidy = preview.notices;
 		function buttonLabel() {
 			var doing = [];
 			if ( plan.file.length ) {
@@ -1477,11 +1581,11 @@
 				'already filed and will be taken off it. A section goes only ' +
 				'when nothing but signatures is left in it, so anything ' +
 				'anybody wrote keeps its section.' ),
-			// Said rather than left out. The files of a promoted set are in a
-			// gallery beside the notice and not in it, so they cannot be read
-			// from the template the way a single picture can.
-			note( sets, 'were promoted as a set. A set notice names the set ' +
-				'and not its files, so those are not in this list.' ),
+			// Said rather than left out. A set's files are read from the gallery
+			// FPCBot writes above its notice, and a set notice without one names
+			// the set and nothing that can be filed.
+			note( sets, 'set notices have no gallery of their files right above ' +
+				'them, so their pictures are not in this list.' ),
 			plan.file.length ? $list : $( '<div>' ).addClass( 'cpf-done' )
 				.text( 'Nothing to do.' ),
 			$( '<div>' ).append( write.$element, close.$element )
@@ -1623,14 +1727,14 @@
 				rev = ( page.revisions || [] )[ 0 ],
 				wt = ( rev && rev.slots && rev.slots.main && rev.slots.main.content ) || '',
 				cut = stripNotices( wt, filed, templates );
-			if ( !cut.files.length || cut.text === wt ) {
+			if ( !cut.notices || cut.text === wt ) {
 				said.text( 'Nothing on this page to tidy.' );
 				return null;
 			}
 			return api.postWithEditToken( {
 				action: 'edit', title: talk, text: cut.text,
-				summary: 'Taking off ' + cut.files.length + ' promotion ' +
-					( cut.files.length === 1 ? 'notice' : 'notices' ) +
+				summary: 'Taking off ' + cut.notices + ' promotion ' +
+					( cut.notices === 1 ? 'notice' : 'notices' ) +
 					' whose pictures are filed ' +
 					'(via [[User:Wilfredor/commons-promotion-filer.js|' +
 					'commons-promotion-filer]])',
@@ -1638,7 +1742,8 @@
 				nocreate: 1, assert: 'user', formatversion: 2
 			} ).then( function () {
 				said.removeClass( 'cpf-note' ).addClass( 'cpf-done' ).text(
-					'Took ' + cut.files.length + ' notices off this page' +
+					'Took ' + cut.notices + ( cut.notices === 1 ? ' notice' : ' notices' ) +
+					' off this page' +
 					( cut.sections.length ? ', and ' + cut.sections.length +
 						' sections that held nothing else' : '' ) +
 					'. Reload to see it.' );

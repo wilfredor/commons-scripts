@@ -1074,7 +1074,7 @@ A notice goes only when its own picture is in your category. Nothing that is not
 
 == Sets ==
 
-A Featured Picture set notice names the set rather than the pictures in it, so those cannot be filed from the notice. The run counts them and says so instead of leaving them out in silence.
+A Featured Picture set notice names the set, not its pictures: FPCBot lists those in a gallery right above the notice. The run reads that gallery, in the shape FPCBot has used since August 2025 and in the older one, and files the pictures of the set like any other. The notice and its gallery come off the talk page together, and only once every picture of the set is filed. A set notice with no gallery right above it is counted and said, instead of being left out in silence.
 
 == What it does not do ==
 

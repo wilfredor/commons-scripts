@@ -52,16 +52,77 @@ t( 'the set notice names a set, not a file, and is not mistaken for one',
 		var files = lib.filesInNotices( FP_SECTION, lib.FP_TEMPLATES );
 		assert.deepStrictEqual( files, [ 'File:Example.jpg' ],
 			'FPpromotionSet2 names the set, whose first parameter is a title ' +
-			'with no namespace: it has no file to file' );
+			'with no namespace, and this one has no gallery above it to read' );
 	} );
 
-t( 'a set promotion is counted and said, not silently dropped', function () {
-	assert.strictEqual( lib.setNotices( FP_SECTION ), 1 );
-	assert.strictEqual( lib.setNotices( QI_SECTION ), 0 );
+t( 'a set with no gallery is counted and said, not silently dropped', function () {
+	assert.strictEqual( lib.unreadSets( FP_SECTION ), 1 );
+	assert.strictEqual( lib.unreadSets( QI_SECTION ), 0 );
+	assert.strictEqual( lib.unreadSets( SET_SECTION ), 0,
+		'a set whose gallery is read is not one it failed to read' );
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-promotion-filer.js' ), 'utf8' );
-	assert.ok( /note\( sets, 'were promoted as a set/.test( source ),
+	assert.ok( /note\( sets, 'set notices have no gallery/.test( source ),
 		'the plan says how many it cannot list, and why' );
+} );
+
+// The first set this author had promoted, as FPCBot wrote it on User
+// talk:Wilfredor on 12 November 2026: the files are in the gallery, and the
+// notice under it names only the set. Reading the notice alone found nothing
+// to file, which is how this was noticed.
+var SET_SECTION = '== Set Promoted to FP ==\n' +
+	'<gallery mode="packed-hover" heights="120px">\n' +
+	'  File:Sciurus carolinensis (gray morph) on a rock, Jardin universitaire ' +
+	'Roger-Van den Hende, Quebec City.jpg|Sciurus carolinensis (gray morph) on a ' +
+	'rock, Jardin universitaire Roger-Van den Hende, Quebec City\n' +
+	'  File:Sciurus carolinensis (black morph) on a rock, Jardin universitaire ' +
+	'Roger-Van den Hende, Quebec City.jpg|Sciurus carolinensis (black morph) on a ' +
+	'rock, Jardin universitaire Roger-Van den Hende, Quebec City\n' +
+	'</gallery>\n' +
+	'{{FPpromotionSet2|Gray and black morphs of Sciurus carolinensis|subpage=Set/Gray ' +
+	'and black morphs of Sciurus carolinensis|support=18|oppose=0|neutral=0|' +
+	'gallerypage=Animals/Mammals|gallerysection=Genus : Sciurus (Tree squirrels)}} ' +
+	'/[[User:FPCBot|FPCBot]] ([[User talk:FPCBot|<span class="signature-talk">' +
+	'{{int:Talkpagelinktext}}</span>]]) 13:01, 12 November 2026 (UTC)\n';
+var GRAY = 'File:Sciurus carolinensis (gray morph) on a rock, Jardin universitaire ' +
+	'Roger-Van den Hende, Quebec City.jpg';
+var BLACK = 'File:Sciurus carolinensis (black morph) on a rock, Jardin universitaire ' +
+	'Roger-Van den Hende, Quebec City.jpg';
+
+t( 'a set is read from the gallery FPCBot writes above its notice', function () {
+	assert.deepStrictEqual( lib.filesInNotices( SET_SECTION, lib.FP_TEMPLATES ),
+		[ GRAY, BLACK ], 'both pictures, without their captions' );
+	assert.deepStrictEqual( lib.filesInNotices( SET_SECTION, [ lib.QI_TEMPLATE ] ), [],
+		'and the Quality Image button does not see them' );
+} );
+
+t( 'and so is a set announced the way it was until August 2025', function () {
+	// The older shape, as it stands on User talk:Needsmoreritalin (May 2025):
+	// FPpromotionSet with the whole nomination page, the first file on the
+	// line of the gallery tag, and no captions.
+	var old = '== Set Promoted to FP ==\n' +
+		'<gallery mode=packed heights=80px>File:Hen.jpg\n' +
+		'File:Drake.jpg\n' +
+		'</gallery>\n' +
+		'{{FPpromotionSet|Commons:Featured picture candidates/Set/Ducks}} ' +
+		'/[[User:Closer|Closer]] 08:48, 17 May 2025 (UTC)\n';
+	assert.ok( lib.FP_TEMPLATES.indexOf( 'FPpromotionSet' ) !== -1,
+		'the pages carrying it are found at all' );
+	assert.deepStrictEqual( lib.filesInNotices( old, lib.FP_TEMPLATES ),
+		[ 'File:Hen.jpg', 'File:Drake.jpg' ] );
+	assert.strictEqual( lib.unreadSets( old ), 0 );
+} );
+
+t( 'a gallery further up is not the set\'s', function () {
+	var apart = '== Set Promoted to FP ==\n' +
+		'<gallery>\nFile:Somebody else.jpg\n</gallery>\n' +
+		'Look at these!\n' +
+		'{{FPpromotionSet2|Things|subpage=Set/Things}} /~~~~\n';
+	assert.deepStrictEqual( lib.filesInNotices( apart, lib.FP_TEMPLATES ), [],
+		'only a gallery right above the notice is its list of files' );
+	assert.strictEqual( lib.setGallery( apart, apart.indexOf( '{{FPpromotionSet2' ) ),
+		null );
+	assert.strictEqual( lib.unreadSets( apart ), 1, 'and it is said, not dropped' );
 } );
 
 t( 'the wrong template is not read', function () {
@@ -450,6 +511,48 @@ t( 'nothing filed, nothing removed', function () {
 	assert.deepStrictEqual( cut.sections, [] );
 	assert.strictEqual( cut.text.replace( /\s+$/, '' ), TALK.replace( /\s+$/, '' ),
 		'the page comes back as it went in' );
+} );
+
+t( 'notices are counted as notices', function () {
+	var cut = lib.stripNotices( TALK, { 'File:A.jpg': true, 'File:B.jpg': true },
+		[ 'QICpromoted' ] );
+	assert.strictEqual( cut.notices, 2 );
+	assert.strictEqual( lib.stripNotices( TALK, {}, [ 'QICpromoted' ] ).notices, 0 );
+} );
+
+t( 'a set notice goes with its gallery once every picture of it is filed', function () {
+	var talk = 'Some preamble.\n\n' + SET_SECTION,
+		filed = {};
+	filed[ GRAY ] = true;
+	filed[ BLACK ] = true;
+	var cut = lib.stripNotices( talk, filed, lib.FP_TEMPLATES );
+	assert.strictEqual( cut.notices, 1, 'a set of two pictures is one notice' );
+	assert.deepStrictEqual( cut.files.slice().sort(), [ BLACK, GRAY ] );
+	assert.deepStrictEqual( cut.sections, [ 'Set Promoted to FP' ],
+		'and with gallery and notice gone, the closer\'s signature does not keep it' );
+	assert.ok( cut.text.indexOf( '<gallery' ) === -1 && cut.text.indexOf( 'Sciurus' ) === -1 );
+	assert.ok( /^Some preamble\./.test( cut.text ) );
+} );
+
+t( 'half a set filed is no set filed', function () {
+	var talk = 'Some preamble.\n\n' + SET_SECTION,
+		filed = {};
+	filed[ GRAY ] = true;
+	var cut = lib.stripNotices( talk, filed, lib.FP_TEMPLATES );
+	assert.strictEqual( cut.notices, 0 );
+	assert.deepStrictEqual( cut.files, [] );
+	assert.strictEqual( cut.text.replace( /\s+$/, '' ), talk.replace( /\s+$/, '' ),
+		'the black one is not filed, so the notice and its gallery stay' );
+} );
+
+t( 'a gallery with a line that is not a file is not taken off', function () {
+	var text = '== Set Promoted to FP ==\n<gallery>\nFile:A.jpg\nB.jpg\n</gallery>\n' +
+		'{{FPpromotionSet2|S|subpage=Set/S}} /[[User:Closer|Closer]] 12:00, 1 May 2026 (UTC)\n';
+	assert.deepStrictEqual( lib.filesInNotices( text, lib.FP_TEMPLATES ), [ 'File:A.jpg' ],
+		'the file it can read is filed' );
+	var cut = lib.stripNotices( text, { 'File:A.jpg': true }, lib.FP_TEMPLATES );
+	assert.strictEqual( cut.notices, 0,
+		'but a gallery it could not read in full is not known to be all filed' );
 } );
 
 t( 'a signature is told from a sentence', function () {
