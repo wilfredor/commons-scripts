@@ -778,7 +778,7 @@ t( 'a badge is in colour for a notice on the talk page, greyed out for one only 
 		'the run reads the pages it was given' );
 } );
 
-t( 'the badges sit among the page indicators, and the panel opens and closes from them', function () {
+t( 'one badge among the page indicators opens the lists of both kinds, with the gear on top', function () {
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-promotion-filer.js' ), 'utf8' );
 	var start = source.slice( source.indexOf( 'function start( api, found )' ),
@@ -787,28 +787,47 @@ t( 'the badges sit among the page indicators, and the panel opens and closes fro
 	// every skin, and a row of its own where a skin has none.
 	assert.ok( /\$\( '\.mw-indicators' \)\.first\(\)/.test( start ) );
 	assert.ok( /'mw-indicators' \)\s*\.insertBefore\( '#mw-content-text' \)/.test( start ),
-		'a skin without indicators still gets the badges' );
-	assert.ok( /'mw-indicator cpf-indicator' \+ \( quiet \? ' cpf-quiet' : '' \)/.test( start ),
-		'a kind only in the archives has its badge, greyed out' );
-	assert.ok( /\.cpf-quiet img\{opacity:\.45;filter:grayscale\(1\)\}/.test( start ) );
-	assert.ok( !/addPortletLink/.test( source ), 'nothing goes in the Tools menu any more' );
-	assert.ok( /\[ 'qi', 'fp' \]\.forEach/.test( start ),
+		'a skin without indicators still gets the badge' );
+	// One badge, asked for on 2026-11-14 after a day of two: the seal with the
+	// star on its corner, each mark greyed out by its own notices.
+	assert.strictEqual( ( start.match( /\.attr\( 'id', 'mw-indicator-cpf' \)/g ) || [] ).length, 1,
+		'one indicator, for both kinds' );
+	assert.ok( /toggleClass\( 'cpf-mini', kind === 'fp' && kinds\.length === 2 \)/.test( start ),
+		'with both kinds, the star sits on the seal' );
+	assert.ok( /toggleClass\( 'cpf-off', placed\.quiet\.indexOf\( kind \) !== -1 \)/.test( start ),
+		'a kind only in the archives is greyed out, the other is not' );
+	assert.ok( /\.cpf-indicator img\.cpf-off\{opacity:\.45;filter:grayscale\(1\)\}/.test( start ) );
+	assert.ok( /\[ 'qi', 'fp' \]\.filter/.test( start ),
 		'the seal comes before the star whatever their state' );
-	// No bar across the page any more, and no button left drawing one.
+	assert.ok( !/addPortletLink/.test( source ), 'nothing goes in the Tools menu' );
+	// No bar across the page, and no button left drawing one.
 	assert.ok( !/cpf-bar/.test( source ), 'the bar is gone' );
 	assert.ok( !/qiButton|fpButton/.test( source ) );
-	// Pressed again, a badge closes the panel instead of reading everything
-	// a second time.
-	assert.ok( /shown === kind && panel\.is\( ':visible' \)[\s\S]{0,80}panel\.hide\(\)/.test( start ),
-		'the same badge twice closes the panel' );
 	assert.ok( /role: 'button'/.test( start ) && /title: says, 'aria-label': says/.test( start ) &&
-		/says = LABELS\[ kind \]/.test( start ),
+		/says = 'File my ' \+/.test( start ),
 	'a badge without text still says what it does' );
-	// The gear went with the bar. It is asked about the list in front of you,
-	// so it is in the row under that list.
-	assert.ok( /write\.\$element, close\.\$element, gear\.\$element/.test( source ),
-		'the category settings are under the list' );
-	assert.ok( /gear\.on\( 'click', function \(\) \{\s*askCategories\( panel, null, null \);/.test( source ) );
+	// Pressed, it reads every kind there is, each in a box of its own; pressed
+	// again, it closes them instead of reading everything a second time.
+	assert.ok( /run\( kind, api, \$\( '<div>' \)\.addClass\( 'cpf-kind' \)\.appendTo\( body \), found \)/.test( start ),
+		'both kinds, one under the other' );
+	assert.ok( /if \( panel\.is\( ':visible' \) \) \{\s*panel\.hide\(\);\s*return;/.test( start ),
+		'pressed again, it closes the panel' );
+	// The first time, the categories are asked once, before either list: two
+	// runs each asking would ask twice.
+	assert.ok( /if \( categories\(\)\.asked \) \{\s*launch\(\);/.test( start ) &&
+		/askCategories\( body, suggested, launch,/.test( start ),
+	'the question comes once, before the lists' );
+	// The gear is at the top of the panel, where it can be seen, and no longer
+	// in the row under a list, where it was not found.
+	assert.ok( /addClass\( 'cpf-head' \)\.append\( gear\.\$element \)/.test( start ),
+		'the gear is at the top of the panel' );
+	assert.ok( /askCategories\( body, null, launch, launch \)/.test( start ),
+		'and from it, saved or cancelled, the lists come back' );
+	assert.ok( /append\( write\.\$element, close\.\$element \)/.test( source ) &&
+		!/close\.\$element, gear\.\$element/.test( source ),
+	'the plan has no gear of its own' );
+	assert.ok( /cancel\.on\( 'click', function \(\) \{\s*panel\.hide\(\);\s*if \( cancelled \) \{\s*cancelled\(\);/.test( source ),
+		'a Cancel goes back to what it was given' );
 } );
 
 t( 'which pages hold notices is asked, never read off their names', function () {

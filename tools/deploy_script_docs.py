@@ -1044,15 +1044,15 @@ PAGES['User:Wilfredor/commons-promotion-filer'] = doc(
                     'The list of a run, shown before anything is written')),
     """== Overview ==
 
-'''commons-promotion-filer''' puts a badge at the top right of your own talk page, beside the page title: the Quality Image seal to ''File my Quality Images'' and the Featured Picture star to ''File my Featured Pictures''.
+'''commons-promotion-filer''' puts one badge at the top right of your own talk page, beside the page title: the Quality Image seal with the Featured Picture star on its corner. Pressing it files your Quality Images and your Featured Pictures.
 
 [[User:QICbot|QICbot]] and [[User:FPCBot|FPCBot]] tell you on your talk page every time a picture of yours is promoted, but nothing puts the picture into the category where you keep them, so the category falls behind. This finds the ones that are missing and adds them.
 
 == Using it ==
 
-A badge is in colour while your talk page has a promotion notice of its kind. When only the archives of your talk page have one, for instance because the archiving bot took the notice away before you filed its picture, the badge is greyed out. With no notice of its kind anywhere, there is no badge. Press it: it reads the promotion notices on your talk page and in its archives, compares them with your category, and shows you the pictures that are not in it yet. '''Nothing is written until you press the button under the list.''' Press the badge again to close the list.
+The seal is in colour while your talk page has a Quality Image notice, and the star while it has a Featured Picture one. Either is greyed out when only the archives of your talk page have one, for instance because the archiving bot took the notice away before you filed its picture, and a kind with no notice anywhere is left out of the badge. Press it: for each kind it reads the promotion notices on your talk page and in its archives, compares them with your category, and shows the pictures that are not in it yet, the Quality Images and the Featured Pictures one under the other. '''Nothing is written until you press the button under a list.''' Press the badge again to close the lists.
 
-The first time, it asks which category your Quality Images and your Featured Pictures go in, with the name your account already uses filled in. It looks for that category under your user name and under the names your own latest uploads credit you as, such as ''Your Name'' in <code><nowiki>[[User:You|Your Name]]</nowiki></code>, and when more than one exists it offers the one that holds the most pictures. The gear under the list changes it later.
+The first time, it asks which category your Quality Images and your Featured Pictures go in, with the name your account already uses filled in. It looks for that category under your user name and under the names your own latest uploads credit you as, such as ''Your Name'' in <code><nowiki>[[User:You|Your Name]]</nowiki></code>, and when more than one exists it offers the one that holds the most pictures. The gear at the top of the panel changes it later.
 
 == What it writes ==
 

@@ -1023,7 +1023,7 @@
 		return;
 	}
 
-	var LABELS = { qi: 'File my Quality Images', fp: 'File my Featured Pictures' },
+	var NAMES = { qi: 'Quality Images', fp: 'Featured Pictures' },
 		// Read off the templates on 2026-09-27, not chosen by eye:
 		// {{QualityImage}} draws the seal and {{FPpromotion}} the bronze star.
 		BADGES = { qi: 'Quality images logo.svg', fp: 'Cscr-featured.svg' };
@@ -1071,13 +1071,22 @@
 	}
 
 	/**
-	 * The badges by the title, and the panel they open.
+	 * The badge by the title, and the panel it opens.
 	 *
 	 * A badge is an indicator, the row at the top right where Commons already
 	 * puts the marks of a page: small, where a Commons editor looks for such a
-	 * mark, and it pushes nothing on the page down. Pressing it opens the
-	 * panel above the page, and pressing it again closes the panel. The seal
-	 * comes before the star whatever their state, so neither moves.
+	 * mark, and it pushes nothing on the page down.
+	 *
+	 * One badge for both kinds, asked for on 2026-11-14 after a day of two:
+	 * the seal of Quality Images with the star of Featured Pictures on its
+	 * corner, the two marks Commons itself draws. Each is in colour or greyed
+	 * out by its own notices, and a kind with no notice anywhere is left out,
+	 * so the badge is then the other mark alone. Pressing it opens the lists
+	 * of both kinds above the page, one under the other, and pressing it
+	 * again closes them.
+	 *
+	 * The gear is at the top of the panel. Under the list it was there only
+	 * once a run had finished, and it was not found.
 	 *
 	 * @param {Object} api
 	 * @param {Object|null} found See placement()
@@ -1085,17 +1094,27 @@
 	function start( api, found ) {
 		mw.util.addCSS(
 			'.cpf-indicator{margin-left:.4em}' +
-			'.cpf-indicator a{display:inline-block;padding:2px;border-radius:2px;line-height:0}' +
+			'.cpf-indicator a{position:relative;display:inline-block;' +
+				'padding:2px 6px 4px 2px;border-radius:2px;line-height:0}' +
 			'.cpf-indicator a:hover,.cpf-indicator a:focus{' +
 				'background:var(--background-color-interactive-subtle,#eaecf0)}' +
 			// Height only, because neither badge is square: the seal is
 			// 164x142 and the star 466x443, and a fixed width squashes both.
 			'.cpf-indicator img{height:20px;width:auto;vertical-align:middle}' +
+			// The star on the seal's lower right corner, on a disc of the
+			// page's own background so that it reads against the seal.
+			'.cpf-indicator img.cpf-mini{position:absolute;right:0;bottom:0;' +
+				'height:12px;padding:1px;border-radius:50%;' +
+				'background:var(--background-color-base,#fff)}' +
 			// Greyed out while only the archives have a notice of its kind,
 			// and in colour again under the pointer, so it still reads as
 			// something to press.
-			'.cpf-quiet img{opacity:.45;filter:grayscale(1)}' +
-			'.cpf-quiet a:hover img,.cpf-quiet a:focus img{opacity:1;filter:none}' +
+			'.cpf-indicator img.cpf-off{opacity:.45;filter:grayscale(1)}' +
+			'.cpf-indicator a:hover img.cpf-off,.cpf-indicator a:focus img.cpf-off{' +
+				'opacity:1;filter:none}' +
+			'.cpf-head{display:flex;justify-content:flex-end;margin:-.5em -.6em 0 0}' +
+			'.cpf-kind+.cpf-kind{margin-top:.8em;padding-top:.8em;' +
+				'border-top:1px solid var(--border-color-subtle,#eaecf0)}' +
 			'.cpf-panel{margin:.6em 0;padding:.8em 1em;border:1px solid ' +
 				'var(--border-color-base,#c8ccd1);border-left:4px solid #36c;' +
 				'border-radius:2px;background:var(--background-color-base,#fff)}' +
@@ -1108,46 +1127,75 @@
 		);
 
 		var placed = placement( found, 'User talk:' + user ),
+			kinds = [ 'qi', 'fp' ].filter( function ( kind ) {
+				return placed.badges.indexOf( kind ) !== -1 ||
+					placed.quiet.indexOf( kind ) !== -1;
+			} ),
+			says = 'File my ' + kinds.map( function ( kind ) {
+				return NAMES[ kind ] + ( placed.quiet.indexOf( kind ) !== -1 ?
+					' (only in your archives)' : '' );
+			} ).join( ' and ' ),
 			panel = $( '<div>' ).addClass( 'cpf-panel' ).hide(),
-			// The kind the panel was last opened for, so that its badge pressed
-			// again closes the panel instead of reading everything again.
-			shown = null,
+			body = $( '<div>' ),
+			gear = new OO.ui.ButtonWidget( {
+				icon: 'settings', framed: false,
+				title: 'Which categories these go in'
+			} ),
+			$link = $( '<a>' ).attr( {
+				href: '#', role: 'button', title: says, 'aria-label': says
+			} ),
 			$indicators = $( '.mw-indicators' ).first();
 
-		function open( kind ) {
-			if ( shown === kind && panel.is( ':visible' ) ) {
+		// Every kind there is, each in a box of its own, read afresh.
+		function launch() {
+			body.empty().show();
+			kinds.forEach( function ( kind ) {
+				run( kind, api, $( '<div>' ).addClass( 'cpf-kind' ).appendTo( body ), found );
+			} );
+		}
+
+		kinds.forEach( function ( kind ) {
+			$link.append( $( '<img>' ).attr( { src: badgeUrl( BADGES[ kind ] ), alt: '' } )
+				.toggleClass( 'cpf-mini', kind === 'fp' && kinds.length === 2 )
+				.toggleClass( 'cpf-off', placed.quiet.indexOf( kind ) !== -1 ) );
+		} );
+		$link.on( 'click', function ( e ) {
+			e.preventDefault();
+			if ( panel.is( ':visible' ) ) {
 				panel.hide();
 				return;
 			}
-			shown = kind;
-			run( kind, api, panel, found );
-		}
+			panel.show();
+			if ( categories().asked ) {
+				launch();
+				return;
+			}
+			// The first time, the question comes before either list, and once:
+			// two runs each asking it would ask it twice.
+			body.empty().show().append( $( '<div>' ).addClass( 'cpf-note' )
+				.text( 'Looking for your categories…' ) );
+			suggestCategories( api ).then( function ( suggested ) {
+				askCategories( body, suggested, launch, function () {
+					panel.hide();
+				} );
+			} );
+		} );
+		// Back to the lists either way, read again with whatever names are
+		// saved by then.
+		gear.on( 'click', function () {
+			panel.show();
+			askCategories( body, null, launch, launch );
+		} );
 
 		if ( !$indicators.length ) {
-			// A skin with no row of indicators still gets the badges, at the
+			// A skin with no row of indicators still gets the badge, at the
 			// top of the page.
 			$indicators = $( '<div>' ).addClass( 'mw-indicators' )
 				.insertBefore( '#mw-content-text' );
 		}
-		[ 'qi', 'fp' ].forEach( function ( kind ) {
-			var quiet = placed.quiet.indexOf( kind ) !== -1,
-				says = LABELS[ kind ] + ( quiet ? ': no notice of this kind on ' +
-					'the page now, so it reads your archives' : '' ),
-				$link;
-			if ( !quiet && placed.badges.indexOf( kind ) === -1 ) {
-				return;
-			}
-			$link = $( '<a>' ).attr( {
-				href: '#', role: 'button', title: says, 'aria-label': says
-			} ).append( $( '<img>' ).attr( { src: badgeUrl( BADGES[ kind ] ), alt: '' } ) );
-			$link.on( 'click', function ( e ) {
-				e.preventDefault();
-				open( kind );
-			} );
-			$indicators.append( $( '<div>' )
-				.addClass( 'mw-indicator cpf-indicator' + ( quiet ? ' cpf-quiet' : '' ) )
-				.attr( 'id', 'mw-indicator-cpf-' + kind ).append( $link ) );
-		} );
+		$indicators.append( $( '<div>' ).addClass( 'mw-indicator cpf-indicator' )
+			.attr( 'id', 'mw-indicator-cpf' ).append( $link ) );
+		panel.append( $( '<div>' ).addClass( 'cpf-head' ).append( gear.$element ), body );
 		$( '#mw-content-text' ).before( panel );
 	}
 
@@ -1277,14 +1325,15 @@
 	 * The question asked the first time, and the settings panel afterwards.
 	 *
 	 * The same panel for both, because they are the same question. `then` is
-	 * what to do once it is answered, which the first time is the run that
-	 * asked.
+	 * what to do once it is answered, which is the lists it was asked before;
+	 * `cancelled` is what a Cancel goes back to, when that is not nothing.
 	 *
 	 * @param {jQuery} panel
 	 * @param {Object|null} suggested What the wiki was found to have
 	 * @param {Function|null} then
+	 * @param {Function} [cancelled]
 	 */
-	function askCategories( panel, suggested, then ) {
+	function askCategories( panel, suggested, then, cancelled ) {
 		var now = categories(),
 			found = suggested || {},
 			qi = found.qi || { name: now.qi, known: false },
@@ -1317,6 +1366,9 @@
 		} );
 		cancel.on( 'click', function () {
 			panel.hide();
+			if ( cancelled ) {
+				cancelled();
+			}
 		} );
 
 		panel.empty().show().append(
@@ -1735,13 +1787,6 @@
 				disabled: !plan.file.length && !toTidy
 			} ),
 			close = new OO.ui.ButtonWidget( { label: 'Close' } ),
-			// Which categories these go in. It sat beside the two buttons while
-			// there was a bar for them; a badge has no room for it, and the
-			// question is only ever asked about the list in front of you.
-			gear = new OO.ui.ButtonWidget( {
-				icon: 'settings', framed: false,
-				title: 'Which categories these go in'
-			} ),
 			$list = $( '<div>' ).addClass( 'cpf-list' );
 
 		// The rows are drawn from the plan as it stands; a file added from the
@@ -1780,7 +1825,7 @@
 				'them, so their pictures are not in this list.' ),
 			plan.file.length ? $list : $( '<div>' ).addClass( 'cpf-done' )
 				.text( 'Nothing to do.' ),
-			$( '<div>' ).append( write.$element, close.$element, gear.$element )
+			$( '<div>' ).append( write.$element, close.$element )
 		);
 		if ( plan.notYours.length ) {
 			// With the reason beside each one, and a way to disagree. What it
@@ -1817,9 +1862,6 @@
 		}
 		close.on( 'click', function () {
 			panel.hide();
-		} );
-		gear.on( 'click', function () {
-			askCategories( panel, null, null );
 		} );
 		write.on( 'click', function () {
 			write.setDisabled( true );
