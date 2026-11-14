@@ -839,6 +839,44 @@
 		};
 	}
 
+	/**
+	 * Where each kind is offered: a badge by the title, the Tools menu, or
+	 * nowhere.
+	 *
+	 * Asked for on 2026-11-14. The two buttons were a bar across the top of
+	 * the talk page, and the Quality Images one stood there with not one
+	 * Quality Image notice on the page, because a notice in an archive was
+	 * enough to draw it. A kind now has its badge, among the page indicators
+	 * at the top right, only when one of its notices is on the talk page
+	 * itself, which is where the bots write and what the page is showing.
+	 *
+	 * The archives are still read on every run. A kind whose notices are only
+	 * in them goes in the Tools menu, out of sight but not gone, because the
+	 * bot that archives the page can take a notice away before its picture is
+	 * filed, and that picture must not become one nothing will ever file.
+	 *
+	 * @param {Object|null} found { qi: [titles], fp: [titles] } of the pages
+	 *  that carry notices, or null when the wiki could not be asked
+	 * @param {string} talk Title of the talk page itself
+	 * @return {Object} { badges: [], tools: [] }, each a list of 'qi' and 'fp'
+	 */
+	function placement( found, talk ) {
+		var out = { badges: [], tools: [] };
+		[ 'qi', 'fp' ].forEach( function ( kind ) {
+			if ( !found ) {
+				// Not known, so both, which is where this stood before: a tool
+				// that hides itself because a request failed is worse than one
+				// that opens and says it found nothing.
+				out.badges.push( kind );
+			} else if ( ( found[ kind ] || [] ).indexOf( talk ) !== -1 ) {
+				out.badges.push( kind );
+			} else if ( ( found[ kind ] || [] ).length ) {
+				out.tools.push( kind );
+			}
+		} );
+		return out;
+	}
+
 	/* ------------------------------------------------------------ storage */
 
 	function readStored( key ) {
@@ -873,6 +911,7 @@
 			setGallery: setGallery,
 			unreadSets: unreadSets,
 			stripNotices: stripNotices,
+			placement: placement,
 			signatureOnly: signatureOnly,
 			templateEnd: templateEnd,
 			hasCategory: hasCategory,
@@ -892,7 +931,7 @@
 	}
 
 	var user = mw.config.get( 'wgUserName' );
-	// Your own talk page and nowhere else. The buttons act on YOUR categories
+	// Your own talk page and nowhere else. The badges act on YOUR categories
 	// and read YOUR notices, and on somebody else's talk page they would be an
 	// offer to file their pictures in your category.
 	if ( !user || mw.config.get( 'wgNamespaceNumber' ) !== 3 ||
@@ -900,12 +939,17 @@
 		return;
 	}
 
+	var LABELS = { qi: 'File my Quality Images', fp: 'File my Featured Pictures' },
+		// Read off the templates on 2026-09-27, not chosen by eye:
+		// {{QualityImage}} draws the seal and {{FPpromotion}} the bronze star.
+		BADGES = { qi: 'Quality images logo.svg', fp: 'Cscr-featured.svg' };
+
 	mw.loader.using( [ 'mediawiki.api', 'mediawiki.util', 'oojs-ui-core',
 		'oojs-ui-widgets', 'mediawiki.widgets',
 		'oojs-ui.styles.icons-interactions' ]
 	).then( function () {
 		var api = new mw.Api();
-		// Asked before anything is drawn. A button that files Quality Images
+		// Asked before anything is drawn. A badge that files Quality Images
 		// on the talk page of somebody who has never had one is an offer to do
 		// nothing, and the only way to find that out was to press it.
 		noticePages( api ).then( function ( found ) {
@@ -921,7 +965,7 @@
 	} );
 
 	/**
-	 * A button label carrying the badge Commons itself puts on the picture.
+	 * The badge Commons itself puts on the picture, as an image address.
 	 *
 	 * Not an OOUI icon. The packs have a generic tag and a generic star, and
 	 * neither is what a Commons editor recognises: Quality Image is the seal
@@ -931,79 +975,93 @@
 	 * those two templates rather than guessed.
 	 *
 	 * Special:FilePath renders the SVG at the width asked for, so this costs
-	 * no request of its own, and the width is asked for twice the drawn size
-	 * so that it stays sharp on a dense screen.
+	 * no request of its own, and the width is asked for at more than twice
+	 * the drawn size so that it stays sharp on a dense screen.
 	 *
 	 * @param {string} file File name, no namespace
-	 * @param {string} text
-	 * @return {jQuery}
+	 * @return {string}
 	 */
-	function badgeLabel( file, text ) {
+	function badgeUrl( file ) {
 		var url = mw.util.getUrl( 'Special:FilePath/' + file );
-		url += ( url.indexOf( '?' ) === -1 ? '?' : '&' ) + 'width=48';
-		return $( '<span>' ).addClass( 'cpf-badge' ).append(
-			$( '<img>' ).attr( { src: url, alt: '' } ),
-			$( '<span>' ).text( text )
-		);
+		return url + ( url.indexOf( '?' ) === -1 ? '?' : '&' ) + 'width=48';
 	}
 
+	/**
+	 * The badges by the title, the Tools entries, and the panel they open.
+	 *
+	 * A badge is an indicator, the row at the top right where Commons already
+	 * puts the marks of a page: small, where a Commons editor looks for such a
+	 * mark, and it pushes nothing on the page down. Pressing it opens the
+	 * panel above the page, and pressing it again closes the panel.
+	 *
+	 * @param {Object} api
+	 * @param {Object|null} found See placement()
+	 */
 	function start( api, found ) {
 		mw.util.addCSS(
-			'.cpf-bar{display:flex;align-items:center;gap:.5em;flex-wrap:wrap;' +
-				'margin:.6em 0;padding:.6em .8em;border-left:4px solid #36c;' +
-				'border-radius:2px;background:var(--background-color-neutral-subtle,#f8f9fa)}' +
+			'.cpf-indicator{margin-left:.4em}' +
+			'.cpf-indicator a{display:inline-block;padding:2px;border-radius:2px;line-height:0}' +
+			'.cpf-indicator a:hover,.cpf-indicator a:focus{' +
+				'background:var(--background-color-interactive-subtle,#eaecf0)}' +
+			// Height only, because neither badge is square: the seal is
+			// 164x142 and the star 466x443, and a fixed width squashes both.
+			'.cpf-indicator img{height:20px;width:auto;vertical-align:middle}' +
 			'.cpf-panel{margin:.6em 0;padding:.8em 1em;border:1px solid ' +
 				'var(--border-color-base,#c8ccd1);border-left:4px solid #36c;' +
 				'border-radius:2px;background:var(--background-color-base,#fff)}' +
 			'.cpf-list{max-height:22em;overflow:auto;margin:.6em 0;padding:.4em .6em;' +
 				'border:1px solid var(--border-color-base,#c8ccd1);border-radius:2px;' +
 				'font-size:.92em;line-height:1.6}' +
-			'.cpf-badge{display:inline-flex;align-items:center;gap:.45em}' +
-			// Height only, because neither badge is square: the seal is
-			// 164x142 and the star 466x443, and a fixed width squashes both.
-			'.cpf-badge img{height:1.3em;width:auto;vertical-align:middle}' +
 			'.cpf-note{color:#54595d;font-size:.92em;margin:.3em 0}' +
 			'.cpf-done{color:#14866d}' +
 			'.cpf-failed{color:#b32424}'
 		);
 
-		var bar = $( '<div>' ).addClass( 'cpf-bar' ),
+		var placed = placement( found, 'User talk:' + user ),
 			panel = $( '<div>' ).addClass( 'cpf-panel' ).hide(),
-			qiButton = new OO.ui.ButtonWidget( {
-				label: badgeLabel( 'Quality images logo.svg',
-					'File my Quality Images' )
-			} ),
-			fpButton = new OO.ui.ButtonWidget( {
-				label: badgeLabel( 'Cscr-featured.svg',
-					'File my Featured Pictures' )
-			} ),
-			gear = new OO.ui.ButtonWidget( {
-				icon: 'settings', framed: false,
-				title: 'Which categories these go in'
+			// The kind the panel was last opened for, so that its badge pressed
+			// again closes the panel instead of reading everything again.
+			shown = null,
+			$indicators = $( '.mw-indicators' ).first();
+
+		function open( kind ) {
+			if ( shown === kind && panel.is( ':visible' ) ) {
+				panel.hide();
+				return;
+			}
+			shown = kind;
+			run( kind, api, panel, found );
+		}
+
+		if ( !$indicators.length ) {
+			// A skin with no row of indicators still gets the badges, at the
+			// top of the page.
+			$indicators = $( '<div>' ).addClass( 'mw-indicators' )
+				.insertBefore( '#mw-content-text' );
+		}
+		placed.badges.forEach( function ( kind ) {
+			var $link = $( '<a>' ).attr( {
+				href: '#', role: 'button', title: LABELS[ kind ],
+				'aria-label': LABELS[ kind ]
+			} ).append( $( '<img>' ).attr( { src: badgeUrl( BADGES[ kind ] ), alt: '' } ) );
+			$link.on( 'click', function ( e ) {
+				e.preventDefault();
+				open( kind );
 			} );
-
-		// Only the kinds there is something to file. An account with Quality
-		// Images and no Featured Pictures gets one button, and one that has
-		// neither never reaches here at all.
-		if ( !found || found.qi.length ) {
-			bar.append( qiButton.$element );
-		}
-		if ( !found || found.fp.length ) {
-			bar.append( fpButton.$element );
-		}
-		bar.append( $( '<span>' ).css( 'flex', '1 1 auto' ), gear.$element );
-		$( '#mw-content-text' ).before( bar );
-		bar.after( panel );
-
-		qiButton.on( 'click', function () {
-			run( 'qi', api, panel, found );
+			$indicators.append( $( '<div>' ).addClass( 'mw-indicator cpf-indicator' )
+				.attr( 'id', 'mw-indicator-cpf-' + kind ).append( $link ) );
 		} );
-		fpButton.on( 'click', function () {
-			run( 'fp', api, panel, found );
+		placed.tools.forEach( function ( kind ) {
+			var item = mw.util.addPortletLink( 'p-tb', '#', LABELS[ kind ],
+				't-cpf-' + kind, 'Its notices are only in the archives of this ' +
+					'page, so it has no badge by the title' );
+			// Null in a skin without that menu, and $( null ) is empty.
+			$( item ).on( 'click', function ( e ) {
+				e.preventDefault();
+				open( kind );
+			} );
 		} );
-		gear.on( 'click', function () {
-			askCategories( panel, null, null );
-		} );
+		$( '#mw-content-text' ).before( panel );
 	}
 
 	/**
@@ -1550,6 +1608,13 @@
 				disabled: !plan.file.length && !toTidy
 			} ),
 			close = new OO.ui.ButtonWidget( { label: 'Close' } ),
+			// Which categories these go in. It sat beside the two buttons while
+			// there was a bar for them; a badge has no room for it, and the
+			// question is only ever asked about the list in front of you.
+			gear = new OO.ui.ButtonWidget( {
+				icon: 'settings', framed: false,
+				title: 'Which categories these go in'
+			} ),
 			$list = $( '<div>' ).addClass( 'cpf-list' );
 
 		// The rows are drawn from the plan as it stands; a file added from the
@@ -1588,7 +1653,7 @@
 				'them, so their pictures are not in this list.' ),
 			plan.file.length ? $list : $( '<div>' ).addClass( 'cpf-done' )
 				.text( 'Nothing to do.' ),
-			$( '<div>' ).append( write.$element, close.$element )
+			$( '<div>' ).append( write.$element, close.$element, gear.$element )
 		);
 		if ( plan.notYours.length ) {
 			// With the reason beside each one, and a way to disagree. What it
@@ -1625,6 +1690,9 @@
 		}
 		close.on( 'click', function () {
 			panel.hide();
+		} );
+		gear.on( 'click', function () {
+			askCategories( panel, null, null );
 		} );
 		write.on( 'click', function () {
 			write.setDisabled( true );

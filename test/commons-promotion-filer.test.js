@@ -646,32 +646,79 @@ t( 'it writes the category line and nothing else', function () {
 		'the text written is the text just read' );
 } );
 
-t( 'a button is drawn only for a kind this account has notices of', function () {
-	// Asked 28 September 2026: the buttons should not be on the talk page when
-	// there are no Quality Image or Featured Picture entries to file. The
-	// answer was already being worked out, once per press, by the run itself;
-	// it now happens before anything is drawn, so it also decides whether to
-	// draw.
+t( 'a badge is drawn only for a kind whose notice is on the talk page itself', function () {
+	// Asked 28 September 2026: nothing should be on the talk page when there
+	// are no Quality Image or Featured Picture entries to file. Asked again on
+	// 14 November 2026, because a Quality Image notice in an archive was
+	// enough to draw the Quality Images button on a talk page that had none.
+	var talk = 'User talk:Wilfredor',
+		archive = 'User talk:Wilfredor/Archive 17';
+	// The case that was reported: a set notice on the page, Quality Image
+	// notices only in the archives.
+	assert.deepStrictEqual( lib.placement( { qi: [ archive ], fp: [ talk, archive ] }, talk ),
+		{ badges: [ 'fp' ], tools: [ 'qi' ] },
+		'the star by the title, the Quality Images only in the Tools menu' );
+	assert.deepStrictEqual( lib.placement( { qi: [ talk ], fp: [] }, talk ),
+		{ badges: [ 'qi' ], tools: [] }, 'one kind of notice means one badge' );
+	assert.deepStrictEqual( lib.placement( { qi: [ talk ], fp: [ talk ] }, talk ),
+		{ badges: [ 'qi', 'fp' ], tools: [] } );
+	// The bot that archives the page can take a notice away before its picture
+	// is filed. Nothing in sight, but not gone: the run still reads archives.
+	assert.deepStrictEqual( lib.placement( { qi: [ archive ], fp: [ archive ] }, talk ),
+		{ badges: [], tools: [ 'qi', 'fp' ] },
+		'a kind only in the archives can still be filed, from the Tools menu' );
+	assert.deepStrictEqual( lib.placement( { qi: [], fp: [] }, talk ),
+		{ badges: [], tools: [] } );
+	// A failed request must not hide the tool: drawing both is where this
+	// stood before, and an empty run says so in words.
+	assert.deepStrictEqual( lib.placement( null, talk ),
+		{ badges: [ 'qi', 'fp' ], tools: [] }, 'not known means both' );
+
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-promotion-filer.js' ), 'utf8' );
 	var entry = source.slice( source.indexOf( 'mw.loader.using(' ),
 		source.indexOf( 'function start( api, found )' ) );
 	assert.ok( /noticePages\( api \)\.then\(/.test( entry ),
-		'the trail is read before the bar is built' );
+		'the trail is read before anything is drawn' );
 	assert.ok( /found\.qi\.length \|\| found\.fp\.length/.test( entry ),
 		'and nothing is drawn when there is neither' );
-	// A failed request must not hide the tool: drawing both is where this
-	// stood before, and an empty run says so in words.
 	assert.ok( /start\( api, null \)/.test( entry ),
 		'a request that failed falls back to drawing both' );
-	var bar = source.slice( source.indexOf( 'function start( api, found )' ),
-		source.indexOf( 'function start( api, found )' ) + 3000 );
-	assert.ok( /!found \|\| found\.qi\.length/.test( bar ) &&
-		/!found \|\| found\.fp\.length/.test( bar ),
-	'one kind of notice means one button' );
+	var drawn = source.slice( source.indexOf( 'function start( api, found )' ) );
+	assert.ok( /placement\( found, 'User talk:' \+ user \)/.test( drawn ),
+		'what is drawn is what placement() says, measured against this talk page' );
 	// And the press does not ask again for what was already answered.
 	assert.ok( /\$\.when\( found \|\| noticePages\( api \) \)/.test( source ),
 		'the run reads the pages it was given' );
+} );
+
+t( 'the badges sit among the page indicators, and the panel opens and closes from them', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-promotion-filer.js' ), 'utf8' );
+	var start = source.slice( source.indexOf( 'function start( api, found )' ),
+		source.indexOf( 'function settingsKey(' ) );
+	// The row at the top right where Commons puts the marks of a page, in
+	// every skin, and a row of its own where a skin has none.
+	assert.ok( /\$\( '\.mw-indicators' \)\.first\(\)/.test( start ) );
+	assert.ok( /addClass\( 'mw-indicator cpf-indicator' \)/.test( start ) );
+	assert.ok( /'mw-indicators' \)\s*\.insertBefore\( '#mw-content-text' \)/.test( start ),
+		'a skin without indicators still gets the badges' );
+	assert.ok( /addPortletLink\( 'p-tb'/.test( start ),
+		'a kind only in the archives is in the Tools menu' );
+	// No bar across the page any more, and no button left drawing one.
+	assert.ok( !/cpf-bar/.test( source ), 'the bar is gone' );
+	assert.ok( !/qiButton|fpButton/.test( source ) );
+	// Pressed again, a badge closes the panel instead of reading everything
+	// a second time.
+	assert.ok( /shown === kind && panel\.is\( ':visible' \)[\s\S]{0,80}panel\.hide\(\)/.test( start ),
+		'the same badge twice closes the panel' );
+	assert.ok( /role: 'button'/.test( start ) && /'aria-label': LABELS\[ kind \]/.test( start ),
+		'a badge without text still says what it does' );
+	// The gear went with the bar. It is asked about the list in front of you,
+	// so it is in the row under that list.
+	assert.ok( /write\.\$element, close\.\$element, gear\.\$element/.test( source ),
+		'the category settings are under the list' );
+	assert.ok( /gear\.on\( 'click', function \(\) \{\s*askCategories\( panel, null, null \);/.test( source ) );
 } );
 
 t( 'which pages hold notices is asked, never read off their names', function () {
@@ -732,15 +779,15 @@ t( 'nothing is asked about by calling it', function () {
 	} );
 } );
 
-t( 'the two buttons carry the badges Commons itself draws', function () {
+t( 'the badges are the ones Commons itself draws', function () {
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-promotion-filer.js' ), 'utf8' );
 	// Read off the templates on 2026-09-27, not chosen by eye:
 	// {{QualityImage}} draws File:Quality images logo.svg and {{FPpromotion}}
 	// draws File:Cscr-featured.svg. A generic OOUI star says nothing to a
 	// Commons editor, who knows the bronze one.
-	assert.ok( /badgeLabel\( 'Quality images logo\.svg'/.test( source ) );
-	assert.ok( /badgeLabel\( 'Cscr-featured\.svg'/.test( source ) );
+	assert.ok( /BADGES = \{ qi: 'Quality images logo\.svg', fp: 'Cscr-featured\.svg' \}/.test( source ) );
+	assert.ok( /badgeUrl\( BADGES\[ kind \] \)/.test( source ) );
 	// Special:FilePath is what renders an SVG at a width without a request of
 	// its own, and the width has to survive a wiki whose article path already
 	// carries a query string.
@@ -749,8 +796,9 @@ t( 'the two buttons carry the badges Commons itself draws', function () {
 		'the width is appended with the separator the URL needs' );
 	// Neither badge is square: 164x142 and 466x443. A width beside the height
 	// squashes one of them.
-	assert.ok( !/\.cpf-badge img\{[^}]*width:\s*\d/.test( source ),
-		'the badge is sized by height, with the width left to the picture' );
+	assert.ok( /\.cpf-indicator img\{height:20px;width:auto/.test( source ) &&
+		!/\.cpf-indicator img\{[^}]*width:\s*\d/.test( source ),
+	'the badge is sized by height, with the width left to the picture' );
 } );
 
 t( 'every name the script uses is a name the script declares', function () {

@@ -1039,20 +1039,22 @@ PAGES['User:Wilfredor/commons-promotion-filer'] = doc(
     'commons-promotion-filer',
     infobox('commons-promotion-filer',
             'File your own promoted pictures in your own categories',
-            '[[User:Wilfredor|Wilfredor]]', 'Maintained', '2026-09-27',
+            '[[User:Wilfredor|Wilfredor]]', 'Maintained', '2026-11-14',
             SHOT % ('Promotion filer user script on Wikimedia Commons, Quality Images run.png',
                     'The list of a run, shown before anything is written')),
     """== Overview ==
 
-'''commons-promotion-filer''' adds two buttons to your own talk page: ''File my Quality Images'' and ''File my Featured Pictures''.
+'''commons-promotion-filer''' puts a badge at the top right of your own talk page, beside the page title: the Quality Image seal to ''File my Quality Images'' and the Featured Picture star to ''File my Featured Pictures''.
 
 [[User:QICbot|QICbot]] and [[User:FPCBot|FPCBot]] tell you on your talk page every time a picture of yours is promoted, but nothing puts the picture into the category where you keep them, so the category falls behind. This finds the ones that are missing and adds them.
 
 == Using it ==
 
-Press a button. It reads the promotion notices on your talk page and in its archives, compares them with your category, and shows you the pictures that are not in it yet. '''Nothing is written until you press the button under the list.'''
+A badge is there only while your talk page has a promotion notice of its kind, so a talk page with no Quality Image notice has no seal. Press it: it reads the promotion notices on your talk page and in its archives, compares them with your category, and shows you the pictures that are not in it yet. '''Nothing is written until you press the button under the list.''' Press the badge again to close the list.
 
-The first time, it asks which category your Quality Images and your Featured Pictures go in, with the name your account already uses filled in. The gear beside the buttons changes it later.
+Notices that are only in your archives, for instance because the archiving bot took them away before you filed them, have no badge. They are in the ''Tools'' menu instead, under the same two names.
+
+The first time, it asks which category your Quality Images and your Featured Pictures go in, with the name your account already uses filled in. The gear under the list changes it later.
 
 == What it writes ==
 
