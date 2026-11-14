@@ -1040,8 +1040,8 @@ PAGES['User:Wilfredor/commons-promotion-filer'] = doc(
     infobox('commons-promotion-filer',
             'File your own promoted pictures in your own categories',
             '[[User:Wilfredor|Wilfredor]]', 'Maintained', '2026-11-14',
-            SHOT % ('Promotion filer user script on Wikimedia Commons, Quality Images run.png',
-                    'The list of a run, shown before anything is written')),
+            SHOT % ('Promotion filer user script on Wikimedia Commons, badge and both lists.png',
+                    'The badge by the title and the two lists it opens, with the gear at the top, both outlined in red')),
     """== Overview ==
 
 '''commons-promotion-filer''' puts one badge at the top right of your own talk page, beside the page title: the Quality Image seal with the Featured Picture star on its corner. Pressing it files your Quality Images and your Featured Pictures.

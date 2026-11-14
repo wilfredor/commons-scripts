@@ -198,6 +198,23 @@ FILES = [
      "yet in the category, 632 already there, and 2 uploaded by somebody else "
      "and therefore left alone. The file names listed are the uploader's own "
      "files."),
+
+    # The interface of 2026-11-14: one badge by the title instead of the two
+    # buttons, both lists in one panel, the gear at its top. Taken by the
+    # uploader in the legacy Vector skin, cropped to the page, with the badge
+    # and the gear outlined.
+    ("promotion-filer-badge.png",
+     "Promotion filer user script on Wikimedia Commons, badge and both lists.png",
+     "Screenshot of the promotion filer user script on Wikimedia Commons, on "
+     "the contributor's own talk page. The badge at the top right, the Quality "
+     "Image seal with the Featured Picture star on its corner, is greyed out "
+     "because the promotion notices are only in the talk page archives, and "
+     "pressing it opened the panel with both lists. Quality Images: 681 "
+     "already in the contributor's category, and 2 uploaded by somebody else "
+     "and left alone, each shown with its author line. Featured Pictures: 147 "
+     "already there, 21 uploaded by somebody else and 2 renamed. The gear at "
+     "the top of the panel sets the two categories. The badge and the gear are "
+     "outlined in red for this documentation."),
 ]
 
 CATS = "[[Category:Commons screenshots]]\n[[Category:User scripts by Wilfredor]]"
@@ -207,6 +224,8 @@ CATS = "[[Category:Commons screenshots]]\n[[Category:User scripts by Wilfredor]]
 DATE_OF = {
     "Promotion filer user script on Wikimedia Commons, Quality Images run.png":
         "2026-09-27",
+    "Promotion filer user script on Wikimedia Commons, badge and both lists.png":
+        "2026-11-14",
 }
 for _local, _title, _desc in FILES:
     if _local.endswith(".png") and _local.startswith(("fpc-voter-", "batch-uploader-")):
@@ -225,6 +244,19 @@ PHOTO_IN = {
     "FPC voter user script on Wikimedia Commons, readiness checks.png": CITERNE,
 }
 
+# The same for an icon that is somebody else's work. The Quality Image seal is
+# in the public domain; the Featured Picture star is LGPL with named authors,
+# read off its file page on 2026-11-14, so a shot that shows it credits them and
+# carries the LGPL next to the screenshot licence.
+STAR = ("The badge shows [[:File:Quality images logo.svg]] by LadyofHats, in the "
+        "public domain, and [[:File:Cscr-featured.svg]] by Wikimedia users "
+        "ClockworkSoul, CyberSkull, Optimager, White Cat, Erina, AzaToth and "
+        "Pbroks13, licensed under the LGPL.")
+ICONS_IN = {
+    "Promotion filer user script on Wikimedia Commons, badge and both lists.png":
+        (STAR, "{{LGPL}}"),
+}
+
 
 def page_text(description, title=None):
     photo = PHOTO_IN.get(title)
@@ -235,6 +267,10 @@ def page_text(description, title=None):
                         "licensed under %s." % (fname, author, author, name))
         source = "{{own}}, showing [[:File:%s]]" % fname
         licence += "{{%s|1=Wilfredor (screenshot), %s (photograph)}}\n" % (tpl, author)
+    icons = ICONS_IN.get(title)
+    if icons:
+        description += " " + icons[0]
+        licence += icons[1] + "\n"
     return (
         "=={{int:filedesc}}==\n"
         "{{Information\n"
