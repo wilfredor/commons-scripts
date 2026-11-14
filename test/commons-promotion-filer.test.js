@@ -428,6 +428,89 @@ t( 'the name offered is the one the wiki turns out to have', function () {
 	assert.deepStrictEqual( lib.pickExisting( [], {} ), { name: '', known: false } );
 } );
 
+t( 'a category named after the name the uploads credit is offered too', function () {
+	// Asked on 2026-11-14 by Plozessor, who signs the pictures
+	// [[User:Plozessor|Stephan van Helden]] and keeps 5,045 Quality Images in
+	// Category:Quality images by Stephan van Helden: the first run offered two
+	// spellings of Plozessor that account does not use.
+	var file = '{{Information\n|description={{en|1=A chapel}}\n|date=2026-05-01\n' +
+		'|source={{own}}\n|author=[[User:Plozessor|Stephan van Helden]]\n}}';
+	assert.deepStrictEqual( lib.creditedNames( file, 'Plozessor' ), [ 'Stephan van Helden' ] );
+	var names = lib.creditedNames( file, 'Plozessor' );
+	assert.deepStrictEqual( lib.categoryCandidates( 'qi', 'Plozessor', names ), [
+		'Quality images by Plozessor', 'Quality images by User:Plozessor',
+		'Quality images by Stephan van Helden' ] );
+	assert.deepStrictEqual( lib.categoryCandidates( 'fp', 'Plozessor', names ), [
+		'Featured pictures by User:Plozessor', 'Featured pictures by Plozessor',
+		'Featured pictures by Stephan van Helden' ] );
+	// The counts Commons gave that day: neither spelling of Plozessor exists.
+	assert.deepStrictEqual( lib.pickExisting(
+		lib.categoryCandidates( 'qi', 'Plozessor', names ),
+		{ 'Quality images by Stephan van Helden': 5045 } ),
+	{ name: 'Quality images by Stephan van Helden', known: true } );
+	assert.deepStrictEqual( lib.pickExisting(
+		lib.categoryCandidates( 'fp', 'Plozessor', names ),
+		{ 'Featured pictures by Stephan van Helden': 18 } ),
+	{ name: 'Featured pictures by Stephan van Helden', known: true } );
+
+	// The other shapes a credit takes. A Creator template is how this
+	// script's author is credited, and a name can be plain text.
+	assert.deepStrictEqual( lib.creditedNames(
+		'{{Information|author={{Creator:Wilfredo Rafael Rodriguez Hernandez}}}}', 'Wilfredor' ),
+	[ 'Wilfredo Rafael Rodriguez Hernandez' ] );
+	assert.deepStrictEqual( lib.creditedNames( '{{Information|author=Jane Doe}}', 'Jdoe' ),
+		[ 'Jane Doe' ] );
+	// A subpage of the account's own is still the account, and markup in the
+	// label is not part of the name.
+	assert.deepStrictEqual( lib.creditedNames(
+		"{{Information|author=[[User:Plozessor/info|'''Stephan van Helden''']]}}", 'Plozessor' ),
+	[ 'Stephan van Helden' ] );
+	// Not a credit of this account: the user name itself, which is a
+	// candidate already; somebody else's link; nothing but an own-work claim.
+	assert.deepStrictEqual( lib.creditedNames(
+		'{{Information|author=[[User:Plozessor|Plozessor]]}}', 'Plozessor' ), [] );
+	assert.deepStrictEqual( lib.creditedNames(
+		'{{Information|author=[[User:Laura Fiorucci|Laura Fiorucci]]}}', 'Wilfredor' ), [] );
+	assert.deepStrictEqual( lib.creditedNames( '{{Information|author={{own}}}}', 'X' ), [] );
+	assert.deepStrictEqual( lib.creditedNames( 'no information template', 'X' ), [] );
+	// A name already among the candidates is not offered twice.
+	assert.deepStrictEqual( lib.categoryCandidates( 'qi', 'Ermell', [ 'User:Ermell' ] ),
+		[ 'Quality images by Ermell', 'Quality images by User:Ermell' ] );
+} );
+
+t( 'of the categories that exist, the one holding the pictures is offered', function () {
+	var pair = [ 'Quality images by Tournasol7', 'Quality images by User:Tournasol7' ];
+	// With counts, the most files wins, whatever the order of the names.
+	assert.deepStrictEqual( lib.pickExisting( pair, {
+		'Quality images by Tournasol7': 3, 'Quality images by User:Tournasol7': 812 } ),
+	{ name: 'Quality images by User:Tournasol7', known: true } );
+	// The same count: the likeliest name, as without counts.
+	assert.deepStrictEqual( lib.pickExisting( pair, {
+		'Quality images by Tournasol7': 5, 'Quality images by User:Tournasol7': 5 } ),
+	{ name: 'Quality images by Tournasol7', known: true } );
+	// An empty category still exists, and is still better than one that does
+	// not, which filing would create.
+	assert.deepStrictEqual( lib.pickExisting( pair, { 'Quality images by User:Tournasol7': 0 } ),
+		{ name: 'Quality images by User:Tournasol7', known: true } );
+	assert.deepStrictEqual( lib.pickExisting( pair, { 'Quality images by Tournasol7': false } ),
+		{ name: 'Quality images by Tournasol7', known: false } );
+
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-promotion-filer.js' ), 'utf8' );
+	var suggest = source.slice( source.indexOf( 'function suggestCategories( api )' ),
+		source.indexOf( 'function askCategories(' ) );
+	// The names come from the account's own latest uploads, and what is asked
+	// of each candidate is how many files it holds.
+	assert.ok( /generator: 'allimages', gaiuser: user/.test( suggest ) &&
+		/gaisort: 'timestamp'/.test( suggest ),
+	'the uploads read are this account\'s, newest first' );
+	assert.ok( /prop: 'categoryinfo'/.test( suggest ) );
+	assert.ok( /categoryCandidates\( 'qi', user, names \)/.test( suggest ) );
+	// Not read, the user name alone: a failure here costs a suggestion, never
+	// the run.
+	assert.ok( /resolve\( \[\] \)/.test( suggest ) && /resolve\( null \)/.test( suggest ) );
+} );
+
 // A talk page the shape his really is: sections of bot notices, each closed
 // by the bot's own signature, with unrelated sections among them.
 var TALK = [
@@ -646,33 +729,36 @@ t( 'it writes the category line and nothing else', function () {
 		'the text written is the text just read' );
 } );
 
-t( 'a badge is drawn only for a kind whose notice is on the talk page itself', function () {
+t( 'a badge is in colour for a notice on the talk page, greyed out for one only in the archives', function () {
 	// Asked 28 September 2026: nothing should be on the talk page when there
 	// are no Quality Image or Featured Picture entries to file. Asked again on
 	// 14 November 2026, because a Quality Image notice in an archive was
 	// enough to draw the Quality Images button on a talk page that had none.
+	// And the same day: a kind only in the archives went to the Tools menu,
+	// and that was out of sight, so its badge is there, greyed out.
 	var talk = 'User talk:Wilfredor',
 		archive = 'User talk:Wilfredor/Archive 17';
-	// The case that was reported: a set notice on the page, Quality Image
-	// notices only in the archives.
+	// The case that was reported first: a set notice on the page, Quality
+	// Image notices only in the archives.
 	assert.deepStrictEqual( lib.placement( { qi: [ archive ], fp: [ talk, archive ] }, talk ),
-		{ badges: [ 'fp' ], tools: [ 'qi' ] },
-		'the star by the title, the Quality Images only in the Tools menu' );
+		{ badges: [ 'fp' ], quiet: [ 'qi' ] },
+		'the star in colour, the seal greyed out' );
 	assert.deepStrictEqual( lib.placement( { qi: [ talk ], fp: [] }, talk ),
-		{ badges: [ 'qi' ], tools: [] }, 'one kind of notice means one badge' );
+		{ badges: [ 'qi' ], quiet: [] }, 'one kind of notice means one badge' );
 	assert.deepStrictEqual( lib.placement( { qi: [ talk ], fp: [ talk ] }, talk ),
-		{ badges: [ 'qi', 'fp' ], tools: [] } );
-	// The bot that archives the page can take a notice away before its picture
-	// is filed. Nothing in sight, but not gone: the run still reads archives.
+		{ badges: [ 'qi', 'fp' ], quiet: [] } );
+	// The page as it was after the tidy of 14 November: no notice left on it,
+	// both kinds in the archives. The bot that archives the page can take a
+	// notice away before its picture is filed, so both stay in sight.
 	assert.deepStrictEqual( lib.placement( { qi: [ archive ], fp: [ archive ] }, talk ),
-		{ badges: [], tools: [ 'qi', 'fp' ] },
-		'a kind only in the archives can still be filed, from the Tools menu' );
+		{ badges: [], quiet: [ 'qi', 'fp' ] },
+		'a kind only in the archives keeps its badge, greyed out' );
 	assert.deepStrictEqual( lib.placement( { qi: [], fp: [] }, talk ),
-		{ badges: [], tools: [] } );
+		{ badges: [], quiet: [] }, 'no notice anywhere, no badge' );
 	// A failed request must not hide the tool: drawing both is where this
 	// stood before, and an empty run says so in words.
 	assert.deepStrictEqual( lib.placement( null, talk ),
-		{ badges: [ 'qi', 'fp' ], tools: [] }, 'not known means both' );
+		{ badges: [ 'qi', 'fp' ], quiet: [] }, 'not known means both' );
 
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-promotion-filer.js' ), 'utf8' );
@@ -700,11 +786,14 @@ t( 'the badges sit among the page indicators, and the panel opens and closes fro
 	// The row at the top right where Commons puts the marks of a page, in
 	// every skin, and a row of its own where a skin has none.
 	assert.ok( /\$\( '\.mw-indicators' \)\.first\(\)/.test( start ) );
-	assert.ok( /addClass\( 'mw-indicator cpf-indicator' \)/.test( start ) );
 	assert.ok( /'mw-indicators' \)\s*\.insertBefore\( '#mw-content-text' \)/.test( start ),
 		'a skin without indicators still gets the badges' );
-	assert.ok( /addPortletLink\( 'p-tb'/.test( start ),
-		'a kind only in the archives is in the Tools menu' );
+	assert.ok( /'mw-indicator cpf-indicator' \+ \( quiet \? ' cpf-quiet' : '' \)/.test( start ),
+		'a kind only in the archives has its badge, greyed out' );
+	assert.ok( /\.cpf-quiet img\{opacity:\.45;filter:grayscale\(1\)\}/.test( start ) );
+	assert.ok( !/addPortletLink/.test( source ), 'nothing goes in the Tools menu any more' );
+	assert.ok( /\[ 'qi', 'fp' \]\.forEach/.test( start ),
+		'the seal comes before the star whatever their state' );
 	// No bar across the page any more, and no button left drawing one.
 	assert.ok( !/cpf-bar/.test( source ), 'the bar is gone' );
 	assert.ok( !/qiButton|fpButton/.test( source ) );
@@ -712,8 +801,9 @@ t( 'the badges sit among the page indicators, and the panel opens and closes fro
 	// a second time.
 	assert.ok( /shown === kind && panel\.is\( ':visible' \)[\s\S]{0,80}panel\.hide\(\)/.test( start ),
 		'the same badge twice closes the panel' );
-	assert.ok( /role: 'button'/.test( start ) && /'aria-label': LABELS\[ kind \]/.test( start ),
-		'a badge without text still says what it does' );
+	assert.ok( /role: 'button'/.test( start ) && /title: says, 'aria-label': says/.test( start ) &&
+		/says = LABELS\[ kind \]/.test( start ),
+	'a badge without text still says what it does' );
 	// The gear went with the bar. It is asked about the list in front of you,
 	// so it is in the row under that list.
 	assert.ok( /write\.\$element, close\.\$element, gear\.\$element/.test( source ),

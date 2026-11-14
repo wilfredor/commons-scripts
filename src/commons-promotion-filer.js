@@ -69,6 +69,9 @@
 		// Between two edits. Nothing here is urgent and 150 edits in a row
 		// from a browser should not read as a bot run.
 		EDIT_PAUSE_MS = 700,
+		// How many of the account's latest uploads are read for the names it
+		// is credited as. Asked once, the first time the categories are.
+		CREDIT_SAMPLE = 20,
 		SETTINGS_KEY = 'cpf-categories';
 
 	/**
@@ -611,32 +614,111 @@
 	 * category at all. So the guess is a list, the wiki is asked which one is
 	 * there, and what is asked the first time is still a question.
 	 *
+	 * The names the account is credited as come after the two spellings of its
+	 * user name. Plozessor, asking on 2026-11-14, credits the pictures as
+	 * [[User:Plozessor|Stephan van Helden]] and keeps 5,045 Quality Images in
+	 * Category:Quality images by Stephan van Helden, under neither spelling
+	 * of Plozessor, so the first run offered two names that account does not
+	 * use, and the right ones had to be typed by hand.
+	 *
 	 * @param {string} kind 'qi' or 'fp'
 	 * @param {string} user
+	 * @param {string[]} [names] The names the account's uploads credit it as
 	 * @return {string[]}
 	 */
-	function categoryCandidates( kind, user ) {
-		return kind === 'fp' ?
-			[ 'Featured pictures by User:' + user, 'Featured pictures by ' + user ] :
-			[ 'Quality images by ' + user, 'Quality images by User:' + user ];
+	function categoryCandidates( kind, user, names ) {
+		var out = kind === 'fp' ?
+				[ 'Featured pictures by User:' + user, 'Featured pictures by ' + user ] :
+				[ 'Quality images by ' + user, 'Quality images by User:' + user ],
+			lead = kind === 'fp' ? 'Featured pictures by ' : 'Quality images by ';
+		( names || [] ).forEach( function ( name ) {
+			if ( out.indexOf( lead + name ) === -1 ) {
+				out.push( lead + name );
+			}
+		} );
+		return out;
 	}
 
 	/**
-	 * The first candidate that exists, or the likeliest one, said to be new.
+	 * The names an upload's Author field credits this account as.
 	 *
-	 * `known` is false when the account keeps neither, which is four of those
-	 * twelve. Filing would then create the category, so the panel says so
-	 * instead of presenting the name as if it had been found.
+	 * Three shapes, measured on the accounts that keep such categories: the
+	 * label of a link to the account's own user page, [[User:Plozessor|Stephan
+	 * van Helden]]; a Creator template, which is how the author of this
+	 * script is credited; and a name written as plain text. The user name itself is not
+	 * one of them, it is a candidate already. Somebody else's link is not
+	 * either: a picture of another photographer's work names them, not you.
+	 *
+	 * @param {string} wikitext A file page
+	 * @param {string} user
+	 * @return {string[]}
+	 */
+	function creditedNames( wikitext, user ) {
+		var author = authorField( wikitext ),
+			raw = author.raw || '',
+			link = /\[\[\s*(?::?[a-z-]+:)?User\s*:\s*([^|\]]+)\|([^\]]+)\]\]/gi,
+			creator = /\{\{\s*Creator\s*:\s*([^|}]+)/gi,
+			out = [],
+			m;
+		function add( name ) {
+			var clean = String( name || '' ).replace( /<[^>]*>/g, '' )
+				// The apostrophes of italic and bold markup, by character code:
+				// a bare one inside a pattern reads as the start of a string to
+				// anything that scans this file for strings, the tests included.
+				.replace( new RegExp( String.fromCharCode( 39 ) + '{2,}', 'g' ), '' )
+				.replace( /&nbsp;|\s+/g, ' ' ).trim();
+			// A category name cannot hold these, and a label that does is
+			// markup this did not take apart, not a name.
+			if ( clean && clean.length <= 100 && !/[[\]{}|#<>=]/.test( clean ) &&
+				!sameUser( clean, user ) && out.indexOf( clean ) === -1 ) {
+				out.push( clean );
+			}
+		}
+		while ( ( m = link.exec( raw ) ) ) {
+			// A subpage of the account's own, User:X/info, is still X.
+			if ( sameUser( m[ 1 ].split( '/' )[ 0 ], user ) ) {
+				add( m[ 2 ] );
+			}
+		}
+		while ( ( m = creator.exec( raw ) ) ) {
+			add( m[ 1 ] );
+		}
+		if ( !author.linked && author.username ) {
+			add( author.username );
+		}
+		return out;
+	}
+
+	/**
+	 * The candidate that exists and holds the most pictures, or the likeliest
+	 * one, said to be new.
+	 *
+	 * `known` is false when the account keeps none of them, which was four of
+	 * twelve sampled. Filing would then create the category, so the panel says
+	 * so instead of presenting the name as if it had been found.
+	 *
+	 * The most pictures, because with names read off the uploads more than one
+	 * can exist, and the one that holds the account's pictures is the one in
+	 * use. An empty category still exists. Without counts, the order of the
+	 * candidates decides, likeliest first.
 	 *
 	 * @param {string[]} candidates
-	 * @param {Object} exists Category name (no namespace) -> true
+	 * @param {Object} exists Category name (no namespace) -> true, or the
+	 *  number of files in it
 	 * @return {Object} {name, known}
 	 */
 	function pickExisting( candidates, exists ) {
-		var found = null;
+		var found = null,
+			most = -1;
 		( candidates || [] ).forEach( function ( name ) {
-			if ( !found && exists && exists[ name ] ) {
+			if ( !exists || !Object.prototype.hasOwnProperty.call( exists, name ) ||
+				exists[ name ] === false ) {
+				return;
+			}
+			var size = typeof exists[ name ] === 'number' ? exists[ name ] : 0;
+			if ( size > most ) {
 				found = name;
+				most = size;
 			}
 		} );
 		return found ? { name: found, known: true } :
@@ -840,28 +922,29 @@
 	}
 
 	/**
-	 * Where each kind is offered: a badge by the title, the Tools menu, or
-	 * nowhere.
+	 * How each kind's badge is drawn: in colour, greyed out, or not at all.
 	 *
 	 * Asked for on 2026-11-14. The two buttons were a bar across the top of
 	 * the talk page, and the Quality Images one stood there with not one
 	 * Quality Image notice on the page, because a notice in an archive was
-	 * enough to draw it. A kind now has its badge, among the page indicators
-	 * at the top right, only when one of its notices is on the talk page
-	 * itself, which is where the bots write and what the page is showing.
+	 * enough to draw it. Each kind now has a badge among the page indicators
+	 * at the top right, in colour only while one of its notices is on the talk
+	 * page itself, which is where the bots write and what the page is showing.
 	 *
-	 * The archives are still read on every run. A kind whose notices are only
-	 * in them goes in the Tools menu, out of sight but not gone, because the
-	 * bot that archives the page can take a notice away before its picture is
-	 * filed, and that picture must not become one nothing will ever file.
+	 * A kind whose notices are only in the archives went in the Tools menu
+	 * first, and was asked back the same day: out of sight was too far. Its
+	 * badge is there, greyed out, because the bot that archives the page can
+	 * take a notice away before its picture is filed, and that picture must
+	 * not become one nothing will ever file. A kind with no notice anywhere
+	 * has no badge.
 	 *
 	 * @param {Object|null} found { qi: [titles], fp: [titles] } of the pages
 	 *  that carry notices, or null when the wiki could not be asked
 	 * @param {string} talk Title of the talk page itself
-	 * @return {Object} { badges: [], tools: [] }, each a list of 'qi' and 'fp'
+	 * @return {Object} { badges: [], quiet: [] }, each a list of 'qi' and 'fp'
 	 */
 	function placement( found, talk ) {
-		var out = { badges: [], tools: [] };
+		var out = { badges: [], quiet: [] };
 		[ 'qi', 'fp' ].forEach( function ( kind ) {
 			if ( !found ) {
 				// Not known, so both, which is where this stood before: a tool
@@ -871,7 +954,7 @@
 			} else if ( ( found[ kind ] || [] ).indexOf( talk ) !== -1 ) {
 				out.badges.push( kind );
 			} else if ( ( found[ kind ] || [] ).length ) {
-				out.tools.push( kind );
+				out.quiet.push( kind );
 			}
 		} );
 		return out;
@@ -918,6 +1001,7 @@
 			withCategory: withCategory,
 			guessCategory: guessCategory,
 			categoryCandidates: categoryCandidates,
+			creditedNames: creditedNames,
 			pickExisting: pickExisting,
 			QI_TEMPLATE: QI_TEMPLATE,
 			SET_TEMPLATES: SET_TEMPLATES,
@@ -987,12 +1071,13 @@
 	}
 
 	/**
-	 * The badges by the title, the Tools entries, and the panel they open.
+	 * The badges by the title, and the panel they open.
 	 *
 	 * A badge is an indicator, the row at the top right where Commons already
 	 * puts the marks of a page: small, where a Commons editor looks for such a
 	 * mark, and it pushes nothing on the page down. Pressing it opens the
-	 * panel above the page, and pressing it again closes the panel.
+	 * panel above the page, and pressing it again closes the panel. The seal
+	 * comes before the star whatever their state, so neither moves.
 	 *
 	 * @param {Object} api
 	 * @param {Object|null} found See placement()
@@ -1006,6 +1091,11 @@
 			// Height only, because neither badge is square: the seal is
 			// 164x142 and the star 466x443, and a fixed width squashes both.
 			'.cpf-indicator img{height:20px;width:auto;vertical-align:middle}' +
+			// Greyed out while only the archives have a notice of its kind,
+			// and in colour again under the pointer, so it still reads as
+			// something to press.
+			'.cpf-quiet img{opacity:.45;filter:grayscale(1)}' +
+			'.cpf-quiet a:hover img,.cpf-quiet a:focus img{opacity:1;filter:none}' +
 			'.cpf-panel{margin:.6em 0;padding:.8em 1em;border:1px solid ' +
 				'var(--border-color-base,#c8ccd1);border-left:4px solid #36c;' +
 				'border-radius:2px;background:var(--background-color-base,#fff)}' +
@@ -1039,27 +1129,24 @@
 			$indicators = $( '<div>' ).addClass( 'mw-indicators' )
 				.insertBefore( '#mw-content-text' );
 		}
-		placed.badges.forEach( function ( kind ) {
-			var $link = $( '<a>' ).attr( {
-				href: '#', role: 'button', title: LABELS[ kind ],
-				'aria-label': LABELS[ kind ]
+		[ 'qi', 'fp' ].forEach( function ( kind ) {
+			var quiet = placed.quiet.indexOf( kind ) !== -1,
+				says = LABELS[ kind ] + ( quiet ? ': no notice of this kind on ' +
+					'the page now, so it reads your archives' : '' ),
+				$link;
+			if ( !quiet && placed.badges.indexOf( kind ) === -1 ) {
+				return;
+			}
+			$link = $( '<a>' ).attr( {
+				href: '#', role: 'button', title: says, 'aria-label': says
 			} ).append( $( '<img>' ).attr( { src: badgeUrl( BADGES[ kind ] ), alt: '' } ) );
 			$link.on( 'click', function ( e ) {
 				e.preventDefault();
 				open( kind );
 			} );
-			$indicators.append( $( '<div>' ).addClass( 'mw-indicator cpf-indicator' )
+			$indicators.append( $( '<div>' )
+				.addClass( 'mw-indicator cpf-indicator' + ( quiet ? ' cpf-quiet' : '' ) )
 				.attr( 'id', 'mw-indicator-cpf-' + kind ).append( $link ) );
-		} );
-		placed.tools.forEach( function ( kind ) {
-			var item = mw.util.addPortletLink( 'p-tb', '#', LABELS[ kind ],
-				't-cpf-' + kind, 'Its notices are only in the archives of this ' +
-					'page, so it has no badge by the title' );
-			// Null in a skin without that menu, and $( null ) is empty.
-			$( item ).on( 'click', function ( e ) {
-				e.preventDefault();
-				open( kind );
-			} );
 		} );
 		$( '#mw-content-text' ).before( panel );
 	}
@@ -1119,31 +1206,70 @@
 	/**
 	 * Ask Commons which of the candidate names each category actually has.
 	 *
-	 * One request, four titles. A failure is not worth stopping the run for:
-	 * the panel then opens on the likeliest names with nothing claimed about
-	 * them, which is where it stood before this asked at all.
+	 * Two requests. The first reads the account's latest uploads for the names
+	 * it is credited as, the second asks which candidates exist and how many
+	 * files each holds. A failure is not worth stopping the run for: without
+	 * the uploads the candidates are the user name alone, and without the
+	 * second answer the panel opens on the likeliest names with nothing
+	 * claimed about them, which is where it stood before this asked at all.
 	 *
 	 * @param {Object} api
 	 * @return {jQuery.Promise<Object|null>} {qi, fp} of {name, known}
 	 */
 	function suggestCategories( api ) {
-		var qi = categoryCandidates( 'qi', user ),
-			fp = categoryCandidates( 'fp', user ),
-			titles = qi.concat( fp ).map( function ( name ) {
-				return 'Category:' + name;
+		return creditsOf( api ).then( function ( names ) {
+			var qi = categoryCandidates( 'qi', user, names ),
+				fp = categoryCandidates( 'fp', user, names ),
+				titles = qi.concat( fp ).map( function ( name ) {
+					return 'Category:' + name;
+				} );
+			return api.get( {
+				action: 'query', titles: titles.join( '|' ), prop: 'categoryinfo',
+				formatversion: 2
+			} ).then( function ( data ) {
+				var exists = {};
+				( ( data.query || {} ).pages || [] ).forEach( function ( page ) {
+					var files = page.categoryinfo ? page.categoryinfo.files || 0 : 0;
+					// A category with files and no page of its own is still
+					// where those files are.
+					if ( !page.missing || files ) {
+						exists[ String( page.title ).replace( /^Category:/, '' ) ] = files;
+					}
+				} );
+				return { qi: pickExisting( qi, exists ), fp: pickExisting( fp, exists ) };
 			} );
-		return api.get( {
-			action: 'query', titles: titles.join( '|' ), formatversion: 2
-		} ).then( function ( data ) {
-			var exists = {};
-			( ( data.query || {} ).pages || [] ).forEach( function ( page ) {
-				if ( !page.missing ) {
-					exists[ String( page.title ).replace( /^Category:/, '' ) ] = true;
-				}
-			} );
-			return { qi: pickExisting( qi, exists ), fp: pickExisting( fp, exists ) };
 		} ).then( null, function () {
 			return $.Deferred().resolve( null ).promise();
+		} );
+	}
+
+	/**
+	 * The names this account's own latest uploads credit it as, commonest
+	 * first.
+	 *
+	 * @param {Object} api
+	 * @return {jQuery.Promise<string[]>} At most three, none when not read
+	 */
+	function creditsOf( api ) {
+		return api.get( {
+			action: 'query', generator: 'allimages', gaiuser: user,
+			gaisort: 'timestamp', gaidir: 'descending', gailimit: CREDIT_SAMPLE,
+			prop: 'revisions', rvprop: 'content', rvslots: 'main', formatversion: 2
+		} ).then( function ( data ) {
+			var count = {};
+			( ( data.query || {} ).pages || [] ).forEach( function ( page ) {
+				var rev = ( page.revisions || [] )[ 0 ],
+					wt = ( rev && rev.slots && rev.slots.main &&
+						rev.slots.main.content ) || '';
+				creditedNames( wt, user ).forEach( function ( name ) {
+					count[ name ] = ( count[ name ] || 0 ) + 1;
+				} );
+			} );
+			return Object.keys( count ).sort( function ( a, b ) {
+				return count[ b ] - count[ a ];
+			} ).slice( 0, 3 );
+		}, function () {
+			return $.Deferred().resolve( [] ).promise();
 		} );
 	}
 
@@ -1200,7 +1326,8 @@
 					'for ' + user + ', so filing would create the one named ' +
 					'here. Change it if yours is called something else. Kept ' +
 					'in this browser.' :
-				'Filled in with what Commons calls them by convention. Change ' +
+				'Filled in with the categories Commons already has under your ' +
+					'user name or the name your uploads credit you as. Change ' +
 					'them if yours are named differently. Kept in this browser.' ),
 			new OO.ui.FieldsetLayout( {
 				items: [

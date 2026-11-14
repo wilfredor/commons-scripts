@@ -1050,11 +1050,9 @@ PAGES['User:Wilfredor/commons-promotion-filer'] = doc(
 
 == Using it ==
 
-A badge is there only while your talk page has a promotion notice of its kind, so a talk page with no Quality Image notice has no seal. Press it: it reads the promotion notices on your talk page and in its archives, compares them with your category, and shows you the pictures that are not in it yet. '''Nothing is written until you press the button under the list.''' Press the badge again to close the list.
+A badge is in colour while your talk page has a promotion notice of its kind. When only the archives of your talk page have one, for instance because the archiving bot took the notice away before you filed its picture, the badge is greyed out. With no notice of its kind anywhere, there is no badge. Press it: it reads the promotion notices on your talk page and in its archives, compares them with your category, and shows you the pictures that are not in it yet. '''Nothing is written until you press the button under the list.''' Press the badge again to close the list.
 
-Notices that are only in your archives, for instance because the archiving bot took them away before you filed them, have no badge. They are in the ''Tools'' menu instead, under the same two names.
-
-The first time, it asks which category your Quality Images and your Featured Pictures go in, with the name your account already uses filled in. The gear under the list changes it later.
+The first time, it asks which category your Quality Images and your Featured Pictures go in, with the name your account already uses filled in. It looks for that category under your user name and under the names your own latest uploads credit you as, such as ''Your Name'' in <code><nowiki>[[User:You|Your Name]]</nowiki></code>, and when more than one exists it offers the one that holds the most pictures. The gear under the list changes it later.
 
 == What it writes ==
 
