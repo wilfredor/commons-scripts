@@ -1192,13 +1192,15 @@
 	 * work check asks about.
 	 *
 	 * @param {string[]} titles
+	 * @param {Function} [progress] Called with how many files have been read
 	 * @return {jQuery.Promise} Resolves to { title: findings }
 	 */
-	function checkFiles( titles ) {
+	function checkFiles( titles, progress ) {
 		var api = new mw.Api(),
 			pages = {},
 			chunks = [],
 			chain = $.Deferred().resolve().promise(),
+			read = 0,
 			i;
 		for ( i = 0; i < titles.length; i += 50 ) {
 			chunks.push( titles.slice( i, i + 50 ) );
@@ -1233,7 +1235,12 @@
 					return d.continue ? next( d.continue ) : null;
 				} );
 			}
-			return next( {} );
+			return next( {} ).then( function () {
+				read += chunk.length;
+				if ( progress ) {
+					progress( read );
+				}
+			} );
 		}
 		chain = each( chunks, askPages );
 		return chain.then( function () {
@@ -1355,37 +1362,57 @@
 		var $bar = $( '<div>' ).addClass( 'lcc-cat noprint' ),
 			$run = $( '<a>' ).attr( { href: '#', role: 'button' } ).addClass( 'lcc-cat-run' )
 				.text( 'Check the licences of these ' + titles.length + ' files' ),
-			says = 'Check the licences of the ' + titles.length + ' files of this page',
-			started = false;
+			says = 'Look for the files on this page whose page or file says something against their ' +
+				'licence. It changes nothing.',
+			started = false,
+			$badge = $( '<a>' ).attr( { href: '#', role: 'button', title: says } ).text( 'Check licences' ),
+			flaggedBoxes = [];
+		function files( n ) {
+			return n === 1 ? '1 file' : n + ' files';
+		}
 		$bar.append( $run );
 		$boxes.first().closest( 'ul.gallery' ).before( $bar );
 		// Also by the title and in the Tools menu: the line above the files can
 		// be far down, under the subcategories, and on 2026-11-15 it was asked
 		// whether the check could be seen from a category page at all.
+		// What was found is shown where it was asked for, by the badge and in
+		// a message of the wiki, and not only above the files: on 2026-11-15 a
+		// press of the badge looked like nothing at all, the answer being two
+		// hundred files further down, on one thumbnail.
+		function reveal() {
+			( flaggedBoxes[ 0 ] || $bar[ 0 ] ).scrollIntoView( { block: 'center' } );
+		}
 		function go( e ) {
 			e.preventDefault();
-			$bar[ 0 ].scrollIntoView( { block: 'center' } );
-			if ( !started ) {
-				started = true;
-				runCheck();
+			if ( started ) {
+				reveal();
+				return;
 			}
+			started = true;
+			runCheck();
 		}
 		$run.on( 'click', go );
 		if ( $( '.mw-indicators' ).length ) {
 			$( '<div>' ).addClass( 'mw-indicator noprint' ).attr( 'id', 'mw-indicator-lcc' ).append(
-				$( '<a>' ).attr( { href: '#', role: 'button', title: says } ).text( 'Licences' ).on( 'click', go )
+				$badge.on( 'click', go )
 			).appendTo( $( '.mw-indicators' ).first() );
 		}
 		$( mw.util.addPortletLink( 'p-tb', '#', 'Check licences', 't-lcc-check', says ) ).on( 'click', go );
 		function runCheck() {
 			$bar.text( 'Checking the licences of ' + titles.length + ' files…' );
-			checkFiles( titles ).then( function ( found ) {
+			$badge.text( 'Checking\u2026 0/' + titles.length );
+			mw.notify( 'Checking the licences of the ' + files( titles.length ) + ' on this page. ' +
+				'It takes a few seconds and changes nothing.', { tag: 'lcc' } );
+			checkFiles( titles, function ( read ) {
+				$badge.text( 'Checking\u2026 ' + read + '/' + titles.length );
+			} ).then( function ( found ) {
 				var flagged = titles.filter( function ( t ) {
 					return found[ t ] && found[ t ].length;
 				} );
 				flagged.forEach( function ( t ) {
 					var $box = $( byTitle[ t ] ).addClass( 'lcc-flagged' ),
 						$text = $box.find( '.gallerytext' ).first();
+					flaggedBoxes.push( byTitle[ t ] );
 					$( '<a>' ).addClass( 'lcc-badge' ).attr( {
 						href: mw.util.getUrl( t ),
 						title: findingsText( found[ t ] ) + ' The file page shows the note and what to check.'
@@ -1393,9 +1420,20 @@
 				} );
 				$bar.empty();
 				if ( !flagged.length ) {
+					$badge.text( 'None of ' + titles.length );
 					$bar.text( 'None of these ' + titles.length + ' files has anything on its page against its licence.' );
+					mw.notify( 'None of the ' + files( titles.length ) + ' on this page has anything on its ' +
+						'page against its licence.', { tag: 'lcc', autoHideSeconds: 'long' } );
 					return;
 				}
+				$badge.text( flagged.length + ' of ' + titles.length + ' marked' );
+				mw.notify( files( flagged.length ) + ' of the ' + titles.length + ' on this page ' +
+					( flagged.length === 1 ? 'has' : 'have' ) + ' something on ' +
+					( flagged.length === 1 ? 'its page against its' : 'their page against their' ) +
+					' licence, outlined and marked Licence. The note on ' +
+					( flagged.length === 1 ? 'its page says' : 'their pages says' ) + ' what to check.',
+				{ tag: 'lcc', autoHideSeconds: 'long' } );
+				reveal();
 				var $gallery = $boxes.first().closest( 'ul.gallery' ),
 					$only = $( '<a>' ).attr( { href: '#', role: 'button' } ).text( 'Show only these' );
 				$only.on( 'click', function ( ev ) {
@@ -1404,12 +1442,16 @@
 					$only.text( $gallery.hasClass( 'lcc-only' ) ? 'Show all' : 'Show only these' );
 				} );
 				$bar.append(
-					document.createTextNode( flagged.length + ' of these ' + titles.length + ' files have ' +
-						'something on their page against their licence, marked Licence. ' ),
+					document.createTextNode( flagged.length + ' of these ' + titles.length + ' files ' +
+						( flagged.length === 1 ? 'has something on its page against its' :
+							'have something on their page against their' ) + ' licence, marked Licence. ' ),
 					$only
 				);
 			}, function ( code ) {
+				$badge.text( 'Check failed' );
 				$bar.text( 'The check could not finish (' + ( code || 'no answer' ) + ').' );
+				mw.notify( 'The licence check could not finish (' + ( code || 'no answer' ) + ').',
+					{ tag: 'lcc', type: 'error' } );
 			} );
 		}
 	}
@@ -1417,7 +1459,7 @@
 	function start() {
 		if ( mw.config.get( 'wgNamespaceNumber' ) === 14 && mw.config.get( 'wgAction' ) === 'view' &&
 			document.getElementById( 'mw-category-media' ) ) {
-			mw.loader.using( [ 'mediawiki.api', 'mediawiki.util' ] ).then( startCategory );
+			mw.loader.using( [ 'mediawiki.api', 'mediawiki.util', 'mediawiki.notification' ] ).then( startCategory );
 			return;
 		}
 		// An old revision shows the licences the page had then, while the file

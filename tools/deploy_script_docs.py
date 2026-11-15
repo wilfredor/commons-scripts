@@ -1058,7 +1058,7 @@ It works the same in every interface language, because it reads the licences fro
 
 == On a category page ==
 
-On a category page, '''Licences''' by the title, '''Check licences''' in the Tools menu or '''Check the licences of these files''' above the files checks every file the page shows, up to two hundred, and marks with '''Licence''' each one whose page would show the note, its reasons in the tooltip of the mark. '''Show only these''' hides the others. It runs only when pressed, since checking the files of a category page takes about twenty requests.
+On a category page, '''Check licences''', by the title or in the Tools menu, or '''Check the licences of these files''' above the files, checks every file the page shows, up to two hundred. It takes a few seconds and changes nothing. The button counts the files as it reads them, then says how many it marked, a message of the wiki says the same, and the page goes to the first file marked: each file whose page would show the note is outlined and marked '''Licence''', with its reasons in the tooltip of the mark, and its own page shows the note and what to check. '''Show only these''' hides the others. It runs only when pressed, since checking the files of a category page takes about twenty requests.
 
 A category page shows no licence box, so there the licences are read off the names of the licence templates, ''or later'' templates such as {{tl|Cc-by-sa-2.0+}} included. On 525 files, the check of a category and the note of the file page agreed on every file.
 

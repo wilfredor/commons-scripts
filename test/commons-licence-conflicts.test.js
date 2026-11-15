@@ -675,7 +675,13 @@ t( 'a category page reads the licences off the names of the templates, and check
 	// all three running the same check, once.
 	assert.ok( /attr\( 'id', 'mw-indicator-lcc' \)/.test( code ) );
 	assert.ok( /addPortletLink\( 'p-tb', '#', 'Check licences', 't-lcc-check', says \) \)\.on\( 'click', go \)/.test( code ) );
-	assert.ok( /if \( !started \) \{\s*started = true;\s*runCheck\(\);/.test( code ) );
+	assert.ok( /if \( started \) \{\s*reveal\(\);\s*return;\s*\}\s*started = true;\s*runCheck\(\);/.test( code ),
+		'run once; a second press goes to what was found' );
+	// The answer is shown where it was asked for: on the badge, with its
+	// progress, and in a message of the wiki.
+	assert.ok( /\.text\( 'Check licences' \)/.test( code ) );
+	assert.ok( /checkFiles\( titles, function \( read \) \{\s*\$badge\.text\(/.test( code ) );
+	assert.ok( ( code.match( /mw\.notify\(/g ) || [] ).length >= 4, 'start, none, found, failed' );
 	assert.ok( ( code.match( /i \+= 50/g ) || [] ).length >= 3, 'pages, entities and users fifty at a time' );
 	assert.ok( /prop: 'imageinfo\|templates'/.test( code ) );
 	assert.ok( /'\.lcc-only li\.gallerybox:not\(\.lcc-flagged\)\{display:none\}'/.test( code ) );
