@@ -500,7 +500,8 @@ t( 'each group says what to check next, and where the answer is', function () {
 		'for an agency and for own work' );
 	// Under a marked thumbnail of a category page: the same actions, for that
 	// file, with what to check first in their tooltips.
-	assert.ok( /nextSteps\( found\[ t \] \)\.forEach\( function \( step \) \{\s*\$acts\.append\( stepButton\( step, t \) \);/.test( code ) );
+	assert.ok( ( code.match( /nextSteps\( done\[ t \] \)\.forEach\( function \( step \) \{\s*\$acts\.append\( stepButton\( step, t \) \);/g ) || [] ).length === 2,
+		'under a marked thumbnail and in the list' );
 	assert.ok( /return nominateButton\( page \)\.attr\( 'title', 'Check first the source/.test( code ) );
 	assert.ok( /return noPermissionButton\( page, WHY\[ step \] \)\.attr\( 'title'/.test( code ) );
 	assert.ok( /return link\( page, 'History', \{ action: 'history' \} \)/.test( code ) );
@@ -682,16 +683,109 @@ t( 'a category page reads the licences off the names of the templates, and check
 	// all three running the same check, once.
 	assert.ok( /attr\( 'id', 'mw-indicator-lcc' \)/.test( code ) );
 	assert.ok( /addPortletLink\( 'p-tb', '#', 'Check licences', 't-lcc-check', says \) \)\.on\( 'click', go \)/.test( code ) );
-	assert.ok( /if \( started \) \{\s*reveal\(\);\s*return;\s*\}\s*started = true;\s*runCheck\(\);/.test( code ),
+	assert.ok( /if \( running \) \{\s*return;\s*\}\s*if \( checked >= 0 \) \{\s*\$bar\[ 0 \]\.scrollIntoView/.test( code ),
 		'run once; a second press goes to what was found' );
 	// The answer is shown where it was asked for: on the badge, with its
 	// progress, and in a message of the wiki.
 	assert.ok( /\.text\( 'Check licences' \)/.test( code ) );
-	assert.ok( /checkFiles\( titles, function \( read \) \{\s*\$badge\.text\(/.test( code ) );
-	assert.ok( ( code.match( /mw\.notify\(/g ) || [] ).length >= 4, 'start, none, found, failed' );
+	assert.ok( /checkFiles\( todo, function \( read \) \{\s*\$badge\.text\(/.test( code ) );
+	assert.ok( ( code.match( /mw\.notify\(/g ) || [] ).length >= 3, 'start, answer, failure' );
 	assert.ok( ( code.match( /i \+= 50/g ) || [] ).length >= 3, 'pages, entities and users fifty at a time' );
 	assert.ok( /prop: 'imageinfo\|templates'/.test( code ) );
 	assert.ok( /'\.lcc-only li\.gallerybox:not\(\.lcc-flagged\)\{display:none\}'/.test( code ) );
+} );
+
+t( 'a category check goes down its subcategories, each once, up to a cap, and lists what it finds', function () {
+	// A promise that answers at once, so that the walk can be followed here.
+	function now( value ) {
+		return { then: function ( f ) {
+			return f( value );
+		} };
+	}
+	var tree = {
+			'Category:Root': { files: [ 'File:A.jpg', 'File:B.jpg' ], subcats: [ 'Category:S1', 'Category:S2' ] },
+			'Category:S1': { files: [ 'File:C.jpg', 'File:A.jpg' ], subcats: [ 'Category:Root' ] },
+			'Category:S2': { files: [ 'File:D.jpg' ], subcats: [ 'Category:S3' ] },
+			'Category:S3': { files: [ 'File:E.jpg' ], subcats: [] }
+		},
+		asked = [];
+	function members( cat, room ) {
+		asked.push( cat + ' ' + room );
+		return now( tree[ cat ] );
+	}
+	function names( walk ) {
+		return walk.files.map( function ( f ) {
+			return f.title.replace( /^File:|\.jpg$/g, '' ) + '<' + f.category.replace( /^Category:/, '' );
+		} ).join( ' ' );
+	}
+	var w0 = lib.walkCategories( 'Category:Root', 0, 1000, members );
+	assert.strictEqual( names( w0 ), 'A<Root B<Root' );
+	assert.strictEqual( w0.categories, 1 );
+	assert.strictEqual( w0.deeper, true, 'there is more below' );
+	assert.strictEqual( w0.capped, false );
+	var w1 = lib.walkCategories( 'Category:Root', 1, 1000, members );
+	assert.strictEqual( names( w1 ), 'A<Root B<Root C<S1 D<S2', 'A again in S1 is not counted twice' );
+	assert.strictEqual( w1.categories, 3 );
+	asked.length = 0;
+	var w2 = lib.walkCategories( 'Category:Root', 2, 1000, members );
+	assert.strictEqual( names( w2 ), 'A<Root B<Root C<S1 D<S2 E<S3' );
+	assert.strictEqual( w2.categories, 4, 'Root, met again under S1, is not read twice' );
+	assert.strictEqual( w2.deeper, false );
+	assert.deepStrictEqual( asked, [ 'Category:Root 1000', 'Category:S1 998', 'Category:S2 997', 'Category:S3 996' ] );
+	var capped = lib.walkCategories( 'Category:Root', 2, 3, members );
+	assert.strictEqual( names( capped ), 'A<Root B<Root C<S1' );
+	assert.strictEqual( capped.capped, true );
+	// In the page: the whole category, not only the files shown, then one or
+	// two levels down on request, a thousand files at most; and a list.
+	var code = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-licence-conflicts.js' ), 'utf8' )
+		.replace( /\/\*[\s\S]*?\*\//g, '' ).replace( /\/\/[^\n]*/g, '' );
+	assert.ok( /CHECK_CAP = 1000/.test( code ) );
+	assert.ok( /walkCategories\( home, depth, CHECK_CAP, members \)/.test( code ) );
+	assert.ok( /list\( 'file', \{\} \)\.then\( function \(\) \{\s*return list\( 'subcat', \{\} \);/.test( code ) );
+	assert.ok( /'Also its subcategories' : 'Two levels down'/.test( code ) );
+	assert.ok( /\$\( '<ol>' \)\.addClass\( 'lcc-results noprint' \)/.test( code ) );
+	assert.ok( /\$results\.append\( row\( t \) \)/.test( code ) );
+	assert.ok( /iiurlwidth: 120/.test( code ) );
+	// No request may keep a check waiting for ever.
+	assert.ok( /WAIT = \{ timeout: 60000 \}/.test( code ) );
+	assert.ok( ( code.match( /, WAIT \)/g ) || [] ).length >= 5, 'pages, entities, users, members, Wikidata' );
+} );
+
+t( 'on a public domain page, a name in the copyright line and a government courtesy text are not claims', function () {
+	// The subcategories of Category:21st-century male diplomats of the United
+	// States, 15 November 2026: 532 of 1000 files were marked, 371 of them for
+	// "FREDDIE EVERETT", a State Department photographer.
+	function pd( embedded, credit ) {
+		return lib.findConflicts( {
+			licences: [ 'Public domain' ], author: 'U.S. Department of State',
+			credit: credit || 'https://www.state.gov/biographies/x', embedded: embedded
+		} );
+	}
+	assert.deepStrictEqual( pd( { Copyright: 'FREDDIE EVERETT' } ), [] );
+	assert.deepStrictEqual( pd( { Copyright: 'DEPARTMENT OF STATE' } ), [] );
+	assert.deepStrictEqual( pd( { Copyright: 'Credit: U.S. Senate Historical Office' } ), [] );
+	assert.deepStrictEqual( pd( { UsageTerms: 'Any attached photographs are provided by the U.S. Department of ' +
+		'Homeland Security as a courtesy and are for personal use only.' } ), [] );
+	assert.deepStrictEqual( pd( { Copyright: 'This photograph is provided by THE WHITE HOUSE as a courtesy and ' +
+		'may be printed by the subject(s) in the photograph for personal use only.' } ), [] );
+	assert.deepStrictEqual( pd( { UsageTerms: 'This official White House photograph is being made available only ' +
+		'for publication by news organizations and/or for personal use printing by the subject(s) of the photograph.' } ), [] );
+	assert.deepStrictEqual( pd( {}, 'This image was released by the United States Army with the ID 261011-A-DY454-4249 ' +
+		'(next). This tag does not indicate the copyright status of the attached work. A normal copyright tag is ' +
+		'still required. See Commons:Licensing.' ), [] );
+	// The copyrighted mark beside a bare name is what the software sets.
+	assert.deepStrictEqual( pd( { Copyright: 'FREDDIE EVERETT', Copyrighted: 'True' } ), [] );
+	assert.deepStrictEqual( summary( pd( { Copyright: '© 2026 Somebody', Copyrighted: 'True' } ) ),
+		[ 'file:Copyright', 'file:Copyrighted' ] );
+	// What does claim something is still raised.
+	assert.deepStrictEqual( summary( pd( { Copyright: 'Copyright 2024 John Smith' } ) ), [ 'file:Copyright' ] );
+	assert.deepStrictEqual( summary( pd( { Copyright: '© John Smith' } ) ), [ 'file:Copyright' ] );
+	assert.deepStrictEqual( summary( pd( { Copyright: 'John Smith, all rights reserved' } ) ), [ 'file:Copyright' ] );
+	assert.deepStrictEqual( summary( pd( {}, 'Credit & Copyright: Jane Doe' ) ), [ 'page:Credit' ] );
+	// Terms of use that are not a government's courtesy text are still raised.
+	assert.deepStrictEqual( summary( pd( { UsageTerms: 'You may not use, reuse, edit without express permission of copyright owner' } ) ),
+		[ 'file:UsageTerms' ] );
 } );
 
 console.log( '\n' + pass + ' assertion groups passed' );

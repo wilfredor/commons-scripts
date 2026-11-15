@@ -1058,7 +1058,11 @@ It works the same in every interface language, because it reads the licences fro
 
 == On a category page ==
 
-On a category page, '''Check licences''', by the title or in the Tools menu, or '''Check the licences of these files''' above the files, checks every file the page shows, up to two hundred. It takes a few seconds and changes nothing. The button counts the files as it reads them, then says how many it marked, a message of the wiki says the same, and the page goes to the first file marked: each file whose page would show the note is outlined and marked '''Licence''', with its reasons in the tooltip of the mark, and its own page shows the note and what to check. Under each file marked, the action that fits is offered as on its page, '''Nominate for deletion''', '''Tag as missing permission''', or its '''History''' when only the structured data disagrees, with what to check first in its tooltip, since the source of the file is not on the category page. '''Show only these''' hides the others. It runs only when pressed, since checking the files of a category page takes about twenty requests.
+On a category page, '''Check licences''', by the title or in the Tools menu, or '''Check the licences of the files in this category''' above the files, checks every file of the category, not only the two hundred the page shows. It takes a few seconds for every two hundred files and changes nothing. The button counts the files as it reads them and then says how many it marked, and a message of the wiki says the same.
+
+What it marks is listed above the files, each file with its thumbnail, its reasons and the action that fits: '''Nominate for deletion''', '''Tag as missing permission''', or its '''History''' when only the structured data disagrees, with what to check first in its tooltip, since the source of the file is not on the category page. The files of the page itself are also outlined and marked '''Licence''', and '''Show only the marked thumbnails''' hides the others.
+
+Then '''Also its subcategories''' and '''Two levels down''' check the files of the subcategories too, one or two levels down, up to a thousand files in all, a subcategory met twice being read once; each file listed says which subcategory it was found in. It runs only when pressed, since every two hundred files take about twenty requests.
 
 A category page shows no licence box, so there the licences are read off the names of the licence templates, ''or later'' templates such as {{tl|Cc-by-sa-2.0+}} included. On 525 files, the check of a category and the note of the file page agreed on every file.
 
@@ -1084,6 +1088,7 @@ A category page shows no licence box, so there the licences are read off the nam
 * The copyright line that a museum or an archive writes into its photograph of a public domain painting or document.
 * A photograph of a public domain work whose page also gives a licence for the photograph, so that structured data saying copyrighted is right.
 * A photographer named on a public domain page, which is the normal case for government photographs.
+* A name alone in the copyright line of a public domain file, where the cameras of government photographers write it, and the courtesy texts of the US government, the White House's and Homeland Security's. The copyrighted mark of the file counts only beside a line that claims something, and the sentences of the US military templates on the copyright status claim nothing. On the thousand files under ''21st-century male diplomats of the United States'', these had made 514 of 532 marks; the 18 left are each a real difference.
 * A version that the page's licence template gives. A template that gives several versions at once, such as CC BY-SA 3.0, 2.5, 2.0 and 1.0, shows only the first of them on the page, so the names of the templates are read too.
 * Structured data that gives fewer licences than the page, which is incomplete rather than contradictory.
 

@@ -118,6 +118,21 @@
 			String.fromCharCode( 0x24f ) + ']+', 'g' ),
 		COMBINING = new RegExp( '[' + String.fromCharCode( 0x300 ) + '-' +
 			String.fromCharCode( 0x36f ) + ']', 'g' ),
+		// What says that somebody keeps a copyright, rather than naming somebody.
+		CLAIM = /©|\(c\)|\bcopyright\b|\bcopr\b|all rights reserved/i,
+		// The courtesy text the US government puts in its photographs, which
+		// Commons does not take for a copyright claim: Homeland Security's and
+		// the White House's, 26 of the marks of the same check.
+		GOV_TERMS = /\bas a courtesy\b|official white house photograph/i,
+		// A sentence about copyright that claims nothing.
+		NOT_A_CLAIM = /[^.]*\bcopyright (?:status|tags?|templates?)\b[^.]*\.?/gi,
+		// How long one request may take before it is given up: a request that
+		// never answered left a check of a category at "Checking… 987/987" for
+		// good on 15 November 2026.
+		WAIT = { timeout: 60000 },
+		// The most files a check of a category reads, its subcategories included:
+		// about a hundred requests.
+		CHECK_CAP = 1000,
 		// Every version of the Creative Commons licences, for a template that
 		// gives one and the ones after it.
 		CC_VERSIONS = [ '1.0', '2.0', '2.5', '3.0', '4.0' ],
@@ -583,9 +598,19 @@
 			}
 			if ( pdOnly ) {
 				// A photographer's name on a public domain page is the normal
-				// case, a government photographer's say. A copyright line or
-				// terms of use are not.
-				if ( field === 'Copyright' || field === 'UsageTerms' || agency || RESERVED.test( text ) ) {
+				// case, a government photographer's say, and the copyright line
+				// of a camera often holds nothing but that name: checking the
+				// subcategories of Category:21st-century male diplomats of the
+				// United States on 15 November 2026, 371 of 532 marks were
+				// "FREDDIE EVERETT", a State Department photographer, and 23
+				// "DEPARTMENT OF STATE". So a copyright line counts when it
+				// claims something, and the courtesy text of a government is
+				// not a claim.
+				if ( !agency && GOV_TERMS.test( text ) ) {
+					return;
+				}
+				if ( agency || RESERVED.test( text ) || field === 'UsageTerms' ||
+					( field === 'Copyright' && CLAIM.test( text ) ) ) {
 					add( 'file', field, text, agency ? agencyNote : allPd );
 				}
 				return;
@@ -602,8 +627,13 @@
 				add( 'file', field, text, 'This page says own work by ' + author + ', but' );
 			}
 		} );
+		// The mark alone is often what a photographer's software sets with a
+		// bare name, as in the same check; it counts beside a line that claims.
 		if ( pdOnly && !reproduction && !facts.exifDisowned &&
-			/^\s*true\s*$/i.test( String( embedded.Copyrighted || '' ) ) ) {
+			/^\s*true\s*$/i.test( String( embedded.Copyrighted || '' ) ) &&
+			out.some( function ( f ) {
+				return f.source === 'file';
+			} ) ) {
 			add( 'file', 'Copyrighted', 'True', allPd );
 		}
 
@@ -613,8 +643,13 @@
 			if ( !text ) {
 				return;
 			}
+			// "This tag does not indicate the copyright status of the attached
+			// work. A normal copyright tag is still required.", which the US
+			// military templates put in the source line, is not a claim either:
+			// 89 of the marks of the same check.
 			var agency = agencyIn( text ),
-				claim = /©|\(c\)|\bcopyright\b/i.test( text ) && !isLicenceStatement( text );
+				claim = CLAIM.test( text.replace( NOT_A_CLAIM, ' ' ) ) &&
+					!isLicenceStatement( text );
 			if ( agency ) {
 				add( 'page', pair[ 0 ], text, agencyNote );
 			} else if ( pdOnly && claim ) {
@@ -819,6 +854,62 @@
 		} ).join( ' ' );
 	}
 
+	/**
+	 * The files of a category and, down to `depth` levels, of its
+	 * subcategories, each once and with the category it was found in, at most
+	 * `cap` of them. A category met again, as Commons trees loop, is not read
+	 * twice.
+	 *
+	 * Asked for on 2026-11-15: the check of a category should go down into its
+	 * subcategories. The cap keeps a tree of thousands of files from turning
+	 * into hundreds of requests.
+	 *
+	 * @param {string} root
+	 * @param {number} depth 0 for the category alone
+	 * @param {number} cap
+	 * @param {Function} members Called with a category and how many files
+	 *  there is still room for; returns a promise of { files, subcats }
+	 * @return {Object} A promise, of the kind members gives, of { files:
+	 *  [ { title, category } ], categories, capped, deeper }
+	 */
+	function walkCategories( root, depth, cap, members ) {
+		var files = [],
+			seenFiles = {},
+			seenCats = {},
+			read = 0;
+		seenCats[ root ] = true;
+		function level( queue, d ) {
+			var below = [];
+			function one( i ) {
+				if ( i >= queue.length || files.length >= cap ) {
+					if ( d < depth && below.length && files.length < cap ) {
+						return level( below, d + 1 );
+					}
+					return { files: files, categories: read, capped: files.length >= cap,
+						deeper: below.length > 0 };
+				}
+				return members( queue[ i ], cap - files.length ).then( function ( m ) {
+					read++;
+					( m.files || [] ).forEach( function ( title ) {
+						if ( !seenFiles[ title ] && files.length < cap ) {
+							seenFiles[ title ] = true;
+							files.push( { title: title, category: queue[ i ] } );
+						}
+					} );
+					( m.subcats || [] ).forEach( function ( cat ) {
+						if ( !seenCats[ cat ] ) {
+							seenCats[ cat ] = true;
+							below.push( cat );
+						}
+					} );
+					return one( i + 1 );
+				} );
+			}
+			return one( 0 );
+		}
+		return level( [ root ], 0 );
+	}
+
 	if ( typeof module !== 'undefined' && module.exports ) {
 		module.exports = {
 			nextSteps: nextSteps,
@@ -829,6 +920,7 @@
 			infoFacts: infoFacts,
 			lineText: lineText,
 			findingsText: findingsText,
+			walkCategories: walkCategories,
 			needsTemplates: needsTemplates,
 			plain: plain,
 			flatValue: flatValue,
@@ -913,7 +1005,7 @@
 				return wikidata.get( {
 					action: 'wbgetentities', ids: ids.join( '|' ), props: 'labels|claims',
 					languages: 'en', formatversion: 2
-				} ).then( function ( data ) {
+				}, WAIT ).then( function ( data ) {
 					ids.forEach( function ( q ) {
 						var e = ( data && data.entities && data.entities[ q ] ) || {},
 							label = e.labels && e.labels.en && e.labels.en.value,
@@ -1230,6 +1322,17 @@
 
 	/* --------------------------------------------------------- category */
 
+	/** The thumbnail of each file read, for the list of a category check. */
+	function thumbsOf( pages ) {
+		var thumbs = {};
+		Object.keys( pages ).forEach( function ( t ) {
+			if ( pages[ t ].info && pages[ t ].info.thumburl ) {
+				thumbs[ t ] = pages[ t ].info.thumburl;
+			}
+		} );
+		return thumbs;
+	}
+
 	/**
 	 * Everything findConflicts() needs for the files of a category page, read
 	 * fifty at a time: their metadata and templates, their structured data,
@@ -1238,7 +1341,8 @@
 	 *
 	 * @param {string[]} titles
 	 * @param {Function} [progress] Called with how many files have been read
-	 * @return {jQuery.Promise} Resolves to { title: findings }
+	 * @return {jQuery.Promise} Resolves to { findings: { title: findings },
+	 *  thumbs: { title: url } }
 	 */
 	function checkFiles( titles, progress ) {
 		var api = new mw.Api(),
@@ -1262,12 +1366,12 @@
 		function askPages( chunk ) {
 			var params = {
 				action: 'query', titles: chunk.join( '|' ), prop: 'imageinfo|templates',
-				iiprop: 'extmetadata|commonmetadata|user', iimetadataversion: 'latest',
+				iiprop: 'extmetadata|commonmetadata|user|url', iiurlwidth: 120, iimetadataversion: 'latest',
 				iiextmetadatalanguage: 'en', iiextmetadatafilter: 'Artist|Credit',
 				tlnamespace: 10, tllimit: 'max', formatversion: 2
 			};
 			function next( cont ) {
-				return api.get( $.extend( {}, params, cont ) ).then( function ( d ) {
+				return api.get( $.extend( {}, params, cont ), WAIT ).then( function ( d ) {
 					( ( d.query || {} ).pages || [] ).forEach( function ( p ) {
 						var page = pages[ p.title ] || ( pages[ p.title ] = { pageid: p.pageid, templates: [] } );
 						if ( p.imageinfo && p.imageinfo[ 0 ] ) {
@@ -1300,7 +1404,7 @@
 				idChunks.push( ids.slice( i, i + 50 ) );
 			}
 			return each( idChunks, function ( chunk ) {
-				return api.get( { action: 'wbgetentities', ids: chunk.join( '|' ), props: 'claims', formatversion: 2 } )
+				return api.get( { action: 'wbgetentities', ids: chunk.join( '|' ), props: 'claims', formatversion: 2 }, WAIT )
 					.then( function ( d ) {
 						$.extend( entities, ( d && d.entities ) || {} );
 					} );
@@ -1343,7 +1447,7 @@
 				}
 			} );
 			if ( !askUsers.length ) {
-				return found;
+				return { findings: found, thumbs: thumbsOf( pages ) };
 			}
 			// The rights of the uploaders, only for the own work lines.
 			var trusted = {},
@@ -1352,7 +1456,7 @@
 				userChunks.push( askUsers.slice( i, i + 50 ) );
 			}
 			return each( userChunks, function ( chunk ) {
-				return api.get( { action: 'query', list: 'users', ususers: chunk.join( '|' ), usprop: 'rights', formatversion: 2 } )
+				return api.get( { action: 'query', list: 'users', ususers: chunk.join( '|' ), usprop: 'rights', formatversion: 2 }, WAIT )
 					.then( function ( d ) {
 						( ( d.query || {} ).users || [] ).forEach( function ( u ) {
 							trusted[ u.name ] = ( u.rights || [] ).indexOf( 'autopatrol' ) !== -1;
@@ -1365,36 +1469,47 @@
 						found[ t ] = findConflicts( facts[ t ] );
 					}
 				} );
-				return found;
+				return { findings: found, thumbs: thumbsOf( pages ) };
 			} );
 		} );
 	}
 
 	/**
-	 * On a category page, a line above its files that checks their licences
-	 * when it is pressed. Asked for on 2026-11-15: the note should be seen from
-	 * a category too. It is not run by itself, since a category page holds up
-	 * to two hundred files and checking them takes about twenty requests.
+	 * On a category page, a check of the licences of its files, started by a
+	 * badge by the title, by the Tools menu or by a line above the files.
+	 *
+	 * Asked for on 2026-11-15, one thing after another: that the note be seen
+	 * from a category; that it say where it was asked and not only far down
+	 * on one thumbnail; that it go down into the subcategories; and that what
+	 * it finds be a list rather than marks scattered over two hundred
+	 * thumbnails. So it reads every file of the category, not only the ones
+	 * the page shows, lists the ones it marks with their reasons and their
+	 * action, marks them on this page too, and then offers to go one or two
+	 * levels down, up to a thousand files. It runs only when pressed, since
+	 * two hundred files take about twenty requests.
 	 */
 	function startCategory() {
 		var $media = $( '#mw-category-media' ),
 			$boxes = $media.find( 'li.gallerybox' ),
-			titles = [],
-			byTitle = {};
+			home = String( mw.config.get( 'wgPageName' ) ).replace( /_/g, ' ' ),
+			byTitle = {},
+			shown = 0;
 		$boxes.each( function () {
 			var a = $( this ).find( 'a.galleryfilename' )[ 0 ] || $( this ).find( 'a[href*="/wiki/File:"]' )[ 0 ],
 				title = a && ( a.title || decodeURIComponent( a.pathname.replace( /^\/wiki\//, '' ) ).replace( /_/g, ' ' ) );
 			if ( title && /^File:/.test( title ) && !byTitle[ title ] ) {
-				titles.push( title );
 				byTitle[ title ] = this;
+				shown++;
 			}
 		} );
-		if ( !titles.length ) {
+		if ( !shown ) {
 			return;
 		}
 		mw.util.addCSS(
-			'.lcc-cat{margin:.4em 0 .6em}' +
+			'.lcc-cat{margin:.4em 0 .3em}' +
 			'.lcc-cat-run{font-weight:bold}' +
+			'.lcc-cat > a{margin-left:.6em}' +
+			'.lcc-cat > a.lcc-cat-run:first-child{margin-left:0}' +
 			'li.gallerybox.lcc-flagged{outline:2px solid var(--border-color-warning,#fc3);outline-offset:1px}' +
 			'.lcc-badge{display:inline-block;margin:0 .3em .2em 0;padding:0 .45em;border:1px solid ' +
 				'var(--border-color-warning,#fc3);border-radius:2px;background:' +
@@ -1403,41 +1518,46 @@
 			'.lcc-acts{margin:.2em 0 .1em;font-size:.85em}' +
 			'.lcc-acts a{margin-right:.6em}' +
 			'.lcc-acts .lcc-action{font-weight:bold}' +
+			'.lcc-results{list-style:none;margin:.2em 0 1em;padding:0}' +
+			'.lcc-results li{display:flex;gap:.8em;align-items:flex-start;margin:0;padding:.5em 0;' +
+				'border-top:1px solid var(--border-color-subtle,#c8ccd1)}' +
+			'.lcc-results li > a:first-child{flex:none;width:96px}' +
+			'.lcc-results img{display:block;max-width:96px;height:auto}' +
+			'.lcc-why{font-size:.9em;margin:.15em 0}' +
+			'.lcc-from{color:var(--color-subtle,#54595d);font-size:.85em}' +
 			'#mw-indicator-lcc a{display:inline-block;padding:0 .5em;border:1px solid ' +
 				'var(--border-color-warning,#fc3);border-radius:2px;background:' +
 				'var(--background-color-warning-subtle,#fef6e7);color:inherit;font-weight:bold;font-size:.9em}'
 		);
-		var $bar = $( '<div>' ).addClass( 'lcc-cat noprint' ),
+		var api = new mw.Api(),
+			$bar = $( '<div>' ).addClass( 'lcc-cat noprint' ),
+			$results = $( '<ol>' ).addClass( 'lcc-results noprint' ),
 			$run = $( '<a>' ).attr( { href: '#', role: 'button' } ).addClass( 'lcc-cat-run' )
-				.text( 'Check the licences of these ' + titles.length + ' files' ),
-			says = 'Look for the files on this page whose page or file says something against their ' +
+				.text( 'Check the licences of the files in this category' ),
+			says = 'Look for the files of this category whose page or file says something against their ' +
 				'licence. It changes nothing.',
-			started = false,
 			$badge = $( '<a>' ).attr( { href: '#', role: 'button', title: says } ).text( 'Check licences' ),
-			flaggedBoxes = [];
+			$gallery = $boxes.first().closest( 'ul.gallery' ),
+			done = {},
+			thumbs = {},
+			from = {},
+			running = false,
+			checked = -1;
 		function files( n ) {
 			return n === 1 ? '1 file' : n + ' files';
 		}
 		$bar.append( $run );
-		$boxes.first().closest( 'ul.gallery' ).before( $bar );
-		// Also by the title and in the Tools menu: the line above the files can
-		// be far down, under the subcategories, and on 2026-11-15 it was asked
-		// whether the check could be seen from a category page at all.
-		// What was found is shown where it was asked for, by the badge and in
-		// a message of the wiki, and not only above the files: on 2026-11-15 a
-		// press of the badge looked like nothing at all, the answer being two
-		// hundred files further down, on one thumbnail.
-		function reveal() {
-			( flaggedBoxes[ 0 ] || $bar[ 0 ] ).scrollIntoView( { block: 'center' } );
-		}
+		$gallery.before( $bar, $results );
 		function go( e ) {
 			e.preventDefault();
-			if ( started ) {
-				reveal();
+			if ( running ) {
 				return;
 			}
-			started = true;
-			runCheck();
+			if ( checked >= 0 ) {
+				$bar[ 0 ].scrollIntoView( { block: 'start' } );
+				return;
+			}
+			runCheck( 0 );
 		}
 		$run.on( 'click', go );
 		if ( $( '.mw-indicators' ).length ) {
@@ -1446,66 +1566,161 @@
 			).appendTo( $( '.mw-indicators' ).first() );
 		}
 		$( mw.util.addPortletLink( 'p-tb', '#', 'Check licences', 't-lcc-check', says ) ).on( 'click', go );
-		function runCheck() {
-			$bar.text( 'Checking the licences of ' + titles.length + ' files…' );
-			$badge.text( 'Checking\u2026 0/' + titles.length );
-			mw.notify( 'Checking the licences of the ' + files( titles.length ) + ' on this page. ' +
-				'It takes a few seconds and changes nothing.', { tag: 'lcc' } );
-			checkFiles( titles, function ( read ) {
-				$badge.text( 'Checking\u2026 ' + read + '/' + titles.length );
-			} ).then( function ( found ) {
-				var flagged = titles.filter( function ( t ) {
-					return found[ t ] && found[ t ].length;
-				} );
-				flagged.forEach( function ( t ) {
-					var $box = $( byTitle[ t ] ).addClass( 'lcc-flagged' ),
-						$text = $box.find( '.gallerytext' ).first();
-					flaggedBoxes.push( byTitle[ t ] );
-					$( '<a>' ).addClass( 'lcc-badge' ).attr( {
-						href: mw.util.getUrl( t ),
-						title: findingsText( found[ t ] ) + ' The file page shows the note and what to check.'
-					} ).text( 'Licence' ).prependTo( $text.length ? $text : $box );
-					var $acts = $( '<div>' ).addClass( 'lcc-acts noprint' );
-					nextSteps( found[ t ] ).forEach( function ( step ) {
-						$acts.append( stepButton( step, t ) );
+
+		// The files of one category, as many as there is room for, and all its
+		// subcategories.
+		function members( cat, room ) {
+			var out = { files: [], subcats: [] };
+			function list( type, cont ) {
+				return api.get( $.extend( {
+					action: 'query', list: 'categorymembers', cmtitle: cat, cmtype: type,
+					cmlimit: 'max', formatversion: 2
+				}, cont ), WAIT ).then( function ( d ) {
+					( ( d.query || {} ).categorymembers || [] ).forEach( function ( m ) {
+						( type === 'subcat' ? out.subcats : out.files ).push( m.title );
 					} );
-					$acts.appendTo( $text.length ? $text : $box );
+					if ( d.continue && ( type === 'subcat' || out.files.length < room ) ) {
+						return list( type, d.continue );
+					}
 				} );
-				$bar.empty();
-				if ( !flagged.length ) {
-					$badge.text( 'None of ' + titles.length );
-					$bar.text( 'None of these ' + titles.length + ' files has anything on its page against its licence.' );
-					mw.notify( 'None of the ' + files( titles.length ) + ' on this page has anything on its ' +
-						'page against its licence.', { tag: 'lcc', autoHideSeconds: 'long' } );
-					return;
-				}
-				$badge.text( flagged.length + ' of ' + titles.length + ' marked' );
-				mw.notify( files( flagged.length ) + ' of the ' + titles.length + ' on this page ' +
-					( flagged.length === 1 ? 'has' : 'have' ) + ' something on ' +
-					( flagged.length === 1 ? 'its page against its' : 'their page against their' ) +
-					' licence, outlined and marked Licence. The note on ' +
-					( flagged.length === 1 ? 'its page says' : 'their pages says' ) + ' what to check.',
-				{ tag: 'lcc', autoHideSeconds: 'long' } );
-				reveal();
-				var $gallery = $boxes.first().closest( 'ul.gallery' ),
-					$only = $( '<a>' ).attr( { href: '#', role: 'button' } ).text( 'Show only these' );
-				$only.on( 'click', function ( ev ) {
-					ev.preventDefault();
-					$gallery.toggleClass( 'lcc-only' );
-					$only.text( $gallery.hasClass( 'lcc-only' ) ? 'Show all' : 'Show only these' );
+			}
+			return list( 'file', {} ).then( function () {
+				return list( 'subcat', {} );
+			} ).then( function () {
+				return out;
+			} );
+		}
+
+		// A thumbnail of this page, outlined and marked, with its action.
+		function mark( t ) {
+			var $box = $( byTitle[ t ] ),
+				$text = $box.find( '.gallerytext' ).first(),
+				$acts = $( '<div>' ).addClass( 'lcc-acts noprint' );
+			if ( $box.hasClass( 'lcc-flagged' ) ) {
+				return;
+			}
+			$box.addClass( 'lcc-flagged' );
+			$( '<a>' ).addClass( 'lcc-badge' ).attr( {
+				href: mw.util.getUrl( t ),
+				title: findingsText( done[ t ] ) + ' The file page shows the note and what to check.'
+			} ).text( 'Licence' ).prependTo( $text.length ? $text : $box );
+			nextSteps( done[ t ] ).forEach( function ( step ) {
+				$acts.append( stepButton( step, t ) );
+			} );
+			$acts.appendTo( $text.length ? $text : $box );
+		}
+
+		// One line of the list: the thumbnail, the name, where it was found,
+		// the reasons and the action.
+		function row( t ) {
+			var $acts = $( '<div>' ).addClass( 'lcc-acts' ),
+				$name = $( '<div>' ).append(
+					$( '<a>' ).attr( 'href', mw.util.getUrl( t ) ).text( t.replace( /^File:/, '' ) ) );
+			if ( from[ t ] && from[ t ] !== home ) {
+				$name.append( $( '<span>' ).addClass( 'lcc-from' ).append(
+					document.createTextNode( ' in ' ), link( from[ t ], from[ t ].replace( /^Category:/, '' ) ) ) );
+			}
+			nextSteps( done[ t ] ).forEach( function ( step ) {
+				$acts.append( stepButton( step, t ) );
+			} );
+			return $( '<li>' ).append(
+				$( '<a>' ).attr( 'href', mw.util.getUrl( t ) ).append( thumbs[ t ] ?
+					$( '<img>' ).attr( { src: thumbs[ t ], alt: '', loading: 'lazy' } ) : '' ),
+				$( '<div>' ).append( $name, $( '<div>' ).addClass( 'lcc-why' ).text( findingsText( done[ t ] ) ), $acts )
+			);
+		}
+
+		function runCheck( depth ) {
+			running = true;
+			$badge.text( 'Listing…' );
+			$bar.text( depth ? 'Listing the files of the subcategories…' : 'Listing the files of this category…' );
+			mw.notify( 'Checking the licences of the files in this category' +
+				( depth ? ' and its subcategories, ' + ( depth === 1 ? 'one level' : 'two levels' ) + ' down' : '' ) +
+				'. It takes a few seconds for every two hundred files, and changes nothing.', { tag: 'lcc' } );
+			walkCategories( home, depth, CHECK_CAP, members ).then( function ( walk ) {
+				var todo = walk.files.map( function ( f ) {
+					from[ f.title ] = from[ f.title ] || f.category;
+					return f.title;
+				} ).filter( function ( t ) {
+					return !done[ t ];
 				} );
-				$bar.append(
-					document.createTextNode( flagged.length + ' of these ' + titles.length + ' files ' +
-						( flagged.length === 1 ? 'has something on its page against its' :
-							'have something on their page against their' ) + ' licence, marked Licence. ' ),
-					$only
-				);
+				$badge.text( 'Checking… 0/' + todo.length );
+				$bar.text( 'Checking the licences of ' + files( todo.length ) + '…' );
+				return checkFiles( todo, function ( read ) {
+					$badge.text( 'Checking… ' + read + '/' + todo.length );
+				} ).then( function ( res ) {
+					$.extend( done, res.findings );
+					$.extend( thumbs, res.thumbs );
+					todo.forEach( function ( t ) {
+						done[ t ] = done[ t ] || [];
+					} );
+					return walk;
+				} );
+			} ).then( function ( walk ) {
+				running = false;
+				checked = depth;
+				show( walk, depth );
 			}, function ( code ) {
+				running = false;
 				$badge.text( 'Check failed' );
 				$bar.text( 'The check could not finish (' + ( code || 'no answer' ) + ').' );
 				mw.notify( 'The licence check could not finish (' + ( code || 'no answer' ) + ').',
 					{ tag: 'lcc', type: 'error' } );
 			} );
+		}
+
+		function show( walk, depth ) {
+			var titles = walk.files.map( function ( f ) {
+					return f.title;
+				} ),
+				flagged = titles.filter( function ( t ) {
+					return done[ t ] && done[ t ].length;
+				} ),
+				where = depth ? 'in this category and its subcategories, ' +
+					( depth === 1 ? 'one level' : 'two levels' ) + ' down (' + walk.categories + ' categories)' :
+					'of this category',
+				said = 'Checked ' + ( walk.capped ? 'the first ' : '' ) + files( titles.length ) + ' ' + where + ': ' +
+					( !flagged.length ? 'none has anything on its page against its licence.' :
+						files( flagged.length ) + ( flagged.length === 1 ? ' has something on its page against its licence.' :
+							' have something on their page against their licence.' ) ) +
+					( walk.capped ? ' It stops at ' + CHECK_CAP + ' files; open a subcategory to check the rest there.' : '' );
+			flagged.forEach( function ( t ) {
+				if ( byTitle[ t ] ) {
+					mark( t );
+				}
+			} );
+			$badge.text( flagged.length ? flagged.length + ' of ' + titles.length + ' marked' : 'None of ' + titles.length );
+			$bar.empty().append( document.createTextNode( said ) );
+			if ( walk.deeper && depth < 2 && !walk.capped ) {
+				[ depth + 1, 2 ].filter( function ( d, k, all ) {
+					return all.indexOf( d ) === k;
+				} ).forEach( function ( d ) {
+					$bar.append( $( '<a>' ).attr( { href: '#', role: 'button' } ).addClass( 'lcc-cat-run' )
+						.text( d === 1 ? 'Also its subcategories' : 'Two levels down' ).on( 'click', function ( e ) {
+							e.preventDefault();
+							if ( !running ) {
+								runCheck( d );
+							}
+						} ) );
+				} );
+			}
+			if ( flagged.some( function ( t ) {
+				return byTitle[ t ];
+			} ) ) {
+				var $only = $( '<a>' ).attr( { href: '#', role: 'button' } ).text( 'Show only the marked thumbnails' );
+				$only.on( 'click', function ( ev ) {
+					ev.preventDefault();
+					$gallery.toggleClass( 'lcc-only' );
+					$only.text( $gallery.hasClass( 'lcc-only' ) ? 'Show all the thumbnails' : 'Show only the marked thumbnails' );
+				} );
+				$bar.append( $only );
+			}
+			$results.empty();
+			flagged.forEach( function ( t ) {
+				$results.append( row( t ) );
+			} );
+			mw.notify( said, { tag: 'lcc', autoHideSeconds: 'long' } );
+			$bar[ 0 ].scrollIntoView( { block: 'start' } );
 		}
 	}
 
