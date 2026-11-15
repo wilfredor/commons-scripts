@@ -500,8 +500,8 @@ t( 'each group says what to check next, and where the answer is', function () {
 		'for an agency and for own work' );
 	// Under a marked thumbnail of a category page: the same actions, for that
 	// file, with what to check first in their tooltips.
-	assert.ok( ( code.match( /nextSteps\( done\[ t \] \)\.forEach\( function \( step \) \{\s*\$acts\.append\( stepButton\( step, t \) \);/g ) || [] ).length === 2,
-		'under a marked thumbnail and in the list' );
+	assert.ok( ( code.match( /nextSteps\( done\[ t \] \)\.forEach\( function \( step, k \) \{\s*\$acts\.append\( k \? [\s\S]*?stepButton\( step, t \) \);/g ) || [] ).length === 2,
+		'under a marked thumbnail and in the table' );
 	assert.ok( /return nominateButton\( page \)\.attr\( 'title', 'Check first the source/.test( code ) );
 	assert.ok( /return noPermissionButton\( page, WHY\[ step \] \)\.attr\( 'title'/.test( code ) );
 	assert.ok( /return link\( page, 'History', \{ action: 'history' \} \)/.test( code ) );
@@ -678,21 +678,29 @@ t( 'a category page reads the licences off the names of the templates, and check
 		path.join( __dirname, '..', 'src', 'commons-licence-conflicts.js' ), 'utf8' )
 		.replace( /\/\*[\s\S]*?\*\//g, '' ).replace( /\/\/[^\n]*/g, '' );
 	assert.ok( /wgNamespaceNumber' \) === 14/.test( code ) );
-	assert.ok( /\$run\.on\( 'click', go \)/.test( code ), 'run on request' );
-	// Found from the top of the page too: by the title and in the Tools menu,
-	// all three running the same check, once.
+	// On every category page, files of its own or not, from the Tools menu or
+	// a plain link by the title, which open a panel at the top of the page.
+	assert.ok( !/mw-category-media' \) \) \{\s*mw\.loader\.using/.test( code ), 'not only where there are files' );
 	assert.ok( /attr\( 'id', 'mw-indicator-lcc' \)/.test( code ) );
-	assert.ok( /addPortletLink\( 'p-tb', '#', 'Check licences', 't-lcc-check', says \) \)\.on\( 'click', go \)/.test( code ) );
-	assert.ok( /if \( running \) \{\s*return;\s*\}\s*if \( checked >= 0 \) \{\s*\$bar\[ 0 \]\.scrollIntoView/.test( code ),
-		'run once; a second press goes to what was found' );
-	// The answer is shown where it was asked for: on the badge, with its
-	// progress, and in a message of the wiki.
-	assert.ok( /\.text\( 'Check licences' \)/.test( code ) );
-	assert.ok( /checkFiles\( todo, function \( read \) \{\s*\$badge\.text\(/.test( code ) );
-	assert.ok( ( code.match( /mw\.notify\(/g ) || [] ).length >= 3, 'start, answer, failure' );
+	assert.ok( /addPortletLink\( 'p-tb', '#', 'Check licences', 't-lcc-check', says \) \)\.on\( 'click', open \)/.test( code ) );
+	assert.ok( /\$\( '#mw-content-text' \)\.prepend\( \$panel \)/.test( code ) );
+	// The depth is chosen before the check, the default by whether the
+	// category has files of its own.
+	assert.ok( /\$\( '<option>' \)\.val\( '2' \)/.test( code ) && /\.val\( hasFiles \? '0' : '1' \)/.test( code ) );
+	assert.ok( /runCheck\( Number\( \$select\.val\(\) \) \)/.test( code ) );
+	// The look of the wiki: Codex and a sortable wikitable, loaded when the
+	// panel is opened, and no colours of its own.
+	assert.ok( /mw\.loader\.using\( \[ 'codex-styles', 'jquery\.tablesorter' \] \)\.then\( build \)/.test( code ) );
+	assert.ok( /cdx-button cdx-button--action-progressive cdx-button--weight-primary/.test( code ) );
+	assert.ok( /'cdx-message cdx-message--block cdx-message--' \+ type/.test( code ) );
+	assert.ok( /addClass\( 'wikitable sortable lcc-table' \)/.test( code ) && /\$table\.tablesorter\(\)/.test( code ) );
+	assert.ok( !/lcc-badge|lcc-flagged|fef6e7/.test( code.slice( code.indexOf( 'function startCategory' ) ) ),
+		'no yellow badge or outline on a category page' );
+	// The progress and the answer in the panel.
+	assert.ok( /checkFiles\( todo, function \( read \) \{\s*progress\(/.test( code ) );
+	assert.ok( /\$answer\.append\( message\( flagged\.length \? 'warning' : 'success', said \) \)/.test( code ) );
 	assert.ok( ( code.match( /i \+= 50/g ) || [] ).length >= 3, 'pages, entities and users fifty at a time' );
 	assert.ok( /prop: 'imageinfo\|templates'/.test( code ) );
-	assert.ok( /'\.lcc-only li\.gallerybox:not\(\.lcc-flagged\)\{display:none\}'/.test( code ) );
 } );
 
 t( 'a category check goes down its subcategories, each once, up to a cap, and lists what it finds', function () {
@@ -743,9 +751,7 @@ t( 'a category check goes down its subcategories, each once, up to a cap, and li
 	assert.ok( /CHECK_CAP = 1000/.test( code ) );
 	assert.ok( /walkCategories\( home, depth, CHECK_CAP, members \)/.test( code ) );
 	assert.ok( /list\( 'file', \{\} \)\.then\( function \(\) \{\s*return list\( 'subcat', \{\} \);/.test( code ) );
-	assert.ok( /'Also its subcategories' : 'Two levels down'/.test( code ) );
-	assert.ok( /\$\( '<ol>' \)\.addClass\( 'lcc-results noprint' \)/.test( code ) );
-	assert.ok( /\$results\.append\( row\( t \) \)/.test( code ) );
+	assert.ok( /\$table = table\( flagged, depth \)/.test( code ) );
 	assert.ok( /iiurlwidth: 120/.test( code ) );
 	// No request may keep a check waiting for ever.
 	assert.ok( /WAIT = \{ timeout: 60000 \}/.test( code ) );

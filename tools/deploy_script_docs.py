@@ -1058,11 +1058,9 @@ It works the same in every interface language, because it reads the licences fro
 
 == On a category page ==
 
-On a category page, '''Check licences''', by the title or in the Tools menu, or '''Check the licences of the files in this category''' above the files, checks every file of the category, not only the two hundred the page shows. It takes a few seconds for every two hundred files and changes nothing. The button counts the files as it reads them and then says how many it marked, and a message of the wiki says the same.
+On a category page, '''Check licences''', by the title or in the Tools menu, opens a panel at the top of the page. It checks the files of the category, or those of its subcategories too, one or two levels down, as chosen before pressing '''Check''', up to a thousand files; on a category with no files of its own it starts with its subcategories. It takes a few seconds for every two hundred files, shows how far it has got, and changes nothing.
 
-What it marks is listed above the files, each file with its thumbnail, its reasons and the action that fits: '''Nominate for deletion''', '''Tag as missing permission''', or its '''History''' when only the structured data disagrees, with what to check first in its tooltip, since the source of the file is not on the category page. The files of the page itself are also outlined and marked '''Licence''', and '''Show only the marked thumbnails''' hides the others.
-
-Then '''Also its subcategories''' and '''Two levels down''' check the files of the subcategories too, one or two levels down, up to a thousand files in all, a subcategory met twice being read once; each file listed says which subcategory it was found in. It runs only when pressed, since every two hundred files take about twenty requests.
+The answer is a message of the wiki and a sortable table of the files it marked, each one with its thumbnail, the subcategory it was found in, what disagrees with its licence and the action that fits: '''Nominate for deletion''', '''Tag as missing permission''', or its '''History''' when only the structured data disagrees. The source of a file is not on the category page, so the tooltip of each action says what to check first. The files shown on the page itself also get a line under their thumbnail.
 
 A category page shows no licence box, so there the licences are read off the names of the licence templates, ''or later'' templates such as {{tl|Cc-by-sa-2.0+}} included. On 525 files, the check of a category and the note of the file page agreed on every file.
 

@@ -1475,97 +1475,119 @@
 	}
 
 	/**
-	 * On a category page, a check of the licences of its files, started by a
-	 * badge by the title, by the Tools menu or by a line above the files.
+	 * On a category page, a check of the licences of its files and, as deep as
+	 * asked, of its subcategories, in a panel at the top of the page opened
+	 * from the Tools menu or from a link by the title.
 	 *
 	 * Asked for on 2026-11-15, one thing after another: that the note be seen
-	 * from a category; that it say where it was asked and not only far down
-	 * on one thumbnail; that it go down into the subcategories; and that what
-	 * it finds be a list rather than marks scattered over two hundred
-	 * thumbnails. So it reads every file of the category, not only the ones
-	 * the page shows, lists the ones it marks with their reasons and their
-	 * action, marks them on this page too, and then offers to go one or two
-	 * levels down, up to a thousand files. It runs only when pressed, since
-	 * two hundred files take about twenty requests.
+	 * from a category; that it answer where it was asked; that it go down into
+	 * the subcategories; that what it finds be a list. Then: that the depth be
+	 * chosen before the check, that it be offered on a category with no files
+	 * of its own, that it look like the rest of the wiki, and that its answer
+	 * be seen. So the panel opens at the top of the page and holds everything:
+	 * the depth, the button, the progress, the answer in a message box of the
+	 * wiki and a sortable table of what was found. It uses the Codex styles and
+	 * a wikitable, and marks the thumbnails of the page with a line of text. It
+	 * runs only when asked, since two hundred files take about twenty requests.
 	 */
 	function startCategory() {
-		var $media = $( '#mw-category-media' ),
-			$boxes = $media.find( 'li.gallerybox' ),
-			home = String( mw.config.get( 'wgPageName' ) ).replace( /_/g, ' ' ),
-			byTitle = {},
-			shown = 0;
-		$boxes.each( function () {
+		var home = String( mw.config.get( 'wgPageName' ) ).replace( /_/g, ' ' ),
+			hasFiles = !!document.getElementById( 'mw-category-media' ),
+			byTitle = {};
+		$( '#mw-category-media li.gallerybox' ).each( function () {
 			var a = $( this ).find( 'a.galleryfilename' )[ 0 ] || $( this ).find( 'a[href*="/wiki/File:"]' )[ 0 ],
 				title = a && ( a.title || decodeURIComponent( a.pathname.replace( /^\/wiki\//, '' ) ).replace( /_/g, ' ' ) );
 			if ( title && /^File:/.test( title ) && !byTitle[ title ] ) {
 				byTitle[ title ] = this;
-				shown++;
 			}
 		} );
-		if ( !shown ) {
-			return;
-		}
-		mw.util.addCSS(
-			'.lcc-cat{margin:.4em 0 .3em}' +
-			'.lcc-cat-run{font-weight:bold}' +
-			'.lcc-cat > a{margin-left:.6em}' +
-			'.lcc-cat > a.lcc-cat-run:first-child{margin-left:0}' +
-			'li.gallerybox.lcc-flagged{outline:2px solid var(--border-color-warning,#fc3);outline-offset:1px}' +
-			'.lcc-badge{display:inline-block;margin:0 .3em .2em 0;padding:0 .45em;border:1px solid ' +
-				'var(--border-color-warning,#fc3);border-radius:2px;background:' +
-				'var(--background-color-warning-subtle,#fef6e7);color:inherit;font-size:.85em;font-weight:bold}' +
-			'.lcc-only li.gallerybox:not(.lcc-flagged){display:none}' +
-			'.lcc-acts{margin:.2em 0 .1em;font-size:.85em}' +
-			'.lcc-acts a{margin-right:.6em}' +
-			'.lcc-acts .lcc-action{font-weight:bold}' +
-			'.lcc-results{list-style:none;margin:.2em 0 1em;padding:0}' +
-			'.lcc-results li{display:flex;gap:.8em;align-items:flex-start;margin:0;padding:.5em 0;' +
-				'border-top:1px solid var(--border-color-subtle,#c8ccd1)}' +
-			'.lcc-results li > a:first-child{flex:none;width:96px}' +
-			'.lcc-results img{display:block;max-width:96px;height:auto}' +
-			'.lcc-why{font-size:.9em;margin:.15em 0}' +
-			'.lcc-from{color:var(--color-subtle,#54595d);font-size:.85em}' +
-			'#mw-indicator-lcc a{display:inline-block;padding:0 .5em;border:1px solid ' +
-				'var(--border-color-warning,#fc3);border-radius:2px;background:' +
-				'var(--background-color-warning-subtle,#fef6e7);color:inherit;font-weight:bold;font-size:.9em}'
-		);
 		var api = new mw.Api(),
-			$bar = $( '<div>' ).addClass( 'lcc-cat noprint' ),
-			$results = $( '<ol>' ).addClass( 'lcc-results noprint' ),
-			$run = $( '<a>' ).attr( { href: '#', role: 'button' } ).addClass( 'lcc-cat-run' )
-				.text( 'Check the licences of the files in this category' ),
 			says = 'Look for the files of this category whose page or file says something against their ' +
 				'licence. It changes nothing.',
-			$badge = $( '<a>' ).attr( { href: '#', role: 'button', title: says } ).text( 'Check licences' ),
-			$gallery = $boxes.first().closest( 'ul.gallery' ),
+			$panel = null,
+			$select, $check, $status, $answer,
 			done = {},
 			thumbs = {},
 			from = {},
-			running = false,
-			checked = -1;
+			running = false;
 		function files( n ) {
-			return n === 1 ? '1 file' : n + ' files';
+			return n === 1 ? '1 file' : n.toLocaleString( 'en' ) + ' files';
 		}
-		$bar.append( $run );
-		$gallery.before( $bar, $results );
-		function go( e ) {
+		function open( e ) {
 			e.preventDefault();
-			if ( running ) {
-				return;
-			}
-			if ( checked >= 0 ) {
-				$bar[ 0 ].scrollIntoView( { block: 'start' } );
-				return;
-			}
-			runCheck( 0 );
+			( $panel ? $.Deferred().resolve().promise() :
+				mw.loader.using( [ 'codex-styles', 'jquery.tablesorter' ] ).then( build ) ).then( function () {
+				$panel.show();
+				$panel[ 0 ].scrollIntoView( { block: 'start' } );
+			} );
 		}
-		$run.on( 'click', go );
 		if ( $( '.mw-indicators' ).length ) {
 			$( '<div>' ).addClass( 'mw-indicator noprint' ).attr( 'id', 'mw-indicator-lcc' ).append(
-				$badge.on( 'click', go )
+				$( '<a>' ).attr( { href: '#', role: 'button', title: says } ).text( 'Check licences' ).on( 'click', open )
 			).appendTo( $( '.mw-indicators' ).first() );
 		}
-		$( mw.util.addPortletLink( 'p-tb', '#', 'Check licences', 't-lcc-check', says ) ).on( 'click', go );
+		$( mw.util.addPortletLink( 'p-tb', '#', 'Check licences', 't-lcc-check', says ) ).on( 'click', open );
+
+		function message( type, text ) {
+			return $( '<div>' ).addClass( 'cdx-message cdx-message--block cdx-message--' + type )
+				.attr( 'role', type === 'error' ? 'alert' : 'status' ).append(
+					$( '<span>' ).addClass( 'cdx-message__icon' ),
+					$( '<div>' ).addClass( 'cdx-message__content' ).text( text ) );
+		}
+
+		function build() {
+			mw.util.addCSS(
+				'.lcc-panel{margin:0 0 1em;padding:.75em 1em;border:1px solid var(--border-color-subtle,#c8ccd1);' +
+					'border-radius:2px;background:var(--background-color-neutral-subtle,#f8f9fa)}' +
+				'.lcc-panel-controls{display:flex;flex-wrap:wrap;gap:.6em;align-items:center;margin:.6em 0 .2em}' +
+				'.lcc-status{display:flex;gap:.6em;align-items:center;margin:.5em 0}' +
+				'.lcc-status .cdx-progress-bar{width:12em}' +
+				'.lcc-panel .cdx-message{margin:.5em 0}' +
+				'.lcc-table{margin:.5em 0 0;width:100%}' +
+				'.lcc-table td{vertical-align:top}' +
+				'.lcc-table img{display:block;max-width:80px;height:auto;margin-bottom:.3em}' +
+				'.lcc-acts{font-size:.85em;color:var(--color-subtle,#54595d)}'
+			);
+			$select = $( '<select>' ).addClass( 'cdx-select' ).attr( 'id', 'lcc-depth' ).append(
+				$( '<option>' ).val( '0' ).text( 'The files of this category' ),
+				$( '<option>' ).val( '1' ).text( 'And of its subcategories' ),
+				$( '<option>' ).val( '2' ).text( 'And two levels of subcategories' )
+			).val( hasFiles ? '0' : '1' );
+			$check = $( '<button>' ).attr( 'type', 'button' )
+				.addClass( 'cdx-button cdx-button--action-progressive cdx-button--weight-primary' ).text( 'Check' );
+			$status = $( '<div>' ).addClass( 'lcc-status' ).hide();
+			$answer = $( '<div>' );
+			$panel = $( '<div>' ).addClass( 'lcc-panel noprint' ).append(
+				$( '<div>' ).append( $( '<strong>' ).text( 'Licence check. ' ), document.createTextNode( says +
+					' Up to ' + CHECK_CAP.toLocaleString( 'en' ) + ' files.' ) ),
+				$( '<div>' ).addClass( 'lcc-panel-controls' ).append(
+					$( '<label>' ).attr( 'for', 'lcc-depth' ).text( 'Check' ),
+					$select,
+					$check,
+					$( '<button>' ).attr( 'type', 'button' ).addClass( 'cdx-button cdx-button--weight-quiet' )
+						.text( 'Close' ).on( 'click', function () {
+							$panel.hide();
+						} )
+				),
+				$status,
+				$answer
+			).hide();
+			$check.on( 'click', function () {
+				if ( !running ) {
+					runCheck( Number( $select.val() ) );
+				}
+			} );
+			$( '#mw-content-text' ).prepend( $panel );
+		}
+
+		function progress( text ) {
+			$status.empty().append(
+				$( '<div>' ).addClass( 'cdx-progress-bar cdx-progress-bar--inline' )
+					.attr( { role: 'progressbar', 'aria-label': text } )
+					.append( $( '<div>' ).addClass( 'cdx-progress-bar__bar' ) ),
+				$( '<span>' ).text( text )
+			).show();
+		}
 
 		// The files of one category, as many as there is room for, and all its
 		// subcategories.
@@ -1591,52 +1613,54 @@
 			} );
 		}
 
-		// A thumbnail of this page, outlined and marked, with its action.
+		// Under a thumbnail of this page, one line of text with the action.
 		function mark( t ) {
 			var $box = $( byTitle[ t ] ),
 				$text = $box.find( '.gallerytext' ).first(),
-				$acts = $( '<div>' ).addClass( 'lcc-acts noprint' );
-			if ( $box.hasClass( 'lcc-flagged' ) ) {
+				$acts;
+			if ( !$box.length || $box.find( '.lcc-acts' ).length ) {
 				return;
 			}
-			$box.addClass( 'lcc-flagged' );
-			$( '<a>' ).addClass( 'lcc-badge' ).attr( {
-				href: mw.util.getUrl( t ),
-				title: findingsText( done[ t ] ) + ' The file page shows the note and what to check.'
-			} ).text( 'Licence' ).prependTo( $text.length ? $text : $box );
-			nextSteps( done[ t ] ).forEach( function ( step ) {
-				$acts.append( stepButton( step, t ) );
+			$acts = $( '<div>' ).addClass( 'lcc-acts noprint' ).attr( 'title', findingsText( done[ t ] ) )
+				.append( document.createTextNode( 'Licence: ' ) );
+			nextSteps( done[ t ] ).forEach( function ( step, k ) {
+				$acts.append( k ? document.createTextNode( ', ' ) : '', stepButton( step, t ) );
 			} );
 			$acts.appendTo( $text.length ? $text : $box );
 		}
 
-		// One line of the list: the thumbnail, the name, where it was found,
-		// the reasons and the action.
-		function row( t ) {
-			var $acts = $( '<div>' ).addClass( 'lcc-acts' ),
-				$name = $( '<div>' ).append(
-					$( '<a>' ).attr( 'href', mw.util.getUrl( t ) ).text( t.replace( /^File:/, '' ) ) );
-			if ( from[ t ] && from[ t ] !== home ) {
-				$name.append( $( '<span>' ).addClass( 'lcc-from' ).append(
-					document.createTextNode( ' in ' ), link( from[ t ], from[ t ].replace( /^Category:/, '' ) ) ) );
+		function table( flagged, depth ) {
+			var $head = $( '<tr>' ).append( $( '<th>' ).text( 'File' ) ),
+				$body = $( '<tbody>' );
+			if ( depth ) {
+				$head.append( $( '<th>' ).text( 'Found in' ) );
 			}
-			nextSteps( done[ t ] ).forEach( function ( step ) {
-				$acts.append( stepButton( step, t ) );
+			$head.append( $( '<th>' ).text( 'What disagrees with the licence' ),
+				$( '<th>' ).addClass( 'unsortable' ).text( 'Action' ) );
+			flagged.forEach( function ( t ) {
+				var $acts = $( '<td>' ),
+					$row = $( '<tr>' ).append( $( '<td>' ).append(
+						thumbs[ t ] ? $( '<a>' ).attr( 'href', mw.util.getUrl( t ) )
+							.append( $( '<img>' ).attr( { src: thumbs[ t ], alt: '', loading: 'lazy' } ) ) : '',
+						$( '<a>' ).attr( 'href', mw.util.getUrl( t ) ).text( t.replace( /^File:/, '' ) ) ) );
+				if ( depth ) {
+					$row.append( $( '<td>' ).append( from[ t ] === home ? document.createTextNode( 'this category' ) :
+						link( from[ t ], from[ t ].replace( /^Category:/, '' ) ) ) );
+				}
+				nextSteps( done[ t ] ).forEach( function ( step, k ) {
+					$acts.append( k ? $( '<br>' ) : '', stepButton( step, t ) );
+				} );
+				$body.append( $row.append( $( '<td>' ).text( findingsText( done[ t ] ) ), $acts ) );
 			} );
-			return $( '<li>' ).append(
-				$( '<a>' ).attr( 'href', mw.util.getUrl( t ) ).append( thumbs[ t ] ?
-					$( '<img>' ).attr( { src: thumbs[ t ], alt: '', loading: 'lazy' } ) : '' ),
-				$( '<div>' ).append( $name, $( '<div>' ).addClass( 'lcc-why' ).text( findingsText( done[ t ] ) ), $acts )
-			);
+			return $( '<table>' ).addClass( 'wikitable sortable lcc-table' )
+				.append( $( '<thead>' ).append( $head ), $body );
 		}
 
 		function runCheck( depth ) {
 			running = true;
-			$badge.text( 'Listing…' );
-			$bar.text( depth ? 'Listing the files of the subcategories…' : 'Listing the files of this category…' );
-			mw.notify( 'Checking the licences of the files in this category' +
-				( depth ? ' and its subcategories, ' + ( depth === 1 ? 'one level' : 'two levels' ) + ' down' : '' ) +
-				'. It takes a few seconds for every two hundred files, and changes nothing.', { tag: 'lcc' } );
+			$check.prop( 'disabled', true );
+			$answer.empty();
+			progress( 'Listing the files…' );
 			walkCategories( home, depth, CHECK_CAP, members ).then( function ( walk ) {
 				var todo = walk.files.map( function ( f ) {
 					from[ f.title ] = from[ f.title ] || f.category;
@@ -1644,10 +1668,9 @@
 				} ).filter( function ( t ) {
 					return !done[ t ];
 				} );
-				$badge.text( 'Checking… 0/' + todo.length );
-				$bar.text( 'Checking the licences of ' + files( todo.length ) + '…' );
+				progress( 'Checking ' + files( todo.length ) + '…' );
 				return checkFiles( todo, function ( read ) {
-					$badge.text( 'Checking… ' + read + '/' + todo.length );
+					progress( 'Checking ' + read + ' of ' + files( todo.length ) + '…' );
 				} ).then( function ( res ) {
 					$.extend( done, res.findings );
 					$.extend( thumbs, res.thumbs );
@@ -1657,76 +1680,51 @@
 					return walk;
 				} );
 			} ).then( function ( walk ) {
+				var titles = walk.files.map( function ( f ) {
+						return f.title;
+					} ),
+					flagged = titles.filter( function ( t ) {
+						return done[ t ] && done[ t ].length;
+					} ),
+					where = depth ? 'in this category and its subcategories, ' +
+						( depth === 1 ? 'one level' : 'two levels' ) + ' down (' + walk.categories + ' categories)' :
+						'of this category',
+					said = 'Checked ' + ( walk.capped ? 'the first ' : '' ) + files( titles.length ) + ' ' + where + ': ' +
+						( !flagged.length ? 'none has anything on its page against its licence.' :
+							files( flagged.length ) + ( flagged.length === 1 ?
+								' has something on its page against its licence.' :
+								' have something on their page against their licence.' ) ) +
+						( walk.capped ? ' The check stops at ' + CHECK_CAP.toLocaleString( 'en' ) +
+							' files; check a subcategory for the rest.' : '' ),
+					$table;
 				running = false;
-				checked = depth;
-				show( walk, depth );
+				$check.prop( 'disabled', false );
+				$status.hide();
+				$answer.append( message( flagged.length ? 'warning' : 'success', said ) );
+				if ( flagged.length ) {
+					$table = table( flagged, depth );
+					$answer.append( $table );
+					$table.tablesorter();
+				}
+				flagged.forEach( function ( t ) {
+					if ( byTitle[ t ] ) {
+						mark( t );
+					}
+				} );
+				mw.notify( said, { tag: 'lcc', autoHideSeconds: 'long' } );
 			}, function ( code ) {
 				running = false;
-				$badge.text( 'Check failed' );
-				$bar.text( 'The check could not finish (' + ( code || 'no answer' ) + ').' );
-				mw.notify( 'The licence check could not finish (' + ( code || 'no answer' ) + ').',
-					{ tag: 'lcc', type: 'error' } );
+				$check.prop( 'disabled', false );
+				$status.hide();
+				$answer.append( message( 'error', 'The check could not finish (' + ( code || 'no answer' ) + ').' ) );
 			} );
-		}
-
-		function show( walk, depth ) {
-			var titles = walk.files.map( function ( f ) {
-					return f.title;
-				} ),
-				flagged = titles.filter( function ( t ) {
-					return done[ t ] && done[ t ].length;
-				} ),
-				where = depth ? 'in this category and its subcategories, ' +
-					( depth === 1 ? 'one level' : 'two levels' ) + ' down (' + walk.categories + ' categories)' :
-					'of this category',
-				said = 'Checked ' + ( walk.capped ? 'the first ' : '' ) + files( titles.length ) + ' ' + where + ': ' +
-					( !flagged.length ? 'none has anything on its page against its licence.' :
-						files( flagged.length ) + ( flagged.length === 1 ? ' has something on its page against its licence.' :
-							' have something on their page against their licence.' ) ) +
-					( walk.capped ? ' It stops at ' + CHECK_CAP + ' files; open a subcategory to check the rest there.' : '' );
-			flagged.forEach( function ( t ) {
-				if ( byTitle[ t ] ) {
-					mark( t );
-				}
-			} );
-			$badge.text( flagged.length ? flagged.length + ' of ' + titles.length + ' marked' : 'None of ' + titles.length );
-			$bar.empty().append( document.createTextNode( said ) );
-			if ( walk.deeper && depth < 2 && !walk.capped ) {
-				[ depth + 1, 2 ].filter( function ( d, k, all ) {
-					return all.indexOf( d ) === k;
-				} ).forEach( function ( d ) {
-					$bar.append( $( '<a>' ).attr( { href: '#', role: 'button' } ).addClass( 'lcc-cat-run' )
-						.text( d === 1 ? 'Also its subcategories' : 'Two levels down' ).on( 'click', function ( e ) {
-							e.preventDefault();
-							if ( !running ) {
-								runCheck( d );
-							}
-						} ) );
-				} );
-			}
-			if ( flagged.some( function ( t ) {
-				return byTitle[ t ];
-			} ) ) {
-				var $only = $( '<a>' ).attr( { href: '#', role: 'button' } ).text( 'Show only the marked thumbnails' );
-				$only.on( 'click', function ( ev ) {
-					ev.preventDefault();
-					$gallery.toggleClass( 'lcc-only' );
-					$only.text( $gallery.hasClass( 'lcc-only' ) ? 'Show all the thumbnails' : 'Show only the marked thumbnails' );
-				} );
-				$bar.append( $only );
-			}
-			$results.empty();
-			flagged.forEach( function ( t ) {
-				$results.append( row( t ) );
-			} );
-			mw.notify( said, { tag: 'lcc', autoHideSeconds: 'long' } );
-			$bar[ 0 ].scrollIntoView( { block: 'start' } );
 		}
 	}
 
 	function start() {
-		if ( mw.config.get( 'wgNamespaceNumber' ) === 14 && mw.config.get( 'wgAction' ) === 'view' &&
-			document.getElementById( 'mw-category-media' ) ) {
+		// Every category page: one with no files of its own can still be checked
+		// through its subcategories.
+		if ( mw.config.get( 'wgNamespaceNumber' ) === 14 && mw.config.get( 'wgAction' ) === 'view' ) {
 			mw.loader.using( [ 'mediawiki.api', 'mediawiki.util', 'mediawiki.notification' ] ).then( startCategory );
 			return;
 		}
