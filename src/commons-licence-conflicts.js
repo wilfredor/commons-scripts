@@ -687,7 +687,9 @@
 				'var(--border-color-warning,#fc3);border-left-width:4px;border-radius:2px;' +
 				'background:var(--background-color-warning-subtle,#fef6e7);font-size:.92em}' +
 			'.lcc-note p{margin:.4em 0 0}' +
-			'.lcc-note ul{margin:.35em 0 .2em 1.4em}' +
+			// A class, because Commons pulls a list that follows a paragraph up by
+			// half a line with a rule that outweighs a plain .lcc-note ul.
+			'.lcc-note .lcc-lines{margin:.2em 0 .2em 1.4em}' +
 			'.lcc-note li{margin:0 0 .15em}' +
 			'.lcc-foot{margin-top:.4em;color:var(--color-subtle,#54595d);font-size:.92em}'
 		);
@@ -703,13 +705,14 @@
 			group.items.push( f );
 		} );
 		groups.forEach( function ( g ) {
-			var $list = $( '<ul>' );
+			var $list = $( '<ul>' ).addClass( 'lcc-lines' );
 			g.items.forEach( function ( f ) {
 				$list.append( sentence( f ) );
 			} );
 			$body.append( $( '<p>' ).text( g.note + ':' ), $list );
 		} );
-		var $note = $( '<div>' ).addClass( 'lcc-note' ).attr( 'role', 'note' ).append(
+		// noprint: a note for checking, not part of the page someone prints.
+		var $note = $( '<div>' ).addClass( 'lcc-note noprint' ).attr( 'role', 'note' ).append(
 			$( '<b>' ).text( 'What this page says against its licence' ),
 			$body,
 			$( '<div>' ).addClass( 'lcc-foot' ).append(
@@ -797,7 +800,10 @@
 	}
 
 	function start() {
+		// An old revision shows the licences the page had then, while the file
+		// and the structured data are today's, so the two are not compared.
 		if ( mw.config.get( 'wgNamespaceNumber' ) !== 6 || mw.config.get( 'wgAction' ) !== 'view' ||
+			mw.config.get( 'wgRevisionId' ) !== mw.config.get( 'wgCurRevisionId' ) ||
 			!document.getElementById( 'mw-imagepage-content' ) ) {
 			return;
 		}

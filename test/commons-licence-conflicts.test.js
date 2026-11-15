@@ -426,4 +426,21 @@ t( 'it only reads', function () {
 	assert.ok( !/\.html\(/.test( code ), 'no markup is built from what the page says' );
 } );
 
+t( 'it is drawn the same in every skin, and only for the page as it is now', function () {
+	var code = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-licence-conflicts.js' ), 'utf8' )
+		.replace( /\/\*[\s\S]*?\*\//g, '' ).replace( /\/\/[^\n]*/g, '' );
+	// Commons pulls a list that follows a paragraph up by half a line, with a
+	// rule that outweighs .lcc-note ul. Measured in Vector 2022, Vector,
+	// MonoBook and Timeless on 15 November 2026: the first line of the list sat
+	// on its lead-in. A class on the list outweighs that rule.
+	assert.ok( /\$\( '<ul>' \)\.addClass\( 'lcc-lines' \)/.test( code ) );
+	assert.ok( /'\.lcc-note \.lcc-lines\{margin:/.test( code ) );
+	assert.ok( !/'\.lcc-note ul\{/.test( code ), 'no plain list rule the skin outweighs' );
+	// Not printed.
+	assert.ok( /addClass\( 'lcc-note noprint' \)/.test( code ) );
+	// An old revision gives the licences of then, against the file of today.
+	assert.ok( /wgRevisionId' \) !== mw\.config\.get\( 'wgCurRevisionId' \)/.test( code ) );
+} );
+
 console.log( '\n' + pass + ' assertion groups passed' );
