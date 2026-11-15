@@ -118,6 +118,20 @@
 			String.fromCharCode( 0x24f ) + ']+', 'g' ),
 		COMBINING = new RegExp( '[' + String.fromCharCode( 0x300 ) + '-' +
 			String.fromCharCode( 0x36f ) + ']', 'g' ),
+		// Every version of the Creative Commons licences, for a template that
+		// gives one and the ones after it.
+		CC_VERSIONS = [ '1.0', '2.0', '2.5', '3.0', '4.0' ],
+		// How each line of a note begins, by where it was read.
+		SAYS = {
+			'file Copyright': 'the copyright line in the file says ',
+			'file UsageTerms': 'the usage terms in the file say ',
+			'file Artist': 'the artist line in the file says ',
+			'file Credit': 'the credit line in the file says ',
+			'page Author': 'the author line of this page says ',
+			'page Credit': 'the source line of this page says ',
+			'sdc Licence': 'the structured data gives ',
+			'sdc Copyright status': 'the structured data says '
+		},
 		OWN_WORK = /own work|self-photographed|selbst fotografiert|eigenes werk|travail personnel|trabajo propio|obra pr[oó]pria/i;
 
 	/* ----------------------------------------------------------- reading */
@@ -438,12 +452,23 @@
 	function versionsFromTemplates( titles ) {
 		var keys = [];
 		( titles || [] ).forEach( function ( title ) {
-			var m = /^Template:Cc-((?:by|nc|nd|sa)(?:-(?:by|nc|nd|sa))*)-(\d\.\d(?:,\d\.\d)*)(?:-[a-z-]+)?$/i
-				.exec( String( title || '' ) );
+			var m = /^Template:Cc-((?:by|nc|nd|sa)(?:-(?:by|nc|nd|sa))*)-(\d\.\d(?:,\d\.\d)*)(\+)?(?:-[a-z-]+)?$/i
+					.exec( String( title || '' ) ),
+				versions;
 			if ( !m ) {
 				return;
 			}
-			m[ 2 ].split( ',' ).forEach( function ( version ) {
+			versions = m[ 2 ].split( ',' );
+			// "Or later": Template:Cc-by-sa-2.0+ gives 2.0 and every version
+			// after it, and the page marks the newest, CC BY-SA 4.0, as its
+			// licence. Seen on 15 November 2026 in the files of Auto Zürich
+			// 2026, whose structured data rightly gives 4.0.
+			if ( m[ 3 ] ) {
+				versions = CC_VERSIONS.filter( function ( v ) {
+					return parseFloat( v ) >= parseFloat( versions[ 0 ] );
+				} );
+			}
+			versions.forEach( function ( version ) {
 				var key = 'cc-' + m[ 1 ].toLowerCase() + '-' + version;
 				if ( keys.indexOf( key ) === -1 ) {
 					keys.push( key );
@@ -662,10 +687,148 @@
 		return steps;
 	}
 
+	/**
+	 * A licence key as a short name: 'cc-by-sa-4.0' is CC BY-SA 4.0. Read
+	 * back by licenceKey() as the same key.
+	 *
+	 * @param {string} key
+	 * @return {string}
+	 */
+	function labelOf( key ) {
+		var cc = /^cc-([a-z-]+)-(\d+\.\d+)$/.exec( key || '' ),
+			names = {
+				cc0: 'CC0', pd: 'Public domain', pdm: 'PDM', gfdl: 'GFDL', nkcr: 'No restrictions',
+				gpl: 'GPL', lgpl: 'LGPL', agpl: 'AGPL', fal: 'FAL', ogl: 'OGL'
+			};
+		if ( cc ) {
+			return 'CC ' + cc[ 1 ].toUpperCase() + ' ' + cc[ 2 ];
+		}
+		return names[ key ] || String( key || '' ).replace( /^ogl-(\d+)$/, 'OGL $1' )
+			.replace( /^kogl-(\d)$/, 'KOGL Type $1' );
+	}
+
+	/**
+	 * The licences a page gives, read off the names of its templates, for a
+	 * page that is not open: a category page shows many files and none of
+	 * their licence boxes. Only licences this compares with confidence are
+	 * kept, and the helpers of the licence templates are left out.
+	 *
+	 * @param {string[]} titles Template titles, as prop=templates gives them
+	 * @return {string[]} Short names such as 'CC BY-SA 4.0'
+	 */
+	function licencesFromTemplates( titles ) {
+		var keys = [];
+		( titles || [] ).forEach( function ( title ) {
+			var name = String( title || '' ).replace( /^Template:/, '' ),
+				key;
+			// The helpers of the licence templates, and their subpages, such
+			// as Template:Cc-by-sa-1.0+/en, say nothing alone.
+			if ( /\/|layout|tag$|migration|review|^self$/i.test( name ) ) {
+				return;
+			}
+			key = licenceKey( name );
+			if ( knownKey( key ) && keys.indexOf( key ) === -1 ) {
+				keys.push( key );
+			}
+		} );
+		versionsFromTemplates( titles ).forEach( function ( key ) {
+			if ( keys.indexOf( key ) === -1 ) {
+				keys.push( key );
+			}
+		} );
+		return keys.map( labelOf );
+	}
+
+	/**
+	 * What the templates of a page say, for findConflicts(), when the page is
+	 * not the one open: its licences and their versions, whether it is a
+	 * faithful reproduction (PD-Art, PD-scan) and whether it carries
+	 * {{Wrong Exif}}.
+	 *
+	 * @param {string[]} titles
+	 * @return {Object}
+	 */
+	function templateFacts( titles ) {
+		var t = titles || [];
+		return {
+			licences: licencesFromTemplates( t ),
+			pageVersions: versionsFromTemplates( t ),
+			reproduction: t.some( function ( x ) {
+				return /^Template:(?:PD-Art|PD-scan|Licensed-PD-Art)(?:$|[-\s(|])/i.test( x );
+			} ),
+			exifDisowned: t.indexOf( 'Template:Wrong Exif' ) !== -1
+		};
+	}
+
+	/**
+	 * What one imageinfo answer says, for findConflicts(): what the file says
+	 * about itself, and the page's author and source lines. Only what the
+	 * page says counts as the page: CommonsMetadata gives the same fields
+	 * from the file when the page says nothing.
+	 *
+	 * @param {Object} info One imageinfo entry
+	 * @return {Object}
+	 */
+	function infoFacts( info ) {
+		var ext = ( info && info.extmetadata ) || {};
+		function fromPage( name ) {
+			var v = ext[ name ];
+			return v && v.source === 'commons-desc-page' ? v.value : '';
+		}
+		return {
+			embedded: readEmbedded( info && info.commonmetadata ),
+			author: fromPage( 'Artist' ),
+			credit: fromPage( 'Credit' ),
+			uploader: ( info && info.user ) || ''
+		};
+	}
+
+	/**
+	 * One finding as a line of plain text, for the tooltip of a thumbnail.
+	 *
+	 * @param {Object} f
+	 * @return {string}
+	 */
+	function lineText( f ) {
+		if ( f.source === 'file' && f.field === 'Copyrighted' ) {
+			return 'the file marks itself as copyrighted';
+		}
+		return ( SAYS[ f.source + ' ' + f.field ] || ( f.field + ': ' ) ) + '“' + f.text + '”';
+	}
+
+	/**
+	 * All the findings of a file as one text, a group after another.
+	 *
+	 * @param {Object[]} findings
+	 * @return {string}
+	 */
+	function findingsText( findings ) {
+		var groups = [];
+		findings.forEach( function ( f ) {
+			var g = groups.filter( function ( x ) {
+				return x.note === f.note;
+			} )[ 0 ];
+			if ( !g ) {
+				g = { note: f.note, lines: [] };
+				groups.push( g );
+			}
+			g.lines.push( lineText( f ) );
+		} );
+		return groups.map( function ( g ) {
+			return g.note + ': ' + g.lines.join( '; ' ) + '.';
+		} ).join( ' ' );
+	}
+
 	if ( typeof module !== 'undefined' && module.exports ) {
 		module.exports = {
 			nextSteps: nextSteps,
 			versionsFromTemplates: versionsFromTemplates,
+			labelOf: labelOf,
+			licencesFromTemplates: licencesFromTemplates,
+			templateFacts: templateFacts,
+			infoFacts: infoFacts,
+			lineText: lineText,
+			findingsText: findingsText,
 			needsTemplates: needsTemplates,
 			plain: plain,
 			flatValue: flatValue,
@@ -712,37 +875,63 @@
 	 * licence is left out rather than guessed.
 	 */
 	function resolveLicences( qids ) {
-		var known = [],
-			unknown = [];
+		return licenceMap( qids ).then( function ( map ) {
+			return qids.map( function ( q ) {
+				return map[ q ];
+			} ).filter( Boolean );
+		} );
+	}
+
+	/**
+	 * The same, as a map from Q-id to licence, for the files of a category
+	 * page, whose unknown licences are asked of Wikidata together, fifty at a
+	 * time.
+	 *
+	 * @param {string[]} qids
+	 * @return {jQuery.Promise} Resolves to { Q-id: { key, label } }
+	 */
+	function licenceMap( qids ) {
+		var map = {},
+			unknown = [],
+			asks = [];
 		qids.forEach( function ( q ) {
 			if ( SDC_LICENCES[ q ] ) {
-				known.push( SDC_LICENCES[ q ] );
+				map[ q ] = SDC_LICENCES[ q ];
 			} else if ( unknown.indexOf( q ) === -1 ) {
 				unknown.push( q );
 			}
 		} );
 		if ( !unknown.length ) {
-			return $.Deferred().resolve( known ).promise();
+			return $.Deferred().resolve( map ).promise();
+		}
+		for ( var i = 0; i < unknown.length; i += 50 ) {
+			asks.push( unknown.slice( i, i + 50 ) );
 		}
 		return mw.loader.using( 'mediawiki.ForeignApi' ).then( function () {
-			return new mw.ForeignApi( 'https://www.wikidata.org/w/api.php', { anonymous: true } ).get( {
-				action: 'wbgetentities', ids: unknown.join( '|' ), props: 'labels|claims',
-				languages: 'en', formatversion: 2
-			} );
-		} ).then( function ( data ) {
-			unknown.forEach( function ( q ) {
-				var e = ( data && data.entities && data.entities[ q ] ) || {},
-					label = e.labels && e.labels.en && e.labels.en.value,
-					spdx = ( ( e.claims || e.statements || {} ).P2479 || [] ).map( function ( c ) {
-						return c.mainsnak && c.mainsnak.datavalue && c.mainsnak.datavalue.value;
-					} ).filter( Boolean )[ 0 ];
-				if ( label || spdx ) {
-					known.push( { key: licenceKey( spdx || label ), label: label || spdx } );
-				}
-			} );
-			return known;
+			var wikidata = new mw.ForeignApi( 'https://www.wikidata.org/w/api.php', { anonymous: true } );
+			return $.when.apply( $, asks.map( function ( ids ) {
+				return wikidata.get( {
+					action: 'wbgetentities', ids: ids.join( '|' ), props: 'labels|claims',
+					languages: 'en', formatversion: 2
+				} ).then( function ( data ) {
+					ids.forEach( function ( q ) {
+						var e = ( data && data.entities && data.entities[ q ] ) || {},
+							label = e.labels && e.labels.en && e.labels.en.value,
+							spdx = ( ( e.claims || e.statements || {} ).P2479 || [] ).map( function ( c ) {
+								return c.mainsnak && c.mainsnak.datavalue && c.mainsnak.datavalue.value;
+							} ).filter( Boolean )[ 0 ];
+						if ( label || spdx ) {
+							map[ q ] = { key: licenceKey( spdx || label ), label: label || spdx };
+						}
+					} );
+				}, function () {
+					return null;
+				} );
+			} ) );
+		} ).then( function () {
+			return map;
 		}, function () {
-			return $.Deferred().resolve( known ).promise();
+			return map;
 		} );
 	}
 
@@ -779,17 +968,7 @@
 	 * @return {jQuery}
 	 */
 	function sentence( f ) {
-		var says = {
-				'file Copyright': 'the copyright line in the file says ',
-				'file UsageTerms': 'the usage terms in the file say ',
-				'file Artist': 'the artist line in the file says ',
-				'file Credit': 'the credit line in the file says ',
-				'page Author': 'the author line of this page says ',
-				'page Credit': 'the source line of this page says ',
-				'sdc Licence': 'the structured data gives ',
-				'sdc Copyright status': 'the structured data says '
-			},
-			lead = says[ f.source + ' ' + f.field ];
+		var lead = SAYS[ f.source + ' ' + f.field ];
 		if ( f.source === 'file' && f.field === 'Copyrighted' ) {
 			return $( '<li>' ).text( 'the file marks itself as copyrighted' );
 		}
@@ -798,7 +977,16 @@
 	}
 
 	/**
-	 * The line under a group that says what to check, with the links it needs.
+	 * The line under a group that says what to check, and the action that fits
+	 * when the answer is no.
+	 *
+	 * Asked for on 2026-11-15: a suggested tag should come with a one-click
+	 * action. The action is Commons' own: AjaxQuickDelete, a default gadget,
+	 * opens its dialog, asks for the reason or for confirmation, tags the file
+	 * and tells the uploader, which a tag added by hand forgets. This script
+	 * still writes nothing itself. {{Wrong Exif}} is not offered: its
+	 * documentation keeps it for metadata written by a maker's software or
+	 * hardware, which this already leaves out as default text.
 	 *
 	 * @param {string[]} steps See nextSteps()
 	 * @return {jQuery}
@@ -808,13 +996,46 @@
 			link = function ( title, text, query ) {
 				return $( '<a>' ).attr( 'href', mw.util.getUrl( title, query ) ).text( text );
 			},
+			// A button for a reader who is logged in, a plain link otherwise or
+			// when the gadget cannot be loaded.
+			action = function ( text, fallback, run ) {
+				if ( !mw.config.get( 'wgUserName' ) ) {
+					return link( fallback, text );
+				}
+				return $( '<a>' ).attr( { href: mw.util.getUrl( fallback ), role: 'button' } )
+					.addClass( 'lcc-action' ).text( text ).on( 'click', function ( e ) {
+						e.preventDefault();
+						mw.loader.using( 'ext.gadget.AjaxQuickDelete' ).then( function () {
+							run( window.AjaxQuickDelete );
+						}, function () {
+							location.href = mw.util.getUrl( fallback );
+						} );
+					} );
+			},
+			nominate = function () {
+				return action( 'Nominate for deletion', 'Commons:Deletion requests', function ( aqd ) {
+					aqd.nominateForDeletion();
+				} );
+			},
+			// The arguments of the "No permission" link of QuickDelete, with the
+			// reason added and the confirmation asked for.
+			noPermission = function ( why ) {
+				return action( 'Tag as missing permission', 'Template:No permission since', function ( aqd ) {
+					aqd.insertTagOnPage( '{{subst:npd}}', 'Missing permission: ' + why,
+						'{{subst:image permission|1=%FILE%}}',
+						'Please send permission for %FILE% to [[COM:VRT|VRT]]', '', '', true );
+				} );
+			},
 			parts = {
-				claim: [ 'the source given on this page. If it does not support the licence, a ',
-					link( 'Commons:Deletion requests', 'deletion request' ), ' lets others look at it.' ],
+				claim: [ 'the source given on this page. If it does not support the licence: ', nominate(),
+					', which asks for the reason and lets others look at it.' ],
 				agency: [ 'whether the picture comes from the agency. If it does, it can only stay with ' +
-					'permission from the agency, sent to ', link( 'Commons:Volunteer Response Team', 'VRT' ), '.' ],
-				own: [ 'whether the uploader is that person. If not, the file needs permission from ' +
-					'that person, sent to ', link( 'Commons:Volunteer Response Team', 'VRT' ), '.' ],
+					'permission from the agency, sent to ', link( 'Commons:Volunteer Response Team', 'VRT' ),
+					': ', noPermission( 'a picture agency is named' ), ' gives the uploader seven days for it.' ],
+				own: [ 'whether the uploader is that person. If not: ',
+					noPermission( 'the file names somebody else as its author' ),
+					', which gives the uploader seven days to send the permission of that person to ',
+					link( 'Commons:Volunteer Response Team', 'VRT' ), '.' ],
 				sdc: [ 'the ', link( mw.config.get( 'wgPageName' ), 'history', { action: 'history' } ),
 					' of this page. The structured data usually repeats the licence templates, so the side ' +
 					'changed later is the one to look at.' ]
@@ -843,6 +1064,7 @@
 			'.lcc-note .lcc-lines{margin:.2em 0 .2em 1.4em}' +
 			'.lcc-note li{margin:0 0 .15em}' +
 			'.lcc-note .lcc-next{margin:.15em 0 0}' +
+			'.lcc-note .lcc-action{font-weight:bold;white-space:nowrap}' +
 			'.lcc-foot{margin-top:.4em;color:var(--color-subtle,#54595d);font-size:.92em}'
 		);
 		// The lines in the order found, under their notes in the order first met.
@@ -910,19 +1132,8 @@
 				iiextmetadatalanguage: 'en', iiextmetadatafilter: 'Artist|Credit', formatversion: 2
 			} );
 		} ).then( function ( data ) {
-			var page = ( ( data.query || {} ).pages || [] )[ 0 ] || {},
-				info = ( page.imageinfo || [] )[ 0 ] || {},
-				ext = info.extmetadata || {};
-			// Only what the page says counts as the page: the same fields can
-			// come from the file's metadata when the page says nothing.
-			function fromPage( name ) {
-				var v = ext[ name ];
-				return v && v.source === 'commons-desc-page' ? v.value : '';
-			}
-			facts.embedded = readEmbedded( info.commonmetadata );
-			facts.author = fromPage( 'Artist' );
-			facts.credit = fromPage( 'Credit' );
-			facts.uploader = info.user || '';
+			var page = ( ( data.query || {} ).pages || [] )[ 0 ] || {};
+			$.extend( facts, infoFacts( ( page.imageinfo || [] )[ 0 ] ) );
 			facts.reproduction = ( mw.config.get( 'wgCategories' ) || [] ).some( function ( c ) {
 				return /^PD-(?:Art|scan)\b|digital representation of 2D work/.test( c );
 			} );
@@ -972,7 +1183,221 @@
 		} );
 	}
 
+	/* --------------------------------------------------------- category */
+
+	/**
+	 * Everything findConflicts() needs for the files of a category page, read
+	 * fifty at a time: their metadata and templates, their structured data,
+	 * the licences that names, and the rights of the uploaders that the own
+	 * work check asks about.
+	 *
+	 * @param {string[]} titles
+	 * @return {jQuery.Promise} Resolves to { title: findings }
+	 */
+	function checkFiles( titles ) {
+		var api = new mw.Api(),
+			pages = {},
+			chunks = [],
+			chain = $.Deferred().resolve().promise(),
+			i;
+		for ( i = 0; i < titles.length; i += 50 ) {
+			chunks.push( titles.slice( i, i + 50 ) );
+		}
+		function each( list, ask ) {
+			var done = $.Deferred().resolve().promise();
+			list.forEach( function ( item ) {
+				done = done.then( function () {
+					return ask( item );
+				} );
+			} );
+			return done;
+		}
+		function askPages( chunk ) {
+			var params = {
+				action: 'query', titles: chunk.join( '|' ), prop: 'imageinfo|templates',
+				iiprop: 'extmetadata|commonmetadata|user', iimetadataversion: 'latest',
+				iiextmetadatalanguage: 'en', iiextmetadatafilter: 'Artist|Credit',
+				tlnamespace: 10, tllimit: 'max', formatversion: 2
+			};
+			function next( cont ) {
+				return api.get( $.extend( {}, params, cont ) ).then( function ( d ) {
+					( ( d.query || {} ).pages || [] ).forEach( function ( p ) {
+						var page = pages[ p.title ] || ( pages[ p.title ] = { pageid: p.pageid, templates: [] } );
+						if ( p.imageinfo && p.imageinfo[ 0 ] ) {
+							page.info = p.imageinfo[ 0 ];
+						}
+						( p.templates || [] ).forEach( function ( t ) {
+							page.templates.push( t.title );
+						} );
+					} );
+					return d.continue ? next( d.continue ) : null;
+				} );
+			}
+			return next( {} );
+		}
+		chain = each( chunks, askPages );
+		return chain.then( function () {
+			var ids = Object.keys( pages ).filter( function ( t ) {
+					return pages[ t ].pageid;
+				} ).map( function ( t ) {
+					return 'M' + pages[ t ].pageid;
+				} ),
+				idChunks = [],
+				entities = {};
+			for ( i = 0; i < ids.length; i += 50 ) {
+				idChunks.push( ids.slice( i, i + 50 ) );
+			}
+			return each( idChunks, function ( chunk ) {
+				return api.get( { action: 'wbgetentities', ids: chunk.join( '|' ), props: 'claims', formatversion: 2 } )
+					.then( function ( d ) {
+						$.extend( entities, ( d && d.entities ) || {} );
+					} );
+			} ).then( function () {
+				return entities;
+			} );
+		} ).then( function ( entities ) {
+			var qids = [];
+			Object.keys( pages ).forEach( function ( t ) {
+				var page = pages[ t ],
+					sdc = sdcFacts( entities[ 'M' + page.pageid ] );
+				page.sdc = sdc;
+				sdc.licences.forEach( function ( q ) {
+					if ( qids.indexOf( q ) === -1 ) {
+						qids.push( q );
+					}
+				} );
+			} );
+			return licenceMap( qids );
+		} ).then( function ( map ) {
+			var found = {},
+				facts = {},
+				askUsers = [];
+			Object.keys( pages ).forEach( function ( t ) {
+				var page = pages[ t ];
+				if ( !page.info ) {
+					return;
+				}
+				facts[ t ] = $.extend( templateFacts( page.templates ), infoFacts( page.info ), {
+					sdcStatuses: page.sdc.statuses,
+					sdcLicences: page.sdc.licences.map( function ( q ) {
+						return map[ q ];
+					} ).filter( Boolean )
+				} );
+				found[ t ] = findConflicts( facts[ t ] );
+				if ( found[ t ].some( function ( f ) {
+					return /^This page says own work by /.test( f.note );
+				} ) && facts[ t ].uploader && askUsers.indexOf( facts[ t ].uploader ) === -1 ) {
+					askUsers.push( facts[ t ].uploader );
+				}
+			} );
+			if ( !askUsers.length ) {
+				return found;
+			}
+			// The rights of the uploaders, only for the own work lines.
+			var trusted = {},
+				userChunks = [];
+			for ( i = 0; i < askUsers.length; i += 50 ) {
+				userChunks.push( askUsers.slice( i, i + 50 ) );
+			}
+			return each( userChunks, function ( chunk ) {
+				return api.get( { action: 'query', list: 'users', ususers: chunk.join( '|' ), usprop: 'rights', formatversion: 2 } )
+					.then( function ( d ) {
+						( ( d.query || {} ).users || [] ).forEach( function ( u ) {
+							trusted[ u.name ] = ( u.rights || [] ).indexOf( 'autopatrol' ) !== -1;
+						} );
+					} );
+			} ).then( function () {
+				Object.keys( facts ).forEach( function ( t ) {
+					if ( trusted[ facts[ t ].uploader ] ) {
+						facts[ t ].uploaderTrusted = true;
+						found[ t ] = findConflicts( facts[ t ] );
+					}
+				} );
+				return found;
+			} );
+		} );
+	}
+
+	/**
+	 * On a category page, a line above its files that checks their licences
+	 * when it is pressed. Asked for on 2026-11-15: the note should be seen from
+	 * a category too. It is not run by itself, since a category page holds up
+	 * to two hundred files and checking them takes about twenty requests.
+	 */
+	function startCategory() {
+		var $media = $( '#mw-category-media' ),
+			$boxes = $media.find( 'li.gallerybox' ),
+			titles = [],
+			byTitle = {};
+		$boxes.each( function () {
+			var a = $( this ).find( 'a.galleryfilename' )[ 0 ] || $( this ).find( 'a[href*="/wiki/File:"]' )[ 0 ],
+				title = a && ( a.title || decodeURIComponent( a.pathname.replace( /^\/wiki\//, '' ) ).replace( /_/g, ' ' ) );
+			if ( title && /^File:/.test( title ) && !byTitle[ title ] ) {
+				titles.push( title );
+				byTitle[ title ] = this;
+			}
+		} );
+		if ( !titles.length ) {
+			return;
+		}
+		mw.util.addCSS(
+			'.lcc-cat{margin:.4em 0 .6em}' +
+			'.lcc-cat-run{font-weight:bold}' +
+			'li.gallerybox.lcc-flagged{outline:2px solid var(--border-color-warning,#fc3);outline-offset:1px}' +
+			'.lcc-badge{display:inline-block;margin:0 .3em .2em 0;padding:0 .45em;border:1px solid ' +
+				'var(--border-color-warning,#fc3);border-radius:2px;background:' +
+				'var(--background-color-warning-subtle,#fef6e7);color:inherit;font-size:.85em;font-weight:bold}' +
+			'.lcc-only li.gallerybox:not(.lcc-flagged){display:none}'
+		);
+		var $bar = $( '<div>' ).addClass( 'lcc-cat noprint' ),
+			$run = $( '<a>' ).attr( { href: '#', role: 'button' } ).addClass( 'lcc-cat-run' )
+				.text( 'Check the licences of these ' + titles.length + ' files' );
+		$bar.append( $run );
+		$boxes.first().closest( 'ul.gallery' ).before( $bar );
+		$run.one( 'click', function ( e ) {
+			e.preventDefault();
+			$bar.text( 'Checking the licences of ' + titles.length + ' files…' );
+			checkFiles( titles ).then( function ( found ) {
+				var flagged = titles.filter( function ( t ) {
+					return found[ t ] && found[ t ].length;
+				} );
+				flagged.forEach( function ( t ) {
+					var $box = $( byTitle[ t ] ).addClass( 'lcc-flagged' ),
+						$text = $box.find( '.gallerytext' ).first();
+					$( '<a>' ).addClass( 'lcc-badge' ).attr( {
+						href: mw.util.getUrl( t ),
+						title: findingsText( found[ t ] ) + ' The file page shows the note and what to check.'
+					} ).text( 'Licence' ).prependTo( $text.length ? $text : $box );
+				} );
+				$bar.empty();
+				if ( !flagged.length ) {
+					$bar.text( 'None of these ' + titles.length + ' files has anything on its page against its licence.' );
+					return;
+				}
+				var $gallery = $boxes.first().closest( 'ul.gallery' ),
+					$only = $( '<a>' ).attr( { href: '#', role: 'button' } ).text( 'Show only these' );
+				$only.on( 'click', function ( ev ) {
+					ev.preventDefault();
+					$gallery.toggleClass( 'lcc-only' );
+					$only.text( $gallery.hasClass( 'lcc-only' ) ? 'Show all' : 'Show only these' );
+				} );
+				$bar.append(
+					document.createTextNode( flagged.length + ' of these ' + titles.length + ' files have ' +
+						'something on their page against their licence, marked Licence. ' ),
+					$only
+				);
+			}, function ( code ) {
+				$bar.text( 'The check could not finish (' + ( code || 'no answer' ) + ').' );
+			} );
+		} );
+	}
+
 	function start() {
+		if ( mw.config.get( 'wgNamespaceNumber' ) === 14 && mw.config.get( 'wgAction' ) === 'view' &&
+			document.getElementById( 'mw-category-media' ) ) {
+			mw.loader.using( [ 'mediawiki.api', 'mediawiki.util' ] ).then( startCategory );
+			return;
+		}
 		// An old revision shows the licences the page had then, while the file
 		// and the structured data are today's, so the two are not compared.
 		if ( mw.config.get( 'wgNamespaceNumber' ) !== 6 || mw.config.get( 'wgAction' ) !== 'view' ||

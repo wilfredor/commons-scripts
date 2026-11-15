@@ -1038,7 +1038,7 @@ The player lives at [[User:Wilfredor/webamp.bundle.js]] and is loaded from Commo
 PAGES['User:Wilfredor/commons-licence-conflicts'] = doc(
     'commons-licence-conflicts',
     infobox('commons-licence-conflicts',
-            'Show what a file page says against its own licence',
+            'Show what a file page says against its own licence, file by file or for a whole category',
             '[[User:Wilfredor|Wilfredor]]', 'Maintained', '2026-11-15',
             SHOT % ('Licence conflicts user script on Wikimedia Commons, note under the licence.png',
                     'The note on a public domain file whose own metadata keeps a copyright')),
@@ -1050,9 +1050,17 @@ Checking a licence on Commons means putting the licence templates side by side w
 
 == Using it ==
 
-Open any file page. When nothing disagrees with the licence, nothing changes. When something does, a yellow note appears right under the licensing heading, above the licence templates. A sentence says what the page gives, such as ''Every licence on this page is public domain, but:'', and the list under it says what disagrees, quoting what the file or the page says. A last line says what to check next: the source given on the page, [[Commons:Volunteer Response Team|VRT]] when an agency or somebody else's name is involved, or the history of the page when only the structured data disagrees. '''About this note''', at its foot, leads here.
+Open any file page. When nothing disagrees with the licence, nothing changes. When something does, a yellow note appears right under the licensing heading, above the licence templates. A sentence says what the page gives, such as ''Every licence on this page is public domain, but:'', and the list under it says what disagrees, quoting what the file or the page says. A last line says what to check next, with the action that fits when the answer is no: '''Nominate for deletion''' when the source does not support the licence, or '''Tag as missing permission''' when an agency or somebody else's name is involved, which gives the uploader seven days to send the permission to [[Commons:Volunteer Response Team|VRT]]. When only the structured data disagrees, it points at the history of the page instead, since the right side depends on which one was changed later. '''About this note''', at its foot, leads here.
+
+The actions are those of [[Help:QuickDelete|QuickDelete]], Commons' own gadget: one click opens its dialog, which asks for the reason or for a confirmation, tags the file and tells the uploader. The script itself writes nothing. Logged out, the actions are plain links to the pages that explain them.
 
 It works the same in every interface language, because it reads the licences from the templates themselves rather than from their translated text; the note itself is in English. It is not shown on an old revision of the page, whose licences are not today's, and it is not printed.
+
+== On a category page ==
+
+Above the files of a category page, '''Check the licences of these files''' checks every file the page shows, up to two hundred, and marks with '''Licence''' each one whose page would show the note, its reasons in the tooltip of the mark. '''Show only these''' hides the others. It runs only when pressed, since checking the files of a category page takes about twenty requests.
+
+A category page shows no licence box, so there the licences are read off the names of the licence templates, ''or later'' templates such as {{tl|Cc-by-sa-2.0+}} included. On 525 files, the check of a category and the note of the file page agreed on every file.
 
 == What it compares ==
 
@@ -1083,7 +1091,7 @@ On 400 real files, recent uploads and others taken at random, it showed a note o
 
 == What it does not do ==
 
-It does not decide anything. Each line can have an innocent explanation, and the note says so. It writes nothing, and it asks for little: the structured data comes with the page, the file's own metadata is one request, the uploader's rights are asked only for the own work check, the page's templates only when the structured data gives an older version of a licence the page gives, and Wikidata only when the structured data names a licence the script does not know.
+It does not decide anything. Each line can have an innocent explanation, and the note says so. It writes nothing itself, and on a file page it asks for little: the structured data comes with the page, the file's own metadata is one request, the uploader's rights are asked only for the own work check, the page's templates only when the structured data gives an older version of a licence the page gives, and Wikidata only when the structured data names a licence the script does not know.
 """)
 
 PAGES['User:Wilfredor/commons-promotion-filer'] = doc(

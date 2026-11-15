@@ -218,7 +218,8 @@ FILES = [
     # The licence note of 2026-11-15, in the legacy Vector skin, on a public
     # domain file whose own metadata keeps a copyright. Taken headless, logged
     # out, and cropped to the heading and the note. Second version the same
-    # day, with the line that says what to check next.
+    # day, with the line that says what to check next; third, with its button,
+    # as a reader who is logged in sees it.
     ("licence-conflicts-note.png",
      "Licence conflicts user script on Wikimedia Commons, note under the licence.png",
      "Screenshot of the licence conflicts user script on Wikimedia Commons, "
@@ -228,8 +229,9 @@ FILES = [
      "with it: the copyright line in the file says \u00a9 2026 United States "
      "Embassy, Nicaragua, its usage terms say that it may not be used without "
      "the permission of the copyright owner, and the file marks itself as "
-     "copyrighted. A last line says what to check next: the source given on "
-     "the page, with a link to deletion requests."),
+     "copyrighted. A last line says what to check next, the source given on "
+     "the page, with a button that nominates the file for deletion, shown as "
+     "a reader who is logged in sees it."),
 ]
 
 CATS = "[[Category:Commons screenshots]]\n[[Category:User scripts by Wilfredor]]"

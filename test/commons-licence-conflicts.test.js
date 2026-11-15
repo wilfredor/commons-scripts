@@ -409,7 +409,7 @@ t( 'the reader trust and the reproduction are asked of the page and of the wiki 
 
 /* ------------------------------------------------------------- the code */
 
-t( 'it only reads', function () {
+t( 'it writes nothing itself: its actions are QuickDelete, after a click', function () {
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-licence-conflicts.js' ), 'utf8' );
 	var code = source.replace( /\/\*[\s\S]*?\*\//g, '' ).replace( /\/\/[^\n]*/g, '' );
@@ -453,6 +453,11 @@ t( 'each group says what to check next, and where the answer is', function () {
 		credit: 'https://ni.usembassy.gov/charge-d-affaires-elias-baumann/',
 		embedded: { Copyright: '© 2026 United States Embassy, Nicaragua', Copyrighted: 'True' }
 	} ), [ 'claim' ] );
+	// A claim in the page's own author line is the same step.
+	assert.deepStrictEqual( steps( {
+		licences: [ 'Public domain' ], author: 'Credit & Copyright: John Doe', credit: 'https://apod.nasa.gov/x',
+		embedded: {}
+	} ), [ 'claim' ] );
 	// Trier and Steelport: only the structured data disagrees, so the history.
 	assert.deepStrictEqual( steps( {
 		licences: [ 'Public domain', 'PDM' ], author: 'Fritz Quant', credit: 'Private collection',
@@ -483,8 +488,21 @@ t( 'each group says what to check next, and where the answer is', function () {
 		path.join( __dirname, '..', 'src', 'commons-licence-conflicts.js' ), 'utf8' )
 		.replace( /\/\*[\s\S]*?\*\//g, '' ).replace( /\/\/[^\n]*/g, '' );
 	assert.ok( /\$list, stepLine\( nextSteps\( g\.items \) \)/.test( code ) );
-	assert.ok( /link\( 'Commons:Deletion requests', 'deletion request' \)/.test( code ) );
+	assert.ok( /action\( 'Nominate for deletion', 'Commons:Deletion requests',/.test( code ) );
 	assert.ok( ( code.match( /link\( 'Commons:Volunteer Response Team', 'VRT' \)/g ) || [] ).length === 2 );
+	// One click starts Commons' own action, through AjaxQuickDelete, which asks
+	// for the reason or a confirmation and tells the uploader.
+	assert.ok( /mw\.loader\.using\( 'ext\.gadget\.AjaxQuickDelete' \)/.test( code ) );
+	assert.ok( /aqd\.nominateForDeletion\(\)/.test( code ) );
+	assert.ok( /aqd\.insertTagOnPage\( '\{\{subst:npd\}\}'[\s\S]*?'', '', true \)/.test( code ),
+		'the permission tag asks for confirmation' );
+	assert.ok( ( code.match( /noPermission\( '/g ) || [] ).length === 2, 'for an agency and for own work' );
+	assert.ok( /\.on\( 'click', function \( e \) \{\s*e\.preventDefault\(\);\s*mw\.loader\.using/.test( code ),
+		'the gadget is called only from a click' );
+	// Logged out, a plain link to the same page.
+	assert.ok( /if \( !mw\.config\.get\( 'wgUserName' \) \) \{\s*return link\( fallback, text \);/.test( code ) );
+	// {{Wrong Exif}} is for a maker's software or hardware, not for a claim.
+	assert.ok( !/link\( 'Template:Wrong Exif'/.test( code ) && !/'\{\{Wrong Exif\}\}'/.test( code ) );
 	assert.ok( /\{ action: 'history' \}/.test( code ) );
 	assert.ok( /f\.note === AGENCY_NOTE/.test( code ) && /agencyNote = AGENCY_NOTE/.test( code ) );
 } );
@@ -500,6 +518,10 @@ t( 'the versions a page gives are read off its licence templates', function () {
 	assert.deepStrictEqual( lib.versionsFromTemplates( [ 'Template:Cc-by-4.0', 'Template:Cc-by-sa-3.0-migrated', 'Template:Cc-by-sa-3.0-de' ] ),
 		[ 'cc-by-4.0', 'cc-by-sa-3.0' ] );
 	assert.deepStrictEqual( lib.versionsFromTemplates( [] ), [] );
+	// "Or later", as on the files of Auto Zürich 2026: {{Cc-by-sa-2.0+}}, which the
+	// page marks as CC BY-SA 4.0. Its subpages are not licences.
+	assert.deepStrictEqual( lib.versionsFromTemplates( [ 'Template:Cc-by-sa-1.0+/en', 'Template:Cc-by-sa-2.0+' ] ),
+		[ 'cc-by-sa-2.0', 'cc-by-sa-2.5', 'cc-by-sa-3.0', 'cc-by-sa-4.0' ] );
 
 	// File:2. Wikipedia Limeskongress 1.jpg: Template:Cc-by-4.0 alone, and CC BY
 	// 1.0 in the structured data. Let through before; a difference now.
@@ -589,6 +611,69 @@ t( 'what a phone writes by itself, and a file already marked with {{Wrong Exif}}
 	assert.ok( /indexOf\( 'Incorrect EXIF copyright' \) !== -1/.test( code ) );
 	assert.ok( /if \( !needsTemplates\( facts \) \) \{\s*return null;/.test( code ) );
 	assert.ok( /prop: 'templates',\s*tlnamespace: 10/.test( code ) );
+} );
+
+t( 'a category page reads the licences off the names of the templates, and checks only on request', function () {
+	assert.deepStrictEqual( lib.licencesFromTemplates( [ 'Template:Cc-by-sa-3.0,2.5,2.0,1.0', 'Template:Cc-by-sa-layout',
+		'Template:GFDL', 'Template:License migration', 'Template:License template tag', 'Template:Self' ] ),
+	[ 'CC BY-SA 3.0', 'GFDL', 'CC BY-SA 2.5', 'CC BY-SA 2.0', 'CC BY-SA 1.0' ] );
+	assert.deepStrictEqual( lib.licencesFromTemplates( [ 'Template:PD-Art', 'Template:PD-old-100', 'Template:PD-Layout' ] ),
+		[ 'Public domain' ] );
+	assert.deepStrictEqual( lib.licencesFromTemplates( [ 'Template:Cc-zero', 'Template:Information', 'Template:Wrong Exif' ] ),
+		[ 'CC0' ] );
+	// File:Land Rover, Auto 2026, Zurich (20261104-P1109658).jpg: CC BY-SA 2.0 or later
+	// and the GFDL, with CC BY-SA 4.0 in its structured data, which is right.
+	var landRover = [ 'Template:CC-Layout', 'Template:Cc-by-sa-1.0+/en', 'Template:Cc-by-sa-1.0+/lang',
+		'Template:Cc-by-sa-1.0+/layout', 'Template:Cc-by-sa-2.0+', 'Template:GFDL', 'Template:GNU-Layout',
+		'Template:License migration', 'Template:License template tag', 'Template:Own', 'Template:Self' ];
+	assert.deepStrictEqual( lib.licencesFromTemplates( landRover ),
+		[ 'CC BY-SA 2.0', 'GFDL', 'CC BY-SA 2.5', 'CC BY-SA 3.0', 'CC BY-SA 4.0' ] );
+	assert.deepStrictEqual( lib.findConflicts( Object.assign( lib.templateFacts( landRover ), {
+		author: 'Matti Blume', credit: 'Own work', uploader: 'MB-one', embedded: { Copyright: 'CC-BY-SA 2.0+ Matti Blume' },
+		sdcLicences: sdc( [ 'Q18199165' ] )
+	} ) ), [] );
+	// A short name reads back as the same key.
+	[ 'cc0', 'pd', 'pdm', 'gfdl', 'nkcr', 'gpl', 'lgpl', 'agpl', 'fal', 'ogl-3', 'kogl-1', 'cc-by-sa-4.0', 'cc-by-2.0' ]
+		.forEach( function ( k ) {
+			assert.strictEqual( lib.licenceKey( lib.labelOf( k ) ), k, k );
+		} );
+	var tf = lib.templateFacts( [ 'Template:PD-Art', 'Template:PD-old-100', 'Template:Wrong Exif' ] );
+	assert.strictEqual( tf.reproduction, true );
+	assert.strictEqual( tf.exifDisowned, true );
+	assert.strictEqual( lib.templateFacts( [ 'Template:Cc-by-4.0' ] ).reproduction, false );
+	assert.strictEqual( lib.templateFacts( [ 'Template:PD-Art-two' ] ).reproduction, true );
+	assert.strictEqual( lib.templateFacts( [ 'Template:PD-Artwork-like' ] ).reproduction, false, 'only PD-Art itself' );
+	// Only what the page says counts as the page.
+	var inf = lib.infoFacts( {
+		user: 'U',
+		extmetadata: { Artist: { value: 'Page author', source: 'commons-desc-page' },
+			Credit: { value: 'From the file', source: 'file-metadata' } },
+		commonmetadata: [ { name: 'Copyright', value: '© X' } ]
+	} );
+	assert.strictEqual( inf.author, 'Page author' );
+	assert.strictEqual( inf.credit, '' );
+	assert.strictEqual( inf.uploader, 'U' );
+	assert.strictEqual( inf.embedded.Copyright, '© X' );
+	assert.deepStrictEqual( lib.infoFacts( undefined ).uploader, '' );
+	// The Limeskongress file, from what a category page reads: the same line
+	// as on its own page, as the text of the mark on its thumbnail.
+	var f = lib.findConflicts( Object.assign( lib.templateFacts( [ 'Template:Cc-by-4.0', 'Template:Cc-by-layout', 'Template:Self' ] ), {
+		author: 'Somebody', credit: 'Own work', uploader: 'Somebody', embedded: {},
+		sdcLicences: [ { key: 'cc-by-1.0', label: 'Creative Commons Attribution 1.0 Generic' } ]
+	} ) );
+	assert.deepStrictEqual( summary( f ), [ 'sdc:Licence' ] );
+	assert.strictEqual( lib.findingsText( f ),
+		'This page gives CC BY 4.0, but: the structured data gives “Creative Commons Attribution 1.0 Generic”.' );
+	assert.strictEqual( lib.lineText( { source: 'file', field: 'Copyrighted', text: 'True' } ), 'the file marks itself as copyrighted' );
+	// In the page: category pages only, on a click, fifty files at a time.
+	var code = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-licence-conflicts.js' ), 'utf8' )
+		.replace( /\/\*[\s\S]*?\*\//g, '' ).replace( /\/\/[^\n]*/g, '' );
+	assert.ok( /wgNamespaceNumber' \) === 14/.test( code ) );
+	assert.ok( /\$run\.one\( 'click'/.test( code ), 'run on request' );
+	assert.ok( ( code.match( /i \+= 50/g ) || [] ).length >= 3, 'pages, entities and users fifty at a time' );
+	assert.ok( /prop: 'imageinfo\|templates'/.test( code ) );
+	assert.ok( /'\.lcc-only li\.gallerybox:not\(\.lcc-flagged\)\{display:none\}'/.test( code ) );
 } );
 
 console.log( '\n' + pass + ' assertion groups passed' );
