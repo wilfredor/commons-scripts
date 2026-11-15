@@ -1035,6 +1035,44 @@ Every track carries the thing a reuser needs: a link to its file page, its licen
 The player lives at [[User:Wilfredor/webamp.bundle.js]] and is loaded from Commons like any other script, so opening it sends your address to nobody outside Wikimedia. It is fetched when you open the player, not when you load the page.
 """)
 
+PAGES['User:Wilfredor/commons-licence-conflicts'] = doc(
+    'commons-licence-conflicts',
+    infobox('commons-licence-conflicts',
+            'Show what a file page says against its own licence',
+            '[[User:Wilfredor|Wilfredor]]', 'Experimental', '2026-11-15'),
+    """== Overview ==
+
+'''commons-licence-conflicts''' puts a short note under the licence heading of a file page when something on the page disagrees with the licence: a copyright line or terms of use written into the file itself, a picture agency in the credit, or a licence in the structured data that the page does not give. It only reads. It never tags a file, never edits anything and never says that a file is not free.
+
+Whoever checks a licence on Commons makes this comparison by hand, the licence template on one side and on the other what the file says about itself, its credit line and its structured data. It came up in about seventeen threads of [[Commons:Village pump/Copyright]] in September and October 2026. See [[User:Wilfredor/Script ideas#Licence conflict panel]].
+
+== What it compares ==
+
+* The licences the page gives, read from the licence templates themselves.
+* What the file says about itself: the copyright, artist, credit and terms of use that a camera or an editing program wrote into its EXIF, IPTC or XMP, and the mark some programs set to say that a file is copyrighted.
+* The author and credit lines of the page.
+* The licence and the copyright status in the structured data.
+
+== When it speaks ==
+
+* When every licence on the page is public domain, and the file carries a copyright line, terms of use or the copyrighted mark, or the page's own author line keeps a copyright. [[:File:Chargé d’Affaires at the U.S. Embassy in Nicaragua, Elias Baumann.jpg]] is a public domain page whose file says © 2026 United States Embassy, Nicaragua, marks itself as copyrighted and says that it may not be used without permission.
+* When a picture agency or a stock site is named, such as Getty Images, Reuters, AFP or Shutterstock, in the file or in the credit, on any page.
+* When the page says own work and the file's copyright or artist line names somebody else. A user name beside a real name is not counted: Wilfredor and Wilfredo Rodriguez can be one person.
+* When the structured data gives a licence that no licence on the page gives, as on many pages that give CC BY-SA 4.0 while their structured data adds CC BY 4.0, or when its copyright status contradicts every licence on the page, as on [[:File:Trier Quant Marktkreuz.jpg]].
+
+== When it stays quiet ==
+
+* Default text that phones and cameras write by themselves, such as ''Copyright,Spreadtrum,2011'' or an artist called ''Artist''.
+* A licence written into the file, such as ''Creative Commons CC0 1.0 Universal'', which is a statement and not a claim.
+* A photographer's own ''all rights reserved'' beside the free licence they chose.
+* A photograph of a public domain work whose page also gives a licence for the photograph, so that structured data saying copyrighted is right.
+* A photographer named on a public domain page, which is the normal case for government photographs.
+
+== What it does not do ==
+
+It does not decide anything. Each line can have an innocent explanation, and the note says so. It reads the structured data that comes with the page and makes one request for the file's own metadata, plus one to Wikidata when the structured data names a licence it does not know.
+""")
+
 PAGES['User:Wilfredor/commons-promotion-filer'] = doc(
     'commons-promotion-filer',
     infobox('commons-promotion-filer',
@@ -1089,6 +1127,7 @@ TAGS = {
     'commons-subcat-overlap.js': 'commons-subcat-overlap',
     'commons-sdc-coords.js': 'commons-sdc-coords',
     'commons-promotion-filer.js': 'commons-promotion-filer',
+    'commons-licence-conflicts.js': 'commons-licence-conflicts',
     'fpc-voter.js': 'fpc-voter',
     'fpc-archiver.js': 'fpc-archiver',
     'commons-nominator.js': 'commons-nominator',

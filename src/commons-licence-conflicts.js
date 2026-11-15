@@ -1,0 +1,809 @@
+// [[Category:User scripts by Wilfredor|commons-licence-conflicts]] <nowiki>
+/**
+ * What a file page says against its own licence.
+ *
+ * Why this exists
+ * ---------------
+ * Whoever checks a licence on Commons makes the same comparison by hand: the
+ * licence template on one side, and on the other what the file says about
+ * itself in its EXIF, IPTC or XMP, the credit line, and the licence in the
+ * structured data. It came up in about seventeen threads of the copyright
+ * Village pump in September and October 2026. Most were a government public
+ * domain tag on work credited to somebody else, the rest a conflict between
+ * the tag and the file's own metadata or its structured data. Counted in
+ * September, 22,430 files carried a free licence beside restrictive text and
+ * 5,631 had a structured data licence that contradicts the wikitext. Nothing
+ * on the file page puts the two side by side: User:TheDJ/datacheck.js shows
+ * the raw metadata without comparing it with anything.
+ *
+ * So this reads the three and shows only what disagrees, beside the licence.
+ * It never decides that a file is not free, it never tags and it never edits:
+ * every line it shows can have an innocent explanation, and the note says so.
+ *
+ * What it was measured on, 15 November 2026
+ * -----------------------------------------
+ * - File:Chargé d’Affaires at the U.S. Embassy in Nicaragua, Elias Baumann.jpg:
+ *   a public domain page by the State Department, whose file says
+ *   "© 2026 United States Embassy, Nicaragua", marks itself as copyrighted and
+ *   carries the usage terms "You may not use, reuse, edit without express
+ *   permission of copyright owner". This is the case the tool is for.
+ * - File:Trier Quant Marktkreuz.jpg: public domain tags only, and structured
+ *   data that says CC BY-SA 4.0 and copyrighted.
+ * - 34,913 files, found by search, whose structured data gives CC BY 4.0
+ *   while the page gives CC BY-SA 4.0 and nothing else, among them photographs
+ *   by Frank Schulenburg and Charles J. Sharp. Structured data granting more
+ *   than the page does is worth seeing.
+ * - Search finds 1,176,721 files with a public domain tag and structured data
+ *   saying copyrighted, and they are mostly photographs of public domain works,
+ *   the fountain of Diana at the Louvre for one, whose page gives a licence for
+ *   the photograph as well. That is not a contradiction, which is why the
+ *   copyright status is compared only when every licence on the page is public
+ *   domain.
+ * - Category:Incorrect EXIF copyright is full of "Copyright,Spreadtrum,2011"
+ *   and an artist called "Artist", which phones write by themselves. Those are
+ *   left out, or the note would be on thousands of pages for nothing.
+ *
+ * Where it reads
+ * --------------
+ * The licences are read off the page itself, from the machine readable marks
+ * every licence template carries (span.licensetpl). The structured data comes
+ * with the page too, in wbEntity. Only the file's own metadata needs a
+ * request, one per file page.
+ */
+( function () {
+	'use strict';
+
+	var DOC = 'User:Wilfredor/commons-licence-conflicts',
+		// The licences most used in structured data, each checked against
+		// Wikidata on 2026-11-15, its label and its SPDX identifier. Anything
+		// else is looked up on Wikidata when it turns up.
+		SDC_LICENCES = {
+			Q6938433: { key: 'cc0', label: 'CC0' },
+			Q18199165: { key: 'cc-by-sa-4.0', label: 'CC BY-SA 4.0' },
+			Q20007257: { key: 'cc-by-4.0', label: 'CC BY 4.0' },
+			Q14946043: { key: 'cc-by-sa-3.0', label: 'CC BY-SA 3.0' },
+			Q14947546: { key: 'cc-by-3.0', label: 'CC BY 3.0' },
+			Q19113751: { key: 'cc-by-sa-2.5', label: 'CC BY-SA 2.5' },
+			Q18810333: { key: 'cc-by-2.5', label: 'CC BY 2.5' },
+			Q19068220: { key: 'cc-by-sa-2.0', label: 'CC BY-SA 2.0' },
+			Q19125117: { key: 'cc-by-2.0', label: 'CC BY 2.0' },
+			Q47001652: { key: 'cc-by-sa-1.0', label: 'CC BY-SA 1.0' },
+			Q75209430: { key: 'cc-sa-1.0', label: 'CC SA 1.0' },
+			Q42716613: { key: 'cc-by-sa-3.0', label: 'CC BY-SA 3.0 DE' },
+			Q50829104: { key: 'gfdl', label: 'GFDL 1.2 or later' },
+			Q26921686: { key: 'gfdl', label: 'GFDL 1.2' },
+			Q7257361: { key: 'pdm', label: 'Public Domain Mark 1.0' }
+		},
+		SDC_STATUS = {
+			Q19652: 'pd',
+			Q50423863: 'copyrighted',
+			// The status of CC0: copyrighted, and waived. It agrees with CC0
+			// and with a public domain tag alike.
+			Q88088423: 'dedicated'
+		},
+		// Picture agencies and stock sites, whose pictures are seldom free.
+		// Only the forms that cannot be something else: "Getty" alone is also
+		// the Getty Museum, whose open content is free, and "EPA" alone is also
+		// the American environment agency, whose work is public domain.
+		AGENCIES = [
+			/\bgetty ?images\b/i, /\bassociated press\b/i, /\bAP (?:photo|images|newsroom)\b/i,
+			/\breuters\b/i, /\bAFP\b/, /\bagence france[- ]presse\b/i, /\bEPA[- ]EFE\b/i,
+			/\beuropean pressphoto\b/i, /\bshutterstock\b/i, /\balamy\b/i, /\bistock(?:photo)?\b/i,
+			/\bcorbis\b/i, /\bdpa\b/, /\bdeutsche presse[- ]agentur\b/i, /\bANSA\b/, /\bxinhua\b/i,
+			/\bTASS\b/, /\bsipa (?:press|usa)\b/i, /\bbloomberg\b/i, /\bnurphoto\b/i,
+			/\bzuma (?:press|wire)\b/i, /\bimago images\b/i, /\bkeystone[- ](?:sda|press)\b/i,
+			/\bmagnum photos\b/i, /\bagencia efe\b/i, /\bkyodo\b/i, /\byonhap\b/i, /\banadolu\b/i,
+			/\bPA (?:images|wire|media)\b/, /\bpress association\b/i, /\brex features\b/i,
+			/\bsplash news\b/i, /\bwireimage\b/i, /\bdreamstime\b/i, /\badobe ?stock\b/i,
+			/\b123rf\b/i, /\bdepositphotos\b/i, /\bunsplash\b/i, /\bpixabay\b/i
+		],
+		// What a camera, a phone or a program writes when nobody has told it a
+		// name, read after the copyright words and the years are taken away.
+		PLACEHOLDER = new RegExp( '^(?:artist|author|creator|owner|camera owner|copyright owner|' +
+			'unknown|anonymous|none|user|photographer|default|picasa|your name|name|' +
+			'spreadtrum|mediatek|qualcomm|hisilicon|unisoc|allwinner|rockchip|sigmastar|' +
+			'novatek|ambarella|sunplus|generalplus|mstar)' +
+			'(?: (?:inc|ltd|co|corp|corporation|limited|company))?$' ),
+		LICENCE_WORDS = /creative ?commons|\bcc[- ]?by\b|\bcc[- ]?0\b|\bcc[- ]zero\b|public domain|domaine public|dominio p[uú]blico|gemeinfrei|\bgfdl\b|gnu free documentation|copyleft|free licen[cs]e/i,
+		RESERVED = /all rights reserved|without (?:the )?(?:(?:express|prior|written) )*permission|may not (?:be )?(?:use|used|reuse|reused|reproduce|reproduced|edit|edited|copied|copy)\b|not to be (?:used|reproduced)|tous droits r[ée]serv|todos los derechos reservados|alle rechte vorbehalten|tutti i diritti riservati/i,
+		// A letter of Latin script, and the accents NFKD takes off letters, built
+		// from their code points so that no editor can turn them into anything else.
+		NOT_LETTERS = new RegExp( '[^a-z' + String.fromCharCode( 0xc0 ) + '-' +
+			String.fromCharCode( 0x24f ) + ']+', 'g' ),
+		COMBINING = new RegExp( '[' + String.fromCharCode( 0x300 ) + '-' +
+			String.fromCharCode( 0x36f ) + ']', 'g' ),
+		OWN_WORK = /own work|self-photographed|selbst fotografiert|eigenes werk|travail personnel|trabajo propio|obra pr[oó]pria/i;
+
+	/* ----------------------------------------------------------- reading */
+
+	/**
+	 * Text without the wiki and HTML markup it was written in.
+	 *
+	 * [[User:Plozessor|Stephan van Helden]] is the name Stephan van Helden,
+	 * not the markup, and an author line read from the API comes as HTML.
+	 *
+	 * @param {*} value
+	 * @return {string}
+	 */
+	function plain( value ) {
+		return String( value === null || value === undefined ? '' : value )
+			.replace( /\[\[(?:[^|\]]*\|)?([^\]]*)\]\]/g, '$1' )
+			.replace( /\{\{[^{}]*\}\}/g, ' ' )
+			.replace( /<[^>]*>/g, ' ' )
+			.replace( /&nbsp;|&#160;/g, ' ' )
+			.replace( /&quot;/g, '"' ).replace( /&#0?39;|&apos;/g, '’' )
+			.replace( /&lt;/g, '<' ).replace( /&gt;/g, '>' ).replace( /&amp;/g, '&' )
+			.replace( /\s+/g, ' ' ).trim();
+	}
+
+	/**
+	 * One value of the file's metadata as text.
+	 *
+	 * The API gives a field written in languages as a list of
+	 * {name, value} with a {name: '_type'} entry beside them, and a list of
+	 * names as a plain list. Either comes out as one line.
+	 *
+	 * @param {*} value
+	 * @return {string}
+	 */
+	function flatValue( value ) {
+		if ( value === null || value === undefined ) {
+			return '';
+		}
+		if ( Array.isArray( value ) ) {
+			var parts = [];
+			value.forEach( function ( item ) {
+				var text;
+				if ( item && typeof item === 'object' ) {
+					if ( item.name === '_type' ) {
+						return;
+					}
+					text = flatValue( item.value );
+				} else {
+					text = item === null || item === undefined ? '' : String( item );
+				}
+				if ( text && parts.indexOf( text ) === -1 ) {
+					parts.push( text );
+				}
+			} );
+			return parts.join( '; ' );
+		}
+		if ( typeof value === 'object' ) {
+			return flatValue( value.value );
+		}
+		return String( value );
+	}
+
+	/**
+	 * The fields of the file's own metadata that can speak about rights.
+	 *
+	 * @param {Object[]} common imageinfo commonmetadata
+	 * @return {Object} field name -> text
+	 */
+	function readEmbedded( common ) {
+		var wanted = [ 'Copyright', 'Artist', 'Credit', 'UsageTerms', 'Copyrighted', 'WebStatement' ],
+			out = {};
+		( common || [] ).forEach( function ( item ) {
+			if ( item && wanted.indexOf( item.name ) !== -1 ) {
+				out[ item.name ] = flatValue( item.value );
+			}
+		} );
+		return out;
+	}
+
+	/**
+	 * The licences and copyright statuses of the structured data.
+	 *
+	 * A deprecated statement is somebody saying that it is wrong, so it is not
+	 * read as a claim.
+	 *
+	 * @param {Object|null} entity
+	 * @return {Object} { licences: [Q-ids], statuses: [Q-ids] }
+	 */
+	function sdcFacts( entity ) {
+		var statements = ( entity && ( entity.statements || entity.claims ) ) || {};
+		function ids( property ) {
+			return ( statements[ property ] || [] ).filter( function ( c ) {
+				return c && c.rank !== 'deprecated' && c.mainsnak &&
+					c.mainsnak.snaktype === 'value' && c.mainsnak.datavalue &&
+					c.mainsnak.datavalue.value && c.mainsnak.datavalue.value.id;
+			} ).map( function ( c ) {
+				return c.mainsnak.datavalue.value.id;
+			} );
+		}
+		return { licences: ids( 'P275' ), statuses: ids( 'P6216' ) };
+	}
+
+	/* --------------------------------------------------------- comparing */
+
+	/**
+	 * One key per licence, whatever it is written as.
+	 *
+	 * The page says "CC BY-SA 4.0", Wikidata says "Creative Commons
+	 * Attribution-ShareAlike 4.0 International" and SPDX says "CC-BY-SA-4.0".
+	 * A port to a country is the same licence for this purpose, so "3.0 de"
+	 * reads as 3.0.
+	 *
+	 * @param {string} text
+	 * @return {string}
+	 */
+	function licenceKey( text ) {
+		var t = String( text || '' ).toLowerCase().replace( /_/g, ' ' ).trim();
+		if ( !t ) {
+			return '';
+		}
+		if ( /cc0|publicdomain\/zero|public domain dedication|\bcc[- ]zero\b/.test( t ) ) {
+			return 'cc0';
+		}
+		if ( /\bpdm\b|public domain mark|publicdomain\/mark|cc-pdm/.test( t ) ) {
+			return 'pdm';
+		}
+		if ( /public domain|^pd\b/.test( t ) ) {
+			return 'pd';
+		}
+		if ( /gfdl|free documentation/.test( t ) ) {
+			return 'gfdl';
+		}
+		// Flickr's "no known copyright restrictions", which the page calls
+		// "No restrictions" and Wikidata by its full name.
+		if ( /no known copyright restrictions|^no restrictions$/.test( t ) ) {
+			return 'nkcr';
+		}
+		// "OGL 3" on the page, "Open Government Licence v3.0" on Wikidata.
+		if ( /\bogl\b|open government licen[cs]e/.test( t ) ) {
+			var ogl = /(\d+)(?:\.\d+)?/.exec( t );
+			return 'ogl' + ( ogl ? '-' + ogl[ 1 ] : '' );
+		}
+		if ( /\bcc\b|creative ?commons|creativecommons\.org/.test( t ) ) {
+			var parts = [],
+				version = /(\d+\.\d+)/.exec( t );
+			if ( /\bby\b|attribution/.test( t ) ) {
+				parts.push( 'by' );
+			}
+			if ( /\bnc\b|noncommercial|non-commercial/.test( t ) ) {
+				parts.push( 'nc' );
+			}
+			if ( /\bnd\b|noderiv|no derivatives/.test( t ) ) {
+				parts.push( 'nd' );
+			}
+			if ( /\bsa\b|sharealike|share alike/.test( t ) ) {
+				parts.push( 'sa' );
+			}
+			return 'cc-' + parts.join( '-' ) + ( version ? '-' + version[ 1 ] : '' );
+		}
+		return t.replace( /[^a-z0-9]+/g, '-' ).replace( /^-+|-+$/g, '' );
+	}
+
+	/**
+	 * Whether a key is one this compares with confidence.
+	 *
+	 * A rarer licence is named one way by its template and another by
+	 * Wikidata, and two names of one licence must not read as a contradiction:
+	 * a sample of 200 files on 15 November 2026 had "OGL 3" against "Open
+	 * Government Licence v3.0". So the structured data is compared with the
+	 * page only when both sides are licences this knows.
+	 */
+	function knownKey( key ) {
+		return /^(?:cc0|pd|pdm|gfdl|nkcr|ogl(?:-\d+)?|cc-[a-z]+(?:-[a-z]+)*-\d+\.\d+)$/.test( key || '' );
+	}
+
+	/** 'pd' for a public domain tag, 'cc0' for the waiver, else 'copyrighted'. */
+	function licenceKind( key ) {
+		if ( key === 'pd' || key === 'pdm' ) {
+			return 'pd';
+		}
+		return key === 'cc0' ? 'cc0' : 'copyrighted';
+	}
+
+	/** Default text a device writes by itself, which says nothing. */
+	function isPlaceholder( text ) {
+		var t = plain( text ).toLowerCase()
+			.replace( /copyright|\(c\)|©|all rights reserved|\d{4}/g, ' ' )
+			.replace( NOT_LETTERS, ' ' ).trim();
+		// "(C) Caplio R2 User": some cameras put their own name before "User".
+		return !t || PLACEHOLDER.test( t ) || /\buser$/.test( t );
+	}
+
+	/** A licence written into the file, which is a statement, not a claim. */
+	function isLicenceStatement( text ) {
+		return LICENCE_WORDS.test( plain( text ) );
+	}
+
+	/** The agency or stock site a text names, or ''. */
+	function agencyIn( text ) {
+		var t = plain( text ),
+			found = '';
+		AGENCIES.some( function ( re ) {
+			var m = re.exec( t );
+			if ( m ) {
+				found = m[ 0 ];
+			}
+			return !!m;
+		} );
+		return found;
+	}
+
+	function nameWords( text ) {
+		return plain( text ).toLowerCase().normalize( 'NFKD' ).replace( COMBINING, '' )
+			.replace( /copyright|\(c\)|©|all rights reserved|\bphoto(?:graph)?(?:y)?\b|\bimage\b|\bby\b|\bthe\b|\d+/g, ' ' )
+			.split( /[^a-z]+/ ).filter( function ( w ) {
+				return w.length >= 3;
+			} );
+	}
+
+	/** Whether two strings share a run of at least `n` letters. */
+	function shareRun( a, b, n ) {
+		for ( var i = 0; i + n <= a.length; i++ ) {
+			if ( b.indexOf( a.substr( i, n ) ) !== -1 ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Whether two credits can be the same person.
+	 *
+	 * Generous on purpose, because a user name beside a real name is the
+	 * commonest shape there is: "Wilfredor" and "Wilfredo Rodriguez" pass, and
+	 * so do "Charles J. Sharp" and "Sharp Photography". A credit with no name in
+	 * it at all cannot contradict anything.
+	 *
+	 * @param {string} a
+	 * @param {string} b
+	 * @return {boolean}
+	 */
+	function sameCredit( a, b ) {
+		var x = nameWords( a ),
+			y = nameWords( b );
+		if ( !x.length || !y.length ) {
+			return true;
+		}
+		var cx = x.join( '' ),
+			cy = y.join( '' );
+		if ( cx.indexOf( cy ) !== -1 || cy.indexOf( cx ) !== -1 ) {
+			return true;
+		}
+		// A word of one inside the other, as Osseman in Dosseman, the way a
+		// user name is often made of an initial and a surname, and more
+		// loosely six letters in a row, as moorthy in KRISHNAMOORTHY M and
+		// Kmoorthy1969, both from samples of 15 November 2026.
+		return x.some( function ( w ) {
+			return ( w.length >= 4 && y.indexOf( w ) !== -1 ) || ( w.length >= 5 && cy.indexOf( w ) !== -1 );
+		} ) || y.some( function ( w ) {
+			return w.length >= 5 && cx.indexOf( w ) !== -1;
+		} ) || shareRun( cx, cy, 6 );
+	}
+
+	/**
+	 * Whether a key is an older version of a licence the page gives.
+	 *
+	 * {{self|GFDL|cc-by-sa-3.0,2.5,2.0,1.0}} marks only CC BY-SA 3.0 as
+	 * machine readable, while its structured data rightly lists all four, as on
+	 * File:Ioannis Kapodistrias International Airport.JPG. A newer version than
+	 * the page gives is still a difference: CC BY-SA 4.0 in the structured data
+	 * of a page that gives 2.5.
+	 */
+	function olderVersionOf( key, keys ) {
+		var m = /^(cc-[a-z-]+?)-(\d+\.\d+)$/.exec( key || '' );
+		return !!m && keys.some( function ( k ) {
+			var n = /^(cc-[a-z-]+?)-(\d+\.\d+)$/.exec( k );
+			return !!n && n[ 1 ] === m[ 1 ] && parseFloat( n[ 2 ] ) >= parseFloat( m[ 2 ] );
+		} );
+	}
+
+	function listOf( items ) {
+		if ( items.length < 2 ) {
+			return items.join( '' );
+		}
+		return items.slice( 0, -1 ).join( ', ' ) + ' and ' + items[ items.length - 1 ];
+	}
+
+	/**
+	 * Everything on the page that disagrees with its licence.
+	 *
+	 * Pure, so that what the note will say can be tested on the real cases.
+	 *
+	 * @param {Object} facts
+	 * @param {string[]} facts.licences Licence names read off the page
+	 * @param {string} [facts.author] The page's author line, as text
+	 * @param {string} [facts.credit] The page's credit or source line
+	 * @param {string} [facts.uploader]
+	 * @param {Object} [facts.embedded] See readEmbedded()
+	 * @param {Object[]} [facts.sdcLicences] { key, label } each
+	 * @param {string[]} [facts.sdcStatuses] Q-ids of P6216
+	 * @param {boolean} [facts.reproduction] A faithful reproduction of a two
+	 *  dimensional work, by its PD-Art or PD-scan category
+	 * @param {boolean} [facts.uploaderTrusted] The uploader has the autopatrol
+	 *  right
+	 * @return {Object[]} { source: 'file'|'page'|'sdc', field, text, note }
+	 */
+	function findConflicts( facts ) {
+		var out = [],
+			names = [],
+			keys = [],
+			kinds = [];
+		( facts.licences || [] ).forEach( function ( name ) {
+			var label = String( name || '' ).trim(),
+				key = licenceKey( label );
+			if ( key && keys.indexOf( key ) === -1 ) {
+				keys.push( key );
+				names.push( label );
+				if ( kinds.indexOf( licenceKind( key ) ) === -1 ) {
+					kinds.push( licenceKind( key ) );
+				}
+			}
+		} );
+		var pdOnly = kinds.length > 0 && kinds.every( function ( k ) {
+				return k === 'pd';
+			} ),
+			// What CommonsMetadata says of a page without proper fields is not
+			// an author or a source.
+			author = /^no machine-readable/i.test( plain( facts.author ) ) ? '' : plain( facts.author ),
+			credit = /^no machine-readable/i.test( plain( facts.credit ) ) ? '' : plain( facts.credit ),
+			ownWork = OWN_WORK.test( credit ),
+			// A faithful reproduction of a public domain painting carries the
+			// museum's or the photographer's notice in its metadata, and
+			// Commons does not recognise that claim. Measured on a sample of
+			// 200 files on 15 November 2026: the Art UK imports all say
+			// "Copyright information and licence terms for this image can be
+			// found on the Art UK website".
+			reproduction = !!facts.reproduction,
+			embedded = facts.embedded || {},
+			// Each note is said once, before the lines it explains, so it is
+			// written as the start of a sentence they finish.
+			allPd = 'Every licence on this page is public domain, but',
+			agencyNote = 'A picture agency or stock site is named, and their pictures are seldom free';
+
+		function add( source, field, text, note ) {
+			var same = out.some( function ( f ) {
+				return f.source === source && f.field === field && f.text === text;
+			} );
+			if ( !same ) {
+				out.push( { source: source, field: field, text: text, note: note } );
+			}
+		}
+
+		// What the file says about itself.
+		[ 'Copyright', 'UsageTerms', 'Artist', 'Credit' ].forEach( function ( field ) {
+			var text = plain( embedded[ field ] );
+			if ( !text || isPlaceholder( text ) || isLicenceStatement( text ) ) {
+				return;
+			}
+			var agency = agencyIn( text );
+			if ( pdOnly && reproduction ) {
+				return;
+			}
+			if ( pdOnly ) {
+				// A photographer's name on a public domain page is the normal
+				// case, a government photographer's say. A copyright line or
+				// terms of use are not.
+				if ( field === 'Copyright' || field === 'UsageTerms' || agency || RESERVED.test( text ) ) {
+					add( 'file', field, text, agency ? agencyNote : allPd );
+				}
+				return;
+			}
+			if ( agency ) {
+				add( 'file', field, text, agencyNote );
+				return;
+			}
+			// An uploader with the autopatrol right writing a name of their own
+			// into their files is the normal case: in the same sample,
+			// "Dominicus Johannes Bergsma" in the files of Famberhorst.
+			if ( ownWork && field !== 'UsageTerms' && author && !facts.uploaderTrusted &&
+				!sameCredit( text, author ) && !sameCredit( text, facts.uploader ) ) {
+				add( 'file', field, text, 'This page says own work by ' + author + ', but' );
+			}
+		} );
+		if ( pdOnly && !reproduction && /^\s*true\s*$/i.test( String( embedded.Copyrighted || '' ) ) ) {
+			add( 'file', 'Copyrighted', 'True', allPd );
+		}
+
+		// The page's own author and credit lines.
+		[ [ 'Author', author ], [ 'Credit', credit ] ].forEach( function ( pair ) {
+			var text = pair[ 1 ];
+			if ( !text ) {
+				return;
+			}
+			var agency = agencyIn( text ),
+				claim = /©|\(c\)|\bcopyright\b/i.test( text ) && !isLicenceStatement( text );
+			if ( agency ) {
+				add( 'page', pair[ 0 ], text, agencyNote );
+			} else if ( pdOnly && claim ) {
+				add( 'page', pair[ 0 ], text, allPd );
+			}
+		} );
+
+		// The structured data. A licence it gives that no licence on the page
+		// gives, and a status that contradicts every licence there.
+		if ( keys.length ) {
+			// On a page with public domain tags only, "this page gives public
+			// domain" says less than the note the other lines already carry.
+			var pageGives = pdOnly ? allPd : 'This page gives ' + listOf( names ) + ', but';
+			( facts.sdcLicences || [] ).forEach( function ( lic ) {
+				var key = lic && lic.key,
+					onPage = keys.indexOf( key ) !== -1 ||
+						( key === 'pdm' && keys.indexOf( 'pd' ) !== -1 ) ||
+						( key === 'pd' && keys.indexOf( 'pdm' ) !== -1 ) ||
+						olderVersionOf( key, keys );
+				if ( key && !onPage && knownKey( key ) && keys.every( knownKey ) ) {
+					add( 'sdc', 'Licence', lic.label || key, pageGives );
+				}
+			} );
+			var statuses = ( facts.sdcStatuses || [] ).map( function ( q ) {
+				return SDC_STATUS[ q ] || '';
+			} );
+			// Somebody's own work released into the public domain is
+			// copyrighted and waived, so "copyrighted" is only half wrong there.
+			if ( statuses.indexOf( 'copyrighted' ) !== -1 && pdOnly && !ownWork ) {
+				add( 'sdc', 'Copyright status', 'copyrighted', allPd );
+			}
+			if ( statuses.indexOf( 'pd' ) !== -1 && statuses.indexOf( 'copyrighted' ) === -1 &&
+				statuses.indexOf( 'dedicated' ) === -1 && kinds.indexOf( 'pd' ) === -1 &&
+				kinds.indexOf( 'cc0' ) === -1 ) {
+				add( 'sdc', 'Copyright status', 'public domain', pageGives );
+			}
+		}
+		return out;
+	}
+
+	if ( typeof module !== 'undefined' && module.exports ) {
+		module.exports = {
+			plain: plain,
+			flatValue: flatValue,
+			readEmbedded: readEmbedded,
+			sdcFacts: sdcFacts,
+			licenceKey: licenceKey,
+			licenceKind: licenceKind,
+			knownKey: knownKey,
+			isPlaceholder: isPlaceholder,
+			isLicenceStatement: isLicenceStatement,
+			agencyIn: agencyIn,
+			sameCredit: sameCredit,
+			findConflicts: findConflicts,
+			SDC_LICENCES: SDC_LICENCES,
+			SDC_STATUS: SDC_STATUS
+		};
+		return;
+	}
+
+	if ( typeof mw === 'undefined' ) {
+		return;
+	}
+
+	/* ------------------------------------------------------------- page */
+
+	/** The licences the page gives, read off their templates' own marks. */
+	function pageLicences( root ) {
+		var out = [];
+		$( root ).find( '.licensetpl' ).each( function () {
+			var name = $( this ).find( '.licensetpl_short' ).first().text().trim() ||
+				$( this ).find( '.licensetpl_link' ).first().text().trim();
+			if ( name && out.indexOf( name ) === -1 ) {
+				out.push( name );
+			}
+		} );
+		return out;
+	}
+
+	/**
+	 * The licences of the structured data, with a key each.
+	 *
+	 * The common ones are in SDC_LICENCES. Any other is asked of Wikidata,
+	 * which names it in SPDX when it can; if Wikidata does not answer, that
+	 * licence is left out rather than guessed.
+	 */
+	function resolveLicences( qids ) {
+		var known = [],
+			unknown = [];
+		qids.forEach( function ( q ) {
+			if ( SDC_LICENCES[ q ] ) {
+				known.push( SDC_LICENCES[ q ] );
+			} else if ( unknown.indexOf( q ) === -1 ) {
+				unknown.push( q );
+			}
+		} );
+		if ( !unknown.length ) {
+			return $.Deferred().resolve( known ).promise();
+		}
+		return mw.loader.using( 'mediawiki.ForeignApi' ).then( function () {
+			return new mw.ForeignApi( 'https://www.wikidata.org/w/api.php', { anonymous: true } ).get( {
+				action: 'wbgetentities', ids: unknown.join( '|' ), props: 'labels|claims',
+				languages: 'en', formatversion: 2
+			} );
+		} ).then( function ( data ) {
+			unknown.forEach( function ( q ) {
+				var e = ( data && data.entities && data.entities[ q ] ) || {},
+					label = e.labels && e.labels.en && e.labels.en.value,
+					spdx = ( ( e.claims || e.statements || {} ).P2479 || [] ).map( function ( c ) {
+						return c.mainsnak && c.mainsnak.datavalue && c.mainsnak.datavalue.value;
+					} ).filter( Boolean )[ 0 ];
+				if ( label || spdx ) {
+					known.push( { key: licenceKey( spdx || label ), label: label || spdx } );
+				}
+			} );
+			return known;
+		}, function () {
+			return $.Deferred().resolve( known ).promise();
+		} );
+	}
+
+	/** Where the note goes: under the heading of the licence, whatever language it is in. */
+	function placeNote( $note ) {
+		var root = document.querySelector( '#mw-imagepage-content .mw-parser-output' ) ||
+				document.getElementById( 'mw-imagepage-content' ),
+			licence = root && root.querySelector( '.licensetpl' ),
+			top = licence;
+		if ( !root ) {
+			return false;
+		}
+		if ( !licence ) {
+			$( root ).prepend( $note );
+			return true;
+		}
+		while ( top.parentNode && top.parentNode !== root ) {
+			top = top.parentNode;
+		}
+		for ( var prev = top.previousElementSibling; prev; prev = prev.previousElementSibling ) {
+			if ( /^H[1-6]$/.test( prev.tagName ) || ( prev.classList && prev.classList.contains( 'mw-heading' ) ) ) {
+				$( prev ).after( $note );
+				return true;
+			}
+		}
+		$( top ).before( $note );
+		return true;
+	}
+
+	/**
+	 * One line of the note, as a sentence that finishes its group's note.
+	 *
+	 * @param {Object} f A finding
+	 * @return {jQuery}
+	 */
+	function sentence( f ) {
+		var says = {
+				'file Copyright': 'the copyright line in the file says ',
+				'file UsageTerms': 'the usage terms in the file say ',
+				'file Artist': 'the artist line in the file says ',
+				'file Credit': 'the credit line in the file says ',
+				'page Author': 'the author line of this page says ',
+				'page Credit': 'the source line of this page says ',
+				'sdc Licence': 'the structured data gives ',
+				'sdc Copyright status': 'the structured data says '
+			},
+			lead = says[ f.source + ' ' + f.field ];
+		if ( f.source === 'file' && f.field === 'Copyrighted' ) {
+			return $( '<li>' ).text( 'the file marks itself as copyrighted' );
+		}
+		return $( '<li>' ).append( document.createTextNode( lead || ( f.field + ': ' ) ),
+			$( '<q>' ).text( f.text ) );
+	}
+
+	function draw( findings ) {
+		var groups = [],
+			$body = $( '<div>' );
+		mw.util.addCSS(
+			'.lcc-note{margin:.5em 0 1em;padding:.6em .9em;border:1px solid ' +
+				'var(--border-color-warning,#fc3);border-left-width:4px;border-radius:2px;' +
+				'background:var(--background-color-warning-subtle,#fef6e7);font-size:.92em}' +
+			'.lcc-note p{margin:.4em 0 0}' +
+			'.lcc-note ul{margin:.35em 0 .2em 1.4em}' +
+			'.lcc-note li{margin:0 0 .15em}' +
+			'.lcc-foot{margin-top:.4em;color:var(--color-subtle,#54595d);font-size:.92em}'
+		);
+		// The lines in the order found, under their notes in the order first met.
+		findings.forEach( function ( f ) {
+			var group = groups.filter( function ( g ) {
+				return g.note === f.note;
+			} )[ 0 ];
+			if ( !group ) {
+				group = { note: f.note, items: [] };
+				groups.push( group );
+			}
+			group.items.push( f );
+		} );
+		groups.forEach( function ( g ) {
+			var $list = $( '<ul>' );
+			g.items.forEach( function ( f ) {
+				$list.append( sentence( f ) );
+			} );
+			$body.append( $( '<p>' ).text( g.note + ':' ), $list );
+		} );
+		var $note = $( '<div>' ).addClass( 'lcc-note' ).attr( 'role', 'note' ).append(
+			$( '<b>' ).text( 'What this page says against its licence' ),
+			$body,
+			$( '<div>' ).addClass( 'lcc-foot' ).append(
+				document.createTextNode( 'Shown for checking, not as a verdict: each of these can ' +
+					'have an innocent explanation. ' ),
+				$( '<a>' ).attr( 'href', mw.util.getUrl( DOC ) ).text( 'About this note' )
+			)
+		);
+		placeNote( $note );
+	}
+
+	function run() {
+		var api = new mw.Api(),
+			root = document.getElementById( 'mw-imagepage-content' ),
+			licences = pageLicences( root ),
+			entity = mw.config.get( 'wbEntity' ),
+			entityId = mw.config.get( 'wbEntityId' ) || ( 'M' + mw.config.get( 'wgArticleId' ) );
+		if ( typeof entity === 'string' ) {
+			try {
+				entity = JSON.parse( entity );
+			} catch ( e ) {
+				entity = null;
+			}
+		}
+		// The structured data comes with the page; asked for only where it
+		// did not.
+		var gotEntity = entity ? $.Deferred().resolve( entity ).promise() :
+			api.get( { action: 'wbgetentities', ids: entityId, formatversion: 2 } ).then( function ( d ) {
+				return ( d && d.entities && d.entities[ entityId ] ) || null;
+			}, function () {
+				return $.Deferred().resolve( null ).promise();
+			} );
+		var facts = { licences: licences };
+		gotEntity.then( function ( ent ) {
+			var sdc = sdcFacts( ent );
+			facts.sdcStatuses = sdc.statuses;
+			return resolveLicences( sdc.licences );
+		} ).then( function ( sdcLicences ) {
+			facts.sdcLicences = sdcLicences;
+			return api.get( {
+				action: 'query', titles: mw.config.get( 'wgPageName' ), prop: 'imageinfo',
+				iiprop: 'extmetadata|commonmetadata|user', iimetadataversion: 'latest',
+				iiextmetadatalanguage: 'en', iiextmetadatafilter: 'Artist|Credit', formatversion: 2
+			} );
+		} ).then( function ( data ) {
+			var page = ( ( data.query || {} ).pages || [] )[ 0 ] || {},
+				info = ( page.imageinfo || [] )[ 0 ] || {},
+				ext = info.extmetadata || {};
+			// Only what the page says counts as the page: the same fields can
+			// come from the file's metadata when the page says nothing.
+			function fromPage( name ) {
+				var v = ext[ name ];
+				return v && v.source === 'commons-desc-page' ? v.value : '';
+			}
+			facts.embedded = readEmbedded( info.commonmetadata );
+			facts.author = fromPage( 'Artist' );
+			facts.credit = fromPage( 'Credit' );
+			facts.uploader = info.user || '';
+			facts.reproduction = ( mw.config.get( 'wgCategories' ) || [] ).some( function ( c ) {
+				return /^PD-(?:Art|scan)\b|digital representation of 2D work/.test( c );
+			} );
+			var findings = findConflicts( facts ),
+				ownWorkLines = findings.some( function ( f ) {
+					return /^This page says own work by /.test( f.note );
+				} );
+			if ( !ownWorkLines || !facts.uploader ) {
+				return findings;
+			}
+			// Asked only when it would change the note.
+			return api.get( {
+				action: 'query', list: 'users', ususers: facts.uploader, usprop: 'rights',
+				formatversion: 2
+			} ).then( function ( d ) {
+				var u = ( ( d.query || {} ).users || [] )[ 0 ] || {};
+				facts.uploaderTrusted = ( u.rights || [] ).indexOf( 'autopatrol' ) !== -1;
+				return findConflicts( facts );
+			}, function () {
+				return findings;
+			} );
+		} ).then( function ( findings ) {
+			if ( findings && findings.length ) {
+				draw( findings );
+			}
+		} );
+	}
+
+	function start() {
+		if ( mw.config.get( 'wgNamespaceNumber' ) !== 6 || mw.config.get( 'wgAction' ) !== 'view' ||
+			!document.getElementById( 'mw-imagepage-content' ) ) {
+			return;
+		}
+		mw.loader.using( [ 'mediawiki.api', 'mediawiki.util' ] ).then( run );
+	}
+
+	start();
+}() );
+// </nowiki>

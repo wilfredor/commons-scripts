@@ -14,6 +14,7 @@ else can pick the work up.
 | --- | --- | --- |
 | `commons-batch-uploader` | Describe a batch of files first and upload it in the background. A queue in IndexedDB survives a reload, sends the bytes ahead of time and publishes the described files one at a time, in the order they are listed. | [doc](https://commons.wikimedia.org/wiki/User:Wilfredor/commons-batch-uploader) |
 | `commons-listfiles-editor` | Rename, describe and categorise files from `Special:ListFiles` instead of opening every file page. | [doc](https://commons.wikimedia.org/wiki/User:Wilfredor/commons-listfiles-editor) |
+| `commons-licence-conflicts` | On a file page, a short note under the licence when something on the page disagrees with it: a copyright line in the file itself, a picture agency in the credit, or a licence in the structured data that the page does not give. Reads only. | [doc](https://commons.wikimedia.org/wiki/User:Wilfredor/commons-licence-conflicts) |
 | `commons-subcat-overlap` | On a category page, which files sitting directly in it are also in a category below it, grouped by the relationship that produced them. Reads only. | [doc](https://commons.wikimedia.org/wiki/User:Wilfredor/commons-subcat-overlap) |
 | `fpc-archiver` | Close and archive featured picture candidacies, which is eleven edits across seven pages done by hand otherwise. | [doc](https://commons.wikimedia.org/wiki/User:Wilfredor/fpc-archiver) |
 | `commons-nominator` | Nominate a file for featured picture, quality image or valued image from its own file page. | [doc](https://commons.wikimedia.org/wiki/User:Wilfredor/commons-nominator) |
@@ -29,6 +30,7 @@ reload with Ctrl Shift R.
 
 ```javascript
 importScript( 'User:Wilfredor/commons-batch-uploader.js' );
+importScript( 'User:Wilfredor/commons-licence-conflicts.js' );
 importScript( 'User:Wilfredor/commons-listfiles-editor.js' );
 importScript( 'User:Wilfredor/commons-nominator.js' );
 importScript( 'User:Wilfredor/commons-social.js' );
