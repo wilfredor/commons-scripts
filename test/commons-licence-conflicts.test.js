@@ -493,10 +493,17 @@ t( 'each group says what to check next, and where the answer is', function () {
 	// One click starts Commons' own action, through AjaxQuickDelete, which asks
 	// for the reason or a confirmation and tells the uploader.
 	assert.ok( /mw\.loader\.using\( 'ext\.gadget\.AjaxQuickDelete' \)/.test( code ) );
-	assert.ok( /aqd\.nominateForDeletion\(\)/.test( code ) );
-	assert.ok( /aqd\.insertTagOnPage\( '\{\{subst:npd\}\}'[\s\S]*?'', '', true \)/.test( code ),
+	assert.ok( /aqd\.nominateForDeletion\( page \)/.test( code ) );
+	assert.ok( /aqd\.insertTagOnPage\( '\{\{subst:npd\}\}'[\s\S]*?'', page, true \)/.test( code ),
 		'the permission tag asks for confirmation' );
-	assert.ok( ( code.match( /noPermission\( '/g ) || [] ).length === 2, 'for an agency and for own work' );
+	assert.ok( /noPermissionButton\( page, WHY\.agency \)/.test( code ) && /noPermissionButton\( page, WHY\.own \)/.test( code ),
+		'for an agency and for own work' );
+	// Under a marked thumbnail of a category page: the same actions, for that
+	// file, with what to check first in their tooltips.
+	assert.ok( /nextSteps\( found\[ t \] \)\.forEach\( function \( step \) \{\s*\$acts\.append\( stepButton\( step, t \) \);/.test( code ) );
+	assert.ok( /return nominateButton\( page \)\.attr\( 'title', 'Check first the source/.test( code ) );
+	assert.ok( /return noPermissionButton\( page, WHY\[ step \] \)\.attr\( 'title'/.test( code ) );
+	assert.ok( /return link\( page, 'History', \{ action: 'history' \} \)/.test( code ) );
 	assert.ok( /\.on\( 'click', function \( e \) \{\s*e\.preventDefault\(\);\s*mw\.loader\.using/.test( code ),
 		'the gadget is called only from a click' );
 	// Logged out, a plain link to the same page.

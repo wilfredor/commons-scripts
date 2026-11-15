@@ -976,6 +976,58 @@
 			$( '<q>' ).text( f.text ) );
 	}
 
+	function link( title, text, query ) {
+		return $( '<a>' ).attr( 'href', mw.util.getUrl( title, query ) ).text( text );
+	}
+
+	/**
+	 * A button for a reader who is logged in, a plain link to the page that
+	 * explains the action otherwise, or when the gadget cannot be loaded.
+	 *
+	 * @param {string} text
+	 * @param {string} fallback
+	 * @param {Function} run Called with AjaxQuickDelete
+	 * @return {jQuery}
+	 */
+	function action( text, fallback, run ) {
+		if ( !mw.config.get( 'wgUserName' ) ) {
+			return link( fallback, text );
+		}
+		return $( '<a>' ).attr( { href: mw.util.getUrl( fallback ), role: 'button' } )
+			.addClass( 'lcc-action' ).text( text ).on( 'click', function ( e ) {
+				e.preventDefault();
+				mw.loader.using( 'ext.gadget.AjaxQuickDelete' ).then( function () {
+					run( window.AjaxQuickDelete );
+				}, function () {
+					location.href = mw.util.getUrl( fallback );
+				} );
+			} );
+	}
+
+	/** QuickDelete's deletion request for a page, which asks for the reason. */
+	function nominateButton( page ) {
+		return action( 'Nominate for deletion', 'Commons:Deletion requests', function ( aqd ) {
+			aqd.nominateForDeletion( page );
+		} );
+	}
+
+	/**
+	 * The arguments of the "No permission" link of QuickDelete, for a page,
+	 * with the reason added and the confirmation asked for.
+	 */
+	function noPermissionButton( page, why ) {
+		return action( 'Tag as missing permission', 'Template:No permission since', function ( aqd ) {
+			aqd.insertTagOnPage( '{{subst:npd}}', 'Missing permission: ' + why,
+				'{{subst:image permission|1=%FILE%}}',
+				'Please send permission for %FILE% to [[COM:VRT|VRT]]', '', page, true );
+		} );
+	}
+
+	var WHY = {
+		agency: 'a picture agency is named',
+		own: 'the file names somebody else as its author'
+	};
+
 	/**
 	 * The line under a group that says what to check, and the action that fits
 	 * when the answer is no.
@@ -992,51 +1044,18 @@
 	 * @return {jQuery}
 	 */
 	function stepLine( steps ) {
-		var $p = $( '<p>' ).addClass( 'lcc-next' ).append( $( '<i>' ).text( 'What to check: ' ) ),
-			link = function ( title, text, query ) {
-				return $( '<a>' ).attr( 'href', mw.util.getUrl( title, query ) ).text( text );
-			},
-			// A button for a reader who is logged in, a plain link otherwise or
-			// when the gadget cannot be loaded.
-			action = function ( text, fallback, run ) {
-				if ( !mw.config.get( 'wgUserName' ) ) {
-					return link( fallback, text );
-				}
-				return $( '<a>' ).attr( { href: mw.util.getUrl( fallback ), role: 'button' } )
-					.addClass( 'lcc-action' ).text( text ).on( 'click', function ( e ) {
-						e.preventDefault();
-						mw.loader.using( 'ext.gadget.AjaxQuickDelete' ).then( function () {
-							run( window.AjaxQuickDelete );
-						}, function () {
-							location.href = mw.util.getUrl( fallback );
-						} );
-					} );
-			},
-			nominate = function () {
-				return action( 'Nominate for deletion', 'Commons:Deletion requests', function ( aqd ) {
-					aqd.nominateForDeletion();
-				} );
-			},
-			// The arguments of the "No permission" link of QuickDelete, with the
-			// reason added and the confirmation asked for.
-			noPermission = function ( why ) {
-				return action( 'Tag as missing permission', 'Template:No permission since', function ( aqd ) {
-					aqd.insertTagOnPage( '{{subst:npd}}', 'Missing permission: ' + why,
-						'{{subst:image permission|1=%FILE%}}',
-						'Please send permission for %FILE% to [[COM:VRT|VRT]]', '', '', true );
-				} );
-			},
+		var page = mw.config.get( 'wgPageName' ),
+			$p = $( '<p>' ).addClass( 'lcc-next' ).append( $( '<i>' ).text( 'What to check: ' ) ),
 			parts = {
-				claim: [ 'the source given on this page. If it does not support the licence: ', nominate(),
+				claim: [ 'the source given on this page. If it does not support the licence: ', nominateButton( page ),
 					', which asks for the reason and lets others look at it.' ],
 				agency: [ 'whether the picture comes from the agency. If it does, it can only stay with ' +
 					'permission from the agency, sent to ', link( 'Commons:Volunteer Response Team', 'VRT' ),
-					': ', noPermission( 'a picture agency is named' ), ' gives the uploader seven days for it.' ],
-				own: [ 'whether the uploader is that person. If not: ',
-					noPermission( 'the file names somebody else as its author' ),
+					': ', noPermissionButton( page, WHY.agency ), ' gives the uploader seven days for it.' ],
+				own: [ 'whether the uploader is that person. If not: ', noPermissionButton( page, WHY.own ),
 					', which gives the uploader seven days to send the permission of that person to ',
 					link( 'Commons:Volunteer Response Team', 'VRT' ), '.' ],
-				sdc: [ 'the ', link( mw.config.get( 'wgPageName' ), 'history', { action: 'history' } ),
+				sdc: [ 'the ', link( page, 'history', { action: 'history' } ),
 					' of this page. The structured data usually repeats the licence templates, so the side ' +
 					'changed later is the one to look at.' ]
 			};
@@ -1049,6 +1068,32 @@
 			} );
 		} );
 		return $p;
+	}
+
+	/**
+	 * The same action under a thumbnail of a category page, for that file,
+	 * with what to check first in its tooltip, since the file page is not
+	 * open. Asked for on 2026-11-15: the action should be offered right
+	 * there, beside the mark.
+	 *
+	 * @param {string} step See nextSteps()
+	 * @param {string} page The file
+	 * @return {jQuery}
+	 */
+	function stepButton( step, page ) {
+		if ( step === 'claim' ) {
+			return nominateButton( page ).attr( 'title', 'Check first the source given on its page: ' +
+				'this is for a source that does not support the licence. It asks for the reason.' );
+		}
+		if ( step === 'agency' || step === 'own' ) {
+			return noPermissionButton( page, WHY[ step ] ).attr( 'title', step === 'agency' ?
+				'For a picture that comes from the agency without its permission. It asks for a ' +
+					'confirmation and gives the uploader seven days to send the permission to VRT.' :
+				'For an uploader who is not the person the file names. It asks for a confirmation and ' +
+					'gives the uploader seven days to send the permission of that person to VRT.' );
+		}
+		return link( page, 'History', { action: 'history' } ).attr( 'title', 'The structured data ' +
+			'usually repeats the licence templates, so the side changed later is the one to look at.' );
 	}
 
 	function draw( findings ) {
@@ -1355,6 +1400,9 @@
 				'var(--border-color-warning,#fc3);border-radius:2px;background:' +
 				'var(--background-color-warning-subtle,#fef6e7);color:inherit;font-size:.85em;font-weight:bold}' +
 			'.lcc-only li.gallerybox:not(.lcc-flagged){display:none}' +
+			'.lcc-acts{margin:.2em 0 .1em;font-size:.85em}' +
+			'.lcc-acts a{margin-right:.6em}' +
+			'.lcc-acts .lcc-action{font-weight:bold}' +
 			'#mw-indicator-lcc a{display:inline-block;padding:0 .5em;border:1px solid ' +
 				'var(--border-color-warning,#fc3);border-radius:2px;background:' +
 				'var(--background-color-warning-subtle,#fef6e7);color:inherit;font-weight:bold;font-size:.9em}'
@@ -1417,6 +1465,11 @@
 						href: mw.util.getUrl( t ),
 						title: findingsText( found[ t ] ) + ' The file page shows the note and what to check.'
 					} ).text( 'Licence' ).prependTo( $text.length ? $text : $box );
+					var $acts = $( '<div>' ).addClass( 'lcc-acts noprint' );
+					nextSteps( found[ t ] ).forEach( function ( step ) {
+						$acts.append( stepButton( step, t ) );
+					} );
+					$acts.appendTo( $text.length ? $text : $box );
 				} );
 				$bar.empty();
 				if ( !flagged.length ) {
