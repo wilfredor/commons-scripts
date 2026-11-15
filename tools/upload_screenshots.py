@@ -215,6 +215,19 @@ FILES = [
      "already there, 21 uploaded by somebody else and 2 renamed. The gear at "
      "the top of the panel sets the two categories. The badge and the gear are "
      "outlined in red for this documentation."),
+    # The licence note of 2026-11-15, in the legacy Vector skin, on a public
+    # domain file whose own metadata keeps a copyright. Taken headless, logged
+    # out, and cropped to the heading and the note.
+    ("licence-conflicts-note.png",
+     "Licence conflicts user script on Wikimedia Commons, note under the licence.png",
+     "Screenshot of the licence conflicts user script on Wikimedia Commons, "
+     "under the Licensing heading of [[:File:Charg\u00e9 d\u2019Affaires at the "
+     "U.S. Embassy in Nicaragua, Elias Baumann.jpg]]. Every licence on that "
+     "page is public domain, and the note the script adds lists what disagrees "
+     "with it: the copyright line in the file says \u00a9 2026 United States "
+     "Embassy, Nicaragua, its usage terms say that it may not be used without "
+     "the permission of the copyright owner, and the file marks itself as "
+     "copyrighted."),
 ]
 
 CATS = "[[Category:Commons screenshots]]\n[[Category:User scripts by Wilfredor]]"
@@ -226,6 +239,8 @@ DATE_OF = {
         "2026-09-27",
     "Promotion filer user script on Wikimedia Commons, badge and both lists.png":
         "2026-11-14",
+    "Licence conflicts user script on Wikimedia Commons, note under the licence.png":
+        "2026-11-15",
 }
 for _local, _title, _desc in FILES:
     if _local.endswith(".png") and _local.startswith(("fpc-voter-", "batch-uploader-")):
