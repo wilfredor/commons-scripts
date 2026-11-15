@@ -1347,15 +1347,37 @@
 			'.lcc-badge{display:inline-block;margin:0 .3em .2em 0;padding:0 .45em;border:1px solid ' +
 				'var(--border-color-warning,#fc3);border-radius:2px;background:' +
 				'var(--background-color-warning-subtle,#fef6e7);color:inherit;font-size:.85em;font-weight:bold}' +
-			'.lcc-only li.gallerybox:not(.lcc-flagged){display:none}'
+			'.lcc-only li.gallerybox:not(.lcc-flagged){display:none}' +
+			'#mw-indicator-lcc a{display:inline-block;padding:0 .5em;border:1px solid ' +
+				'var(--border-color-warning,#fc3);border-radius:2px;background:' +
+				'var(--background-color-warning-subtle,#fef6e7);color:inherit;font-weight:bold;font-size:.9em}'
 		);
 		var $bar = $( '<div>' ).addClass( 'lcc-cat noprint' ),
 			$run = $( '<a>' ).attr( { href: '#', role: 'button' } ).addClass( 'lcc-cat-run' )
-				.text( 'Check the licences of these ' + titles.length + ' files' );
+				.text( 'Check the licences of these ' + titles.length + ' files' ),
+			says = 'Check the licences of the ' + titles.length + ' files of this page',
+			started = false;
 		$bar.append( $run );
 		$boxes.first().closest( 'ul.gallery' ).before( $bar );
-		$run.one( 'click', function ( e ) {
+		// Also by the title and in the Tools menu: the line above the files can
+		// be far down, under the subcategories, and on 2026-11-15 it was asked
+		// whether the check could be seen from a category page at all.
+		function go( e ) {
 			e.preventDefault();
+			$bar[ 0 ].scrollIntoView( { block: 'center' } );
+			if ( !started ) {
+				started = true;
+				runCheck();
+			}
+		}
+		$run.on( 'click', go );
+		if ( $( '.mw-indicators' ).length ) {
+			$( '<div>' ).addClass( 'mw-indicator noprint' ).attr( 'id', 'mw-indicator-lcc' ).append(
+				$( '<a>' ).attr( { href: '#', role: 'button', title: says } ).text( 'Licences' ).on( 'click', go )
+			).appendTo( $( '.mw-indicators' ).first() );
+		}
+		$( mw.util.addPortletLink( 'p-tb', '#', 'Check licences', 't-lcc-check', says ) ).on( 'click', go );
+		function runCheck() {
 			$bar.text( 'Checking the licences of ' + titles.length + ' files…' );
 			checkFiles( titles ).then( function ( found ) {
 				var flagged = titles.filter( function ( t ) {
@@ -1389,7 +1411,7 @@
 			}, function ( code ) {
 				$bar.text( 'The check could not finish (' + ( code || 'no answer' ) + ').' );
 			} );
-		} );
+		}
 	}
 
 	function start() {

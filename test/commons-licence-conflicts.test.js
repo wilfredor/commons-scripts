@@ -670,7 +670,12 @@ t( 'a category page reads the licences off the names of the templates, and check
 		path.join( __dirname, '..', 'src', 'commons-licence-conflicts.js' ), 'utf8' )
 		.replace( /\/\*[\s\S]*?\*\//g, '' ).replace( /\/\/[^\n]*/g, '' );
 	assert.ok( /wgNamespaceNumber' \) === 14/.test( code ) );
-	assert.ok( /\$run\.one\( 'click'/.test( code ), 'run on request' );
+	assert.ok( /\$run\.on\( 'click', go \)/.test( code ), 'run on request' );
+	// Found from the top of the page too: by the title and in the Tools menu,
+	// all three running the same check, once.
+	assert.ok( /attr\( 'id', 'mw-indicator-lcc' \)/.test( code ) );
+	assert.ok( /addPortletLink\( 'p-tb', '#', 'Check licences', 't-lcc-check', says \) \)\.on\( 'click', go \)/.test( code ) );
+	assert.ok( /if \( !started \) \{\s*started = true;\s*runCheck\(\);/.test( code ) );
 	assert.ok( ( code.match( /i \+= 50/g ) || [] ).length >= 3, 'pages, entities and users fifty at a time' );
 	assert.ok( /prop: 'imageinfo\|templates'/.test( code ) );
 	assert.ok( /'\.lcc-only li\.gallerybox:not\(\.lcc-flagged\)\{display:none\}'/.test( code ) );
