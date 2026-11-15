@@ -54,6 +54,9 @@
 	'use strict';
 
 	var DOC = 'User:Wilfredor/commons-licence-conflicts',
+		// Said once before the lines of a named agency or stock site, and read
+		// again by nextSteps(), which sends those lines to VRT.
+		AGENCY_NOTE = 'A picture agency or stock site is named, and their pictures are seldom free',
 		// The licences most used in structured data, each checked against
 		// Wikidata on 2026-11-15, its label and its SPDX identifier. Anything
 		// else is looked up on Wikidata when it turns up.
@@ -453,7 +456,7 @@
 			// Each note is said once, before the lines it explains, so it is
 			// written as the start of a sentence they finish.
 			allPd = 'Every licence on this page is public domain, but',
-			agencyNote = 'A picture agency or stock site is named, and their pictures are seldom free';
+			agencyNote = AGENCY_NOTE;
 
 		function add( source, field, text, note ) {
 			var same = out.some( function ( f ) {
@@ -547,8 +550,35 @@
 		return out;
 	}
 
+	/**
+	 * What to look at next for the lines of one group. The note decides
+	 * nothing, so it points at where the answer is rather than at a fix: the
+	 * source for a claim, VRT for an agency or for somebody else's name on own
+	 * work, and the page history for the structured data, which usually
+	 * repeats the licence templates and so differs from them when one of the
+	 * two was changed later. Asked for on 2026-11-15: the note said what was
+	 * wrong and not what to do about it.
+	 *
+	 * @param {Object[]} items The findings of one group
+	 * @return {string[]} 'agency', 'own', 'claim' or 'sdc', each once, in the
+	 *  order of their lines
+	 */
+	function nextSteps( items ) {
+		var steps = [];
+		( items || [] ).forEach( function ( f ) {
+			var step = f.note === AGENCY_NOTE ? 'agency' :
+				/^This page says own work by /.test( f.note ) ? 'own' :
+					f.source === 'sdc' ? 'sdc' : 'claim';
+			if ( steps.indexOf( step ) === -1 ) {
+				steps.push( step );
+			}
+		} );
+		return steps;
+	}
+
 	if ( typeof module !== 'undefined' && module.exports ) {
 		module.exports = {
+			nextSteps: nextSteps,
 			plain: plain,
 			flatValue: flatValue,
 			readEmbedded: readEmbedded,
@@ -679,6 +709,39 @@
 			$( '<q>' ).text( f.text ) );
 	}
 
+	/**
+	 * The line under a group that says what to check, with the links it needs.
+	 *
+	 * @param {string[]} steps See nextSteps()
+	 * @return {jQuery}
+	 */
+	function stepLine( steps ) {
+		var $p = $( '<p>' ).addClass( 'lcc-next' ).append( $( '<i>' ).text( 'What to check: ' ) ),
+			link = function ( title, text, query ) {
+				return $( '<a>' ).attr( 'href', mw.util.getUrl( title, query ) ).text( text );
+			},
+			parts = {
+				claim: [ 'the source given on this page. If it does not support the licence, a ',
+					link( 'Commons:Deletion requests', 'deletion request' ), ' lets others look at it.' ],
+				agency: [ 'whether the picture comes from the agency. If it does, it can only stay with ' +
+					'permission from the agency, sent to ', link( 'Commons:Volunteer Response Team', 'VRT' ), '.' ],
+				own: [ 'whether the uploader is that person. If not, the file needs permission from ' +
+					'that person, sent to ', link( 'Commons:Volunteer Response Team', 'VRT' ), '.' ],
+				sdc: [ 'the ', link( mw.config.get( 'wgPageName' ), 'history', { action: 'history' } ),
+					' of this page. The structured data usually repeats the licence templates, so the side ' +
+					'changed later is the one to look at.' ]
+			};
+		steps.forEach( function ( step, i ) {
+			if ( i ) {
+				$p.append( document.createTextNode( ' Also ' ) );
+			}
+			parts[ step ].forEach( function ( part ) {
+				$p.append( typeof part === 'string' ? document.createTextNode( part ) : part );
+			} );
+		} );
+		return $p;
+	}
+
 	function draw( findings ) {
 		var groups = [],
 			$body = $( '<div>' );
@@ -691,6 +754,7 @@
 			// half a line with a rule that outweighs a plain .lcc-note ul.
 			'.lcc-note .lcc-lines{margin:.2em 0 .2em 1.4em}' +
 			'.lcc-note li{margin:0 0 .15em}' +
+			'.lcc-note .lcc-next{margin:.15em 0 0}' +
 			'.lcc-foot{margin-top:.4em;color:var(--color-subtle,#54595d);font-size:.92em}'
 		);
 		// The lines in the order found, under their notes in the order first met.
@@ -709,7 +773,7 @@
 			g.items.forEach( function ( f ) {
 				$list.append( sentence( f ) );
 			} );
-			$body.append( $( '<p>' ).text( g.note + ':' ), $list );
+			$body.append( $( '<p>' ).text( g.note + ':' ), $list, stepLine( nextSteps( g.items ) ) );
 		} );
 		// noprint: a note for checking, not part of the page someone prints.
 		var $note = $( '<div>' ).addClass( 'lcc-note noprint' ).attr( 'role', 'note' ).append(

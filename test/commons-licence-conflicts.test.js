@@ -443,4 +443,50 @@ t( 'it is drawn the same in every skin, and only for the page as it is now', fun
 	assert.ok( /wgRevisionId' \) !== mw\.config\.get\( 'wgCurRevisionId' \)/.test( code ) );
 } );
 
+t( 'each group says what to check next, and where the answer is', function () {
+	function steps( facts ) {
+		return lib.nextSteps( lib.findConflicts( facts ) );
+	}
+	// The embassy portrait: claims in the file, so the source is what to read.
+	assert.deepStrictEqual( steps( {
+		licences: [ 'Public domain' ], author: 'United States Department of State',
+		credit: 'https://ni.usembassy.gov/charge-d-affaires-elias-baumann/',
+		embedded: { Copyright: '© 2026 United States Embassy, Nicaragua', Copyrighted: 'True' }
+	} ), [ 'claim' ] );
+	// Trier and Steelport: only the structured data disagrees, so the history.
+	assert.deepStrictEqual( steps( {
+		licences: [ 'Public domain', 'PDM' ], author: 'Fritz Quant', credit: 'Private collection',
+		embedded: {}, sdcLicences: sdc( [ 'Q18199165' ] ), sdcStatuses: [ 'Q50423863', 'Q19652' ]
+	} ), [ 'sdc' ] );
+	assert.deepStrictEqual( steps( {
+		licences: [ 'CC BY-SA 4.0' ], author: 'Frank Schulenburg', credit: 'Own work',
+		uploader: 'Frank Schulenburg', embedded: { Artist: 'Frank Schulenburg' },
+		sdcLicences: sdc( [ 'Q20007257', 'Q18199165' ] )
+	} ), [ 'sdc' ] );
+	// Both in one group: the claim first, as its lines come first.
+	assert.deepStrictEqual( steps( {
+		licences: [ 'Public domain' ], author: 'Somebody', credit: 'https://example.org',
+		embedded: { Copyright: '© 2020 Somebody Else' }, sdcLicences: sdc( [ 'Q18199165' ] )
+	} ), [ 'claim', 'sdc' ] );
+	// An agency, and somebody else's name on own work: both go to VRT.
+	assert.deepStrictEqual( steps( {
+		licences: [ 'CC BY-SA 4.0' ], author: 'Somebody', credit: 'Own work',
+		embedded: { Credit: 'Getty Images' }
+	} ), [ 'agency' ] );
+	assert.deepStrictEqual( steps( {
+		licences: [ 'CC BY-SA 4.0' ], author: 'Fawad002', credit: 'Own work', uploader: 'Fawad002',
+		embedded: { Artist: 'John Smith' }
+	} ), [ 'own' ] );
+	assert.deepStrictEqual( lib.nextSteps( [] ), [] );
+	// Drawn under each group, with links built by the wiki, as text.
+	var code = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-licence-conflicts.js' ), 'utf8' )
+		.replace( /\/\*[\s\S]*?\*\//g, '' ).replace( /\/\/[^\n]*/g, '' );
+	assert.ok( /\$list, stepLine\( nextSteps\( g\.items \) \)/.test( code ) );
+	assert.ok( /link\( 'Commons:Deletion requests', 'deletion request' \)/.test( code ) );
+	assert.ok( ( code.match( /link\( 'Commons:Volunteer Response Team', 'VRT' \)/g ) || [] ).length === 2 );
+	assert.ok( /\{ action: 'history' \}/.test( code ) );
+	assert.ok( /f\.note === AGENCY_NOTE/.test( code ) && /agencyNote = AGENCY_NOTE/.test( code ) );
+} );
+
 console.log( '\n' + pass + ' assertion groups passed' );

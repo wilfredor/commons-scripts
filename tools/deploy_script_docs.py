@@ -1050,7 +1050,7 @@ Checking a licence on Commons means putting the licence templates side by side w
 
 == Using it ==
 
-Open any file page. When nothing disagrees with the licence, nothing changes. When something does, a yellow note appears right under the licensing heading, above the licence templates. A sentence says what the page gives, such as ''Every licence on this page is public domain, but:'', and the list under it says what disagrees, quoting what the file or the page says. '''About this note''', at its foot, leads here.
+Open any file page. When nothing disagrees with the licence, nothing changes. When something does, a yellow note appears right under the licensing heading, above the licence templates. A sentence says what the page gives, such as ''Every licence on this page is public domain, but:'', and the list under it says what disagrees, quoting what the file or the page says. A last line says what to check next: the source given on the page, [[Commons:Volunteer Response Team|VRT]] when an agency or somebody else's name is involved, or the history of the page when only the structured data disagrees. '''About this note''', at its foot, leads here.
 
 It works the same in every interface language, because it reads the licences from the templates themselves rather than from their translated text; the note itself is in English. It is not shown on an old revision of the page, whose licences are not today's, and it is not printed.
 
