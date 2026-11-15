@@ -104,6 +104,9 @@
 		// name, read after the copyright words and the years are taken away.
 		PLACEHOLDER = new RegExp( '^(?:artist|author|creator|owner|camera owner|copyright owner|' +
 			'unknown|anonymous|none|user|photographer|default|picasa|your name|name|' +
+			// "Artist-freed" beside "Copyright,Spreadtrum,2011" from the same
+			// phones: 22 of the files sampled on 15 November 2026.
+			'artist freed|freed|' +
 			'spreadtrum|mediatek|qualcomm|hisilicon|unisoc|allwinner|rockchip|sigmastar|' +
 			'novatek|ambarella|sunplus|generalplus|mstar)' +
 			'(?: (?:inc|ltd|co|corp|corporation|limited|company))?$' ),
@@ -247,6 +250,28 @@
 		if ( /gfdl|free documentation/.test( t ) ) {
 			return 'gfdl';
 		}
+		// The GNU licences and the Free Art License, compared by family:
+		// "GPLv2+" on the page, "GNU General Public License, version 2.0 or
+		// later" or GPL-2.0-or-later on Wikidata. A CC0 page whose structured
+		// data gave the GPL went unseen before, in the tracking category of CC0
+		// pages with a different licence in their structured data.
+		if ( /\blgpl|lesser general public/.test( t ) ) {
+			return 'lgpl';
+		}
+		if ( /\bagpl|affero/.test( t ) ) {
+			return 'agpl';
+		}
+		if ( /\bgpl|general public licen/.test( t ) ) {
+			return 'gpl';
+		}
+		if ( /free art licen|licence art libre|\bfal\b|\blal\b/.test( t ) ) {
+			return 'fal';
+		}
+		// The Korea Open Government License, by its type.
+		if ( /\bkogl\b|korea open government licen/.test( t ) ) {
+			var type = /type ?(\d)/.exec( t );
+			return 'kogl' + ( type ? '-' + type[ 1 ] : '' );
+		}
 		// Flickr's "no known copyright restrictions", which the page calls
 		// "No restrictions" and Wikidata by its full name.
 		if ( /no known copyright restrictions|^no restrictions$/.test( t ) ) {
@@ -287,7 +312,7 @@
 	 * page only when both sides are licences this knows.
 	 */
 	function knownKey( key ) {
-		return /^(?:cc0|pd|pdm|gfdl|nkcr|ogl(?:-\d+)?|cc-[a-z]+(?:-[a-z]+)*-\d+\.\d+)$/.test( key || '' );
+		return /^(?:cc0|pd|pdm|gfdl|nkcr|ogl(?:-\d+)?|gpl|lgpl|agpl|fal|kogl-\d|cc-[a-z]+(?:-[a-z]+)*-\d+\.\d+)$/.test( key || '' );
 	}
 
 	/** 'pd' for a public domain tag, 'cc0' for the waiver, else 'copyrighted'. */
@@ -395,6 +420,55 @@
 		} );
 	}
 
+	/**
+	 * The licence versions a page gives, read off the names of the licence
+	 * templates it uses.
+	 *
+	 * The page itself cannot say: {{self|cc-by-sa-3.0,2.5,2.0,1.0}} marks only
+	 * its first version as machine readable. But it transcludes
+	 * Template:Cc-by-sa-3.0,2.5,2.0,1.0, whose name says all four. Without
+	 * this, olderVersionOf() had to let any older version through, and the
+	 * tracking category of CC BY 4.0 pages with a different licence in their
+	 * structured data showed what that hid: CC BY 1.0 and CC BY 3.0 in the
+	 * structured data of pages that give CC BY 4.0 alone.
+	 *
+	 * @param {string[]} titles Template titles, as prop=templates gives them
+	 * @return {string[]} Keys such as 'cc-by-sa-2.5'
+	 */
+	function versionsFromTemplates( titles ) {
+		var keys = [];
+		( titles || [] ).forEach( function ( title ) {
+			var m = /^Template:Cc-((?:by|nc|nd|sa)(?:-(?:by|nc|nd|sa))*)-(\d\.\d(?:,\d\.\d)*)(?:-[a-z-]+)?$/i
+				.exec( String( title || '' ) );
+			if ( !m ) {
+				return;
+			}
+			m[ 2 ].split( ',' ).forEach( function ( version ) {
+				var key = 'cc-' + m[ 1 ].toLowerCase() + '-' + version;
+				if ( keys.indexOf( key ) === -1 ) {
+					keys.push( key );
+				}
+			} );
+		} );
+		return keys;
+	}
+
+	/**
+	 * Whether the templates of the page are needed to compare its structured
+	 * data: only when the structured data gives an older version of a licence
+	 * the page gives, which a multi-version template explains and nothing
+	 * else does.
+	 *
+	 * @param {Object} facts As for findConflicts()
+	 * @return {boolean}
+	 */
+	function needsTemplates( facts ) {
+		var keys = ( facts.licences || [] ).map( licenceKey );
+		return ( facts.sdcLicences || [] ).some( function ( lic ) {
+			return !!lic && !!lic.key && keys.indexOf( lic.key ) === -1 && olderVersionOf( lic.key, keys );
+		} );
+	}
+
 	function listOf( items ) {
 		if ( items.length < 2 ) {
 			return items.join( '' );
@@ -419,6 +493,10 @@
 	 *  dimensional work, by its PD-Art or PD-scan category
 	 * @param {boolean} [facts.uploaderTrusted] The uploader has the autopatrol
 	 *  right
+	 * @param {string[]} [facts.pageVersions] Every licence version the page's
+	 *  templates give, see versionsFromTemplates(); without it an older
+	 *  version in the structured data is let through
+	 * @param {boolean} [facts.exifDisowned] The page carries {{Wrong Exif}}
 	 * @return {Object[]} { source: 'file'|'page'|'sdc', field, text, note }
 	 */
 	function findConflicts( facts ) {
@@ -467,10 +545,11 @@
 			}
 		}
 
-		// What the file says about itself.
+		// What the file says about itself, unless somebody has already said on
+		// the page, with {{Wrong Exif}}, that it is wrong.
 		[ 'Copyright', 'UsageTerms', 'Artist', 'Credit' ].forEach( function ( field ) {
 			var text = plain( embedded[ field ] );
-			if ( !text || isPlaceholder( text ) || isLicenceStatement( text ) ) {
+			if ( facts.exifDisowned || !text || isPlaceholder( text ) || isLicenceStatement( text ) ) {
 				return;
 			}
 			var agency = agencyIn( text );
@@ -498,7 +577,8 @@
 				add( 'file', field, text, 'This page says own work by ' + author + ', but' );
 			}
 		} );
-		if ( pdOnly && !reproduction && /^\s*true\s*$/i.test( String( embedded.Copyrighted || '' ) ) ) {
+		if ( pdOnly && !reproduction && !facts.exifDisowned &&
+			/^\s*true\s*$/i.test( String( embedded.Copyrighted || '' ) ) ) {
 			add( 'file', 'Copyrighted', 'True', allPd );
 		}
 
@@ -523,13 +603,19 @@
 			// On a page with public domain tags only, "this page gives public
 			// domain" says less than the note the other lines already carry.
 			var pageGives = pdOnly ? allPd : 'This page gives ' + listOf( names ) + ', but';
+			var shownSdc = [];
 			( facts.sdcLicences || [] ).forEach( function ( lic ) {
 				var key = lic && lic.key,
 					onPage = keys.indexOf( key ) !== -1 ||
 						( key === 'pdm' && keys.indexOf( 'pd' ) !== -1 ) ||
 						( key === 'pd' && keys.indexOf( 'pdm' ) !== -1 ) ||
-						olderVersionOf( key, keys );
-				if ( key && !onPage && knownKey( key ) && keys.every( knownKey ) ) {
+						( facts.pageVersions ? facts.pageVersions.indexOf( key ) !== -1 :
+							olderVersionOf( key, keys ) );
+				// One line per licence: File:Acre - Akko Tower.jpg names the GPL
+				// twice in its structured data, by two items.
+				if ( key && !onPage && knownKey( key ) && keys.every( knownKey ) &&
+					shownSdc.indexOf( key ) === -1 ) {
+					shownSdc.push( key );
 					add( 'sdc', 'Licence', lic.label || key, pageGives );
 				}
 			} );
@@ -579,6 +665,8 @@
 	if ( typeof module !== 'undefined' && module.exports ) {
 		module.exports = {
 			nextSteps: nextSteps,
+			versionsFromTemplates: versionsFromTemplates,
+			needsTemplates: needsTemplates,
 			plain: plain,
 			flatValue: flatValue,
 			readEmbedded: readEmbedded,
@@ -838,6 +926,27 @@
 			facts.reproduction = ( mw.config.get( 'wgCategories' ) || [] ).some( function ( c ) {
 				return /^PD-(?:Art|scan)\b|digital representation of 2D work/.test( c );
 			} );
+			// The category {{Wrong Exif}} puts the page in.
+			facts.exifDisowned = ( mw.config.get( 'wgCategories' ) || [] )
+				.indexOf( 'Incorrect EXIF copyright' ) !== -1;
+			if ( !needsTemplates( facts ) ) {
+				return null;
+			}
+			// Which versions a multi-version licence template gives, asked only
+			// when an older version in the structured data makes it matter. When
+			// the answer does not come, the older version is let through.
+			return api.get( {
+				action: 'query', titles: mw.config.get( 'wgPageName' ), prop: 'templates',
+				tlnamespace: 10, tllimit: 'max', formatversion: 2
+			} ).then( function ( d ) {
+				var p = ( ( d.query || {} ).pages || [] )[ 0 ] || {};
+				facts.pageVersions = versionsFromTemplates( ( p.templates || [] ).map( function ( t ) {
+					return t.title;
+				} ) );
+			}, function () {
+				return null;
+			} );
+		} ).then( function () {
 			var findings = findConflicts( facts ),
 				ownWorkLines = findings.some( function ( f ) {
 					return /^This page says own work by /.test( f.note );

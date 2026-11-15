@@ -489,4 +489,106 @@ t( 'each group says what to check next, and where the answer is', function () {
 	assert.ok( /f\.note === AGENCY_NOTE/.test( code ) && /agencyNote = AGENCY_NOTE/.test( code ) );
 } );
 
+t( 'the versions a page gives are read off its licence templates', function () {
+	// Measured on 15 November 2026 in Commons' tracking categories of pages
+	// whose structured data gives a different licence.
+	assert.deepStrictEqual( lib.versionsFromTemplates( [
+		'Template:Cc-by-sa-3.0,2.5,2.0,1.0', 'Template:Cc-by-sa-layout', 'Template:GFDL', 'Template:Self'
+	] ), [ 'cc-by-sa-3.0', 'cc-by-sa-2.5', 'cc-by-sa-2.0', 'cc-by-sa-1.0' ] );
+	assert.deepStrictEqual( lib.versionsFromTemplates( [ 'Template:Cc-by-sa-all', 'Template:Cc-by-sa-4.0,3.0,2.5,2.0,1.0' ] ),
+		[ 'cc-by-sa-4.0', 'cc-by-sa-3.0', 'cc-by-sa-2.5', 'cc-by-sa-2.0', 'cc-by-sa-1.0' ] );
+	assert.deepStrictEqual( lib.versionsFromTemplates( [ 'Template:Cc-by-4.0', 'Template:Cc-by-sa-3.0-migrated', 'Template:Cc-by-sa-3.0-de' ] ),
+		[ 'cc-by-4.0', 'cc-by-sa-3.0' ] );
+	assert.deepStrictEqual( lib.versionsFromTemplates( [] ), [] );
+
+	// File:2. Wikipedia Limeskongress 1.jpg: Template:Cc-by-4.0 alone, and CC BY
+	// 1.0 in the structured data. Let through before; a difference now.
+	var limes = {
+		licences: [ 'CC BY 4.0' ], author: 'Somebody', credit: 'Own work', uploader: 'Somebody',
+		embedded: {}, sdcLicences: [ { key: 'cc-by-1.0', label: 'Creative Commons Attribution 1.0 Generic' } ]
+	};
+	assert.strictEqual( lib.needsTemplates( limes ), true );
+	assert.deepStrictEqual( lib.findConflicts( limes ), [], 'without the templates, let through as before' );
+	limes.pageVersions = lib.versionsFromTemplates( [ 'Template:Cc-by-4.0', 'Template:Cc-by-layout', 'Template:Self' ] );
+	var f = lib.findConflicts( limes );
+	assert.deepStrictEqual( summary( f ), [ 'sdc:Licence' ] );
+	assert.strictEqual( f[ 0 ].text, 'Creative Commons Attribution 1.0 Generic' );
+	// File:Ioannis Kapodistrias International Airport.JPG: the template gives
+	// all four, so the structured data is right.
+	var airport = {
+		licences: [ 'GFDL', 'CC BY-SA 3.0' ], author: 'Somebody', credit: 'Own work',
+		embedded: {}, sdcLicences: sdc( [ 'Q50829104', 'Q14946043', 'Q19113751', 'Q19068220', 'Q47001652' ] )
+	};
+	assert.strictEqual( lib.needsTemplates( airport ), true );
+	airport.pageVersions = lib.versionsFromTemplates( [ 'Template:Cc-by-sa-3.0,2.5,2.0,1.0', 'Template:GFDL', 'Template:Self' ] );
+	assert.deepStrictEqual( lib.findConflicts( airport ), [] );
+	// A newer version than the page gives needs no templates: it is a
+	// difference either way.
+	assert.strictEqual( lib.needsTemplates( {
+		licences: [ 'CC BY-SA 2.5' ], sdcLicences: sdc( [ 'Q18199165' ] )
+	} ), false );
+	assert.strictEqual( lib.needsTemplates( { licences: [ 'CC BY 4.0' ], sdcLicences: sdc( [ 'Q20007257' ] ) } ), false );
+} );
+
+t( 'the GNU licences, the Free Art License and KOGL are compared by family', function () {
+	[ [ 'GPL', 'gpl' ], [ 'GPLv2+', 'gpl' ], [ 'GNU General Public License, version 2.0 or later', 'gpl' ],
+		[ 'GPL-3.0-only', 'gpl' ], [ 'LGPL', 'lgpl' ], [ 'LGPL-2.1-or-later', 'lgpl' ],
+		[ 'GNU Lesser General Public License', 'lgpl' ], [ 'AGPL-3.0', 'agpl' ],
+		[ 'Free Art License', 'fal' ], [ 'LAL-1.3', 'fal' ], [ 'FAL', 'fal' ],
+		[ 'KOGL Type 1', 'kogl-1' ], [ 'Korea Open Government License Type 1', 'kogl-1' ],
+		[ 'GNU Free Documentation License', 'gfdl' ] ].forEach( function ( pair ) {
+		assert.strictEqual( lib.licenceKey( pair[ 0 ] ), pair[ 1 ], pair[ 0 ] );
+		assert.ok( lib.knownKey( pair[ 1 ] ), pair[ 1 ] );
+	} );
+	// File:Acre - Akko Tower.jpg: a CC0 page, the GPL in its structured data.
+	var f = lib.findConflicts( {
+		licences: [ 'CC0' ], author: 'Somebody', credit: 'Own work', embedded: {},
+		sdcLicences: [ { key: lib.licenceKey( 'GPL-2.0-or-later' ), label: 'GNU General Public License, version 2.0 or later' } ]
+	} );
+	assert.deepStrictEqual( summary( f ), [ 'sdc:Licence' ] );
+	assert.strictEqual( f[ 0 ].note, 'This page gives CC0, but' );
+	// Its structured data names the GPL twice, by two items: one line.
+	assert.deepStrictEqual( summary( lib.findConflicts( {
+		licences: [ 'CC0' ], author: 'Somebody', credit: 'Own work', embedded: {},
+		sdcLicences: [ { key: 'gpl', label: 'GNU General Public License, version 2.0 or later' },
+			{ key: 'gpl', label: 'GNU General Public License' } ]
+	} ) ), [ 'sdc:Licence' ] );
+	// Two names of one family are one licence.
+	assert.deepStrictEqual( lib.findConflicts( {
+		licences: [ 'GPLv2+' ], author: 'Somebody', credit: 'Own work', embedded: {},
+		sdcLicences: [ { key: lib.licenceKey( 'GNU General Public License, version 2.0 or later' ), label: 'GPL 2.0+' } ]
+	} ), [] );
+	// What is not a licence stays out: "logo", "attribution only license".
+	assert.ok( !lib.knownKey( lib.licenceKey( 'logo' ) ) );
+	assert.ok( !lib.knownKey( lib.licenceKey( 'attribution only license' ) ) );
+} );
+
+t( 'what a phone writes by itself, and a file already marked with {{Wrong Exif}}, stay quiet', function () {
+	// File:Mountains Embracing the Sea.jpg and three more in the sample of the
+	// category {{Wrong Exif}} fills.
+	assert.ok( lib.isPlaceholder( 'Artist-freed' ) );
+	assert.ok( lib.isPlaceholder( 'Copyright-freed' ) );
+	assert.deepStrictEqual( lib.findConflicts( {
+		licences: [ 'CC BY-SA 4.0' ], author: 'Mhille26', credit: 'Own work', uploader: 'Mhille26',
+		embedded: { Artist: 'Artist-freed', Copyright: 'Copyright,Spreadtrum,2011' }
+	} ), [] );
+	// The embassy portrait, as if somebody had added {{Wrong Exif}}: the
+	// file's own lines are not raised again; the page's still are.
+	var marked = {
+		licences: [ 'Public domain' ], author: 'United States Department of State', credit: 'https://x.example',
+		embedded: { Copyright: '© 2026 United States Embassy, Nicaragua', Copyrighted: 'True' },
+		exifDisowned: true
+	};
+	assert.deepStrictEqual( lib.findConflicts( marked ), [] );
+	marked.credit = '© Getty Images';
+	assert.deepStrictEqual( summary( lib.findConflicts( marked ) ), [ 'page:Credit' ] );
+	// In the page: its category, and the templates asked for only when needed.
+	var code = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-licence-conflicts.js' ), 'utf8' )
+		.replace( /\/\*[\s\S]*?\*\//g, '' ).replace( /\/\/[^\n]*/g, '' );
+	assert.ok( /indexOf\( 'Incorrect EXIF copyright' \) !== -1/.test( code ) );
+	assert.ok( /if \( !needsTemplates\( facts \) \) \{\s*return null;/.test( code ) );
+	assert.ok( /prop: 'templates',\s*tlnamespace: 10/.test( code ) );
+} );
+
 console.log( '\n' + pass + ' assertion groups passed' );

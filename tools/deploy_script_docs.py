@@ -1066,23 +1066,24 @@ It works the same in every interface language, because it reads the licences fro
 * On a page whose every licence is public domain: a copyright line, terms of use or the copyrighted mark in the file, or a copyright kept by the page's own author line. [[:File:Chargé d’Affaires at the U.S. Embassy in Nicaragua, Elias Baumann.jpg]], the page in the screenshot, is one.
 * On any page: a picture agency or a stock site, such as Getty Images, Reuters, AFP or Shutterstock, named in the file or in the credit.
 * On a page that says own work: a copyright or artist line in the file that names somebody else. A user name beside a real name is not counted, since Wilfredor and Wilfredo Rodriguez can be one person, and this check is left out for uploaders with the autopatrol right.
-* A licence in the structured data that no licence on the page gives, as on many pages that give CC BY-SA 4.0 while their structured data adds CC BY 4.0, or a copyright status that contradicts every licence on the page, as on [[:File:Trier Quant Marktkreuz.jpg]].
+* A licence in the structured data that no licence on the page gives, as on many pages that give CC BY-SA 4.0 while their structured data adds CC BY 4.0, or CC BY 1.0 in the structured data of a page that gives CC BY 4.0 alone, or a copyright status that contradicts every licence on the page, as on [[:File:Trier Quant Marktkreuz.jpg]].
 
 == What it leaves alone ==
 
-* Default text that phones and cameras write by themselves, such as ''Copyright,Spreadtrum,2011'' or an artist called ''Artist''.
+* Default text that phones and cameras write by themselves, such as ''Copyright,Spreadtrum,2011'', ''Artist-freed'' or an artist called ''Artist'', and a file whose page carries {{tl|Wrong Exif}}, which already says that the file's own copyright line is wrong.
 * A licence written into the file, such as ''Creative Commons CC0 1.0 Universal'', which is a statement and not a claim.
 * A photographer's own ''all rights reserved'' beside the free licence they chose.
 * The copyright line that a museum or an archive writes into its photograph of a public domain painting or document.
 * A photograph of a public domain work whose page also gives a licence for the photograph, so that structured data saying copyrighted is right.
 * A photographer named on a public domain page, which is the normal case for government photographs.
-* An older version of a licence the page gives. A template that gives several versions at once, such as CC BY-SA 3.0, 2.5, 2.0 and 1.0, shows only the first of them on the page.
+* A version that the page's licence template gives. A template that gives several versions at once, such as CC BY-SA 3.0, 2.5, 2.0 and 1.0, shows only the first of them on the page, so the names of the templates are read too.
+* Structured data that gives fewer licences than the page, which is incomplete rather than contradictory.
 
-On 400 real files, recent uploads and others taken at random, it showed a note on three, and all three were a licence in the structured data that the page does not give.
+On 400 real files, recent uploads and others taken at random, it showed a note on three, and all three were a licence in the structured data that the page does not give. On 75 pages from Commons' own tracking categories of pages whose structured data gives a different licence, it showed a note on 55; the other 20 had structured data that gives fewer licences than the page, a template that does give the older versions, or an item that is not a licence, such as ''logo''.
 
 == What it does not do ==
 
-It does not decide anything. Each line can have an innocent explanation, and the note says so. It writes nothing, and it asks for little: the structured data comes with the page, the file's own metadata is one request, the uploader's rights are asked only for the own work check, and Wikidata only when the structured data names a licence the script does not know.
+It does not decide anything. Each line can have an innocent explanation, and the note says so. It writes nothing, and it asks for little: the structured data comes with the page, the file's own metadata is one request, the uploader's rights are asked only for the own work check, the page's templates only when the structured data gives an older version of a licence the page gives, and Wikidata only when the structured data names a licence the script does not know.
 """)
 
 PAGES['User:Wilfredor/commons-promotion-filer'] = doc(
