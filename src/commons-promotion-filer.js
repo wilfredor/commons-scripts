@@ -23,6 +23,10 @@
  * missing, because that is a different job and the person who asked for this
  * one asked for the category line and no more.
  *
+ * One other page, and only when you press for it: the page of your own
+ * category, when it is not where Pi bot counts these categories from or has
+ * no page at all. See offerStatistics.
+ *
  * What it refuses to write
  * -----------------------
  * A file somebody else uploaded. You may nominate other people's pictures, and
@@ -72,7 +76,21 @@
 		// How many of the account's latest uploads are read for the names it
 		// is credited as. Asked once, the first time the categories are.
 		CREDIT_SAMPLE = 20,
-		SETTINGS_KEY = 'cpf-categories';
+		SETTINGS_KEY = 'cpf-categories',
+		// Where Pi bot looks, once a day, for the categories it counts. A
+		// category of somebody's pictures that sits directly in one of these is
+		// a row of the page beside it; anywhere else, however near, it is not.
+		// Said by Mike Peel on 20 November 2026, about the Featured Pictures
+		// category of this script's own author, which had been taken out of
+		// its parent in 2024 and was missing from the table since.
+		STATS_PARENTS = {
+			qi: 'Quality images by user',
+			fp: 'Featured pictures by creator'
+		},
+		STATS_PAGES = {
+			qi: 'Commons:Quality images by user',
+			fp: 'Commons:Featured pictures/Statistics/Featured pictures by creator'
+		};
 
 	/**
 	 * Every file named by a promotion notice in this wikitext.
@@ -587,20 +605,84 @@
 	 * The page with the category line added at the end.
 	 *
 	 * At the end and on its own line, which is where the last category of
-	 * every file page written by a human already is. No sort key: these
-	 * categories are read as a list of pictures, not as an index.
+	 * every file page written by a human already is. No sort key on a file
+	 * page: these categories are read as a list of pictures, not as an index.
+	 * A category page put into its statistics parent is the other case and
+	 * takes one, because that parent IS read as an index, of people.
 	 *
 	 * @param {string} wikitext
 	 * @param {string} category Without the namespace
+	 * @param {string} [sortKey]
 	 * @return {string|null} null when it is already there
 	 */
-	function withCategory( wikitext, category ) {
+	function withCategory( wikitext, category, sortKey ) {
 		var name = String( category || '' ).replace( /^Category:/i, '' ).trim();
 		if ( !name || hasCategory( wikitext, name ) ) {
 			return null;
 		}
 		return String( wikitext || '' ).replace( /\s+$/, '' ) +
-			'\n[[Category:' + name + ']]';
+			'\n[[Category:' + name + ( sortKey ? '|' + sortKey : '' ) + ']]';
+	}
+
+	/* ---------------------------------------------------- the statistics */
+
+	/**
+	 * Who a category of pictures is by, which is what its parent sorts it
+	 * under.
+	 *
+	 * Read off both parents on 2026-11-20: Quality images by Wilfredor sorts
+	 * as Wilfredor, Featured pictures by User:Aconcagua as Aconcagua, Quality
+	 * images by Mike1979 Russia as Mike1979 Russia. The LAST "by", because the
+	 * person is at the end of the name and a subject can come before it, as
+	 * in Featured pictures by country by User:Wilfredor. A name with no "by"
+	 * in it is its own sort key.
+	 *
+	 * @param {string} category With or without the namespace
+	 * @return {string}
+	 */
+	function statsSortKey( category ) {
+		var name = String( category || '' ).replace( /^Category:/i, '' )
+				.replace( /_/g, ' ' ).trim(),
+			m = /^.*\bby\s+(?:User\s*:\s*)?(.+)$/i.exec( name );
+		return m ? m[ 1 ].trim() : name;
+	}
+
+	/**
+	 * The page a category of pictures gets when it has none.
+	 *
+	 * {{User category}} first, which is what Commons asks of a category kept
+	 * by one account: it hides the category and lists it with the others, in
+	 * one line. It was also the commonest shape among the fifty newest
+	 * subcategories of each parent on 2026-11-20, 23 and 25 of them. Then the
+	 * parent the statistics are counted from, under who the pictures are by.
+	 *
+	 * @param {string} kind 'qi' or 'fp'
+	 * @param {string} category Without the namespace
+	 * @return {string}
+	 */
+	function newCategoryPage( kind, category ) {
+		return '{{User category}}\n[[Category:' + STATS_PARENTS[ kind ] + '|' +
+			statsSortKey( category ) + ']]';
+	}
+
+	/**
+	 * Where a category stands with the statistics, from one answer of the
+	 * API: prop=categories, asked about its statistics parent alone, so that
+	 * any category in the answer is that one, put there by a line or by a
+	 * template.
+	 *
+	 * @param {Object} [page] The page, as formatversion 2 gives it
+	 * @return {string|null} 'counted', 'outside' or 'missing', and null when
+	 *  the answer says nothing about it
+	 */
+	function statsStanding( page ) {
+		if ( !page || page.invalid ) {
+			return null;
+		}
+		if ( page.missing ) {
+			return 'missing';
+		}
+		return ( page.categories || [] ).length ? 'counted' : 'outside';
 	}
 
 	/**
@@ -1003,6 +1085,11 @@
 			categoryCandidates: categoryCandidates,
 			creditedNames: creditedNames,
 			pickExisting: pickExisting,
+			statsSortKey: statsSortKey,
+			newCategoryPage: newCategoryPage,
+			statsStanding: statsStanding,
+			STATS_PARENTS: STATS_PARENTS,
+			STATS_PAGES: STATS_PAGES,
 			QI_TEMPLATE: QI_TEMPLATE,
 			SET_TEMPLATES: SET_TEMPLATES,
 			FP_TEMPLATES: FP_TEMPLATES
@@ -1210,6 +1297,16 @@
 	 */
 	function settingsKey() {
 		return SETTINGS_KEY + ':' + user;
+	}
+
+	/**
+	 * Where the answer of the tidy box is kept: by account, for the reason
+	 * the categories are.
+	 *
+	 * @return {string}
+	 */
+	function tidyKey() {
+		return 'cpf-tidy:' + user;
 	}
 
 	/** What is stored, with the conventional guess when nothing is. */
@@ -1733,6 +1830,7 @@
 					showPlan( planFiling( now, state.inCategory, seen.owns, state.exists ),
 						category, label, api, panel, sets, templates,
 						texts[ 'User talk:' + user ] || '', noticeOf, seen.why );
+					offerStatistics( kind, category, api, panel );
 				} );
 			} );
 		} ).catch( function ( code ) {
@@ -1769,22 +1867,35 @@
 		var preview = stripNotices( talkText, noticeNames( plan.filed ), templates );
 		// Notices, not files: a set of two pictures is one notice to take off.
 		var toTidy = preview.notices;
+		// The tidy is a box of its own. It used to come with the filing, in
+		// the same press, while the description said the script CAN clean the
+		// talk page: Plozessor read that as a choice on 20 November 2026,
+		// looked for it, and there was none. Ticked unless this account said
+		// otherwise, and the answer is kept, so that whoever unticks it once
+		// is not asked again on every run.
+		var tidy = new OO.ui.CheckboxInputWidget( {
+			selected: readStored( tidyKey() ) !== false
+		} );
 		function buttonLabel() {
 			var doing = [];
 			if ( plan.file.length ) {
 				doing.push( 'Add the category to ' + plan.file.length +
 					( plan.file.length === 1 ? ' file' : ' files' ) );
 			}
-			if ( toTidy || plan.file.length ) {
+			if ( tidy.isSelected() && ( toTidy || plan.file.length ) ) {
 				doing.push( doing.length ? 'then tidy this page' : 'Tidy ' + toTidy +
 					( toTidy === 1 ? ' notice' : ' notices' ) + ' off this page' );
 			}
 			return doing.length ? doing.join( ', ' ) : 'Nothing to do';
 		}
+		/** Whether the button has anything to do, with the box as it is now. */
+		function wanted() {
+			return plan.file.length > 0 || ( toTidy > 0 && tidy.isSelected() );
+		}
 		var write = new OO.ui.ButtonWidget( {
 				label: buttonLabel(),
 				flags: [ 'primary', 'progressive' ],
-				disabled: !plan.file.length && !toTidy
+				disabled: !wanted()
 			} ),
 			close = new OO.ui.ButtonWidget( { label: 'Close' } ),
 			$list = $( '<div>' ).addClass( 'cpf-list' );
@@ -1815,9 +1926,9 @@
 				'used, probably renamed.' ),
 			// Said before it happens, because it deletes from a talk page.
 			note( toTidy, 'notices on this page are about pictures that are ' +
-				'already filed and will be taken off it. A section goes only ' +
-				'when nothing but signatures is left in it, so anything ' +
-				'anybody wrote keeps its section.' ),
+				'already filed. With the box below ticked they are taken off ' +
+				'it, and a section goes only when nothing but signatures is ' +
+				'left in it, so anything anybody wrote keeps its section.' ),
 			// Said rather than left out. A set's files are read from the gallery
 			// FPCBot writes above its notice, and a set notice without one names
 			// the set and nothing that can be filed.
@@ -1825,6 +1936,13 @@
 				'them, so their pictures are not in this list.' ),
 			plan.file.length ? $list : $( '<div>' ).addClass( 'cpf-done' )
 				.text( 'Nothing to do.' ),
+			// Only where there is, or can be, a notice of a filed picture: a
+			// skipped picture ticked below is filed, and its notice with it.
+			toTidy || plan.file.length || plan.notYours.length ?
+				new OO.ui.FieldLayout( tidy, {
+					label: 'Take the notices of filed pictures off this page',
+					align: 'inline'
+				} ).$element : null,
 			$( '<div>' ).append( write.$element, close.$element )
 		);
 		if ( plan.notYours.length ) {
@@ -1842,8 +1960,7 @@
 					} else if ( !on && at !== -1 ) {
 						plan.file.splice( at, 1 );
 					}
-					write.setLabel( buttonLabel() ).setDisabled( !plan.file.length &&
-						!toTidy );
+					write.setLabel( buttonLabel() ).setDisabled( !wanted() );
 				} );
 				$skipped.append( $( '<div>' ).append(
 					box.$element,
@@ -1860,14 +1977,124 @@
 				$skipped
 			) );
 		}
+		tidy.on( 'change', function ( on ) {
+			writeStored( tidyKey(), !!on );
+			write.setLabel( buttonLabel() ).setDisabled( !wanted() );
+		} );
 		close.on( 'click', function () {
 			panel.hide();
 		} );
 		write.on( 'click', function () {
+			// As the box stood at the press, which is what the button said it
+			// would do, and the box is frozen with the button from here on.
+			var andTidy = tidy.isSelected();
 			write.setDisabled( true );
+			tidy.setDisabled( true );
 			fileAll( plan.file, category, api, panel, write, function ( written ) {
-				tidyTalk( noticeNames( plan.filed.concat( written ) ),
-					templates, api, panel );
+				if ( andTidy ) {
+					tidyTalk( noticeNames( plan.filed.concat( written ) ),
+						templates, api, panel );
+				}
+			} );
+		} );
+	}
+
+	/**
+	 * A line under the plan when the category is not counted, with the
+	 * button that puts it where it is.
+	 *
+	 * Asked on every run and said only when it is not so: a category that is
+	 * counted needs no line about it. Asked after the plan is drawn and put
+	 * under its first line, so the list never waits for it, and a request
+	 * that fails says nothing rather than something wrong.
+	 *
+	 * The answer is a button, never an edit. A category page that exists gets
+	 * the parent line at its end, from a text read again at the press, as a
+	 * file page does. A category with no page, which is a red link on every
+	 * picture filed in it, gets one, and that edit may only create: a page
+	 * made by somebody else in the meantime is not written over.
+	 *
+	 * @param {string} kind 'qi' or 'fp'
+	 * @param {string} category Without the namespace
+	 * @param {Object} api
+	 * @param {jQuery} panel
+	 */
+	function offerStatistics( kind, category, api, panel ) {
+		var parent = STATS_PARENTS[ kind ],
+			table = STATS_PAGES[ kind ],
+			title = 'Category:' + category,
+			via = ' (via [[User:Wilfredor/commons-promotion-filer.js|' +
+				'commons-promotion-filer]])';
+		api.get( {
+			action: 'query', titles: title, prop: 'categories',
+			clcategories: 'Category:' + parent, formatversion: 2
+		} ).then( function ( data ) {
+			var standing = statsStanding( ( ( data.query || {} ).pages || [] )[ 0 ] );
+			if ( standing !== 'missing' && standing !== 'outside' ) {
+				return;
+			}
+			var add = new OO.ui.ButtonWidget( {
+					label: ( standing === 'missing' ? 'Create it in Category:' :
+						'Put it in Category:' ) + parent,
+					flags: [ 'progressive' ]
+				} ),
+				$note = $( '<div>' ).addClass( 'cpf-note' ).append(
+					document.createTextNode( title + ( standing === 'missing' ?
+						' has no page yet, so ' :
+						' is not in Category:' + parent + ', so ' ) ),
+					$( '<a>' ).attr( { href: mw.util.getUrl( table ), target: '_blank' } )
+						.text( 'the statistics Pi bot keeps' ),
+					document.createTextNode( ' do not count these pictures' +
+						( standing === 'missing' ? ', and it is a red link on every ' +
+							'one of them. ' : '. ' ) ),
+					add.$element
+				);
+			panel.children().first().after( $note );
+			add.on( 'click', function () {
+				add.setDisabled( true );
+				var write = standing === 'missing' ?
+					api.postWithEditToken( {
+						action: 'edit', title: title,
+						text: newCategoryPage( kind, category ),
+						summary: 'A page for this category, in [[:Category:' + parent +
+							']], which [[' + table + ']] is counted from' + via,
+						createonly: 1, assert: 'user', formatversion: 2
+					} ) :
+					api.get( {
+						action: 'query', titles: title, prop: 'revisions',
+						rvprop: 'content|timestamp', rvslots: 'main', formatversion: 2
+					} ).then( function ( data ) {
+						var page = ( ( data.query || {} ).pages || [] )[ 0 ] || {},
+							rev = ( page.revisions || [] )[ 0 ],
+							wt = ( rev && rev.slots && rev.slots.main &&
+								rev.slots.main.content ) || '',
+							next;
+						if ( page.missing ) {
+							return $.Deferred().reject( 'missingtitle' ).promise();
+						}
+						next = withCategory( wt, parent, statsSortKey( category ) );
+						if ( !next ) {
+							// Put there since the question was asked, by a line
+							// this text already has. Not an edit and not a failure.
+							return null;
+						}
+						return api.postWithEditToken( {
+							action: 'edit', title: title, text: next,
+							summary: 'Adding [[:Category:' + parent + ']], which [[' +
+								table + ']] is counted from' + via,
+							basetimestamp: rev && rev.timestamp,
+							nocreate: 1, assert: 'user', formatversion: 2
+						} );
+					} );
+				write.then( function () {
+					$note.removeClass( 'cpf-note' ).addClass( 'cpf-done' ).text( title +
+						' is in Category:' + parent + ' now. Pi bot counts it from its ' +
+						'next daily update.' );
+				}, function ( code ) {
+					$note.removeClass( 'cpf-note' ).addClass( 'cpf-failed' ).text(
+						'Could not write it (' + ( code || 'no answer' ) + '). Nothing ' +
+						'was changed.' );
+				} );
 			} );
 		} );
 	}

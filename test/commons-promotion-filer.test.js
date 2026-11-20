@@ -983,4 +983,104 @@ t( 'every name the script uses is a name the script declares', function () {
 		'called and never defined in this file' );
 } );
 
+t( 'a category is sorted in its parent under who it is by', function () {
+	// Read off both parents on 2026-11-20.
+	assert.strictEqual( lib.statsSortKey( 'Quality images by Wilfredor' ), 'Wilfredor' );
+	assert.strictEqual( lib.statsSortKey( 'Featured pictures by User:Aconcagua' ),
+		'Aconcagua', 'the namespace of the account is not part of the name' );
+	assert.strictEqual( lib.statsSortKey( 'Category:Quality_images_by_Mike1979_Russia' ),
+		'Mike1979 Russia', 'with the namespace and the underscores in the question' );
+	assert.strictEqual( lib.statsSortKey( 'Featured pictures by country by User:Wilfredor' ),
+		'Wilfredor', 'the last by, because a subject can come before the person' );
+	assert.strictEqual( lib.statsSortKey( 'Quality images by Abby Lee' ), 'Abby Lee',
+		'a name with the letters of by inside it is not cut there' );
+	assert.strictEqual( lib.statsSortKey( 'Tournasol7\'s quality images' ),
+		'Tournasol7\'s quality images', 'a name with no by in it is its own key' );
+} );
+
+t( 'the parent goes on the category page once, with the sort key', function () {
+	// Category:Featured pictures by User:Wilfredor as it stood on 2026-11-20,
+	// out of its parent since 1 November 2024.
+	var page = '__HIDDENCAT__ \n[[Category:Photographs voted by Wilfredor]]';
+	var next = lib.withCategory( page, lib.STATS_PARENTS.fp,
+		lib.statsSortKey( 'Featured pictures by User:Wilfredor' ) );
+	assert.strictEqual( next, '__HIDDENCAT__ \n[[Category:Photographs voted by Wilfredor]]\n' +
+		'[[Category:Featured pictures by creator|Wilfredor]]' );
+	assert.strictEqual( lib.withCategory( next, lib.STATS_PARENTS.fp, 'Somebody' ), null,
+		'there already, under whatever sort key' );
+	assert.strictEqual( lib.withCategory( 'Text', 'Quality images by Wilfredor', '' ),
+		'Text\n[[Category:Quality images by Wilfredor]]', 'no key, no pipe' );
+} );
+
+t( 'a category with no page gets one that is hidden and counted', function () {
+	assert.strictEqual( lib.newCategoryPage( 'qi', 'Quality images by Mike1979 Russia' ),
+		'{{User category}}\n[[Category:Quality images by user|Mike1979 Russia]]' );
+	assert.strictEqual( lib.newCategoryPage( 'fp', 'Featured pictures by User:Wilfredor' ),
+		'{{User category}}\n[[Category:Featured pictures by creator|Wilfredor]]' );
+} );
+
+t( 'where a category stands is read off one answer', function () {
+	assert.deepStrictEqual( lib.STATS_PARENTS,
+		{ qi: 'Quality images by user', fp: 'Featured pictures by creator' },
+		'the two parents Pi bot reads, and nothing near them' );
+	assert.ok( /^Commons:/.test( lib.STATS_PAGES.qi ) && /^Commons:/.test( lib.STATS_PAGES.fp ) );
+	assert.strictEqual( lib.statsStanding( { title: 'Category:Quality images by Wilfredor',
+		categories: [ { ns: 14, title: 'Category:Quality images by user' } ] } ), 'counted' );
+	assert.strictEqual( lib.statsStanding( { title: 'Category:Featured pictures by User:Wilfredor' } ),
+		'outside', 'the API leaves categories out when it has none to give' );
+	assert.strictEqual( lib.statsStanding( { title: 'Category:Quality images by Nobody',
+		missing: true } ), 'missing' );
+	assert.strictEqual( lib.statsStanding( { title: 'Category:A|B', invalid: true } ), null );
+	assert.strictEqual( lib.statsStanding( undefined ), null, 'no answer, nothing said' );
+} );
+
+t( 'the statistics are offered, never fixed behind your back', function () {
+	// Mike Peel, 20 November 2026: only a direct subcategory of those two
+	// parents is a row of the tables Pi bot keeps, and this author's own
+	// Featured Pictures category was not one. A run says so when that is the
+	// case, and writes only when asked to.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-promotion-filer.js' ), 'utf8' );
+	var at = source.indexOf( 'function offerStatistics' ),
+		offer = source.slice( at, source.indexOf( 'function fileAll' ) );
+	assert.ok( at !== -1 && offer.length > 0, 'it is there, before the filing' );
+	assert.ok( /offerStatistics\( kind, category, api, panel \);/.test( source ),
+		'every run asks' );
+	assert.ok( /clcategories: 'Category:' \+ parent/.test( offer ),
+		'about that parent alone, so a template that puts it there counts' );
+	var click = offer.indexOf( 'add.on( \'click\'' );
+	assert.ok( click !== -1 && offer.indexOf( 'postWithEditToken' ) > click,
+		'the only edits are under the button' );
+	assert.ok( /createonly: 1/.test( offer ), 'a page is created, never written over' );
+	assert.ok( /basetimestamp/.test( offer ) && /nocreate: 1/.test( offer ),
+		'a page that exists is edited from the text read at the press' );
+	assert.strictEqual( ( offer.match( /assert: 'user'/g ) || [] ).length, 2,
+		'and neither edit is made logged out' );
+	assert.ok( /withCategory\( wt, parent, statsSortKey\( category \) \)/.test( offer ),
+		'one line, the parent, under who the pictures are by' );
+} );
+
+t( 'the tidy is a box of its own, and the answer is kept', function () {
+	// Plozessor, 20 November 2026: the description said the script can clean
+	// the talk page, and it simply did, in the same press as the filing, with
+	// no way not to.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-promotion-filer.js' ), 'utf8' );
+	var plan = source.slice( source.indexOf( 'function showPlan' ),
+		source.indexOf( 'function offerStatistics' ) );
+	assert.ok( /new OO\.ui\.CheckboxInputWidget\( \{\s*selected: readStored\( tidyKey\(\) \) !== false/.test( plan ),
+		'ticked unless this account said otherwise' );
+	assert.ok( /tidy\.on\( 'change', function \( on \) \{\s*writeStored\( tidyKey\(\), !!on \);/.test( plan ),
+		'and what it said is kept' );
+	assert.ok( /var andTidy = tidy\.isSelected\(\);/.test( plan ) &&
+		/if \( andTidy \) \{\s*tidyTalk\( noticeNames/.test( plan ),
+	'the talk page is touched only when the box was ticked at the press' );
+	assert.ok( /tidy\.isSelected\(\) && \( toTidy \|\| plan\.file\.length \)/.test( plan ),
+		'the button says it will tidy only when it will' );
+	assert.ok( /disabled: !wanted\(\)/.test( plan ) && !/!plan\.file\.length &&\s*!toTidy/.test( plan ),
+		'a button with nothing left to do cannot be pressed' );
+	assert.ok( /function tidyKey\(\) \{\s*return 'cpf-tidy:' \+ user;/.test( source ),
+		'kept by account, like the categories' );
+} );
+
 console.log( '\n' + pass + ' assertions groups passed' );

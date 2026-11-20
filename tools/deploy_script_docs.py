@@ -1101,7 +1101,7 @@ PAGES['User:Wilfredor/commons-promotion-filer'] = doc(
     'commons-promotion-filer',
     infobox('commons-promotion-filer',
             'File your own promoted pictures in your own categories',
-            '[[User:Wilfredor|Wilfredor]]', 'Maintained', '2026-11-14',
+            '[[User:Wilfredor|Wilfredor]]', 'Maintained', '2026-11-20',
             SHOT % ('Promotion filer user script on Wikimedia Commons, badge and both lists.png',
                     'The badge by the title and the two lists it opens, with the gear at the top, both outlined in red')),
     """== Overview ==
@@ -1122,6 +1122,14 @@ One line on the file page, the category, and nothing else. It does not add {{tl|
 
 A picture that is already in the category is skipped, so a run that was interrupted can simply be run again.
 
+The only other page it can write is the page of your own category, and only when you press the button described below.
+
+== Being counted ==
+
+[[User:Pi bot|Pi bot]] keeps two tables of who has how many: [[Commons:Quality images by user]] and [[Commons:Featured pictures/Statistics/Featured pictures by creator]]. It builds them once a day from the subcategories of [[:Category:Quality images by user]] and [[:Category:Featured pictures by creator]], so a category of yours that is not directly in one of those two is not counted, however many pictures it holds.
+
+When yours is not, the list says so under its first line, with a button that puts it there: one line at the end of your category's page, such as <code><nowiki>[[Category:Featured pictures by creator|Your Name]]</nowiki></code>. When your category has no page yet, the button creates one with {{tl|User category}} and that line. Nothing is written until you press it.
+
 == What it leaves alone ==
 
 Pictures taken by somebody else. You can nominate other people's work, and the promotion notice still arrives on your talk page, but a category of your own pictures should not collect them.
@@ -1130,7 +1138,7 @@ They are listed under ''the ones it left alone, and why'', each with the author 
 
 == Clearing the notices ==
 
-When the filing is done, it offers to take off your talk page the notices whose pictures are now in the category, and says how many before doing it.
+Under each list there is a box, ''Take the notices of filed pictures off this page'', ticked the first time. With it ticked, once the filing is done the notices whose pictures are now in the category come off your talk page, and the list says how many before you press. Untick it and your talk page is left as it is; the box remembers your answer in this browser.
 
 A notice goes only when its own picture is in your category. Nothing that is not a promotion notice is ever removed, and a whole section goes only when nothing but signatures is left in it: one sentence written by anybody and the section stays.
 
