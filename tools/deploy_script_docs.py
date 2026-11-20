@@ -54,8 +54,17 @@ importScript('User:Wilfredor/%s.js');
 FOOT = "\n[[Category:User scripts by Wilfredor|%s]]\n"
 
 
-def doc(name, infobox, body, sortkey=None):
-    return infobox + '\n' + body + '\n' + (INSTALL % name) + (FOOT % (sortkey or name))
+def doc(name, infobox, body, sortkey=None, copy=False):
+    install = INSTALL % name
+    if copy:
+        # Line numbers and a copy button on the code block, as
+        # Kuldeepburjbhalaike added them to the promotion filer page on
+        # 2026-09-28 ("add an option to copy"). Kept on the page where somebody
+        # asked for them rather than put on every page, so that --update leaves
+        # the others as they are and stops taking these off.
+        install = install.replace('<syntaxhighlight lang="javascript">',
+                                  '<syntaxhighlight lang="javascript" line copy=1>')
+    return infobox + '\n' + body + '\n' + install + (FOOT % (sortkey or name))
 
 
 # A screenshot slot for {{Infobox user script}}. The template feeds it to
@@ -1149,7 +1158,7 @@ A Featured Picture set notice names the set, not its pictures: FPCBot lists thos
 == What it does not do ==
 
 It works on your own talk page and nowhere else, writes nothing without a click, and never edits anybody else's page.
-""")
+""", copy=True)
 
 TAGS = {
 
