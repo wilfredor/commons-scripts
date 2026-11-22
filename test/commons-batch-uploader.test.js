@@ -4828,6 +4828,10 @@ function exifReadHarness( state, wide ) {
 	function Counted() {}
 	Counted.prototype.readAsArrayBuffer = function ( blob ) {
 		state.reads.push( blob.size );
+		// A file the browser cannot read at all, which throws where it is asked.
+		if ( state.unreadable && state.unreadable( blob ) ) {
+			throw new Error( 'NotReadableError' );
+		}
 		Reader.prototype.readAsArrayBuffer.call( this, blob );
 	};
 	state.jobs = state.jobs || [];
@@ -14377,7 +14381,9 @@ function nearbyHarness( settings ) {
 		this.title = title;
 		return this;
 	};
-	Button.prototype.toggle = function () {
+	// Whether it is on screen, which only the strip of a still image is.
+	Button.prototype.toggle = function ( show ) {
+		this.shown = show === undefined ? !this.shown : !!show;
 		return this;
 	};
 	function Message( config ) {
@@ -30021,21 +30027,33 @@ t( 'a WebM made from another camera gives its moment in UTC and the place anothe
 	assert.strictEqual( found.location, '10.480600 -66.903600' );
 } );
 
-t( 'the moment mkvmerge made a file is not when it was filmed', function () {
+t( 'a DateUTC is taken only when ffmpeg copied it from an MP4 or a MOV', function () {
 	// mkvmerge writes the time it muxed the file into DateUTC, where ffmpeg
-	// writes only the creation_time of what it converted. Taking mkvmerge's
-	// would date a video by the day somebody remuxed it.
+	// writes only the creation_time of what it converted. Found in review on
+	// 2026-11-22: an MKV that mkvmerge had made kept that time of making
+	// through ffmpeg, and a camera whose clock was never set says 1970. Only
+	// a date ffmpeg took from an MP4 or a MOV, which the MAJOR_BRAND it copies
+	// from them shows, and one that can be true, dates a video.
 	var when = Date.UTC( 2024, 4, 2, 9, 30, 0 );
-	function made( by ) {
-		return new Uint8Array( ebml( 0x1A45DFA3, ebml( 0x4282, 'webm' ) ).concat(
-			ebml( 0x18538067, ebml( 0x1549A966, ebml( 0x4D80, by ),
-				ebml( 0x4461, dateUtcBytes( when ) ) ) ) ) );
+	function made( by, at, brand ) {
+		var tags = brand ? ebml( 0x1254C367, ebml( 0x7373, ebml( 0x63C0 ),
+			ebml( 0x67C8, ebml( 0x45A3, 'MAJOR_BRAND' ), ebml( 0x4487, brand ) ) ) ) : [];
+		return lib.metaFromWebm( lib.webmHead( new Uint8Array( ebml( 0x1A45DFA3,
+			ebml( 0x4282, 'webm' ) ).concat( ebml( 0x18538067, ebml( 0x1549A966,
+			ebml( 0x4D80, by ), ebml( 0x4461, dateUtcBytes( at ) ) ), tags ) ) ) ) ).date;
 	}
-	assert.deepStrictEqual( lib.metaFromWebm( lib.webmHead(
-		made( 'libebml v1.4.5 + libmatroska v1.7.1' ) ) ), { current: { timestamp: '' } },
-	'mkvmerge says nothing of when' );
-	assert.strictEqual( lib.metaFromWebm( lib.webmHead( made( 'Lavf62.12.101' ) ) ).date,
-		localStamp( when ), 'ffmpeg does' );
+	assert.strictEqual( made( 'Lavf62.12.101', when, 'isom' ), localStamp( when ),
+		'ffmpeg, from an MP4' );
+	assert.strictEqual( made( 'Lavf62.12.101', when, 'qt  ' ), localStamp( when ),
+		'ffmpeg, from a MOV' );
+	assert.strictEqual( made( 'libebml v1.4.5 + libmatroska v1.7.1', when, 'isom' ), undefined,
+		'mkvmerge says nothing of when' );
+	assert.strictEqual( made( 'Lavf62.12.101', when ), undefined,
+		'nor does ffmpeg with a date it took from an MKV' );
+	assert.strictEqual( made( 'Lavf62.12.101', Date.UTC( 1970, 0, 1 ), 'isom' ), undefined,
+		'a clock nobody set' );
+	assert.strictEqual( made( 'Lavf62.12.101', Date.now() + 30 * 864e5, 'isom' ), undefined,
+		'a date to come' );
 } );
 
 t( 'tags written after the pictures are found where the seek head says', function () {
@@ -30118,22 +30136,31 @@ t( 'what is not a WebM, or is cut short, says nothing and throws nothing', funct
 t( 'the videos Commons refuses are named, unless their WebM came with them', function () {
 	// Found 2026-11-22. Commons takes video only as WebM, Ogg or MPEG, and the
 	// filter dropped a phone's .mov files in silence when they came with its
-	// photographs. A video whose WebM came with it, or is on the list, has
-	// been converted already and is not named.
-	function f( name, type ) {
-		return { name: name, type: type || '' };
+	// photographs. A video whose WebM came with it, or is on the list with its
+	// date, has been converted already and is not named.
+	function f( name, lastModified ) {
+		return { name: name, type: '', lastModified: lastModified || 1 };
 	}
-	var webm = f( 'IMG_0001.webm', 'video/webm' ),
-		photo = f( 'IMG_0005.JPG', 'image/jpeg' ),
-		chosen = [ f( 'IMG_0001.MOV', 'video/quicktime' ), webm, f( 'IMG_0002.MOV', 'video/quicktime' ),
-			photo, f( '._IMG_0003.MOV', 'video/quicktime' ), f( 'IMG_0004.MOV' ),
-			f( 'notes.txt', 'text/plain' ), f( 'IMG_0006.AAE' ), f( 'DSC_0007.ARW' ),
-			f( 'party.weird', 'video/x-weird' ) ];
-	assert.deepStrictEqual( lib.videosLeftOut( chosen, [ webm, photo ], [ 'IMG_0004.webm' ] ),
-		[ 'IMG_0002.MOV', 'party.weird' ],
-		'its own WebM chosen with it and one already on the list both count, the sidecars ' +
-		'and raw files are not videos, and a type the system calls video is one' );
-	var second = f( 'clip-mp4.webm', 'video/webm' );
+	var webm = f( 'IMG_0001.webm' ),
+		photo = f( 'IMG_0005.JPG' ),
+		chosen = [ f( 'IMG_0001.MOV' ), webm, f( 'IMG_0002.MOV' ), photo,
+			f( '._IMG_0003.MOV' ), f( 'IMG_0004.MOV', 40 ), f( 'notes.txt' ),
+			f( 'IMG_0006.AAE' ), f( 'DSC_0007.ARW' ), f( 'rec.ts' ), f( 'song.mod' ) ];
+	assert.deepStrictEqual( lib.videosLeftOut( chosen, [ webm, photo ],
+		[ { name: 'IMG_0004.webm', lastModified: 40 } ] ), [ 'IMG_0002.MOV' ],
+	'its own WebM chosen with it and one on the list with its date both count, and ' +
+		'what video_to_webm.py would not convert, sidecars, raw files, .ts and .mod, ' +
+		'is not named' );
+	// Found in review on 2026-11-22. A camera numbers its files from 0001 again
+	// on the next card.
+	assert.deepStrictEqual( lib.videosLeftOut( [ f( 'IMG_0004.MOV', 99 ) ], [],
+		[ { name: 'IMG_0004.webm', lastModified: 40 } ] ), [ 'IMG_0004.MOV' ],
+	'THE BUG: the WebM of a video of another card, of the same name, kept quiet about it' );
+	// And the second or two of video beside the photograph of a Live Photo.
+	assert.deepStrictEqual( lib.videosLeftOut(
+		[ f( 'IMG_0101.HEIC' ), f( 'IMG_0101.MOV' ), f( 'IMG_0102.MOV' ) ], [], [] ),
+	[ 'IMG_0102.MOV' ], 'the video of a Live Photo goes with its photograph' );
+	var second = f( 'clip-mp4.webm' );
 	assert.deepStrictEqual( lib.videosLeftOut( [ f( 'clip.mov' ), f( 'clip.mp4' ), second ],
 		[ second ], [] ), [ 'clip.mov' ], 'the name video_to_webm.py gives the second of two clips' );
 	assert.deepStrictEqual( lib.videosLeftOut( [ photo ], [ photo ], [] ), [] );
@@ -30216,6 +30243,139 @@ ta( 'a WebM on the list takes the date and the place it carries, once', function
 	} ).then( function () {
 		assert.strictEqual( phone.meta.location, '', 'a place taken out stays out' );
 	} );
+} );
+
+t( 'the strip that sets P18 on Wikidata is for a still image only', function () {
+	// Found in review on 2026-11-22. A WebM fills its Location from its tags
+	// since version 213, so a geotagged video offered "Use this file as its
+	// image" for the items around it, and pressing it wrote the video into
+	// their P18, which is for images.
+	var env = nearbyHarness(),
+		photo = env.row( 'photo', '46.8123 -71.2145', lib.STATES.DONE ),
+		video = env.row( 'video', '46.8123 -71.2145', lib.STATES.DONE );
+	video.job.meta.filename = 'Clip of the Quebec Bridge.webm';
+	photo.updateNearbyVisibility();
+	video.updateNearbyVisibility();
+	assert.strictEqual( photo.nearbyToggle.shown, true, 'a photograph has the strip' );
+	assert.strictEqual( video.nearbyToggle.shown, false,
+		'THE BUG: a video was offered as the image of the items around it' );
+	// A strip drawn while the name was a photograph's writes nothing once it
+	// is a video's.
+	env.open( photo, [ { qid: 'Q1', label: 'Quebec Bridge', metres: 40 } ] );
+	photo.job.meta.filename = 'Clip of the Quebec Bridge.webm';
+	buttonsIn( photo.$nearby ).filter( function ( button ) {
+		return button.label === 'Use this file as its image';
+	} ).forEach( function ( button ) {
+		button.press();
+	} );
+	assert.deepStrictEqual( env.state.writes, [], 'no P18 for a video, whatever is on screen' );
+	[ 'Bridge.jpg', 'Bridge.JPEG', 'Plan.svg', 'Scan.tif', 'Map.png', 'Logo.gif', 'A.webp' ]
+		.forEach( function ( name ) {
+			photo.job.meta.filename = name;
+			photo.updateNearbyVisibility();
+			assert.strictEqual( photo.nearbyToggle.shown, true, name );
+		} );
+	[ 'Clip.webm', 'Clip.ogv', 'Clip.mpg', 'Song.ogg', 'Book.pdf', 'Plan.djvu' ]
+		.forEach( function ( name ) {
+			photo.job.meta.filename = name;
+			photo.updateNearbyVisibility();
+			assert.strictEqual( photo.nearbyToggle.shown, false, name );
+		} );
+} );
+
+ta( 'a read that fails does not stop the reads after it', function () {
+	// Found in review on 2026-11-22. The reads go one after another, and one
+	// that threw rejected the queue: every file after it kept the date of the
+	// file system and no place for the rest of the session.
+	var state = {},
+		h = exifReadHarness( state ),
+		shot = geotaggedJpeg(),
+		head = webmHeads().iphone;
+	function add( id, name, type, bytes ) {
+		var job = { id: id, name: name, state: 'new', dateGuess: '2026-11-22',
+			meta: { filename: name, date: '2026-11-22', location: '' } };
+		state.jobs.push( job );
+		state.blobs[ id ] = new NodeFile( bytes, name, { type: type, lastModified: 1 } );
+		return job;
+	}
+	// A photograph the browser cannot read, which throws as it is asked for.
+	var unreadable = add( 'unreadable', 'a.jpg', 'image/jpeg', [ shot, new Uint8Array( 7 ) ] ),
+		// A video whose job throws while it is filled in.
+		broken = add( 'broken', 'b.webm', 'video/webm', [ head ] ),
+		photo = add( 'photo', 'c.jpg', 'image/jpeg', [ shot ] ),
+		video = add( 'video', 'd.webm', 'video/webm', [ head ] );
+	broken.meta = null;
+	state.unreadable = function ( blob ) {
+		return blob.size === state.blobs.unreadable.size;
+	};
+	h.load();
+	return h.ensureExif( state.jobs ).then( function () {
+		assert.strictEqual( unreadable.meta.date, '2026-11-22', 'nothing read from it' );
+		assert.notStrictEqual( photo.meta.date, '2026-11-22',
+			'THE BUG: the photograph after it was never read' );
+		assert.strictEqual( video.meta.date, '2026-11-08 14:03:22',
+			'THE BUG: nor was the video after a video that threw' );
+		// The last read throwing too, what the queue hands back still settles.
+		var last = add( 'last', 'e.webm', 'video/webm', [ head ] );
+		last.meta = null;
+		return h.ensureExif( [ last ] );
+	} );
+} );
+
+ta( 'tags written after the pictures are read from where the seek head says', function () {
+	// The second read of readWebm(), for a file mkvmerge made, which writes
+	// its tags after the last cluster: further than the head that is read
+	// first, which is the case the seek head is followed for.
+	var state = {},
+		h = exifReadHarness( state ),
+		tags = ebml( 0x1254C367, ebml( 0x7373, ebml( 0x63C0 ),
+			ebml( 0x67C8, ebml( 0x45A3, 'COM.APPLE.QUICKTIME.CREATIONDATE' ),
+				ebml( 0x4487, '2026-11-08T14:03:22-0500' ) ),
+			ebml( 0x67C8, ebml( 0x45A3, 'LOCATION' ), ebml( 0x4487, '+46.8123-071.2145/' ) ) ) ),
+		info = ebml( 0x1549A966, ebml( 0x4D80, 'libebml v1.4.5 + libmatroska v1.7.1' ) ),
+		cluster = ebml( 0x1F43B675, new Uint8Array( 300 * 1024 ) );
+	function seekHead( position ) {
+		return ebml( 0x114D9B74, ebml( 0x4DBB, ebml( 0x53AB, [ 0x12, 0x54, 0xC3, 0x67 ] ),
+			ebml( 0x53AC, uintBytes( position, 4 ) ) ) );
+	}
+	var bytes = new Uint8Array( ebml( 0x1A45DFA3, ebml( 0x4282, 'webm' ) ).concat(
+			ebml( 0x18538067, seekHead( seekHead( 0 ).length + info.length + cluster.length ),
+				info, cluster, tags ) ) ),
+		job = { id: 'mkv', name: 'clip.webm', state: 'new', dateGuess: '2026-11-22',
+			meta: { filename: 'clip.webm', date: '2026-11-22', location: '' } };
+	assert.ok( bytes.length > 256 * 1024, 'the tags lie past the first read' );
+	state.jobs.push( job );
+	state.blobs.mkv = new NodeFile( [ bytes ], 'clip.webm', { type: 'video/webm' } );
+	return h.ensureExif( state.jobs ).then( function () {
+		assert.deepStrictEqual( [ job.meta.date, job.meta.location ],
+			[ '2026-11-08 14:03:22', '46.812300 -71.214500' ] );
+	} );
+} );
+
+t( 'a head cut anywhere gives the place whole or not at all', function () {
+	// The first read stops wherever 256 KB end, which can be in the middle of
+	// any element. The answer may only be all of it, or nothing of it.
+	var iphone = webmHeads().iphone,
+		whole = lib.metaFromWebm( lib.webmHead( iphone ) ),
+		first = null,
+		n;
+	for ( n = 0; n <= iphone.length; n++ ) {
+		var head = lib.webmHead( iphone.subarray( 0, n ) ),
+			found = lib.metaFromWebm( head );
+		if ( found.location !== undefined ) {
+			assert.strictEqual( found.location, whole.location, n + ' bytes' );
+			first = first === null ? n : first;
+		} else {
+			assert.strictEqual( first, null, n + ' bytes: the place came and went' );
+		}
+		if ( head && head.tagsAt !== null ) {
+			// Where the Tags start, from the seek head or from the Tags it was
+			// cut inside: read again from there, they give the place whole.
+			lib.webmTagsAt( iphone.subarray( head.tagsAt ), head.tags );
+			assert.strictEqual( lib.metaFromWebm( head ).location, whole.location, n + ' bytes' );
+		}
+	}
+	assert.ok( first !== null && first < iphone.length, 'the place is found before the end' );
 } );
 
 ( function runLater() {

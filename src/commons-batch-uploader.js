@@ -6137,12 +6137,18 @@
 			// offset written after it is left aside.
 			stamp = apple[ 1 ] + ':' + apple[ 2 ] + ':' + apple[ 3 ] + ' ' +
 				apple[ 4 ] + ':' + apple[ 5 ] + ':' + apple[ 6 ];
-		} else if ( head.dateUtc !== null && /^Lavf/.test( head.muxingApp || '' ) ) {
+		} else if ( head.dateUtc !== null && /^Lavf/.test( head.muxingApp || '' ) &&
+			tags.MAJOR_BRAND && head.dateUtc >= Date.UTC( 1995, 0, 1 ) &&
+			head.dateUtc <= Date.now() + 864e5 ) {
 			// ffmpeg writes DateUTC only from the creation_time of what it
 			// converted. mkvmerge writes there the moment it made the file,
 			// which says nothing of when it was filmed, so only ffmpeg's is
-			// taken. It is turned into this computer's time, as the date of the
-			// file system is.
+			// taken, and only from an MP4 or a MOV, which MAJOR_BRAND, copied
+			// from the original, shows. Found in review on 2026-11-22. An MKV
+			// that mkvmerge had made kept its time of making through ffmpeg,
+			// and a camera whose clock was never set says 1970, which became
+			// the last day of 1969 here. It is turned into this computer's
+			// time, as the date of the file system is.
 			var d = new Date( head.dateUtc );
 			stamp = d.getFullYear() + ':' + two( d.getMonth() + 1 ) + ':' + two( d.getDate() ) +
 				' ' + two( d.getHours() ) + ':' + two( d.getMinutes() ) + ':' + two( d.getSeconds() );
@@ -10445,9 +10451,14 @@
 				return;
 			}
 			exifAsked[ job.id ] = true;
-			exifQueue = exifQueue.then( function () {
+			// On after a read that failed too. Found in review on 2026-11-22. A
+			// throw in one read rejected the queue, and every file after it, a
+			// photograph as much as a video, kept the date of the file system
+			// and no place for the rest of the session.
+			var run = function () {
 				return applyExif( job );
-			} );
+			};
+			exifQueue = exifQueue.then( run, run );
 			var read = exifQueue,
 				landed = function () {
 					if ( exifReading[ job.id ] === read ) {
@@ -10472,11 +10483,17 @@
 		if ( file && isWebm( file ) ) {
 			return readWebm( file ).then( function ( found ) {
 				// The mark that it has been read, as a photograph's EXIF is.
-				// Without it every load read the tags again, and a place the
-				// user had taken out to keep a home off Commons came back.
+				// Without it every load read the tags again, and a Location the
+				// user had emptied was filled again. Emptying it keeps the
+				// place off the file page; the tags in the file itself still
+				// carry it, which video_to_webm.py --no-location leaves out.
 				job.exifNow = found.current || {};
 				takeWhatTheFileSays( job, found );
-			}, function () {} );         // unreadable now, so read again next session
+			} ).catch( function () {
+				// Unreadable now, so read again next session. Whatever went
+				// wrong, the read ends here, so that the files after it in
+				// the queue are read all the same.
+			} );
 		}
 		if ( file && file.type !== 'image/jpeg' ) {
 			return Promise.resolve();
@@ -10972,6 +10989,22 @@
 		return at ? at.lat.toFixed( 3 ) + '|' + at.lon.toFixed( 3 ) : '';
 	}
 
+	/*
+	 * Only a still image can be what an item shows in P18.
+	 *
+	 * Found in review on 2026-11-22. A WebM fills its Location from its tags
+	 * since version 213, so a geotagged video offered "Use this file as its
+	 * image" for the items around it, and would have written the video into
+	 * their P18 on Wikidata, which is for images. A video belongs in P10, which
+	 * this tool does not write, so the strip is not offered for one, nor for a
+	 * sound or a PDF. The name on Commons decides, as it is the one P18 names.
+	 */
+	var P18_FILE = /\.(jpe?g|jpe|png|gif|svg|tiff?|webp|xcf)$/i;
+
+	function canBeP18( job ) {
+		return P18_FILE.test( ( job.meta && job.meta.filename ) || job.name || '' );
+	}
+
 	function findNearby( job ) {
 		var at = jobCoords( job );
 		if ( !at ) {
@@ -11380,41 +11413,76 @@
 	 * original, under the same name, so a video whose WebM came with it, or is
 	 * on the list already, has been seen to and is not mentioned.
 	 */
-	var CONVERTIBLE_VIDEO = /\.(3g2|3gp|avi|dv|flv|m2ts|m4v|mkv|mod|mov|mp4|mts|mxf|qt|tod|vob|wmv)$/i;
+	var CONVERTIBLE_VIDEO = /\.(3g2|3gp|avi|dv|flv|m2ts|m4v|mkv|mov|mp4|mts|mxf|qt|tod|vob|wmv)$/i,
+		// What video_to_webm.py writes, and what Commons takes as it is.
+		CONVERTED_VIDEO = /\.(webm|ogv)$/i,
+		// The photograph of a Live Photo, beside its .mov.
+		LIVE_PHOTO_STILL = /\.(jpe?g|heic|heif)$/i;
+
+	/** A file name without its extension, in lower case. */
+	function stemOf( name ) {
+		var text = String( name || '' ),
+			dot = text.lastIndexOf( '.' );
+		return dot > 0 ? text.slice( 0, dot ).toLowerCase() : '';
+	}
 
 	/**
 	 * The names of the videos left out that have no WebM or Ogg beside them.
 	 *
-	 * @param {Object[]} chosen Every file handed over, as { name, type }
+	 * The list is the one video_to_webm.py converts from, so that the notice
+	 * names nothing that the converter would turn away.
+	 *
+	 * @param {Object[]} chosen Every file handed over, as { name, lastModified }
 	 * @param {Object[]} kept The ones uploadable() let through
-	 * @param {string[]} listed The file names already on the list
+	 * @param {Object[]} listed The files already on the list, as { name, lastModified }
 	 * @return {string[]}
 	 */
 	function videosLeftOut( chosen, kept, listed ) {
-		var converted = {};
-		kept.map( function ( file ) {
-			return file.name;
-		} ).concat( listed || [] ).forEach( function ( name ) {
-			var m = /^(.*)\.(webm|ogv)$/i.exec( String( name || '' ) );
-			if ( m ) {
-				converted[ m[ 1 ].toLowerCase() ] = true;
+		var withThem = {},
+			onTheList = {},
+			stills = {};
+		kept.forEach( function ( file ) {
+			if ( CONVERTED_VIDEO.test( file.name || '' ) ) {
+				withThem[ stemOf( file.name ) ] = true;
+			}
+		} );
+		// A WebM already on the list is its conversion only if it has its
+		// date too, which video_to_webm.py copies. Found in review on
+		// 2026-11-22. A camera numbers its files again from 0001 on every
+		// card, so the IMG_0001.webm of one card kept quiet about the
+		// IMG_0001.MOV of the next.
+		( listed || [] ).forEach( function ( file ) {
+			if ( CONVERTED_VIDEO.test( file.name || '' ) ) {
+				onTheList[ stemOf( file.name ) + '|' + file.lastModified ] = true;
+			}
+		} );
+		chosen.forEach( function ( file ) {
+			if ( LIVE_PHOTO_STILL.test( file.name || '' ) ) {
+				stills[ stemOf( file.name ) ] = true;
 			}
 		} );
 		return chosen.filter( function ( file ) {
 			var name = String( file.name || '' ),
 				dot = name.lastIndexOf( '.' );
 			// The '._' files are what a Mac writes beside every file on a card,
-			// under the video's own name. A type is asked of the system, so a
-			// video with a name this list does not know still counts.
+			// under the video's own name.
 			if ( kept.indexOf( file ) !== -1 || dot <= 0 || name.indexOf( '._' ) === 0 ||
-				!( CONVERTIBLE_VIDEO.test( name ) || /^video\//.test( file.type || '' ) ) ) {
+				!CONVERTIBLE_VIDEO.test( name ) ) {
 				return false;
 			}
-			var stem = name.slice( 0, dot ).toLowerCase();
+			var stem = stemOf( name ),
+				ext = name.slice( dot + 1 ).toLowerCase();
+			// The second or two of video an iPhone keeps beside the photograph
+			// of a Live Photo. The photograph is the file, and video_to_webm.py
+			// leaves such a video out too.
+			if ( ext === 'mov' && stills[ stem ] ) {
+				return false;
+			}
 			// video_to_webm.py names the second of clip.mov and clip.mp4
 			// clip-mp4.webm.
-			return !converted[ stem ] &&
-				!converted[ stem + '-' + name.slice( dot + 1 ).toLowerCase() ];
+			return ![ stem, stem + '-' + ext ].some( function ( twin ) {
+				return withThem[ twin ] || onTheList[ twin + '|' + file.lastModified ];
+			} );
 		} ).map( function ( file ) {
 			return file.name;
 		} );
@@ -11457,7 +11525,9 @@
 	 */
 	function tellVideosLeftOut( chosen, kept ) {
 		var names = videosLeftOut( chosen, kept, jobs.map( function ( job ) {
-			return job.name;
+			// The date is the last part of the identity, see identity().
+			return { name: job.name,
+				lastModified: Number( String( job.identity || '' ).split( '|' ).pop() ) };
 		} ) );
 		if ( !names.length ) {
 			return false;
@@ -14700,7 +14770,7 @@
 		}
 		if ( this.nearbyToggle ) {
 			this.nearbyToggle.toggle( settings.showNearby !== false &&
-				!!jobCoords( this.job ) );
+				!!jobCoords( this.job ) && canBeP18( this.job ) );
 		}
 		// The advanced half of the form is a preference, not a property of this
 		// file, so every row agrees about it and the answer is remembered.
@@ -16902,7 +16972,7 @@
 			return;
 		}
 		var at = jobCoords( this.job ),
-			has = !!at;
+			has = !!at && canBeP18( this.job );
 		this.nearbyToggle.toggle( has );
 		// What the strip holds was asked about one point. Found 2026-10-17. A
 		// location typed over another, or copied in from another row, left the
@@ -16966,6 +17036,11 @@
 			use.cbuQid = item.qid;
 			row.nearbyButtons.push( use );
 			use.on( 'click', function () {
+				// Never for a video, a sound or a PDF, see canBeP18(), even if
+				// the strip was drawn before the name changed.
+				if ( !canBeP18( job ) ) {
+					return;
+				}
 				// Asked again as it is pressed, not only when the list was
 				// drawn. Found 2026-10-17. A retry pressed after another row
 				// had set the item added a second P18 claim, and so did a

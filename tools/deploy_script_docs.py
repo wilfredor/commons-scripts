@@ -263,6 +263,9 @@ python3 video_to_webm.py ~/Movies/Trip
 * It uses the settings of video2commons: AV1 and Opus in WebM, or VP9 with <code>--vp9</code>. A stream that is already in a free format is copied rather than converted again.
 * Each WebM is written next to its original, under the same name, and nothing is uploaded or deleted. It keeps the date of the original file and the tags the phone wrote, so the tool fills in the '''Date''' and the '''Location''' from them, as it does from a photograph's EXIF. An iPhone's date is the time it started filming, by the clock of the place.
 * Then add the WebM files, or the whole folder again. A video with its WebM beside it is not mentioned.
+* The second or two of video that an iPhone keeps beside the photograph of a Live Photo, a .mov with the name of a photograph, is left out, by the tool and by the converter; <code>--live-photos</code> converts it too.
+* Emptying the '''Location''' of a video keeps the place off its file page, but the WebM still carries it in its tags, as a photograph carries it in its EXIF. To leave it out of the file too, convert with <code>--no-location</code>.
+* The list of nearby subjects with no image is not offered for a video, since an item shows a picture, not a video, as its image on Wikidata.
 * A video filmed in HDR, as recent iPhones film by default, stays HDR, as video2commons keeps it. The copies Commons makes for playing a video are not converted to ordinary colours, so it can look flat in the player and in its thumbnail.
 
 == Presets ==
