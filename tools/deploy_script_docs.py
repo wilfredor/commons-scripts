@@ -352,6 +352,13 @@ file is touched.
 # newest first, dated by when it went live.
 PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[User:Wilfredor/commons-batch-uploader|Batch upload]] that you may notice, newest first, one entry per version. A version is one save of the script on Commons, and its number is that save's place in the [[Special:History/User:Wilfredor/commons-batch-uploader.js|page history]]. From version 199 on, the tool gives its number in its log and in every report sent from it. Each entry links to the code of that version and to what changed in it. Before version 175 the changes were noted a day at a time, so each of those entries covers that day's versions. A new version reaches your browser after a hard reload, {{key press|Ctrl|Shift|R}}.
 
+== Version 214 ==
+22 November 2026 · [[Special:PermanentLink/1304844551|code]] · [[Special:Diff/1304686739/1304844551|changes]]
+* The nearby subjects with no image, and their "Use this file as its image" button, are now offered only for photographs and other still images. A geotagged video offered them too, and the button made the video the image of the item on Wikidata, which is for pictures.
+* When one file cannot be read, the files after it still get their Date and Location from their EXIF or their tags. Until now they kept the date of the file on your disk, and no place, for the rest of the session.
+* A WebM gives its Date from its tags only when that is the time it was filmed: a WebM made with mkvmerge gave the time it was made, and a camera whose clock had never been set gave a date decades before the video.
+* The notice of videos left out names a video even when the WebM of another video with the same name is on the list, as happens with a camera that numbers its files again on each card, and it no longer names the short video of a Live Photo.
+
 == Version 213 ==
 22 November 2026 · [[Special:PermanentLink/1304686739|code]] · [[Special:Diff/1299766536/1304686739|changes]]
 * When videos that Commons refuses, such as a phone's .mov or a camera's .mp4, are left out of the list, a notice now names them and links to how to convert them to WebM. A video whose WebM is added with it is not mentioned.
