@@ -51,8 +51,17 @@ a page only you can edit, and uninstalling one is removing that line.
 ```
 src/     the scripts, one file each, no build step and no bundler
 test/    one suite per script, plus the fixtures and the oracle they read
-tools/   the Python that puts the scripts and their documentation on Commons
+tools/   the Python that puts the scripts and their documentation on Commons,
+         and video_to_webm.py, which runs on your own computer
 ```
+
+`tools/video_to_webm.py` converts the videos Commons refuses, such as a phone's
+.mov, into WebM, with the settings video2commons uses. The batch uploader can
+then upload them, and it reads their date and place. A user script cannot hand
+a file to video2commons, so the conversion is done locally: video2commons sends
+no CORS headers, and its session is a cookie of toolforge.org. It needs Python 3
+and ffmpeg, and it writes each WebM next to its original. Start with
+`python3 tools/video_to_webm.py --dry <folder>`.
 
 A script is a single file on purpose. MediaWiki loads a user script by fetching
 one page, so anything that would need assembling before it can run would also
