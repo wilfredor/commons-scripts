@@ -349,6 +349,11 @@ file is touched.
 # newest first, dated by when it went live.
 PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[User:Wilfredor/commons-batch-uploader|Batch upload]] that you may notice, newest first, one entry per version. A version is one save of the script on Commons, and its number is that save's place in the [[Special:History/User:Wilfredor/commons-batch-uploader.js|page history]]. From version 199 on, the tool gives its number in its log and in every report sent from it. Each entry links to the code of that version and to what changed in it. Before version 175 the changes were noted a day at a time, so each of those entries covers that day's versions. A new version reaches your browser after a hard reload, {{key press|Ctrl|Shift|R}}.
 
+== Version 213 ==
+22 November 2026 · [[Special:PermanentLink/1304686739|code]] · [[Special:Diff/1299766536/1304686739|changes]]
+* When videos that Commons refuses, such as a phone's .mov or a camera's .mp4, are left out of the list, a notice now names them and links to how to convert them to WebM. A video whose WebM is added with it is not mentioned.
+* A WebM fills in its own Date and Location, as a photograph does from its EXIF: an iPhone video converted with video_to_webm.py gives the time it started filming and the place it was filmed.
+
 == Version 212 ==
 11 November 2026 · [[Special:PermanentLink/1299766536|code]] · [[Special:Diff/1299728151/1299766536|changes]]
 * Each notice at the top right has a close button, so it can be closed before it goes by itself, from the keyboard too.
