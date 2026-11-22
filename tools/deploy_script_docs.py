@@ -249,6 +249,22 @@ file a preset in a queue of three hundred is not a drag across the whole list. A
 preset can still be dragged onto a file, and pressing one in the bar applies it to \
 everything ticked.
 
+== Videos ==
+
+Commons takes video only as WebM, Ogg or MPEG, so the .mov of a phone and the .mp4 of most cameras are refused, here as in [[Special:UploadWizard|UploadWizard]]. The tool leaves them out of the list and says which ones it left out, rather than sending files that Commons would refuse at the end.
+
+[https://video2commons.toolforge.org/ video2commons] converts such a video on its own servers, from its own page, one file at a time. The same conversion can be done on your own computer, a whole folder at once, with [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/tools/video_to_webm.py video_to_webm.py]. It needs Python 3 and ffmpeg; on a Mac, <code>brew install ffmpeg</code> has everything it uses.
+
+<syntaxhighlight lang="bash">
+python3 video_to_webm.py --dry ~/Movies/Trip    # what it would do
+python3 video_to_webm.py ~/Movies/Trip
+</syntaxhighlight>
+
+* It uses the settings of video2commons: AV1 and Opus in WebM, or VP9 with <code>--vp9</code>. A stream that is already in a free format is copied rather than converted again.
+* Each WebM is written next to its original, under the same name, and nothing is uploaded or deleted. It keeps the date of the original file and the tags the phone wrote, so the tool fills in the '''Date''' and the '''Location''' from them, as it does from a photograph's EXIF. An iPhone's date is the time it started filming, by the clock of the place.
+* Then add the WebM files, or the whole folder again. A video with its WebM beside it is not mentioned.
+* A video filmed in HDR, as recent iPhones film by default, stays HDR, as video2commons keeps it. The copies Commons makes for playing a video are not converted to ordinary colours, so it can look flat in the player and in its thumbnail.
+
 == Presets ==
 
 [[File:Batch upload user script on Wikimedia Commons, new preset.png|thumb|right|320px|A new preset: its name and the fields it gives a file]]

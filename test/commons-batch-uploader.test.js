@@ -1910,6 +1910,7 @@ function transferHarness( state ) {
 		'    retryable = lib.retryable, uploadErrorText = lib.uploadErrorText,',
 		'    stashNotFound = lib.stashNotFound,',
 		'    fullyStashed = lib.fullyStashed, metaFromJpeg = lib.metaFromJpeg,',
+		'    webmHead = lib.webmHead, webmTagsAt = lib.webmTagsAt, metaFromWebm = lib.metaFromWebm,',
 		'    hasDescription = lib.hasDescription, warningText = lib.warningText,',
 		'    plural = lib.plural, locationTemplate = lib.locationTemplate,',
 		'    topLevelTemplates = lib.topLevelTemplates,',
@@ -4836,6 +4837,8 @@ function exifReadHarness( state, wide ) {
 	return new Function( 'env', [
 		'var lib = env.lib, state = env.state, $ = env.$, FileReader = env.FileReader,',
 		'    STATES = lib.STATES, metaFromJpeg = lib.metaFromJpeg,',
+		// What a video's WebM is read with, beside a photograph's EXIF.
+		'    webmHead = lib.webmHead, webmTagsAt = lib.webmTagsAt, metaFromWebm = lib.metaFromWebm,',
 		'    locationTemplate = lib.locationTemplate, topLevelTemplates = lib.topLevelTemplates,',
 		'    EXIF_SLICE = env.slice, EXIF_HEAD_WIDE = env.wide,',
 		'    jobs = state.jobs, blobs = state.blobs, rows = {}, jpegmeta = null;',
@@ -10209,6 +10212,15 @@ ta( 'the first files of a session are filtered, though nothing had asked for the
 				got.forEach( function ( names, i ) {
 					assert.deepStrictEqual( names, [ 'DSC_0001.JPG' ],
 						'THE BUG: way in ' + i + ' kept what Commons refuses' );
+				} );
+				// Found 2026-11-22. The video was left out in silence with the
+				// rest. Each way in now names it, with the way to convert it.
+				[ plain, folder, loose, picked, widget ].forEach( function ( s, i ) {
+					assert.deepStrictEqual( s.state.notices, [ { type: 'warn', text: '1 video was ' +
+						'left out, since Commons takes video only as WebM, Ogg or MPEG and not ' +
+						'as .mov: clip.MOV. Convert it to WebM first, the way video2commons ' +
+						'does, and add the WebM file instead. How to convert it' } ],
+					'THE BUG: way in ' + i + ' said nothing of the video it left out' );
 				} );
 				assert.strictEqual( plain.state.asked, 1, 'the add asked for the list itself' );
 				assert.deepStrictEqual( widget.state.cleared, [], 'the widget is still emptied' );
@@ -21367,7 +21379,34 @@ function folderHarness( state ) {
 			}
 		};
 	}
-	var $ = { Deferred: function () {
+	// Enough of jQuery for a notice that carries a link, the one about the
+	// videos left out. What it says reads back as its text, which is what the
+	// notices here record.
+	function element() {
+		var el = { parts: [], attrs: {} };
+		el.append = function () {
+			el.parts = el.parts.concat( Array.prototype.slice.call( arguments ) );
+			return el;
+		};
+		el.attr = function ( attrs ) {
+			Object.keys( attrs ).forEach( function ( key ) {
+				el.attrs[ key ] = attrs[ key ];
+			} );
+			return el;
+		};
+		el.text = function ( text ) {
+			el.parts = [ text ];
+			return el;
+		};
+		el.toString = function () {
+			return el.parts.map( String ).join( '' );
+		};
+		return el;
+	}
+	var $ = function () {
+		return element();
+	};
+	$.Deferred = function () {
 		var value;
 		return {
 			resolve: function ( v ) {
@@ -21378,7 +21417,7 @@ function folderHarness( state ) {
 				return jq( Promise.resolve( value ) );
 			}
 		};
-	} };
+	};
 	var api = { get: function () {
 		var next = ( state.siteinfo || [] ).shift();
 		state.asked++;
@@ -21410,6 +21449,11 @@ function folderHarness( state ) {
 			};
 			state.inputs.push( input );
 			return input;
+		},
+		createTextNode: function ( text ) {
+			return { toString: function () {
+				return text;
+			} };
 		},
 		body: { appendChild: function () {} }
 	};
@@ -21458,8 +21502,10 @@ function folderHarness( state ) {
 		"    HANDLES = 'handles', STATES = lib.STATES, CATS_USED_MAX = 12,",
 		'    dbLive = state.dbLive !== false, jobs = state.jobs, blobs = state.blobs,',
 		'    rows = {}, folderResumeAvailable = !!state.available,',
+		"    DOC_PAGE = 'User:Wilfredor/commons-batch-uploader',",
 		'    mw = { notify: function ( text, options ) {',
-		'        state.notices.push( { text: String( text ), type: ( options || {} ).type } ); } };',
+		'        state.notices.push( { text: String( text ), type: ( options || {} ).type } ); },',
+		"        util: { getUrl: function ( title ) { return '/wiki/' + title; } } };",
 		'function keepBytes() {}',
 		'function ensureExif() {}',
 		'function saveJob() {}',
@@ -29868,6 +29914,309 @@ t( 'emptying the whole list takes the log on screen with it, and one Undo brings
 		assert.strictEqual( ( tip.match( /\( logGoesWithList\(\) \? ' and clear the log' : '' \)/g ) ||
 			[] ).length, 2, 'the tooltip names the log when it will go' );
 	} );
+
+/* ---------------------------------------------------------------- videos */
+
+/**
+ * The heads of two WebM files tools/video_to_webm.py made, up to their first
+ * cluster. See the file for how they were made.
+ */
+function webmHeads() {
+	var fixture = JSON.parse( fs.readFileSync(
+		path.join( __dirname, 'commons-batch-uploader-webm-heads.json' ), 'utf8' ) );
+	return {
+		iphone: new Uint8Array( Buffer.from( fixture.iphone, 'base64' ) ),
+		camera: new Uint8Array( Buffer.from( fixture.camera, 'base64' ) )
+	};
+}
+
+/**
+ * One EBML element, as bytes: its ID, its size and what it holds, which is
+ * text, bytes, or the elements inside it. A size that fits takes one byte and
+ * a bigger one eight, so both forms are read.
+ */
+function ebml( id ) {
+	var out = [],
+		body = [],
+		n,
+		i;
+	for ( n = id; n > 0; n = Math.floor( n / 256 ) ) {
+		out.unshift( n % 256 );
+	}
+	Array.prototype.slice.call( arguments, 1 ).forEach( function ( part ) {
+		body = body.concat( typeof part === 'string' ? part.split( '' ).map( function ( c ) {
+			return c.charCodeAt( 0 );
+		} ) : Array.prototype.slice.call( part ) );
+	} );
+	if ( body.length < 127 ) {
+		out.push( 0x80 | body.length );
+	} else {
+		var size = [];
+		for ( n = body.length, i = 0; i < 7; i++, n = Math.floor( n / 256 ) ) {
+			size.unshift( n % 256 );
+		}
+		out = out.concat( [ 0x01 ], size );
+	}
+	return out.concat( body );
+}
+
+/** An unsigned number in `width` bytes. */
+function uintBytes( n, width ) {
+	var out = [];
+	while ( out.length < width ) {
+		out.unshift( n % 256 );
+		n = Math.floor( n / 256 );
+	}
+	return out;
+}
+
+/** A DateUTC: signed nanoseconds since 2001, in eight bytes. */
+function dateUtcBytes( ms ) {
+	var v = BigInt( ms - Date.UTC( 2001, 0, 1 ) ) * BigInt( 1000000 ),
+		out = [];
+	while ( out.length < 8 ) {
+		out.unshift( Number( v % BigInt( 256 ) ) );
+		v = v / BigInt( 256 );
+	}
+	return out;
+}
+
+/** The clock of this computer, as the script turns a DateUTC into it. */
+function localStamp( ms ) {
+	var d = new Date( ms );
+	function two( n ) {
+		return ( n < 10 ? '0' : '' ) + n;
+	}
+	return d.getFullYear() + '-' + two( d.getMonth() + 1 ) + '-' + two( d.getDate() ) + ' ' +
+		two( d.getHours() ) + ':' + two( d.getMinutes() ) + ':' + two( d.getSeconds() );
+}
+
+t( 'a WebM made from an iPhone video gives the date and the place the phone wrote', function () {
+	// Found 2026-11-22. A video took the day of the file system and no place,
+	// since only a JPEG was ever read, and a WebM converted from a phone's
+	// .mov is dated the day it was converted. Its tags say both. The head
+	// here is the one tools/video_to_webm.py wrote, cut at its first cluster.
+	var head = lib.webmHead( webmHeads().iphone );
+	assert.strictEqual( head.tags[ 'COM.APPLE.QUICKTIME.CREATIONDATE' ], '2026-11-08T14:03:22-0500',
+		'the tags ffmpeg copied across are found' );
+	assert.strictEqual( head.dateUtc, Date.UTC( 2026, 10, 8, 19, 3, 22 ), 'and the DateUTC' );
+	assert.ok( /^Lavf/.test( head.muxingApp ), 'written by ffmpeg' );
+	assert.strictEqual( head.tagsAt, null, 'nothing left to read further on' );
+	assert.deepStrictEqual( lib.metaFromWebm( head ), {
+		current: { timestamp: '2026:11:08 14:03:22', coords: '46.812300 -71.214500' },
+		date: '2026-11-08 14:03:22',
+		location: '46.812300 -71.214500'
+	}, 'by the clock of the place, as an EXIF gives it, and not the 19:03 of UTC' );
+} );
+
+t( 'a WebM made from another camera gives its moment in UTC and the place another phone writes', function () {
+	// An .mp4 that is not Apple's has only creation_time, in UTC, and an
+	// Android phone writes the place as "location". The moment is turned into
+	// this computer's time, as the date of the file system is, so the test
+	// asks the same clock rather than one time zone.
+	var head = lib.webmHead( webmHeads().camera ),
+		found = lib.metaFromWebm( head );
+	assert.strictEqual( head.tags.LOCATION, '+10.4806-066.9036/' );
+	assert.strictEqual( found.date, localStamp( Date.UTC( 2025, 6, 1, 15 ) ) );
+	assert.strictEqual( found.location, '10.480600 -66.903600' );
+} );
+
+t( 'the moment mkvmerge made a file is not when it was filmed', function () {
+	// mkvmerge writes the time it muxed the file into DateUTC, where ffmpeg
+	// writes only the creation_time of what it converted. Taking mkvmerge's
+	// would date a video by the day somebody remuxed it.
+	var when = Date.UTC( 2024, 4, 2, 9, 30, 0 );
+	function made( by ) {
+		return new Uint8Array( ebml( 0x1A45DFA3, ebml( 0x4282, 'webm' ) ).concat(
+			ebml( 0x18538067, ebml( 0x1549A966, ebml( 0x4D80, by ),
+				ebml( 0x4461, dateUtcBytes( when ) ) ) ) ) );
+	}
+	assert.deepStrictEqual( lib.metaFromWebm( lib.webmHead(
+		made( 'libebml v1.4.5 + libmatroska v1.7.1' ) ) ), { current: { timestamp: '' } },
+	'mkvmerge says nothing of when' );
+	assert.strictEqual( lib.metaFromWebm( lib.webmHead( made( 'Lavf62.12.101' ) ) ).date,
+		localStamp( when ), 'ffmpeg does' );
+} );
+
+t( 'tags written after the pictures are found where the seek head says', function () {
+	// mkvmerge puts the tags at the end of the file, after every cluster, and
+	// the seek head at the start says where. Only the head is read first.
+	var tags = ebml( 0x1254C367, ebml( 0x7373, ebml( 0x63C0 ),
+			ebml( 0x67C8, ebml( 0x45A3, 'LOCATION' ), ebml( 0x4487, '+46.8123-071.2145/' ) ) ) ),
+		info = ebml( 0x1549A966, ebml( 0x4D80, 'libebml v1.4.5 + libmatroska v1.7.1' ) ),
+		cluster = ebml( 0x1F43B675, new Uint8Array( 5000 ) );
+	function seekHead( position ) {
+		return ebml( 0x114D9B74, ebml( 0x4DBB, ebml( 0x53AB, [ 0x12, 0x54, 0xC3, 0x67 ] ),
+			ebml( 0x53AC, uintBytes( position, 4 ) ) ) );
+	}
+	var before = seekHead( 0 ).length + info.length + cluster.length,
+		header = ebml( 0x1A45DFA3, ebml( 0x4282, 'webm' ) ),
+		segment = ebml( 0x18538067, seekHead( before ), info, cluster, tags ),
+		file = new Uint8Array( header.concat( segment ) ),
+		head = lib.webmHead( file.subarray( 0, 1000 ) );
+	assert.deepStrictEqual( head.tags, {}, 'nothing in the head itself' );
+	assert.strictEqual( head.tagsAt, file.length - tags.length, 'where the tags start' );
+	lib.webmTagsAt( file.subarray( head.tagsAt ), head.tags );
+	assert.strictEqual( lib.metaFromWebm( head ).location, '46.812300 -71.214500' );
+	// Tags that start inside the head and end past it are read again whole.
+	var short = ebml( 0x18538067, info, tags ),
+		tagsStart = header.length + ( short.length - info.length - tags.length ) + info.length,
+		cut = lib.webmHead( new Uint8Array( header.concat( short ) ).subarray( 0, tagsStart + 20 ) );
+	assert.strictEqual( cut.tagsAt, tagsStart, 'from their own start' );
+} );
+
+t( 'a tag about one track of a WebM does not speak for the whole file', function () {
+	var tags = ebml( 0x1254C367,
+			ebml( 0x7373, ebml( 0x63C0, ebml( 0x63C5, [ 1 ] ) ),
+				ebml( 0x67C8, ebml( 0x45A3, 'LOCATION' ), ebml( 0x4487, '+10.5-066.9/' ) ) ),
+			ebml( 0x7373, ebml( 0x63C0, ebml( 0x68CA, [ 50 ] ) ),
+				ebml( 0x67C8, ebml( 0x45A3, 'location' ), ebml( 0x4487, '+46.8123-071.2145/' ) ) ) ),
+		head = lib.webmHead( new Uint8Array( ebml( 0x1A45DFA3, ebml( 0x4282, 'webm' ) )
+			.concat( ebml( 0x18538067, tags ) ) ) );
+	assert.deepStrictEqual( head.tags, { LOCATION: '+46.8123-071.2145/' },
+		'the track is passed over, and a name is read in capitals' );
+} );
+
+t( 'a point in ISO 6709 is read in each of its forms', function () {
+	function at( text ) {
+		var p = lib.iso6709( text );
+		return p && [ Number( p.lat.toFixed( 6 ) ), Number( p.lon.toFixed( 6 ) ) ];
+	}
+	assert.deepStrictEqual( at( '+46.8123-071.2145+050.000/' ), [ 46.8123, -71.2145 ],
+		'degrees, with a height, as an iPhone writes it' );
+	assert.deepStrictEqual( at( '+4648.738-07112.870/' ), [ 46.8123, -71.2145 ],
+		'degrees and minutes' );
+	assert.deepStrictEqual( at( '+464844.28-0711252.2/' ), [ 46.8123, -71.2145 ],
+		'degrees, minutes and seconds' );
+	assert.deepStrictEqual( at( '-33.8688+151.2093/' ), [ -33.8688, 151.2093 ], 'south and east' );
+	[ '', 'nowhere', '+91.0000+000.0000/', '+46.8123', '46.8123 -71.2145' ].forEach( function ( text ) {
+		assert.strictEqual( lib.iso6709( text ), null, JSON.stringify( text ) + ' is no point' );
+	} );
+} );
+
+t( 'what is not a WebM, or is cut short, says nothing and throws nothing', function () {
+	var iphone = webmHeads().iphone;
+	assert.strictEqual( lib.webmHead( new Uint8Array( 0 ) ), null );
+	assert.strictEqual( lib.webmHead( new Uint8Array( [ 0xFF, 0xD8, 0xFF, 0xE1, 0, 16 ] ) ), null,
+		'a JPEG' );
+	[ 4, 30, 60, 100, 400, 800 ].forEach( function ( n ) {
+		var head = lib.webmHead( iphone.subarray( 0, n ) );
+		assert.ok( head === null || !lib.metaFromWebm( head ).location ||
+			lib.metaFromWebm( head ).location === '46.812300 -71.214500', n + ' bytes' );
+	} );
+	assert.deepStrictEqual( lib.metaFromWebm( null ), {} );
+	// A segment written live, as a browser's MediaRecorder writes it, has no
+	// size, and its first cluster none either. What comes before is read.
+	var live = new Uint8Array( ebml( 0x1A45DFA3, ebml( 0x4282, 'webm' ) ).concat(
+		[ 0x18, 0x53, 0x80, 0x67, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF ],
+		ebml( 0x1254C367, ebml( 0x7373, ebml( 0x63C0 ), ebml( 0x67C8, ebml( 0x45A3, 'LOCATION' ),
+			ebml( 0x4487, '+46.8123-071.2145/' ) ) ) ),
+		[ 0x1F, 0x43, 0xB6, 0x75, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xA3, 0x81 ] ) );
+	assert.strictEqual( lib.metaFromWebm( lib.webmHead( live ) ).location, '46.812300 -71.214500' );
+} );
+
+t( 'the videos Commons refuses are named, unless their WebM came with them', function () {
+	// Found 2026-11-22. Commons takes video only as WebM, Ogg or MPEG, and the
+	// filter dropped a phone's .mov files in silence when they came with its
+	// photographs. A video whose WebM came with it, or is on the list, has
+	// been converted already and is not named.
+	function f( name, type ) {
+		return { name: name, type: type || '' };
+	}
+	var webm = f( 'IMG_0001.webm', 'video/webm' ),
+		photo = f( 'IMG_0005.JPG', 'image/jpeg' ),
+		chosen = [ f( 'IMG_0001.MOV', 'video/quicktime' ), webm, f( 'IMG_0002.MOV', 'video/quicktime' ),
+			photo, f( '._IMG_0003.MOV', 'video/quicktime' ), f( 'IMG_0004.MOV' ),
+			f( 'notes.txt', 'text/plain' ), f( 'IMG_0006.AAE' ), f( 'DSC_0007.ARW' ),
+			f( 'party.weird', 'video/x-weird' ) ];
+	assert.deepStrictEqual( lib.videosLeftOut( chosen, [ webm, photo ], [ 'IMG_0004.webm' ] ),
+		[ 'IMG_0002.MOV', 'party.weird' ],
+		'its own WebM chosen with it and one already on the list both count, the sidecars ' +
+		'and raw files are not videos, and a type the system calls video is one' );
+	var second = f( 'clip-mp4.webm', 'video/webm' );
+	assert.deepStrictEqual( lib.videosLeftOut( [ f( 'clip.mov' ), f( 'clip.mp4' ), second ],
+		[ second ], [] ), [ 'clip.mov' ], 'the name video_to_webm.py gives the second of two clips' );
+	assert.deepStrictEqual( lib.videosLeftOut( [ photo ], [ photo ], [] ), [] );
+	assert.strictEqual( lib.videosLeftOutText( [ 'IMG_0002.MOV', 'clip.mp4' ] ),
+		'2 videos were left out, since Commons takes video only as WebM, Ogg or MPEG and not ' +
+		'as .mov or .mp4: IMG_0002.MOV, clip.mp4. Convert them to WebM first, the way ' +
+		'video2commons does, and add the WebM files instead. ' );
+	assert.strictEqual( lib.videosLeftOutText( [ 'a.MOV' ] ),
+		'1 video was left out, since Commons takes video only as WebM, Ogg or MPEG and not ' +
+		'as .mov: a.MOV. Convert it to WebM first, the way video2commons does, and add the ' +
+		'WebM file instead. ' );
+	var seven = [ 1, 2, 3, 4, 5, 6, 7 ].map( function ( n ) {
+		return 'a' + n + '.mov';
+	} );
+	assert.ok( lib.videosLeftOutText( seven )
+		.indexOf( ': a1.mov, a2.mov, a3.mov, a4.mov, a5.mov and 2 more. ' ) !== -1,
+	'five names, and how many more' );
+} );
+
+t( 'every way of adding files names the videos left out, and reconnecting does not', function () {
+	var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+		calls = source.split( 'tellVideosLeftOut( ' ).length - 2;
+	// The file picker that keeps handles, the widget's own picker, a drop of
+	// files with handles, a drop of plain files, and a drop of folders.
+	assert.strictEqual( calls, 5, 'five ways in, each one says so' );
+	assert.strictEqual( ( source.match( /else if \( [^)]*!told \) \{\n\t+mw\.notify\( 'Commons does not take that kind of file\.'/g ) ||
+		[] ).length, 4, 'and the general refusal is not said on top of it' );
+	assert.ok( source.indexOf( "} else if ( !told ) {\n\t\t\t\t\tmw.notify( 'Nothing in those folders can be uploaded here.'" ) !== -1,
+		'nor the one for folders' );
+	// Reconnecting binds files the list already has. It adds nothing, so it
+	// has nothing to say about what it did not add.
+	var resume = source.slice( source.indexOf( '\tfunction resumeFromFolders( ask ) {' ),
+			source.indexOf( '\t/**\n\t * Say once, at the moment it can still be acted on, which route survives a' ) ),
+		find = source.slice( source.indexOf( '\tfunction findFilesInFolder() {' ),
+			source.indexOf( '\t/**\n\t * Re-read every row from its job.' ) );
+	assert.ok( resume.length > 100 && resume.indexOf( 'tellVideosLeftOut' ) === -1 );
+	assert.ok( find.length > 100 && find.indexOf( 'tellVideosLeftOut' ) === -1 );
+} );
+
+ta( 'a WebM on the list takes the date and the place it carries, once', function () {
+	// Through ensureExif(), as a file added, restored or bound is read. Before
+	// jpegmeta has loaded too, since a WebM does not need it.
+	var state = {},
+		h = exifReadHarness( state ),
+		head = webmHeads().iphone;
+	// Dated by the file system, the day it was converted, as addFiles() dates it.
+	function video( id, name, type, typed ) {
+		var job = { id: id, name: name, state: 'new', dateGuess: '2026-11-22',
+			meta: { filename: id, date: '2026-11-22', location: '' } };
+		if ( typed ) {
+			job.userTouchedDate = true;
+			job.meta.date = typed.date;
+			job.meta.location = typed.location;
+		}
+		state.jobs.push( job );
+		// The head and then pictures, as the file on disk is.
+		state.blobs[ id ] = new NodeFile( [ head, new Uint8Array( 64 * 1024 ) ], name,
+			{ type: type, lastModified: Date.UTC( 2026, 10, 22 ) } );
+		return job;
+	}
+	var phone = video( 'phone', 'IMG_0001.webm', 'video/webm' ),
+		typed = video( 'typed', 'IMG_0001.webm', 'video/webm',
+			{ date: '2026-11-09', location: '10.5 -66.9' } ),
+		unknown = video( 'unknown', 'Clip.WEBM', '' );
+	return h.ensureExif( state.jobs ).then( function () {
+		assert.deepStrictEqual( [ phone.meta.date, phone.meta.location ],
+			[ '2026-11-08 14:03:22', '46.812300 -71.214500' ],
+			'THE BUG: a converted video kept the day it was converted, and no place' );
+		assert.strictEqual( phone.exifNow.coords, '46.812300 -71.214500', 'marked as read' );
+		assert.deepStrictEqual( [ typed.meta.date, typed.meta.location ],
+			[ '2026-11-09', '10.5 -66.9' ], 'what was typed stands, as for a photograph' );
+		assert.strictEqual( unknown.meta.date, '2026-11-08 14:03:22',
+			'a WebM the system gives no type is known by its name' );
+		assert.deepStrictEqual( state.uncaught, [] );
+		// The place taken out, to keep a home off Commons, and the tab
+		// reloaded: the file has been read, and is not read again over it.
+		phone.meta.location = '';
+		return exifReadHarness( state ).ensureExif( state.jobs );
+	} ).then( function () {
+		assert.strictEqual( phone.meta.location, '', 'a place taken out stays out' );
+	} );
+} );
 
 ( function runLater() {
 	var next = later.shift();

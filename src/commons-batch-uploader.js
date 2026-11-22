@@ -5846,6 +5846,320 @@
 		return out;
 	}
 
+	/*
+	 * The date and the place of a video, read from its WebM.
+	 *
+	 * Found 2026-11-22. Commons takes video only as WebM, Ogg or MPEG, so the
+	 * .mov of a phone is converted first, and tools/video_to_webm.py does it the
+	 * way video2commons does. The WebM then took the date of the file system and
+	 * no place at all, since only a JPEG was ever read. ffmpeg copies the tags of
+	 * the container across, and they say both: an iPhone's
+	 * COM.APPLE.QUICKTIME.CREATIONDATE is when it started filming, by the clock
+	 * of the place, and COM.APPLE.QUICKTIME.LOCATION.ISO6709, or the LOCATION
+	 * another phone writes, is where. The moment in UTC that every MP4 carries
+	 * goes into the DateUTC of the segment.
+	 *
+	 * A WebM is EBML: each element is an ID, a size and its data, both numbers
+	 * written in as many bytes as their first byte says. Only the few elements
+	 * that hold those three things are read, and nothing past the first
+	 * cluster, where the pictures begin.
+	 */
+	var EBML_IDS = {
+			header: 0x1A45DFA3, segment: 0x18538067, seekHead: 0x114D9B74, seek: 0x4DBB,
+			seekId: 0x53AB, seekPosition: 0x53AC, info: 0x1549A966, dateUtc: 0x4461,
+			muxingApp: 0x4D80, tags: 0x1254C367, tag: 0x7373, targets: 0x63C0,
+			simpleTag: 0x67C8, tagName: 0x45A3, tagString: 0x4487, cluster: 0x1F43B675
+		},
+		// TagTrackUID, TagEditionUID, TagChapterUID and TagAttachmentUID. A tag
+		// aimed at one of them speaks for that part of the file, not for all of it.
+		EBML_TAG_TARGETS = [ 0x63C5, 0x63C9, 0x63C4, 0x63C6 ];
+
+	/**
+	 * The EBML element that starts at a position.
+	 *
+	 * @param {Uint8Array} bytes
+	 * @param {number} at
+	 * @return {Object|null} { id, at, data, size }, size -1 when the file does
+	 *  not say, null when the bytes end before its size does
+	 */
+	function ebmlElement( bytes, at ) {
+		var first = bytes[ at ],
+			idLength = first >= 0x80 ? 1 : first >= 0x40 ? 2 : first >= 0x20 ? 3 :
+				first >= 0x10 ? 4 : 0,
+			id = 0,
+			i;
+		if ( !idLength || at + idLength >= bytes.length ) {
+			return null;
+		}
+		for ( i = 0; i < idLength; i++ ) {
+			id = id * 256 + bytes[ at + i ];
+		}
+		var p = at + idLength,
+			lead = bytes[ p ],
+			sizeLength = 1;
+		while ( sizeLength <= 8 && !( lead & ( 0x80 >> ( sizeLength - 1 ) ) ) ) {
+			sizeLength++;
+		}
+		if ( sizeLength > 8 || p + sizeLength > bytes.length ) {
+			return null;
+		}
+		// All ones is the size of an element written live, before its end was
+		// known, as a browser's MediaRecorder writes its segment and clusters.
+		var size = lead & ( 0xFF >> sizeLength ),
+			unknown = size === ( 0xFF >> sizeLength );
+		for ( i = 1; i < sizeLength; i++ ) {
+			size = size * 256 + bytes[ p + i ];
+			unknown = unknown && bytes[ p + i ] === 0xFF;
+		}
+		return { id: id, at: at, data: p + sizeLength, size: unknown ? -1 : size };
+	}
+
+	/** Every whole child of an element that the bytes hold, in order. */
+	function ebmlChildren( bytes, parent, each ) {
+		var end = Math.min( bytes.length, parent.data + parent.size ),
+			at = parent.data;
+		while ( at < end ) {
+			var child = ebmlElement( bytes, at );
+			if ( !child || child.size < 0 || child.data + child.size > end ) {
+				return;
+			}
+			each( child );
+			at = child.data + child.size;
+		}
+	}
+
+	function ebmlUint( bytes, el ) {
+		var n = 0, i;
+		for ( i = 0; i < el.size; i++ ) {
+			n = n * 256 + bytes[ el.data + i ];
+		}
+		return n;
+	}
+
+	/** A string element as ASCII. What is read here is dates, places and program names. */
+	function ebmlText( bytes, el ) {
+		var out = '', i;
+		for ( i = 0; i < el.size; i++ ) {
+			out += String.fromCharCode( bytes[ el.data + i ] );
+		}
+		return out.replace( /\0+$/, '' );
+	}
+
+	/** The global tags of a Tags element, by name in capitals. The first of a name stays. */
+	function webmTags( bytes, el, into ) {
+		ebmlChildren( bytes, el, function ( tag ) {
+			if ( tag.id !== EBML_IDS.tag ) {
+				return;
+			}
+			var global = true,
+				simple = [];
+			ebmlChildren( bytes, tag, function ( part ) {
+				if ( part.id === EBML_IDS.targets ) {
+					ebmlChildren( bytes, part, function ( target ) {
+						if ( EBML_TAG_TARGETS.indexOf( target.id ) !== -1 &&
+							ebmlUint( bytes, target ) !== 0 ) {
+							global = false;
+						}
+					} );
+				} else if ( part.id === EBML_IDS.simpleTag ) {
+					simple.push( part );
+				}
+			} );
+			if ( !global ) {
+				return;
+			}
+			simple.forEach( function ( st ) {
+				var name = '', value = null;
+				ebmlChildren( bytes, st, function ( field ) {
+					if ( field.id === EBML_IDS.tagName ) {
+						name = ebmlText( bytes, field ).toUpperCase();
+					} else if ( field.id === EBML_IDS.tagString ) {
+						value = ebmlText( bytes, field );
+					}
+				} );
+				if ( name && value !== null &&
+					!Object.prototype.hasOwnProperty.call( into, name ) ) {
+					into[ name ] = value;
+				}
+			} );
+		} );
+	}
+
+	/**
+	 * What the head of a WebM says of when and where it was filmed.
+	 *
+	 * @param {Uint8Array} bytes The first bytes of the file
+	 * @return {Object|null} { tags, dateUtc, muxingApp, tagsAt }: the global
+	 *  tags, the segment's DateUTC in epoch ms, the program that wrote the file,
+	 *  and where in the file its Tags start when they lie past these bytes. Null
+	 *  for something that is not EBML.
+	 */
+	function webmHead( bytes ) {
+		var top = ebmlElement( bytes, 0 );
+		if ( !top || top.id !== EBML_IDS.header || top.size < 0 ) {
+			return null;
+		}
+		var segment = ebmlElement( bytes, top.data + top.size );
+		if ( !segment || segment.id !== EBML_IDS.segment ) {
+			return null;
+		}
+		var out = { tags: {}, dateUtc: null, muxingApp: '', tagsAt: null },
+			start = segment.data,
+			end = segment.size < 0 ? bytes.length :
+				Math.min( bytes.length, start + segment.size ),
+			at = start,
+			seen = false,
+			sought = null;
+		while ( at < end ) {
+			var el = ebmlElement( bytes, at );
+			if ( !el || el.size < 0 || el.id === EBML_IDS.cluster ) {
+				break;
+			}
+			if ( el.data + el.size > bytes.length ) {
+				// Tags this read cut in two are read whole, from where they start.
+				if ( el.id === EBML_IDS.tags ) {
+					sought = el.at;
+				}
+				break;
+			}
+			if ( el.id === EBML_IDS.seekHead ) {
+				ebmlChildren( bytes, el, function ( seek ) {
+					var target = null, position = null;
+					ebmlChildren( bytes, seek, function ( field ) {
+						if ( field.id === EBML_IDS.seekId ) {
+							target = ebmlUint( bytes, field );
+						} else if ( field.id === EBML_IDS.seekPosition ) {
+							position = ebmlUint( bytes, field );
+						}
+					} );
+					// mkvmerge writes the tags at the end of the file, after the
+					// pictures, and the seek head at the start says where.
+					if ( seek.id === EBML_IDS.seek && target === EBML_IDS.tags &&
+						position !== null && sought === null ) {
+						sought = start + position;
+					}
+				} );
+			} else if ( el.id === EBML_IDS.info ) {
+				ebmlChildren( bytes, el, function ( field ) {
+					if ( field.id === EBML_IDS.dateUtc && field.size === 8 ) {
+						// Signed nanoseconds since the first moment of 2001, in
+						// UTC. A double holds that to a few hundred nanoseconds,
+						// which is all a date to the second needs.
+						var d = field.data,
+							high = ( bytes[ d ] << 24 ) | ( bytes[ d + 1 ] << 16 ) |
+								( bytes[ d + 2 ] << 8 ) | bytes[ d + 3 ],
+							low = ( ( bytes[ d + 4 ] << 24 ) >>> 0 ) + ( bytes[ d + 5 ] << 16 ) +
+								( bytes[ d + 6 ] << 8 ) + bytes[ d + 7 ];
+						out.dateUtc = Math.round( Date.UTC( 2001, 0, 1 ) +
+							( high * 4294967296 + low ) / 1e6 );
+					} else if ( field.id === EBML_IDS.muxingApp ) {
+						out.muxingApp = ebmlText( bytes, field );
+					}
+				} );
+			} else if ( el.id === EBML_IDS.tags ) {
+				webmTags( bytes, el, out.tags );
+				seen = true;
+			}
+			at = el.data + el.size;
+		}
+		out.tagsAt = seen ? null : sought;
+		return out;
+	}
+
+	/**
+	 * The tags of a Tags element read on its own, added to what the head gave.
+	 *
+	 * @param {Uint8Array} bytes Starting at the Tags element
+	 * @param {Object} into
+	 */
+	function webmTagsAt( bytes, into ) {
+		var el = ebmlElement( bytes, 0 );
+		if ( el && el.id === EBML_IDS.tags && el.size >= 0 ) {
+			webmTags( bytes, el, into );
+		}
+	}
+
+	/**
+	 * A point written as ISO 6709, as phones write it into a video.
+	 *
+	 * "+46.8123-071.2145+050.000/" is what an iPhone writes. The standard also
+	 * allows degrees and minutes, or degrees, minutes and seconds, which only
+	 * the number of digits before the point tells apart: two, four or six for
+	 * a latitude, one more for a longitude.
+	 *
+	 * @param {string} text
+	 * @return {Object|null} { lat, lon }
+	 */
+	function iso6709( text ) {
+		var m = /^([+-])(\d+(?:\.\d+)?)([+-])(\d+(?:\.\d+)?)/.exec( String( text || '' ).trim() );
+		if ( !m ) {
+			return null;
+		}
+		function degrees( sign, digits, width ) {
+			var whole = digits.split( '.' )[ 0 ].length,
+				n = Number( digits ),
+				value = whole === width ? n :
+					whole === width + 2 ? Math.floor( n / 100 ) + ( n % 100 ) / 60 :
+						whole === width + 4 ? Math.floor( n / 10000 ) +
+							Math.floor( ( n % 10000 ) / 100 ) / 60 + ( n % 100 ) / 3600 : NaN;
+			return sign === '-' ? -value : value;
+		}
+		var lat = degrees( m[ 1 ], m[ 2 ], 2 ),
+			lon = degrees( m[ 3 ], m[ 4 ], 3 );
+		if ( !isFinite( lat ) || !isFinite( lon ) || Math.abs( lat ) > 90 ||
+			Math.abs( lon ) > 180 ) {
+			return null;
+		}
+		return { lat: lat, lon: lon };
+	}
+
+	/**
+	 * The date and the place in what webmHead() read, in the shape
+	 * metaFromJpeg() gives them.
+	 *
+	 * @param {Object|null} head
+	 * @return {Object} possibly empty, with `date`, `location` and `current`
+	 */
+	function metaFromWebm( head ) {
+		var out = {};
+		if ( !head ) {
+			return out;
+		}
+		var tags = head.tags || {},
+			apple = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})/
+				.exec( tags[ 'COM.APPLE.QUICKTIME.CREATIONDATE' ] || '' ),
+			stamp = '';
+		function two( n ) {
+			return ( n < 10 ? '0' : '' ) + n;
+		}
+		if ( apple ) {
+			// The clock of the place, as a photograph's EXIF gives it, so the
+			// offset written after it is left aside.
+			stamp = apple[ 1 ] + ':' + apple[ 2 ] + ':' + apple[ 3 ] + ' ' +
+				apple[ 4 ] + ':' + apple[ 5 ] + ':' + apple[ 6 ];
+		} else if ( head.dateUtc !== null && /^Lavf/.test( head.muxingApp || '' ) ) {
+			// ffmpeg writes DateUTC only from the creation_time of what it
+			// converted. mkvmerge writes there the moment it made the file,
+			// which says nothing of when it was filmed, so only ffmpeg's is
+			// taken. It is turned into this computer's time, as the date of the
+			// file system is.
+			var d = new Date( head.dateUtc );
+			stamp = d.getFullYear() + ':' + two( d.getMonth() + 1 ) + ':' + two( d.getDate() ) +
+				' ' + two( d.getHours() ) + ':' + two( d.getMinutes() ) + ':' + two( d.getSeconds() );
+		}
+		out.current = { timestamp: stamp };
+		var iso = exifDateToIso( stamp );
+		if ( iso ) {
+			out.date = iso;
+		}
+		var at = iso6709( tags[ 'COM.APPLE.QUICKTIME.LOCATION.ISO6709' ] || tags.LOCATION || '' );
+		if ( at ) {
+			out.location = at.lat.toFixed( 6 ) + ' ' + at.lon.toFixed( 6 );
+			out.current.coords = out.location;
+		}
+		return out;
+	}
+
 	/**
 	 * "1 files" is the kind of detail that makes an interface feel unfinished.
 	 *
@@ -10147,14 +10461,23 @@
 	}
 
 	/**
-	 * Read a file's EXIF and improve the metadata guessed from the file name.
-	 * Only fills fields the user has not already touched.
+	 * Read a file's EXIF, or a WebM's tags, and improve the metadata guessed
+	 * from the file name. Only fills fields the user has not already touched.
 	 *
 	 * @param {Object} job
 	 * @return {Promise}
 	 */
 	function applyExif( job ) {
 		var file = blobs[ job.id ];
+		if ( file && isWebm( file ) ) {
+			return readWebm( file ).then( function ( found ) {
+				// The mark that it has been read, as a photograph's EXIF is.
+				// Without it every load read the tags again, and a place the
+				// user had taken out to keep a home off Commons came back.
+				job.exifNow = found.current || {};
+				takeWhatTheFileSays( job, found );
+			}, function () {} );         // unreadable now, so read again next session
+		}
 		if ( file && file.type !== 'image/jpeg' ) {
 			return Promise.resolve();
 		}
@@ -10213,54 +10536,100 @@
 				// read is waited for too.
 				resolve();
 				job.exifNow = $.extend( found.current || {}, segmentsInHead( bytes ) );
-				// The EXIF read is asynchronous, so by the time it lands the
-				// user may already have typed a date or pasted coordinates.
-				// Never overwrite that; the file only fills what is empty or
-				// still holds the guess taken from the file system.
-				//
-				// A date written by a preset, the Default preset or a copy is
-				// not that guess either. Found 2026-10-23. Scans the Default
-				// preset dated 1930 were each published with the moment they
-				// were scanned, the DateTime the scanner wrote, because only
-				// typing in the box counted. So the guess is remembered, and
-				// replaced only while the date still holds it. A job stored
-				// before it was remembered keeps the old rule.
-				if ( found.date && ( !job.meta.date || ( !job.userTouchedDate &&
-					( job.dateGuess === undefined || job.meta.date === job.dateGuess ) ) ) ) {
-					job.meta.date = found.date;
-					job.exifDate = true;
-					job.dateGuess = found.date;
-				}
-				// A Location that only repeats what the replaced bytes said is
-				// theirs, and goes to the point the new ones carry, or to none.
-				// One typed, copied, read from a page or set by a preset names
-				// another point and stays. Bytes that could not be read say
-				// nothing, and leave it as it is. See adoptBytes().
-				var before = job.exifCoordsBefore,
-					at = jobCoords( job );
-				delete job.exifCoordsBefore;
-				if ( found.location && !job.meta.location ) {
-					job.meta.location = found.location;
-				} else if ( found.current && at &&
-					before === at.lat.toFixed( 6 ) + ' ' + at.lon.toFixed( 6 ) ) {
-					job.meta.location = found.location || '';
-				}
-				// Until this read landed there was nothing to compare the typed
-				// coordinates against, so anything typed in the meantime looked
-				// like a correction. Settle it now that the file has spoken.
-				syncExifCoords( job );
-				saveJob( job );
-				if ( rows[ job.id ] ) {
-					rows[ job.id ].syncForm();
-					rows[ job.id ].updateNearbyVisibility();
-					// The Location notice quotes what the file says, and it had
-					// nothing to quote until now.
-					if ( rows[ job.id ].refreshMapLinks ) {
-						rows[ job.id ].refreshMapLinks();
-					}
-				}
+				takeWhatTheFileSays( job, found );
 			};
 			reader.readAsArrayBuffer( file.slice( 0, size ) );
+		} );
+	}
+
+	/**
+	 * Fill a job from what its own file says, without overwriting what it has
+	 * been given since.
+	 *
+	 * The same rules for a photograph's EXIF and a video's tags, so that what
+	 * was learned about one holds for the other.
+	 *
+	 * @param {Object} job
+	 * @param {Object} found As metaFromJpeg() or metaFromWebm() gives it
+	 */
+	function takeWhatTheFileSays( job, found ) {
+		// The read is asynchronous, so by the time it lands the user may
+		// already have typed a date or pasted coordinates. Never overwrite
+		// that; the file only fills what is empty or still holds the guess
+		// taken from the file system.
+		//
+		// A date written by a preset, the Default preset or a copy is not that
+		// guess either. Found 2026-10-23. Scans the Default preset dated 1930
+		// were each published with the moment they were scanned, the DateTime
+		// the scanner wrote, because only typing in the box counted. So the
+		// guess is remembered, and replaced only while the date still holds
+		// it. A job stored before it was remembered keeps the old rule.
+		if ( found.date && ( !job.meta.date || ( !job.userTouchedDate &&
+			( job.dateGuess === undefined || job.meta.date === job.dateGuess ) ) ) ) {
+			job.meta.date = found.date;
+			job.exifDate = true;
+			job.dateGuess = found.date;
+		}
+		// A Location that only repeats what the replaced bytes said is theirs,
+		// and goes to the point the new ones carry, or to none. One typed,
+		// copied, read from a page or set by a preset names another point and
+		// stays. Bytes that could not be read say nothing, and leave it as it
+		// is. See adoptBytes().
+		var before = job.exifCoordsBefore,
+			at = jobCoords( job );
+		delete job.exifCoordsBefore;
+		if ( found.location && !job.meta.location ) {
+			job.meta.location = found.location;
+		} else if ( found.current && at &&
+			before === at.lat.toFixed( 6 ) + ' ' + at.lon.toFixed( 6 ) ) {
+			job.meta.location = found.location || '';
+		}
+		// Until this read landed there was nothing to compare the typed
+		// coordinates against, so anything typed in the meantime looked like a
+		// correction. Settle it now that the file has spoken.
+		syncExifCoords( job );
+		saveJob( job );
+		if ( rows[ job.id ] ) {
+			rows[ job.id ].syncForm();
+			rows[ job.id ].updateNearbyVisibility();
+			// The Location notice quotes what the file says, and it had nothing
+			// to quote until now.
+			if ( rows[ job.id ].refreshMapLinks ) {
+				rows[ job.id ].refreshMapLinks();
+			}
+		}
+	}
+
+	// How much of a WebM is read for its tags. ffmpeg writes them ahead of the
+	// first picture, a few kilobytes in. mkvmerge writes them after the last,
+	// and the head says where, so they are read from there.
+	var WEBM_HEAD = 256 * 1024,
+		WEBM_TAGS = 1024 * 1024;
+
+	/** A WebM, by its type or, for a type the system does not know, its name. */
+	function isWebm( file ) {
+		return file.type === 'video/webm' || /\.webm$/i.test( file.name || '' );
+	}
+
+	/**
+	 * What a WebM says of when and where it was filmed.
+	 *
+	 * @param {File} file
+	 * @return {Promise<Object>} as metaFromWebm() gives it
+	 */
+	function readWebm( file ) {
+		return file.slice( 0, WEBM_HEAD ).arrayBuffer().then( function ( buffer ) {
+			var head = webmHead( new Uint8Array( buffer ) );
+			if ( !head || head.tagsAt === null || head.tagsAt >= file.size ) {
+				return metaFromWebm( head );
+			}
+			return file.slice( head.tagsAt, head.tagsAt + WEBM_TAGS ).arrayBuffer()
+				.then( function ( more ) {
+					webmTagsAt( new Uint8Array( more ), head.tags );
+					return metaFromWebm( head );
+				}, function () {
+					return metaFromWebm( head );
+				} );
 		} );
 	}
 
@@ -11000,6 +11369,111 @@
 		return Promise.resolve().then( loadSiteLimits ).then( filter, filter );
 	}
 
+	/*
+	 * The videos uploadable() leaves out, said out loud.
+	 *
+	 * Found 2026-11-22. Commons takes video only as WebM, Ogg or MPEG, and the
+	 * filter drops the rest without a word unless nothing at all is left, so
+	 * the .mov files of a phone dropped in with its photographs never showed
+	 * up, and nothing said why or what to do about it. tools/video_to_webm.py
+	 * converts them the way video2commons does and writes each WebM beside its
+	 * original, under the same name, so a video whose WebM came with it, or is
+	 * on the list already, has been seen to and is not mentioned.
+	 */
+	var CONVERTIBLE_VIDEO = /\.(3g2|3gp|avi|dv|flv|m2ts|m4v|mkv|mod|mov|mp4|mts|mxf|qt|tod|vob|wmv)$/i;
+
+	/**
+	 * The names of the videos left out that have no WebM or Ogg beside them.
+	 *
+	 * @param {Object[]} chosen Every file handed over, as { name, type }
+	 * @param {Object[]} kept The ones uploadable() let through
+	 * @param {string[]} listed The file names already on the list
+	 * @return {string[]}
+	 */
+	function videosLeftOut( chosen, kept, listed ) {
+		var converted = {};
+		kept.map( function ( file ) {
+			return file.name;
+		} ).concat( listed || [] ).forEach( function ( name ) {
+			var m = /^(.*)\.(webm|ogv)$/i.exec( String( name || '' ) );
+			if ( m ) {
+				converted[ m[ 1 ].toLowerCase() ] = true;
+			}
+		} );
+		return chosen.filter( function ( file ) {
+			var name = String( file.name || '' ),
+				dot = name.lastIndexOf( '.' );
+			// The '._' files are what a Mac writes beside every file on a card,
+			// under the video's own name. A type is asked of the system, so a
+			// video with a name this list does not know still counts.
+			if ( kept.indexOf( file ) !== -1 || dot <= 0 || name.indexOf( '._' ) === 0 ||
+				!( CONVERTIBLE_VIDEO.test( name ) || /^video\//.test( file.type || '' ) ) ) {
+				return false;
+			}
+			var stem = name.slice( 0, dot ).toLowerCase();
+			// video_to_webm.py names the second of clip.mov and clip.mp4
+			// clip-mp4.webm.
+			return !converted[ stem ] &&
+				!converted[ stem + '-' + name.slice( dot + 1 ).toLowerCase() ];
+		} ).map( function ( file ) {
+			return file.name;
+		} );
+	}
+
+	/**
+	 * What the notice about the videos left out says, before its link.
+	 *
+	 * @param {string[]} names
+	 * @return {string}
+	 */
+	function videosLeftOutText( names ) {
+		var kinds = [],
+			shown = names.slice( 0, 5 );
+		names.forEach( function ( name ) {
+			var kind = '.' + name.slice( name.lastIndexOf( '.' ) + 1 ).toLowerCase();
+			if ( kinds.indexOf( kind ) === -1 ) {
+				kinds.push( kind );
+			}
+		} );
+		return plural( names.length, 'video was', 'videos were' ) + ' left out, ' +
+			'since Commons takes video only as WebM, Ogg or MPEG and not as ' +
+			( kinds.length > 1 ?
+				kinds.slice( 0, -1 ).join( ', ' ) + ' or ' + kinds[ kinds.length - 1 ] :
+				kinds[ 0 ] ) +
+			': ' + shown.join( ', ' ) +
+			( names.length > shown.length ? ' and ' + ( names.length - shown.length ) +
+				' more' : '' ) + '. ' +
+			'Convert ' + ( names.length === 1 ? 'it' : 'them' ) + ' to WebM first, the way ' +
+			'video2commons does, and add the WebM ' + ( names.length === 1 ? 'file' : 'files' ) +
+			' instead. ';
+	}
+
+	/**
+	 * Say so when videos were left out, with the way to bring them.
+	 *
+	 * @param {File[]} chosen
+	 * @param {File[]} kept
+	 * @return {boolean} whether there was anything to say
+	 */
+	function tellVideosLeftOut( chosen, kept ) {
+		var names = videosLeftOut( chosen, kept, jobs.map( function ( job ) {
+			return job.name;
+		} ) );
+		if ( !names.length ) {
+			return false;
+		}
+		// Kept on screen until it is closed, as the notice about files not
+		// added is, since no row stands for these. One tag, so that a second
+		// drop replaces it rather than piling a second one on top.
+		mw.notify( $( '<span>' ).append(
+			document.createTextNode( videosLeftOutText( names ) ),
+			$( '<a>' ).attr( {
+				href: mw.util.getUrl( DOC_PAGE + '#Videos' ), target: '_blank'
+			} ).text( names.length === 1 ? 'How to convert it' : 'How to convert them' )
+		), { type: 'warn', autoHide: false, tag: 'cbu-videos-left-out' } );
+		return true;
+	}
+
 	function pickFolderByInput() {
 		return new Promise( function ( resolve, reject ) {
 			var input = document.createElement( 'input' );
@@ -11280,9 +11754,10 @@
 			} );
 		} ).then( function ( files ) {
 			return uploadableWhenKnown( files ).then( function ( ok ) {
+				var told = tellVideosLeftOut( files, ok );
 				if ( ok.length ) {
 					addFiles( ok );
-				} else if ( files.length ) {
+				} else if ( files.length && !told ) {
 					mw.notify( 'Commons does not take that kind of file.', { type: 'warn' } );
 				}
 			} );
@@ -18713,9 +19188,10 @@
 					var taken = chosen.filter( function ( file ) {
 						return listed[ identity( file ) ] || ok.indexOf( file ) !== -1;
 					} );
+					var told = tellVideosLeftOut( chosen, taken );
 					if ( taken.length ) {
 						addFiles( taken );
-					} else {
+					} else if ( !told ) {
 						mw.notify( 'Commons does not take that kind of file.',
 							{ type: 'warn' } );
 					}
@@ -18818,9 +19294,12 @@
 								return entry.file;
 							} ) );
 						} ).then( function ( ok ) {
+							var told = tellVideosLeftOut( got.map( function ( entry ) {
+								return entry.file;
+							} ), ok );
 							if ( ok.length ) {
 								addFiles( ok );
-							} else if ( got.length ) {
+							} else if ( got.length && !told ) {
 								mw.notify( 'Commons does not take that kind of file.',
 									{ type: 'warn' } );
 							}
@@ -18841,9 +19320,10 @@
 				// and filtered once the wiki has said what it takes.
 				var plain = Array.prototype.slice.call( transfer.files || [] );
 				uploadableWhenKnown( plain ).then( function ( dropped ) {
+					var told = tellVideosLeftOut( plain, dropped );
 					if ( dropped.length ) {
 						addFiles( dropped );
-					} else if ( plain.length ) {
+					} else if ( plain.length && !told ) {
 						mw.notify( 'Commons does not take that kind of file.',
 							{ type: 'warn' } );
 					}
@@ -18890,8 +19370,10 @@
 				}
 				return readDroppedEntry( entries[ i ], 2 );
 			} );
+			// Out here, so that what the folders held can be compared with
+			// what is kept of it once the wiki has said what it takes.
+			var found = [];
 			Promise.all( reads ).then( function ( groups ) {
-				var found = [];
 				groups.forEach( function ( group ) {
 					found = found.concat( group );
 				} );
@@ -18901,10 +19383,11 @@
 					return uploadableWhenKnown( found );
 				} );
 			} ).then( function ( files ) {
+				var told = tellVideosLeftOut( found, files );
 				if ( files.length ) {
 					addFiles( files );
 					updateFolderBar();
-				} else {
+				} else if ( !told ) {
 					mw.notify( 'Nothing in those folders can be uploaded here.',
 						{ type: 'warn' } );
 				}
@@ -22960,6 +23443,12 @@
 			summaryText: summaryText,
 			uploadSummary: uploadSummary,
 			exifDateToIso: exifDateToIso,
+			webmHead: webmHead,
+			webmTagsAt: webmTagsAt,
+			iso6709: iso6709,
+			metaFromWebm: metaFromWebm,
+			videosLeftOut: videosLeftOut,
+			videosLeftOutText: videosLeftOutText,
 			isoDate: isoDate,
 			nearbyQuery: nearbyQuery,
 			parseSparqlItems: parseSparqlItems,
