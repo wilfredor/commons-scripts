@@ -232,6 +232,27 @@ FILES = [
      "copyrighted. A last line says what to check next, the source given on "
      "the page, with a button that nominates the file for deletion, shown as "
      "a reader who is logged in sees it."),
+
+    # The ListFiles editor as of version 10, taken by the uploader on
+    # 2026-11-26. The first is cropped to the bar and the first two rows, the
+    # second to the width of the table.
+    ("listfiles-editor-ticks.png",
+     "ListFiles editor user script on Wikimedia Commons, tick boxes and category bar.png",
+     "Screenshot of [[Special:ListFiles]] on Wikimedia Commons with the "
+     "ListFiles editor user script. Each row gets a tick box and a pencil that "
+     "opens the form of that file under the row, and the bar above the table "
+     "adds one category to every ticked file or removes it from them. The "
+     "thumbnails are the uploader's own files."),
+
+    ("listfiles-editor-form.png",
+     "ListFiles editor user script on Wikimedia Commons, form under a row.png",
+     "Screenshot of the ListFiles editor user script on Wikimedia Commons, "
+     "with the form of one file open under its row of [[Special:ListFiles]]. "
+     "The form, read from the file page, holds the name with the reason for a "
+     "rename and the redirect box (shown only to accounts that may move "
+     "files), one description per language with a button that adds another, "
+     "and the categories. Nothing is written until Save is pressed. The "
+     "thumbnail is the uploader's own file."),
 ]
 
 CATS = "[[Category:Commons screenshots]]\n[[Category:User scripts by Wilfredor]]"
@@ -245,6 +266,10 @@ DATE_OF = {
         "2026-11-14",
     "Licence conflicts user script on Wikimedia Commons, note under the licence.png":
         "2026-11-15",
+    "ListFiles editor user script on Wikimedia Commons, tick boxes and category bar.png":
+        "2026-11-26",
+    "ListFiles editor user script on Wikimedia Commons, form under a row.png":
+        "2026-11-26",
 }
 for _local, _title, _desc in FILES:
     if _local.endswith(".png") and _local.startswith(("fpc-voter-", "batch-uploader-")):

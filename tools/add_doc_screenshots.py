@@ -46,6 +46,11 @@ BATCH_SHOT = 'Batch upload user script on Wikimedia Commons, metadata form.jpg'
 BATCH_COPY = ('Batch upload user script on Wikimedia Commons, '
               'copying metadata down the queue.jpg')
 LIST_SHOT = 'ListFiles editor user script on Wikimedia Commons.jpg'
+# Shots of version 10, taken on 2026-11-26, with one line per language and the
+# bar for the ticked files. The form replaces the shot of August in the infobox.
+LIST_FORM = 'ListFiles editor user script on Wikimedia Commons, form under a row.png'
+LIST_TICKS = ('ListFiles editor user script on Wikimedia Commons, '
+              'tick boxes and category bar.png')
 NOM_SHOT = 'Commons nominator user script, Quality Image dialog.jpg'
 ARCH_SHOT = 'FPC archiver user script on Wikimedia Commons, toolbar.jpg'
 VOTER_EXIF = 'FPC voter user script on Wikimedia Commons, technical panel.jpg'
@@ -91,11 +96,20 @@ def batch_uploader(text):
 
 
 def listfiles(text):
-    if LIST_SHOT in text:
-        return text
-    return after_source_line(
-        text, 'commons-listfiles-editor',
-        infobox_shot(LIST_SHOT, 'A row of [[Special:ListFiles]] opened for editing'))
+    if LIST_FORM not in text:
+        if LIST_SHOT in text:
+            text = text.replace('File:' + LIST_SHOT, 'File:' + LIST_FORM, 1)
+        else:
+            text = after_source_line(
+                text, 'commons-listfiles-editor',
+                infobox_shot(LIST_FORM, 'A row of [[Special:ListFiles]] opened for editing'))
+    if LIST_TICKS not in text:
+        text = insert_before(
+            text, '== What it does not do ==',
+            shot(LIST_TICKS, 'center|760px',
+                 'A tick box and a pencil in every row, and the bar that adds one '
+                 'category to the ticked files or removes it'))
+    return text
 
 
 def nominator(text):
