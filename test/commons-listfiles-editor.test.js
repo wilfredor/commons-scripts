@@ -11,11 +11,16 @@ var fs = require( 'fs' );
 var path = require( 'path' );
 var lib = require( path.join( __dirname, '..', 'src', 'commons-listfiles-editor.js' ) );
 
-var passed = 0;
+var passed = 0,
+	later = [];
 function t( name, fn ) {
 	fn();
 	passed++;
 	console.log( '  ok  ' + name );
+}
+// A test that has to wait for a promise, run after the others, in order.
+function ta( name, fn ) {
+	later.push( { name: name, fn: fn } );
 }
 
 var PAGE = [
@@ -172,7 +177,7 @@ t( 'a description stored without 1= does not make the row look edited', function
 		'produces different bytes' );
 	assert.ok( /descriptionKey\( descriptions \) === this\.original\.descriptions/
 		.test( pending ) &&
-		/cats\.join\( '\\u001f' \) === this\.original\.categories/.test( pending ) );
+		/JSON\.stringify\( cats \) === this\.original\.categories/.test( pending ) );
 } );
 
 t( 'a saved row closes itself, a failed one stays open', function () {
@@ -488,4 +493,251 @@ t( 'run by ResourceLoader, as a gadget is, it starts, and one copy runs on a pag
 		'leaves it to the first' );
 } );
 
-console.log( '\n' + passed + ' assertions groups passed' );
+/* --------------------------------------------- comments and nowiki */
+
+// Pointed out by Nux in the gadget proposal, 28 November 2026. The reader
+// took no account of nowiki tags or HTML comments, which MediaWiki sets aside
+// before it splits a template at its pipes or finds a category.
+
+t( 'setting the markup aside and putting it back gives the page back to the byte', function () {
+	[
+		PAGE,
+		'a <!-- b | c --> d',
+		'<nowiki>{{x|y}}</nowiki> and <NoWiki>]]</NOWIKI > and <nowiki />',
+		'<math>x_{a_{b}}</math>',
+		'<ref name="n">{{cite|a=b}}</ref> and again <ref name="n" />',
+		'an <!-- unclosed comment | that runs {{ to the end',
+		'an <nowiki> left open | is only text',
+		'<pre>x</pre> but <prefix>|</prefix> is not a pre',
+		'a <!-- comment holding <nowiki> --> then a closing </nowiki>',
+		'<nowiki><!-- </nowiki> -->',
+		'text that looks like <<<c0>>> and <<<#t1>>> markers <!-- x -->',
+		'<includeonly>[[Category:Only where it is used]]',
+		'<!--->still inside the comment'
+	].forEach( function ( text ) {
+		var page = lib.hideMarkup( text );
+		assert.strictEqual( page.show( page.text ), text, text );
+	} );
+} );
+
+t( 'what a comment or a tag holds is out of sight, read the way MediaWiki reads it', function () {
+	assert.strictEqual( lib.hideMarkup( 'a <!-- b | c --> d <nowiki>{{x|y}}</nowiki> e' ).text,
+		'a <<<c0>>> d <<<t1>>> e' );
+	assert.strictEqual( lib.hideMarkup( 'an <nowiki> left open | is only text' ).text,
+		'an <nowiki> left open | is only text',
+		'MediaWiki keeps a tag that never closes as text and reads on after it' );
+	var open = lib.hideMarkup( 'x <!-- left open | {{' );
+	assert.strictEqual( open.text, 'x <<<c0>>>',
+		'a comment that never closes runs to the end of the page' );
+	assert.strictEqual( open.openAtEnd, '<<<c0>>>' );
+	assert.strictEqual( lib.hideMarkup( 'x <!-- closed -->' ).openAtEnd, '' );
+	assert.strictEqual( lib.hideMarkup( '<prefix>|</prefix>' ).text, '<prefix>|</prefix>',
+		'a tag whose name only starts like pre is not a pre' );
+	assert.strictEqual( lib.hideMarkup( 'a <NOWIKI>|</nowiki > b' ).text, 'a <<<t0>>> b',
+		'a tag name matches in any case, and its closing tag may have a space in it' );
+	assert.strictEqual( lib.hideMarkup( 'a <ref name="n" /> | b' ).text, 'a <<<t0>>> | b',
+		'a tag that ends in a slash holds nothing' );
+	assert.strictEqual( lib.hideMarkup( 'a <!-- <nowiki> --> | </nowiki>' ).text,
+		'a <<<c0>>> | </nowiki>', 'whichever opens first wins' );
+} );
+
+t( 'a pipe or a description inside a comment is not part of the description', function () {
+	// THE BUG: the pipe inside the comment split the parameter, so the
+	// description stopped in the middle of the comment, and the Spanish one
+	// switched off inside it came into the form as a description of the file.
+	var page = PAGE.replace( '{{en|1=A stone bridge}}',
+		'{{en|1=A stone bridge}}\n<!-- {{es|1=Un puente}} | to check -->' );
+	assert.deepStrictEqual( lib.readDescriptions( page ), [
+		{ lang: 'en', text: 'A stone bridge' },
+		{ lang: '', text: '<!-- {{es|1=Un puente}} | to check -->' }
+	] );
+	assert.strictEqual( lib.writeDescriptions( page, lib.readDescriptions( page ) ), page,
+		'read and written back, nothing changes' );
+	assert.strictEqual( lib.writeDescriptions( page, [
+		{ lang: 'en', text: 'A stone bridge over the Orinoco' },
+		{ lang: '', text: '<!-- {{es|1=Un puente}} | to check -->' }
+	] ), page.replace( 'A stone bridge}}', 'A stone bridge over the Orinoco}}' ),
+	'the description changes and the comment is still whole' );
+} );
+
+t( 'two closing braces inside a math tag do not end the template', function () {
+	// The braces of the formula closed {{Information}} early, so the
+	// description was read short and the form offered to save that.
+	var formula = 'The unit computes <math>\\sigma(\\sum_{i}{w_{i}})</math>',
+		page = PAGE.replace( 'A stone bridge', formula );
+	assert.deepStrictEqual( lib.readDescriptions( page ), [ { lang: 'en', text: formula } ] );
+	assert.strictEqual( lib.writeDescriptions( page, [ { lang: 'en', text: 'A stone bridge' } ] ),
+		PAGE );
+} );
+
+t( 'a pipe inside nowiki is text, not the end of the parameter', function () {
+	// THE BUG: the description ended at the pipe inside the nowiki, and a
+	// new one replaced only that much, leaving the rest of the old one behind
+	// as a parameter of its own.
+	var page = PAGE.replace( '{{en|1=A stone bridge}}',
+		'A stone bridge, <nowiki>|</nowiki> marks the span' );
+	assert.deepStrictEqual( lib.readDescriptions( page ),
+		[ { lang: '', text: 'A stone bridge, <nowiki>|</nowiki> marks the span' } ] );
+	assert.strictEqual( lib.writeDescriptions( page, [ { lang: 'en', text: 'A stone bridge' } ] ),
+		PAGE, 'the old description goes entirely' );
+} );
+
+t( 'a comment where a parameter name goes is carried as it stands', function () {
+	// MediaWiki reads {{en|<!-- x -->1=a}} as the parameter 1. Taken whole
+	// for the text, it was written back as {{en|1=<!-- x -->1=a}}, which
+	// shows "1=a".
+	var page = PAGE.replace( '{{en|1=A stone bridge}}', '{{en|<!-- checked -->1=A stone bridge}}' );
+	assert.deepStrictEqual( lib.readDescriptions( page ),
+		[ { lang: '', text: '{{en|<!-- checked -->1=A stone bridge}}' } ] );
+	assert.strictEqual( lib.writeDescriptions( page, lib.readDescriptions( page ) ), page );
+	// A comment inside the NAME of the description parameter is dropped from
+	// the name, as MediaWiki drops it, so the description is still found.
+	var named = PAGE.replace( '|description=', '|description <!-- what it shows -->=' );
+	assert.deepStrictEqual( lib.readDescriptions( named ), [ { lang: 'en', text: 'A stone bridge' } ] );
+	assert.strictEqual( lib.writeDescriptions( named, [ { lang: 'en', text: 'A bridge' } ] ),
+		named.replace( 'A stone bridge', 'A bridge' ), 'and the comment stays where it was' );
+} );
+
+t( 'a category commented out, or inside nowiki, is not a category of the file', function () {
+	// THE BUG: both were in the form as categories of the file, removing
+	// them wrote into the comment and the nowiki, and the toolbar answered
+	// "already there" for a file that was not in the category.
+	var page = PAGE + '\n<!-- [[Category:Bridges in Peru]] -->\n' +
+		'<nowiki>[[Category:Example]]</nowiki>';
+	assert.deepStrictEqual( lib.readCategories( page ),
+		[ 'Bridges in Venezuela', 'Photographs by Wilfredor' ] );
+	assert.strictEqual( lib.categoryChange( page, 'Bridges in Peru', true ).skip, 'not in it' );
+	assert.ok( /\n\[\[Category:Bridges in Peru\]\]\n$/.test(
+		lib.categoryChange( page, 'Bridges in Peru', false ).text ),
+	'adding it adds it, where MediaWiki will see it' );
+	assert.strictEqual( lib.writeCategories( page, lib.readCategories( page ) ), page );
+	var none = lib.writeCategories( page, [] );
+	assert.ok( none.indexOf( '<!-- [[Category:Bridges in Peru]] -->' ) !== -1 &&
+		none.indexOf( '<nowiki>[[Category:Example]]</nowiki>' ) !== -1,
+	'taking every category off leaves the comment and the nowiki as they were' );
+	assert.deepStrictEqual(
+		lib.readCategories( '[[Category:Bridges in Venezuela<!-- the river -->|Orinoco]]' ),
+		[ 'Bridges in Venezuela' ], 'a comment inside a category link is not part of its name' );
+} );
+
+t( 'a new category does not go inside a comment left open at the end of the page', function () {
+	// MediaWiki runs a comment that never closes to the end of the page, so
+	// a category appended after it would be inside it and do nothing, while
+	// the toolbar said "added".
+	var page = PAGE + '\n<!-- [[Category:Old name]]',
+		out = lib.categoryChange( page, 'Stone bridges', false ).text;
+	assert.strictEqual( out, PAGE + '\n[[Category:Stone bridges]]\n<!-- [[Category:Old name]]' );
+	assert.deepStrictEqual( lib.readCategories( out ),
+		[ 'Bridges in Venezuela', 'Photographs by Wilfredor', 'Stone bridges' ] );
+} );
+
+t( 'a category taken off the end of a line does not pull the next line up', function () {
+	// THE BUG: the line break after every link that went was taken with
+	// it, so the licence heading below joined the template line and was no
+	// longer a heading.
+	var page = PAGE.replace( '{{Location|8.1|-63.5}}\n\n',
+		'{{Location|8.1|-63.5}} [[Category:Bridges in Peru]]\n' );
+	assert.strictEqual(
+		lib.writeCategories( page, [ 'Bridges in Venezuela', 'Photographs by Wilfredor' ] ),
+		page.replace( ' [[Category:Bridges in Peru]]', '' ) );
+	var two = '[[Category:A]] [[Category:B]]\n[[Category:C]]';
+	assert.strictEqual( lib.writeCategories( two, [ 'B', 'C' ] ), '[[Category:B]]\n[[Category:C]]' );
+	assert.strictEqual( lib.writeCategories( two, [ 'A', 'C' ] ), '[[Category:A]]\n[[Category:C]]' );
+	assert.strictEqual( lib.writeCategories( two, [ 'C' ] ), '[[Category:C]]',
+		'a line left with nothing on it goes' );
+	assert.strictEqual( lib.writeCategories( 'Text\n[[Category:A]]', [ 'A', 'B', 'b' ] ),
+		'Text\n[[Category:A]]\n[[Category:B]]\n', 'one new category asked for twice is written once' );
+} );
+
+t( 'the whole script sits inside one nowiki, so it is published as it is written', function () {
+	// Nux, same day: "You seem to be using \u123 encoding quite a lot, which
+	// makes the code a bit hard to read and should not be necessary." It was
+	// not. The deploy escaped every pair of braces because a nowiki left open
+	// protects nothing, but this one closes on the last line, and Commons,
+	// asked with action=parse, records no template, file link or category
+	// from inside it and signs nothing in it on save. tools/upload_fpc_scripts.py
+	// now publishes such a file unescaped, which holds only while nothing in
+	// between closes the nowiki early.
+	var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-listfiles-editor.js' ), 'utf8' ),
+		lines = source.replace( /\n+$/, '' ).split( '\n' );
+	assert.ok( /<nowiki>$/.test( lines[ 0 ] ), 'it opens on the first line' );
+	assert.strictEqual( lines[ lines.length - 1 ], '// </nowiki>', 'and closes on the last' );
+	assert.ok( !/<\/nowiki\s*>/i.test( lines.slice( 1, -1 ).join( '\n' ) ),
+		'with nothing in between that would close it first' );
+} );
+
+/* ----------------------------------------------- the category bar */
+
+t( 'adding or removing one category says why when there is nothing to do', function () {
+	assert.strictEqual( lib.categoryChange( PAGE, 'bridges in venezuela', false ).skip,
+		'already there' );
+	assert.strictEqual( lib.categoryChange( PAGE, 'Stone bridges', true ).skip, 'not in it' );
+	assert.strictEqual( lib.categoryChange( PAGE, 'Photographs by Wilfredor', true ).text,
+		PAGE.replace( '\n[[Category:Photographs by Wilfredor|Bridge]]', '' ) );
+} );
+
+ta( 'one file refused does not stop the category reaching the files after it', function () {
+	// THE BUG: categoriseAll was a chain of then() with fail() on each file.
+	// jQuery's fail() hands back the promise it was given, refused, so the
+	// first refusal skipped every file after it and the chain never ended:
+	// the buttons stayed disabled. The real function, cut out of the source,
+	// with Commons answering the way mw.Api does, a refusal carrying its
+	// code and the whole answer.
+	var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-listfiles-editor.js' ), 'utf8' ),
+		code = source.slice( source.indexOf( '\tasync function categoriseAll' ),
+			source.indexOf( '\tfunction buildToolbar' ) ),
+		pages = { 'File:A.jpg': '[[Category:X]]', 'File:B.jpg': 'gone',
+			'File:C.jpg': '[[Category:Y]]', 'File:D.jpg': '[[Category:X]]' },
+		saved = [],
+		progress = [];
+	assert.ok( code.length > 0 && code.indexOf( 'function buildToolbar' ) === -1 );
+	function refused( errorCode ) {
+		return { then: function ( resolve, reject ) {
+			reject( errorCode, { error: { code: errorCode } } );
+		} };
+	}
+	var categoriseAll = new Function( 'readPage', 'savePage', 'categoryChange',
+		code + '\nreturn categoriseAll;' )(
+		function ( title ) {
+			return pages[ title ] === 'gone' ? refused( 'missing' ) :
+				Promise.resolve( { text: pages[ title ] } );
+		},
+		function ( title, text, summary ) {
+			saved.push( [ title, text, summary ] );
+			return title === 'File:D.jpg' ? refused( 'editconflict' ) : Promise.resolve( {} );
+		},
+		lib.categoryChange );
+	return categoriseAll( [ 'File:A.jpg', 'File:B.jpg', 'File:C.jpg', 'File:D.jpg' ], 'Y', false,
+		function ( done, total, title, what ) {
+			progress.push( done + '/' + total + ' ' + title + ' ' + what );
+		} ).then( function ( failed ) {
+		assert.deepStrictEqual( progress, [ '1/4 File:A.jpg added', '2/4 File:B.jpg failed',
+			'3/4 File:C.jpg already there', '4/4 File:D.jpg failed' ] );
+		assert.deepStrictEqual( failed, [ 'File:B.jpg: missing', 'File:D.jpg: editconflict' ] );
+		assert.deepStrictEqual( saved.map( function ( s ) {
+			return s[ 0 ] + ' ' + s[ 1 ];
+		} ), [ 'File:A.jpg [[Category:X]]\n[[Category:Y]]\n',
+			'File:D.jpg [[Category:X]]\n[[Category:Y]]\n' ] );
+		assert.ok( /^Adding \[\[Category:Y\]\] \(via /.test( saved[ 0 ][ 2 ] ),
+			'the summary names the category and the tool' );
+	} );
+} );
+
+( function runLater() {
+	var next = later.shift();
+	if ( !next ) {
+		console.log( '\n' + passed + ' assertions groups passed' );
+		return;
+	}
+	Promise.resolve().then( next.fn ).then( function () {
+		passed++;
+		console.log( '  ok  ' + next.name );
+		runLater();
+	}, function ( error ) {
+		console.error( '  FAIL  ' + next.name );
+		console.error( error );
+		process.exitCode = 1;
+	} );
+}() );

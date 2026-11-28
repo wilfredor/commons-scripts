@@ -21,9 +21,15 @@ fetches a user script as a single page, so a build artefact would have to be
 committed beside its source and the copy on the wiki would stop matching what a
 maintainer can read.
 
-**ES5 syntax and `var`.** Not taste. These load in whatever browser a Commons
-editor is using, including old ones, and there is no transpiler in the path to
-paper over anything newer.
+**`var`, and the syntax of the code around it.** The scripts were written as
+ES5, and a change should read like the lines next to it. That was for old
+browsers, which no longer matter. MediaWiki runs no JavaScript at all in a
+browser without async generators, `Object.fromEntries` or the regular
+expression `s` flag (its start-up check, `isCompatible()`, as Commons served it
+in November 2026), and gadgets on Commons use `async` and `await`. So `await`
+is welcome where it makes a run of requests read in the order they happen, as
+in `categoriseAll` in the ListFiles editor. There is still no transpiler in the
+path, so nothing newer than ResourceLoader accepts in a gadget.
 
 **Comments say why, not what.** The line above a regular expression should
 explain the file on Commons that made it necessary. `// increment i` earns
@@ -51,12 +57,15 @@ suite is the only thing standing between a change and a live wiki.
 Only the maintainer can deploy, because the destination is a page in a user
 namespace. If your change is merged it goes up with the next deployment.
 
-If you are the maintainer: a `.js` page on Commons is parsed for wikitext, so
-template braces, category links, file links, gallery tags and signature tildes
-are escaped on the way up by `tools/upload_fpc_scripts.py`. A script that builds
-category wikitext in a string literal will otherwise file itself into that
-category. `<nowiki>` does not prevent it. Read that file before changing how it
-escapes.
+If you are the maintainer: a `.js` page on Commons is parsed for wikitext. A
+script that builds category wikitext in a string literal files itself into that
+category, and signature tildes are expanded when the page is saved. A script
+whose first line ends in `<nowiki>` and whose last line is `// </nowiki>`, with
+no closing nowiki tag anywhere in between, is protected by that and goes up as
+it is written. Every other one has its template braces, category links, file
+links, gallery tags and tildes escaped on the way up by
+`tools/upload_fpc_scripts.py`, because a nowiki left open protects nothing.
+Read that file before changing how it escapes.
 
 ## Reporting a bug instead
 

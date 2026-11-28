@@ -10,6 +10,9 @@ To prevent this we replace every literal "~~~~" in the JS source with the
 The JS engine evaluates the escape to the actual four tildes at runtime,
 which MediaWiki's PST then resolves to the *voting* user's signature
 server-side, the correct behaviour.
+
+A script that sits whole inside one nowiki it closes on its last line needs
+none of the escapes and is published as it is written, see sealed().
 """
 import datetime
 import os
@@ -93,9 +96,10 @@ def escape_file_links(source: str) -> str:
 
     NOTE: an unclosed ``<nowiki>`` does NOT prevent any of this. It was tried on
     2026-08-12 and, after a forced link update, the phantom transclusions and
-    the maintenance category were still there, because for the ``javascript``
-    content model the links are extracted without honouring nowiki. Escaping is the only
-    thing that works.
+    the maintenance category were still there. The reason, found on
+    2026-11-28, is that MediaWiki keeps an opening tag that never closes as
+    plain text. A nowiki that IS closed protects everything inside it, so a
+    file wrapped in one is published unescaped, see sealed().
 
     Every spelling the parser accepts has to be covered, not just ``[[File:``:
     ``[[:File:X.jpg]]`` (colon-prefixed, a link rather than an embed) still
@@ -139,6 +143,43 @@ def make_safe(source: str) -> str:
     return escape_gallery_tags(source)
 
 
+def sealed(source: str) -> bool:
+    """Whether the script sits whole inside one nowiki that it closes.
+
+    A nowiki left open protects nothing. MediaWiki keeps an opening tag with
+    no closing tag as plain text, which is what was tried on 2026-08-12 and
+    why the escapes above exist. A CLOSED one protects everything inside it.
+    Asked of Commons with action=parse on 2026-11-28, with the javascript
+    content model, nothing between "<nowiki>" at the end of the first line
+    and "// </nowiki>" on the last was recorded as a template, a file link, a
+    gallery line, a reference or a category, and the pre-save transform
+    signed nothing, expanded no subst and filled in no pipe trick. The five
+    sealed scripts of this repository gave the same answer, unescaped.
+
+    That holds only while nothing in between closes the nowiki first.
+    MediaWiki closes it at the first closing tag it finds, in any case and
+    with or without spaces before the bracket, so one written in a string or
+    a comment would let everything after it through. Such a file is escaped
+    as before.
+    """
+    lines = source.rstrip("\n").split("\n")
+    if len(lines) < 3:
+        return False
+    if not lines[0].rstrip().endswith("<nowiki>") or lines[-1].strip() != "// </nowiki>":
+        return False
+    return not re.search(r"</nowiki\s*>", "\n".join(lines[1:-1]), re.IGNORECASE)
+
+
+def publishable(source: str) -> str:
+    """The text that goes on the wiki, the file as it is when it is sealed.
+
+    Pointed out by Nux on 2026-11-28, reviewing the ListFiles editor for a
+    gadget. The escapes made the published code hard to read, and for a
+    sealed file they protect nothing that the nowiki does not already.
+    """
+    return source if sealed(source) else make_safe(source)
+
+
 def stamp_version(source: str, number: int = None) -> str:
     """Write the version and the deploy time into SCRIPT_VERSION, if the script has one.
 
@@ -174,7 +215,9 @@ def upload(c: Commons, local_path: str, wiki_title: str, summary: str) -> dict:
     number = next_version(c, wiki_title) if "SCRIPT_VERSION" in source else None
     if number:
         print("version", number, "of", wiki_title)
-    return c.edit(wiki_title, make_safe(stamp_version(source, number)), summary, bot=False)
+    stamped = stamp_version(source, number)
+    print(wiki_title, "published as written" if sealed(stamped) else "published escaped")
+    return c.edit(wiki_title, publishable(stamped), summary, bot=False)
 
 
 USAGE = """Deploy the Commons user scripts.

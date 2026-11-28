@@ -110,11 +110,14 @@ python3 tools/deploy_script_docs.py --dry
 Credentials come from a `.creds` file that is not in this repository. Targets
 are `voter`, `nominator`, `archiver`, `batch`, `listfiles` and `subcat`.
 
-A `.js` page on Commons **is parsed for wikitext**. Template braces, category
-links, file links, gallery tags and signature tildes therefore have to be
-escaped on the way up, or a script that builds category wikitext in a string
-literal ends up filing itself into that category. An unclosed `<nowiki>` does
-not prevent it. Read `tools/upload_fpc_scripts.py` before changing that path.
+A `.js` page on Commons **is parsed for wikitext**, so a script that builds
+category wikitext in a string literal can end up filing itself into that
+category. A script that opens a `<nowiki>` on its first line and closes it on its last,
+with no closing tag in between, is protected by that and goes up as it is
+written. In every other one, template braces, category links, file links,
+gallery tags and signature tildes are escaped on the way up, because an
+unclosed `<nowiki>` does not prevent any of it. Read
+`tools/upload_fpc_scripts.py` before changing that path.
 
 ## Reporting a bug
 

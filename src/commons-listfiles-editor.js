@@ -26,7 +26,10 @@
  * Every page edit is SURGICAL. The description parameter and the category lines
  * are replaced where they stand and the rest of the page is left byte for byte
  * as it was. A file page carries templates, assessments and structured data
- * that no script should rewrite because it was asked to fix a typo.
+ * that no script should rewrite because it was asked to fix a typo. Comments,
+ * and whatever nowiki and its siblings hold, are set aside while the page is
+ * read, as MediaWiki sets them aside, so nothing written inside one is taken
+ * for part of the page.
  *
  * Renaming uses action=move, which needs the movefile right, so the name, the
  * reason and the redirect box are built only for an account that holds it:
@@ -71,9 +74,131 @@
 
 	/* ------------------------------------------------------- wikitext */
 
+	/*
+	 * The tags whose content MediaWiki takes as one piece before it looks for
+	 * the pipes and braces of a template, as Commons lists them
+	 * (meta=siteinfo&siprop=extensiontags, 28 November 2026), and includeonly,
+	 * whose content is not part of the page it is written on.
+	 */
+	var SET_ASIDE_TAGS = [ 'nowiki', 'pre', 'gallery', 'ref', 'references',
+			'poem', 'math', 'chem', 'ce', 'score', 'syntaxhighlight', 'source',
+			'timeline', 'graph', 'hiero', 'charinsert', 'inputbox', 'imagemap',
+			'categorytree', 'templatestyles', 'templatedata', 'indicator',
+			'section', 'languages', 'langconvert', 'maplink', 'mapframe',
+			'page-collection', 'phonos', 'includeonly' ],
+		// Tried exactly where a "<" was found (the y flag). The name has to end
+		// where MediaWiki ends it, so <prefix> is not a pre tag.
+		OPENING_TAG = new RegExp( '<(' + SET_ASIDE_TAGS.join( '|' ) +
+			')(?=\\s|/>|>)[^>]*>', 'iy' ),
+		// [[Category:Name|sort key]], name and key on one line, as a link is.
+		CATEGORY_LINK = /\[\[\s*[Cc]ategory\s*:\s*([^\]|\n]+?)\s*(?:\|[^\]\n]*)?\]\]/g;
+
+	/**
+	 * The page with its comments and those tags set aside, so that it can be
+	 * read by its pipes and braces, and a way to put them back.
+	 *
+	 * MediaWiki reads past a comment, and past whatever nowiki and its
+	 * siblings hold, before it splits a template at its pipes or finds a
+	 * category. This reader did not. A pipe in a comment cut a description
+	 * short, two closing braces in a math formula ended the template early,
+	 * and a category commented out was shown as one the file is in. Pointed
+	 * out by Nux in the gadget proposal on 28 November 2026, after the
+	 * NowikiHandler of pl:MediaWiki:Gadget-sk.js, whose idea this is. The page
+	 * is read and changed with those pieces set aside, and they go back before
+	 * it is saved.
+	 *
+	 * Each piece becomes a marker with no pipe, brace, bracket or equals sign
+	 * in it, <<<c0>>> for a comment and <<<t1>>> for a tag, so a name can drop
+	 * the comments written into it, as MediaWiki does, and keep anything else.
+	 * Text that already looks like a marker gains a # on the way in and loses
+	 * it on the way out.
+	 *
+	 * The pieces are found the way MediaWiki's preprocessor finds them, from
+	 * the start, the first one to open winning. A comment that never closes
+	 * runs to the end of the page, and so does an includeonly. Any other tag
+	 * left open is only text, so it stays where it is and the page after it
+	 * is read as usual. Tag names match in any case, and a tag that ends in a
+	 * slash holds nothing.
+	 *
+	 * @param {string} text Page wikitext
+	 * @return {Object} { text, show, openAtEnd } where show( hidden ) puts the
+	 *  pieces back and openAtEnd is the marker of a piece that runs to the end
+	 *  of the page because it never closes, or ''
+	 */
+	function hideMarkup( text ) {
+		var source = String( text || '' ).replace( /<<<(#*[ct]\d+)>>>/g, '<<<#$1>>>' ),
+			held = [],
+			hidden = '',
+			from = 0,
+			openAtEnd = '',
+			at = source.indexOf( '<' );
+
+		while ( at !== -1 ) {
+			var end = -1,
+				open = false;
+			if ( source.slice( at, at + 4 ) === '<!--' ) {
+				end = source.indexOf( '-->', at + 4 );
+				open = end === -1;
+				end = open ? source.length : end + 3;
+			} else {
+				OPENING_TAG.lastIndex = at;
+				var tag = OPENING_TAG.exec( source );
+				if ( tag && tag[ 0 ].slice( -2 ) === '/>' ) {
+					end = at + tag[ 0 ].length;
+				} else if ( tag ) {
+					var closing = new RegExp( '</' + tag[ 1 ] + '\\s*>', 'ig' );
+					closing.lastIndex = at + tag[ 0 ].length;
+					var close = closing.exec( source );
+					if ( close ) {
+						end = close.index + close[ 0 ].length;
+					} else if ( tag[ 1 ].toLowerCase() === 'includeonly' ) {
+						end = source.length;
+						open = true;
+					}
+				}
+			}
+			if ( end === -1 ) {
+				at = source.indexOf( '<', at + 1 );
+				continue;
+			}
+			var marker = '<<<' + ( source.charAt( at + 1 ) === '!' ? 'c' : 't' ) +
+				held.length + '>>>';
+			held.push( source.slice( at, end ) );
+			hidden += source.slice( from, at ) + marker;
+			if ( open ) {
+				openAtEnd = marker;
+			}
+			from = end;
+			at = source.indexOf( '<', end );
+		}
+
+		return {
+			text: hidden + source.slice( from ),
+			openAtEnd: openAtEnd,
+			show: function ( part ) {
+				return String( part ).replace( /<<<[ct](\d+)>>>/g, function ( all, n ) {
+					return n < held.length ? held[ n ] : all;
+				} ).replace( /<<<#(#*[ct]\d+)>>>/g, '<<<$1>>>' );
+			}
+		};
+	}
+
+	/**
+	 * A name as MediaWiki reads it, a template's, a parameter's or a
+	 * category's, without the comments written into it.
+	 *
+	 * @param {string} hidden Text from hideMarkup()
+	 * @return {string}
+	 */
+	function nameOf( hidden ) {
+		return String( hidden ).replace( /<<<c\d+>>>/g, '' ).trim();
+	}
+
 	/**
 	 * Split a template's inner text at the pipes that separate its parameters.
-	 * A pipe inside a nested template or a link belongs to that one.
+	 * A pipe inside a nested template or a link belongs to that one, and one
+	 * inside a comment or a nowiki is out of sight, because this reads text
+	 * that hideMarkup() has been over.
 	 *
 	 * @param {string} inner
 	 * @return {Object[]} { text, start, end } for the name and each parameter
@@ -108,7 +233,7 @@
 	/**
 	 * The first template of the page and where its text sits.
 	 *
-	 * @param {string} text
+	 * @param {string} text Page wikitext, from hideMarkup()
 	 * @return {Object|null} { name, inner, innerStart, innerEnd }
 	 */
 	function firstTemplate( text ) {
@@ -133,7 +258,7 @@
 					var innerStart = start + 2,
 						innerEnd = i - 2,
 						inner = s.slice( innerStart, innerEnd ),
-						name = splitParams( inner )[ 0 ].text.trim();
+						name = nameOf( splitParams( inner )[ 0 ].text );
 					// A heading is written {{int:filedesc}} and is not a
 					// template of the page in any useful sense.
 					if ( !/^(int|msg|#[a-z]+)\s*:/i.test( name ) ) {
@@ -150,7 +275,12 @@
 		return null;
 	}
 
-	/** Where the description parameter's VALUE sits in the page, or null. */
+	/**
+	 * Where the description parameter's VALUE sits in the page, or null.
+	 *
+	 * @param {string} text Page wikitext, from hideMarkup()
+	 * @return {Object|null} { start, end, value }
+	 */
 	function descriptionSpan( text ) {
 		var tpl = firstTemplate( text );
 		if ( !tpl ) {
@@ -166,7 +296,7 @@
 			if ( eq === -1 ) {
 				return;
 			}
-			if ( part.text.slice( 0, eq ).trim().toLowerCase() !== 'description' ) {
+			if ( nameOf( part.text.slice( 0, eq ) ).toLowerCase() !== 'description' ) {
 				return;
 			}
 			found = {
@@ -238,7 +368,8 @@
 	 * out: they carry named parameters and hold several languages at once, and
 	 * reading one as a description would delete the rest on the next save.
 	 *
-	 * @param {string} inner The template's text, without the braces
+	 * @param {string} inner The template's text, without the braces, from
+	 *  hideMarkup()
 	 * @return {Object|null} { lang, text }
 	 */
 	function languageBlock( inner ) {
@@ -250,7 +381,15 @@
 		var body = parts.slice( 1 ).map( function ( part ) {
 				return part.text;
 			} ).join( '|' ),
+			eq = body.indexOf( '=' ),
 			named = body.match( /^\s*([A-Za-z0-9_ -]+?)\s*=/ );
+		// A comment or a tag in front of the first equals sign stands where
+		// the parameter's name would be. MediaWiki reads {{en|<!-- x -->1=a}}
+		// as the parameter 1, so taking it all for the text would write it back
+		// as {{en|1=<!-- x -->1=a}}, which shows "1=a". Carried as it stands.
+		if ( eq !== -1 && /<<<[ct]\d+>>>/.test( body.slice( 0, eq ) ) ) {
+			return null;
+		}
 		if ( named && named[ 1 ] !== '1' ) {
 			return null;
 		}
@@ -269,11 +408,16 @@
 	 * replaces the whole description with what this returns, so a block this
 	 * reader failed to understand is a block the next save would delete.
 	 *
+	 * The page is read with its comments and tags set aside, and they are put
+	 * back in the text of the line they were found in, so the form shows the
+	 * wikitext as it is.
+	 *
 	 * @param {string} text Page wikitext
 	 * @return {Object[]} { lang, text }, possibly empty
 	 */
 	function readDescriptions( text ) {
-		var span = descriptionSpan( text );
+		var page = hideMarkup( text ),
+			span = descriptionSpan( page.text );
 		if ( !span ) {
 			return [];
 		}
@@ -307,7 +451,9 @@
 			i = end;
 		}
 		keepRaw( value.length );
-		return out;
+		return out.map( function ( d ) {
+			return { lang: d.lang, text: page.show( d.text ) };
+		} );
 	}
 
 	/**
@@ -317,21 +463,26 @@
 	 * @return {string}
 	 */
 	function descriptionKey( descriptions ) {
-		return ( descriptions || [] ).map( function ( d ) {
-			return String( d.lang || '' ).trim().toLowerCase() + '\u001e' +
-				String( d.text || '' ).trim();
-		} ).join( '\u001f' );
+		return JSON.stringify( ( descriptions || [] ).map( function ( d ) {
+			return [ String( d.lang || '' ).trim().toLowerCase(),
+				String( d.text || '' ).trim() ];
+		} ) );
 	}
 
 	/**
 	 * Put a description back, touching nothing else on the page.
+	 *
+	 * The page around the description is put back from what hideMarkup()
+	 * set aside. What was typed into the form goes in as it was typed and is
+	 * never read for markers, so nothing typed can turn into one.
 	 *
 	 * @param {string} text Page wikitext
 	 * @param {Object[]} descriptions { lang, text }
 	 * @return {string}
 	 */
 	function writeDescriptions( text, descriptions ) {
-		var span = descriptionSpan( text );
+		var page = hideMarkup( text ),
+			span = descriptionSpan( page.text );
 		if ( !span ) {
 			return text;
 		}
@@ -347,8 +498,8 @@
 			// every diff for ever after.
 			lead = ( span.value.match( /^[ \t]*/ ) || [ '' ] )[ 0 ],
 			trail = ( span.value.match( /[ \t\n]*$/ ) || [ '' ] )[ 0 ];
-		return text.slice( 0, span.start ) + lead + value + trail +
-			text.slice( span.end );
+		return page.show( page.text.slice( 0, span.start ) ) + lead + value + trail +
+			page.show( page.text.slice( span.end ) );
 	}
 
 	/**
@@ -480,20 +631,39 @@
 	}
 
 	/**
+	 * A category's name as the form shows it, from a link on the page.
+	 *
+	 * @param {Object} page From hideMarkup()
+	 * @param {string} name What the link holds before its sort key
+	 * @return {string}
+	 */
+	function categoryName( page, name ) {
+		return page.show( nameOf( name ) ).replace( /_/g, ' ' ).trim();
+	}
+
+	/** What two spellings of the same category have in common. */
+	function categoryKey( name ) {
+		return String( name ).replace( /_/g, ' ' ).trim().toLowerCase();
+	}
+
+	/**
 	 * Every category the page carries, in the order it carries them.
+	 *
+	 * Read with the comments and tags set aside. A category commented out, or
+	 * written inside nowiki, is not one the file is in. Read as one, it was in
+	 * the form as if it were, and the toolbar answered "already there" for a
+	 * file that was not in the category at all.
 	 *
 	 * @param {string} text
 	 * @return {string[]}
 	 */
 	function readCategories( text ) {
-		var out = [];
-		String( text || '' ).replace(
-			/\[\[\s*[Cc]ategory\s*:\s*([^\]|]+?)\s*(?:\|[^\]]*)?\]\]/g,
-			function ( all, name ) {
-				out.push( name.replace( /_/g, ' ' ).trim() );
-				return all;
-			}
-		);
+		var page = hideMarkup( text ),
+			out = [];
+		page.text.replace( CATEGORY_LINK, function ( all, name ) {
+			out.push( categoryName( page, name ) );
+			return all;
+		} );
 		return out;
 	}
 
@@ -505,36 +675,99 @@
 	 * quietly change how the file sits in that category. Only the removed ones
 	 * go, and the new ones are appended.
 	 *
+	 * A link that goes takes its line with it only when the line held nothing
+	 * else. Taking the line break after every link that went joined the next
+	 * line to whatever stood in front of the link, so a heading on that next
+	 * line stopped being a heading. Nothing is written inside a comment or a
+	 * tag, since the page is changed with them set aside, and on a page that
+	 * ends in a comment left open the new categories go in front of it, where
+	 * MediaWiki can see them, instead of inside it, where it cannot.
+	 *
 	 * @param {string} text
 	 * @param {string[]} wanted
 	 * @return {string}
 	 */
 	function writeCategories( text, wanted ) {
-		var keep = {},
-			seen = {};
+		var page = hideMarkup( text ),
+			// The spaces after a link go with it.
+			link = new RegExp( CATEGORY_LINK.source + '[ \\t]*', 'g' ),
+			keep = {},
+			seen = {},
+			lines = [];
 		( wanted || [] ).forEach( function ( name ) {
-			keep[ String( name ).replace( /_/g, ' ' ).trim().toLowerCase() ] = true;
+			keep[ categoryKey( name ) ] = true;
 		} );
-		var out = String( text || '' ).replace(
-			/[ \t]*\[\[\s*[Cc]ategory\s*:\s*([^\]|]+?)\s*(?:\|[^\]]*)?\]\][ \t]*\n?/g,
-			function ( all, name ) {
-				var key = name.replace( /_/g, ' ' ).trim().toLowerCase();
-				if ( !keep[ key ] ) {
-					return '';               // taken off
+		page.text.split( '\n' ).forEach( function ( line ) {
+			var took = false,
+				rest = line.replace( link, function ( all, name ) {
+					var key = categoryKey( categoryName( page, name ) );
+					if ( !keep[ key ] ) {
+						took = true;
+						return '';               // taken off
+					}
+					seen[ key ] = true;
+					return all;
+				} );
+			if ( took && !rest.trim() ) {
+				return;                          // nothing else was on the line
+			}
+			// A link at the end of a line leaves the spaces in front of it,
+			// which the line did not end in before.
+			if ( took && !/[ \t]$/.test( line ) ) {
+				rest = rest.replace( /[ \t]+$/, '' );
+			}
+			lines.push( rest );
+		} );
+		var body = lines.join( '\n' ),
+			tail = '',
+			added = ( wanted || [] ).filter( function ( name ) {
+				var key = categoryKey( name );
+				if ( seen[ key ] ) {
+					return false;
 				}
 				seen[ key ] = true;
-				return all;
-			}
-		);
-		var added = ( wanted || [] ).filter( function ( name ) {
-			return !seen[ String( name ).replace( /_/g, ' ' ).trim().toLowerCase() ];
-		} );
+				return true;
+			} );
 		if ( !added.length ) {
-			return out;
+			return page.show( body );
 		}
-		return out.replace( /\s*$/, '\n' ) + added.map( function ( name ) {
+		if ( page.openAtEnd &&
+			body.slice( -page.openAtEnd.length ) === page.openAtEnd ) {
+			tail = page.openAtEnd;
+			body = body.slice( 0, -tail.length );
+		}
+		return page.show( body ).replace( /\s*$/, '\n' ) + added.map( function ( name ) {
 			return '[[Category:' + String( name ).replace( /_/g, ' ' ).trim() + ']]';
-		} ).join( '\n' ) + '\n';
+		} ).join( '\n' ) + '\n' + page.show( tail );
+	}
+
+	/**
+	 * What adding or removing one category does to a page, or why it does
+	 * nothing to it.
+	 *
+	 * @param {string} text Page wikitext
+	 * @param {string} category
+	 * @param {boolean} remove
+	 * @return {Object} { text } with the page as it should be saved, or
+	 *  { skip } saying why there is nothing to save
+	 */
+	function categoryChange( text, category, remove ) {
+		var current = readCategories( text ),
+			low = category.toLowerCase(),
+			has = current.some( function ( name ) {
+				return name.toLowerCase() === low;
+			} );
+		if ( remove && !has ) {
+			return { skip: 'not in it' };
+		}
+		if ( !remove && has ) {
+			return { skip: 'already there' };
+		}
+		return { text: writeCategories( text, remove ?
+			current.filter( function ( name ) {
+				return name.toLowerCase() !== low;
+			} ) :
+			current.concat( [ category ] ) ) };
 	}
 
 	/**
@@ -883,7 +1116,7 @@
 		// A file can say the same thing in six languages and often should, so
 		// the form holds as many lines as the page does and can grow another.
 		this.descRows = [];
-		this.hasDescriptionSlot = !!descriptionSpan( page.text );
+		this.hasDescriptionSlot = !!descriptionSpan( hideMarkup( page.text ).text );
 		this.$descList = $( '<div>' ).addClass( 'clf-desc-list' );
 		this.addLine = new OO.ui.ButtonWidget( {
 			label: 'Add a description', icon: 'add', framed: false,
@@ -916,7 +1149,7 @@
 		this.original = {
 			name: bare,
 			descriptions: descriptionKey( descriptions ),
-			categories: readCategories( page.text ).join( '\u001f' )
+			categories: JSON.stringify( readCategories( page.text ) )
 		};
 
 		// The toolbar's count is this question asked of every open row, so it
@@ -1088,7 +1321,7 @@
 			untouched = this.original &&
 				wanted === this.original.name &&
 				descriptionKey( descriptions ) === this.original.descriptions &&
-				cats.join( '\u001f' ) === this.original.categories;
+				JSON.stringify( cats ) === this.original.categories;
 		if ( untouched ) {
 			return null;
 		}
@@ -1269,64 +1502,50 @@
 	}
 
 	/**
-	 * Add or remove one category across every ticked file.
+	 * Add or remove one category across the files given.
 	 *
 	 * One page at a time on purpose. This is somebody's watchlist and somebody
 	 * else's recent changes, and forty simultaneous edits from a script read as
 	 * a bot that was not asked for.
 	 *
+	 * A file that fails is reported and the next one goes ahead. The chain of
+	 * promises this used to be did not. jQuery's fail() hands back the promise
+	 * it was given, refused, so the first refusal skipped every file after it
+	 * and the buttons were never enabled again. Written with await since
+	 * 28 November 2026, at Nux's suggestion, which makes the order plain.
+	 * await takes a jQuery promise as it takes any other, and a refusal comes
+	 * out of it as the error code.
+	 *
+	 * @param {string[]} titles
 	 * @param {string} category
 	 * @param {boolean} remove
 	 * @param {Function} onProgress
-	 * @return {jQuery.Promise}
+	 * @return {Promise} resolving to the files that failed, with the reason
 	 */
-	function categoriseAll( category, remove, onProgress ) {
-		var titles = tickedTitles(),
-			done = 0,
+	async function categoriseAll( titles, category, remove, onProgress ) {
+		var summary = ( remove ? 'Removing [[Category:' : 'Adding [[Category:' ) +
+				category + ']] (via ' +
+				'[[User:Wilfredor/commons-listfiles-editor.js|listfiles-editor]])',
 			failed = [];
-		return titles.reduce( function ( chain, title ) {
-			return chain.then( function () {
-				return readPage( title ).then( function ( page ) {
-					var current = readCategories( page.text ),
-						low = category.toLowerCase(),
-						has = current.some( function ( name ) {
-							return name.toLowerCase() === low;
-						} ),
-						wanted;
-					if ( remove ) {
-						if ( !has ) {
-							done++;
-							onProgress( done, titles.length, title, 'not in it' );
-							return null;
-						}
-						wanted = current.filter( function ( name ) {
-							return name.toLowerCase() !== low;
-						} );
-					} else {
-						if ( has ) {
-							done++;
-							onProgress( done, titles.length, title, 'already there' );
-							return null;
-						}
-						wanted = current.concat( [ category ] );
-					}
-					return savePage( title, writeCategories( page.text, wanted ),
-						( remove ? 'Removing [[Category:' : 'Adding [[Category:' ) +
-						category + ']] (via ' +
-						'[[User:Wilfredor/commons-listfiles-editor.js|listfiles-editor]])',
-						page ).then( function () {
-						done++;
-						onProgress( done, titles.length, title, remove ? 'removed' : 'added' );
-					} );
-				} ).fail( function ( code ) {
-					failed.push( title + ': ' + code );
-					done++;
-					onProgress( done, titles.length, title, 'failed' );
-				} );
-			} );
-		}, $.Deferred().resolve().promise() ).then( function () {
-			return failed;
-		} );
+		for ( var i = 0; i < titles.length; i++ ) {
+			var title = titles[ i ],
+				what;
+			try {
+				var page = await readPage( title ),
+					change = categoryChange( page.text, category, remove );
+				if ( change.skip ) {
+					what = change.skip;
+				} else {
+					await savePage( title, change.text, summary, page );
+					what = remove ? 'removed' : 'added';
+				}
+			} catch ( code ) {
+				failed.push( title + ': ' + code );
+				what = 'failed';
+			}
+			onProgress( i + 1, titles.length, title, what );
+		}
+		return failed;
 	}
 
 	function buildToolbar() {
@@ -1364,19 +1583,19 @@
 		} );
 
 		function run( remove ) {
-			var names = input.getValue();
+			var names = input.getValue(),
+				titles = tickedTitles();
 			if ( !names.length ) {
 				status.setLabel( 'Name a category first.' );
 				return;
 			}
-			if ( !tickedTitles().length ) {
+			if ( !titles.length ) {
 				status.setLabel( 'Tick the files it should apply to.' );
 				return;
 			}
 			add.setDisabled( true );
 			drop.setDisabled( true );
-			var category = names[ 0 ];
-			categoriseAll( category, remove, function ( done, total, title, what ) {
+			categoriseAll( titles, names[ 0 ], remove, function ( done, total, title, what ) {
 				status.setLabel( done + '/' + total + '  ' +
 					title.replace( /^File:/, '' ) + ', ' + what );
 			} ).then( function ( failed ) {
@@ -1522,6 +1741,7 @@
 	// gadget it would have done nothing at all. Only the lack of mw stops it.
 	if ( typeof module !== 'undefined' && module.exports ) {
 		module.exports = {
+			hideMarkup: hideMarkup,
 			splitParams: splitParams,
 			firstTemplate: firstTemplate,
 			descriptionSpan: descriptionSpan,
@@ -1534,6 +1754,7 @@
 			matchLanguages: matchLanguages,
 			readCategories: readCategories,
 			writeCategories: writeCategories,
+			categoryChange: categoryChange,
 			renameProblem: renameProblem,
 			renamePermissions: renamePermissions
 		};
