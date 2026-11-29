@@ -1,0 +1,35 @@
+{{Languages|User:Wilfredor/Gadget-QInominator}}
+<!-- Translated from revision {{REVID}} of the English page. Update this translation when the English page changes. -->
+{{Infobox user script
+ | name = Gadget-QInominator
+ | desc = Nominar varios archivos a imagen de calidad de una vez, en una copia personal del accesorio QInominator
+ | author = Original de [[User:Dschwen|Dschwen]]; copia mantenida por [[User:Wilfredor|Wilfredor]]
+ | status = Copia personal
+ | mainsource = User:Wilfredor/Gadget-QInominator.js
+ | source = [[User:Wilfredor/Gadget-QInominator.js]]
+}}
+''Esta página es una traducción de [[User:Wilfredor/Gadget-QInominator|la documentación en inglés]], que es la versión de referencia.''
+
+'''Gadget-QInominator''' es una copia local del accesorio de Commons [[MediaWiki:Gadget-QInominator.js]], que añade un control '''nominate for QI''' (nominar como imagen de calidad) a las páginas de los archivos y guarda en el almacenamiento local del navegador una cesta de nominaciones pendientes hasta que se envían todas juntas a [[Commons:Quality images candidates|candidatas a imagen de calidad]].
+
+'''Este no es un script original.''' El mérito es de [[User:Dschwen|Dschwen]], que escribió el accesorio en 2011, y de quienes lo mantuvieron después. La copia existe solo para que un cambio en el accesorio del sitio no pueda estropear una sesión de nominaciones que esté en curso. Si quieres esta función, activa '''QInominator''' en [[Special:Preferences#mw-prefsection-gadgets|la sección de accesorios de tus preferencias]] en lugar de instalar esta página.
+
+== Instalación ==
+
+Añade esta línea a [[Special:MyPage/common.js]] y recarga la página con {{key press|Ctrl|Shift|R}}, o con {{key press|Cmd|Shift|R}} en un Mac:
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/Gadget-QInominator.js');
+</syntaxhighlight>
+
+Para desinstalarlo, borra la línea y recarga la página.
+
+== Informar de un problema ==
+
+Informa de un problema de esta copia en [[User talk:Wilfredor|mi página de discusión]], y de uno del propio accesorio en [[MediaWiki talk:Gadget-QInominator.js|su página de discusión]].
+
+== Véase también ==
+
+* [[MediaWiki:Gadget-QInominator.js]], el accesorio del que sale esta copia
+* [[User:Wilfredor/commons-nominator/es|commons-nominator]], que también nomina a imagen de calidad, desde la página del archivo y desde las miniaturas de una categoría
+* [[Commons:Quality images candidates]]

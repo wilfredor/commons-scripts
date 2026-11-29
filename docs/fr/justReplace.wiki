@@ -1,0 +1,43 @@
+{{Languages|User:Wilfredor/justReplace}}
+<!-- Translated from revision {{REVID}} of the English page. Update this translation when the English page changes. -->
+{{Infobox user script
+ | name = justReplace
+ | desc = Remplacer un fichier partout où il est utilisé, sans le supprimer
+ | author = [[User:Wilfredor|Wilfredor]]
+ | status = Maintenu
+ | released = 2024-07-30
+ | mainsource = User:Wilfredor/justReplace.js
+ | source = [[User:Wilfredor/justReplace.js]]
+}}
+''Cette page est une traduction de [[User:Wilfredor/justReplace|la documentation en anglais]], qui fait référence.''
+
+'''justReplace''' rend utilisable à part la moitié d'[[MediaWiki:AjaxQuickDelete.js|AjaxQuickDelete]] qui sert à remplacer un fichier. Il remplace chaque utilisation d'un fichier, sur tous les wikis, par un autre fichier, sans passer d'abord par une demande de suppression.
+
+== Installation ==
+
+Ajoutez cette ligne à [[Special:MyPage/common.js]], puis rechargez la page avec {{key press|Ctrl|Maj|R}}, ou {{key press|Cmd|Maj|R}} sur un Mac :
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/justReplace.js');
+</syntaxhighlight>
+
+Le gadget AjaxQuickDelete doit être activé, car le script réutilise sa boîte de dialogue.
+
+Pour le désinstaller, supprimez la ligne et rechargez la page.
+
+== Utilisation ==
+
+Sur la page d'un fichier, '''Global replace''' (remplacement global), dans le menu ''Plus'', demande le fichier qui doit prendre sa place, puis remplace chaque utilisation de ce fichier, sur tous les wikis, par celui-là, en indiquant l'avancement wiki par wiki.
+
+== Modifications ==
+
+Le remplacement s'effectue avec '''votre''' compte sur chaque wiki concerné, si bien que les modifications apparaissent dans vos contributions globales.
+
+== Signaler un problème ==
+
+Signalez un problème sur [[User talk:Wilfredor|ma page de discussion]]. Indiquez la page où vous étiez, ce que vous avez fait, ce que vous attendiez et ce qui s'est passé à la place.
+
+== Voir aussi ==
+
+* [[MediaWiki:Gadget-libGlobalReplace.js|libGlobalReplace]], qui fait les modifications sur les autres wikis
+* [[Help:QuickDelete]], le gadget dont il utilise la boîte de dialogue

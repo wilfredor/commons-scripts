@@ -1,0 +1,86 @@
+{{Languages|User:Wilfredor/commons-licence-conflicts}}
+<!-- Translated from revision {{REVID}} of the English page. Update this translation when the English page changes. -->
+{{Infobox user script
+ | name = commons-licence-conflicts
+ | desc = Mostrar o que a página de um arquivo diz contra a sua própria licença, arquivo por arquivo ou para uma categoria inteira
+ | author = [[User:Wilfredor|Wilfredor]]
+ | status = Mantido
+ | released = 2026-11-15
+ | mainsource = User:Wilfredor/commons-licence-conflicts.js
+ | source = [[User:Wilfredor/commons-licence-conflicts.js]]
+ | screenshot = File:Licence conflicts user script on Wikimedia Commons, note under the licence.png
+ | screenshotsize = 300px
+ | screenshotalt = Uma nota amarela sob o título Licensing da página de um arquivo, com a linha de copyright, os termos de uso e a marca de copyright de um arquivo em domínio público, e um link Nominate for deletion
+ | screenshot-caption = A nota num arquivo em domínio público cujos próprios metadados ainda declaram direitos autorais
+}}
+''Esta página é uma tradução da [[User:Wilfredor/commons-licence-conflicts|documentação em inglês]], que é a versão de referência.''
+
+O '''commons-licence-conflicts''' coloca uma nota curta embaixo da licença na página de um arquivo quando alguma coisa na página contradiz essa licença, como uma linha de copyright ou termos de uso gravados no próprio arquivo, uma agência de imagens no crédito ou, nos dados estruturados, uma licença que a página não declara. Ele só lê. Nunca marca um arquivo, nunca edita nada e nunca diz que um arquivo não é livre.
+
+== Instalação ==
+
+Adicione esta linha à página [[Special:MyPage/common.js]] e recarregue a página com {{key press|Ctrl|Shift|R}}, ou {{key press|Cmd|Shift|R}} no Mac:
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/commons-licence-conflicts.js');
+</syntaxhighlight>
+
+Para desinstalar, apague a linha e recarregue a página.
+
+== Uso ==
+
+=== Na página de um arquivo ===
+
+Abra a página de qualquer arquivo. Quando nada contradiz a licença, nada muda. Quando algo contradiz, uma nota amarela aparece logo abaixo do título de licenciamento, acima das predefinições de licença. Uma frase diz o que a página declara, como ''Every licence on this page is public domain, but:'' (todas as licenças desta página são de domínio público, mas…), e a lista embaixo dela diz o que discorda, citando o que o arquivo ou a página diz. Uma última linha diz o que conferir em seguida, com a ação adequada para quando a resposta é não. A ação é '''Nominate for deletion''' (propor a eliminação) quando a fonte não sustenta a licença, ou '''Tag as missing permission''' (marcar como sem permissão) quando há uma agência ou o nome de outra pessoa envolvido, o que dá a quem carregou o arquivo sete dias para enviar a permissão ao [[Commons:Volunteer Response Team|VRT]]. Quando só os dados estruturados discordam, a nota aponta para o histórico da página, porque o lado certo depende de qual dos dois foi mudado por último. '''About this note''' (sobre esta nota), no rodapé da nota, leva a esta página.
+
+As ações são as do [[Help:QuickDelete|QuickDelete]], o gadget do próprio Commons. Um clique abre a caixa de diálogo dele, que pede o motivo ou uma confirmação, marca o arquivo e avisa quem o carregou. O script em si não grava nada. Sem login, as ações são simples links para as páginas que as explicam.
+
+Ele funciona do mesmo jeito em qualquer idioma da interface, porque lê as licenças nas próprias predefinições, e não no texto traduzido delas. A nota em si é em inglês. Ela não aparece numa revisão antiga da página, cujas licenças não são as de hoje, e não sai na impressão.
+
+=== Na página de uma categoria ===
+
+Na página de uma categoria, '''Check licences''' (verificar licenças), ao lado do título ou no menu Ferramentas, abre um painel no topo da página. Ele confere os arquivos da categoria, ou também os das subcategorias, um ou dois níveis abaixo, conforme a escolha feita antes de pressionar '''Check''' (verificar), até mil arquivos. Numa categoria sem arquivos próprios, ele começa pelas subcategorias. Leva alguns segundos a cada duzentos arquivos, mostra até onde já chegou e não muda nada.
+
+A resposta é uma mensagem no formato da wiki e uma tabela ordenável dos arquivos que ele marcou, cada um com a miniatura, a subcategoria em que foi encontrado, o que contradiz a licença dele e a ação adequada, que é '''Nominate for deletion''', '''Tag as missing permission''' ou o '''History''' (histórico) do arquivo, quando só os dados estruturados discordam. A fonte de um arquivo não aparece na página da categoria, então o tooltip de cada ação diz o que conferir primeiro. Os arquivos mostrados na própria página também ganham uma linha embaixo da miniatura.
+
+A página de uma categoria não mostra caixa de licença, então ali as licenças são lidas nos nomes das predefinições de licença, incluindo as predefinições ''ou posterior'', como {{tl|Cc-by-sa-2.0+}}.
+
+== Verificações ==
+
+=== Fontes ===
+
+* As licenças que a página declara, lidas nas predefinições de licença.
+* O que o arquivo diz sobre si mesmo, isto é, os campos de copyright, artista, crédito e termos de uso que uma câmera ou um programa de edição gravou no EXIF, IPTC ou XMP dele, e a marca que alguns programas definem para dizer que o arquivo é protegido por direitos autorais.
+* As linhas de autor e de crédito da página.
+* A licença e o status de direitos autorais nos dados estruturados.
+
+=== Conflitos ===
+
+* Numa página em que todas as licenças são de domínio público, uma linha de copyright, termos de uso ou a marca de copyright no arquivo, ou direitos autorais mantidos pela própria linha de autor da página. [[:File:Chargé d’Affaires at the U.S. Embassy in Nicaragua, Elias Baumann.jpg]], a página da captura de tela, é um desses casos.
+* Em qualquer página, uma agência de imagens ou um banco de imagens, como Getty Images, Reuters, AFP ou Shutterstock, citado no arquivo ou no crédito.
+* Numa página que diz trabalho próprio, uma linha de copyright ou de artista no arquivo que cita outra pessoa. Um nome de usuário ao lado de um nome real não conta, já que Wilfredor e Wilfredo Rodriguez podem ser a mesma pessoa, e essa verificação não é feita quando quem carregou o arquivo tem o direito de autopatrulha.
+* Uma licença nos dados estruturados que nenhuma licença da página inclui, como em muitas páginas que declaram CC BY-SA 4.0 enquanto os dados estruturados acrescentam CC BY 4.0, ou CC BY 1.0 nos dados estruturados de uma página que declara só CC BY 4.0, ou um status de direitos autorais que contradiz todas as licenças da página, como em [[:File:Trier Quant Marktkreuz.jpg]].
+
+=== Exceções ===
+
+* Textos padrão que celulares e câmeras gravam sozinhos, como ''Copyright,Spreadtrum,2011'', ''Artist-freed'' ou um artista chamado ''Artist'', e um arquivo cuja página traz {{tl|Wrong Exif}}, que já diz que a linha de copyright do próprio arquivo está errada.
+* Uma licença gravada no arquivo, como ''Creative Commons CC0 1.0 Universal'', que é uma declaração, e não uma reivindicação de direitos.
+* O ''all rights reserved'' do próprio fotógrafo ao lado da licença livre que ele escolheu.
+* A linha de copyright que um museu ou um arquivo histórico grava na sua fotografia de uma pintura ou de um documento em domínio público.
+* A fotografia de uma obra em domínio público cuja página também declara uma licença para a fotografia, caso em que os dados estruturados que dizem que ela é protegida estão certos.
+* Um fotógrafo citado numa página de domínio público, que é o caso normal das fotografias de governo.
+* Um nome sozinho na linha de copyright de um arquivo em domínio público, onde as câmeras dos fotógrafos do governo o gravam, e os textos de cortesia do governo dos EUA, os da Casa Branca e os do Departamento de Segurança Interna. A marca de copyright do arquivo só conta ao lado de uma linha que reivindica alguma coisa, e as frases das predefinições das forças armadas dos EUA sobre o status de direitos autorais não reivindicam nada.
+* Uma versão que a predefinição de licença da página traz. Uma predefinição que traz várias versões de uma vez, como CC BY-SA 3.0, 2.5, 2.0 e 1.0, mostra só a primeira delas na página, então os nomes das predefinições também são lidos.
+* Dados estruturados que trazem menos licenças do que a página, o que é incompleto, e não contraditório.
+
+== Limitações ==
+
+Ele não decide nada. Cada linha pode ter uma explicação inocente, e a nota diz isso. Ele não grava nada por conta própria.
+
+== Relatar um problema ==
+
+Relate um problema na [[User talk:Wilfredor|minha página de discussão]] ou numa [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue no GitLab]. Diga em que página você estava, o que fez, o que esperava e o que aconteceu no lugar. Se o console do navegador, que abre com {{key press|F12}}, mostrar um erro ou a versão do script, inclua isso também.
+
+== Ver também ==
+
+* [[Commons:Licensing]], as licenças que o Commons aceita

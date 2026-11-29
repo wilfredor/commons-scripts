@@ -1,0 +1,61 @@
+{{Languages|User:Wilfredor/commons-sdc-coords}}
+<!-- Translated from revision {{REVID}} of the English page. Update this translation when the English page changes. -->
+{{Infobox user script
+ | name = commons-sdc-coords
+ | desc = Comparer les coordonnées du wikicode avec celles des données structurées, et corriger le côté erroné
+ | author = [[User:Wilfredor|Wilfredor]]
+ | status = Maintenu
+ | released = 2026-09-07
+ | mainsource = User:Wilfredor/commons-sdc-coords.js
+ | source = [[User:Wilfredor/commons-sdc-coords.js]]
+}}
+''Cette page est une traduction de [[User:Wilfredor/commons-sdc-coords|la documentation en anglais]], qui fait référence.''
+
+'''commons-sdc-coords''' affiche, sur la page d'un fichier, les coordonnées écrites dans le wikicode à côté de celles des données structurées, la distance qui les sépare, et des boutons pour corriger le côté qui est faux.
+
+Un fichier peut porter sa position deux fois, sous forme de {{tl|Location}} ou de {{tl|Object location}} dans le wikicode et de P1259 ou P9149 dans les données structurées, et rien ne garantit que les deux restent d'accord.
+
+== Installation ==
+
+Ajoutez cette ligne à [[Special:MyPage/common.js]], puis rechargez la page avec {{key press|Ctrl|Maj|R}}, ou {{key press|Cmd|Maj|R}} sur un Mac :
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/commons-sdc-coords.js');
+</syntaxhighlight>
+
+Pour le désinstaller, supprimez la ligne et rechargez la page.
+
+== Utilisation ==
+
+Quand les deux côtés divergent, l'écart se compte en kilomètres, pas en une décimale arrondie. Il n'y a donc aucun seuil à régler. Le panneau affiche la distance et c'est vous qui décidez.
+
+=== Supprimer une déclaration ===
+
+Pour retirer une déclaration erronée, utilisez le bouton de suppression de ce panneau plutôt que celui de la page.
+
+Le module des données structurées, sur la page d'un fichier, a une commande de suppression qui ne supprime rien. C'est le bogue [[phab:T313638]], confirmé depuis quatre ans et toujours pas corrigé, et c'est pour cela que [[Commons:Structured data/Reconciliation|la page communautaire de réconciliation]] finit par vous suggérer de passer votre langue d'interface à l'anglais britannique pour vous débarrasser d'une déclaration erronée.
+
+== Modifications ==
+
+C'est le wikicode qui l'emporte, et le panneau le présente en premier. SchlurcherBot écrit les données structurées '''à partir''' du wikicode, si bien qu'une correction faite seulement du côté des données structurées finit par être annulée sans bruit.
+
+Recopier le wikicode réutilise l'identifiant de la déclaration existante quand il y en a une. La déclaration est alors remplacée sur place et garde son rang et ses qualificatifs au lieu de les perdre.
+
+Chaque écriture porte la balise <code>ToolSDC</code>, ce qui rend les modifications faciles à retrouver dans vos contributions. Rien n'est écrit sans un clic.
+
+== Limites ==
+
+; Degrés, minutes et secondes
+: <code>{{tl|Location}}|42|54|44.7|N|72|43|10.1|E</code>, lu comme s'il était en degrés décimaux, donne 42, 54, une coordonnée d'apparence tout à fait plausible, à plusieurs centaines de kilomètres de la bonne. Un modèle dont les paramètres contiennent N, S, E ou W est signalé et laissé tel quel.
+; Un fichier dont les deux côtés concordent
+: Rien n'est affiché. Le silence est la bonne réponse, et il doit se traduire par une absence d'affichage, pas par un panneau vide.
+; Une valeur qui n'est pas une coordonnée
+: Une latitude au-delà des pôles ou une longitude au-delà de l'antiméridien indique un champ qui contient autre chose. La valeur est ignorée au lieu d'être écrite où que ce soit.
+
+== Signaler un problème ==
+
+Signalez un problème sur [[User talk:Wilfredor|ma page de discussion]] ou dans un [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues ticket sur GitLab]. Indiquez la page où vous étiez, ce que vous avez fait, ce que vous attendiez et ce qui s'est passé à la place. Si la console du navigateur, qui s'ouvre avec {{key press|F12}}, affiche une erreur ou la version du script, joignez-les aussi.
+
+== Voir aussi ==
+
+* [[Commons:Geocoding]], comment indiquer un lieu sur Commons

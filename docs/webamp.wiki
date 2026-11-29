@@ -1,0 +1,67 @@
+{{Languages|User:Wilfredor/webamp}}
+{{Infobox user script
+ | name = webamp
+ | desc = Play the audio files of a Commons category in a Winamp style player
+ | author = [[User:Wilfredor|Wilfredor]]
+ | status = Maintained
+ | released = 2026-04-18
+ | mainsource = User:Wilfredor/webamp.js
+ | source = [[User:Wilfredor/webamp.js]]
+ | screenshot = File:Webamp user script on Wikimedia Commons, track attribution panel.jpg
+ | screenshotsize = 300px
+ | screenshotalt = A dark panel with three lines, a link to the file page, the licence and the author of the track
+ | screenshot-caption = The panel the script draws for the track that is playing
+}}
+'''webamp''' plays the audio files that are already on Commons, without leaving the page you are on.
+
+== Installation ==
+
+Add this line to [[Special:MyPage/common.js]], then reload the page with {{key press|Ctrl|Shift|R}}, or {{key press|Cmd|Shift|R}} on a Mac:
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/webamp.js');
+</syntaxhighlight>
+
+The player lives at [[User:Wilfredor/webamp.bundle.js]] and is loaded from Commons like any other script, so opening it sends your address to nobody outside Wikimedia. It is fetched when you open the player, not when you load the page.
+
+To uninstall it, remove the line and reload the page.
+
+== Usage ==
+
+=== The Webamp menu ===
+
+It puts a '''Webamp''' menu next to ''More'' holding three actions:
+
+; 🎵 Open Webamp
+: Opens the player with whatever playlist you had last time. The playlist is kept in your browser, so it survives closing the tab.
+; 🎵 Play this category
+: Replaces the playlist with every audio file in the category you are looking at.
+; ➕ Add to playlist
+: Appends them to the playlist instead of replacing it.
+
+The last two only appear on a category that actually holds files, so the menu does not offer something that would do nothing.
+
+=== In the player ===
+
+Inside the player, the playlist ''ADD'' menu and its right click menu take more than files from disk:
+
+* '''ADD URL''' for any audio address
+* '''ADD FILE''' for a Commons file name, with or without the <code>File:</code> prefix
+* '''ADD CAT''' for a Commons category name, appending every audio file in it
+* '''This category''', the one you are on
+* any playlist from your own manifest at <code>User:YourName/webamp-playlists.json</code>
+
+=== Attribution ===
+
+For whatever is playing, the player shows what a reuser needs, which is a link to its file page, its licence and its author. A player that detaches free files from their terms is not much use on Commons, so this is drawn in the player itself rather than left behind on the page you came from.
+
+== Reporting problems ==
+
+Report a problem on [[User talk:Wilfredor|my talk page]] or as an [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue on GitLab]. Say which page you were on, what you did, what you expected and what happened instead. If the browser console, opened with {{key press|F12}}, shows an error or the version of the script, give those too.
+
+== See also ==
+
+* [[Commons:Audio]], about the audio files on Commons
+* [https://webamp.org Webamp], the open source player the script opens
+
+[[Category:User scripts by Wilfredor|webamp]]

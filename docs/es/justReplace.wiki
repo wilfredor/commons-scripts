@@ -1,0 +1,43 @@
+{{Languages|User:Wilfredor/justReplace}}
+<!-- Translated from revision {{REVID}} of the English page. Update this translation when the English page changes. -->
+{{Infobox user script
+ | name = justReplace
+ | desc = Sustituir un archivo en todos los lugares donde se usa, sin borrarlo
+ | author = [[User:Wilfredor|Wilfredor]]
+ | status = Mantenido
+ | released = 2024-07-30
+ | mainsource = User:Wilfredor/justReplace.js
+ | source = [[User:Wilfredor/justReplace.js]]
+}}
+''Esta página es una traducción de [[User:Wilfredor/justReplace|la documentación en inglés]], que es la versión de referencia.''
+
+'''justReplace''' ofrece por separado la parte de [[MediaWiki:AjaxQuickDelete.js|AjaxQuickDelete]] que sustituye archivos. Sustituye cada uso de un archivo, en todos los wikis, por otro archivo, sin pasar antes por una solicitud de borrado.
+
+== Instalación ==
+
+Añade esta línea a [[Special:MyPage/common.js]] y recarga la página con {{key press|Ctrl|Shift|R}}, o con {{key press|Cmd|Shift|R}} en un Mac:
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/justReplace.js');
+</syntaxhighlight>
+
+Necesita que el accesorio AjaxQuickDelete esté activo, porque reutiliza su cuadro de diálogo.
+
+Para desinstalarlo, borra la línea y recarga la página.
+
+== Uso ==
+
+En la página de un archivo, '''Global replace''' (reemplazo global), en el menú ''Más'', pide el archivo que debe ocupar su lugar, y luego sustituye cada uso de este archivo, en todos los wikis, por ese otro, e informa de su avance wiki por wiki.
+
+== Ediciones ==
+
+La sustitución se hace con '''tu''' cuenta en cada wiki que toca, así que las ediciones aparecen en tus contribuciones globales.
+
+== Informar de un problema ==
+
+Informa de un problema en [[User talk:Wilfredor|mi página de discusión]]. Di en qué página estabas, qué hiciste, qué esperabas y qué pasó en su lugar.
+
+== Véase también ==
+
+* [[MediaWiki:Gadget-libGlobalReplace.js|libGlobalReplace]], que hace las ediciones en los demás wikis
+* [[Help:QuickDelete]], el accesorio cuyo cuadro de diálogo usa

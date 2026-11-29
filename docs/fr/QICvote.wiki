@@ -1,0 +1,35 @@
+{{Languages|User:Wilfredor/QICvote}}
+<!-- Translated from revision {{REVID}} of the English page. Update this translation when the English page changes. -->
+{{Infobox user script
+ | name = QICvote
+ | desc = Évaluer les candidates aux images de qualité depuis la liste des candidates
+ | author = [[User:Wilfredor|Wilfredor]]
+ | status = Remplacé par le gadget du site
+ | mainsource = User:Wilfredor/QICvote.js
+ | source = [[User:Wilfredor/QICvote.js]]
+}}
+''Cette page est une traduction de [[User:Wilfredor/QICvote|la documentation en anglais]], qui fait référence.''
+
+'''QICvote''' ajoute une barre d'évaluation à [[Commons:Quality images candidates/candidate list]]. Elle comprend, à côté de chaque candidate, un sélecteur promouvoir / refuser / discuter, un filtre pour n'afficher qu'un type de proposition, un bouton pour masquer les descriptions, et un unique bouton '''Confirm reviews''' (confirmer les évaluations) qui enregistre toutes les décisions en une seule passe, section par section.
+
+La version maintenue de ce script est le gadget du site [[MediaWiki:Gadget-QICvote.js]], que vous pouvez activer dans [[Special:Preferences#mw-prefsection-gadgets|l'onglet Gadgets de vos préférences]], sans rien installer. Cette page de l'espace utilisateur est une copie plus ancienne et divergente, conservée pour référence. Utilisez plutôt le gadget.
+
+== Installation ==
+
+Ajoutez cette ligne à [[Special:MyPage/common.js]], puis rechargez la page avec {{key press|Ctrl|Maj|R}}, ou {{key press|Cmd|Maj|R}} sur un Mac :
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/QICvote.js');
+</syntaxhighlight>
+
+Pour le désinstaller, supprimez la ligne et rechargez la page.
+
+== Signaler un problème ==
+
+Cette copie n'est plus modifiée. Signalez un problème du gadget sur [[MediaWiki talk:Gadget-QICvote.js|sa page de discussion]].
+
+== Voir aussi ==
+
+* [[MediaWiki:Gadget-QICvote.js]], la version maintenue
+* [[Help:Gadget-QICvote]], sa page d'aide
+* [[Commons:Quality images candidates]]

@@ -110,6 +110,9 @@ python3 tools/deploy_script_docs.py --dry
 Credentials come from a `.creds` file that is not in this repository. Targets
 are `voter`, `nominator`, `archiver`, `batch`, `listfiles` and `subcat`.
 
+The documentation pages and their translations are the files in `docs/`, and
+`deploy_script_docs.py` writes them. CONTRIBUTING.md says how they are laid out.
+
 A `.js` page on Commons **is parsed for wikitext**, so a script that builds
 category wikitext in a string literal can end up filing itself into that
 category. A script that opens a `<nowiki>` on its first line and closes it on its last,
@@ -125,7 +128,8 @@ unclosed `<nowiki>` does not prevent any of it. Read
 What helps most is the browser console: these scripts run against a live wiki,
 and a stack trace with the line number usually names the mistake outright.
 
-Talk pages work too. Every script has one next to its documentation on Commons.
+[My talk page](https://commons.wikimedia.org/wiki/User_talk:Wilfredor) on
+Commons works too, and so does the button inside the batch uploader.
 
 ## Licence
 

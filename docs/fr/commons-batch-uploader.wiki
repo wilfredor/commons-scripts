@@ -1,0 +1,155 @@
+{{Languages|User:Wilfredor/commons-batch-uploader}}
+<!-- Translated from revision {{REVID}} of the English page. Update this translation when the English page changes. -->
+{{Infobox user script
+ | name = commons-batch-uploader
+ | desc = Décrire d'abord un lot de fichiers, puis les téléverser dans une file d'attente en arrière-plan
+ | author = [[User:Wilfredor|Wilfredor]]
+ | status = Expérimental
+ | released = 2026-08-12
+ | mainsource = User:Wilfredor/commons-batch-uploader.js
+ | source = [[User:Wilfredor/commons-batch-uploader.js]]
+ | screenshot = File:Batch upload user script on Wikimedia Commons, queue with one file.png
+ | screenshotsize = 300px
+ | screenshotalt = La page Batch upload, avec la zone Select files, les boutons Publish, Rename, Presets et Settings, et un fichier de la liste marqué Needs a description
+ | screenshot-caption = Un fichier de la liste, en attente de sa description
+}}
+''Cette page est une traduction de [[User:Wilfredor/commons-batch-uploader|la documentation en anglais]], qui fait référence.''
+
+'''commons-batch-uploader''' est une alternative à [[Special:UploadWizard]] pour les gros lots. UploadWizard, l'assistant de téléversement, transfère chaque fichier vers l'espace de stockage temporaire (« upload stash ») ''avant'' d'ouvrir l'étape « Décrire ». Avec un lot de plusieurs centaines de fichiers, il faut donc attendre devant une barre de progression avant de pouvoir saisir la moindre métadonnée.
+
+Ce script inverse cet ordre :
+
+# Choisissez les fichiers. Rien n'est encore transféré.
+# Saisissez tout de suite les métadonnées, fichier par fichier, ou en recopiant les champs d'un fichier sur tous les fichiers qui le suivent.
+# Appuyez sur '''Publish''' (publier). Une file d'attente en arrière-plan publie les fichiers un par un, dans l'ordre de la liste, et continue d'envoyer le reste du lot pendant que vous êtes encore en train de saisir.
+
+[[File:Batch upload user script on Wikimedia Commons, copying metadata down the queue.jpg|thumb|center|600px|Les métadonnées d'un fichier recopiées sur la suite de la file, avec une case à cocher par champ]]
+
+Ces quatre points sont ceux que l'outil annonce sur son propre premier écran, et ce sont les raisons de l'utiliser plutôt que [[Special:UploadWizard]] :
+
+* '''Describe first, publish when you choose.''' (Décrire d'abord, publier quand vous le décidez.) UploadWizard ne vous laisse rien saisir avant la fin du transfert de tous les fichiers. Ici, le formulaire est là dès que vous les choisissez, et rien n'arrive sur Commons tant que vous n'avez pas appuyé sur '''Publish'''.
+* '''The batch survives the tab closing.''' (Le lot survit à la fermeture de l'onglet.) La liste, les descriptions et les fichiers à moitié envoyés sont conservés dans ce navigateur. UploadWizard garde les fichiers sur le serveur pendant deux jours et perd la session avec eux.
+* '''No limit of fifty files.''' (Pas de limite de cinquante fichiers.) C'est le plafond d'UploadWizard pour toute personne qui n'a pas le droit [[Special:ListGroupRights|mass-upload]]. Ici, un lot peut être aussi long que vous le voulez.
+* '''Describe one file and copy it down the batch''' (décrire un fichier et le recopier sur le reste du lot), ou l'enregistrer comme préréglage pour le lot suivant. Les noms, les dates et les coordonnées peuvent être corrigés pour tout un groupe à la fois, avant le moindre envoi.
+
+== Installation ==
+
+Ajoutez cette ligne à [[Special:MyPage/common.js]], puis rechargez la page avec {{key press|Ctrl|Maj|R}}, ou {{key press|Cmd|Maj|R}} sur un Mac :
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/commons-batch-uploader.js');
+</syntaxhighlight>
+
+Pour le désinstaller, supprimez la ligne et rechargez la page.
+
+== Utilisation ==
+
+=== Ouvrir l'outil ===
+
+[[File:Batch upload user script on Wikimedia Commons, sidebar link.png|thumb|right|200px|Le lien dans la barre latérale, après Téléverser un fichier]]
+
+Une fois installé, l'outil est à un clic. '''Batch upload''' (téléversement par lots) se trouve juste après Téléverser un fichier dans la barre latérale, et [[Special:UploadWizard|UploadWizard]] gagne, sous son sélecteur de fichiers, un bouton '''Batch upload, describe first, upload in the background''' (téléversement par lots, décrire d'abord, téléverser en arrière-plan). Tous deux ouvrent [[Special:BlankPage/batch-upload]], la page sur laquelle l'outil travaille. Son premier écran ne demande que les fichiers. Déposez-les dans le cadre, au besoin par dossiers entiers, ou choisissez-les avec '''Select files''' (sélectionner des fichiers).
+{{clear}}
+<gallery widths="360px" heights="240px">
+File:Batch upload user script on Wikimedia Commons, button in UploadWizard.png|Le bouton sous le sélecteur de fichiers d'UploadWizard
+File:Batch upload user script on Wikimedia Commons, empty batch.png|Le premier écran, où l'on dépose des fichiers ou des dossiers entiers dans le cadre
+</gallery>
+
+=== Décrire un fichier ===
+
+[[File:Batch upload user script on Wikimedia Commons, queue with one file.png|thumb|right|400px|Un fichier de la liste, avec son nom sur Commons, son préréglage, son état d'envoi et ce qui lui manque encore]]
+
+Chaque fichier est une ligne de la liste, avec sa vignette, son nom sur Commons, le préréglage qu'il porte, s'il a déjà été envoyé, et ce qui lui manque encore pour pouvoir être publié. Le crayon ouvre son formulaire, qui demande d'abord ce qui change d'un fichier à l'autre, à savoir le nom sur Commons, la description dans autant de langues que vous voulez, les catégories, ce que le fichier dépeint, et la date, lue dans la photographie. Le modèle de description, la source, l'auteur, la licence, le lieu, les autres informations et tout autre paramètre du modèle se trouvent derrière un seul bouton à bascule, '''··· Source, author, licence, location, other information''' (source, auteur, licence, lieu, autres informations), qui reste dans l'état où vous le laissez pour tous les fichiers. '''Edit code''' (modifier le code) décrit plutôt le fichier avec le wikicode de sa page, et revenir à '''Fields''' (champs) relit cette page pour remplir les champs. '''Save as preset''' (enregistrer comme préréglage) garde les champs pour le lot suivant.
+{{clear}}
+<gallery widths="360px" heights="250px">
+File:Batch upload user script on Wikimedia Commons, form.png|Le formulaire à l'ouverture, avec ce qui change d'un fichier à l'autre
+File:Batch upload user script on Wikimedia Commons, form with every field.png|Le même formulaire avec tous les champs affichés
+</gallery>
+
+Chaque ligne demande les quatre éléments qui changent d'un fichier à l'autre, avec la légende sous la description et ce que le fichier dépeint sous les catégories. Le reste (source, auteur, licence, lieu et autres informations) se trouve derrière un seul bouton à bascule, dont l'état est mémorisé pour toutes les lignes et tous les lots ; un champ dont vous avez eu besoin une fois reste donc affiché ensuite.
+
+=== Décrire un lot fait de petits lots ===
+
+Une séance photo porte rarement sur un seul sujet. L'outil est conçu pour une file d'attente faite de plusieurs petits lots à la fois, comme plusieurs personnes photographiées lors d'un même événement, et il propose plusieurs choses pour ce cas :
+
+* '''Recopier les champs d'un fichier''' sur les fichiers qui le suivent ou sur ceux que vous avez cochés, en choisissant quels champs sont recopiés. Le bouton de copie de la ligne ouvre, sous cette ligne, le panneau qui copie depuis ce fichier, et c'est dans ce panneau que l'on choisit les fichiers de destination. Avec un seul fichier dans la liste, ou à côté d'un fichier qui n'a encore rien à copier, il n'y a pas de bouton. « None » (aucun) décoche d'un coup toutes les cases des champs quand un seul champ doit être recopié, et la sélection que vous laissez reste en place à la prochaine ouverture du panneau. Le même panneau peut aussi enregistrer ces champs comme préréglage au lieu de les copier, avec '''Save as preset'''.
+* '''Les catégories que cette file utilise déjà''' apparaissent sous forme de boutons sous le champ '''Categories''', les plus récemment utilisées en premier. On ne peut rien coller dans un champ de catégorie ; sans ces boutons, nommer les trois mêmes personnes tout au long d'une séance obligerait à retaper chaque nom pour chaque photographie. L'idée vient de [[User:RoyZuo/WizardCat.js|WizardCat]], de [[User:RoyZuo|RoyZuo]].
+* '''Ne publier que les fichiers cochés'''. Quand des fichiers sont cochés, le bouton '''Publish''' porte sur ces fichiers et l'indique, « Publish 3 ticked files » (publier les 3 fichiers cochés). Seuls ceux-là partent, la file reste en attente, et vous pouvez continuer sans risque à travailler sur les fichiers que vous n'avez pas encore corrigés.
+* '''Nommer toute une série à partir d'un motif''', avec '''Rename''' (renommer). Cochez les photographies, ou appuyez d'abord sur Rename et il vous les demandera, tapez le nom une seule fois, et elles sont numérotées dans l'ordre de la liste. Ainsi, « Wien » sur douze fichiers donne « Wien 01.jpg » à « Wien 12.jpg ». Un '''#''' dans le motif indique où va le numéro, et le nombre de # que vous tapez fixe le nombre minimal de chiffres ; « Wien ## 2023-12-14 » donne donc « Wien 01 2023-12-14.jpg ». Une série de plus de quatre-vingt-dix-neuf fichiers reçoit quand même le troisième chiffre dont elle a besoin pour le tri. Chaque fichier garde sa propre extension, si bien qu'un lot de photographies qui contient une vidéo donne le bon résultat. Une fois nommés, les fichiers sont décochés, et Publish recommence à envoyer toute la liste dans l'ordre. Le bouton à côté de la corbeille, au-dessus de la liste, replie tous les fichiers ouverts, ce qui permet de cocher plus facilement la série suivante.
+* '''Un préréglage par fichier''', depuis l'étiquette à côté de son nom. L'étiquette indique quel préréglage porte ce fichier, et un clic dessus propose les autres, sous cette ligne ; donner un préréglage à un fichier dans une file de trois cents ne demande donc pas de le faire glisser à travers toute la liste. On peut toujours glisser un préréglage sur un fichier, et cliquer sur l'un d'eux dans la barre l'applique à tous les fichiers cochés.
+
+=== Préréglages ===
+
+[[File:Batch upload user script on Wikimedia Commons, new preset.png|thumb|right|320px|Un nouveau préréglage, avec son nom et les champs qu'il donne à un fichier]]
+
+Un préréglage est un ensemble de métadonnées qui porte un nom, comme « Museo Alejandro Otero » ou « Livre numérisé, PD-old », pour les fichiers d'un même sujet. '''Presets…''' (préréglages) les liste et en crée de nouveaux. Un préréglage peut contenir le modèle de description, une description et sa langue, des catégories, la source, l'auteur, la licence, le lieu, la date et les autres informations. Le préréglage marqué Default (par défaut) est celui avec lequel démarre chaque nouveau fichier. On donne un préréglage à un fichier depuis l'étiquette à côté de son nom ou en le glissant sur le fichier, et à tous les fichiers cochés depuis la barre. Les préréglages sont conservés sur <code>User:''you''/commons-batch-uploader-presets.json</code>.
+{{clear}}
+
+=== Vidéos ===
+
+Commons n'accepte la vidéo qu'en WebM, Ogg ou MPEG. Le .mov d'un téléphone et le .mp4 de la plupart des appareils photo sont donc refusés, ici comme dans [[Special:UploadWizard|UploadWizard]]. L'outil les écarte de la liste et indique lesquels il a écartés, plutôt que d'envoyer des fichiers que Commons refuserait à la fin.
+
+[https://video2commons.toolforge.org/ video2commons] convertit une telle vidéo sur ses propres serveurs, depuis sa propre page, un fichier à la fois. La même conversion peut se faire sur votre ordinateur, pour tout un dossier à la fois, avec [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/tools/video_to_webm.py video_to_webm.py]. Il faut Python 3 et ffmpeg ; sur un Mac, <code>brew install ffmpeg</code> installe tout ce qu'il utilise.
+
+<syntaxhighlight lang="bash">
+python3 video_to_webm.py --dry ~/Movies/Trip    # what it would do
+python3 video_to_webm.py ~/Movies/Trip
+</syntaxhighlight>
+
+* Il reprend les réglages de video2commons, soit AV1 et Opus en WebM, ou VP9 avec <code>--vp9</code>. Un flux qui est déjà dans un format libre est copié au lieu d'être converti de nouveau.
+* Chaque WebM est écrit à côté de son original, sous le même nom, et rien n'est téléversé ni supprimé. Il garde la date du fichier original et les métadonnées écrites par le téléphone, si bien que l'outil en tire les champs '''Date''' et '''Camera location''' (lieu de prise de vue), comme il le fait avec les données EXIF d'une photographie. La date qu'enregistre un iPhone est le moment où il a commencé à filmer, à l'heure locale.
+* Ajoutez ensuite les fichiers WebM, ou de nouveau le dossier entier. Une vidéo qui a son WebM à côté d'elle n'est pas signalée.
+* La seconde ou les deux secondes de vidéo qu'un iPhone conserve à côté de la photographie d'une Live Photo, un .mov qui porte le nom d'une photographie, sont écartées, par l'outil comme par le convertisseur ; <code>--live-photos</code> les convertit aussi.
+* Vider le champ '''Camera location''' d'une vidéo empêche le lieu d'apparaître sur la page du fichier, mais le WebM le porte encore dans ses métadonnées, comme une photographie le porte dans ses données EXIF. Pour l'exclure aussi du fichier, convertissez avec <code>--no-location</code>.
+* La liste des sujets proches sans image n'est pas proposée pour une vidéo, car sur Wikidata un élément a pour image une photo, pas une vidéo.
+* Une vidéo filmée en HDR, comme le font par défaut les iPhone récents, reste en HDR, comme avec video2commons. Les copies que Commons produit pour la lecture d'une vidéo ne sont pas converties en couleurs ordinaires ; elle peut donc paraître terne dans le lecteur et dans sa vignette.
+
+=== Publication ===
+
+* Rien n'est publié tant que vous n'avez pas appuyé sur '''Publish'''. Les fichiers sont téléversés dans votre espace de stockage temporaire, qui est privé, dès leur ajout, sauf si les paramètres disent le contraire, et l'onglet '''Edit code''' (modifier le code) d'un fichier montre exactement ce qui sera publié, sans rien changer tant que vous n'y tapez rien.
+* Les fichiers sont publiés dans l'ordre de la liste. C'est l'ordre dans lequel ils apparaissent dans la liste de vos téléversements et dans la liste de suivi des autres, et rien ne permet de le rétablir après coup. Un seul fichier part à la fois, du haut de la liste vers le bas. Un fichier qui attend une intervention humaine, faute de description ou parce que Commons refuse son nom, est sauté au lieu d'être attendu, et le fichier que la file attend ''réellement'' l'indique sur sa propre ligne. '''Order of publishing''' (ordre de publication), dans les paramètres, peut au contraire arrêter la publication à un tel fichier, ce qui garde l'ordre d'un lot que vous surveillez, ou publier trois fichiers à la fois dans n'importe quel ordre. À la fin d'un lot, la notification indique combien de fichiers n'ont pas été publiés et les montre.
+* Un fichier peut être '''mis en pause''' avec le bouton pause de sa ligne, ou plusieurs avec celui qui se trouve à côté de la corbeille, au-dessus de la liste, qui agit sur les fichiers cochés. Un fichier en pause est laissé pour plus tard. Il n'est pas publié, le reste de la file continue sans lui, et ses octets sont tout de même téléversés dans l'espace de stockage temporaire. '''Resume''' (reprendre) le laisse repartir. Les boutons pause et corbeille d'une ligne apparaissent quand le pointeur ou le clavier est sur cette ligne, et toujours sur un écran tactile.
+* Les avertissements ne sont ''pas'' supprimés. Un doublon, ou un nom déjà pris, est signalé avant la publication du fichier, avec un bouton « Publish anyway » (publier quand même).
+* Les noms de destination sont vérifiés auprès de Commons avant tout envoi. Un nom déjà pris est donc connu avant le téléversement, et non après.
+
+=== Fermer l'onglet ===
+
+Tout ce que vous avez saisi est conservé dans ce navigateur. Si l'onglet est fermé, si le navigateur plante ou si la connexion est coupée, rouvrir l'outil fait revenir la liste et toutes les descriptions qu'elle contient. Les fichiers eux-mêmes ne sont ''pas'' conservés, car un lot pèse facilement plusieurs gigaoctets. Un dossier glissé sur le panneau est mémorisé, et ses fichiers sont retrouvés d'eux-mêmes la fois suivante ; les fichiers choisis un par un sont rapprochés de leurs métadonnées grâce à leur nom, leur taille et leur date de modification, et la barre du haut propose de les retrouver dans un dossier en une seule boîte de dialogue, au lieu de vous redemander trois cents fichiers.
+
+== Modifications ==
+
+* Une fois publié, un fichier reçoit une légende dans chaque langue de sa description. La légende est la première ligne de la description, en entier si elle tient dans les 250 caractères qu'une légende peut contenir, et sinon coupée à la fin de sa première phrase ou à une virgule. Une ligne qui ne fait que citer un panneau ou une inscription est lue avec la ligne suivante. Le champ '''Caption''' (légende) affiche chaque légende avant la publication, et ce que vous y tapez est ce que le fichier reçoit. Si la légende devait contenir un modèle qui affiche plus que de simples mots, comme le nom d'un élément Wikidata, aucune n'est créée tant que vous n'en tapez pas une. Une page écrite à la main, et une nouvelle version d'un fichier déjà présent sur Commons, n'en reçoivent pas. Les légendes sont enregistrées depuis la page d'où les fichiers ont été publiés. Si cette page a été fermée avant, ou si Commons les a refusées, le fichier reste dans la liste avec un bouton '''Save the captions''' (enregistrer les légendes). Une légende que quelqu'un a ajoutée au fichier entre-temps est laissée telle quelle. Comme toutes les données structurées de Commons, une légende est publiée sous CC0, et Settings permet de désactiver les légendes.
+* Le champ '''Depicts''', sous les catégories, indique ce que montre le fichier, sous forme d'éléments Wikidata. Tapez dedans pour chercher dans Wikidata, ou cliquez sur l'un des sujets que suggèrent les catégories du fichier, qui ne sont jamais ajoutés d'eux-mêmes. L'étoile marque le sujet principal, que Commons appelle « important ». Ce qu'un fichier dépeint peut être recopié sur les fichiers qui le suivent, depuis une case qui est décochée au départ, car cette donnée ne concerne qu'une photographie, et les préréglages ne le transportent pas. Il est enregistré avec les légendes, dans la même modification, une fois le fichier publié, y compris quand les légendes sont désactivées. Une nouvelle version d'un fichier déjà présent sur Commons garde ce qu'il dépeint, et Settings permet de désactiver ce champ.
+* Les coordonnées tapées dans le champ '''Camera location''' sont écrites dans le JPEG lui-même, en plus d'être inscrites sur la page du fichier, quand la photographie indique autre chose ou n'en contient pas. Le champ le signale avant que cela se produise, et rien d'autre n'est modifié dans le fichier.
+
+== Paramètres ==
+
+[[File:Batch upload user script on Wikimedia Commons, settings in four cards.png|thumb|center|800px|Les quatre volets des paramètres, avec le reste replié sous More settings]]
+
+'''Settings''' (paramètres) ouvre quatre volets et une section repliée :
+
+* '''Your metadata presets''' (vos préréglages de métadonnées) : les préréglages, le choix de celui qui sert de Default, la création d'un nouveau préréglage, ou l'ensemble en JSON, et la langue dans laquelle commence une description, qui est celle du préréglage Default et suit votre langue d'interface quand elle est laissée vide.
+* '''Your licence templates''' (vos modèles de licence) : ce que propose le champ de licence. Vous pouvez renommer ou retirer ceux qui sont fournis avec l'outil, celui qui est marqué Default est la licence que reçoit un nouveau fichier, et « Another template… » (un autre modèle) reste toujours là, pour une licence qui n'est pas dans la liste.
+* '''What you want to see''' (ce que vous voulez voir) : les catégories que ce lot utilise déjà, sous forme de boutons ; les descriptions par ordre alphabétique de langue ; une légende dans chaque langue, tirée de la description ; le champ Depicts (dépeint) ; et les sujets proches sans image.
+* '''Publishing''' (publication) : l'ordre de publication, et le retrait des fichiers de la liste une fois publiés.
+* '''More settings''' (plus de paramètres), repliée : le thème ; l'affichage permanent ou non de la source, de l'auteur, de la licence et du reste ; un journal continu de tout ce que fait l'outil ; la quantité envoyée par requête ; l'envoi des fichiers dès leur ajout ; la conservation d'une copie des fichiers dans ce navigateur ; et ces paramètres en JSON.
+
+[[File:Batch upload user script on Wikimedia Commons, request size setting.png|thumb|right|300px|La quantité à envoyer par requête]]
+
+Envoyer jusqu'à 32 Mo à la fois est le plus rapide, mais un échec en cours de route oblige à renvoyer davantage, si bien que sur une connexion instable, mieux vaut 10 Mo ou 5 Mo. Envoyer les fichiers dès leur ajout les place, avant qu'ils soient décrits, dans votre propre espace de stockage temporaire sur Commons, visible de vous seul. Rien n'est publié pour autant, et un fichier déjà envoyé n'a plus jamais besoin d'être retrouvé sur cet ordinateur. Conserver une copie dans ce navigateur permet à un lot de continuer après la fermeture de l'onglet ou l'arrêt de l'ordinateur ; chaque copie est supprimée dès que son fichier est publié, et l'outil n'utilise jamais plus de la moitié de l'espace que le navigateur met à sa disposition.
+
+Les paramètres sont conservés en JSON sur <code>User:''you''/commons-batch-uploader-settings.json</code>, page qu'ouvre le bouton '''Edit this page as JSON''' (modifier cette page en JSON).
+{{clear}}
+
+== Limites ==
+
+L'onglet doit rester ouvert pendant que la file tourne. Un script utilisateur ne peut pas téléverser en arrière-plan.
+
+== Signaler un problème ==
+
+Utilisez '''Report a problem or an idea''' (signaler un problème ou une idée), au bas de l'outil. Il publie une nouvelle section sur [[User talk:Wilfredor/commons-batch-uploader]], signée par vous, avec la version de l'outil et son journal repliés en dessous. Le journal contient les noms de vos fichiers. Vous pouvez aussi écrire directement sur cette page, ou ouvrir un [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues ticket sur GitLab].
+
+== Voir aussi ==
+
+* [[User:Wilfredor/commons-batch-uploader/Changelog]], les changements que vous pouvez remarquer dans chaque version, du plus récent au plus ancien
+* [[Special:UploadWizard]], le formulaire de téléversement de Commons

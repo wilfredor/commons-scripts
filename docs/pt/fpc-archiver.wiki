@@ -1,0 +1,89 @@
+{{Languages|User:Wilfredor/fpc-archiver}}
+<!-- Translated from revision {{REVID}} of the English page. Update this translation when the English page changes. -->
+{{Infobox user script
+ | name = fpc-archiver
+ | desc = Encerrar e arquivar as candidaturas a imagem destacada a partir da página de candidatas
+ | author = [[User:Wilfredor|Wilfredor]]
+ | status = Mantido
+ | released = 2026-05-23
+ | mainsource = User:Wilfredor/fpc-archiver.js
+ | source = [[User:Wilfredor/fpc-archiver.js]]
+ | screenshot = File:FPC archiver user script on Wikimedia Commons, toolbar.jpg
+ | screenshotsize = 300px
+ | screenshotalt = A barra do archiver no topo de uma página de candidatas, com o botão Auto-close ready, a caixa Dry-run e a lista recolhida das indicações com poucas avaliações
+ | screenshot-caption = A barra do archiver numa página de candidatas, com quantas indicações estão prontas para encerrar, um aviso para as indicações com poucas avaliações e a chave de simulação (dry run), que vem ligada por padrão.
+}}
+''Esta página é uma tradução da [[User:Wilfredor/fpc-archiver|documentação em inglês]], que é a versão de referência.''
+
+O '''fpc-archiver''' é um script de usuário que roda no navegador, feito para quem participa das [[Commons:Featured picture candidates|candidatas a imagem destacada]] (FPC) e para quem avalia as candidatas. Ele acrescenta um botão '''Close…''' (encerrar) ao título de cada indicação e, depois que a predefinição de resultado é gravada, executa o '''procedimento de arquivamento''' completo, com nove etapas (o trabalho que o [[User:FPCBot|FPCBot]] faz nas suas execuções, três vezes por dia), ''na mesma sessão do navegador em que a indicação foi encerrada''. Cada etapa lê a página antes e é pulada se já tiver sido feita, então a convivência com o FPCBot é segura e não gera edições duplicadas. Além do encerramento, ele confere cada voto segundo as regras de votação, sinaliza os proponentes que passaram do limite de duas indicações (regra 11) e lista as indicações abertas que correm o risco de fracassar por falta de avaliações.
+
+== Instalação ==
+
+Adicione esta linha à página [[Special:MyPage/common.js]] e recarregue a página com {{key press|Ctrl|Shift|R}}, ou {{key press|Cmd|Shift|R}} no Mac:
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/fpc-archiver.js');
+</syntaxhighlight>
+
+Para desinstalar, apague a linha e recarregue a página.
+
+== Uso ==
+
+=== Encerramento e arquivamento ===
+
+* '''Botão Close''' no título de cada indicação. O painel de encerramento mostra a sua contagem ao lado da contagem não revisada do FPCBot (com qualquer diferença destacada em vermelho) e uma prévia ao vivo da predefinição {{tl|FPC-results-reviewed}} que será gravada.
+* '''Botão Confirm''' (confirmar) nas indicações que o FPCBot contou e deixou aguardando revisão ({{tl|FPC-results-unreviewed}}). Antes de gravar qualquer coisa, ele confere os votantes como faz um encerramento. Quando os votos que contam são diferentes da contagem do FPCBot, o painel lista o motivo (um voto contado duas vezes, um voto dado depois do período de votação, uma conta que ainda não podia votar, uma conta bloqueada por uso de fantoches) e oferece encerrar com a contagem conferida. Você ainda pode confirmar a contagem do FPCBot. Caso contrário, um clique transforma o resultado do bot numa {{tl|FPC-results-reviewed}} assinada e executa o procedimento de arquivamento.
+* '''Botão Archive''' (arquivar, em âmbar 🗂), que aparece nas indicações que já têm uma predefinição de resultado mas ainda estão na lista de candidatas (por exemplo, encerradas por outro avaliador, ou por você numa sessão anterior). Um clique conclui o procedimento de arquivamento.
+* '''Lista de progresso'''. Assim que a edição de encerramento é salva, o formulário, a prévia e a barra Apply (aplicar) somem e uma lista de etapas em sequência toma o lugar deles, marcando cada etapa posterior ao encerramento com um ✓ à medida que ela termina. A mesma lista aparece quando você clica em '''Archive''' numa indicação já encerrada.
+* Nove etapas posteriores ao encerramento são executadas em sequência:
+*# Acrescentar ao fim de [[Commons:Featured pictures, list]]
+*# Acrescentar à página da galeria (trata as âncoras de subseção e, quando não dá, usa a seção Unsorted)
+*# Acrescentar {{tl|Assessments}} a cada arquivo promovido
+*# Acrescentar a entrada do arquivo cronológico
+*# Avisar o proponente na página de discussão dele
+*# Avisar quem carregou e quem criou a imagem (etapa pulada se for o próprio proponente)
+*# Acrescentar as categorias de arquivamento à subpágina da indicação
+*# Acrescentar ao fim do registro mensal (que passa sozinho para uma nova parte a cada 100 entradas)
+*# Remover a transclusão da lista de candidatas
+* Nas indicações com várias imagens (alternativas), o painel de encerramento mostra uma lista suspensa '''Selected alternative''' (alternativa selecionada) para você escolher a vencedora, e as etapas de promoção usam o arquivo escolhido.
+* Os '''pedidos de remoção do destaque''' também são encerrados e confirmados, com a sua própria predefinição, {{tl|FPC-delist-results-reviewed}}, e com ", delisted" ou ", not delisted" (destaque removido ou mantido) no fim do título, como o [[User:FPCBot|FPCBot]] escreve. O painel oferece só esses dois resultados e nenhuma galeria, e conta Delist (remover) e Keep (manter) como conta Support (apoio) e Oppose (oposição). Depois que o resultado é salvo, o FPCBot arquiva o pedido na execução seguinte. Ele tira uma imagem que perdeu o destaque da lista de FPs recentes, das galerias dela e de {{tl|Assessments}}, e move a indicação para o registro. Um pedido de remover e substituir e um pedido de remoção retirado ficam para uma pessoa decidir, como o FPCBot também deixa.
+
+=== Proteções ===
+
+* '''Aviso de diferença na contagem'''. Quando a contagem não revisada do FPCBot é diferente da recontagem do script (o que é comum quando há um {{tl|o}} num subtópico que o bot não viu), o painel destaca a diferença em vermelho e grava a contagem do script.
+* '''Os votos que não contam são riscados''', com o motivo, quando você encerra. São os votos dados depois do período de votação ou abaixo da predefinição de resultado, os votos sem assinatura, os votos anteriores de quem votou mais de uma vez (vale o último) e os votos de contas que, no momento do voto, ainda não tinham 10 dias e 100 edições fora das páginas de usuário e de discussão ([[Commons:Featured picture candidates/rules#General rules|regra 4]]; o proponente sempre pode votar na própria indicação). Só a predefinição do voto é riscada, onde quer que esteja na linha, e a assinatura de quem votou fica.
+* '''Votos de contas bloqueadas ou travadas'''. Os votos de contas bloqueadas por uso de fantoches ou travadas globalmente aparecem no painel de encerramento com uma caixa ''Count these votes anyway'' (contar estes votos mesmo assim). Se a caixa ficar desmarcada, eles são riscados com o motivo. O encerramento em lote deixa uma indicação assim aberta para você decidir.
+* '''Dois votos numa linha'''. Um voto colado logo depois da assinatura de outro votante é lido como um voto à parte, então não se perde nem é atribuído à pessoa errada.
+* '''Interrupção prévia''' num encerramento como destacada sem <code>gallery=</code>, em indicações com várias alternativas sem <code>alternative=</code> e quando há várias predefinições {{tl|FPC-results-reviewed}} na mesma indicação.
+* '''Nova tentativa em erros temporários''' (conflito de edição, limite de requisições, 503, badtoken), com espera exponencial. Interrompe tudo em <code>assertuserfailed</code>, para que uma sessão sem login nunca grave de forma anônima.
+* '''Registro de encerramentos pendentes''' no <code>localStorage</code>. Se você fechar a aba no meio da sequência, as etapas posteriores ao encerramento terminam na próxima vez que a página carregar.
+* Respeita {{tl|bots|deny=…}} / {{tl|nobots}} nas páginas de discussão.
+* '''Esconde o botão Close''' nas indicações que já têm qualquer predefinição de resultado ({{tl|FPC-results-reviewed}} ou {{tl|FPC-results-unreviewed}}), para que uma indicação encerrada não seja encerrada de novo por acidente.
+
+=== Regra 11 na página de candidatas ===
+
+Quando um proponente tem mais de duas indicações normais abertas, ou mais de dois pedidos de remoção do destaque, que têm um limite próprio, as indicações acima do limite levam uma etiqueta '''⚠ over 2-nom limit''' (acima do limite de 2 indicações). Clicar nela lista as duas que preenchem a cota e oferece acrescentar {{tl|FPD}} à indicação em excesso, com uma única edição assinada por você, depois de uma confirmação. Impedir uma terceira indicação antes que ela seja salva é tarefa do [[User:Wilfredor/commons-nominator/pt|commons-nominator]].
+
+=== Página mais limpa ===
+
+* Esconde o texto padrão prolixo "Voting period ends on…" + "Voters must check…" + "Visit the nomination page", que se repete embaixo do título de cada indicação.
+* Coloca a introdução da página (regras, avisos formais, links) num bloco <code>&lt;details&gt;</code> recolhido. O estado aberto ou fechado fica guardado no <code>localStorage</code>.
+
+=== Outros recursos ===
+
+* Cache de elegibilidade dos votantes (uma página JSON por usuário). O momento em que cada votante passou a cumprir a regra de votação é consultado uma vez e guardado, então cada voto é julgado na data em que foi dado, sem consultar a wiki de novo. Contas com pelo menos 1.000 edições, registradas pelo menos um ano antes do voto, não são consultadas.
+* Etiquetas de padrão da discussão embaixo do título de cada indicação, que sinalizam um proponente estreante, apoios condicionais pendentes, questões de licença ou de direitos autorais pendentes e votos contra que citam política em vez da imagem.
+* '''Lista de indicações com poucas avaliações''' no topo da página, com as indicações abertas sem oposição que ainda não chegaram a sete apoios, primeiro as que têm menos tempo restante. Ela é só de leitura e lista as indicações de todo mundo, nunca só as suas.
+* Etiqueta '''Your stats''' (suas estatísticas) na barra superior, com as suas indicações do último ano e como terminaram, e quantos votos você deu nas indicações de outras pessoas.
+* '''Notas na imagem''' na própria página de candidatas. As caixas {{tl|ImageNote}} de cada indicação são desenhadas sobre a imagem dela, e arrastar sobre a imagem acrescenta uma nota, que é salva na subpágina da indicação.
+
+== Relatar um problema ==
+
+Relate um problema na [[User talk:Wilfredor|minha página de discussão]] ou numa [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue no GitLab]. Diga em que página você estava, o que fez, o que esperava e o que aconteceu no lugar. Se o console do navegador, que abre com {{key press|F12}}, mostrar um erro ou a versão do script, inclua isso também.
+
+== Ver também ==
+
+* O painel de EXIF e de prontidão e a lupa de zoom fazem parte do [[User:Wilfredor/fpc-voter/pt|fpc-voter]].
+* A caixa de diálogo para indicar como FP nas páginas dos arquivos faz parte do [[User:Wilfredor/commons-nominator/pt|commons-nominator]], com a verificação da regra 11 que impede uma terceira indicação antes que a subpágina dela seja salva.
+* [[Commons:Featured picture candidates/rules]], as regras que o script aplica
+* [[User:FPCBot]], o bot que o script reproduz localmente

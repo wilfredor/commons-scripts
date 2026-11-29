@@ -1,0 +1,35 @@
+{{Languages|User:Wilfredor/QICvote}}
+<!-- Translated from revision {{REVID}} of the English page. Update this translation when the English page changes. -->
+{{Infobox user script
+ | name = QICvote
+ | desc = Avaliar as candidatas a imagem de qualidade a partir da lista de candidatas
+ | author = [[User:Wilfredor|Wilfredor]]
+ | status = Substituído pelo gadget do site
+ | mainsource = User:Wilfredor/QICvote.js
+ | source = [[User:Wilfredor/QICvote.js]]
+}}
+''Esta página é uma tradução da [[User:Wilfredor/QICvote|documentação em inglês]], que é a versão de referência.''
+
+O '''QICvote''' acrescenta uma barra de avaliação a [[Commons:Quality images candidates/candidate list]]. Ao lado de cada candidata aparece um seletor promover / recusar / discutir, e a barra traz um filtro para mostrar só um tipo de indicação, uma opção para esconder as descrições e um único botão '''Confirm reviews''' (confirmar as avaliações), que grava todas as decisões de uma vez, seção por seção.
+
+A versão mantida deste script é o gadget do site [[MediaWiki:Gadget-QICvote.js]], que pode ser ativado nas [[Special:Preferences#mw-prefsection-gadgets|suas preferências de gadgets]], sem instalar nada. Esta página no espaço de usuário é uma cópia mais antiga, que já se afastou do gadget, e foi mantida para consulta. Prefira o gadget.
+
+== Instalação ==
+
+Adicione esta linha à página [[Special:MyPage/common.js]] e recarregue a página com {{key press|Ctrl|Shift|R}}, ou {{key press|Cmd|Shift|R}} no Mac:
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/QICvote.js');
+</syntaxhighlight>
+
+Para desinstalar, apague a linha e recarregue a página.
+
+== Relatar um problema ==
+
+Esta cópia não é mais alterada. Relate um problema do gadget na [[MediaWiki talk:Gadget-QICvote.js|página de discussão dele]].
+
+== Ver também ==
+
+* [[MediaWiki:Gadget-QICvote.js]], a versão mantida
+* [[Help:Gadget-QICvote]], a página de ajuda dele
+* [[Commons:Quality images candidates]]

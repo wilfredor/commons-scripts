@@ -1,0 +1,77 @@
+{{Languages|User:Wilfredor/commons-subcat-overlap}}
+<!-- Translated from revision {{REVID}} of the English page. Update this translation when the English page changes. -->
+{{Infobox user script
+ | name = commons-subcat-overlap
+ | desc = Montrer quels fichiers d'une catégorie se trouvent aussi dans une catégorie située en dessous
+ | author = [[User:Wilfredor|Wilfredor]]
+ | status = Maintenu
+ | released = 2026-09-04
+ | mainsource = User:Wilfredor/commons-subcat-overlap.js
+ | source = [[User:Wilfredor/commons-subcat-overlap.js]]
+}}
+''Cette page est une traduction de [[User:Wilfredor/commons-subcat-overlap|la documentation en anglais]], qui fait référence.''
+
+'''commons-subcat-overlap''' montre, sur une page de catégorie, quels fichiers placés directement dans la catégorie se trouvent aussi dans une catégorie située en dessous, et par quel chemin.
+
+Une page de catégorie liste les fichiers qu'elle contient et, à part, les sous-catégories qui se trouvent en dessous. Elle ne montre jamais ce que les deux ont en commun, et pour le trouver à la main, il faut ouvrir chaque sous-catégorie et comparer les listes.
+
+== Installation ==
+
+Ajoutez cette ligne à [[Special:MyPage/common.js]], puis rechargez la page avec {{key press|Ctrl|Maj|R}}, ou {{key press|Cmd|Maj|R}} sur un Mac :
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/commons-subcat-overlap.js');
+</syntaxhighlight>
+
+Pour le désinstaller, supprimez la ligne et rechargez la page.
+
+== Utilisation ==
+
+* '''Aucun bouton à presser.''' La page est lue dès son ouverture et les marques sont là dès votre arrivée. Une catégorie qui a plus de cent sous-catégories attend au contraire, et la lecture se lance d'un clic sur un mot de la ligne, car le coût augmente avec la largeur de l'arborescence.
+* '''Une ligne''' juste au-dessus des fichiers, sous le titre ''Médias dans la catégorie'', avec une barre qui s'anime pendant la lecture. Le script regarde un niveau plus bas, là où se trouve presque tout le recouvrement.
+* '''Il lit les fichiers que la page affiche.''' Une catégorie de neuf mille fichiers s'affiche par pages de deux cents, et chaque page est lue à son ouverture. Chaque résultat est donc sous vos yeux, et non sur une page où vous n'êtes pas.
+* La ligne indique combien de fichiers ont été lus, combien se trouvent aussi plus bas, et combien de ceux-là rien n'explique. Tout le reste est sur les vignettes.
+* La réponse est écrite '''sur les vignettes mêmes de la page de catégorie'''. La place d'une photographie dans les deux catégories dépend de ce qu'elle montre, le résultat doit donc vous parvenir là où se trouve l'image. Une vignette marquée indique où le fichier se trouve aussi, soit une sous-catégorie nommée directement, soit un nombre qui s'ouvre sur la liste, et pourquoi il a été interprété ainsi. Il n'y a de liste de résultats nulle part, car une liste à côté des vignettes répéterait les mêmes résultats avec un défilement entre les deux.
+* Une étiquette sur les groupes dont la sous-catégorie porte {{tl|Non-diffusing subcategory}}, qui dit explicitement que son contenu se trouve aussi dans la catégorie parente, et une étiquette sur les groupes qui ne contiennent qu'un seul fichier.
+* '''Le nombre d'endroits où chaque fichier se trouve plus bas''', sur le fichier lui-même. Une photographie présente dans cinq sous-catégories est presque toujours une vue d'ensemble, une rue avec cinq bâtiments ou un groupe de cinq personnes, alors que pour une photographie présente dans une seule, c'est peut-être la catégorie parente qui n'a plus rien à dire.
+
+=== Groupes ===
+
+Les résultats sont regroupés selon la relation entre les deux catégories au lieu d'être listés fichier par fichier. Une sous-catégorie consacrée à un bâtiment de la même rue produit des dizaines de résultats qui sont tous le même résultat, et les lire un à un noie les rares qui ne le sont pas. C'est la relation qui ne concerne qu'un seul fichier qui mérite qu'on s'y arrête.
+
+=== Lecture des marques ===
+
+L'arborescence des catégories peut dire qu'un fichier est dans une catégorie et plus bas. Elle ne peut pas dire si c'est justifié, car cela dépend de ce que montre la photographie. L'outil sépare donc les résultats que quelque chose explique de ceux que rien n'explique encore, et indique lesquels sont lesquels.
+
+Deux de ces explications sont fournies avec la lecture. Un fichier qui se trouve plus bas à plusieurs endroits à la fois est presque toujours une vue d'ensemble, une rue avec cinq bâtiments ou un groupe de cinq personnes. Un fichier dont le nom même porte le sujet de cette catégorie est un fichier consacré à cette catégorie.
+
+La troisième explication est proposée plutôt que lancée d'office, sur les fichiers qui restent, car elle coûte une requête par fichier. Elle lit leur historique et cherche si cette catégorie a été ajoutée dans la même modification que celle du dessous, si elle a été ajoutée après, ou si elle était là en premier et que le fichier a été classé plus bas ensuite. Seul ce dernier cas ressemble à un oubli, et c'est lui qui reçoit une bordure à part. Un fichier pour lequel quelqu'un a pris une décision ne se signale plus ; un fichier dont l'historique ne dit rien garde la bordure qu'il avait.
+
+'''Tout tient dans les bordures.''' Une bordure pâle signifie que quelque chose explique ce fichier, ambre que rien ne l'explique encore, rouge que cette catégorie était là en premier et que le fichier a été classé plus bas ensuite. Au survol, l'explication s'affiche en toutes lettres.
+
+La règle de surcatégorisation exempte elle-même les catégories marquées {{tl|User category}}, et le panneau l'indique au lieu de lister des résultats.
+
+Rien de tout cela n'est un verdict. Chaque marque indique pourquoi le fichier a été interprété ainsi, et quand rien n'explique un fichier, l'outil n'en dit rien au lieu de le déclarer fautif.
+
+== Paramètres ==
+
+Deux lignes dans [[Special:MyPage/common.js]] changent ce qu'il fait de lui-même :
+
+* Avec <code>window.commonsSubcatOverlapAuto = false;</code>, toutes les catégories attendent un clic sur le mot de la ligne, et pas seulement celles qui ont plus de cent sous-catégories.
+* <code>window.commonsSubcatOverlapDepth = 2;</code> regarde deux niveaux plus bas au lieu d'un.
+
+== Limites ==
+
+Il '''ne modifie jamais rien'''. Aucune page n'est écrite, aucune catégorie de maintenance n'est ajoutée, aucune page de tâches en attente n'est créée et rien n'est mis en file pour qui que ce soit. Le résultat vit dans l'onglet du navigateur et disparaît avec lui.
+
+C'est voulu. Qu'un fichier soit à la fois dans une catégorie et plus bas décrit l'arborescence, ce n'est pas une faute. Une photographie peut avoir sa place à la fois dans une rue et dans un bâtiment de cette rue, et une photo de groupe à la fois dans la catégorie du groupe et dans celle d'une des personnes qui en font partie. Savoir si un fichier donné est redondant dépend de ce qu'il montre, et cela ne figure pas dans l'arborescence des catégories.
+
+Une arborescence très large n'est pas lue jusqu'au bout. La lecture s'arrête à 300 catégories et 5000 fichiers, et le panneau le signale quand cela arrive, car une réponse tronquée qui a l'air complète est pire que pas de réponse du tout.
+
+== Signaler un problème ==
+
+Signalez un problème sur [[User talk:Wilfredor|ma page de discussion]] ou dans un [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues ticket sur GitLab]. Indiquez la page où vous étiez, ce que vous avez fait, ce que vous attendiez et ce qui s'est passé à la place. Si la console du navigateur, qui s'ouvre avec {{key press|F12}}, affiche une erreur ou la version du script, joignez-les aussi.
+
+== Voir aussi ==
+
+* [[Commons:Categories#Over-categorization]], la règle dont parlent les résultats

@@ -1,0 +1,61 @@
+{{Languages|User:Wilfredor/commons-sdc-coords}}
+<!-- Translated from revision {{REVID}} of the English page. Update this translation when the English page changes. -->
+{{Infobox user script
+ | name = commons-sdc-coords
+ | desc = Comparar las coordenadas del wikitexto con las de los datos estructurados y corregir el lado que está mal
+ | author = [[User:Wilfredor|Wilfredor]]
+ | status = Mantenido
+ | released = 2026-09-07
+ | mainsource = User:Wilfredor/commons-sdc-coords.js
+ | source = [[User:Wilfredor/commons-sdc-coords.js]]
+}}
+''Esta página es una traducción de [[User:Wilfredor/commons-sdc-coords|la documentación en inglés]], que es la versión de referencia.''
+
+'''commons-sdc-coords''' muestra, en la página de un archivo, las coordenadas escritas en el wikitexto junto a las que guardan los datos estructurados, la distancia entre ambas y botones para corregir el lado que esté mal.
+
+Un archivo puede llevar su posición dos veces, como {{tl|Location}} o {{tl|Object location}} en el wikitexto y como P1259 o P9149 en los datos estructurados, y nada garantiza que las dos sigan coincidiendo.
+
+== Instalación ==
+
+Añade esta línea a [[Special:MyPage/common.js]] y recarga la página con {{key press|Ctrl|Shift|R}}, o con {{key press|Cmd|Shift|R}} en un Mac:
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/commons-sdc-coords.js');
+</syntaxhighlight>
+
+Para desinstalarlo, borra la línea y recarga la página.
+
+== Uso ==
+
+Cuando los dos lados no coinciden, la diferencia es de kilómetros, no de un decimal redondeado, así que no hay ningún umbral que fijar. El panel muestra la distancia y tú decides.
+
+=== Eliminar una declaración ===
+
+Para quitar una declaración equivocada, usa el botón de borrar de este panel y no el de la página.
+
+El componente de datos estructurados de la página de un archivo tiene un control de borrado que no borra. Es el error [[phab:T313638]], confirmado y sin corregir desde hace cuatro años, y por eso [[Commons:Structured data/Reconciliation|la página de conciliación de la comunidad]] acaba sugiriendo que cambies el idioma de tu interfaz a inglés británico para eliminar una declaración errónea.
+
+== Ediciones ==
+
+Manda el wikitexto, y el panel lo muestra en primer lugar. SchlurcherBot escribe los datos estructurados '''a partir del''' wikitexto, así que una corrección hecha solo en los datos estructurados se deshace más tarde sin que nadie lo note.
+
+Al copiar el wikitexto se reutiliza el identificador de la declaración existente, si la hay, de modo que la declaración se sustituye en su sitio y conserva su rango y sus calificadores en lugar de perderlos.
+
+Cada escritura lleva la etiqueta <code>ToolSDC</code>, así que las ediciones son fáciles de encontrar en tus contribuciones. No se escribe nada sin un clic.
+
+== Limitaciones ==
+
+; Grados, minutos y segundos
+: <code>{{tl|Location}}|42|54|44.7|N|72|43|10.1|E</code>, leído como si fuera decimal, da 42, 54, una coordenada de aspecto perfectamente verosímil a varios cientos de kilómetros de la correcta. Una plantilla cuyos parámetros llevan N, S, E o W se señala y se deja como está.
+; Un archivo en el que los dos lados coinciden
+: No se dibuja nada. El silencio es la respuesta correcta, y debe verse como nada y no como un panel vacío.
+; Un valor que no es una coordenada
+: Una latitud más allá de los polos o una longitud más allá del meridiano indica un campo que contiene otra cosa, y se ignora en lugar de escribirse en ningún sitio.
+
+== Informar de un problema ==
+
+Informa de un problema en [[User talk:Wilfredor|mi página de discusión]] o como una [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues incidencia en GitLab]. Di en qué página estabas, qué hiciste, qué esperabas y qué pasó en su lugar. Si la consola del navegador, que se abre con {{key press|F12}}, muestra un error o la versión del script, inclúyelos también.
+
+== Véase también ==
+
+* [[Commons:Geocoding]], cómo se indica una ubicación en Commons

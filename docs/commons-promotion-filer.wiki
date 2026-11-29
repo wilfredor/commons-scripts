@@ -1,0 +1,77 @@
+{{Languages|User:Wilfredor/commons-promotion-filer}}
+{{Infobox user script
+ | name = commons-promotion-filer
+ | desc = File your own promoted pictures in your own categories
+ | author = [[User:Wilfredor|Wilfredor]]
+ | status = Maintained
+ | released = 2026-09-27
+ | mainsource = User:Wilfredor/commons-promotion-filer.js
+ | source = [[User:Wilfredor/commons-promotion-filer.js]]
+ | screenshot = File:Promotion filer user script on Wikimedia Commons, badge and both lists.png
+ | screenshotsize = 300px
+ | screenshotalt = A user talk page with the badge outlined in red at the top right and, under it, the Quality Images and Featured Pictures lists, with the gear outlined in red
+ | screenshot-caption = The badge by the title and the two lists it opens, with the gear at the top, both outlined in red
+}}
+'''commons-promotion-filer''' puts one badge at the top right of your own talk page, beside the page title. It is the Quality Image seal with the Featured Picture star on its corner. Pressing it files your Quality Images and your Featured Pictures.
+
+[[User:QICbot|QICbot]] and [[User:FPCBot|FPCBot]] tell you on your talk page every time a picture of yours is promoted, but nothing puts the picture into the category where you keep them, so the category falls behind. This finds the ones that are missing and adds them.
+
+== Installation ==
+
+Add this line to [[Special:MyPage/common.js]], then reload the page with {{key press|Ctrl|Shift|R}}, or {{key press|Cmd|Shift|R}} on a Mac:
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/commons-promotion-filer.js');
+</syntaxhighlight>
+
+To uninstall it, remove the line and reload the page.
+
+== Usage ==
+
+The seal is in colour while your talk page has a Quality Image notice, and the star while it has a Featured Picture one. Either is greyed out when only the archives of your talk page have one, for instance because the archiving bot took the notice away before you filed its picture, and a kind with no notice anywhere is left out of the badge. Press it. For each kind it reads the promotion notices on your talk page and in its archives, compares them with your category, and shows the pictures that are not in it yet, the Quality Images and the Featured Pictures one under the other. '''Nothing is written until you press the button under a list.''' Press the badge again to close the lists.
+
+The first time, it asks which category your Quality Images and your Featured Pictures go in, with the name your account already uses filled in. It looks for that category under your user name and under the names your own latest uploads credit you as, such as ''Your Name'' in <code><nowiki>[[User:You|Your Name]]</nowiki></code>, and when more than one exists it offers the one that holds the most pictures. The gear at the top of the panel changes it later.
+
+=== Sets ===
+
+A Featured Picture set notice names the set, not its pictures. FPCBot lists those in a gallery right above the notice. The run reads that gallery, in the shape FPCBot has used since August 2025 and in the older one, and files the pictures of the set like any other. The notice and its gallery come off the talk page together, and only once every picture of the set is filed. A set notice with no gallery right above it is counted and said, instead of being left out in silence.
+
+=== Statistics ===
+
+[[Special:Contributions/Pi bot|Pi bot]] keeps two tables of who has how many, [[Commons:Quality images by user]] and [[Commons:Featured pictures/Statistics/Featured pictures by creator]]. It builds them once a day from the subcategories of [[:Category:Quality images by user]] and [[:Category:Featured pictures by creator]], so a category of yours that is not directly in one of those two is not counted, however many pictures it holds.
+
+When yours is not, the list says so under its first line, with a button that puts it there by adding one line at the end of your category's page, such as <code><nowiki>[[Category:Featured pictures by creator|Your Name]]</nowiki></code>. When your category has no page yet, the button creates one with {{tl|User category}} and that line. Nothing is written until you press it.
+
+=== Other people's pictures ===
+
+It leaves alone the pictures taken by somebody else. You can nominate other people's work, and the promotion notice still arrives on your talk page, but a category of your own pictures should not collect them.
+
+They are listed under ''the ones it left alone, and why'', each with the author line that caused it. If it read that line wrongly, for instance because the author field names the sculptor rather than the photographer, tick the box and it files that one too.
+
+== Edits ==
+
+It writes one line on the file page, the category, and nothing else. It does not add {{tl|QualityImage}} and does not touch {{tl|Assessments}}.
+
+A picture that is already in the category is skipped, so a run that was interrupted can simply be run again.
+
+The only other page it can write is the page of your own category, and only when you press the button described under Statistics, above.
+
+=== Clearing the notices ===
+
+Under each list there is a box, ''Take the notices of filed pictures off this page'', ticked the first time. With it ticked, once the filing is done the notices whose pictures are now in the category come off your talk page, and the list says how many before you press. Untick it and your talk page is left as it is; the box remembers your answer in this browser.
+
+A notice goes only when its own picture is in your category. Nothing that is not a promotion notice is ever removed, and a whole section goes only when nothing but signatures is left in it. One sentence written by anybody and the section stays.
+
+== Limitations ==
+
+It works on your own talk page and nowhere else, writes nothing without a click, and never edits anybody else's page.
+
+== Reporting problems ==
+
+Report a problem on [[User talk:Wilfredor|my talk page]] or as an [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue on GitLab]. Say which page you were on, what you did, what you expected and what happened instead. If the browser console, opened with {{key press|F12}}, shows an error or the version of the script, give those too.
+
+== See also ==
+
+* [[User:Wilfredor/commons-nominator|commons-nominator]], for nominating your pictures for FP, QI and VI
+
+[[Category:User scripts by Wilfredor|commons-promotion-filer]]

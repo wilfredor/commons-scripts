@@ -1,0 +1,68 @@
+{{Languages|User:Wilfredor/webamp}}
+<!-- Translated from revision {{REVID}} of the English page. Update this translation when the English page changes. -->
+{{Infobox user script
+ | name = webamp
+ | desc = Reproducir los archivos de audio de una categoría de Commons en un reproductor al estilo de Winamp
+ | author = [[User:Wilfredor|Wilfredor]]
+ | status = Mantenido
+ | released = 2026-04-18
+ | mainsource = User:Wilfredor/webamp.js
+ | source = [[User:Wilfredor/webamp.js]]
+ | screenshot = File:Webamp user script on Wikimedia Commons, track attribution panel.jpg
+ | screenshotsize = 300px
+ | screenshotalt = Un panel oscuro con tres líneas, un enlace a la página del archivo, la licencia y el autor de la pista
+ | screenshot-caption = El panel que dibuja el script para la pista que está sonando
+}}
+''Esta página es una traducción de [[User:Wilfredor/webamp|la documentación en inglés]], que es la versión de referencia.''
+
+'''webamp''' reproduce los archivos de audio que ya están en Commons sin salir de la página en la que estás.
+
+== Instalación ==
+
+Añade esta línea a [[Special:MyPage/common.js]] y recarga la página con {{key press|Ctrl|Shift|R}}, o con {{key press|Cmd|Shift|R}} en un Mac:
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/webamp.js');
+</syntaxhighlight>
+
+El reproductor está en [[User:Wilfredor/webamp.bundle.js]] y se carga desde Commons como cualquier otro script, así que abrirlo no envía tu dirección IP a nadie fuera de Wikimedia. Se descarga cuando abres el reproductor, no cuando cargas la página.
+
+Para desinstalarlo, borra la línea y recarga la página.
+
+== Uso ==
+
+=== El menú Webamp ===
+
+Coloca junto a ''Más'' un menú '''Webamp''' con tres acciones:
+
+; 🎵 Open Webamp
+: Abre el reproductor con la lista de reproducción que tenías la última vez. La lista se guarda en tu navegador, así que se conserva aunque cierres la pestaña.
+; 🎵 Play this category
+: Sustituye la lista de reproducción por todos los archivos de audio de la categoría que estás viendo.
+; ➕ Add to playlist
+: Los añade al final de la lista de reproducción en lugar de sustituirla.
+
+Las dos últimas solo aparecen en una categoría que de verdad contiene archivos, para que el menú no ofrezca algo que no haría nada.
+
+=== En el reproductor ===
+
+Dentro del reproductor, el menú ''ADD'' (añadir) de la lista de reproducción y su menú contextual aceptan algo más que archivos del disco:
+
+* '''ADD URL''', para cualquier dirección de audio
+* '''ADD FILE''', para el nombre de un archivo de Commons, con o sin el prefijo <code>File:</code>
+* '''ADD CAT''', para el nombre de una categoría de Commons, cuyos archivos de audio se añaden todos
+* '''This category''' (esta categoría), la categoría en la que estás
+* cualquier lista de reproducción de tu propio manifiesto en <code>User:YourName/webamp-playlists.json</code>
+
+=== Atribución ===
+
+Cada pista lleva lo que necesita quien vaya a reutilizarla (un enlace a la página del archivo, su licencia y su autor), y eso se muestra para lo que esté sonando. Un reproductor que separa los archivos libres de sus condiciones de uso no sirve de mucho en Commons, así que esta información se dibuja en el propio reproductor en lugar de quedarse en la página de la que vienes.
+
+== Informar de un problema ==
+
+Informa de un problema en [[User talk:Wilfredor|mi página de discusión]] o como una [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues incidencia en GitLab]. Di en qué página estabas, qué hiciste, qué esperabas y qué pasó en su lugar. Si la consola del navegador, que se abre con {{key press|F12}}, muestra un error o la versión del script, inclúyelos también.
+
+== Véase también ==
+
+* [[Commons:Audio]], sobre los archivos de audio en Commons
+* [https://webamp.org Webamp], el reproductor de código abierto que abre el script

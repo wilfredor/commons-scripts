@@ -1,0 +1,34 @@
+{{Languages|User:Wilfredor/QICvote}}
+{{Infobox user script
+ | name = QICvote
+ | desc = Review Quality image candidates from the candidate list
+ | author = [[User:Wilfredor|Wilfredor]]
+ | status = Superseded by the site gadget
+ | mainsource = User:Wilfredor/QICvote.js
+ | source = [[User:Wilfredor/QICvote.js]]
+}}
+'''QICvote''' adds a review bar to [[Commons:Quality images candidates/candidate list]], with a promote / decline / discuss selector next to each candidate, a filter to show only one class of nomination, a toggle to hide the descriptions, and a single '''Confirm reviews''' button that writes every decision in one pass, section by section.
+
+The maintained version of this script is the site gadget [[MediaWiki:Gadget-QICvote.js]], which can be enabled from [[Special:Preferences#mw-prefsection-gadgets|your gadget preferences]], no installation needed. This user-space page is an older, divergent copy kept for reference; prefer the gadget.
+
+== Installation ==
+
+Add this line to [[Special:MyPage/common.js]], then reload the page with {{key press|Ctrl|Shift|R}}, or {{key press|Cmd|Shift|R}} on a Mac:
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/QICvote.js');
+</syntaxhighlight>
+
+To uninstall it, remove the line and reload the page.
+
+== Reporting problems ==
+
+This copy is no longer changed. Report a problem with the gadget on [[MediaWiki talk:Gadget-QICvote.js|its talk page]].
+
+== See also ==
+
+* [[MediaWiki:Gadget-QICvote.js]], the maintained version
+* [[Help:Gadget-QICvote]], its help page
+* [[Commons:Quality images candidates]]
+
+[[Category:User scripts by Wilfredor|QICvote]]

@@ -1,0 +1,58 @@
+{{Languages|User:Wilfredor/commons-listfiles-editor}}
+<!-- Translated from revision {{REVID}} of the English page. Update this translation when the English page changes. -->
+{{Infobox user script
+ | name = commons-listfiles-editor
+ | desc = Renommer, décrire et catégoriser des fichiers depuis Special:ListFiles
+ | author = [[User:Wilfredor|Wilfredor]]
+ | status = Maintenu
+ | released = 2026-08-24
+ | mainsource = User:Wilfredor/commons-listfiles-editor.js
+ | source = [[User:Wilfredor/commons-listfiles-editor.js]]
+ | screenshot = File:ListFiles editor user script on Wikimedia Commons, form under a row.png
+ | screenshotsize = 300px
+ | screenshotalt = Une ligne de Special:ListFiles avec son formulaire ouvert en dessous, qui montre le nom du fichier, ses descriptions en sept langues et ses catégories sous forme d'étiquettes amovibles, avec un bouton Save
+ | screenshot-caption = Une ligne de [[Special:ListFiles]] ouverte pour modification
+}}
+''Cette page est une traduction de [[User:Wilfredor/commons-listfiles-editor|la documentation en anglais]], qui fait référence.''
+
+'''commons-listfiles-editor''' fait de [[Special:ListFiles]] un endroit où l'on peut modifier les fichiers, au lieu d'une liste qu'il faut quitter pour les modifier.
+
+[[Special:ListFiles]] affiche cent fichiers à la fois avec leurs vignettes, et c'est justement dans cette vue que l'on remarque que plusieurs s'appellent encore <code>Untitled-2.jpg</code>, qu'une description est dans la mauvaise langue, ou que toute une séance photo n'a jamais reçu sa catégorie. Pour corriger quoi que ce soit, il fallait ouvrir la page de chaque fichier, la modifier, revenir en arrière et perdre l'endroit où l'on en était.
+
+== Installation ==
+
+Ajoutez cette ligne à [[Special:MyPage/common.js]], puis rechargez la page avec {{key press|Ctrl|Maj|R}}, ou {{key press|Cmd|Maj|R}} sur un Mac :
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/commons-listfiles-editor.js');
+</syntaxhighlight>
+
+Pour le désinstaller, supprimez la ligne et rechargez la page.
+
+== Utilisation ==
+
+* Un '''crayon''' sur chaque ligne. Il ouvre sous cette ligne un formulaire avec le '''nom''' du fichier, ses '''descriptions''' et ses '''catégories''', lus sur la page du fichier elle-même. Le nom n'y figure que si vous avez le droit de renommer des fichiers.
+* '''Une ligne par langue''' dans ce formulaire. La page d'un fichier peut le décrire dans autant de langues qu'elle le veut ; le formulaire les affiche donc toutes, le champ de langue complète le code au fil de la saisie, et ''Add a description'' (ajouter une description) en donne une de plus au fichier.
+* Une '''case à cocher''' sur chaque ligne, et une barre au-dessus du tableau qui ajoute ou retire une catégorie sur tous les fichiers cochés, une page à la fois. Les cases acceptent le '''Maj+clic'''. Cochez-en une, faites Maj+clic sur une autre, et toutes les lignes entre les deux suivent.
+
+[[File:ListFiles editor user script on Wikimedia Commons, tick boxes and category bar.png|thumb|center|760px|Une case à cocher et un crayon sur chaque ligne, et la barre qui ajoute une catégorie aux fichiers cochés ou la leur retire]]
+
+== Modifications ==
+
+Chaque modification de page est '''chirurgicale'''. Le paramètre de description et les lignes de catégorie sont remplacés là où ils se trouvent, et le reste de la page est laissé octet pour octet tel qu'il était. La page d'un fichier porte des évaluations, des données structurées et des modèles qu'aucun script ne devrait réécrire parce qu'on lui a demandé de corriger une faute de frappe. Une catégorie conservée garde sa clé de tri, si bien qu'un tri voulu continue de classer le fichier au même endroit. Ce que la page a mis en commentaire, ou écrit dans une balise comme <code>nowiki</code>, <code>math</code> ou <code>gallery</code>, reste exactement tel quel. Une catégorie désactivée par un commentaire n'est pas présentée comme une catégorie du fichier, et rien n'est jamais écrit dans un commentaire ou dans une balise.
+
+Le renommage exige le droit de [[Commons:File renaming|renommeur de fichiers]], et le formulaire n'affiche le nom, le motif et la case de redirection qu'à un compte qui détient ce droit. Un renommage laisse une redirection derrière lui, si bien que tout ce qui pointe vers l'ancien nom continue de fonctionner. La case qui supprime la redirection n'est affichée qu'aux comptes autorisés à renommer une page sans en laisser, car pour les autres la redirection est créée quoi que dise la case. L'extension ne peut pas être changée. Commons refuse un renommage qui la change, car l'extension indique ce qu'est le fichier.
+
+Chaque enregistrement vérifie la version qu'il a lue. Si quelqu'un d'autre a modifié la page pendant que le formulaire était ouvert, l'enregistrement est refusé au lieu d'écraser sa modification.
+
+== Limites ==
+
+La colonne ''Description'' de ce tableau est le '''commentaire de téléversement''', le résumé saisi lors de l'envoi du fichier. MediaWiki le conserve dans la table « image » et rien ne permet de le modifier. La description qu'écrit ce script est celle de la page du fichier, dans <code>{{tl|Information}}</code>, celle que voient les lecteurs.
+
+== Signaler un problème ==
+
+Signalez un problème sur [[User talk:Wilfredor|ma page de discussion]] ou dans un [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues ticket sur GitLab]. Indiquez la page où vous étiez, ce que vous avez fait, ce que vous attendiez et ce qui s'est passé à la place. Si la console du navigateur, qui s'ouvre avec {{key press|F12}}, affiche une erreur ou la version du script, joignez-les aussi.
+
+== Voir aussi ==
+
+* [[Commons:Categories]], comment les fichiers sont catégorisés sur Commons

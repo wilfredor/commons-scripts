@@ -1,0 +1,60 @@
+{{Languages|User:Wilfredor/commons-sdc-coords}}
+{{Infobox user script
+ | name = commons-sdc-coords
+ | desc = Compare the coordinates in the wikitext with the ones in structured data, and fix the wrong side
+ | author = [[User:Wilfredor|Wilfredor]]
+ | status = Maintained
+ | released = 2026-09-07
+ | mainsource = User:Wilfredor/commons-sdc-coords.js
+ | source = [[User:Wilfredor/commons-sdc-coords.js]]
+}}
+'''commons-sdc-coords''' shows, on a file page, the coordinates written in the wikitext next to the ones held in structured data, the distance between them, and buttons to fix whichever side is wrong.
+
+A file can carry its position twice, as {{tl|Location}} or {{tl|Object location}} in the wikitext and as P1259 or P9149 in structured data, and nothing keeps the two honest.
+
+== Installation ==
+
+Add this line to [[Special:MyPage/common.js]], then reload the page with {{key press|Ctrl|Shift|R}}, or {{key press|Cmd|Shift|R}} on a Mac:
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/commons-sdc-coords.js');
+</syntaxhighlight>
+
+To uninstall it, remove the line and reload the page.
+
+== Usage ==
+
+When the two sides disagree they disagree by kilometres, not by a rounded decimal place, so there is no threshold to set. The panel shows the distance and you decide.
+
+=== Deleting a statement ===
+
+To remove a wrong statement, use the delete button of this panel rather than the one on the page.
+
+The structured data widget on a file page has a delete control that does not delete. That is [[phab:T313638]], confirmed and unfixed for four years, and it is why [[Commons:Structured data/Reconciliation|the community reconciliation page]] ends up suggesting that you switch your interface language to British English to get rid of a wrong statement.
+
+== Edits ==
+
+The wikitext wins, and the panel leads with it. SchlurcherBot writes structured data '''from''' the wikitext, so a fix made only on the structured data side is quietly undone later.
+
+Copying the wikitext over reuses the existing statement id where there is one, so the statement is replaced in place and keeps its rank and its qualifiers instead of losing them.
+
+Every write is tagged <code>ToolSDC</code>, so the edits are easy to find in your contributions. Nothing is written without a click.
+
+== Limitations ==
+
+; Degrees, minutes and seconds
+: <code>{{tl|Location}}|42|54|44.7|N|72|43|10.1|E</code> read as though it were decimal gives 42, 54, which is a perfectly plausible looking coordinate several hundred kilometres from the right one. A template whose parameters carry N, S, E or W is reported and left alone.
+; A file where both sides agree
+: Nothing is drawn. Silence is the right answer and it should look like nothing rather than like an empty panel.
+; A value that is not a coordinate
+: A latitude past the poles or a longitude past the meridian is a field holding something else, and is ignored rather than written anywhere.
+
+== Reporting problems ==
+
+Report a problem on [[User talk:Wilfredor|my talk page]] or as an [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue on GitLab]. Say which page you were on, what you did, what you expected and what happened instead. If the browser console, opened with {{key press|F12}}, shows an error or the version of the script, give those too.
+
+== See also ==
+
+* [[Commons:Geocoding]], how a location is given on Commons
+
+[[Category:User scripts by Wilfredor|commons-sdc-coords]]

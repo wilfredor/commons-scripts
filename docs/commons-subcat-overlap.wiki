@@ -1,0 +1,76 @@
+{{Languages|User:Wilfredor/commons-subcat-overlap}}
+{{Infobox user script
+ | name = commons-subcat-overlap
+ | desc = Show which files of a category are also in a category below it
+ | author = [[User:Wilfredor|Wilfredor]]
+ | status = Maintained
+ | released = 2026-09-04
+ | mainsource = User:Wilfredor/commons-subcat-overlap.js
+ | source = [[User:Wilfredor/commons-subcat-overlap.js]]
+}}
+'''commons-subcat-overlap''' shows, on a category page, which files sitting directly in the category are also in a category below it, and through which path.
+
+A category page lists the files it holds and, separately, the subcategories under it. It never shows the overlap between the two, and finding it by hand means opening every subcategory and comparing lists.
+
+== Installation ==
+
+Add this line to [[Special:MyPage/common.js]], then reload the page with {{key press|Ctrl|Shift|R}}, or {{key press|Cmd|Shift|R}} on a Mac:
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/commons-subcat-overlap.js');
+</syntaxhighlight>
+
+To uninstall it, remove the line and reload the page.
+
+== Usage ==
+
+* '''Nothing to press.''' The page reads itself as it opens and the marks are there when you arrive. A category with more than a hundred subcategories waits instead, with the reading behind a word in the line, since the cost rises with the width of the tree.
+* '''One line''' immediately above the files, under the ''Media in category'' heading, with a bar that walks while it reads. It looks one level down, which is where nearly all the overlap sits.
+* '''It reads the files the page is showing.''' A category of nine thousand comes in pages of two hundred, and each page reads itself as it is opened, so every finding is in front of you rather than on a page you are not on.
+* The line says how many files were read, how many are also below and how many of those nothing explains. Everything else is on the thumbnails.
+* The answer written '''on the category page's own thumbnails'''. Whether a photograph belongs in both categories depends on what it shows, so the finding has to reach you where the picture is. A marked thumbnail says what it is also in, one subcategory named outright or a count that opens into the list, and why it was read the way it was. There is no list of results anywhere, because a list beside the thumbnails is the same findings twice with a scroll between them.
+* A tag on the groups whose subcategory carries {{tl|Non-diffusing subcategory}}, which says outright that its content is in the parent as well, and a tag on the groups that hold a single file.
+* '''How many places each file is below in''', on the file itself. A photograph in five subcategories is almost always a general view, a street with five buildings on it or a group with five people in it, while a photograph in exactly one is where the parent may have nothing left to say.
+
+=== Groups ===
+
+The findings are grouped by the relationship between the two categories rather than listed one file at a time. A subcategory that is a building on the same street produces dozens of findings that are all the same finding, and reading them one by one buries the few that are not. A relationship holding a single file is the one worth looking at.
+
+=== Reading the marks ===
+
+The category tree can say that a file is in a category and below it. It cannot say whether that is right, because that depends on what the photograph shows. What the tool does instead is separate the findings that something explains from the ones that nothing explains yet, and say which is which.
+
+Two of those explanations come with the run. A file that is below in several places at once is almost always a general view, a street with five buildings on it or a group with five people in it. A file whose own name carries the subject of this category is a file about this category.
+
+The third explanation is offered rather than run, over the files that are left, because it costs a request each. It reads their history and asks whether this category was added in the same edit as the one below it, added afterwards, or was here first while the file was filed below later. Only the last of those looks like something forgotten, and it is the one that gets a border of its own. A file somebody decided goes quiet; a file whose history says nothing keeps the border it had.
+
+'''The borders are the whole of it.''' Pale means something explains this file, amber means nothing does yet, red means this category was here first and the file was filed below afterwards. Hovering says which in words.
+
+Categories marked with {{tl|User category}} are exempt from over-categorisation by the rule itself, and the panel says so instead of listing findings.
+
+Nothing here is a verdict. Every mark carries the reason it was read that way, and where nothing explains a file the tool says nothing rather than calling it wrong.
+
+== Settings ==
+
+Two lines in [[Special:MyPage/common.js]] change what it does by itself:
+
+* <code>window.commonsSubcatOverlapAuto = false;</code> makes every category wait for a click on the word in the line, not only the ones with more than a hundred subcategories.
+* <code>window.commonsSubcatOverlapDepth = 2;</code> looks two levels down instead of one.
+
+== Limitations ==
+
+It '''never edits anything'''. No page is written, no maintenance category is added, no backlog page is built and nothing is queued for anybody else. The result lives in the browser tab and goes when the tab goes.
+
+That is deliberate. A file being in a category and below it is a description of the tree, not a fault. A photograph can belong both in a street and in a building on that street, and a group photograph can belong both in a category for the group and in the category of one person in it. Whether a particular file is redundant depends on what it shows, which is not in the category tree.
+
+A very wide tree is not read to the end. It stops at 300 categories and 5000 files, and the panel says so when that happens, because a truncated answer that looks complete is worse than no answer.
+
+== Reporting problems ==
+
+Report a problem on [[User talk:Wilfredor|my talk page]] or as an [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue on GitLab]. Say which page you were on, what you did, what you expected and what happened instead. If the browser console, opened with {{key press|F12}}, shows an error or the version of the script, give those too.
+
+== See also ==
+
+* [[Commons:Categories#Over-categorization]], the rule the findings are about
+
+[[Category:User scripts by Wilfredor|commons-subcat-overlap]]

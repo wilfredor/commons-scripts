@@ -1,0 +1,78 @@
+{{Languages|User:Wilfredor/commons-promotion-filer}}
+<!-- Translated from revision {{REVID}} of the English page. Update this translation when the English page changes. -->
+{{Infobox user script
+ | name = commons-promotion-filer
+ | desc = Clasificar tus propias imágenes promovidas en tus propias categorías
+ | author = [[User:Wilfredor|Wilfredor]]
+ | status = Mantenido
+ | released = 2026-09-27
+ | mainsource = User:Wilfredor/commons-promotion-filer.js
+ | source = [[User:Wilfredor/commons-promotion-filer.js]]
+ | screenshot = File:Promotion filer user script on Wikimedia Commons, badge and both lists.png
+ | screenshotsize = 300px
+ | screenshotalt = Una página de discusión de usuario con la insignia rodeada en rojo arriba a la derecha y, debajo, las listas de Quality Images y Featured Pictures, con el engranaje rodeado en rojo
+ | screenshot-caption = La insignia junto al título y las dos listas que abre, con el engranaje arriba. La insignia y el engranaje van rodeados en rojo
+}}
+''Esta página es una traducción de [[User:Wilfredor/commons-promotion-filer|la documentación en inglés]], que es la versión de referencia.''
+
+'''commons-promotion-filer''' pone una insignia arriba a la derecha de tu propia página de discusión, junto al título de la página. Es el sello de imagen de calidad con la estrella de imagen destacada en una esquina. Al pulsarla, clasifica tus imágenes de calidad y tus imágenes destacadas.
+
+[[User:QICbot|QICbot]] y [[User:FPCBot|FPCBot]] te avisan en tu página de discusión cada vez que se promueve una imagen tuya, pero nada la pone en la categoría donde guardas las tuyas, así que la categoría se va quedando atrás. Este script encuentra las que faltan y las añade.
+
+== Instalación ==
+
+Añade esta línea a [[Special:MyPage/common.js]] y recarga la página con {{key press|Ctrl|Shift|R}}, o con {{key press|Cmd|Shift|R}} en un Mac:
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/commons-promotion-filer.js');
+</syntaxhighlight>
+
+Para desinstalarlo, borra la línea y recarga la página.
+
+== Uso ==
+
+El sello aparece en color mientras tu página de discusión tenga un aviso de imagen de calidad, y la estrella mientras tenga uno de imagen destacada. Cualquiera de los dos se ve en gris cuando el aviso solo está en tus discusiones archivadas, por ejemplo porque el bot de archivado se llevó el aviso antes de que clasificaras su imagen, y un tipo que no tiene ningún aviso en ningún sitio no aparece en la insignia. Al pulsarla, para cada tipo lee los avisos de promoción de tu página de discusión y de tus discusiones archivadas, los compara con tu categoría y muestra las imágenes que aún no están en ella, con las de calidad y las destacadas en dos listas, una debajo de la otra. '''No se escribe nada hasta que pulsas el botón que hay debajo de una lista.''' Vuelve a pulsar la insignia para cerrar las listas.
+
+La primera vez te pregunta en qué categoría van tus imágenes de calidad y tus imágenes destacadas, y deja escrito el nombre que ya usa tu cuenta. Busca esa categoría con tu nombre de usuario y con los nombres con los que te acreditan tus subidas más recientes, como ''Your Name'' en <code><nowiki>[[User:You|Your Name]]</nowiki></code>, y si hay más de una, te propone la que tiene más imágenes. Más adelante puedes cambiarla con el engranaje de la parte superior del panel.
+
+=== Conjuntos ===
+
+El aviso de un conjunto de imágenes destacadas nombra el conjunto, no sus imágenes. FPCBot las enumera en una galería justo encima del aviso. La pasada lee esa galería, tanto en el formato que FPCBot usa desde agosto de 2025 como en el anterior, y clasifica las imágenes del conjunto como cualquier otra. El aviso y su galería se quitan juntos de la página de discusión, y solo cuando todas las imágenes del conjunto están clasificadas. Un aviso de conjunto que no tiene una galería justo encima se cuenta y se indica, en lugar de dejarse fuera en silencio.
+
+=== Estadísticas ===
+
+[[Special:Contributions/Pi bot|Pi bot]] mantiene dos tablas con cuántas imágenes tiene cada persona, [[Commons:Quality images by user]] y [[Commons:Featured pictures/Statistics/Featured pictures by creator]]. Las genera una vez al día a partir de las subcategorías de [[:Category:Quality images by user]] y [[:Category:Featured pictures by creator]], así que una categoría tuya que no esté directamente en una de esas dos no se cuenta, por muchas imágenes que tenga.
+
+Cuando la tuya no lo está, la lista lo indica debajo de su primera línea, con un botón que la coloca ahí añadiendo una línea al final de la página de tu categoría, como <code><nowiki>[[Category:Featured pictures by creator|Your Name]]</nowiki></code>. Si tu categoría todavía no tiene página, el botón la crea con {{tl|User category}} y esa línea. No se escribe nada hasta que lo pulsas.
+
+=== Imágenes de otras personas ===
+
+Deja de lado las imágenes tomadas por otra persona. Puedes nominar obras de otras personas, y el aviso de promoción te llega igualmente a tu página de discusión, pero una categoría de tus propias imágenes no debería reunirlas.
+
+Aparecen bajo ''the ones it left alone, and why'' (las que dejó de lado y por qué), cada una con la línea de autor que lo motivó. Si leyó mal esa línea, por ejemplo porque el campo de autor nombra al escultor y no al fotógrafo, marca la casilla y también clasificará esa.
+
+== Ediciones ==
+
+Escribe una línea en la página del archivo, la de la categoría, y nada más. No añade {{tl|QualityImage}} ni toca {{tl|Assessments}}.
+
+Si una imagen ya está en la categoría, se salta, así que una pasada que se interrumpió se puede volver a lanzar sin más.
+
+La única otra página en la que puede escribir es la de tu propia categoría, y solo cuando pulsas el botón que se describe en Estadísticas, más arriba.
+
+=== Retirar los avisos ===
+
+Debajo de cada lista hay una casilla, ''Take the notices of filed pictures off this page'' (quitar de esta página los avisos de las imágenes clasificadas), que la primera vez está marcada. Si está marcada, al terminar la clasificación se quitan de tu página de discusión los avisos cuyas imágenes ya están en la categoría, y la lista dice cuántos son antes de que pulses. Si la desmarcas, tu página de discusión se queda como está. La casilla recuerda tu respuesta en este navegador.
+
+Un aviso solo se quita cuando su propia imagen está en tu categoría. Nunca se elimina nada que no sea un aviso de promoción, y una sección entera solo se quita cuando en ella no quedan más que firmas. Basta una frase escrita por cualquiera para que la sección se quede.
+
+== Limitaciones ==
+
+Funciona en tu propia página de discusión y en ningún otro sitio, no escribe nada sin un clic y nunca edita la página de otra persona.
+
+== Informar de un problema ==
+
+Informa de un problema en [[User talk:Wilfredor|mi página de discusión]] o como una [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues incidencia en GitLab]. Di en qué página estabas, qué hiciste, qué esperabas y qué pasó en su lugar. Si la consola del navegador, que se abre con {{key press|F12}}, muestra un error o la versión del script, inclúyelos también.
+
+== Véase también ==
+
+* [[User:Wilfredor/commons-nominator/es|commons-nominator]], para nominar tus imágenes a FP, QI y VI

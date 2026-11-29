@@ -1,0 +1,162 @@
+{{Languages|User:Wilfredor/fpc-voter}}
+<!-- Translated from revision {{REVID}} of the English page. Update this translation when the English page changes. -->
+{{Infobox user script
+ | name = fpc-voter
+ | desc = Voter et commenter sur les candidates aux images remarquables, avec le décompte et les données techniques de chaque image à côté
+ | author = [[User:Wilfredor|Wilfredor]]
+ | status = Maintenu
+ | released = 2026-05-23
+ | mainsource = User:Wilfredor/fpc-voter.js
+ | source = [[User:Wilfredor/fpc-voter.js]]
+ | screenshot = File:FPC voter user script on Wikimedia Commons, technical panel.jpg
+ | screenshotsize = 300px
+ | screenshotalt = Un panneau sombre avec l'appareil, les réglages de prise de vue, le contexte, la taille finale, la date, l'auteur, la valeur pédagogique et la provenance d'une photographie, et un bouton Deep inspect
+ | screenshot-caption = Le panneau technique d'une photographie proposée
+}}
+''Cette page est une traduction de [[User:Wilfredor/fpc-voter|la documentation en anglais]], qui fait référence.''
+
+'''fpc-voter''' est un script utilisateur, exécuté dans le navigateur, destiné aux participants des [[Commons:Featured picture candidates|candidates aux images remarquables]] (FPC). Il ajoute sous chaque proposition les boutons Support / Oppose / Neutral / Question / Info / Comment / Request / Withdraw (pour, contre, neutre, question, information, commentaire, demande, retrait), pour que vous puissiez voter et commenter sans faire défiler la page, sans passer en mode modification et sans recopier le modèle {{tl|Support}} à la main. Les propositions à plusieurs images (variantes) ont des boutons de vote distincts pour chaque variante, et vous pouvez barrer ou modifier votre propre vote d'un seul clic.
+
+Il analyse aussi chaque candidature à votre place. Il affiche le décompte tel que l'établira la personne qui clôturera la proposition, un rapport qui compare la proposition à celles qui ont été clôturées avant elle, et, à côté de chaque image proposée, un panneau technique construit à partir des métadonnées du fichier, qui explique ce que l'appareil, l'objectif et les réglages impliquent pour l'image.
+
+== Installation ==
+
+Ajoutez cette ligne à [[Special:MyPage/common.js]], puis rechargez la page avec {{key press|Ctrl|Maj|R}}, ou {{key press|Cmd|Maj|R}} sur un Mac :
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/fpc-voter.js');
+</syntaxhighlight>
+
+Pour le désinstaller, supprimez la ligne et rechargez la page.
+
+== Utilisation ==
+
+[[File:FPC voter user script on Wikimedia Commons, nomination with technical panel.png|thumb|center|900px|Une proposition avec le script en marche. Au-dessus de l'image figurent son âge, le décompte et ce qui lui manque encore, la pastille FP-ready (prête pour FP) et le bouton Vote report (rapport de vote). À côté, le panneau technique. Sous les votes, la barre de vote et la tendance des votes jusqu'ici. La photographie est [[:File:Citerne souterraine d'Henchir Rougga.jpg]], de [[User:Skander zarrad|Skander zarrad]].]]
+
+=== Barre de vote et de commentaire ===
+
+[[File:FPC voter user script on Wikimedia Commons, More menu and quick critiques.png|thumb|right|360px|Le menu More de la barre, avec les critiques rapides qui s'insèrent dans un commentaire.]]
+
+La barre apparaît en bas de chaque proposition ouverte (là où s'accumulent les votes). Elle contient Support, Weak support (plutôt pour), Oppose, Weak oppose (plutôt contre) et Neutral, et un menu '''··· More''' avec Question, Comment et Request, ainsi que Info et Withdraw pour le proposant. Sur une proposition de retrait, les votes sont Delist et Keep (retirer, conserver), écrits {{tl|Delist}} et {{tl|Keep}}. Delist and replace (retirer et remplacer) n'est proposé que si la proposition avance déjà un remplacement, par une seconde image ou par un vote pour une image de remplacement, car FPCBot laisse à un humain le soin de compter une telle proposition. Un clic sur l'un de ces boutons ouvre un petit panneau avec une zone de texte facultative pour la justification, vérifie quelques points, puis ajoute à la sous-page de la proposition une ligne de vote correctement formatée ({{code|* &#123;&#123;Support&#125;&#125; rationale --[[User:Wilfredor|Wilfredor]] ([[User talk:Wilfredor|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 17:30, 28 May 2026 (UTC)}}). Il n'écrit que sur la sous-page de la proposition, seulement après un clic, une modification à la fois.
+
+Le menu More propose aussi des '''critiques rapides''', à savoir {{tl|OE}}, {{tl|UE}}, {{tl|CA}}, {{tl|OOF}}, {{tl|Dust}}, {{tl|Bad crop}}, {{tl|Overprocessed}}, {{tl|Oversaturated}} et {{tl|White balance}}. Elles s'insèrent dans un commentaire, où vous les complétez avec vos propres mots.
+
+À côté des boutons, un badge résume les votes exprimés jusqu'ici, avec le nombre de voix de chaque côté. Il affiche ''building'' (en cours), ''low engagement'' (faible participation, moins de trois votes), ''unanimous'' (unanime, au moins cinq soutiens et aucune opposition), ''rapid unanimous'' (unanime rapide, la même chose dans les deux jours qui suivent l'ouverture) ou ''contested'' (contestée, au moins une opposition).
+
+=== Voter sur des variantes ===
+
+Quand la proposition présente plusieurs versions, y compris une variante ajoutée plus tard sous son propre titre :
+
+* Chaque version a ses propres boutons. '''Support alt 1''' vote pour la version d'origine, '''Support alt 2''' pour la première variante, et ainsi de suite.
+* Le vote est un simple {{tl|Support}}, écrit sous la version à laquelle il s'adresse, après le dernier vote qui s'y trouve. C'est ainsi que la personne qui clôture et [[User:Wilfredor/fpc-archiver/fr|fpc-archiver]] le comptent, chaque vote allant à l'image sous laquelle il se trouve. Le résumé de modification nomme le fichier.
+* '''Vous pouvez voter séparément sur chaque version.''' Une fois que vous avez voté sur l'une d'elles, ses boutons s'effacent et les autres restent ; ils disparaissent tous quand chaque version a reçu votre vote.
+* La règle du 5e jour ne s'applique pas à une proposition avec variantes, puisque FPCBot ne l'y applique pas. Les boutons restent donc jusqu'à la fin de la période de vote.
+
+=== Modifier mon vote ===
+
+Si vous avez déjà voté sur la proposition, un bouton '''✏ Edit my vote''' (modifier mon vote) apparaît à côté du badge « Already voted » (déjà voté). Le panneau propose quatre options :
+
+# Strike only (barrer seulement) : entoure votre vote existant de <code>&lt;s&gt;</code>…<code>&lt;/s&gt;</code> et ajoute une note qui signale le barrage, signée et horodatée.
+# Strike and re-vote: Support (barrer et revoter Support)
+# Strike and re-vote: Oppose
+# Strike and re-vote: Neutral
+
+Sur une proposition de retrait, le nouveau vote est Delist ou Keep. Avec des variantes, le panneau demande '''On which version''' (sur quelle version). Seul votre vote sur cette version est barré, et le nouveau se place en dessous. Les deux écritures sont idempotentes. Relancer l'opération sur une ligne déjà barrée ne change rien.
+
+=== Vérifications avant envoi ===
+
+* '''Justification d'une opposition''' : quand vous cliquez sur Oppose, le script cherche dans la justification des formules toutes faites et peu utiles (« I don't like it », « you can do better »), des oppositions purement comparatives qui ne nomment aucun défaut de l'image, et des oppositions à motivation politique qui ne citent aucun problème visuel ou technique. Si l'un de ces motifs est détecté, une boîte de confirmation vous demande si vous voulez vraiment envoyer le vote ''tel quel''.
+* '''Âge de la proposition''' : si la proposition a été créée moins de 60 secondes avant votre vote, une boîte de confirmation vous demande si vous avez vraiment évalué l'image (les règles des FPC exigent une évaluation honnête, pas un vote réflexe).
+* '''Détection d'un vote existant''' : le script cherche votre vote précédent dans la proposition ''à tous les niveaux d'indentation'' (y compris les confirmations réduites à un {{tl|s}}, perdues dans les fils de discussion), pour que vous ne votiez pas deux fois par erreur. Un vote appartient à l'utilisateur dont la signature le termine ; « per [[User:Bob|Bob]] » dans la justification de quelqu'un d'autre n'est donc jamais pris pour un vote de Bob.
+
+=== Droit de vote et rôles ===
+
+* Les utilisateurs non connectés sont écartés (les FPC exigent un compte enregistré).
+* Les boutons de vote (Support / Oppose / Neutral) restent masqués tant que votre compte n'a pas au moins 10 jours et au moins 100 modifications hors des pages utilisateur et des pages de discussion, comme le demande la [[Commons:Featured picture candidates/rules#General rules|règle 4]]. [[User:Wilfredor/fpc-archiver/fr|fpc-archiver]] applique la même règle lorsqu'il clôture une proposition ; le script ne vous propose donc jamais un vote que la personne qui clôture barrerait. Le proposant de la candidate peut toujours voter. Vos modifications sont comptées une seule fois ; ensuite, le script retient la date à laquelle votre compte a rempli les conditions.
+* Les boutons réservés à un rôle se masquent d'eux-mêmes. Withdraw / Info n'apparaissent que si vous êtes le proposant, Oppose / Neutral seulement si vous ne l'êtes pas.
+* Tous les boutons de vote sont masqués quand la proposition est clôturée, retirée, marquée FPX ou FPD, ou atteinte par la règle du 5e jour (ce dernier cas ne concerne qu'une image seule), ainsi qu'à la fin de la période de vote de neuf jours.
+
+=== Barre compacte ===
+
+Une seule ligne sous chaque proposition, avec les boutons de vote (un jeu par variante), le menu ··· More pour tout le reste, et le badge de tendance. Le badge « Already voted » et le bouton ✏ Edit my vote apparaissent une fois que vous avez voté. Rien n'est affiché en double, même sur les sous-pages qui ont des sous-titres <code>====Alternative====</code>.
+
+=== Le décompte ===
+
+À côté de chaque proposition, le script indique son âge, le décompte actuel et ce qui lui manque encore. Ce décompte est celui qu'utilisera [[User:Wilfredor/fpc-archiver/fr|fpc-archiver]] pour clôturer la proposition, lu de la même façon, et les tests des deux scripts vérifient qu'ils concordent :
+
+* Un vote par personne, le dernier exprimé. Un vote exprimé deux fois ne compte qu'une fois, si bien que la règle du 5e jour n'est pas atteinte trop tôt.
+* Seuls comptent les votes signés, exprimés avant le résultat et avant la fin de la période de vote. Les votes barrés ne comptent pas ; un vote placé dans une réponse compte.
+* « per <nowiki>[[User:X]]</nowiki> » dans le commentaire de quelqu'un n'est pas un vote de X, et deux votes collés sur une même ligne restent attribués chacun à son signataire.
+* Sur une proposition de retrait, Delist et Keep sont comptés comme Support et Oppose sur une proposition ordinaire.
+
+Un vote venant d'un compte bloqué pour usage de faux-nez (abus de comptes multiples, contournement de blocage, abus à long terme) est marqué d'un badge ambre. Le rapport de vote indique alors ce vote, qui a bloqué le compte et quand, et où en serait la proposition sans lui. C'est à la personne qui clôture de décider si un tel vote compte.
+
+=== Rapport de vote ===
+
+[[File:FPC voter user script on Wikimedia Commons, vote report.jpg|thumb|right|420px|Le rapport de vote d'une candidate, avec son âge, son décompte, le nombre de personnes qui l'ont évaluée jusqu'ici, et la fréquence à laquelle des propositions comparables ont été promues.]]
+
+Le bouton '''Vote report''' compare la proposition à 2 872 propositions clôturées, comptées de la même façon. Il montre ce qui lui manque pour être promue, combien de personnes l'ont évaluée jusqu'ici, et à quelle fréquence des propositions dans la même situation, au même âge, ont été promues. Il décrit la proposition, pas les évaluateurs.
+
+=== Panneau technique ===
+
+À côté de chaque image proposée, le panneau affiche, d'après les métadonnées du fichier et sa page de description :
+
+* '''Camera and sensor''' (appareil et capteur) : le boîtier, son année de sortie et un lien vers son article de Wikipédia ; la taille du capteur, le facteur de recadrage et le pas des pixels. Les drones sont reconnus grâce au code d'appareil que portent leurs fichiers (FC3582, L2D-20c, etc.). Les téléphones et les appareils que le script ne connaît pas reçoivent un capteur approximatif, signalé comme tel.
+* '''Lens''' (objectif) : la plage focale et les ouvertures lues dans le nom de l'objectif, l'éventuel multiplicateur de focale qui y figure, et pour les objectifs les plus utilisés, quelques données comme l'année, le rapport de grandissement en macro ou la stabilisation.
+* '''Capture''' (prise de vue) : focale, ouverture, vitesse d'obturation et ISO, avec les équivalents plein format sur un capteur plus petit.
+* '''Shooting context''' (conditions de prise de vue) : la quantité de lumière (EV), et ce que les réglages signifient pour cet appareil et cet objectif. Il indique si la photo a été prise à pleine ouverture, là où les objectifs sont le moins nets, surtout dans les coins, ou de combien de diaphs l'objectif était fermé, et à partir de quelle ouverture la diffraction adoucit l'image de ce capteur, ce qui dépend de la taille de ses pixels (vers f/15 sur un plein format de 61 Mpx, seulement au-delà de f/22 sur un 24 Mpx). Il signale aussi un téléobjectif utilisé à une vitesse plus lente que la règle du 1/focale pour la prise de vue à main levée, et une sensibilité ISO élevée pour la taille du capteur.
+* '''Output''' (fichier produit) : le nombre de pixels comparé à la résolution native de l'appareil, ce qui distingue un recadrage ou un export réduit d'un agrandissement ou d'un assemblage non signalé. Les fichiers à pixels regroupés (pixel binning) des téléphones et des drones (12 Mpx à partir d'un capteur de 48 Mpx), les modes haute résolution des boîtiers à capteur mobile, les panoramas, les numérisations et les photographies à balayage linéaire sont reconnus pour ce qu'ils sont.
+* '''When & where''' (date et lieu), '''author''' (auteur, avec son nombre d'images remarquables), '''educational value''' (valeur éducative, d'après l'usage sur les wikis), '''other assessments''' (autres évaluations) et '''provenance''' (espace colorimétrique et logiciel).
+
+=== Contrôles de préparation ===
+
+[[File:FPC voter user script on Wikimedia Commons, readiness checks.png|thumb|right|420px|Les contrôles qui se cachent derrière la pastille FP-ready. Ici, un problème possible, une déclaration « dépeint » manquante avec un bouton qui en suggère une, et treize contrôles réussis. La photographie est [[:File:Citerne souterraine d'Henchir Rougga.jpg]], de [[User:Skander zarrad|Skander zarrad]].]]
+
+La pastille FP-ready, au-dessus de l'image, résume les contrôles automatiques, et un clic dessus les détaille, chacun avec ce qu'il a trouvé. Ils portent sur la description, la source, l'auteur, la date, les catégories, la licence, les coordonnées pour un lieu, une déclaration « dépeint » (avec un bouton qui en suggère une d'après les catégories) et une résolution d'au moins 2 Mpx. Ils signalent aussi les données EXIF qui ne peuvent pas être justes, à savoir une date antérieure à la sortie de l'appareil, une sensibilité ISO ou une vitesse d'obturation que le boîtier ne peut pas atteindre, une focale hors de la plage de l'objectif, une ouverture plus grande que celle de l'objectif, un équivalent 35 mm qui ne correspond pas au capteur, ou un logiciel connu pour générer des images. Une alerte à laquelle l'image elle-même répond devient un contrôle réussi. Ainsi, une vitesse lente sur une image dont la mesure montre qu'elle est nette indique qu'un trépied ou la stabilisation l'a tenue.
+
+La pastille affiche '''✓ FP-ready''' quand l'image n'a aucun défaut, avec le nombre de corrections dont la page du fichier a encore besoin (une ligne de galerie, une déclaration « dépeint »). Sinon, elle affiche '''⚠''' et le nombre de problèmes de qualité de l'image, et le haut du panneau technique nomme le principal.
+
+=== Loupe au survol ===
+
+[[File:FPC voter user script on Wikimedia Commons, hover zoom at 100 percent.png|thumb|right|360px|La loupe au survol montre l'image à 100 % sous le pointeur. La photographie est [[:File:Citerne souterraine d'Henchir Rougga.jpg]], de [[User:Skander zarrad|Skander zarrad]].]]
+
+Pointer une image proposée ouvre une loupe ronde qui montre cette partie de l'image à 100 %, la taille à laquelle on juge la netteté et le bruit, sans ouvrir le fichier. {{key press|Esc}} la désactive et la réactive, et les options permettent de la masquer.
+
+{{clear}}
+
+=== Inspection approfondie ===
+
+<gallery widths="320px" heights="320px">
+File:FPC voter user script on Wikimedia Commons, deep inspection.png|L'onglet Overview (vue d'ensemble), avec la note, ce par rapport à quoi elle est pondérée, les points d'attention restants et une ligne par mesure.
+File:FPC voter user script on Wikimedia Commons, deep inspection, exposure.png|L'onglet Exposure (exposition), avec les ombres bouchées marquées en bleu et l'histogramme des trois canaux.
+</gallery>
+
+'''Deep inspect''' (inspection approfondie), sous le panneau technique, mesure l'image elle-même, sur une copie d'au plus 4096 pixels fournie par le serveur, et présente ses résultats dans six onglets :
+
+* '''Overview''' : une note composite de qualité technique sur 10, calculée à partir des mesures et qui n'est pas une appréciation esthétique (la composition n'est pas prise en compte), le genre, l'appareil, l'objectif et les réglages au regard desquels les résultats sont pondérés, et les points d'attention qui restent pour ce type de photographie.
+* '''ELA''' : analyse du niveau d'erreur (error level analysis), qui peut désigner des zones collées ou retouchées mais ne peut jamais garantir qu'une image est intacte.
+* '''Sharpness''' (netteté) : la part de l'image qui est parfaitement nette, et les coins comparés au centre.
+* '''Exposure''' : les hautes lumières brûlées marquées en rouge et les ombres bouchées en bleu sur l'image, et l'histogramme.
+* '''Noise''' (bruit) : le bruit dans les ombres et les aplats, les artefacts de blocs JPEG et les franges colorées.
+* '''Resolution''' (résolution) : le détail que l'image restitue réellement au regard de son nombre de pixels, ce qui distingue un fichier mou ou agrandi d'un fichier net.
+
+Chaque résultat est pondéré selon le genre probable. Un coin mou est acceptable sur une photo animalière au 600 mm et constitue une vraie faiblesse sur une proposition d'architecture, et il en va de même pour le bruit à ISO élevé ou une faible profondeur de champ. Ce sont des indications sur les endroits à regarder à 100 %, pas des verdicts.
+
+== Paramètres ==
+
+[[File:FPC voter user script on Wikimedia Commons, options.png|thumb|right|200px|Les options, ouvertes depuis le bouton ⚙.]]
+
+Le bouton '''⚙''', en bas à droite de la page, ouvre les options. On y choisit un thème sombre, clair ou automatique, la couleur d'accentuation, la taille du texte, la largeur du panneau technique, les éléments à afficher (le panneau technique, la pastille FP-ready, la loupe au survol, les icônes d'aide, les animations), les boutons de vote à afficher et les sections du panneau technique à montrer. '''Hide past votes until hover''' (masquer les votes précédents jusqu'au survol) floute les autres votes de chaque proposition jusqu'à ce que vous les pointiez, pour que vous puissiez juger l'image avant de voir comment les autres ont voté.
+
+'''Save''' (enregistrer) conserve les options sur une page à vous, <code>User:''you''/fpc-voter.json</code>, pour qu'elles vous suivent dans n'importe quel navigateur ; '''Reset''' (réinitialiser) rétablit les valeurs par défaut.
+{{clear}}
+
+== Signaler un problème ==
+
+Signalez un problème sur [[User talk:Wilfredor|ma page de discussion]] ou dans un [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues ticket sur GitLab]. Indiquez la page où vous étiez, ce que vous avez fait, ce que vous attendiez et ce qui s'est passé à la place. Si la console du navigateur, qui s'ouvre avec {{key press|F12}}, affiche une erreur ou la version du script, joignez-les aussi.
+
+== Voir aussi ==
+
+* [[User:Wilfredor/fpc-voter/Changelog]], les changements que vous pouvez remarquer, une entrée par version
+* [[User:Wilfredor/fpc-archiver/fr|fpc-archiver]], le script complémentaire de clôture et d'archivage
+* [[Commons:Featured picture candidates/rules]], les règles que le script applique

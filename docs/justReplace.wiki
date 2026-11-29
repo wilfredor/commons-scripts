@@ -1,0 +1,42 @@
+{{Languages|User:Wilfredor/justReplace}}
+{{Infobox user script
+ | name = justReplace
+ | desc = Replace a file everywhere it is used, without deleting it
+ | author = [[User:Wilfredor|Wilfredor]]
+ | status = Maintained
+ | released = 2024-07-30
+ | mainsource = User:Wilfredor/justReplace.js
+ | source = [[User:Wilfredor/justReplace.js]]
+}}
+'''justReplace''' exposes the file-replacement half of [[MediaWiki:AjaxQuickDelete.js|AjaxQuickDelete]] on its own. It replaces every use of a file, on every wiki, with another file, without going through a deletion request first.
+
+== Installation ==
+
+Add this line to [[Special:MyPage/common.js]], then reload the page with {{key press|Ctrl|Shift|R}}, or {{key press|Cmd|Shift|R}} on a Mac:
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/justReplace.js');
+</syntaxhighlight>
+
+It requires the AjaxQuickDelete gadget to be active, since it reuses its dialog.
+
+To uninstall it, remove the line and reload the page.
+
+== Usage ==
+
+On a file page, '''Global replace''' in the ''More'' menu asks for the file that should take its place, then replaces every use of this file, on every wiki, with that one, and reports its progress wiki by wiki.
+
+== Edits ==
+
+The replacement runs under '''your''' account on every wiki it touches, so the edits appear in your global contributions.
+
+== Reporting problems ==
+
+Report a problem on [[User talk:Wilfredor|my talk page]]. Say which page you were on, what you did, what you expected and what happened instead.
+
+== See also ==
+
+* [[MediaWiki:Gadget-libGlobalReplace.js|libGlobalReplace]], which makes the edits on the other wikis
+* [[Help:QuickDelete]], the gadget whose dialog it uses
+
+[[Category:User scripts by Wilfredor|justReplace]]

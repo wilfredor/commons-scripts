@@ -1,0 +1,34 @@
+{{Languages|User:Wilfredor/Gadget-QInominator}}
+{{Infobox user script
+ | name = Gadget-QInominator
+ | desc = Nominate several files for Quality images at once, in a personal copy of the QInominator gadget
+ | author = Originally [[User:Dschwen|Dschwen]]; copy maintained by [[User:Wilfredor|Wilfredor]]
+ | status = Personal copy
+ | mainsource = User:Wilfredor/Gadget-QInominator.js
+ | source = [[User:Wilfredor/Gadget-QInominator.js]]
+}}
+'''Gadget-QInominator''' is a local copy of the Commons gadget [[MediaWiki:Gadget-QInominator.js]], which adds a '''nominate for QI''' control to file pages and keeps a basket of pending nominations in the browser's local storage until they are submitted to [[Commons:Quality images candidates|Quality images candidates]] in one go.
+
+'''This is not an original script.''' Credit belongs to [[User:Dschwen|Dschwen]], who wrote the gadget in 2011, and to its later maintainers. The copy exists only so that a change to the site gadget cannot break a nomination session in progress. If you want this functionality, enable '''QInominator''' in [[Special:Preferences#mw-prefsection-gadgets|your gadget preferences]] instead of installing this page.
+
+== Installation ==
+
+Add this line to [[Special:MyPage/common.js]], then reload the page with {{key press|Ctrl|Shift|R}}, or {{key press|Cmd|Shift|R}} on a Mac:
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/Gadget-QInominator.js');
+</syntaxhighlight>
+
+To uninstall it, remove the line and reload the page.
+
+== Reporting problems ==
+
+Report a problem with this copy on [[User talk:Wilfredor|my talk page]], and one with the gadget itself on [[MediaWiki talk:Gadget-QInominator.js|its talk page]].
+
+== See also ==
+
+* [[MediaWiki:Gadget-QInominator.js]], the gadget this copy comes from
+* [[User:Wilfredor/commons-nominator|commons-nominator]], which also nominates for QI, from the file page and from category thumbnails
+* [[Commons:Quality images candidates]]
+
+[[Category:User scripts by Wilfredor|QInominator]]

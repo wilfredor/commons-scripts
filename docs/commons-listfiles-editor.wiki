@@ -1,0 +1,57 @@
+{{Languages|User:Wilfredor/commons-listfiles-editor}}
+{{Infobox user script
+ | name = commons-listfiles-editor
+ | desc = Rename, describe and categorise files from Special:ListFiles
+ | author = [[User:Wilfredor|Wilfredor]]
+ | status = Maintained
+ | released = 2026-08-24
+ | mainsource = User:Wilfredor/commons-listfiles-editor.js
+ | source = [[User:Wilfredor/commons-listfiles-editor.js]]
+ | screenshot = File:ListFiles editor user script on Wikimedia Commons, form under a row.png
+ | screenshotsize = 300px
+ | screenshotalt = A row of Special:ListFiles with its form open below it, showing the file name, its descriptions in seven languages and its categories as removable tags, with a Save button
+ | screenshot-caption = A row of [[Special:ListFiles]] opened for editing
+}}
+'''commons-listfiles-editor''' turns [[Special:ListFiles]] into a place where files can be edited, instead of a list you leave in order to edit them.
+
+[[Special:ListFiles]] shows a hundred files at once with their thumbnails, which is exactly the view in which you notice that several are still called <code>Untitled-2.jpg</code>, that a description is in the wrong language, or that a whole shoot never got its category. Acting on any of that meant opening each file page, editing, going back and losing your place.
+
+== Installation ==
+
+Add this line to [[Special:MyPage/common.js]], then reload the page with {{key press|Ctrl|Shift|R}}, or {{key press|Cmd|Shift|R}} on a Mac:
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/commons-listfiles-editor.js');
+</syntaxhighlight>
+
+To uninstall it, remove the line and reload the page.
+
+== Usage ==
+
+* A '''pencil''' in every row. It opens a form under that row with the file's '''name''', its '''descriptions''' and its '''categories''', read from the file page itself. The name is only there if you may rename files.
+* '''One line per language''' in that form. A file page can describe the file in as many languages as it likes, so the form shows every one it has, the language box completes the code as it is typed, and ''Add a description'' gives the file another one.
+* A '''tick box''' in every row, and a bar above the table that adds or removes one category across every ticked file, one page at a time. The boxes take a '''shift-click''': tick one, shift-click another, and every row between them follows.
+
+[[File:ListFiles editor user script on Wikimedia Commons, tick boxes and category bar.png|thumb|center|760px|A tick box and a pencil in every row, and the bar that adds one category to the ticked files or removes it]]
+
+== Edits ==
+
+Every page edit is '''surgical'''. The description parameter and the category lines are replaced where they stand and the rest of the page is left byte for byte as it was. A file page carries assessments, structured data and templates that no script should rewrite because it was asked to fix a typo. A category that stays keeps its sort key, so a deliberate sort goes on sorting where it did. What the page has commented out, or written inside a tag such as <code>nowiki</code>, <code>math</code> or <code>gallery</code>, stays exactly as it is. A category switched off in a comment is not shown as one of the file's, and nothing is ever written inside a comment or a tag.
+
+Renaming needs the [[Commons:File renaming|file mover]] right, and the form shows the name, the reason and the redirect box only to an account that holds it. A rename leaves a redirect behind, so everything linking to the old name keeps working. The box that leaves the redirect out is shown only to accounts allowed to move a page without one, because for anybody else the redirect is created whatever the box says. The extension cannot be changed. Commons refuses a rename that changes it, because the extension says what the file is.
+
+Each save checks the revision it read, so an edit made by someone else while the form was open is refused instead of overwritten.
+
+== Limitations ==
+
+The ''Description'' column of that table is the '''upload comment''', the summary typed when the file was sent. MediaWiki keeps it in the image table and nothing can edit it. The description this script writes is the one on the file page, inside <code>{{tl|Information}}</code>, which is the one readers see.
+
+== Reporting problems ==
+
+Report a problem on [[User talk:Wilfredor|my talk page]] or as an [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue on GitLab]. Say which page you were on, what you did, what you expected and what happened instead. If the browser console, opened with {{key press|F12}}, shows an error or the version of the script, give those too.
+
+== See also ==
+
+* [[Commons:Categories]], how files are categorised on Commons
+
+[[Category:User scripts by Wilfredor|commons-listfiles-editor]]

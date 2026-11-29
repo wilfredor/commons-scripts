@@ -1,0 +1,77 @@
+{{Languages|User:Wilfredor/commons-subcat-overlap}}
+<!-- Translated from revision {{REVID}} of the English page. Update this translation when the English page changes. -->
+{{Infobox user script
+ | name = commons-subcat-overlap
+ | desc = Mostrar qué archivos de una categoría están también en una categoría por debajo de ella
+ | author = [[User:Wilfredor|Wilfredor]]
+ | status = Mantenido
+ | released = 2026-09-04
+ | mainsource = User:Wilfredor/commons-subcat-overlap.js
+ | source = [[User:Wilfredor/commons-subcat-overlap.js]]
+}}
+''Esta página es una traducción de [[User:Wilfredor/commons-subcat-overlap|la documentación en inglés]], que es la versión de referencia.''
+
+'''commons-subcat-overlap''' muestra, en la página de una categoría, qué archivos que están directamente en ella aparecen también en una categoría por debajo, y por qué camino.
+
+La página de una categoría enumera los archivos que contiene y, por separado, las subcategorías que cuelgan de ella. Nunca muestra lo que se solapa entre unos y otras, y encontrarlo a mano obliga a abrir cada subcategoría y comparar listas.
+
+== Instalación ==
+
+Añade esta línea a [[Special:MyPage/common.js]] y recarga la página con {{key press|Ctrl|Shift|R}}, o con {{key press|Cmd|Shift|R}} en un Mac:
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/commons-subcat-overlap.js');
+</syntaxhighlight>
+
+Para desinstalarlo, borra la línea y recarga la página.
+
+== Uso ==
+
+* '''Nada que pulsar.''' La página se lee sola al abrirse y las marcas ya están ahí cuando llegas. Una categoría con más de cien subcategorías, en cambio, espera, y la lectura se lanza desde una palabra de la línea, porque el coste crece con la anchura del árbol.
+* '''Una línea''' justo encima de los archivos, bajo el encabezado ''Archivos multimedia en la categoría'', con una barra que avanza mientras lee. Mira un nivel por debajo, que es donde está casi todo el solapamiento.
+* '''Lee los archivos que muestra la página.''' Una categoría de nueve mil archivos se muestra en páginas de doscientos, y cada página se lee sola al abrirse, así que cada hallazgo está delante de ti y no en una página en la que no estás.
+* La línea dice cuántos archivos se leyeron, cuántos están también más abajo y cuántos de esos no tienen ninguna explicación. Todo lo demás está en las miniaturas.
+* La respuesta, escrita '''sobre las propias miniaturas de la página de la categoría'''. Que una fotografía deba estar en las dos categorías depende de lo que muestra, así que el hallazgo tiene que llegarte donde está la imagen. Una miniatura marcada dice en qué otra categoría está (una subcategoría nombrada directamente o un número que se despliega en la lista) y por qué se interpretó así. No hay ninguna lista de resultados en ningún sitio, porque una lista junto a las miniaturas repetiría los mismos hallazgos con un desplazamiento de por medio.
+* Una etiqueta en los grupos cuya subcategoría lleva {{tl|Non-diffusing subcategory}}, que dice expresamente que su contenido también está en la categoría madre, y otra en los grupos que contienen un solo archivo.
+* '''En cuántos lugares de más abajo está cada archivo''', sobre el propio archivo. Una fotografía que está en cinco subcategorías es casi siempre una vista general (una calle con cinco edificios o un grupo con cinco personas), mientras que una fotografía que está exactamente en una es el caso en el que puede que la categoría madre ya no tenga nada que aportar.
+
+=== Grupos ===
+
+Los hallazgos se agrupan según la relación entre las dos categorías en lugar de enumerarse archivo por archivo. Una subcategoría que es un edificio de la misma calle produce decenas de hallazgos que en el fondo son el mismo, y leerlos uno a uno entierra los pocos que no lo son. La relación que contiene un solo archivo es la que merece la pena mirar.
+
+=== Lectura de las marcas ===
+
+El árbol de categorías puede decir que un archivo está en una categoría y también por debajo de ella. No puede decir si eso es correcto, porque depende de lo que muestra la fotografía. Lo que hace la herramienta, en cambio, es separar los hallazgos que algo explica de los que todavía nada explica, y decir cuál es cuál.
+
+Dos de esas explicaciones vienen con la lectura. Un archivo que está por debajo en varios sitios a la vez es casi siempre una vista general (una calle con cinco edificios o un grupo con cinco personas). Un archivo cuyo propio nombre lleva el tema de esta categoría es un archivo sobre esta categoría.
+
+La tercera explicación se ofrece en lugar de ejecutarse, sobre los archivos que quedan, porque cuesta una petición por archivo. Lee su historial y comprueba si esta categoría se añadió en la misma edición que la de abajo, si se añadió después, o si estaba aquí primero y el archivo se colocó más abajo después. Solo el último caso parece un olvido, y es el que recibe un borde propio. Un archivo sobre el que alguien ya tomó una decisión deja de señalarse; un archivo cuyo historial no dice nada conserva el borde que tenía.
+
+'''Los bordes lo dicen todo.''' Un borde pálido indica que algo explica este archivo, uno ámbar que todavía nada lo explica, y uno rojo que esta categoría estaba aquí primero y el archivo se colocó más abajo después. Al pasar el puntero se explica con palabras cuál es.
+
+Las categorías marcadas con {{tl|User category}} están exentas de la sobrecategorización por la propia norma, y el panel lo indica en lugar de enumerar hallazgos.
+
+Nada de esto es un veredicto. Cada marca lleva el motivo por el que se interpretó así, y cuando nada explica un archivo, la herramienta no dice nada en lugar de decir que está mal.
+
+== Configuración ==
+
+Dos líneas en [[Special:MyPage/common.js]] cambian lo que hace por sí solo:
+
+* <code>window.commonsSubcatOverlapAuto = false;</code> hace que todas las categorías esperen a que pulses la palabra de la línea, no solo las que tienen más de cien subcategorías.
+* <code>window.commonsSubcatOverlapDepth = 2;</code> mira dos niveles por debajo en lugar de uno.
+
+== Limitaciones ==
+
+'''Nunca edita nada'''. No escribe ninguna página, no añade ninguna categoría de mantenimiento, no crea ninguna página de tareas pendientes ni deja nada en cola para otras personas. El resultado vive en la pestaña del navegador y desaparece con ella.
+
+Es a propósito. Que un archivo esté en una categoría y también por debajo de ella describe el árbol, no es un fallo. Una fotografía puede pertenecer a la vez a una calle y a un edificio de esa calle, y una foto de grupo puede pertenecer a la vez a una categoría del grupo y a la de una de las personas que aparecen en ella. Que un archivo concreto sea redundante depende de lo que muestra, y eso no está en el árbol de categorías.
+
+Un árbol muy ancho no se lee hasta el final. La lectura se detiene en 300 categorías y 5000 archivos, y el panel lo indica cuando ocurre, porque una respuesta truncada que parece completa es peor que ninguna respuesta.
+
+== Informar de un problema ==
+
+Informa de un problema en [[User talk:Wilfredor|mi página de discusión]] o como una [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues incidencia en GitLab]. Di en qué página estabas, qué hiciste, qué esperabas y qué pasó en su lugar. Si la consola del navegador, que se abre con {{key press|F12}}, muestra un error o la versión del script, inclúyelos también.
+
+== Véase también ==
+
+* [[Commons:Categories#Over-categorization]], la norma de la que tratan los hallazgos

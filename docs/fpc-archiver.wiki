@@ -1,0 +1,88 @@
+{{Languages|User:Wilfredor/fpc-archiver}}
+{{Infobox user script
+ | name = fpc-archiver
+ | desc = Close and archive Featured picture candidacies from the candidate page
+ | author = [[User:Wilfredor|Wilfredor]]
+ | status = Maintained
+ | released = 2026-05-23
+ | mainsource = User:Wilfredor/fpc-archiver.js
+ | source = [[User:Wilfredor/fpc-archiver.js]]
+ | screenshot = File:FPC archiver user script on Wikimedia Commons, toolbar.jpg
+ | screenshotsize = 300px
+ | screenshotalt = The archiver bar at the top of a candidate page, with the Auto-close ready button, the Dry-run box and the list of under-reviewed nominations, folded
+ | screenshot-caption = The archiver bar on a candidate page: how many nominations are ready to close, a warning for under reviewed nominations, and the dry run switch, which is on by default.
+}}
+'''fpc-archiver''' is a user script for [[Commons:Featured picture candidates|Featured picture candidates]] (FPC) participants and reviewers. It adds a '''Close…''' button to every nomination heading and, after the result template is written, runs the full nine-step '''parking procedure''' (the work [[User:FPCBot|FPCBot]] does on its runs, three times a day) ''in the same browser session as the close''. Every step reads first and skips if already done, so coexistence with FPCBot is safe and produces no duplicate edits. Beyond the close workflow it checks every vote against the voting rules, flags nominators over the two-nomination limit (rule 11), and lists the open nominations that risk failing for want of reviews.
+
+== Installation ==
+
+Add this line to [[Special:MyPage/common.js]], then reload the page with {{key press|Ctrl|Shift|R}}, or {{key press|Cmd|Shift|R}} on a Mac:
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/fpc-archiver.js');
+</syntaxhighlight>
+
+To uninstall it, remove the line and reload the page.
+
+== Usage ==
+
+=== Closing and archiving ===
+
+* '''Close button''' on every nomination heading. The close panel shows your tally vs FPCBot's unreviewed tally (highlighting any discrepancy in red) and a live preview of the {{tl|FPC-results-reviewed}} template that will be written.
+* '''Confirm button''' on nominations that FPCBot has counted and left awaiting review ({{tl|FPC-results-unreviewed}}). Before anything is written it checks the voters the way a close does. When the votes that count differ from FPCBot's count, the panel lists why (a vote counted twice, a vote cast after the voting period, an account that could not vote yet, an account blocked for sock puppetry) and offers to close with the checked count instead; you can still confirm FPCBot's count. Otherwise one click turns the bot's result into a signed {{tl|FPC-results-reviewed}} and runs the parking procedure.
+* '''Archive button''' (amber 🗂) appears on nominations that already have a result template but are still in the candidate list (e.g., closed by another reviewer or by you in a previous session). One click finishes the parking procedure.
+* '''Progress checklist'''. As soon as the close edit lands, the form, the preview and the Apply bar are hidden and a checklist takes over, marking each post-close step with a ✓ as it completes. The same checklist appears when you click '''Archive''' on an already-closed nom.
+* Nine post-close steps run sequentially:
+*# Append to [[Commons:Featured pictures, list]]
+*# Add to the gallery page (handles sub-section anchors, falls back to the Unsorted section)
+*# Add {{tl|Assessments}} to every promoted file
+*# Add the chronological-archive entry
+*# Notify the nominator on their talk page
+*# Notify uploader and creator (skipped if they are the nominator)
+*# Add archive categories to the nomination subpage
+*# Append to the monthly log (auto-rotates at 100 entries / part)
+*# Remove the transclusion from the candidate list
+* For multi-image (alternative) nominations, the close panel shows a '''Selected alternative''' dropdown so you pick the winner, and the promotion steps target the chosen file.
+* '''Delistings''' are closed and confirmed too, with their own template, {{tl|FPC-delist-results-reviewed}}, and ", delisted" or ", not delisted" at the end of the heading, as [[User:FPCBot|FPCBot]] writes them. The panel offers only those two results and no gallery, and counts Delist and Keep the way it counts Support and Oppose. Once the result is saved, FPCBot parks the delisting at its next run. It takes a delisted picture out of the list of recent FPs, its galleries and {{tl|Assessments}}, and moves the nomination to the log. A delist-and-replace nomination, and a withdrawn delisting, are left to a person, as FPCBot leaves them.
+
+=== Safety rails ===
+
+* '''Tally discrepancy warning'''. When FPCBot's unreviewed count differs from the script's recount (typical when there's a sub-thread {{tl|o}} that the bot missed), the panel flags the delta in red and writes the script's count instead.
+* '''Votes that do not count are struck''' with the reason when you close. These are votes cast after the voting period or below the result template, unsigned votes, the earlier votes of anyone who voted more than once (the last one counts), and votes from accounts that did not yet have 10 days and 100 edits outside user and talk pages when the vote was cast ([[Commons:Featured picture candidates/rules#General rules|rule 4]]; the nominator may always vote on their own nomination). Only the vote template is struck, wherever it sits on the line, and the voter's signature stays.
+* '''Votes from blocked or locked accounts'''. Votes from accounts blocked for sock puppetry or locked globally are listed in the close panel with a ''Count these votes anyway'' box. Left unticked, they are struck with the reason. The bulk close leaves such a nomination open for you to decide.
+* '''Two votes on one line'''. A vote pasted straight after another voter's signature is read as a vote of its own, so it is neither lost nor credited to the wrong person.
+* '''Pre-flight halts''' on featured close without <code>gallery=</code>, on multi-alt nominations without <code>alternative=</code>, and on multiple {{tl|FPC-results-reviewed}} templates in the same nom.
+* '''Retry on transient errors''' (edit conflict, rate-limited, 503, badtoken) with exponential backoff. Halts on <code>assertuserfailed</code> so a logged-out session never writes anonymously.
+* '''Pending-close journal''' in <code>localStorage</code>: if you close the tab mid-sequence, the post-close finishes on the next page load.
+* Honors {{tl|bots|deny=…}} / {{tl|nobots}} on talk pages.
+* '''Hides the Close button''' on noms that already have any result template ({{tl|FPC-results-reviewed}} or {{tl|FPC-results-unreviewed}}) so a closed nom can't be accidentally re-closed.
+
+=== Rule 11 on the candidate page ===
+
+When a nominator has more than two regular nominations open, or more than two delistings, which have a limit of their own, the nominations over the limit carry an '''⚠ over 2-nom limit''' pill. Clicking it lists the two that fill the quota and offers to add {{tl|FPD}} to the excess one, in one edit signed by you, after a confirmation. Stopping a third nomination before it is saved is done by [[User:Wilfredor/commons-nominator|commons-nominator]].
+
+=== Cleaner page layout ===
+
+* Hides the verbose "Voting period ends on…" + "Voters must check…" + "Visit the nomination page" boilerplate that repeats under every nom heading.
+* Wraps the page introduction (rules / formal notices / links) in a collapsed <code>&lt;details&gt;</code> block. Open/closed state is remembered in <code>localStorage</code>.
+
+=== Other utilities ===
+
+* Voter-eligibility cache (per-user JSON page): the moment each voter met the voting rule is looked up once and kept, so every vote is judged at the time it was cast without asking the wiki again. Accounts with at least 1,000 edits, registered at least a year before the vote, are not looked up.
+* Discussion-pattern pills under each nomination heading, for a first-time nominator, unresolved conditional supports, unresolved license or copyright questions, and opposes that cite politics rather than the image.
+* '''Under-reviewed list''' at the top of the page, with the open nominations that have no opposition and are still short of seven supports, those with the least time left first. It is read-only and lists everyone's nominations, never only yours.
+* '''Your stats''' pill in the top bar, with your nominations of the last year and how they ended, and how many votes you cast on other people's nominations.
+* '''Image notes''' on the candidate page itself. The {{tl|ImageNote}} boxes of each nomination are drawn over its picture, and dragging over the picture adds a note, saved to the nomination subpage.
+
+== Reporting problems ==
+
+Report a problem on [[User talk:Wilfredor|my talk page]] or as an [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue on GitLab]. Say which page you were on, what you did, what you expected and what happened instead. If the browser console, opened with {{key press|F12}}, shows an error or the version of the script, give those too.
+
+== See also ==
+
+* The EXIF / readiness panel and the zoom loupe are part of [[User:Wilfredor/fpc-voter|fpc-voter]].
+* The Nominate-for-FP dialog on file pages is part of [[User:Wilfredor/commons-nominator|commons-nominator]], with the rule-11 check that stops a third nomination before its subpage is saved.
+* [[Commons:Featured picture candidates/rules]], the rules the script implements
+* [[User:FPCBot]], the bot whose work the script repeats locally
+
+[[Category:User scripts by Wilfredor|fpc-archiver]]

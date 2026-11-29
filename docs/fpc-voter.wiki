@@ -1,0 +1,161 @@
+{{Languages|User:Wilfredor/fpc-voter}}
+{{Infobox user script
+ | name = fpc-voter
+ | desc = Vote and comment on Featured picture candidates, with the tally and the technical facts of each picture beside it
+ | author = [[User:Wilfredor|Wilfredor]]
+ | status = Maintained
+ | released = 2026-05-23
+ | mainsource = User:Wilfredor/fpc-voter.js
+ | source = [[User:Wilfredor/fpc-voter.js]]
+ | screenshot = File:FPC voter user script on Wikimedia Commons, technical panel.jpg
+ | screenshotsize = 300px
+ | screenshotalt = A dark panel with the camera, the capture settings, the shooting context, the output size, the date, the author, the educational value and the provenance of a photograph, and a Deep inspect button
+ | screenshot-caption = The technical panel of a nominated photograph
+}}
+'''fpc-voter''' is a user script for [[Commons:Featured picture candidates|Featured picture candidates]] (FPC) participants. It adds Support / Oppose / Neutral / Question / Info / Comment / Request / Withdraw buttons under every nomination, so you vote and comment without scrolling, switching to edit mode, or copying the {{tl|Support}} template by hand. Multi-image (alternative) nominations get separate vote buttons per alt, and you can strike or change your own vote with one click.
+
+It also reads each candidacy for you, with the tally as the closer will count it, a report comparing the nomination with the ones closed before it, and next to every nominated image a technical panel built from the file's metadata, with what the camera, the lens and the settings mean for the picture.
+
+== Installation ==
+
+Add this line to [[Special:MyPage/common.js]], then reload the page with {{key press|Ctrl|Shift|R}}, or {{key press|Cmd|Shift|R}} on a Mac:
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/fpc-voter.js');
+</syntaxhighlight>
+
+To uninstall it, remove the line and reload the page.
+
+== Usage ==
+
+[[File:FPC voter user script on Wikimedia Commons, nomination with technical panel.png|thumb|center|900px|A nomination with the script running. Above the image: its age, the tally and what it still needs, the FP-ready pill and the Vote report button. Beside it, the technical panel. Under the votes, the vote toolbar and the pattern of the votes so far. The photograph is [[:File:Citerne souterraine d'Henchir Rougga.jpg]] by [[User:Skander zarrad|Skander zarrad]].]]
+
+=== Vote / comment toolbar ===
+
+[[File:FPC voter user script on Wikimedia Commons, More menu and quick critiques.png|thumb|right|360px|The More menu of the toolbar, with the quick critiques that go into a comment.]]
+
+Appears at the bottom of every open nomination, right where votes accumulate, with Support, Weak support, Oppose, Weak oppose and Neutral, and a '''··· More''' menu with Question, Comment and Request, plus Info and Withdraw for the nominator. On a delisting the votes are Delist and Keep, written {{tl|Delist}} and {{tl|Keep}}. Delist and replace is offered only where the nomination already puts a replacement forward, with a second image or a vote for one, because FPCBot leaves such a nomination to a person to count. Clicking one opens a small panel with an optional rationale textarea, validates a few things, then appends a properly-formatted vote line ({{code|* &#123;&#123;Support&#125;&#125; rationale --[[User:Wilfredor|Wilfredor]] ([[User talk:Wilfredor|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 17:30, 28 May 2026 (UTC)}}) to the nomination subpage. It writes only to the nomination subpage, only on a click, one edit at a time.
+
+The More menu also offers '''quick critiques''', which are {{tl|OE}}, {{tl|UE}}, {{tl|CA}}, {{tl|OOF}}, {{tl|Dust}}, {{tl|Bad crop}}, {{tl|Overprocessed}}, {{tl|Oversaturated}} and {{tl|White balance}}. They go into a comment, where you add your own words to them.
+
+Next to the buttons a badge sums up the votes so far as ''building'', ''low engagement'' (fewer than three votes), ''unanimous'' (five supports or more and no oppose), ''rapid unanimous'' (the same within two days of the start) or ''contested'' (at least one oppose), with the count of each side.
+
+=== Voting on alternatives ===
+
+When the nomination offers more than one version, an alternative posted later under its own heading included:
+
+* Each version has its own buttons, '''Support alt 1''' for the original, '''Support alt 2''' for the first alternative, and so on.
+* The vote is a plain {{tl|Support}}, written under the version it is for, after the last vote there. That is how the closer and [[User:Wilfredor/fpc-archiver|fpc-archiver]] count it, each vote for the picture it sits under. The edit summary names the file.
+* '''You can vote separately on each version.''' Once you have voted on one, its buttons give way and the others stay; they all hide once every version has your vote.
+* The 5th-day rule is not applied to a nomination with alternatives, as FPCBot does not apply it there, so the buttons stay until the voting period ends.
+
+=== Edit my vote ===
+
+When you have a previous vote on the nom, an '''✏ Edit my vote''' button appears next to the "Already voted" badge. The panel offers four options:
+
+# Strike only: wraps your existing vote in <code>&lt;s&gt;</code>…<code>&lt;/s&gt;</code> and appends a striking-note signed with your timestamp.
+# Strike and re-vote: Support
+# Strike and re-vote: Oppose
+# Strike and re-vote: Neutral
+
+On a delisting the new vote is Delist or Keep. With alternatives the panel asks '''On which version'''. Only your vote on that version is struck, and the new one goes under it. Both writes are idempotent: re-running on an already-struck line changes nothing.
+
+=== Pre-submit checks ===
+
+* '''Oppose rationale''': when you click Oppose, the script checks the rationale text for unhelpful canonical phrases ("I don't like it", "you can do better"), comparative-only opposes without naming an image issue, and politically-framed opposes that don't cite a visual or technical problem. If any pattern matches, you get a confirm dialog asking if you really want to submit ''as is''.
+* '''Nom-age check''': if the nomination was created less than 60 seconds before your vote, a confirm dialog asks whether you actually evaluated the image (the FPC rules require honest review, not reflex voting).
+* '''Already-voted detection''': the script scans the nom for your previous vote ''at any indent level'' (including {{tl|s}}-only confirmations buried in discussion threads) so you don't accidentally double-vote. A vote belongs to the user whose signature closes it, so "per [[User:Bob|Bob]]" in someone else's rationale is never taken as Bob's vote.
+
+=== Voting eligibility / role gating ===
+
+* Anonymous users are blocked (FPC requires a registered account).
+* Vote buttons (Support / Oppose / Neutral) hide unless your account is at least 10 days old and has at least 100 edits outside user and talk pages, as [[Commons:Featured picture candidates/rules#General rules|rule 4]] asks. [[User:Wilfredor/fpc-archiver|fpc-archiver]] applies the same rule when it closes a nomination, so the script never offers you a vote that the closer would strike. The nominator of the candidate may always vote. Your edits are counted once; after that the script remembers when your account qualified.
+* Role-restricted buttons hide automatically. Withdraw / Info only show if you're the nominator, and Oppose / Neutral only if you're not.
+* The "closed", "withdrawn", "FPXed", "FPDed" and 5th-day-rule states (the last for a single picture), and the end of the nine-day voting period, hide all vote buttons.
+
+=== Compact toolbar layout ===
+
+A single inline row under each nom holds the vote buttons (one set per alternative), the ··· More menu for everything else, and the pattern badge. The "Already voted" badge and the ✏ Edit my vote button appear once you've voted. Nothing is duplicated even on subpages with <code>====Alternative====</code> sub-headings.
+
+=== The count ===
+
+Next to every nomination the script shows how old it is, the tally so far and what it still needs. The tally is the one [[User:Wilfredor/fpc-archiver|fpc-archiver]] will use to close the nomination, read the same way, and the tests of both scripts check that they agree:
+
+* One vote per person, the last one cast. A vote cast twice counts once, so the 5th-day rule is not reached early.
+* Only signed votes count, cast before the result and before the voting period ended. Struck votes do not count; a vote placed in a reply does.
+* "per <nowiki>[[User:X]]</nowiki>" in somebody's comment is not a vote by X, and two votes pasted on one line keep their own signers.
+* On a delisting, Delist and Keep are counted the way Support and Oppose are on a nomination.
+
+A vote from an account blocked for sock puppetry (abusing multiple accounts, evading a block, long-term abuse) is marked with an amber badge. The vote report then names the vote, who blocked the account and when, and where the nomination stands without it. Whether such a vote counts is for the closer to decide.
+
+=== Vote report ===
+
+[[File:FPC voter user script on Wikimedia Commons, vote report.jpg|thumb|right|420px|The vote report of a candidate: age, tally, how large the reviewing panel is so far, and how often comparable nominations were promoted.]]
+
+The '''Vote report''' button compares the nomination with 2,872 closed nominations, counted the same way. It shows how far it is from passing, how large the reviewing panel is so far, and how often nominations in the same position, at the same age, were promoted. It describes the nomination, not the reviewers.
+
+=== Technical panel ===
+
+Next to every nominated image, read from the file's metadata and its description page:
+
+* '''Camera and sensor''': the body, its release year and a link to its Wikipedia article; the sensor size, crop factor and pixel pitch. Drones are recognised by the camera code their files carry (FC3582, L2D-20c and so on). Phones and cameras the script does not know get an approximate sensor, marked as such.
+* '''Lens''': the focal range and the apertures read from the lens name, any teleconverter named in it, and for the most used lenses a few facts such as the year, the macro magnification or the stabilisation.
+* '''Capture''': focal length, aperture, shutter and ISO, with the full-frame equivalents on a smaller sensor.
+* '''Shooting context''': how much light there was (EV), and what the settings mean for this camera and lens. Whether the photo was taken wide open, where lenses are softest and the corners above all, or how many stops down. From which aperture diffraction softens this sensor, which depends on its pixel size, about f/15 on a 61 MP full frame and only past f/22 on a 24 MP one. A long lens used below the 1/focal hand-holding speed, and an ISO that is high for the size of the sensor.
+* '''Output''': the pixel count against the camera's native resolution, which tells a crop or a downsized export from an upscale or an undisclosed stitch. The pixel-binned files of phones and drones (12 MP from a 48 MP sensor), the high-resolution modes of sensor-shift bodies, panoramas, scans and line-scan photographs are recognised for what they are.
+* '''When & where''', '''author''' (with how many featured pictures they have), '''educational value''' (use across the wikis), '''other assessments''' and '''provenance''' (colour space and software).
+
+=== Readiness checks ===
+
+[[File:FPC voter user script on Wikimedia Commons, readiness checks.png|thumb|right|420px|The checks behind the FP-ready pill: here one possible issue, a missing depicts statement with a button that suggests one, and thirteen checks passed. The photograph is [[:File:Citerne souterraine d'Henchir Rougga.jpg]] by [[User:Skander zarrad|Skander zarrad]].]]
+
+The FP-ready pill above the image sums up the automatic checks, and a click on it lists them, each with what it found, for the description, source, author, date, categories, licence, coordinates for a place, a depicts statement (with a button that suggests one from the categories), and a resolution of at least 2 MP. They also flag EXIF that cannot be right, such as a date before the camera came out, an ISO or a shutter speed the body cannot reach, a focal length outside the lens's range, an aperture wider than the lens, a 35 mm equivalent that does not fit the sensor, or software known for generating images. A warning the image itself answers is turned into a pass. A slow shutter on a picture that measures sharp says that a tripod or stabilisation held it.
+
+The pill reads '''✓ FP-ready''' when nothing is wrong with the image, with the count of fixups the file page still needs (a gallery line, a depicts statement). Otherwise it shows '''⚠''' and the number of image-quality issues, and the top of the technical panel names the main one.
+
+=== Hover zoom ===
+
+[[File:FPC voter user script on Wikimedia Commons, hover zoom at 100 percent.png|thumb|right|360px|The hover zoom shows the image at 100% under the pointer. The photograph is [[:File:Citerne souterraine d'Henchir Rougga.jpg]] by [[User:Skander zarrad|Skander zarrad]].]]
+
+Pointing at a nominated image opens a round loupe with that part of the image at 100%, the size at which sharpness and noise are judged, without opening the file. {{key press|Esc}} switches it off and on, and the options can hide it.
+
+{{clear}}
+
+=== Deep inspection ===
+
+<gallery widths="320px" heights="320px">
+File:FPC voter user script on Wikimedia Commons, deep inspection.png|The Overview tab: the score, what it is weighed against, the concerns left and one line per measurement.
+File:FPC voter user script on Wikimedia Commons, deep inspection, exposure.png|The Exposure tab: clipped shadows marked in blue, and the histogram of the three channels.
+</gallery>
+
+'''Deep inspect''', under the technical panel, measures the image itself, on a copy of up to 4096 pixels from the server, and opens its findings in six tabs:
+
+* '''Overview''': a composite technical-quality score out of 10, computed from the measurements and not an aesthetic rating (composition is left out), the genre, camera, lens and settings the findings are weighed against, and the concerns that remain for that type of photograph.
+* '''ELA''': error level analysis, which can point at pasted or retouched areas but can never clear an image.
+* '''Sharpness''': how much of the frame is critically sharp, and the corners against the centre.
+* '''Exposure''': clipped highlights marked in red and blocked shadows in blue on the image, and the histogram.
+* '''Noise''': noise in the shadows and flat areas, JPEG blocking and fringing.
+* '''Resolution''': the detail the image really resolves against its pixel count, which tells a soft or upscaled file from a sharp one.
+
+Each finding is weighed against the likely genre. A soft corner is fine on a 600 mm wildlife shot and a real weakness on an architecture nomination, and the same holds for noise at a high ISO or a shallow depth of field. They are hints of where to look at 100%, not verdicts.
+
+== Settings ==
+
+[[File:FPC voter user script on Wikimedia Commons, options.png|thumb|right|200px|The options, opened from the ⚙ button.]]
+
+The '''⚙''' button at the bottom right of the page opens the options, which are a dark, light or automatic theme, the accent colour, the text size, the width of the technical panel, which parts to show (the technical panel, the FP-ready pill, the hover zoom, the help icons, the animations), which vote buttons to show, and which sections of the technical panel. '''Hide past votes until hover''' blurs the other votes of each nomination until you point at them, so you can judge the image before you see how others voted.
+
+'''Save''' keeps the options on a page of your own, <code>User:''you''/fpc-voter.json</code>, so they follow you to any browser; '''Reset''' brings back the defaults.
+{{clear}}
+
+== Reporting problems ==
+
+Report a problem on [[User talk:Wilfredor|my talk page]] or as an [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue on GitLab]. Say which page you were on, what you did, what you expected and what happened instead. If the browser console, opened with {{key press|F12}}, shows an error or the version of the script, give those too.
+
+== See also ==
+
+* [[User:Wilfredor/fpc-voter/Changelog]], the changes you may notice, one entry per version
+* [[User:Wilfredor/fpc-archiver]], the companion closing and archiving script
+* [[Commons:Featured picture candidates/rules]], the rules the script implements
+
+[[Category:User scripts by Wilfredor|fpc-voter]]

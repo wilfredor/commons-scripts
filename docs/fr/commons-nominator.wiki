@@ -1,0 +1,87 @@
+{{Languages|User:Wilfredor/commons-nominator}}
+<!-- Translated from revision {{REVID}} of the English page. Update this translation when the English page changes. -->
+{{Infobox user script
+ | name = commons-nominator
+ | desc = Proposer des fichiers comme images remarquables, de qualité ou de valeur, depuis la page du fichier et depuis les vignettes des catégories
+ | author = [[User:Wilfredor|Wilfredor]]
+ | status = Maintenu
+ | released = 2026-06-13
+ | mainsource = User:Wilfredor/commons-nominator.js
+ | source = [[User:Wilfredor/commons-nominator.js]]
+ | screenshot = File:Commons nominator user script, Quality Image dialog.jpg
+ | screenshotsize = 300px
+ | screenshotalt = Une boîte de dialogue sur une page de fichier, qui demande une courte description pour proposer le fichier en image de qualité, avec le nombre de propositions du jour et un bouton Submit nomination
+ | screenshot-caption = La boîte de dialogue des images de qualité, ouverte depuis la page du fichier
+}}
+''Cette page est une traduction de [[User:Wilfredor/commons-nominator|la documentation en anglais]], qui fait référence.''
+
+'''commons-nominator''' dépose des propositions pour les trois processus d'évaluation, et il les dépose '''une modification par clic'''. Rien n'est jamais écrit sans que vous appuyiez sur un bouton, aucune file d'attente ne tourne en arrière-plan, et chaque condition est vérifiée sur la page telle qu'elle est au moment du clic, et non au chargement de la page.
+
+== Installation ==
+
+Ajoutez cette ligne à [[Special:MyPage/common.js]], puis rechargez la page avec {{key press|Ctrl|Maj|R}}, ou {{key press|Cmd|Maj|R}} sur un Mac :
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/commons-nominator.js');
+</syntaxhighlight>
+
+Pour le désinstaller, supprimez la ligne et rechargez la page.
+
+== Utilisation ==
+
+=== Sur la page d'un fichier ===
+
+; ⭐ FP, [[Commons:Featured picture candidates]]
+: Ouvre une boîte de dialogue, crée la sous-page de la proposition, l'inclut en haut de la liste des candidates et propose un sélecteur pour la section de [[Commons:Featured pictures|galerie]] visée. Il applique la règle 11, qui limite chaque personne à deux propositions ouvertes, et refuse plutôt que de deviner quand la liste des candidates est illisible.
+; 🅀 QIC, [[Commons:Quality images candidates]]
+: Ajoute une ligne de galerie sous le titre de la date du jour (UTC). Il applique la limite de cinq propositions par jour, refuse un fichier qui a déjà une proposition ouverte sur la liste, et refuse un fichier qui n'est pas votre propre œuvre, comme l'exige [[Commons:Quality images candidates|QIC]].
+; Ⓥ VIC, [[Commons:Valued image candidates]]
+: Crée la sous-page de la proposition et ajoute le fichier à la fin de la liste {{tl|VICs}}. Il n'y a ni limite quotidienne ni limite de propositions ouvertes ; l'unicité du champ (scope) relève du jugement des évaluateurs et apparaît sous forme de rappel au lieu d'être imposée.
+; 🗓 POTD
+: Programme une image remarquable comme [[Commons:Picture of the day|Image du jour]] à la prochaine date libre. Ce lien est masqué sur un fichier qui a déjà été image du jour.
+; 🖼 Wikidata
+: Définit une image remarquable comme image (P18) de l'élément qu'elle représente, quand cet élément n'en a pas.
+; 🔎 Articles
+: Trouve des articles de Wikipédia en anglais que l'image pourrait illustrer, ce dont une image remarquable de Commons a besoin avant de pouvoir devenir image remarquable sur la Wikipédia anglophone.
+
+Chaque lien se grise quand il ne peut pas agir. Le lien QIC devient gris sur un fichier qui est déjà une image de qualité et sur un fichier qui n'est pas votre propre œuvre, avec la raison dans l'infobulle plutôt que dans une erreur après le clic.
+
+=== Sur une page de catégorie ===
+
+La réponse est écrite sur les vignettes mêmes de la page de catégorie, car pour décider si une image mérite d'être proposée, il faut la regarder.
+
+; 🅰 QI
+: Sur chaque fichier de la page qui n'est pas déjà une image de qualité. '''Vert avec un halo quand le fichier est une image remarquable''' qui n'a toujours pas été évaluée en image de qualité, le cas où il vaut la peine d'agir. Une image remarquable a déjà franchi une barre plus haute que celle des images de qualité, et ce manque est donc presque toujours un oubli. Gris sur toute autre image.
+; 🗓 POTD, ⭐ en-FP, 🔎 Articles
+: Sur les images remarquables, les trois mêmes actions que sur la page du fichier.
+; Badges fixes
+: Une image qui a déjà été image du jour, ou qui est déjà image remarquable sur Wikipédia en anglais, reçoit un badge discret qui l'indique, au lieu d'un lien qui ne ferait rien.
+
+==== Fichiers sans le bouton QI ====
+
+* '''Le fichier est déjà une image de qualité.''' Il n'y a rien à faire.
+* '''Le fichier n'est pas une image.''' Une catégorie contient des vidéos, des fichiers audio, des PDF et des DjVu, et le label image de qualité ne s'applique qu'aux images.
+* '''Une image matricielle de moins de deux mégapixels.''' Selon [[Commons:Image guidelines]], « les images devraient avoir au moins 2 mégapixels réels d'information (à l'exception des animations, des vidéos et des SVG) ». En dessous, une proposition recevrait presque à coup sûr des votes contre ; le bouton n'est donc pas affiché. Les SVG sont exemptés par cette même phrase et gardent le bouton.
+* '''Les cinq propositions du jour sont déjà déposées.''' Tous les boutons de la page deviennent gris et l'indiquent dans leur infobulle, et un clic ne fait rien. Chaque proposition faite depuis une vignette est décomptée, si bien que la cinquième du jour grise aussitôt les autres boutons.
+
+Le fait que l'image soit votre propre œuvre est vérifié '''au moment du clic''', pas avant. Sur une page de catégorie, ce refus arrive donc après votre clic et non sous la forme d'un bouton grisé. Il indique pourquoi, et le bouton disparaît, pour que le même clic erroné ne vous soit pas proposé deux fois.
+
+=== Sur une page de proposition ===
+
+Sur les sous-pages de [[Commons:Featured picture candidates]], il ajoute des boutons de renommage, et quand une proposition est ouverte en modification, il vérifie la limite de deux propositions ouvertes et prévient avant la modification plutôt qu'après.
+
+=== Quota quotidien ===
+
+Seules les propositions que vous avez faites comptent dans votre quota quotidien. Une journée passée à évaluer les candidates des autres n'en consomme rien.
+
+Si la liste des candidates est totalement illisible, la proposition est refusée plutôt que déposée en supposant que rien n'a été déposé aujourd'hui.
+
+== Signaler un problème ==
+
+Signalez un problème sur [[User talk:Wilfredor|ma page de discussion]] ou dans un [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues ticket sur GitLab]. Indiquez la page où vous étiez, ce que vous avez fait, ce que vous attendiez et ce qui s'est passé à la place. Si la console du navigateur, qui s'ouvre avec {{key press|F12}}, affiche une erreur ou la version du script, joignez-les aussi.
+
+== Voir aussi ==
+
+* [[User:Wilfredor/fpc-voter/fr|fpc-voter]], pour voter sur les candidates aux images remarquables
+* [[User:Wilfredor/fpc-archiver/fr|fpc-archiver]], pour les clôturer et les archiver
+* [[User:Wilfredor/commons-promotion-filer/fr|commons-promotion-filer]], pour classer vos images promues dans vos propres catégories

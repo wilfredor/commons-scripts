@@ -67,6 +67,53 @@ links, gallery tags and tildes escaped on the way up by
 `tools/upload_fpc_scripts.py`, because a nowiki left open protects nothing.
 Read that file before changing how it escapes.
 
+## Documentation pages
+
+Every script has a page on Commons, `User:Wilfredor/<name>`, written from
+`docs/<name>.wiki`, and a translation of it in Spanish, French and Portuguese,
+`User:Wilfredor/<name>/<lang>`, written from `docs/<lang>/<name>.wiki` by
+`tools/deploy_script_docs.py`. All of them have the same parts in the same
+order, so that somebody who has read one knows where to look in the next.
+
+1. `{{Languages|User:Wilfredor/<name>}}` on the first line.
+2. `{{Infobox user script}}` with the name, a description that starts with a
+   verb, the author, the status, the date of the first release, `mainsource`,
+   `source` and, when there is one, a screenshot with its caption and its
+   alternative text. There is no `updated`, because with `mainsource` the
+   infobox reads the date of the last save of the script by itself.
+3. A lead with no heading, saying what the script does and where, and whether
+   it writes anything.
+4. **Installation**, with the `importScript` line and how to remove it.
+5. **Usage**, with one subsection for each place the script shows up in, or
+   for each task.
+6. Sections of the script's own, such as **Checks**.
+7. **Edits**, for a script that writes, saying what it writes and where.
+8. **Settings**, where there are any, and where they are kept.
+9. **Limitations**, for what it does not do or leaves alone, and where it stops.
+10. **Reporting problems**, saying where to report and what to include.
+11. **See also**, with the changelog, the companion scripts and the Commons
+    pages the script follows.
+12. The category, on the English page only, so that each script is listed once.
+
+A part with nothing in it is left out, and the others keep their order.
+
+Write for the person using the script, who wants to know where the buttons are,
+what a click does, what is written and what is left alone. Measurements, API
+names and the story behind a decision belong in the comments of the code.
+Headings name what follows, such as "Settings" or "On a category page", and are
+never a question. Labels are in bold and spelled exactly as the script shows
+them, and keys go in `{{key press}}`.
+
+A translation starts with the language bar and with a comment naming the
+revision of the English page it was made from, which the deploy tool fills in.
+It has no category, its links to the other documentation pages go to the same
+language, and the labels of the scripts stay in English, with a translation in
+brackets the first time. When the English page changes, compare it from that
+revision and carry the change over.
+
+`tools/deploy_script_docs.py --update --dry` shows every page that differs
+from Commons. Read all the diffs before writing, not only your own.
+
 ## Reporting a bug instead
 
 That is a contribution too, and often a better one. Open an issue with the

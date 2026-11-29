@@ -1,0 +1,87 @@
+{{Languages|User:Wilfredor/commons-nominator}}
+<!-- Translated from revision {{REVID}} of the English page. Update this translation when the English page changes. -->
+{{Infobox user script
+ | name = commons-nominator
+ | desc = Nominar archivos a FP, QI y VI desde la página del archivo y desde las miniaturas de las categorías
+ | author = [[User:Wilfredor|Wilfredor]]
+ | status = Mantenido
+ | released = 2026-06-13
+ | mainsource = User:Wilfredor/commons-nominator.js
+ | source = [[User:Wilfredor/commons-nominator.js]]
+ | screenshot = File:Commons nominator user script, Quality Image dialog.jpg
+ | screenshotsize = 300px
+ | screenshotalt = Un cuadro de diálogo sobre la página de un archivo, que pide una descripción breve para nominar el archivo a imagen de calidad, con el número de nominaciones de hoy y un botón Submit nomination
+ | screenshot-caption = El cuadro de diálogo de imagen de calidad, abierto desde la página del archivo
+}}
+''Esta página es una traducción de [[User:Wilfredor/commons-nominator|la documentación en inglés]], que es la versión de referencia.''
+
+'''commons-nominator''' presenta nominaciones a los tres procesos de valoración, y lo hace con '''una edición por clic'''. Nunca se escribe nada sin pulsar un botón, no hay ninguna cola funcionando en segundo plano y cada condición se comprueba contra la página real en el momento del clic, no cuando se cargó la página.
+
+== Instalación ==
+
+Añade esta línea a [[Special:MyPage/common.js]] y recarga la página con {{key press|Ctrl|Shift|R}}, o con {{key press|Cmd|Shift|R}} en un Mac:
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/commons-nominator.js');
+</syntaxhighlight>
+
+Para desinstalarlo, borra la línea y recarga la página.
+
+== Uso ==
+
+=== En la página de un archivo ===
+
+; ⭐ FP, [[Commons:Featured picture candidates]]
+: Abre un cuadro de diálogo, crea la subpágina de la nominación, la transcluye al principio de la lista de candidatas y ofrece un selector para la sección de la [[Commons:Featured pictures|galería]] de destino. Aplica la regla 11, el límite de dos nominaciones abiertas por persona, y cuando no puede leer la lista de candidatas se niega a seguir en lugar de adivinar.
+; 🅀 QIC, [[Commons:Quality images candidates]]
+: Añade una línea de galería bajo el encabezado con la fecha UTC de hoy. Aplica el límite de cinco al día, rechaza un archivo que ya tiene una nominación abierta en la lista y rechaza un archivo que no es obra tuya, que es lo que exige [[Commons:Quality images candidates|QIC]].
+; Ⓥ VIC, [[Commons:Valued image candidates]]
+: Crea la subpágina de la nominación y añade el archivo al final de la lista {{tl|VICs}}. No hay límite diario ni de nominaciones abiertas. Que el ámbito sea único lo juzgan los revisores, así que se muestra como recordatorio en lugar de imponerse.
+; 🗓 POTD
+: Programa una imagen destacada como [[Commons:Picture of the day|imagen del día]] en la siguiente fecha libre. Se oculta en un archivo que ya ha sido imagen del día.
+; 🖼 Wikidata
+: Pone una imagen destacada como imagen (P18) del elemento que representa, cuando ese elemento no tiene ninguna.
+; 🔎 Articles
+: Busca artículos de la Wikipedia en inglés que la imagen podría ilustrar, que es lo que necesita una imagen destacada de Commons para poder llegar a ser imagen destacada en en.wp.
+
+Cada enlace se pone en gris cuando no puede actuar. El enlace QIC se pone gris en un archivo que ya es imagen de calidad y en un archivo que no es obra tuya, con el motivo en el texto emergente en lugar de en un error después del clic.
+
+=== En la página de una categoría ===
+
+La respuesta se escribe sobre las propias miniaturas de la página de la categoría, porque para decidir si una imagen merece una nominación hay que mirar la imagen.
+
+; 🅰 QI
+: En cada archivo de la página que todavía no es imagen de calidad. '''Verde y con un halo cuando el archivo es una imagen destacada''' y aún no tiene la valoración de calidad, que es el caso en el que conviene actuar. Una imagen destacada ya ha superado un listón más alto que el que pide QI, así que esa falta es casi siempre un descuido. Gris en cualquier otra imagen.
+; 🗓 POTD, ⭐ en-FP, 🔎 Articles
+: En las imágenes destacadas, las mismas tres acciones que en la página del archivo.
+; Insignias fijas
+: Una imagen que ya ha sido imagen del día, o que ya es destacada en la Wikipedia en inglés, recibe una insignia discreta que lo indica en lugar de un enlace que no haría nada.
+
+==== Archivos sin el botón QI ====
+
+* '''El archivo ya es imagen de calidad.''' No hay nada que hacer.
+* '''El archivo no es una imagen.''' Una categoría contiene video, audio, PDF y DjVu, y la de imagen de calidad es una valoración de imágenes.
+* '''Un mapa de bits de menos de dos megapíxeles.''' La página [[Commons:Image guidelines]] dice que «las imágenes deben tener al menos 2 megapíxeles reales de información (salvo las animaciones, los videos y los SVG)». Por debajo de eso, la nominación recibiría casi con seguridad votos en contra, así que no se ofrece. Esa misma frase exime a los SVG, que conservan el botón.
+* '''Ya están presentadas las cinco de hoy.''' Todos los botones de la página se ponen grises y lo indican en su texto emergente, y hacer clic no hace nada. Las nominaciones hechas desde una miniatura se van descontando, así que la quinta del día pone en gris las demás al instante.
+
+La comprobación de que la imagen es obra tuya se hace '''en el momento del clic''', no antes, así que en la página de una categoría ese rechazo llega después de pulsar y no como un botón en gris. Explica el motivo y el botón desaparece, para que no se vuelva a ofrecer el mismo clic equivocado.
+
+=== En la página de una nominación ===
+
+En las subpáginas de [[Commons:Featured picture candidates]] añade botones para renombrar, y cuando se abre una nominación para editarla comprueba el límite de dos nominaciones abiertas y avisa antes de la edición, no después.
+
+=== Cupo diario ===
+
+Solo cuentan para tu cupo diario las nominaciones que hiciste tú. Un día dedicado a revisar candidatas de otras personas no gasta nada de ese cupo.
+
+Si no se puede leer la lista de candidatas, la nominación se rechaza en lugar de presentarse suponiendo que hoy no se presentó ninguna.
+
+== Informar de un problema ==
+
+Informa de un problema en [[User talk:Wilfredor|mi página de discusión]] o como una [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues incidencia en GitLab]. Di en qué página estabas, qué hiciste, qué esperabas y qué pasó en su lugar. Si la consola del navegador, que se abre con {{key press|F12}}, muestra un error o la versión del script, inclúyelos también.
+
+== Véase también ==
+
+* [[User:Wilfredor/fpc-voter/es|fpc-voter]], para votar en las candidatas a imagen destacada
+* [[User:Wilfredor/fpc-archiver/es|fpc-archiver]], para cerrarlas y archivarlas
+* [[User:Wilfredor/commons-promotion-filer/es|commons-promotion-filer]], para archivar tus imágenes promovidas en tus propias categorías

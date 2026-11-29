@@ -1,0 +1,35 @@
+{{Languages|User:Wilfredor/QICvote}}
+<!-- Translated from revision {{REVID}} of the English page. Update this translation when the English page changes. -->
+{{Infobox user script
+ | name = QICvote
+ | desc = Revisar candidatas a imagen de calidad desde la lista de candidatas
+ | author = [[User:Wilfredor|Wilfredor]]
+ | status = Reemplazado por el accesorio del sitio
+ | mainsource = User:Wilfredor/QICvote.js
+ | source = [[User:Wilfredor/QICvote.js]]
+}}
+''Esta página es una traducción de [[User:Wilfredor/QICvote|la documentación en inglés]], que es la versión de referencia.''
+
+'''QICvote''' añade a [[Commons:Quality images candidates/candidate list]] una barra de revisión con un selector para promover, rechazar o llevar a discusión junto a cada candidata, un filtro para mostrar un solo tipo de nominación, un interruptor para ocultar las descripciones y un único botón '''Confirm reviews''' (confirmar las revisiones) que escribe todas las decisiones de una sola vez, sección por sección.
+
+La versión mantenida de este script es el accesorio del sitio [[MediaWiki:Gadget-QICvote.js]], que puedes activar desde [[Special:Preferences#mw-prefsection-gadgets|la sección de accesorios de tus preferencias]] sin instalar nada. Esta página del espacio de usuario es una copia más antigua, que ya no coincide con el accesorio, y se conserva como referencia. Es preferible usar el accesorio.
+
+== Instalación ==
+
+Añade esta línea a [[Special:MyPage/common.js]] y recarga la página con {{key press|Ctrl|Shift|R}}, o con {{key press|Cmd|Shift|R}} en un Mac:
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/QICvote.js');
+</syntaxhighlight>
+
+Para desinstalarlo, borra la línea y recarga la página.
+
+== Informar de un problema ==
+
+Esta copia ya no se modifica. Informa de un problema del accesorio en [[MediaWiki talk:Gadget-QICvote.js|su página de discusión]].
+
+== Véase también ==
+
+* [[MediaWiki:Gadget-QICvote.js]], la versión mantenida
+* [[Help:Gadget-QICvote]], su página de ayuda
+* [[Commons:Quality images candidates]]

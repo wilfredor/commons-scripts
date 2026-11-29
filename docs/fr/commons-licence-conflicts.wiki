@@ -1,0 +1,86 @@
+{{Languages|User:Wilfredor/commons-licence-conflicts}}
+<!-- Translated from revision {{REVID}} of the English page. Update this translation when the English page changes. -->
+{{Infobox user script
+ | name = commons-licence-conflicts
+ | desc = Montrer ce qui, sur la page d'un fichier, contredit sa propre licence, fichier par fichier ou pour toute une catégorie
+ | author = [[User:Wilfredor|Wilfredor]]
+ | status = Maintenu
+ | released = 2026-11-15
+ | mainsource = User:Wilfredor/commons-licence-conflicts.js
+ | source = [[User:Wilfredor/commons-licence-conflicts.js]]
+ | screenshot = File:Licence conflicts user script on Wikimedia Commons, note under the licence.png
+ | screenshotsize = 300px
+ | screenshotalt = Une note jaune sous le titre Licensing d'une page de fichier, qui liste la mention de droit d'auteur, les conditions d'utilisation et l'indicateur de droit d'auteur d'un fichier du domaine public, avec un lien Nominate for deletion
+ | screenshot-caption = La note sur un fichier du domaine public dont les propres métadonnées revendiquent encore un droit d'auteur
+}}
+''Cette page est une traduction de [[User:Wilfredor/commons-licence-conflicts|la documentation en anglais]], qui fait référence.''
+
+'''commons-licence-conflicts''' ajoute une courte note sous la licence de la page d'un fichier quand un élément de la page contredit cette licence, qu'il s'agisse d'une mention de droit d'auteur ou de conditions d'utilisation inscrites dans le fichier lui-même, d'une agence photographique dans le crédit, ou d'une licence présente dans les données structurées mais que la page ne donne pas. Il se contente de lire. Il n'appose jamais de bandeau sur un fichier, ne modifie jamais rien et n'affirme jamais qu'un fichier n'est pas libre.
+
+== Installation ==
+
+Ajoutez cette ligne à [[Special:MyPage/common.js]], puis rechargez la page avec {{key press|Ctrl|Maj|R}}, ou {{key press|Cmd|Maj|R}} sur un Mac :
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/commons-licence-conflicts.js');
+</syntaxhighlight>
+
+Pour le désinstaller, supprimez la ligne et rechargez la page.
+
+== Utilisation ==
+
+=== Sur une page de fichier ===
+
+Ouvrez la page de n'importe quel fichier. Quand rien ne contredit la licence, rien ne change. Dans le cas contraire, une note jaune apparaît juste sous le titre de la section des licences, au-dessus des modèles de licence. Une phrase indique ce que donne la page, par exemple ''Every licence on this page is public domain, but:'' (toutes les licences de cette page relèvent du domaine public, mais…), et la liste qui suit indique ce qui la contredit, en citant ce que dit le fichier ou la page. Une dernière ligne dit quoi vérifier ensuite, avec l'action qui convient si la réponse est non. C'est '''Nominate for deletion''' (proposer la suppression) quand la source ne justifie pas la licence, ou '''Tag as missing permission''' (signaler l'absence d'autorisation) quand une agence ou le nom de quelqu'un d'autre est en jeu, ce qui laisse sept jours au téléverseur pour envoyer l'autorisation à [[Commons:Volunteer Response Team|VRT]]. Quand seules les données structurées divergent, elle renvoie plutôt à l'historique de la page, car le bon côté dépend de celui qui a été modifié en dernier. '''About this note''' (à propos de cette note), au pied de la note, mène à cette page.
+
+Ces actions sont celles de [[Help:QuickDelete|QuickDelete]], le gadget propre à Commons. Un clic ouvre sa boîte de dialogue, qui demande le motif ou une confirmation, appose le modèle sur le fichier et prévient le téléverseur. Le script lui-même n'écrit rien. Si vous n'êtes pas connecté, les actions sont de simples liens vers les pages qui les expliquent.
+
+Il fonctionne de la même façon dans toutes les langues d'interface, car il lit les licences dans les modèles eux-mêmes et non dans leur texte traduit ; la note, elle, est en anglais. Elle n'apparaît pas sur une ancienne version de la page, dont les licences ne sont pas celles d'aujourd'hui, et elle ne s'imprime pas.
+
+=== Sur une page de catégorie ===
+
+Sur une page de catégorie, '''Check licences''' (vérifier les licences), à côté du titre ou dans le menu Outils, ouvre un panneau en haut de la page. Il vérifie les fichiers de la catégorie, ou aussi ceux de ses sous-catégories sur un ou deux niveaux, selon ce que vous choisissez avant d'appuyer sur '''Check''', jusqu'à mille fichiers ; sur une catégorie qui n'a pas de fichiers à elle, il commence par ses sous-catégories. Cela prend quelques secondes par tranche de deux cents fichiers, l'avancement est affiché, et rien n'est modifié.
+
+La réponse prend la forme d'un message au format habituel du wiki et d'un tableau triable des fichiers signalés, chacun avec sa vignette, la sous-catégorie où il a été trouvé, ce qui contredit sa licence et l'action qui convient, soit '''Nominate for deletion''', soit '''Tag as missing permission''', soit son '''History''' (historique) quand seules les données structurées divergent. La source d'un fichier ne figure pas sur la page de catégorie ; l'infobulle de chaque action indique donc ce qu'il faut vérifier d'abord. Les fichiers affichés sur la page elle-même reçoivent aussi une ligne sous leur vignette.
+
+Une page de catégorie n'affiche aucun encadré de licence. Les licences y sont donc lues dans les noms des modèles de licence, y compris les modèles ''ou version ultérieure'' comme {{tl|Cc-by-sa-2.0+}}.
+
+== Vérifications ==
+
+=== Sources ===
+
+* Les licences que donne la page, lues dans les modèles de licence.
+* Ce que le fichier dit de lui-même, c'est-à-dire le droit d'auteur, l'artiste, le crédit et les conditions d'utilisation qu'un appareil photo ou un logiciel de retouche a inscrits dans ses données EXIF, IPTC ou XMP, ainsi que l'indicateur que certains logiciels activent pour signaler qu'un fichier est protégé par le droit d'auteur.
+* Les lignes d'auteur et de crédit de la page.
+* La licence et le statut du droit d'auteur dans les données structurées.
+
+=== Conflits ===
+
+* Sur une page dont toutes les licences relèvent du domaine public, une mention de droit d'auteur, des conditions d'utilisation ou l'indicateur de droit d'auteur dans le fichier, ou un droit d'auteur conservé par la ligne d'auteur de la page elle-même. [[:File:Chargé d’Affaires at the U.S. Embassy in Nicaragua, Elias Baumann.jpg]], la page de la capture d'écran, en est un exemple.
+* Sur n'importe quelle page, une agence photographique ou une banque d'images, comme Getty Images, Reuters, AFP ou Shutterstock, nommée dans le fichier ou dans le crédit.
+* Sur une page qui indique « travail personnel », une ligne de droit d'auteur ou d'artiste dans le fichier qui nomme quelqu'un d'autre. Un nom d'utilisateur à côté d'un vrai nom n'est pas compté, puisque Wilfredor et Wilfredo Rodriguez peuvent être une seule et même personne, et cette vérification n'est pas faite pour les téléverseurs qui ont le droit autopatrol.
+* Une licence des données structurées qu'aucune licence de la page ne donne, comme sur bien des pages qui donnent CC BY-SA 4.0 alors que leurs données structurées ajoutent CC BY 4.0, ou CC BY 1.0 dans les données structurées d'une page qui ne donne que CC BY 4.0, ou encore un statut de droit d'auteur qui contredit toutes les licences de la page, comme sur [[:File:Trier Quant Marktkreuz.jpg]].
+
+=== Exceptions ===
+
+* Le texte par défaut que les téléphones et les appareils photo écrivent d'eux-mêmes, comme ''Copyright,Spreadtrum,2011'', ''Artist-freed'' ou un artiste appelé ''Artist'', ainsi qu'un fichier dont la page porte {{tl|Wrong Exif}}, qui indique déjà que la mention de droit d'auteur du fichier lui-même est fausse.
+* Une licence inscrite dans le fichier, comme ''Creative Commons CC0 1.0 Universal'', qui est une déclaration et non une revendication.
+* Le ''all rights reserved'' (tous droits réservés) qu'un photographe a lui-même écrit à côté de la licence libre qu'il a choisie.
+* La mention de droit d'auteur qu'un musée ou un service d'archives inscrit dans sa photographie d'un tableau ou d'un document du domaine public.
+* La photographie d'une œuvre du domaine public dont la page donne aussi une licence pour la photographie, auquel cas des données structurées qui disent « protégé par le droit d'auteur » ont raison.
+* Un photographe nommé sur une page du domaine public, ce qui est le cas normal pour les photographies gouvernementales.
+* Un nom seul dans la mention de droit d'auteur d'un fichier du domaine public, là où l'écrivent les appareils des photographes gouvernementaux, ainsi que les mentions « courtesy » du gouvernement des États-Unis, celles de la Maison-Blanche et celles du département de la Sécurité intérieure. L'indicateur de droit d'auteur du fichier ne compte qu'à côté d'une ligne qui revendique quelque chose, et les phrases des modèles de l'armée américaine sur le statut du droit d'auteur ne revendiquent rien.
+* Une version que donne le modèle de licence de la page. Un modèle qui donne plusieurs versions à la fois, comme CC BY-SA 3.0, 2.5, 2.0 et 1.0, n'affiche que la première sur la page ; les noms des modèles sont donc lus eux aussi.
+* Des données structurées qui donnent moins de licences que la page, ce qui est une lacune et non une contradiction.
+
+== Limites ==
+
+Il ne décide rien. Chaque ligne peut avoir une explication innocente, et la note le dit. Il n'écrit rien lui-même.
+
+== Signaler un problème ==
+
+Signalez un problème sur [[User talk:Wilfredor|ma page de discussion]] ou dans un [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues ticket sur GitLab]. Indiquez la page où vous étiez, ce que vous avez fait, ce que vous attendiez et ce qui s'est passé à la place. Si la console du navigateur, qui s'ouvre avec {{key press|F12}}, affiche une erreur ou la version du script, joignez-les aussi.
+
+== Voir aussi ==
+
+* [[Commons:Licensing]], les licences acceptées sur Commons

@@ -1,0 +1,58 @@
+{{Languages|User:Wilfredor/commons-listfiles-editor}}
+<!-- Translated from revision {{REVID}} of the English page. Update this translation when the English page changes. -->
+{{Infobox user script
+ | name = commons-listfiles-editor
+ | desc = Renomear, descrever e categorizar arquivos a partir de Special:ListFiles
+ | author = [[User:Wilfredor|Wilfredor]]
+ | status = Mantido
+ | released = 2026-08-24
+ | mainsource = User:Wilfredor/commons-listfiles-editor.js
+ | source = [[User:Wilfredor/commons-listfiles-editor.js]]
+ | screenshot = File:ListFiles editor user script on Wikimedia Commons, form under a row.png
+ | screenshotsize = 300px
+ | screenshotalt = Uma linha de Special:ListFiles com o formulário aberto embaixo, mostrando o nome do arquivo, as descrições em sete idiomas e as categorias como etiquetas removíveis, com um botão Save
+ | screenshot-caption = Uma linha de [[Special:ListFiles]] aberta para edição
+}}
+''Esta página é uma tradução da [[User:Wilfredor/commons-listfiles-editor|documentação em inglês]], que é a versão de referência.''
+
+O '''commons-listfiles-editor''' transforma [[Special:ListFiles]] num lugar onde os arquivos podem ser editados, em vez de uma lista da qual você precisa sair para editá-los.
+
+[[Special:ListFiles]] mostra cem arquivos de uma vez, com as miniaturas, e é justamente nessa visão que você percebe que vários ainda se chamam <code>Untitled-2.jpg</code>, que uma descrição está no idioma errado ou que uma sessão de fotos inteira nunca recebeu a sua categoria. Para corrigir qualquer uma dessas coisas, era preciso abrir a página de cada arquivo, editar, voltar e perder o ponto onde você estava.
+
+== Instalação ==
+
+Adicione esta linha à página [[Special:MyPage/common.js]] e recarregue a página com {{key press|Ctrl|Shift|R}}, ou {{key press|Cmd|Shift|R}} no Mac:
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/commons-listfiles-editor.js');
+</syntaxhighlight>
+
+Para desinstalar, apague a linha e recarregue a página.
+
+== Uso ==
+
+* Um '''lápis''' em cada linha. Ele abre, embaixo dessa linha, um formulário com o '''nome''' do arquivo, as suas '''descrições''' e as suas '''categorias''', lidos da própria página do arquivo. O nome só aparece se você tiver permissão para renomear arquivos.
+* '''Uma linha por idioma''' nesse formulário. A página de um arquivo pode descrevê-lo em quantos idiomas quiser, então o formulário mostra todos os que ela tem, a caixa de idioma completa o código enquanto você digita e ''Add a description'' (adicionar uma descrição) dá ao arquivo mais uma descrição.
+* Uma '''caixa de seleção''' em cada linha, e uma barra acima da tabela que acrescenta ou remove uma categoria em todos os arquivos marcados, uma página por vez. As caixas aceitam '''Shift+clique'''. Marque uma, clique em outra com Shift pressionado e todas as linhas entre as duas acompanham.
+
+[[File:ListFiles editor user script on Wikimedia Commons, tick boxes and category bar.png|thumb|center|760px|Uma caixa de seleção e um lápis em cada linha, e a barra que acrescenta uma categoria aos arquivos marcados ou a remove deles]]
+
+== Edições ==
+
+Cada edição de página é '''cirúrgica'''. O parâmetro da descrição e as linhas de categoria são substituídos onde estão, e o resto da página fica byte por byte como estava. A página de um arquivo traz avaliações, dados estruturados e predefinições que nenhum script deveria reescrever só porque lhe pediram para corrigir um erro de digitação. Uma categoria que continua na página mantém a sua chave de ordenação, então uma ordenação escolhida de propósito continua colocando o arquivo onde colocava. O que está comentado na página, ou escrito dentro de uma tag como <code>nowiki</code>, <code>math</code> ou <code>gallery</code>, fica exatamente como está. Uma categoria desativada num comentário não aparece como uma das categorias do arquivo, e nada é escrito, nunca, dentro de um comentário ou de uma tag.
+
+Renomear exige o direito de [[Commons:File renaming|movedor de arquivos]], e o formulário só mostra o nome, o motivo e a caixa do redirecionamento a uma conta que tenha esse direito. Uma renomeação deixa um redirecionamento, então tudo o que aponta para o nome antigo continua funcionando. A caixa que dispensa o redirecionamento só aparece para as contas que podem mover uma página sem deixar um, porque para as outras o redirecionamento é criado de qualquer jeito, diga a caixa o que disser. A extensão não pode ser mudada. O Commons recusa uma renomeação que a mude, porque é a extensão que diz o que o arquivo é.
+
+Cada salvamento confere a revisão que leu. Assim, se outra pessoa editou a página enquanto o formulário estava aberto, o salvamento é recusado em vez de sobrescrever essa edição.
+
+== Limitações ==
+
+A coluna ''Descrição'' dessa tabela é o '''comentário do carregamento''', o resumo digitado quando o arquivo foi enviado. O MediaWiki guarda esse texto na tabela de imagens e nada consegue editá-lo. A descrição que este script grava é a da página do arquivo, dentro de <code>{{tl|Information}}</code>, que é a que os leitores veem.
+
+== Relatar um problema ==
+
+Relate um problema na [[User talk:Wilfredor|minha página de discussão]] ou numa [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue no GitLab]. Diga em que página você estava, o que fez, o que esperava e o que aconteceu no lugar. Se o console do navegador, que abre com {{key press|F12}}, mostrar um erro ou a versão do script, inclua isso também.
+
+== Ver também ==
+
+* [[Commons:Categories]], como os arquivos são categorizados no Commons

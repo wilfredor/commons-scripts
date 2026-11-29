@@ -1,0 +1,86 @@
+{{Languages|User:Wilfredor/commons-nominator}}
+{{Infobox user script
+ | name = commons-nominator
+ | desc = Nominate files for FP, QI and VI, from the file page and from category thumbnails
+ | author = [[User:Wilfredor|Wilfredor]]
+ | status = Maintained
+ | released = 2026-06-13
+ | mainsource = User:Wilfredor/commons-nominator.js
+ | source = [[User:Wilfredor/commons-nominator.js]]
+ | screenshot = File:Commons nominator user script, Quality Image dialog.jpg
+ | screenshotsize = 300px
+ | screenshotalt = A dialog over a file page, asking for a short description to nominate the file for Quality Image, with the count of today's nominations and a Submit nomination button
+ | screenshot-caption = The Quality Image dialog, opened from the file page
+}}
+'''commons-nominator''' files nominations for the three assessment processes, and it files them '''one edit per click'''. Nothing is ever written without a press, there is no queue running in the background, and every condition is checked against the live page at the moment you click rather than when the page was loaded.
+
+== Installation ==
+
+Add this line to [[Special:MyPage/common.js]], then reload the page with {{key press|Ctrl|Shift|R}}, or {{key press|Cmd|Shift|R}} on a Mac:
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/commons-nominator.js');
+</syntaxhighlight>
+
+To uninstall it, remove the line and reload the page.
+
+== Usage ==
+
+=== On a file page ===
+
+; ⭐ FP, [[Commons:Featured picture candidates]]
+: Opens a dialog, creates the nomination subpage, transcludes it at the top of the candidate list, and offers a picker for the target [[Commons:Featured pictures|gallery]] section. It enforces rule 11, the two open nominations per person cap, and refuses rather than guessing when the candidate list cannot be read.
+; 🅀 QIC, [[Commons:Quality images candidates]]
+: Adds one gallery line under today's UTC date heading. It enforces the five per day cap, refuses a file that already has an open nomination on the list, and refuses a file that is not your own work, which is what [[Commons:Quality images candidates|QIC]] requires.
+; Ⓥ VIC, [[Commons:Valued image candidates]]
+: Creates the nomination subpage and appends the file to the {{tl|VICs}} list. There is no daily or open cap; scope uniqueness is a reviewer judgement and is surfaced as a reminder rather than enforced.
+; 🗓 POTD
+: Schedules a featured picture as [[Commons:Picture of the day|Picture of the day]] on the next free date. Hidden on a file that has already been POTD.
+; 🖼 Wikidata
+: Sets a featured picture as the image (P18) of the item it depicts, when that item has none.
+; 🔎 Articles
+: Finds English Wikipedia articles the picture could illustrate, which is what a Commons FP needs before it can become an en.wp featured picture.
+
+Each link greys itself out when it cannot act. The QIC link goes grey on a file that is already a quality image, and on a file that is not your own work, with the reason in the tooltip rather than in an error after the click.
+
+=== On a category page ===
+
+The answer is written on the category page's own thumbnails, because deciding whether a picture deserves a nomination means looking at the picture.
+
+; 🅰 QI
+: On every file on the page that is not already a quality image. '''Green with a halo when the file is a featured picture''' and still has no quality assessment, which is the case worth acting on. A featured picture has already cleared a higher bar than QI asks for, so the gap is nearly always an oversight. Grey on any other picture.
+; 🗓 POTD, ⭐ en-FP, 🔎 Articles
+: On the featured pictures, the same three actions as on the file page.
+; Static badges
+: A picture that has already been Picture of the Day, or is already featured on English Wikipedia, gets a quiet badge saying so instead of a link that would do nothing.
+
+==== Files without the QI button ====
+
+* '''The file is already a quality image.''' Nothing to do.
+* '''The file is not a picture.''' A category holds video, audio, PDF and DjVu, and quality image is a picture assessment.
+* '''A bitmap below two megapixels.''' [[Commons:Image guidelines]]: "Images should have at least 2 real megapixels of information (with the exception of animations, videos, and SVGs)". Below that the nomination is a near certain oppose, so it is not offered. SVGs are exempt by that same sentence and keep the button.
+* '''Today's five are already filed.''' Every button on the page turns grey and says so in its tooltip, and clicking does nothing. Nominating from a thumbnail counts down, so the fifth nomination of the day greys out the rest immediately.
+
+Whether the picture is your own work is checked '''at the moment of the click''', not before, so on a category page that refusal arrives after you press rather than as a greyed out button. It says why, and the button goes, so the same wrong click is not offered twice.
+
+=== On a nomination page ===
+
+On [[Commons:Featured picture candidates]] subpages it adds rename buttons, and when a nomination is opened for editing it checks the two open nominations cap and warns before the edit rather than after.
+
+=== Daily quota ===
+
+Only the nominations you made count against your daily quota. A day spent reviewing other people's candidates does not consume any of it.
+
+If the candidate list cannot be read at all, the nomination is refused rather than filed on the assumption that nothing was filed today.
+
+== Reporting problems ==
+
+Report a problem on [[User talk:Wilfredor|my talk page]] or as an [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue on GitLab]. Say which page you were on, what you did, what you expected and what happened instead. If the browser console, opened with {{key press|F12}}, shows an error or the version of the script, give those too.
+
+== See also ==
+
+* [[User:Wilfredor/fpc-voter|fpc-voter]], for voting on featured picture candidates
+* [[User:Wilfredor/fpc-archiver|fpc-archiver]], for closing and archiving them
+* [[User:Wilfredor/commons-promotion-filer|commons-promotion-filer]], for filing your promoted pictures in your own categories
+
+[[Category:User scripts by Wilfredor|commons-nominator]]

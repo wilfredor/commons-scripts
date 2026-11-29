@@ -1,0 +1,43 @@
+{{Languages|User:Wilfredor/justReplace}}
+<!-- Translated from revision {{REVID}} of the English page. Update this translation when the English page changes. -->
+{{Infobox user script
+ | name = justReplace
+ | desc = Substituir um arquivo em todos os lugares onde ele é usado, sem eliminá-lo
+ | author = [[User:Wilfredor|Wilfredor]]
+ | status = Mantido
+ | released = 2024-07-30
+ | mainsource = User:Wilfredor/justReplace.js
+ | source = [[User:Wilfredor/justReplace.js]]
+}}
+''Esta página é uma tradução da [[User:Wilfredor/justReplace|documentação em inglês]], que é a versão de referência.''
+
+O '''justReplace''' oferece em separado a parte do [[MediaWiki:AjaxQuickDelete.js|AjaxQuickDelete]] que substitui arquivos. Ele troca cada uso de um arquivo, em todas as wikis, por outro arquivo, sem passar antes por um pedido de eliminação.
+
+== Instalação ==
+
+Adicione esta linha à página [[Special:MyPage/common.js]] e recarregue a página com {{key press|Ctrl|Shift|R}}, ou {{key press|Cmd|Shift|R}} no Mac:
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/justReplace.js');
+</syntaxhighlight>
+
+O gadget AjaxQuickDelete precisa estar ativo, porque o script reaproveita a caixa de diálogo dele.
+
+Para desinstalar, apague a linha e recarregue a página.
+
+== Uso ==
+
+Na página de um arquivo, '''Global replace''' (substituição global), no menu ''Mais'', pede o arquivo que deve ficar no lugar dele e depois substitui cada uso deste arquivo, em todas as wikis, por esse outro, informando o andamento wiki por wiki.
+
+== Edições ==
+
+A substituição é feita com a '''sua''' conta em todas as wikis em que ela mexe, então as edições aparecem nas suas contribuições globais.
+
+== Relatar um problema ==
+
+Relate um problema na [[User talk:Wilfredor|minha página de discussão]]. Diga em que página você estava, o que fez, o que esperava e o que aconteceu no lugar.
+
+== Ver também ==
+
+* [[MediaWiki:Gadget-libGlobalReplace.js|libGlobalReplace]], que faz as edições nas outras wikis
+* [[Help:QuickDelete]], o gadget cuja caixa de diálogo ele usa

@@ -1,0 +1,87 @@
+{{Languages|User:Wilfredor/commons-nominator}}
+<!-- Translated from revision {{REVID}} of the English page. Update this translation when the English page changes. -->
+{{Infobox user script
+ | name = commons-nominator
+ | desc = Indicar arquivos para FP, QI e VI, a partir da página do arquivo e das miniaturas das categorias
+ | author = [[User:Wilfredor|Wilfredor]]
+ | status = Mantido
+ | released = 2026-06-13
+ | mainsource = User:Wilfredor/commons-nominator.js
+ | source = [[User:Wilfredor/commons-nominator.js]]
+ | screenshot = File:Commons nominator user script, Quality Image dialog.jpg
+ | screenshotsize = 300px
+ | screenshotalt = Uma caixa de diálogo sobre a página de um arquivo, pedindo uma descrição curta para indicar o arquivo como imagem de qualidade, com o número de indicações do dia e um botão Submit nomination
+ | screenshot-caption = A caixa de diálogo de Imagem de qualidade, aberta a partir da página do arquivo
+}}
+''Esta página é uma tradução da [[User:Wilfredor/commons-nominator|documentação em inglês]], que é a versão de referência.''
+
+O '''commons-nominator''' registra indicações nos três processos de avaliação, e registra cada uma com '''uma edição por clique'''. Nada é gravado sem que você aperte um botão, não existe fila rodando em segundo plano e cada condição é conferida na versão atual da página no momento em que você clica, e não quando a página foi carregada.
+
+== Instalação ==
+
+Adicione esta linha à página [[Special:MyPage/common.js]] e recarregue a página com {{key press|Ctrl|Shift|R}}, ou {{key press|Cmd|Shift|R}} no Mac:
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/commons-nominator.js');
+</syntaxhighlight>
+
+Para desinstalar, apague a linha e recarregue a página.
+
+== Uso ==
+
+=== Na página de um arquivo ===
+
+; ⭐ FP, [[Commons:Featured picture candidates]]
+: Abre uma caixa de diálogo, cria a subpágina da indicação, transclui essa subpágina no topo da lista de candidatas e oferece um seletor para a seção da [[Commons:Featured pictures|galeria]] de destino. Aplica a regra 11, o limite de duas indicações abertas por pessoa, e recusa em vez de adivinhar quando não consegue ler a lista de candidatas.
+; 🅀 QIC, [[Commons:Quality images candidates]]
+: Acrescenta uma linha de galeria sob o título com a data UTC de hoje. Aplica o limite de cinco por dia, recusa um arquivo que já tem uma indicação aberta na lista e recusa um arquivo que não é trabalho seu, como exige a [[Commons:Quality images candidates|QIC]].
+; Ⓥ VIC, [[Commons:Valued image candidates]]
+: Cria a subpágina da indicação e acrescenta o arquivo ao fim da lista {{tl|VICs}}. Não há limite diário nem de indicações abertas. Saber se o escopo é único cabe a quem avalia, e o script mostra isso como um lembrete, sem impor nada.
+; 🗓 POTD
+: Agenda uma imagem destacada como [[Commons:Picture of the day|Imagem do dia]] na próxima data livre. Não aparece num arquivo que já foi POTD.
+; 🖼 Wikidata
+: Define uma imagem destacada como a imagem (P18) do item que ela retrata, quando esse item não tem nenhuma.
+; 🔎 Articles (artigos)
+: Encontra artigos da Wikipédia em inglês que a imagem poderia ilustrar, que é o que uma FP do Commons precisa antes de poder virar imagem destacada na Wikipédia em inglês.
+
+Cada link fica cinza quando não pode agir. O link QIC fica cinza num arquivo que já é imagem de qualidade e num arquivo que não é trabalho seu, com o motivo no tooltip, e não num erro depois do clique.
+
+=== Na página de uma categoria ===
+
+A resposta é escrita nas próprias miniaturas da página da categoria, porque decidir se uma imagem merece uma indicação exige olhar para a imagem.
+
+; 🅰 QI
+: Em todo arquivo da página que ainda não é imagem de qualidade. '''Verde, com um halo, quando o arquivo é uma imagem destacada''' e ainda não tem avaliação de qualidade, que é o caso em que vale a pena agir. Uma imagem destacada já passou por uma exigência maior do que a de QI, então a falta quase sempre é um descuido. Cinza em qualquer outra imagem.
+; 🗓 POTD, ⭐ en-FP, 🔎 Articles
+: Nas imagens destacadas, as mesmas três ações da página do arquivo.
+; Selos fixos
+: Uma imagem que já foi Imagem do dia, ou que já é destacada na Wikipédia em inglês, recebe um selo discreto que diz isso, em vez de um link que não faria nada.
+
+==== Arquivos sem o botão QI ====
+
+* '''O arquivo já é uma imagem de qualidade.''' Não há nada a fazer.
+* '''O arquivo não é uma imagem.''' Uma categoria contém vídeo, áudio, PDF e DjVu, e imagem de qualidade é uma avaliação de imagens.
+* '''Um bitmap com menos de dois megapixels.''' Segundo [[Commons:Image guidelines]], "as imagens devem ter pelo menos 2 megapixels reais de informação (com exceção de animações, vídeos e SVGs)". Abaixo disso, a indicação quase certamente recebe votos contra, então o botão não é oferecido. Os SVGs ficam isentos por essa mesma frase e mantêm o botão.
+* '''As cinco de hoje já foram feitas.''' Todos os botões da página ficam cinza e dizem isso no tooltip, e clicar não faz nada. Indicar a partir de uma miniatura já desconta do total, então a quinta indicação do dia deixa os outros botões cinza na mesma hora.
+
+O script só confere se a imagem é trabalho seu '''no momento do clique''', e não antes. Por isso, numa página de categoria, essa recusa chega depois que você aperta o botão, e não na forma de um botão cinza. Ela diz o motivo e o botão some, para que o mesmo clique errado não seja oferecido duas vezes.
+
+=== Na página de uma indicação ===
+
+Nas subpáginas de [[Commons:Featured picture candidates]], ele acrescenta botões para renomear e, quando uma indicação é aberta para edição, confere o limite de duas indicações abertas e avisa antes da edição, e não depois.
+
+=== Cota diária ===
+
+Só as indicações que você fez contam para a sua cota diária. Um dia passado avaliando as candidatas de outras pessoas não consome nada dela.
+
+Se não for possível ler a lista de candidatas, a indicação é recusada, em vez de ser feita supondo que nada foi indicado hoje.
+
+== Relatar um problema ==
+
+Relate um problema na [[User talk:Wilfredor|minha página de discussão]] ou numa [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue no GitLab]. Diga em que página você estava, o que fez, o que esperava e o que aconteceu no lugar. Se o console do navegador, que abre com {{key press|F12}}, mostrar um erro ou a versão do script, inclua isso também.
+
+== Ver também ==
+
+* [[User:Wilfredor/fpc-voter/pt|fpc-voter]], para votar nas candidatas a imagem destacada
+* [[User:Wilfredor/fpc-archiver/pt|fpc-archiver]], para encerrá-las e arquivá-las
+* [[User:Wilfredor/commons-promotion-filer/pt|commons-promotion-filer]], para arquivar as suas imagens promovidas nas suas próprias categorias

@@ -1,0 +1,162 @@
+{{Languages|User:Wilfredor/fpc-voter}}
+<!-- Translated from revision {{REVID}} of the English page. Update this translation when the English page changes. -->
+{{Infobox user script
+ | name = fpc-voter
+ | desc = Votar e comentar nas candidatas a imagem destacada, com a contagem e os dados técnicos de cada imagem ao lado
+ | author = [[User:Wilfredor|Wilfredor]]
+ | status = Mantido
+ | released = 2026-05-23
+ | mainsource = User:Wilfredor/fpc-voter.js
+ | source = [[User:Wilfredor/fpc-voter.js]]
+ | screenshot = File:FPC voter user script on Wikimedia Commons, technical panel.jpg
+ | screenshotsize = 300px
+ | screenshotalt = Um painel escuro com a câmera, os ajustes da foto, o contexto, o tamanho final, a data, o autor, o valor educativo e a procedência de uma fotografia, e um botão Deep inspect
+ | screenshot-caption = O painel técnico de uma fotografia indicada
+}}
+''Esta página é uma tradução da [[User:Wilfredor/fpc-voter|documentação em inglês]], que é a versão de referência.''
+
+O '''fpc-voter''' é um script de usuário que roda no navegador, feito para quem participa das [[Commons:Featured picture candidates|candidatas a imagem destacada]] (FPC). Ele acrescenta os botões Support / Oppose / Neutral / Question / Info / Comment / Request / Withdraw (apoio, oposição, neutro, pergunta, informação, comentário, pedido e retirada) embaixo de cada indicação, para você votar e comentar sem rolar a página, sem entrar no modo de edição e sem copiar a predefinição {{tl|Support}} à mão. As indicações com várias imagens (alternativas) ganham botões de voto separados para cada alternativa, e você pode riscar ou mudar o seu próprio voto com um clique.
+
+Ele também lê cada candidatura para você. Mostra a contagem como ela será feita por quem encerrar a indicação, um relatório que compara a indicação com as que foram encerradas antes dela e, ao lado de cada imagem indicada, um painel técnico montado a partir dos metadados do arquivo, com o que a câmera, a lente e as configurações significam para a imagem.
+
+== Instalação ==
+
+Adicione esta linha à página [[Special:MyPage/common.js]] e recarregue a página com {{key press|Ctrl|Shift|R}}, ou {{key press|Cmd|Shift|R}} no Mac:
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/fpc-voter.js');
+</syntaxhighlight>
+
+Para desinstalar, apague a linha e recarregue a página.
+
+== Uso ==
+
+[[File:FPC voter user script on Wikimedia Commons, nomination with technical panel.png|thumb|center|900px|Uma indicação com o script em funcionamento. Acima da imagem ficam a idade dela, a contagem e o que ainda falta, a etiqueta FP-ready (pronta para FP) e o botão Vote report (relatório de votos). Ao lado, o painel técnico. Embaixo dos votos, a barra de votação e o padrão dos votos até agora. A fotografia é [[:File:Citerne souterraine d'Henchir Rougga.jpg]], de [[User:Skander zarrad|Skander zarrad]].]]
+
+=== Barra de votos e comentários ===
+
+[[File:FPC voter user script on Wikimedia Commons, More menu and quick critiques.png|thumb|right|360px|O menu More (mais) da barra, com as críticas rápidas que entram num comentário.]]
+
+A barra aparece no fim de cada indicação aberta (bem onde os votos se acumulam), com Support, Weak support (apoio fraco), Oppose, Weak oppose (oposição fraca) e Neutral, e um menu '''··· More''' com Question, Comment e Request, além de Info e Withdraw para o proponente. Num pedido de remoção do destaque, os votos são Delist (remover) e Keep (manter), escritos {{tl|Delist}} e {{tl|Keep}}. Delist and replace (remover e substituir) só é oferecido quando a indicação já propõe uma substituta, com uma segunda imagem ou com um voto por uma, porque o FPCBot deixa uma indicação assim para uma pessoa contar. Clicar num desses botões abre um pequeno painel com uma caixa de texto opcional para a justificativa, confere algumas coisas e então acrescenta uma linha de voto bem formatada ({{code|* &#123;&#123;Support&#125;&#125; rationale --[[User:Wilfredor|Wilfredor]] ([[User talk:Wilfredor|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 17:30, 28 May 2026 (UTC)}}) ao fim da subpágina da indicação. Ele só grava na subpágina da indicação, só com um clique e uma edição de cada vez.
+
+O menu More também oferece '''críticas rápidas''', que são {{tl|OE}}, {{tl|UE}}, {{tl|CA}}, {{tl|OOF}}, {{tl|Dust}}, {{tl|Bad crop}}, {{tl|Overprocessed}}, {{tl|Oversaturated}} e {{tl|White balance}}. Elas entram num comentário, onde você acrescenta as suas próprias palavras.
+
+Ao lado dos botões, uma etiqueta resume os votos até agora, com ''building'' (em formação), ''low engagement'' (pouca participação, menos de três votos), ''unanimous'' (unânime, cinco apoios ou mais e nenhuma oposição), ''rapid unanimous'' (unânime rápida, o mesmo em até dois dias desde o início) ou ''contested'' (disputada, pelo menos uma oposição), e a contagem de cada lado.
+
+=== Votar nas alternativas ===
+
+Quando a indicação oferece mais de uma versão, incluindo uma alternativa publicada depois sob um título próprio:
+
+* Cada versão tem os seus próprios botões, '''Support alt 1''' para a original, '''Support alt 2''' para a primeira alternativa, e assim por diante.
+* O voto é um {{tl|Support}} simples, escrito embaixo da versão a que se refere, depois do último voto que estiver ali. É assim que quem encerra e o [[User:Wilfredor/fpc-archiver/pt|fpc-archiver]] o contam, cada voto para a imagem embaixo da qual ele está. O sumário de edição cita o arquivo.
+* '''Você pode votar separadamente em cada versão.''' Depois que você vota numa, os botões dela saem e os das outras ficam. Todos somem quando todas as versões têm o seu voto.
+* A regra do 5º dia não é aplicada a uma indicação com alternativas, porque o FPCBot não a aplica nesse caso, então os botões ficam até o fim do período de votação.
+
+=== Editar o meu voto ===
+
+Quando você já tem um voto na indicação, um botão '''✏ Edit my vote''' (editar o meu voto) aparece ao lado da etiqueta "Already voted" (já votou). O painel oferece quatro opções:
+
+# Strike only (só riscar): envolve o seu voto atual em <code>&lt;s&gt;</code>…<code>&lt;/s&gt;</code> e acrescenta uma nota sobre o risco, assinada por você com data e hora.
+# Strike and re-vote: Support (riscar e votar de novo como Support)
+# Strike and re-vote: Oppose
+# Strike and re-vote: Neutral
+
+Num pedido de remoção do destaque, o novo voto é Delist ou Keep. Com alternativas, o painel pergunta '''On which version''' (em qual versão). Só o seu voto nessa versão é riscado, e o novo vai embaixo dela. As duas gravações são idempotentes, ou seja, repetir a operação numa linha já riscada não muda nada.
+
+=== Verificações antes do envio ===
+
+* '''Justificativa do voto contra''': quando você clica em Oppose, o script procura no texto da justificativa frases feitas que não ajudam ("I don't like it", "you can do better"), votos contra que só comparam, sem citar um problema da imagem, e votos contra de cunho político que não citam um problema visual ou técnico. Se algum desses padrões aparecer, uma caixa de confirmação pergunta se você quer mesmo enviar o voto ''do jeito que está''.
+* '''Idade da indicação''': se a indicação foi criada menos de 60 segundos antes do seu voto, uma caixa de confirmação pergunta se você realmente avaliou a imagem (as regras de FPC exigem uma avaliação honesta, e não um voto por reflexo).
+* '''Detecção de voto anterior''': o script procura na indicação um voto seu anterior ''em qualquer nível de indentação'' (incluindo confirmações só com {{tl|s}} perdidas no meio das discussões), para você não votar duas vezes sem querer. Um voto pertence ao usuário cuja assinatura o fecha, então "per [[User:Bob|Bob]]" na justificativa de outra pessoa nunca é tomado como voto do Bob.
+
+=== Quem pode votar e o papel de cada um ===
+
+* Usuários anônimos ficam de fora (as FPC exigem uma conta registrada).
+* Os botões de voto (Support / Oppose / Neutral) ficam escondidos a menos que a sua conta tenha pelo menos 10 dias e pelo menos 100 edições fora das páginas de usuário e de discussão, como pede a [[Commons:Featured picture candidates/rules#General rules|regra 4]]. O [[User:Wilfredor/fpc-archiver/pt|fpc-archiver]] aplica a mesma regra quando encerra uma indicação, então o script nunca oferece um voto que quem encerra riscaria. O proponente da candidata sempre pode votar. As suas edições são contadas uma vez. Depois disso, o script lembra quando a sua conta passou a cumprir a regra.
+* Os botões restritos a um papel se escondem sozinhos. Withdraw / Info só aparecem se você for o proponente, e Oppose / Neutral só aparecem se você não for.
+* Os estados "encerrada", "retirada", "com FPX", "com FPD" e o da regra do 5º dia (este último só para uma imagem única), e o fim do período de votação de nove dias, escondem todos os botões de voto.
+
+=== Barra compacta ===
+
+Uma única fileira embaixo de cada indicação, com os botões de voto (um conjunto por alternativa), o menu ··· More para todo o resto e a etiqueta de padrão. A etiqueta "Already voted" e o botão ✏ Edit my vote aparecem depois que você vota. Nada se repete, nem nas subpáginas com subtítulos <code>====Alternative====</code>.
+
+=== A contagem ===
+
+Ao lado de cada indicação, o script mostra a idade dela, a contagem até agora e o que ainda falta. A contagem é a mesma que o [[User:Wilfredor/fpc-archiver/pt|fpc-archiver]] vai usar para encerrar a indicação, lida do mesmo jeito, e os testes dos dois scripts conferem que as duas coincidem:
+
+* Um voto por pessoa, o último dado. Um voto dado duas vezes conta uma vez, então a regra do 5º dia não é atingida antes da hora.
+* Só contam os votos assinados, dados antes do resultado e antes do fim do período de votação. Votos riscados não contam, e um voto colocado numa resposta conta.
+* "per <nowiki>[[User:X]]</nowiki>" no comentário de alguém não é um voto de X, e dois votos colados numa linha mantêm cada um quem o assinou.
+* Num pedido de remoção do destaque, Delist e Keep são contados como Support e Oppose numa indicação.
+
+Um voto de uma conta bloqueada por uso de fantoches (abuso de várias contas, evasão de bloqueio, abuso de longo prazo) é marcado com uma etiqueta âmbar. O relatório de votos então cita o voto, quem bloqueou a conta e quando, e como a indicação fica sem ele. Se um voto assim conta ou não, quem decide é quem encerra.
+
+=== Relatório de votos ===
+
+[[File:FPC voter user script on Wikimedia Commons, vote report.jpg|thumb|right|420px|O relatório de votos de uma candidata, com a idade, a contagem, o tamanho do grupo de avaliadores até agora e com que frequência indicações comparáveis foram promovidas.]]
+
+O botão '''Vote report''' compara a indicação com 2.872 indicações encerradas, contadas do mesmo jeito. Ele mostra quanto falta para ela passar, o tamanho do grupo de avaliadores até agora e com que frequência indicações na mesma situação, com a mesma idade, foram promovidas. Ele descreve a indicação, e não os avaliadores.
+
+=== Painel técnico ===
+
+O painel fica ao lado de cada imagem indicada e é montado com o que foi lido dos metadados do arquivo e da página de descrição dele:
+
+* '''Camera and sensor''' (câmera e sensor): o corpo, o ano de lançamento e um link para o artigo dele na Wikipédia, o tamanho do sensor, o fator de corte e o tamanho do pixel. Os drones são reconhecidos pelo código de câmera que os arquivos deles trazem (FC3582, L2D-20c e assim por diante). Celulares e câmeras que o script não conhece recebem um sensor aproximado, marcado como tal.
+* '''Lens''' (lente): a faixa focal e as aberturas lidas no nome da lente, qualquer teleconversor citado nele e, para as lentes mais usadas, alguns dados como o ano, a ampliação macro ou a estabilização.
+* '''Capture''' (captura): distância focal, abertura, obturador e ISO, com os equivalentes em full frame num sensor menor.
+* '''Shooting context''' (contexto da foto): quanta luz havia (EV) e o que as configurações significam para esta câmera e esta lente. Se a foto foi feita com o diafragma todo aberto, onde as lentes são menos nítidas, sobretudo nos cantos, ou quantos pontos ele foi fechado. A partir de qual abertura a difração começa a suavizar a imagem neste sensor, o que depende do tamanho do pixel. É por volta de f/15 num full frame de 61 MP, e só depois de f/22 num de 24 MP. Uma lente longa usada abaixo da velocidade de 1/focal para fotografar à mão, e um ISO alto para o tamanho do sensor.
+* '''Output''' (resultado): a contagem de pixels comparada com a resolução nativa da câmera, o que distingue um recorte ou uma exportação reduzida de uma ampliação ou de uma junção não declarada. Os arquivos com pixel binning de celulares e drones (12 MP de um sensor de 48 MP), os modos de alta resolução dos corpos com deslocamento do sensor, os panoramas, as digitalizações e as fotografias de varredura linear são reconhecidos pelo que são.
+* '''When & where''' (quando e onde), '''author''' (autor, com quantas imagens destacadas ele tem), '''educational value''' (valor educativo, o uso nas wikis), '''other assessments''' (outras avaliações) e '''provenance''' (procedência, o espaço de cor e o software).
+
+=== Verificações de prontidão ===
+
+[[File:FPC voter user script on Wikimedia Commons, readiness checks.png|thumb|right|420px|As verificações por trás da etiqueta FP-ready. Aqui há um possível problema, a falta de uma declaração ''retrata'', com um botão que sugere uma, e treze verificações aprovadas. A fotografia é [[:File:Citerne souterraine d'Henchir Rougga.jpg]], de [[User:Skander zarrad|Skander zarrad]].]]
+
+A etiqueta FP-ready acima da imagem resume as verificações automáticas, e um clique nela lista essas verificações, cada uma com o que encontrou. São elas descrição, fonte, autor, data, categorias, licença, coordenadas para um lugar, uma declaração ''retrata'' (com um botão que sugere uma a partir das categorias) e uma resolução de pelo menos 2 MP. Elas também sinalizam EXIF que não pode estar certo, como uma data anterior ao lançamento da câmera, um ISO ou uma velocidade do obturador que o corpo não alcança, uma distância focal fora da faixa da lente, uma abertura maior do que a da lente, um equivalente em 35 mm que não combina com o sensor ou um software conhecido por gerar imagens. Um aviso que a própria imagem responde vira aprovação. Um obturador lento numa imagem que, medida, se mostra nítida indica que um tripé ou a estabilização a segurou.
+
+A etiqueta mostra '''✓ FP-ready''' quando não há nada errado com a imagem, com o número de ajustes que a página do arquivo ainda precisa (uma linha de galeria, uma declaração ''retrata''). Caso contrário, ela mostra '''⚠''' e o número de problemas de qualidade da imagem, e o topo do painel técnico cita o principal.
+
+=== Zoom ao passar o mouse ===
+
+[[File:FPC voter user script on Wikimedia Commons, hover zoom at 100 percent.png|thumb|right|360px|O zoom ao passar o mouse mostra a imagem a 100% embaixo do ponteiro. A fotografia é [[:File:Citerne souterraine d'Henchir Rougga.jpg]], de [[User:Skander zarrad|Skander zarrad]].]]
+
+Apontar para uma imagem indicada abre uma lupa redonda com aquela parte da imagem a 100%, o tamanho em que se julgam a nitidez e o ruído, sem abrir o arquivo. {{key press|Esc}} desliga e liga a lupa, e as opções podem escondê-la.
+
+{{clear}}
+
+=== Inspeção profunda ===
+
+<gallery widths="320px" heights="320px">
+File:FPC voter user script on Wikimedia Commons, deep inspection.png|A aba Overview (visão geral), com a nota, aquilo com que ela é comparada, as preocupações que restam e uma linha por medição.
+File:FPC voter user script on Wikimedia Commons, deep inspection, exposure.png|A aba Exposure (exposição), com as sombras empastadas marcadas em azul e o histograma dos três canais.
+</gallery>
+
+'''Deep inspect''' (inspeção profunda), embaixo do painel técnico, mede a própria imagem, numa cópia de até 4096 pixels vinda do servidor, e abre os resultados em seis abas:
+
+* '''Overview''': uma nota composta de qualidade técnica, de 0 a 10, calculada a partir das medições e que não é uma avaliação estética (a composição fica de fora), o gênero, a câmera, a lente e as configurações com que os resultados são comparados, e as preocupações que restam para aquele tipo de fotografia.
+* '''ELA''': análise do nível de erro (error level analysis), que pode apontar áreas coladas ou retocadas, mas nunca pode inocentar uma imagem.
+* '''Sharpness''' (nitidez): quanto do quadro tem nitidez crítica, e os cantos comparados com o centro.
+* '''Exposure''': as altas luzes estouradas marcadas em vermelho e as sombras empastadas em azul, sobre a imagem, e o histograma.
+* '''Noise''' (ruído): o ruído nas sombras e nas áreas uniformes, os blocos de JPEG e as franjas de cor.
+* '''Resolution''' (resolução): o detalhe que a imagem realmente resolve comparado com a contagem de pixels, o que distingue um arquivo suave ou ampliado de um nítido.
+
+Cada resultado é pesado de acordo com o gênero provável. Um canto suave não é problema numa foto de vida selvagem a 600 mm e é uma fraqueza real numa indicação de arquitetura, e o mesmo vale para o ruído num ISO alto ou para uma profundidade de campo pequena. São pistas de onde olhar a 100%, e não vereditos.
+
+== Configurações ==
+
+[[File:FPC voter user script on Wikimedia Commons, options.png|thumb|right|200px|As opções, abertas pelo botão ⚙.]]
+
+O botão '''⚙''', no canto inferior direito da página, abre as opções, que são o tema escuro, claro ou automático, a cor de destaque, o tamanho do texto, a largura do painel técnico, quais partes mostrar (o painel técnico, a etiqueta FP-ready, o zoom ao passar o mouse, os ícones de ajuda, as animações), quais botões de voto mostrar e quais seções do painel técnico. '''Hide past votes until hover''' (esconder os votos anteriores até passar o mouse) desfoca os outros votos de cada indicação até você apontar para eles, para você julgar a imagem antes de ver como os outros votaram.
+
+'''Save''' (salvar) guarda as opções numa página sua, <code>User:''you''/fpc-voter.json</code>, para que elas acompanhem você em qualquer navegador. '''Reset''' (restaurar) traz de volta os valores padrão.
+{{clear}}
+
+== Relatar um problema ==
+
+Relate um problema na [[User talk:Wilfredor|minha página de discussão]] ou numa [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue no GitLab]. Diga em que página você estava, o que fez, o que esperava e o que aconteceu no lugar. Se o console do navegador, que abre com {{key press|F12}}, mostrar um erro ou a versão do script, inclua isso também.
+
+== Ver também ==
+
+* [[User:Wilfredor/fpc-voter/Changelog]], as mudanças que você pode notar, uma entrada por versão
+* [[User:Wilfredor/fpc-archiver/pt|fpc-archiver]], o script complementar que encerra e arquiva
+* [[Commons:Featured picture candidates/rules]], as regras que o script aplica

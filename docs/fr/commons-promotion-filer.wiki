@@ -1,0 +1,78 @@
+{{Languages|User:Wilfredor/commons-promotion-filer}}
+<!-- Translated from revision {{REVID}} of the English page. Update this translation when the English page changes. -->
+{{Infobox user script
+ | name = commons-promotion-filer
+ | desc = Classer vos propres images promues dans vos propres catégories
+ | author = [[User:Wilfredor|Wilfredor]]
+ | status = Maintenu
+ | released = 2026-09-27
+ | mainsource = User:Wilfredor/commons-promotion-filer.js
+ | source = [[User:Wilfredor/commons-promotion-filer.js]]
+ | screenshot = File:Promotion filer user script on Wikimedia Commons, badge and both lists.png
+ | screenshotsize = 300px
+ | screenshotalt = Une page de discussion utilisateur avec le badge entouré de rouge en haut à droite et, en dessous, les listes Quality Images et Featured Pictures, avec la roue dentée entourée de rouge
+ | screenshot-caption = Le badge à côté du titre et les deux listes qu'il ouvre, avec la roue dentée en haut, tous deux entourés de rouge
+}}
+''Cette page est une traduction de [[User:Wilfredor/commons-promotion-filer|la documentation en anglais]], qui fait référence.''
+
+'''commons-promotion-filer''' place un badge en haut à droite de votre propre page de discussion, à côté du titre de la page. C'est le sceau des Images de qualité, avec l'étoile des Images remarquables dans un coin. Un clic dessus classe vos images de qualité et vos images remarquables.
+
+[[User:QICbot|QICbot]] et [[User:FPCBot|FPCBot]] vous préviennent sur votre page de discussion chaque fois qu'une de vos images est promue, mais rien ne range l'image dans la catégorie où vous les rassemblez, si bien que cette catégorie prend du retard. Ce script trouve celles qui manquent et les ajoute.
+
+== Installation ==
+
+Ajoutez cette ligne à [[Special:MyPage/common.js]], puis rechargez la page avec {{key press|Ctrl|Maj|R}}, ou {{key press|Cmd|Maj|R}} sur un Mac :
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/commons-promotion-filer.js');
+</syntaxhighlight>
+
+Pour le désinstaller, supprimez la ligne et rechargez la page.
+
+== Utilisation ==
+
+Le sceau est en couleur tant que votre page de discussion contient un message Image de qualité, et l'étoile tant qu'elle contient un message Image remarquable. L'un ou l'autre est grisé quand seules les archives de votre page de discussion en contiennent un, par exemple parce que le bot d'archivage a emporté le message avant que vous ayez classé son image, et un type qui n'a de message nulle part n'apparaît pas sur le badge. Cliquez dessus. Pour chaque type, il lit les messages de promotion de votre page de discussion et de ses archives, les compare avec votre catégorie et affiche les images qui n'y sont pas encore, en deux listes l'une sous l'autre, celle des images de qualité et celle des images remarquables. '''Rien n'est écrit tant que vous n'avez pas appuyé sur le bouton placé sous une liste.''' Cliquez de nouveau sur le badge pour fermer les listes.
+
+La première fois, il demande dans quelle catégorie vont vos images de qualité et vos images remarquables, en préremplissant le nom que votre compte utilise déjà. Il cherche cette catégorie sous votre nom d'utilisateur et sous les noms que vos derniers téléversements vous attribuent, comme ''Your Name'' dans <code><nowiki>[[User:You|Your Name]]</nowiki></code>, et quand il en existe plusieurs, il propose celle qui contient le plus d'images. La roue dentée en haut du panneau permet de la changer plus tard.
+
+=== Ensembles ===
+
+Le message d'un ensemble promu Image remarquable nomme l'ensemble, pas ses images ; FPCBot les liste dans une galerie juste au-dessus du message. Le script lit cette galerie, dans la forme qu'utilise FPCBot depuis août 2025 comme dans l'ancienne, et classe les images de l'ensemble comme n'importe quelle autre. Le message et sa galerie sont retirés ensemble de la page de discussion, et seulement une fois que toutes les images de l'ensemble sont classées. Un message d'ensemble sans galerie juste au-dessus est compté et signalé, au lieu d'être écarté en silence.
+
+=== Statistiques ===
+
+[[Special:Contributions/Pi bot|Pi bot]] tient à jour deux tableaux qui indiquent combien d'images a chaque personne, [[Commons:Quality images by user]] et [[Commons:Featured pictures/Statistics/Featured pictures by creator]]. Il les construit une fois par jour à partir des sous-catégories de [[:Category:Quality images by user]] et de [[:Category:Featured pictures by creator]]. Une catégorie à vous qui ne se trouve pas directement dans l'une de ces deux-là n'est donc pas comptée, quel que soit le nombre d'images qu'elle contient.
+
+Quand la vôtre n'y est pas, la liste le signale sous sa première ligne, avec un bouton qui l'y place. Il ajoute une ligne à la fin de la page de votre catégorie, comme <code><nowiki>[[Category:Featured pictures by creator|Your Name]]</nowiki></code>. Si votre catégorie n'a pas encore de page, le bouton en crée une avec {{tl|User category}} et cette ligne. Rien n'est écrit tant que vous n'avez pas appuyé dessus.
+
+=== Images d'autres personnes ===
+
+Il laisse de côté les images prises par quelqu'un d'autre. Vous pouvez proposer le travail d'autres personnes, et le message de promotion arrive quand même sur votre page de discussion, mais une catégorie de vos propres images ne devrait pas les recueillir.
+
+Elles sont listées sous ''the ones it left alone, and why'' (celles qu'il a laissées de côté, et pourquoi), chacune avec la ligne d'auteur qui en est la cause. S'il a mal lu cette ligne, par exemple parce que le champ auteur nomme le sculpteur et non le photographe, cochez la case et il classera aussi celle-là.
+
+== Modifications ==
+
+Il écrit une ligne sur la page du fichier, la catégorie, et rien d'autre. Il n'ajoute pas {{tl|QualityImage}} et ne touche pas à {{tl|Assessments}}.
+
+Une image qui se trouve déjà dans la catégorie est ignorée, si bien qu'une opération interrompue peut simplement être relancée.
+
+La seule autre page qu'il peut modifier est celle de votre propre catégorie, et seulement quand vous appuyez sur le bouton décrit plus haut, dans Statistiques.
+
+=== Retirer les messages ===
+
+Sous chaque liste se trouve une case, ''Take the notices of filed pictures off this page'' (retirer de cette page les messages des images classées), cochée la première fois. Si elle est cochée, une fois le classement terminé, les messages dont les images sont désormais dans la catégorie sont retirés de votre page de discussion, et la liste indique combien avant que vous appuyiez. Décochez-la et votre page de discussion reste telle quelle ; la case garde votre choix en mémoire dans ce navigateur.
+
+Un message n'est retiré que si sa propre image est dans votre catégorie. Rien de ce qui n'est pas un message de promotion n'est jamais retiré, et une section entière n'est supprimée que s'il n'y reste que des signatures. Une seule phrase écrite par qui que ce soit, et la section reste.
+
+== Limites ==
+
+Il fonctionne sur votre propre page de discussion et nulle part ailleurs, n'écrit rien sans un clic, et ne modifie jamais la page de quelqu'un d'autre.
+
+== Signaler un problème ==
+
+Signalez un problème sur [[User talk:Wilfredor|ma page de discussion]] ou dans un [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues ticket sur GitLab]. Indiquez la page où vous étiez, ce que vous avez fait, ce que vous attendiez et ce qui s'est passé à la place. Si la console du navigateur, qui s'ouvre avec {{key press|F12}}, affiche une erreur ou la version du script, joignez-les aussi.
+
+== Voir aussi ==
+
+* [[User:Wilfredor/commons-nominator/fr|commons-nominator]], pour proposer vos images en FP, QI et VI

@@ -1,0 +1,85 @@
+{{Languages|User:Wilfredor/commons-licence-conflicts}}
+{{Infobox user script
+ | name = commons-licence-conflicts
+ | desc = Show what a file page says against its own licence, file by file or for a whole category
+ | author = [[User:Wilfredor|Wilfredor]]
+ | status = Maintained
+ | released = 2026-11-15
+ | mainsource = User:Wilfredor/commons-licence-conflicts.js
+ | source = [[User:Wilfredor/commons-licence-conflicts.js]]
+ | screenshot = File:Licence conflicts user script on Wikimedia Commons, note under the licence.png
+ | screenshotsize = 300px
+ | screenshotalt = A yellow note under the Licensing heading of a file page, listing the copyright line, the usage terms and the copyright mark of a public domain file, with a Nominate for deletion link
+ | screenshot-caption = The note on a public domain file whose own metadata keeps a copyright
+}}
+'''commons-licence-conflicts''' puts a short note under the licence of a file page when something on the page disagrees with that licence, such as a copyright line or terms of use written into the file itself, a picture agency in the credit, or a licence in the structured data that the page does not give. It only reads. It never tags a file, never edits anything and never says that a file is not free.
+
+== Installation ==
+
+Add this line to [[Special:MyPage/common.js]], then reload the page with {{key press|Ctrl|Shift|R}}, or {{key press|Cmd|Shift|R}} on a Mac:
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/commons-licence-conflicts.js');
+</syntaxhighlight>
+
+To uninstall it, remove the line and reload the page.
+
+== Usage ==
+
+=== On a file page ===
+
+Open any file page. When nothing disagrees with the licence, nothing changes. When something does, a yellow note appears right under the licensing heading, above the licence templates. A sentence says what the page gives, such as ''Every licence on this page is public domain, but:'', and the list under it says what disagrees, quoting what the file or the page says. A last line says what to check next, with the action that fits when the answer is no. That is '''Nominate for deletion''' when the source does not support the licence, or '''Tag as missing permission''' when an agency or somebody else's name is involved, which gives the uploader seven days to send the permission to [[Commons:Volunteer Response Team|VRT]]. When only the structured data disagrees, it points at the history of the page instead, since the right side depends on which one was changed later. '''About this note''', at its foot, leads here.
+
+The actions are those of [[Help:QuickDelete|QuickDelete]], Commons' own gadget. One click opens its dialog, which asks for the reason or for a confirmation, tags the file and tells the uploader. The script itself writes nothing. Logged out, the actions are plain links to the pages that explain them.
+
+It works the same in every interface language, because it reads the licences from the templates themselves rather than from their translated text; the note itself is in English. It is not shown on an old revision of the page, whose licences are not today's, and it is not printed.
+
+=== On a category page ===
+
+On a category page, '''Check licences''', by the title or in the Tools menu, opens a panel at the top of the page. It checks the files of the category, or those of its subcategories too, one or two levels down, as chosen before pressing '''Check''', up to a thousand files; on a category with no files of its own it starts with its subcategories. It takes a few seconds for every two hundred files, shows how far it has got, and changes nothing.
+
+The answer is a message of the wiki and a sortable table of the files it marked, each one with its thumbnail, the subcategory it was found in, what disagrees with its licence and the action that fits, which is '''Nominate for deletion''', '''Tag as missing permission''', or its '''History''' when only the structured data disagrees. The source of a file is not on the category page, so the tooltip of each action says what to check first. The files shown on the page itself also get a line under their thumbnail.
+
+A category page shows no licence box, so there the licences are read off the names of the licence templates, ''or later'' templates such as {{tl|Cc-by-sa-2.0+}} included.
+
+== Checks ==
+
+=== Sources ===
+
+* The licences the page gives, read from the licence templates.
+* What the file says about itself, that is the copyright, artist, credit and terms of use that a camera or an editing program wrote into its EXIF, IPTC or XMP, and the mark some programs set to say that a file is copyrighted.
+* The author and credit lines of the page.
+* The licence and the copyright status in the structured data.
+
+=== Conflicts ===
+
+* On a page whose every licence is public domain, a copyright line, terms of use or the copyrighted mark in the file, or a copyright kept by the page's own author line. [[:File:Chargé d’Affaires at the U.S. Embassy in Nicaragua, Elias Baumann.jpg]], the page in the screenshot, is one.
+* On any page: a picture agency or a stock site, such as Getty Images, Reuters, AFP or Shutterstock, named in the file or in the credit.
+* On a page that says own work, a copyright or artist line in the file that names somebody else. A user name beside a real name is not counted, since Wilfredor and Wilfredo Rodriguez can be one person, and this check is left out for uploaders with the autopatrol right.
+* A licence in the structured data that no licence on the page gives, as on many pages that give CC BY-SA 4.0 while their structured data adds CC BY 4.0, or CC BY 1.0 in the structured data of a page that gives CC BY 4.0 alone, or a copyright status that contradicts every licence on the page, as on [[:File:Trier Quant Marktkreuz.jpg]].
+
+=== Exceptions ===
+
+* Default text that phones and cameras write by themselves, such as ''Copyright,Spreadtrum,2011'', ''Artist-freed'' or an artist called ''Artist'', and a file whose page carries {{tl|Wrong Exif}}, which already says that the file's own copyright line is wrong.
+* A licence written into the file, such as ''Creative Commons CC0 1.0 Universal'', which is a statement and not a claim.
+* A photographer's own ''all rights reserved'' beside the free licence they chose.
+* The copyright line that a museum or an archive writes into its photograph of a public domain painting or document.
+* A photograph of a public domain work whose page also gives a licence for the photograph, so that structured data saying copyrighted is right.
+* A photographer named on a public domain page, which is the normal case for government photographs.
+* A name alone in the copyright line of a public domain file, where the cameras of government photographers write it, and the courtesy texts of the US government, the White House's and Homeland Security's. The copyrighted mark of the file counts only beside a line that claims something, and the sentences of the US military templates on the copyright status claim nothing.
+* A version that the page's licence template gives. A template that gives several versions at once, such as CC BY-SA 3.0, 2.5, 2.0 and 1.0, shows only the first of them on the page, so the names of the templates are read too.
+* Structured data that gives fewer licences than the page, which is incomplete rather than contradictory.
+
+== Limitations ==
+
+It does not decide anything. Each line can have an innocent explanation, and the note says so. It writes nothing itself.
+
+== Reporting problems ==
+
+Report a problem on [[User talk:Wilfredor|my talk page]] or as an [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue on GitLab]. Say which page you were on, what you did, what you expected and what happened instead. If the browser console, opened with {{key press|F12}}, shows an error or the version of the script, give those too.
+
+== See also ==
+
+* [[Commons:Licensing]], the licences Commons accepts
+
+[[Category:User scripts by Wilfredor|commons-licence-conflicts]]
