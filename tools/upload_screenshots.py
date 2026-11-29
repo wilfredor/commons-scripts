@@ -18,6 +18,9 @@ CREDIT = ("The photograph in the screenshot is the uploader's own file "
           "[[:File:Cesta Indigena, Museo Paranaense, Curitiba.jpg]].")
 # For a photograph of the uploader's that is not on Commons (yet).
 OWN = "The photograph in it is the uploader's own work."
+# The photograph in the shots of version 216, a copy of the uploader's own file.
+CHURCH = ("The photograph in it is the uploader's own file "
+          "[[:File:\u00c9glise Saint-Charles-Borrom\u00e9e (Charlesbourg).jpg]].")
 
 FILES = [
     ("batch-uploader-fields.jpg",
@@ -193,6 +196,57 @@ FILES = [
      "to see, and publishing with the order of publishing. The settings few "
      "people change are folded under More settings."),
 
+    # Version 216, taken on 2026-11-29: a menu on each row, More fields in the
+    # form, the copy panel, and the settings in one column. They take the place
+    # of the shots above on the documentation page.
+    ("batch-uploader-216-first.png",
+     "Batch upload user script on Wikimedia Commons, first screen.png",
+     "Screenshot of the Batch upload user script on Wikimedia Commons, "
+     "version 216, before any file is added: the box to select files or drop "
+     "files and whole folders, Settings, and the links About this tool and "
+     "Report a problem."),
+
+    ("batch-uploader-216-list.png",
+     "Batch upload user script on Wikimedia Commons, list with the menu of a file.png",
+     "Screenshot of the Batch upload user script on Wikimedia Commons, "
+     "version 216, with three files in the list: the Publish, Rename, Not "
+     "ready and Settings buttons, the line that counts the files and what they still "
+     "need, the box that selects every file, and the rows with their "
+     "thumbnail, their name on Commons and what each still needs. The menu "
+     "of the first file is open, with Copy to other files, Pause and Remove. "
+     + CHURCH),
+
+    ("batch-uploader-216-form.png",
+     "Batch upload user script on Wikimedia Commons, form of one file.png",
+     "Screenshot of the form of one file in the Batch upload user script on "
+     "Wikimedia Commons, version 216, as it opens: the file name, the "
+     "description and its language, the caption taken from it, the "
+     "categories, what the file depicts, the date and the licence, with More "
+     "fields folded under them. " + CHURCH),
+
+    ("batch-uploader-216-form-more.png",
+     "Batch upload user script on Wikimedia Commons, form with More fields open.png",
+     "Screenshot of the form of one file in the Batch upload user script on "
+     "Wikimedia Commons, version 216, with More fields open: the description "
+     "template, source, author, camera location, other information and the "
+     "further parameters of the description template. " + CHURCH),
+
+    ("batch-uploader-216-copy.png",
+     "Batch upload user script on Wikimedia Commons, copy panel.png",
+     "Screenshot of the Batch upload user script on Wikimedia Commons, "
+     "version 216, with the panel that copies the metadata of one file open "
+     "under its row: Copy to, the files after this one or the selected "
+     "files; Fields to copy, a box for each field with Reset and Clear all; "
+     "and Number the names. " + CHURCH),
+
+    ("batch-uploader-216-settings.png",
+     "Batch upload user script on Wikimedia Commons, settings in one column.png",
+     "Screenshot of the settings of the Batch upload user script on Wikimedia "
+     "Commons, version 216, in one column of sections: Presets, with the "
+     "language a description starts in; Licences; Display; and Publishing, "
+     "with the order of publishing. The settings few people change are "
+     "folded under Advanced."),
+
     ("batch-uploader-request-size.png",
      "Batch upload user script on Wikimedia Commons, request size setting.png",
      "Screenshot of the setting of the Batch upload user script on Wikimedia "
@@ -284,6 +338,9 @@ DATE_OF = {
     "Batch upload user script on Wikimedia Commons, settings in four cards.png":
         "2026-11-29",
 }
+for _title in ("first screen", "list with the menu of a file", "form of one file",
+               "form with More fields open", "copy panel", "settings in one column"):
+    DATE_OF["Batch upload user script on Wikimedia Commons, %s.png" % _title] = "2026-11-29"
 for _local, _title, _desc in FILES:
     if _local.endswith(".png") and _local.startswith(("fpc-voter-", "batch-uploader-")):
         # The shots of 6 November, unless a later one is dated above.

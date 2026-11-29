@@ -76,6 +76,16 @@ for _name in DOCS:
 # newest first, dated by when it went live.
 PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[User:Wilfredor/commons-batch-uploader|Batch upload]] that you may notice, newest first, one entry per version. A version is one save of the script on Commons, and its number is that save's place in the [[Special:History/User:Wilfredor/commons-batch-uploader.js|page history]]. From version 199 on, the tool gives its number in its log and in every report sent from it. Each entry links to the code of that version and to what changed in it. Before version 175 the changes were noted a day at a time, so each of those entries covers that day's versions. A new version reaches your browser after a hard reload, {{key press|Ctrl|Shift|R}}.
 
+== Version 216 ==
+29 November 2026 · [[Special:PermanentLink/1308394158|code]] · [[Special:Diff/1308230185/1308394158|changes]]
+* The form of a file shows the licence with the fields that change from one file to the next. The template, source, author, camera location and other information are under More fields, which stays open or closed as you leave it, in this browser, and opens by itself on a file where one of them needs something. Opening it no longer edits your settings page.
+* Each file has one menu, ⋯, with Copy to other files…, Apply preset…, Pause and Remove, where buttons showed when you pointed at the row. A paused file keeps Resume on its row, and the notes of a closed row are short, with the whole sentence in its form.
+* The box above the list shows whether all, some or none of the files are selected. Remove there acts on the selected files, and asks Remove all 12? only when they are the whole list. Pause there says how many files it paused, with Undo.
+* When the queue stops at a file that needs attention, the bar says which file and why, with Rename or Fix and Pause it, and it cannot be closed while the queue waits there. While the queue runs, the line under the buttons says Publishing 12 of 28. The end of a batch is said in the bar, before what is left to fix, with Show them for the files that were not published.
+* The filter is called Not ready, with the number of files that will not go. Presets appears once there are files and a preset to give them, Select files is the blue button of an empty list, and a second tab says the tool is open in another one, with Reload.
+* Settings is one column of sections, Presets, Licences, Display and Publishing, with the rest folded under Advanced. The on and off settings are switches, Saved shows under the setting you changed, and one that could not be saved says so there, with Save again at the top. Settings opens at its top, and going back finds the list where you left it.
+* The tab with the page as it will be published is called Wikitext. The copy panel starts with Copy to, has Reset and Clear all for the fields, and Number the names says its rule under the box. Rename asks for a New name, with its rule under the box too.
+
 == Version 215 ==
 29 November 2026 · [[Special:PermanentLink/1308230185|code]] · [[Special:Diff/1304844551/1308230185|changes]]
 * Each file has a pause button, shown when you point at its row, and the pause button at the head of the list pauses the ticked files. A paused file is not published until you press Resume on its row, whatever the order of publishing.

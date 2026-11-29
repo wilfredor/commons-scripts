@@ -7,10 +7,10 @@
  | released = 2026-08-12
  | mainsource = User:Wilfredor/commons-batch-uploader.js
  | source = [[User:Wilfredor/commons-batch-uploader.js]]
- | screenshot = File:Batch upload user script on Wikimedia Commons, queue with one file.png
+ | screenshot = File:Batch upload user script on Wikimedia Commons, list with the menu of a file.png
  | screenshotsize = 300px
- | screenshotalt = The Batch upload page, with the Select files box, the Publish, Rename, Presets and Settings buttons, and one file in the list marked Needs a description
- | screenshot-caption = A file in the list, waiting for its description
+ | screenshotalt = The Batch upload page, with the Select files box, the Publish, Rename, Not ready and Settings buttons, three files in the list, and the menu of the first file open with Copy to other files, Pause and Remove
+ | screenshot-caption = Three files in the list, and the menu of one of them
 }}
 '''commons-batch-uploader''' is an alternative to [[Special:UploadWizard]] for large batches. UploadWizard transports every file to the upload stash ''before'' it opens the Describe step, so a batch of several hundred files means waiting at a progress bar before any metadata can be typed.
 
@@ -20,7 +20,7 @@ This script inverts that order:
 # Write the metadata immediately, per file, or by copying the fields of one file down to every file below it.
 # Press '''Publish'''. A background queue publishes the files one at a time, in the order they are listed, and goes on sending the rest of the batch while you are still typing.
 
-[[File:Batch upload user script on Wikimedia Commons, copying metadata down the queue.jpg|thumb|center|600px|Copying the metadata of one file down the queue, one checkbox per field]]
+[[File:Batch upload user script on Wikimedia Commons, copy panel.png|thumb|center|600px|Copying the metadata of one file to the files after it, one box per field]]
 
 These four are what the tool says on its own first screen, and they are the reasons to use it rather than [[Special:UploadWizard]]:
 
@@ -49,37 +49,37 @@ Once installed, the tool is one click away. '''Batch upload''' sits right after 
 {{clear}}
 <gallery widths="360px" heights="240px">
 File:Batch upload user script on Wikimedia Commons, button in UploadWizard.png|The button under UploadWizard's file picker
-File:Batch upload user script on Wikimedia Commons, empty batch.png|The first screen: files or whole folders go into the box
+File:Batch upload user script on Wikimedia Commons, first screen.png|The first screen: files or whole folders go into the box
 </gallery>
 
 === Describing a file ===
 
-[[File:Batch upload user script on Wikimedia Commons, queue with one file.png|thumb|right|400px|A file in the list: its name on Commons, its preset, whether it has been sent, and what it still needs]]
+[[File:Batch upload user script on Wikimedia Commons, list with the menu of a file.png|thumb|right|400px|Files in the list: the name on Commons, what each still needs, and the menu of one]]
 
-Each file is a row of the list, with its thumbnail, its name on Commons, the preset it carries, whether it has been sent yet, and what it still needs before it can be published. The pencil opens its form, which asks first for what changes from one file to the next. That is the name on Commons, the description in as many languages as you like, the categories, what the file depicts, and the date, read from the photograph. The description template, source, author, licence, location, other information and any further parameter of the template are behind one toggle, '''··· Source, author, licence, location, other information''', which stays as you leave it for every file. '''Edit code''' describes the file with the wikitext of its page instead, and going back to '''Fields''' reads that page into them. '''Save as preset''' keeps the fields for the next batch.
+Each file is a row of the list, with its thumbnail, its name on Commons, the preset it carries, and what it still needs before it can be published. The pencil opens its form, and '''⋯''' at the end of the row holds the rest of what can be done with that file, '''Copy to other files…''', '''Apply preset…''', '''Pause''' and '''Remove'''.
+
+The form asks first for what changes from one file to the next. That is the '''File name''' on Commons, the description in as many languages as you like, the categories, what the file depicts, the date, read from the photograph, and the licence. The caption is under the description and what the file depicts is under the categories. The description template, source, author, camera location, other information and any further parameter of the template are under '''More fields'''. It stays open or closed as you leave it, in this browser, and it opens by itself on a file where one of those fields needs something. '''Wikitext''' describes the file with the wikitext of its page instead, and going back to '''Fields''' reads that page into them. '''Save as preset''' keeps the fields for the next batch, and '''Copy to other files…''' copies them to other files of the list.
 {{clear}}
 <gallery widths="360px" heights="250px">
-File:Batch upload user script on Wikimedia Commons, form.png|The form as it opens, with what changes from one file to the next
-File:Batch upload user script on Wikimedia Commons, form with every field.png|The same form with every field shown
+File:Batch upload user script on Wikimedia Commons, form of one file.png|The form as it opens, with what changes from one file to the next
+File:Batch upload user script on Wikimedia Commons, form with More fields open.png|The same form with More fields open
 </gallery>
-
-Every row asks for the four things that change from one file to the next, with the caption under the description and what it depicts under the categories. The rest, source, author, licence, location and other information, is behind one toggle, and that toggle is remembered for every row and every batch, so a field you need once is there from then on.
 
 === Describing a batch of small batches ===
 
 A shoot is rarely one subject. The tool is built for a queue that is several small batches at once, several people photographed at one event, and it offers several things for that shape:
 
-* '''Copy the fields of one file''' onto the files below it or onto the files you have ticked, choosing which fields travel. The copy button on the row opens the panel under that row, which copies from that file, and the files it copies onto are chosen inside. With a single file in the list, or beside a file that has nothing to copy yet, there is no button. "None" clears the field boxes in one press when only one field should move, and the set you leave stands the next time the panel opens. The same panel will keep those fields as a preset instead of copying them, with '''Save as preset'''.
+* '''Copy the fields of one file''' onto the files after it or onto the files you have selected, choosing which fields travel. '''Copy to other files…''', in the '''⋯''' menu of a row or under its form, opens the panel under that row, which copies from that file. '''Copy to''' chooses the files it copies onto, and '''Fields to copy''' the fields that go. '''Clear all''' clears the boxes in one press when only one field should move, '''Reset''' brings back the usual ones, and the set you leave stands the next time the panel opens. '''Number the names''' gives this file the number 1 and the files after it the numbers that follow. With a single file in the list, or for a file that has nothing to copy yet, it is not offered. The same panel will keep those fields as a preset instead of copying them, with '''Save as preset'''.
 * '''The categories this queue already uses''' appear as buttons under the '''Categories''' box, most recently used first. A category box cannot be pasted into, so naming the same three people across a shoot otherwise means typing each name again for every photograph. The idea is [[User:RoyZuo/WizardCat.js|WizardCat]], by [[User:RoyZuo|RoyZuo]].
-* '''Publish only the files you ticked'''. With files ticked the '''Publish''' button means those files and says so, "Publish 3 ticked files". Only those go, the queue stays waiting, and the files you have not corrected yet are still safe to work on.
-* '''Name a whole set from one pattern''', with '''Rename'''. Tick the photographs, or press Rename first and it asks for them, type the name once, and they are numbered in the order they are listed, so "Wien" over twelve files gives "Wien 01.jpg" to "Wien 12.jpg". A '''#''' in the pattern says where the number goes, and how many you type is the fewest digits it will use, so "Wien ## 2023-12-14" gives "Wien 01 2023-12-14.jpg". A set of more than ninety-nine files still gets the third digit it needs to sort. Each file keeps its own extension, so a batch of photographs with one video in it comes out right. Once they are named the files are unticked, so Publish goes back to sending the whole list in order. The button beside the bin above the list folds every open file, which makes the next set easier to tick.
-* '''A preset per file''', from the tag beside its name. The tag says which preset that file carries and pressing it offers the others, under that row, so giving one file a preset in a queue of three hundred is not a drag across the whole list. A preset can still be dragged onto a file, and pressing one in the bar applies it to everything ticked.
+* '''Publish only the files you selected'''. With files selected the '''Publish''' button means those files and says so, "Publish 3 selected files". Only those go, the queue stays waiting, and the files you have not corrected yet are still safe to work on.
+* '''Name a whole set from one pattern''', with '''Rename…'''. Select the photographs, or press '''Rename…''' first and it asks for them, type the '''New name''' once, and they are numbered in the order they are listed, so "Wien" over twelve files gives "Wien 01.jpg" to "Wien 12.jpg". A '''#''' in the pattern says where the number goes, and how many you type is the fewest digits it will use, so "Wien ## 2023-12-14" gives "Wien 01 2023-12-14.jpg". A set of more than ninety-nine files still gets the third digit it needs to sort. Each file keeps its own extension, so a batch of photographs with one video in it comes out right. Once they are named the files are no longer selected, so Publish goes back to sending the whole list in order. '''Collapse all''', above the list, folds every open file, which makes the next set easier to select.
+* '''A preset per file''', with '''Apply preset…''' in the '''⋯''' menu of its row, which offers the presets under that row, so giving one file a preset in a queue of three hundred is not a drag across the whole list. The tag beside the name of a file says which preset it carries. A preset can still be dragged onto a file, and pressing one under '''Presets…''' applies it to every selected file.
 
 === Presets ===
 
 [[File:Batch upload user script on Wikimedia Commons, new preset.png|thumb|right|320px|A new preset: its name and the fields it gives a file]]
 
-A preset is a set of metadata with a name, such as "Museo Alejandro Otero" or "Scanned book, PD-old", for the files of one subject. '''Presets…''' lists them and makes new ones. A preset can carry the description template, a description and its language, categories, source, author, licence, location, date and other information. The preset marked Default is what every new file starts with. A preset is given to a file from the tag beside its name or by dragging it onto the file, and to every ticked file from the bar. The presets are kept on <code>User:''you''/commons-batch-uploader-presets.json</code>.
+A preset is a set of metadata with a name, such as "Museo Alejandro Otero" or "Scanned book, PD-old", for the files of one subject. They are made and changed in '''Settings''', with '''New preset…''', and '''Manage presets''' leads there. A preset can carry the description template, a description and its language, categories, source, author, licence, location, date and other information. The preset marked Default is what every new file starts with. A preset is given to a file with '''Apply preset…''' in its '''⋯''' menu or by dragging it onto the file, and to every selected file from '''Presets…''', on the toolbar once there are files and a preset to give them. The presets are kept on <code>User:''you''/commons-batch-uploader-presets.json</code>.
 {{clear}}
 
 === Videos ===
@@ -103,9 +103,10 @@ python3 video_to_webm.py ~/Movies/Trip
 
 === Publishing ===
 
-* Nothing is published until '''Publish''' is pressed. The files are uploaded to your private upload stash as soon as they are added, unless Settings says not to, and the '''Edit code''' tab of a file shows exactly what will be published, changing nothing until you type in it.
-* Files are published in the order they are listed. That is the order they appear in your upload feed and in other people's watchlists, and nothing can put it back afterwards. One file goes at a time, from the top of the list down. A file waiting for a person, one with no description or with a name Commons refuses, is stepped over rather than waited for, and the file the queue ''is'' waiting for says so on its own row. '''Order of publishing''' in the settings can make publishing stop at such a file instead, which keeps the order of a batch you are watching, or publish three at once in any order. When a batch finishes, the notice says how many files were not published and shows them.
-* A file can be '''paused''' with the pause button on its row, or several with the one beside the bin above the list, which acts on the ticked files. A paused file is left for later. It is not published, the rest of the queue goes on without it, and its bytes are still uploaded to the stash. '''Resume''' lets it go again. The pause and bin buttons of a row show when the pointer or the keyboard is on that row, and always on a touch screen.
+* Nothing is published until '''Publish''' is pressed. The files are uploaded to your private upload stash as soon as they are added, unless Settings says not to, and the '''Wikitext''' tab of a file shows exactly what will be published, changing nothing until you type in it.
+* Files are published in the order they are listed. That is the order they appear in your upload feed and in other people's watchlists, and nothing can put it back afterwards. One file goes at a time, from the top of the list down. A file waiting for a person, one with no description or with a name Commons refuses, is stepped over rather than waited for, and the file the queue ''is'' waiting for says so on its own row. '''Publishing order''' in the settings can make publishing stop at such a file instead, which keeps the order of a batch you are watching, or publish three at once in any order. Stopped, the bar above the list says at which file and why, with '''Rename''' or '''Fix''' to go to it and '''Pause it''' to leave it for later. While the queue runs, the line under the toolbar counts the files published and those still to go. When a batch finishes, the bar says how many files were published and how many were not, and '''Show them''' lists those.
+* A file can be '''paused''' with '''Pause''' in the '''⋯''' menu of its row, or several at once with '''Pause''' above the list, which acts on the selected files and offers '''Undo'''. A paused file is left for later. It is not published, the rest of the queue goes on without it, and its bytes are still uploaded to the stash. '''Resume''', on its row, lets it go again.
+* '''Remove''' takes a file off the list, from the same menu, or the selected files from above the list. When they are the whole list it asks first, '''Remove all 12?''', and a second press removes them. Nothing on Commons is touched.
 * Warnings are ''not'' suppressed. A duplicate, or a name that is already taken, is shown before the file is published, with a "Publish anyway" button.
 * Destination names are checked against Commons before anything is sent, so a name that is already taken is known before the upload rather than after.
 
@@ -121,21 +122,24 @@ Everything you typed is kept in this browser. If the tab is closed, the browser 
 
 == Settings ==
 
-[[File:Batch upload user script on Wikimedia Commons, settings in four cards.png|thumb|center|800px|The four cards of the settings, with the rest folded under More settings]]
+[[File:Batch upload user script on Wikimedia Commons, settings in one column.png|thumb|right|360px|The settings, one section under the other, with the ones few people change under Advanced]]
 
-'''Settings''' opens four cards and a folded section:
+'''Settings''' is one column of four sections, and a fold under them:
 
-* '''Your metadata presets''': the presets, which of them is the Default, a new one, or all of them as JSON, and the language a description starts in, which is that of the Default preset and follows your interface language when left empty.
-* '''Your licence templates''': what the licence box offers. The ones that come with the tool are yours to rename or remove, the one marked Default is the licence a new file gets, and "Another template…" always stays, for a licence that is not on the list.
-* '''What you want to see''': the categories this batch already uses, as buttons; descriptions in alphabetical order of language; a caption in each language, taken from the description; the Depicts field; and nearby subjects with no image.
-* '''Publishing''': the order of publishing, and taking files off the list once they are published.
-* '''More settings''', folded: the theme; whether source, author, licence and the rest are always shown; a running log of everything the tool does; how much to send in one request; sending the files as soon as they are added; keeping a copy of the files in this browser; and these settings as JSON.
+* '''Presets''': the presets, which of them is the Default, a new one, and the language a description starts in, which is that of the Default preset and follows your interface language when left empty.
+* '''Licences''': what the '''Licence''' box offers. The ones that come with the tool are yours to rename or remove, the one marked Default is the licence a new file gets, and "Another template…" always stays, for a licence that is not on the list.
+* '''Display''': the theme, the categories this batch already uses, as buttons, and nearby subjects with no image.
+* '''Publishing''': the order of publishing, taking files off the list once they are published, a caption in each language, taken from the description, the Depicts field, and descriptions in alphabetical order of language.
+* '''Advanced''', folded: a running log of everything the tool does, the size of the pieces a file is sent in, sending the files as soon as they are added, keeping a copy of the files in this browser, and the settings and the presets as JSON.
+
+A change is saved by itself a moment later, and '''Saved''' shows under the setting for a moment. When a change could not be saved, it says so there, and '''Save again''', at the top, tries once more.
+{{clear}}
 
 [[File:Batch upload user script on Wikimedia Commons, request size setting.png|thumb|right|300px|How much to send in one request]]
 
-Sending up to 32 MB at a time is the fastest, but a failure part way through sends more again, so on a connection that drops, 10 MB or 5 MB is safer. Sending the files as soon as they are added puts them in your own upload stash on Commons, which is private to you, before they are described. Nothing is published by it, and a file already sent never has to be found on this computer again. Keeping a copy in this browser lets a batch carry on after the tab is closed or the computer is turned off; each copy is deleted the moment its file is published, and no more than half the space the browser offers is used.
+An '''Upload piece size''' of 32 MB is the fastest, but a failure part way through sends more again, so on a connection that drops, 10 MB or 5 MB is safer. Sending the files as soon as they are added puts them in your own upload stash on Commons, which is private to you, before they are described. Nothing is published by it, and a file already sent never has to be found on this computer again. Keeping a copy in this browser lets a batch carry on after the tab is closed or the computer is turned off; each copy is deleted the moment its file is published, and no more than half the space the browser offers is used.
 
-The settings are kept as JSON on <code>User:''you''/commons-batch-uploader-settings.json</code>, which '''Edit this page as JSON''' opens.
+The settings are kept as JSON on <code>User:''you''/commons-batch-uploader-settings.json</code>, which '''Edit settings as JSON''', under '''Advanced''', opens.
 {{clear}}
 
 == Limitations ==
@@ -144,7 +148,7 @@ The tab must stay open while the queue runs. A user script cannot upload in the 
 
 == Reporting problems ==
 
-Use '''Report a problem or an idea''', at the foot of the tool. It posts a new section to [[User talk:Wilfredor/commons-batch-uploader]], signed by you, with the version of the tool and its log folded under it. The log carries your file names. You can also write on that page directly, or open an [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue on GitLab].
+Use '''Report a problem''', at the foot of the tool. It posts a new section to [[User talk:Wilfredor/commons-batch-uploader]], signed by you, with the version of the tool and its log folded under it. The log carries your file names. You can also write on that page directly, or open an [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue on GitLab].
 
 == See also ==
 

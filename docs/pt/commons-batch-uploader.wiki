@@ -8,10 +8,10 @@
  | released = 2026-08-12
  | mainsource = User:Wilfredor/commons-batch-uploader.js
  | source = [[User:Wilfredor/commons-batch-uploader.js]]
- | screenshot = File:Batch upload user script on Wikimedia Commons, queue with one file.png
+ | screenshot = File:Batch upload user script on Wikimedia Commons, list with the menu of a file.png
  | screenshotsize = 300px
- | screenshotalt = A página Batch upload, com a caixa Select files, os botões Publish, Rename, Presets e Settings, e um arquivo da lista marcado Needs a description
- | screenshot-caption = Um arquivo na lista, esperando a sua descrição
+ | screenshotalt = A página Batch upload, com a caixa Select files, os botões Publish, Rename, Not ready e Settings, três arquivos na lista e o menu do primeiro aberto, com Copy to other files, Pause e Remove
+ | screenshot-caption = Três arquivos na lista, e o menu de um deles
 }}
 ''Esta página é uma tradução da [[User:Wilfredor/commons-batch-uploader|documentação em inglês]], que é a versão de referência.''
 
@@ -23,7 +23,7 @@ Este script inverte essa ordem:
 # Escreva os metadados na hora, arquivo por arquivo, ou copiando os campos de um arquivo para todos os que estão abaixo dele.
 # Pressione '''Publish''' (publicar). Uma fila em segundo plano publica os arquivos um de cada vez, na ordem da lista, e continua enviando o resto do lote enquanto você ainda está digitando.
 
-[[File:Batch upload user script on Wikimedia Commons, copying metadata down the queue.jpg|thumb|center|600px|Copiando os metadados de um arquivo para os de baixo na fila, com uma caixa de seleção por campo]]
+[[File:Batch upload user script on Wikimedia Commons, copy panel.png|thumb|center|600px|Copiar os metadados de um arquivo para os arquivos depois dele, com uma caixa por campo]]
 
 Estes quatro pontos são o que a ferramenta diz na sua própria primeira tela, e são os motivos para usá-la em vez de [[Special:UploadWizard]]:
 
@@ -52,37 +52,37 @@ Depois de instalada, a ferramenta fica a um clique de distância. '''Batch uploa
 {{clear}}
 <gallery widths="360px" heights="240px">
 File:Batch upload user script on Wikimedia Commons, button in UploadWizard.png|O botão embaixo do seletor de arquivos do UploadWizard
-File:Batch upload user script on Wikimedia Commons, empty batch.png|A primeira tela, onde os arquivos ou pastas inteiras vão para a caixa
+File:Batch upload user script on Wikimedia Commons, first screen.png|A primeira tela, onde os arquivos ou pastas inteiras vão para a caixa
 </gallery>
 
 === Descrever um arquivo ===
 
-[[File:Batch upload user script on Wikimedia Commons, queue with one file.png|thumb|right|400px|Um arquivo na lista, com o nome no Commons, o preset, se já foi enviado e o que ainda falta]]
+[[File:Batch upload user script on Wikimedia Commons, list with the menu of a file.png|thumb|right|400px|Arquivos na lista, com o nome no Commons, o que ainda falta a cada um e o menu de um deles]]
 
-Cada arquivo é uma linha da lista, com a miniatura, o nome no Commons, o preset que ele usa, se já foi enviado e o que ainda falta para poder ser publicado. O lápis abre o formulário dele, que pede primeiro o que muda de um arquivo para outro, isto é, o nome no Commons, a descrição em quantos idiomas você quiser, as categorias, o que o arquivo retrata e a data, lida da fotografia. A predefinição de descrição, a fonte, o autor, a licença, o local, as outras informações e qualquer outro parâmetro da predefinição ficam atrás de um único botão, '''··· Source, author, licence, location, other information''' (fonte, autor, licença, local, outras informações), que fica do jeito que você deixar, em todos os arquivos. '''Edit code''' (editar código) descreve o arquivo com o wikitexto da página dele, e voltar para '''Fields''' (campos) passa o conteúdo dessa página para os campos. '''Save as preset''' (salvar como preset) guarda os campos para o próximo lote.
+Cada arquivo é uma linha da lista, com a miniatura, o nome no Commons, o preset que ele usa e o que ainda falta para poder ser publicado. O lápis abre o formulário dele, e '''⋯''', no fim da linha, reúne o resto do que se pode fazer com esse arquivo, '''Copy to other files…''' (copiar para outros arquivos), '''Apply preset…''' (aplicar um preset), '''Pause''' (pausar) e '''Remove''' (remover).
+
+O formulário pede primeiro o que muda de um arquivo para outro, isto é, o nome no Commons ('''File name'''), a descrição em quantos idiomas você quiser, as categorias, o que o arquivo retrata, a data, lida da fotografia, e a licença. A legenda fica embaixo da descrição, e o que o arquivo retrata, embaixo das categorias. A predefinição de descrição, a fonte, o autor, o local da câmera, as outras informações e qualquer outro parâmetro da predefinição ficam em '''More fields''' (mais campos), que fica aberto ou fechado do jeito que você deixar, neste navegador, e se abre sozinho num arquivo em que algum desses campos precisa de alguma coisa. '''Wikitext''' (wikitexto) descreve o arquivo com o wikitexto da página dele, e voltar para '''Fields''' (campos) passa o conteúdo dessa página para os campos. '''Save as preset''' (salvar como preset) guarda os campos para o próximo lote, e '''Copy to other files…''' copia esses campos para outros arquivos da lista.
 {{clear}}
 <gallery widths="360px" heights="250px">
-File:Batch upload user script on Wikimedia Commons, form.png|O formulário ao abrir, com o que muda de um arquivo para outro
-File:Batch upload user script on Wikimedia Commons, form with every field.png|O mesmo formulário com todos os campos à mostra
+File:Batch upload user script on Wikimedia Commons, form of one file.png|O formulário ao abrir, com o que muda de um arquivo para outro
+File:Batch upload user script on Wikimedia Commons, form with More fields open.png|O mesmo formulário com More fields aberto
 </gallery>
-
-Cada linha pede as quatro coisas que mudam de um arquivo para outro, com a legenda embaixo da descrição e o que ele retrata embaixo das categorias. O resto (fonte, autor, licença, local e outras informações) fica atrás de um único botão, e o script lembra como você deixou esse botão em todas as linhas e em todos os lotes, então um campo de que você precisou uma vez continua lá dali em diante.
 
 === Descrever um lote feito de lotes pequenos ===
 
 Uma sessão de fotos raramente tem um só assunto. A ferramenta foi feita para uma fila formada por vários lotes pequenos ao mesmo tempo, como várias pessoas fotografadas num mesmo evento, e oferece várias coisas para esse formato:
 
-* '''Copiar os campos de um arquivo''' para os arquivos abaixo dele ou para os que você marcou, escolhendo quais campos vão junto. O botão de copiar da linha abre o painel embaixo dessa linha, que copia a partir desse arquivo, e os arquivos que vão receber a cópia são escolhidos lá dentro. Com um único arquivo na lista, ou ao lado de um arquivo que ainda não tem nada para copiar, não há botão. "None" (nenhum) desmarca as caixas dos campos de uma vez quando só um campo deve ir, e a seleção que você deixar continua valendo na próxima vez que o painel abrir. O mesmo painel guarda esses campos como preset, em vez de copiá-los, com '''Save as preset'''.
+* '''Copiar os campos de um arquivo''' para os arquivos depois dele ou para os que você selecionou, escolhendo quais campos vão junto. '''Copy to other files…''', no menu '''⋯''' de uma linha ou embaixo do formulário dela, abre embaixo dessa linha o painel que copia a partir desse arquivo. '''Copy to''' (copiar para) escolhe os arquivos que vão receber a cópia, e '''Fields to copy''' (campos a copiar), os campos que vão. '''Clear all''' (desmarcar tudo) desmarca as caixas de uma vez quando só um campo deve ir, '''Reset''' (restaurar) volta a marcar os de sempre, e a seleção que você deixar continua valendo na próxima vez que o painel abrir. '''Number the names''' (numerar os nomes) dá a este arquivo o número 1 e aos arquivos depois dele os números seguintes. Não aparece com um único arquivo na lista, nem para um arquivo que ainda não tem nada para copiar. O mesmo painel guarda esses campos como preset, em vez de copiá-los, com '''Save as preset'''.
 * '''As categorias que esta fila já usa''' aparecem como botões embaixo da caixa '''Categories''', as usadas mais recentemente primeiro. Não dá para colar numa caixa de categoria, então, sem isso, citar as mesmas três pessoas numa sessão de fotos inteira significa digitar cada nome de novo em cada fotografia. A ideia vem do [[User:RoyZuo/WizardCat.js|WizardCat]], de [[User:RoyZuo|RoyZuo]].
-* '''Publicar só os arquivos que você marcou'''. Com arquivos marcados, o botão '''Publish''' vale para esses arquivos e diz isso, "Publish 3 ticked files" (publicar 3 arquivos marcados). Só eles vão, a fila continua esperando, e você pode continuar trabalhando com segurança nos arquivos que ainda não corrigiu.
-* '''Dar nome a um conjunto inteiro a partir de um padrão''', com '''Rename''' (renomear). Marque as fotografias, ou pressione Rename primeiro e ele pede que você as marque, digite o nome uma vez e elas são numeradas na ordem da lista. "Wien" em doze arquivos dá de "Wien 01.jpg" a "Wien 12.jpg". Um '''#''' no padrão diz onde o número entra, e a quantidade que você digita é o mínimo de dígitos que ele vai usar, então "Wien ## 2023-12-14" dá "Wien 01 2023-12-14.jpg". Um conjunto de mais de noventa e nove arquivos ganha mesmo assim o terceiro dígito de que precisa para ficar em ordem. Cada arquivo mantém a sua própria extensão, então um lote de fotografias com um vídeo no meio sai certo. Depois de nomeados, os arquivos são desmarcados, e Publish volta a enviar a lista inteira em ordem. O botão ao lado da lixeira, acima da lista, recolhe todos os arquivos abertos, o que facilita marcar o próximo conjunto.
-* '''Um preset por arquivo''', a partir da etiqueta ao lado do nome. A etiqueta diz qual preset esse arquivo usa, e pressioná-la oferece os outros, embaixo dessa linha, então dar um preset a um arquivo numa fila de trezentos não exige arrastar por toda a lista. Um preset ainda pode ser arrastado para um arquivo, e pressionar um preset na barra aplica esse preset a tudo o que estiver marcado.
+* '''Publicar só os arquivos que você selecionou'''. Com arquivos selecionados, o botão '''Publish''' vale para esses arquivos e diz isso, "Publish 3 selected files" (publicar 3 arquivos selecionados). Só eles vão, a fila continua esperando, e você pode continuar trabalhando com segurança nos arquivos que ainda não corrigiu.
+* '''Dar nome a um conjunto inteiro a partir de um padrão''', com '''Rename…''' (renomear). Selecione as fotografias, ou pressione '''Rename…''' primeiro e ele pede que você as selecione, digite o nome uma vez em '''New name''' (novo nome) e elas são numeradas na ordem da lista. "Wien" em doze arquivos dá de "Wien 01.jpg" a "Wien 12.jpg". Um '''#''' no padrão diz onde o número entra, e a quantidade que você digita é o mínimo de dígitos que ele vai usar, então "Wien ## 2023-12-14" dá "Wien 01 2023-12-14.jpg". Um conjunto de mais de noventa e nove arquivos ganha mesmo assim o terceiro dígito de que precisa para ficar em ordem. Cada arquivo mantém a sua própria extensão, então um lote de fotografias com um vídeo no meio sai certo. Depois de nomeados, os arquivos deixam de estar selecionados, e Publish volta a enviar a lista inteira em ordem. '''Collapse all''' (recolher tudo), acima da lista, recolhe todos os arquivos abertos, o que facilita selecionar o próximo conjunto.
+* '''Um preset por arquivo''', com '''Apply preset…''' no menu '''⋯''' da linha dele, que oferece os presets embaixo dessa linha, então dar um preset a um arquivo numa fila de trezentos não exige arrastar por toda a lista. A etiqueta ao lado do nome de um arquivo diz qual preset ele usa. Um preset ainda pode ser arrastado para um arquivo, e pressionar um preset em '''Presets…''' aplica esse preset a todos os arquivos selecionados.
 
 === Presets ===
 
 [[File:Batch upload user script on Wikimedia Commons, new preset.png|thumb|right|320px|Um novo preset, com o nome e os campos que ele dá a um arquivo]]
 
-Um preset é um conjunto de metadados com um nome, como "Museo Alejandro Otero" ou "Livro digitalizado, PD-old", para os arquivos de um mesmo assunto. '''Presets…''' lista os presets e cria novos. Um preset pode levar a predefinição de descrição, uma descrição e o idioma dela, categorias, fonte, autor, licença, local, data e outras informações. O preset marcado como Default (padrão) é o ponto de partida de todo arquivo novo. Um preset é dado a um arquivo pela etiqueta ao lado do nome ou arrastando-o até o arquivo, e a todos os arquivos marcados, pela barra. Os presets ficam guardados em <code>User:''you''/commons-batch-uploader-presets.json</code>.
+Um preset é um conjunto de metadados com um nome, como "Museo Alejandro Otero" ou "Livro digitalizado, PD-old", para os arquivos de um mesmo assunto. Eles são criados e alterados em '''Settings''' (configurações), com '''New preset…''' (novo preset), e '''Manage presets''' (gerenciar presets) leva até lá. Um preset pode levar a predefinição de descrição, uma descrição e o idioma dela, categorias, fonte, autor, licença, local, data e outras informações. O preset marcado como Default (padrão) é o ponto de partida de todo arquivo novo. Um preset é dado a um arquivo com '''Apply preset…''' no menu '''⋯''' dele ou arrastando-o até o arquivo, e a todos os arquivos selecionados por '''Presets…''', que aparece na barra de ferramentas quando há arquivos e um preset para dar a eles. Os presets ficam guardados em <code>User:''you''/commons-batch-uploader-presets.json</code>.
 {{clear}}
 
 === Vídeos ===
@@ -106,9 +106,10 @@ python3 video_to_webm.py ~/Movies/Trip
 
 === Publicação ===
 
-* Nada é publicado até que '''Publish''' seja pressionado. Os arquivos são carregados na sua área temporária e privada de carregamentos assim que são acrescentados, a menos que as configurações digam o contrário, e a aba '''Edit code''' (editar código) de um arquivo mostra exatamente o que será publicado, sem mudar nada até você digitar nela.
-* Os arquivos são publicados na ordem da lista. É a ordem em que eles aparecem na lista dos seus carregamentos e nas listas de páginas vigiadas de outras pessoas, e nada consegue refazer essa ordem depois. Vai um arquivo de cada vez, do topo da lista para baixo. Um arquivo que precisa de uma pessoa, como um sem descrição ou com um nome que o Commons recusa, é pulado em vez de esperado, e o arquivo pelo qual a fila ''está'' esperando diz isso na sua própria linha. '''Order of publishing''' (ordem de publicação), nas configurações, pode fazer a publicação parar num arquivo assim, o que mantém a ordem de um lote que você está acompanhando, ou publicar três de uma vez em qualquer ordem. Quando um lote termina, o aviso diz quantos arquivos não foram publicados e os mostra.
-* Um arquivo pode ser '''pausado''' com o botão de pausa da sua linha, ou vários com o que fica ao lado da lixeira, acima da lista, que age sobre os arquivos marcados. Um arquivo pausado fica para depois. Ele não é publicado, o resto da fila continua sem ele, e os bytes dele continuam sendo carregados na área temporária. '''Resume''' (retomar) libera o arquivo de novo. Os botões de pausa e de lixeira de uma linha aparecem quando o ponteiro ou o teclado está nessa linha, e sempre numa tela sensível ao toque.
+* Nada é publicado até que '''Publish''' seja pressionado. Os arquivos são carregados na sua área temporária e privada de carregamentos assim que são acrescentados, a menos que as configurações digam o contrário, e a aba '''Wikitext''' (wikitexto) de um arquivo mostra exatamente o que será publicado, sem mudar nada até você digitar nela.
+* Os arquivos são publicados na ordem da lista. É a ordem em que eles aparecem na lista dos seus carregamentos e nas listas de páginas vigiadas de outras pessoas, e nada consegue refazer essa ordem depois. Vai um arquivo de cada vez, do topo da lista para baixo. Um arquivo que precisa de uma pessoa, como um sem descrição ou com um nome que o Commons recusa, é pulado em vez de esperado, e o arquivo pelo qual a fila ''está'' esperando diz isso na sua própria linha. '''Publishing order''' (ordem de publicação), nas configurações, pode fazer a publicação parar num arquivo assim, o que mantém a ordem de um lote que você está acompanhando, ou publicar três de uma vez em qualquer ordem. Quando ela para, a barra acima da lista diz em qual arquivo e por quê, com '''Rename''' (renomear) ou '''Fix''' (corrigir) para ir até ele e '''Pause it''' (pausar) para deixá-lo para depois. Enquanto a fila anda, a linha embaixo da barra de ferramentas conta os arquivos publicados e os que faltam. Quando um lote termina, a barra diz quantos arquivos foram publicados e quantos não foram, e '''Show them''' (mostrar) mostra esses últimos.
+* Um arquivo pode ser '''pausado''' com '''Pause''' (pausar) no menu '''⋯''' da linha dele, ou vários de uma vez com '''Pause''' acima da lista, que age sobre os arquivos selecionados e oferece '''Undo''' (desfazer). Um arquivo pausado fica para depois. Ele não é publicado, o resto da fila continua sem ele, e os bytes dele continuam sendo carregados na área temporária. '''Resume''' (retomar), na linha dele, libera o arquivo de novo.
+* '''Remove''' (remover) tira um arquivo da lista, pelo mesmo menu, ou os arquivos selecionados, de cima da lista. Quando eles são a lista inteira, ele pergunta antes, '''Remove all 12?''' (remover os 12?), e um segundo clique remove. Nada é mexido no Commons.
 * Os avisos ''não'' são suprimidos. Uma duplicata, ou um nome que já está em uso, aparece antes de o arquivo ser publicado, com um botão "Publish anyway" (publicar mesmo assim).
 * Os nomes de destino são conferidos no Commons antes de qualquer envio, então um nome que já está em uso é descoberto antes do carregamento, e não depois.
 
@@ -124,21 +125,24 @@ Tudo o que você digitou fica guardado neste navegador. Se a aba for fechada, o 
 
 == Configurações ==
 
-[[File:Batch upload user script on Wikimedia Commons, settings in four cards.png|thumb|center|800px|Os quatro cartões das configurações, com o resto recolhido em More settings]]
+[[File:Batch upload user script on Wikimedia Commons, settings in one column.png|thumb|right|360px|As configurações, uma seção embaixo da outra, com as que pouca gente muda em Advanced]]
 
-'''Settings''' (configurações) abre quatro cartões e uma seção recolhida:
+'''Settings''' (configurações) é uma coluna de quatro seções, com outra recolhida embaixo:
 
-* '''Your metadata presets''' (seus presets de metadados): os presets, qual deles é o Default, um novo, ou todos eles em JSON, e o idioma em que uma descrição começa, que é o do preset Default e segue o idioma da sua interface quando fica vazio.
-* '''Your licence templates''' (suas predefinições de licença): o que a caixa de licença oferece. Você pode renomear ou remover as que vêm com a ferramenta, a marcada como Default é a licença que um arquivo novo recebe, e "Another template…" (outra predefinição…) fica sempre lá, para uma licença que não está na lista.
-* '''What you want to see''' (o que você quer ver): as categorias que este lote já usa, como botões; as descrições em ordem alfabética de idioma; uma legenda em cada idioma, tirada da descrição; o campo Depicts (retrata); e os assuntos próximos sem imagem.
-* '''Publishing''' (publicação): a ordem de publicação, e tirar os arquivos da lista depois de publicados.
-* '''More settings''' (mais configurações), recolhida: o tema; se a fonte, o autor, a licença e o resto aparecem sempre; um registro contínuo de tudo o que a ferramenta faz; quanto enviar numa requisição; enviar os arquivos assim que forem acrescentados; guardar uma cópia dos arquivos neste navegador; e estas configurações em JSON.
+* '''Presets''': os presets, qual deles é o Default, um novo, e o idioma em que uma descrição começa, que é o do preset Default e segue o idioma da sua interface quando fica vazio.
+* '''Licences''' (licenças): o que a caixa '''Licence''' (licença) oferece. Você pode renomear ou remover as que vêm com a ferramenta, a marcada como Default é a licença que um arquivo novo recebe, e "Another template…" (outra predefinição…) fica sempre lá, para uma licença que não está na lista.
+* '''Display''' (exibição): o tema, as categorias que este lote já usa, como botões, e os assuntos próximos sem imagem.
+* '''Publishing''' (publicação): a ordem de publicação, tirar os arquivos da lista depois de publicados, uma legenda em cada idioma, tirada da descrição, o campo Depicts (retrata) e as descrições em ordem alfabética de idioma.
+* '''Advanced''' (avançado), recolhida: um registro contínuo de tudo o que a ferramenta faz, o tamanho dos pedaços em que um arquivo é enviado, enviar os arquivos assim que forem acrescentados, guardar uma cópia dos arquivos neste navegador, e as configurações e os presets em JSON.
+
+Uma mudança é salva sozinha um momento depois, e '''Saved''' (salvo) aparece por um momento embaixo da configuração. Quando uma mudança não pôde ser salva, isso aparece ali, e '''Save again''' (salvar de novo), no alto, tenta outra vez.
+{{clear}}
 
 [[File:Batch upload user script on Wikimedia Commons, request size setting.png|thumb|right|300px|Quanto enviar numa requisição]]
 
-Enviar até 32 MB de cada vez é o mais rápido, mas uma falha no meio do caminho faz reenviar mais dados, então, numa conexão que cai, 10 MB ou 5 MB é mais seguro. Enviar os arquivos assim que são acrescentados coloca esses arquivos na sua própria área temporária de carregamentos no Commons, que só você vê, antes de serem descritos. Nada é publicado por causa disso, e um arquivo já enviado nunca mais precisa ser encontrado neste computador. Guardar uma cópia neste navegador permite que um lote continue depois que a aba é fechada ou o computador é desligado. Cada cópia é apagada no momento em que o arquivo dela é publicado, e nunca se usa mais da metade do espaço que o navegador oferece.
+Um '''Upload piece size''' (tamanho dos pedaços) de 32 MB é o mais rápido, mas uma falha no meio do caminho faz reenviar mais dados, então, numa conexão que cai, 10 MB ou 5 MB é mais seguro. Enviar os arquivos assim que são acrescentados coloca esses arquivos na sua própria área temporária de carregamentos no Commons, que só você vê, antes de serem descritos. Nada é publicado por causa disso, e um arquivo já enviado nunca mais precisa ser encontrado neste computador. Guardar uma cópia neste navegador permite que um lote continue depois que a aba é fechada ou o computador é desligado. Cada cópia é apagada no momento em que o arquivo dela é publicado, e nunca se usa mais da metade do espaço que o navegador oferece.
 
-As configurações ficam guardadas em JSON em <code>User:''you''/commons-batch-uploader-settings.json</code>, e o botão '''Edit this page as JSON''' (editar esta página como JSON) abre essa página.
+As configurações ficam guardadas em JSON em <code>User:''you''/commons-batch-uploader-settings.json</code>, e o botão '''Edit settings as JSON''' (editar as configurações em JSON), em '''Advanced''', abre essa página.
 {{clear}}
 
 == Limitações ==
@@ -147,7 +151,7 @@ A aba precisa ficar aberta enquanto a fila roda. Um script de usuário não cons
 
 == Relatar um problema ==
 
-Use '''Report a problem or an idea''' (relatar um problema ou uma ideia), no rodapé da ferramenta. Ele publica uma seção nova em [[User talk:Wilfredor/commons-batch-uploader]], assinada por você, com a versão da ferramenta e o registro dela recolhidos embaixo. O registro traz os nomes dos seus arquivos. Você também pode escrever nessa página diretamente, ou abrir uma [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue no GitLab].
+Use '''Report a problem''' (relatar um problema), no rodapé da ferramenta. Ele publica uma seção nova em [[User talk:Wilfredor/commons-batch-uploader]], assinada por você, com a versão da ferramenta e o registro dela recolhidos embaixo. O registro traz os nomes dos seus arquivos. Você também pode escrever nessa página diretamente, ou abrir uma [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue no GitLab].
 
 == Ver também ==
 
