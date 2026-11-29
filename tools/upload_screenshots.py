@@ -182,6 +182,17 @@ FILES = [
      "Commons: the metadata presets, the licence templates, what you want to "
      "see, and what is sent, in what order, and what is kept."),
 
+    # The settings of version 215, taken on 2026-11-29, with four cards and
+    # the rest folded under More settings. It takes the place of the shot
+    # above on the documentation page.
+    ("batch-uploader-settings-cards.png",
+     "Batch upload user script on Wikimedia Commons, settings in four cards.png",
+     "Screenshot of the settings of the Batch upload user script on Wikimedia "
+     "Commons, version 215. Four cards hold the metadata presets with the "
+     "language a description starts in, the licence templates, what you want "
+     "to see, and publishing with the order of publishing. The settings few "
+     "people change are folded under More settings."),
+
     ("batch-uploader-request-size.png",
      "Batch upload user script on Wikimedia Commons, request size setting.png",
      "Screenshot of the setting of the Batch upload user script on Wikimedia "
@@ -270,10 +281,13 @@ DATE_OF = {
         "2026-11-26",
     "ListFiles editor user script on Wikimedia Commons, form under a row.png":
         "2026-11-26",
+    "Batch upload user script on Wikimedia Commons, settings in four cards.png":
+        "2026-11-29",
 }
 for _local, _title, _desc in FILES:
     if _local.endswith(".png") and _local.startswith(("fpc-voter-", "batch-uploader-")):
-        DATE_OF[_title] = "2026-11-06"
+        # The shots of 6 November, unless a later one is dated above.
+        DATE_OF.setdefault(_title, "2026-11-06")
 
 # A screenshot that shows somebody else's photograph is a derivative of it: it
 # names the photograph and its author and carries the photograph's licence

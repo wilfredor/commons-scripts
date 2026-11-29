@@ -277,7 +277,7 @@ A preset is a set of metadata with a name, such as "Museo Alejandro Otero" or "S
 
 == Settings ==
 
-[[File:Batch upload user script on Wikimedia Commons, settings.png|thumb|center|800px|The settings: presets, licence templates, what you want to see, and what is sent, in what order, and what is kept]]
+[[File:Batch upload user script on Wikimedia Commons, settings in four cards.png|thumb|center|800px|The four cards of the settings, with the rest folded under More settings]]
 
 '''Settings''' opens four cards and a folded section:
 
