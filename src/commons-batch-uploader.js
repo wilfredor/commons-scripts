@@ -106,6 +106,13 @@
 		// will send it. Long enough to finish a sentence, short enough not to
 		// feel stuck.
 		SETTLE_MS = 6000,
+		// And how long, while the cursor is still in that file's form. Found
+		// in a usability review on 28 November 2026. With the queue running, a
+		// pause of six seconds in the middle of a description, to think or to
+		// look something up, published the half that was typed. A minute, and
+		// not for ever, so a cursor left in a form does not hold a batch left
+		// to run alone. See editedRecently().
+		FOCUS_SETTLE_MS = 60000,
 		// How long a published file stays on the list before it is taken off,
 		// when that is switched on. Long enough to see it go green.
 		TIDY_MS = 4000,
@@ -160,7 +167,7 @@
 			{ key: 'depicts', label: 'Depicts', off: true, preset: false,
 				help: 'What one photograph shows. Copy it only when the files ' +
 					'below show the same.' },
-			{ key: 'location', label: 'Location', off: true,
+			{ key: 'location', label: 'Camera location', off: true,
 				help: 'The coordinates come from each file\'s own GPS. Copying ' +
 					'them puts every picture of the batch at one point on the map.' },
 			{ key: 'extra', label: 'Other information' },
@@ -168,6 +175,18 @@
 				help: 'This is the entire file page, description included. ' +
 					'Copying it makes every file below say what this one says, ' +
 					'and the fields stop being used for them.' }
+		],
+		// What the copy panel shows as one box, since the form shows it as one
+		// field. Found in a usability review on 28 November 2026. The panel had
+		// a box for every key of COPYABLE, fifteen of them, so the one
+		// Description of the form was three boxes, and with "every language"
+		// ticked the other two did nothing; the licence and the template were
+		// two boxes each, and neither half meant anything alone. COPYABLE keeps
+		// every key, because presets are made of them.
+		COPY_GROUPS = [
+			{ label: 'Description template', keys: [ 'template', 'params' ] },
+			{ label: 'Description', keys: [ 'description', 'descriptions', 'lang' ] },
+			{ label: 'Licence', keys: [ 'license', 'licenseCustom' ] }
 		],
 		// The two entries of the Find menu. Named here because updateSummary
 		// writes the reason a thing cannot be done onto the entry itself, and
@@ -242,6 +261,8 @@
 			// as long as something else on the page happened to have loaded
 			// them, and rendered as nothing at all when it had not.
 			'oojs-ui.styles.icons-editing-advanced', 'oojs-ui.styles.icons-location',
+			// pause and play, which hold one file back and let it go again.
+			'oojs-ui.styles.icons-media',
 			'mediawiki.widgets', 'mediawiki.widgets.CategoryMultiselectWidget',
 			'mediawiki.widgets.DateInputWidget',
 			// The library UploadWizard uses to read EXIF in the browser.
@@ -442,15 +463,15 @@
 			// object printed as [object Object].
 			job.error = reason === 'no-exif' ?
 				'This file carries no EXIF block, so the coordinates cannot be written ' +
-					'into it. Empty the Location field to upload it as it is.' :
+					'into it. Empty Camera location to publish it as it is.' :
 				reason === 'exif-too-big' ?
 					'The EXIF block of this file is too large to take the coordinates ' +
-						'as well, so nothing was sent. Empty the Location field to upload ' +
+						'as well, so nothing was sent. Empty Camera location to publish ' +
 						'it as it is, without them.' :
 				reason === 'unfinished' ?
 					'The metadata at the start of this file could not be followed to ' +
 						'its end, so the coordinates cannot be written into it, and ' +
-						'nothing was sent. Empty the Location field to upload it as it ' +
+						'nothing was sent. Empty Camera location to publish it as it ' +
 						'is, without them.' :
 				reason === 'exif-unloaded' ?
 					'The part of this tool that rewrites the EXIF could not be loaded, ' +
@@ -568,7 +589,7 @@
 				if ( mw.notify ) {
 					mw.notify( 'Batch upload is open in another tab with an ' +
 						'older version. Close that tab and this page will ' +
-						'carry on by itself.', { type: 'warn' } );
+						'carry on by itself.', { type: 'warn', autoHideSeconds: 'long' } );
 				}
 				setTimeout( function () {
 					reject( new Error( 'blocked by another tab' ) );
@@ -1764,7 +1785,7 @@
 				// stays, because putting back nothing would publish the text
 				// as English, and the file is held until the code is changed.
 				if ( problem && knownLanguages && value ) {
-					mw.notify( problem, { type: 'warn' } );
+					mw.notify( problem, { type: 'warn', autoHideSeconds: 'long' } );
 					// Beside a description with no good code to go back to, the
 					// last one it took, as before. Elsewhere empty is an answer.
 					input.setValue( back || ( input.needsCode ? input.lastGood : '' ) );
@@ -1794,7 +1815,7 @@
 						put = input.restoreTo;
 					}
 					mw.notify( 'A description needs a language code, so ' +
-						put + ' was put back.', { type: 'warn' } );
+						put + ' was put back.', { type: 'warn', autoHideSeconds: 'long' } );
 					if ( put === input.lastGood ) {
 						move( put );
 					} else {
@@ -1945,7 +1966,7 @@
 		input.$input.on( 'blur', function () {
 			var problem = dateProblem( input.getValue() );
 			if ( problem && problem.hard && input.getValue() !== input.focusValue ) {
-				mw.notify( problem.message, { type: 'warn' } );
+				mw.notify( problem.message, { type: 'warn', autoHideSeconds: 'long' } );
 				// Put back as it was, not filtered again. What it goes back to
 				// can be a value nobody may type, such as the circa 1930 it was
 				// given, and filtering that would leave " 1930".
@@ -5509,12 +5530,38 @@
 			.replace( /[ \t]+$/gm, '' );
 	}
 
-	function parseCategories( raw ) {
-		return ( raw || '' ).split( /\n|\|/ )
-			.map( function ( c ) {
-				return c.replace( /^\s*(\[\[)?\s*(Category|Categoría):?/i, '' )
-					.replace( /\]\]\s*$/, '' ).trim();
+	/**
+	 * A category's name without the namespace, the brackets or a sort key.
+	 *
+	 * The colon is what makes a prefix a prefix. It was optional, so a preset
+	 * listing "Category theory", a category of 229 files, gave its files the
+	 * category "theory" instead.
+	 * Found 2026-11-28 while looking at the next case. Pasting
+	 * "Category:Loiblbrunnen, Vienna" into the Categories box, reported on
+	 * 28 November 2026, showed a red category, because the box made it
+	 * Category:Category:Loiblbrunnen, Vienna, and that is the name the page
+	 * would have been given. UploadWizard takes the prefix off, and so does
+	 * this.
+	 *
+	 * @param {string} text
+	 * @return {string}
+	 */
+	function categoryName( text ) {
+		return String( text || '' )
+			.replace( /^\s*(\[\[)?\s*:?\s*(Category|Categoría)\s*:\s*/i, '' )
+			.replace( /\]\]\s*$/, '' )
+			.replace( /\|[^|]*$/, function ( key ) {
+				// A sort key after the name, as a link carries it. Only when
+				// the text came as a link, since a pipe is not a title
+				// character and the list form below splits on it first.
+				return /^\s*\[\[/.test( text ) ? '' : key;
 			} )
+			.trim();
+	}
+
+	function parseCategories( raw ) {
+		return ( raw || '' ).split( /\n|\|(?![^[]*\]\])/ )
+			.map( categoryName )
 			.filter( function ( c ) {
 				return c.length > 0;
 			} );
@@ -5535,11 +5582,57 @@
 	 */
 	function categoryList( value ) {
 		if ( Array.isArray( value ) ) {
+			// Through categoryName() as well, for a name stored with its prefix
+			// before the box took it off, see categoryInput().
 			return value.filter( function ( name ) {
-				return typeof name === 'string' && name.trim() !== '';
+				return typeof name === 'string';
+			} ).map( categoryName ).filter( function ( name ) {
+				return name !== '';
 			} );
 		}
 		return typeof value === 'string' ? parseCategories( value ) : [];
+	}
+
+	/** The Categories box, made on first use, once its module is loaded. */
+	var CategoryInput = null;
+
+	/**
+	 * A Categories box that takes the prefix off a name typed or pasted in.
+	 *
+	 * MediaWiki's own widget makes every name with mw.Title.makeTitle( 14,
+	 * name ), which reads no prefix, so "Category:X" became
+	 * Category:Category:X. Reported 28 November 2026. UploadWizard reads the
+	 * name again in the same three places, see titleFromData in its
+	 * uw.CategoriesDetailsWidget, and so does this, through categoryName(),
+	 * which the page builder uses as well.
+	 *
+	 * @param {Object} config For mw.widgets.CategoryMultiselectWidget
+	 * @return {mw.widgets.CategoryMultiselectWidget}
+	 */
+	function categoryInput( config ) {
+		if ( !CategoryInput ) {
+			var clean = function ( data ) {
+				return categoryName( typeof data === 'string' ? data :
+					( data && data.title ) || '' );
+			};
+			CategoryInput = function ( cfg ) {
+				CategoryInput.super.call( this, cfg );
+			};
+			OO.inheritClass( CategoryInput, mw.widgets.CategoryMultiselectWidget );
+			CategoryInput.prototype.isAllowedData = function ( data ) {
+				return !!clean( data ) &&
+					CategoryInput.super.prototype.isAllowedData.call( this, clean( data ) );
+			};
+			CategoryInput.prototype.createTagItemWidget = function ( data, label ) {
+				return CategoryInput.super.prototype.createTagItemWidget.call( this,
+					clean( data ), label );
+			};
+			CategoryInput.prototype.findItemFromData = function ( data ) {
+				return CategoryInput.super.prototype.findItemFromData.call( this,
+					clean( data ) );
+			};
+		}
+		return new CategoryInput( config );
 	}
 
 	/**
@@ -6206,6 +6299,8 @@
 		add( counts.inFlight, 'uploading', 'uploading' );
 		add( counts.stashed, 'waiting to be published', 'waiting to be published' );
 		add( counts.error, 'needs attention', 'need attention' );
+		// Left for later by hand, and counted in no other clause, see holdFiles().
+		add( counts.paused, 'paused', 'paused' );
 		add( counts.undescribed, 'still needs a description', 'still need a description' );
 		add( counts.unbound, 'needs to be picked again', 'need to be picked again' );
 		// Held, not failed and not queued. Without this line a batch where 98
@@ -6235,7 +6330,76 @@
 		if ( parts.length === 1 && counts.total ) {
 			parts.push( 'ready to upload' );
 		}
-		return parts.join( ' · ' );
+		// Whether the queue is at work, which only the verb on the button said.
+		// Found in a usability review on 28 November 2026. While it waits, the
+		// files sent ahead of time read "uploading" exactly as when it runs.
+		var line = parts.join( ' · ' );
+		return counts.state === 'publishing' ? 'Publishing · ' + line :
+			counts.state === 'stopped' ? 'Publishing stopped · ' + line : line;
+	}
+
+	/**
+	 * What the queue says when a batch runs out of work, and what it left.
+	 *
+	 * Reported 28 November 2026. One photograph of thirty stayed behind while
+	 * the rest went, and the notice said only that the batch was finished.
+	 * The line above the list counts what is held, but a count is read as
+	 * done once the queue says it has finished. So what did not go is said,
+	 * and how much of it is paused.
+	 *
+	 * @param {number} published How many files this run published
+	 * @param {Object[]} left { name, paused } for each file that did not go
+	 * @return {string}
+	 */
+	/**
+	 * What the button that opens source, author, licence and the rest says.
+	 *
+	 * While they are folded it names the licence, which the file is published
+	 * under. Found in a usability review on 28 November 2026. The licence came
+	 * from the defaults, sat in a box that is folded unless asked for, and was
+	 * published without ever being seen.
+	 *
+	 * @param {Object} meta
+	 * @param {boolean} open Whether the fields are shown
+	 * @return {string}
+	 */
+	function moreLabel( meta, open ) {
+		var all = 'Source, author, licence, location, other information',
+			m = meta || {},
+			name = '';
+		if ( open ) {
+			return all;
+		}
+		if ( m.license === CUSTOM_LICENSE ) {
+			name = String( m.licenseCustom || '' ).trim();
+		} else {
+			licenseOptions().forEach( function ( option ) {
+				if ( option.data === m.license ) {
+					name = option.label;
+				}
+			} );
+		}
+		name = name || licenseWikitext( m );
+		return name ? 'Licence ' + name + ' · source, author, location, other information' : all;
+	}
+
+	function batchFinishedText( published, left ) {
+		var list = left || [],
+			held = list.filter( function ( file ) {
+				return file.paused;
+			} ).length,
+			text = 'Batch finished' + ( published ? ', ' + published + ' published' : '' ) + '.';
+		// Counted, not named. Found in a usability review on 28 November 2026.
+		// The names of a real set carry commas of their own, "1160 Wien,
+		// Loiblbrunnen 01 2024-01-03.jpg", and a list of them could not be told
+		// apart. The link beside it shows the files.
+		if ( list.length === 1 ) {
+			text += held ? ' 1 paused file was not published.' : ' 1 file was not published.';
+		} else if ( list.length ) {
+			text += ' ' + list.length + ' files were not published' +
+				( held ? ', ' + held + ' of them paused' : '' ) + '.';
+		}
+		return text + ' New files wait for Publish.';
 	}
 
 	function copyFields( target, source, fields ) {
@@ -7484,6 +7648,15 @@
 					', which is the same name with a different extension' );
 			} else if ( key === 'was-deleted' ) {
 				out.push( 'a file with this name was deleted before' );
+			} else if ( key === 'duplicate-archive' ) {
+				// The same bytes as a file that was deleted, which is how a
+				// copyright violation comes back. The key alone said nothing.
+				out.push( 'the same file was uploaded and deleted before' +
+					( typeof val === 'string' ? ', as ' + val : '' ) );
+			} else if ( key === 'badfilename' ) {
+				out.push( 'Commons would change the name to ' + val );
+			} else if ( key === 'emptyfile' ) {
+				out.push( 'the file is empty' );
 			} else {
 				out.push( key + ( typeof val === 'string' ? ': ' + val : '' ) );
 			}
@@ -7600,6 +7773,14 @@
 			// stopped the file at the first try. Sent again within the usual
 			// number of tries, like any other failure of the wiki's own.
 			/^internal_api_error/.test( String( code ) ) ||
+			// A lock another request held a moment too long. Every one of the
+			// lock manager's messages says to try again later, and none is
+			// about the file. Reported on 28 November 2026 with a set of thirty
+			// photographs. One was stopped at its publish, the files listed
+			// under it went past it, and it went up fifteen seconds later with
+			// nothing on its page changed. Which code it got is not known, so
+			// this is the family that fits, not a proof.
+			/^lockmanager-fail-/.test( String( code ) ) ||
 			code === 'maxlag' || code === 'readonly' ||
 			/^(0|5\d\d)$/.test( String( code ) );
 	}
@@ -7925,13 +8106,21 @@
 			// moment its bytes landed, while the same untick stops a file that
 			// is being sent ahead of time. An attempt the running queue started
 			// still goes.
-			var withdrawn = askedByName && !askedNow[ job.id ] && paused;
-			if ( withdrawn || !eligible( asNow ) ) {
+			var withdrawn = askedByName && !askedNow[ job.id ] && paused,
+				// One publish at a time in list order, whichever attempt began
+				// first. Found in review on 28 November 2026. A file paused
+				// while its own transfer ran let the file below it start, and
+				// resumed before its bytes landed it was published alongside.
+				another = orderWanted() && jobs.some( function ( j ) {
+					return j !== job && !j.onHold && publishInFlight( j );
+				} );
+			if ( withdrawn || another || !eligible( asNow ) ) {
 				job.publishNow = !!askedNow[ job.id ];
 				setState( job, STATES.STASHED );
 				logEvent( withdrawn ?
 					'no longer asked for when its bytes landed, so it waits on the server' :
-					'changed while it was being sent, so it waits on the server',
+					another ? 'another file is being published, so it waits on the server' :
+						'changed while it was being sent, so it waits on the server',
 				{}, job.meta.filename );
 				return $.Deferred().reject( 'notready' ).promise();
 			}
@@ -8256,8 +8445,12 @@
 			// 2026-10-24. A file stopped once its tries had run out was told it
 			// would be sent again by itself, and nothing sends it until Retry
 			// or Publish is pressed.
-			again = stopped ? ', and it failed again each time it was sent, so ' +
-				'it waits for you to press Retry.' : ', and it will be sent again by itself.';
+			// And nothing at all of a file that could not be sent ahead of time,
+			// whose row says it goes with the rest when Publish is pressed.
+			// Found in review on 28 November 2026.
+			again = stopped === 'ahead' ? '.' : stopped ? ', and it failed again each time ' +
+				'it was sent, so it waits for you to press Retry.' :
+				', and it will be sent again by itself.';
 		// Neither of these comes from Commons. They are what the browser does
 		// when the file on disk stops matching the one it was handed, and the
 		// old wording for them was the single word "http".
@@ -8333,7 +8526,27 @@
 				( retryable( code, info ) ? again : '.' ) +
 				( info ? ' The wiki said: ' + info : '' );
 		}
-		return code + ( info ? ': ' + info : '' );
+		// A dropped connection, a busy wiki or a lock, said as what they are
+		// and not as their codes. Found in a usability review on 28 November
+		// 2026. A row read "http · Waiting a moment before trying again", and
+		// once its tries had run out, "http" and nothing else.
+		if ( code === 'http' || /^(0|5\d\d)$/.test( String( code ) ) ) {
+			return 'Commons did not answer, or the connection dropped' + again;
+		}
+		if ( code === 'ratelimited' ) {
+			return 'Commons asked for a short pause between uploads' + again;
+		}
+		if ( code === 'maxlag' || code === 'readonly' ) {
+			return 'Commons is busy or under maintenance for a moment' + again;
+		}
+		if ( /^lockmanager-fail-/.test( String( code ) ) ) {
+			return 'Commons was busy with this file for a moment, which is not a ' +
+				'problem with the file' + again;
+		}
+		// Anything else is the wiki's own words, and the code after them is
+		// for a report.
+		return 'Commons refused this file' + ( info ? '. ' + info : '' ) +
+			' (' + code + ')';
 	}
 
 	/**
@@ -8551,7 +8764,7 @@
 			// has not been published and may never need to be. It is left as it
 			// was, with the reason on the row, rather than marked as a failed
 			// upload the user never asked for.
-			job.error = uploadErrorText( code, result );
+			job.error = uploadErrorText( code, result, 'ahead' );
 			job.errorCode = code;
 			job.errorInfo = info;
 			// A name Commons refuses is a problem with the NAME, and the field
@@ -8599,6 +8812,12 @@
 		if ( upgradedElsewhere ) {
 			return 'waiting for this page to be reloaded, because Batch upload ' +
 				'was updated in another tab';
+		}
+		// Held back on purpose, until Resume. The bytes still go ahead of time,
+		// since stashEligible() does not ask this, and nothing is published.
+		// See holdFiles().
+		if ( job.onHold ) {
+			return 'paused by you';
 		}
 		if ( job.state === STATES.ERROR ) {
 			// The one that survives a reload, and the reason this was written.
@@ -8651,7 +8870,25 @@
 	 */
 	function editedRecently( job ) {
 		var since = Date.now() - job.editedAt;
-		return !!job.editedAt && since >= 0 && since < SETTLE_MS;
+		return !!job.editedAt && since >= 0 && ( since < SETTLE_MS ||
+			( since < FOCUS_SETTLE_MS && formHasFocus( job ) ) );
+	}
+
+	/**
+	 * Whether the cursor is in this file's form, where it is being written.
+	 *
+	 * @param {Object} job
+	 * @return {boolean}
+	 */
+	function formHasFocus( job ) {
+		// The form, not the row. Found in review on 28 November 2026. A press
+		// of Publish anyway or Retry focuses its button, which is in the row,
+		// and kept the file waiting up to a minute for nothing being typed.
+		var row = rows[ job.id ],
+			node = row && row.expanded && row.body && row.body.$element &&
+				row.body.$element[ 0 ];
+		return !!( node && node.contains && typeof document !== 'undefined' &&
+			document.activeElement && node.contains( document.activeElement ) );
 	}
 
 	/**
@@ -8981,7 +9218,7 @@
 			}
 		} );
 		if ( job ) {
-			job.error = 'Paused, you are no longer logged in';
+			job.error = 'You are no longer logged in. Log in again and press Publish';
 			// The file is not marked as having failed to send. It is fine. The
 			// login is what is gone, and it will go up untouched afterwards.
 			job.sessionError = true;
@@ -9042,6 +9279,50 @@
 	function sessionCode( code ) {
 		return code === 'assertuserfailed' || code === 'notloggedin' ||
 			code === 'assertnameduserfailed';
+	}
+
+	/**
+	 * Pause these files, or let them go again.
+	 *
+	 * Asked for on 28 November 2026, to stop "un archivo o varios de la lista,
+	 * como si fuera un botón de pausa". A paused file is left for later. It is
+	 * not published, the queue goes on past it whatever the order setting
+	 * says, see waitsHere(), and its bytes still go ahead of time, so letting
+	 * it go again costs only its publish. Nothing asks first, because Resume
+	 * undoes it. A file Commons is already publishing cannot be called back,
+	 * see beyondRecall(), and is left as it is.
+	 *
+	 * @param {Object[]} list
+	 * @param {boolean} hold
+	 * @return {number} How many files changed
+	 */
+	function holdFiles( list, hold ) {
+		var changed = 0;
+		( list || [] ).forEach( function ( job ) {
+			if ( job.cancelled || job.state === STATES.DONE || beyondRecall( job ) ||
+				!!job.onHold === hold ) {
+				return;
+			}
+			job.onHold = hold;
+			if ( hold ) {
+				// The newer decision. A request to publish it, from Retry or from
+				// a press of Publish with it ticked, would otherwise send it the
+				// moment it was resumed, with the queue waiting.
+				job.publishNow = false;
+				delete askedNow[ job.id ];
+			}
+			saveJob( job );
+			logEvent( hold ? 'paused by hand' : 'resumed', {}, job.meta.filename );
+			if ( rows[ job.id ] ) {
+				rows[ job.id ].refreshStatus();
+			}
+			changed++;
+		} );
+		if ( changed ) {
+			updateSummary();
+			pump();
+		}
+		return changed;
 	}
 
 	/**
@@ -9237,6 +9518,84 @@
 	}
 
 	/**
+	 * Whether the queue waits at a file that needs the user, rather than going
+	 * on past it.
+	 *
+	 * Asked for on 28 November 2026 by somebody who prepares a set and leaves
+	 * it to run, after one photograph of a group of four went up after the
+	 * five listed below it. "It would be nice to have at least the option to
+	 * pause the entire stack if a file has problems." Off unless chosen, as he
+	 * asked, because a set of a hundred left to run alone would otherwise stop
+	 * at the second file. It means something only while the files go up in
+	 * the order they are listed.
+	 *
+	 * @return {boolean}
+	 */
+	function stopWanted() {
+		return orderWanted() && !!settings && settings.stopAtProblem === true;
+	}
+
+	/**
+	 * Whether a queue told to wait at a file that needs the user waits at this
+	 * one.
+	 *
+	 * Any file of this run that is not published, binned or paused. Pausing a
+	 * file is the user saying to leave it for later, so a paused file never
+	 * holds the rest, whatever the setting. With the queue waiting, only the
+	 * files with a request standing are in the run, so a file nobody ticked
+	 * does not hold the ticked ones below it, as goingUp() arranges for the
+	 * files that can go.
+	 *
+	 * A standing request, and not askedNow, which outlives an attempt that
+	 * stopped in error. Found in review on 28 November 2026. Three files
+	 * ticked and published, the first stopped by Commons and then put right,
+	 * which takes its request back by design, see publishSelectedButton. It
+	 * could not go without one and went on holding the other two through the
+	 * stale mark, for ever. A file whose own attempt is under way is held for
+	 * by the one-publish-at-a-time rule in earlierPending() instead.
+	 *
+	 * @param {Object} job
+	 * @return {boolean}
+	 */
+	function waitsHere( job ) {
+		return !job.cancelled && job.state !== STATES.DONE && !job.onHold &&
+			( !paused || !!job.publishNow );
+	}
+
+	/**
+	 * What the queue says when a batch runs out of work, with a way to the
+	 * files it left, see batchFinishedText().
+	 *
+	 * The words come back as well, since MediaWiki reads a notice built of
+	 * elements to a screen reader only when it is handed them as ariaText.
+	 * Found in a usability review on 28 November 2026.
+	 *
+	 * @param {number} published How many files this run published
+	 * @param {Object[]} left The files that did not go
+	 * @return {Object} { message, text }, the message a string or a jQuery
+	 */
+	function batchFinishedNotice( published, left ) {
+		var text = batchFinishedText( published, left.map( function ( job ) {
+			return { name: job.meta.filename || job.name || '', paused: !!job.onHold };
+		} ) );
+		if ( !left.length || !dialog || !dialog.onlyProblems ) {
+			return { message: text, text: text };
+		}
+		// The filter the bar offers, which shows exactly the files that will
+		// not go, these among them, see markHeldBack().
+		var show = $( '<a>' ).attr( 'href', '#' )
+			.text( left.length === 1 ? 'Show it' : 'Show them' )
+			.on( 'click', function ( event ) {
+				event.preventDefault();
+				causeShown = '';
+				dialog.onlyProblems.setValue( true );
+				dialog.applyProblemFilter();
+			} );
+		return { message: $( '<span>' ).append( document.createTextNode( text + ' ' ), show ),
+			text: text };
+	}
+
+	/**
 	 * Whether this file is on its way up in this run, wherever it has got to.
 	 *
 	 * The question a waiting file has to ask about the ones above it, and it is
@@ -9260,8 +9619,10 @@
 		if ( job.cancelled || job.state === STATES.DONE ) {
 			return false;
 		}
+		// Its publish call is already out, unless it is paused, whose attempt
+		// only parks its bytes on the server, see earlierPending().
 		if ( publishInFlight( job ) ) {
-			return true;                     // its publish call is already out
+			return !job.onHold;
 		}
 		if ( job.state === STATES.ERROR ) {
 			return false;                    // waiting for a person, not a turn
@@ -9324,7 +9685,12 @@
 		// Pressing "Publish anyway" on a low row and then on a high one did it
 		// with no timing luck at all.
 		for ( i = 0; i < jobs.length; i++ ) {
-			if ( jobs[ i ] !== job && publishInFlight( jobs[ i ] ) ) {
+			// Not a paused one, whose attempt only parks its bytes on the
+			// server, since its publish is never sent, see processJob(). Found
+			// in review on 28 November 2026. A large file paused while its
+			// own attempt sent it held every other publish for as long as the
+			// transfer took.
+			if ( jobs[ i ] !== job && !jobs[ i ].onHold && publishInFlight( jobs[ i ] ) ) {
 				return jobs[ i ];
 			}
 		}
@@ -9332,9 +9698,12 @@
 		// only of the topmost file that could go, because if that one has to
 		// wait then so does everything under it: whatever is holding it back
 		// sits above it, and therefore above them too.
-		var at = jobs.indexOf( job );
+		var at = jobs.indexOf( job ),
+			stop = stopWanted();
 		for ( i = 0; i < at; i++ ) {
-			if ( goingUp( jobs[ i ] ) ) {
+			// And, when Settings asks for it, a file above that needs the
+			// user, which is otherwise stepped over. See stopWanted().
+			if ( goingUp( jobs[ i ] ) || ( stop && waitsHere( jobs[ i ] ) ) ) {
 				return jobs[ i ];
 			}
 		}
@@ -9470,12 +9839,21 @@
 		// reported on 2026-09-04, and it would have come back through the door
 		// the tidying opened.
 		if ( !paused && idle && !held && !waking && publishedSinceStart && !unsettled ) {
+			// Read before the run is forgotten, see batchFinishedText(). Kept on
+			// screen, since the person it is for may well be away and a batch
+			// that went up whole otherwise left no trace, and one at a time, so
+			// the notices of batches do not pile up.
+			var left = jobs.filter( function ( j ) {
+					return !j.cancelled && j.state !== STATES.DONE;
+				} ),
+				said = batchFinishedNotice( Object.keys( publishedThisRun ).length, left ),
+				how = { autoHide: false, tag: 'cbu-batch-finished', ariaText: said.text };
 			paused = true;
 			publishedSinceStart = false;
 			publishedThisRun = {};
-			logEvent( 'batch finished, the queue is waiting again' );
-			mw.notify( 'Batch finished. The queue is waiting again, so you can ' +
-				'describe the next files without them going up as you type.' );
+			logEvent( 'batch finished, the queue is waiting again',
+				left.length ? { left: left.length } : undefined );
+			mw.notify( said.message, how );
 			updateSummary();                  // the button says Publish again
 		}
 
@@ -9497,7 +9875,15 @@
 		// per HOLD and not once per file: a file held, then sent ahead of time,
 		// then held again by the same backoff is two holds and says so twice.
 		var stalled = held && ( held.state === STATES.NEW ||
-				held.state === STATES.STASHED ) ? held : null;
+				held.state === STATES.STASHED ||
+				// A file that needs the user, which only a queue told to wait at
+				// such a file waits for, see stopWanted(). Whatever its bytes are
+				// doing, stopped in error or still being sent ahead of time,
+				// since it is the user and not the transfer that it waits for.
+				// Found in review on 28 November 2026 for the second case, which
+				// said nothing for as long as the bytes took.
+				( stopWanted() && !publishInFlight( held ) && !goingUp( held ) ) ) ?
+			held : null;
 		if ( heldForOrder !== ( stalled ? stalled.id : null ) ) {
 			var wasHeld = heldForOrder;
 			heldForOrder = stalled ? stalled.id : null;
@@ -9515,6 +9901,11 @@
 					rows[ id ].refreshStatus();
 				}
 			} );
+			// And the bar and the line above the list, which say where a queue
+			// told to wait is waiting, and were drawn above with the file of
+			// the pump before. Found in review on 28 November 2026. The notice
+			// came at the next redraw of anything, or never.
+			updateSummary();
 		}
 		// Whatever is running. Found 2026-10-23. This waited for nothing to be
 		// running, and a file sent ahead of time holds a transport for as long
@@ -9731,9 +10122,13 @@
 			undo.setDisabled( true );        // one offer, one use
 			putBack();
 		} );
+		// Each toast with an Undo stays long enough to reach it, and says its
+		// words to a screen reader, which MediaWiki does for a toast made of
+		// elements only when it is handed them. Found in a usability review
+		// on 28 November 2026.
 		mw.notify( $( '<span>' ).append(
 			document.createTextNode( 'Log cleared. ' ), undo.$element
-		) );
+		), { autoHideSeconds: 'long', ariaText: 'Log cleared.' } );
 	}
 
 	/**
@@ -9910,6 +10305,7 @@
 		// Unknown, not off, while the settings are on their way.
 		add( 'prestash', !settings ? 'unknown' : prestashWanted() ? 'on' : 'off' );
 		add( 'publishInOrder', orderWanted() ? 'on' : 'off' );
+		add( 'stopAtProblem', settings && settings.stopAtProblem === true ? 'on' : 'off' );
 		add( 'captions', !settings || settings.writeCaptions !== false ? 'on' : 'off' );
 		add( 'keepBytes', keepBytesWanted === null ? 'unknown' :
 			keepBytesWanted ? 'on' : 'off' );
@@ -9935,6 +10331,7 @@
 			concurrency: CONCURRENCY,
 			prestash: prestashWanted() ? 'on' : 'off',
 			publishInOrder: orderWanted() ? 'on' : 'off',
+			stopAtProblem: settings.stopAtProblem === true ? 'on' : 'off',
 			captions: !settings || settings.writeCaptions !== false ? 'on' : 'off',
 			keepBytes: keepBytesWanted === null ? 'unknown' : keepBytesWanted ? 'on' : 'off',
 			downlink: conn.downlink ? conn.downlink + 'Mbit' : undefined,
@@ -11093,6 +11490,59 @@
 	}
 
 	/**
+	 * The id of an item, when that is all a box holds.
+	 *
+	 * Reported 28 November 2026. A category pasted into its box goes in when
+	 * the box is left, and an id pasted into Depicts did not, so the one name
+	 * that cannot be mistaken still had to be picked again from a menu of
+	 * items with similar names. Q42, q42 and the address of the item on
+	 * Wikidata are all taken as its id.
+	 *
+	 * @param {string} text
+	 * @return {string} The id as Wikidata writes it, or ''
+	 */
+	function itemIdFrom( text ) {
+		var hit = new RegExp( '^\\s*(?:https?://)?(?:(?:www|m)\\.)?' +
+			'(?:wikidata\\.org/(?:wiki|entity)/(?:Special:EntityPage/)?)?' +
+			'(Q[1-9]\\d*)(?:[#?]\\S*)?\\s*$', 'i' ).exec( String( text || '' ) );
+		return hit ? hit[ 1 ].toUpperCase() : '';
+	}
+
+	/**
+	 * One item of Wikidata by its id, named as the search names its hits.
+	 *
+	 * @param {string} id
+	 * @return {jQuery.Promise} Of { id, label, description }, or of null when
+	 *  Wikidata has no such item
+	 */
+	function itemById( id ) {
+		var lang = uiLanguage();
+		return wikidata().get( {
+			action: 'wbgetentities', ids: id, props: 'labels|descriptions',
+			languages: lang + '|en', languagefallback: 1
+		} ).then( function ( data ) {
+			var entities = ( data && data.entities ) || {},
+				found = null;
+			Object.keys( entities ).forEach( function ( key ) {
+				var entity = entities[ key ] || {},
+					labels = entity.labels || {},
+					about = entity.descriptions || {},
+					label = labels[ lang ] || labels.en,
+					description = about[ lang ] || about.en;
+				// A merged item answers with the id it was merged into, which
+				// is the one to depict. A missing one carries `missing`.
+				if ( found || entity.missing !== undefined ||
+					!/^Q[1-9]\d*$/.test( entity.id || '' ) ) {
+					return;
+				}
+				found = { id: entity.id, label: label ? label.value : entity.id,
+					description: description ? description.value : '' };
+			} );
+			return found;
+		} );
+	}
+
+	/**
 	 * The subjects a file's categories suggest, with their names.
 	 *
 	 * Each category is asked about once a page, and the categories of rows
@@ -11232,9 +11682,43 @@
 			DepictsLookup = function ( cfg ) {
 				DepictsLookup.super.call( this, cfg );
 				OO.ui.mixin.LookupElement.call( this, cfg );
+				var box = this;
+				// An id goes in when the box is left or Enter is pressed, as a
+				// category pasted into its box does, see itemIdFrom(). Late on
+				// leaving, because a click on the menu takes the focus away
+				// before it makes its choice, and the choice empties the box.
+				this.$input.on( 'blur', function () {
+					setTimeout( function () {
+						box.takeTypedId();
+					}, 250 );
+				} );
+				this.on( 'enter', function () {
+					box.takeTypedId();
+				} );
 			};
 			OO.inheritClass( DepictsLookup, OO.ui.TextInputWidget );
 			OO.mixinClass( DepictsLookup, OO.ui.mixin.LookupElement );
+			DepictsLookup.prototype.takeTypedId = function () {
+				var box = this,
+					id = itemIdFrom( this.getValue() );
+				if ( !id || this.askingFor === id ) {
+					return;
+				}
+				this.askingFor = id;
+				itemById( id ).then( function ( item ) {
+					box.askingFor = null;
+					// Only while the box still holds it. A choice from the
+					// menu, or anything typed since, has answered already.
+					if ( !item || itemIdFrom( box.getValue() ) !== id ) {
+						return;
+					}
+					box.emit( 'pick', item );
+					box.setValue( '' );
+					box.closeLookupMenu();
+				}, function () {
+					box.askingFor = null;
+				} );
+			};
 			DepictsLookup.prototype.getLookupRequest = function () {
 				return searchItems( this.getValue() );
 			};
@@ -11828,7 +12312,7 @@
 				if ( ok.length ) {
 					addFiles( ok );
 				} else if ( files.length && !told ) {
-					mw.notify( 'Commons does not take that kind of file.', { type: 'warn' } );
+					mw.notify( 'Commons does not take that kind of file.', { type: 'warn', autoHideSeconds: 'long' } );
 				}
 			} );
 		} ).catch( function () {} );   // the picker was closed without choosing
@@ -11970,7 +12454,7 @@
 				'Nothing in that folder matches the files still waiting. A file ' +
 					'is matched by its name, its size and its date, so a ' +
 					're-exported copy counts as a different file.',
-				{ type: bound ? 'success' : 'warn' } );
+				{ type: bound ? 'success' : 'warn', autoHideSeconds: bound ? 'short' : 'long' } );
 			updateFolderBar();
 			refreshAllRows();
 			return bound;
@@ -12765,6 +13249,7 @@
 			keepBytes: true,                 // copy the files into the browser
 			prestash: true,                  // send the bytes before they are needed
 			publishInOrder: true,            // one at a time, top of the list first
+			stopAtProblem: false,            // and wait at a file that needs you, see stopWanted()
 			tidyPublished: true,             // finished work leaves the list
 			chunkSize: DEFAULT_CHUNK,        // how much goes in one request
 			licenses: [],                    // the licence list, seeded from LICENSES
@@ -12811,7 +13296,7 @@
 		[ 'showLog', 'showNearby', 'showAllFields',
 			'reuseCategories', 'sortLanguages', 'writeCaptions', 'showDepicts', 'keepBytes',
 			'licensesSeeded',
-			'prestash', 'publishInOrder', 'tidyPublished' ].forEach( function ( key ) {
+			'prestash', 'publishInOrder', 'stopAtProblem', 'tidyPublished' ].forEach( function ( key ) {
 				if ( typeof stored[ key ] === 'boolean' ) {
 					out[ key ] = stored[ key ];
 				}
@@ -13103,7 +13588,7 @@
 			if ( code === UNANSWERED ) {
 				mw.notify( 'Your licence list may not have been saved (' + code +
 					'). This tab keeps it as it is, and it goes with the next ' +
-					'change you save.', { type: 'warn' } );
+					'change you save.', { type: 'warn', autoHideSeconds: 'long' } );
 				return;
 			}
 			undo();
@@ -13111,7 +13596,7 @@
 			refreshLicenseOptions();
 			mw.notify( 'Your licence list could not be saved (' +
 				( code || 'no answer from Commons' ) + '), so it is as it was.',
-			{ type: 'error' } );
+			{ type: 'error', autoHide: false } );
 		} );
 	}
 
@@ -13638,10 +14123,10 @@
 			updateSummary();
 			mw.notify( 'Put back as they were.' );
 		} );
-		mw.notify( $( '<span>' ).append( document.createTextNode(
-			'Applied ' + preset.name + ' (' + plural( written.length, 'field' ) +
-			') to ' + plural( targets.length, 'file' ) + '. ' ),
-		undoApply.$element ) );
+		var appliedText = 'Applied ' + preset.name + ' (' + plural( written.length, 'field' ) +
+			') to ' + plural( targets.length, 'file' ) + '.';
+		mw.notify( $( '<span>' ).append( document.createTextNode( appliedText + ' ' ),
+			undoApply.$element ), { autoHideSeconds: 'long', ariaText: appliedText } );
 		// The template, the licence and the languages it carries, for the
 		// rows nobody has opened, which is most of them. A preset written by
 		// hand can carry a language no box ever asked Commons about, and the
@@ -13848,7 +14333,7 @@
 				'). This tab keeps them as they are, and they go with the next ' +
 				'change you save.' : 'Your presets could not be saved (' +
 				( code || 'no answer from Commons' ) + '), so the list is as ' +
-				'it was.', { type: unknown ? 'warn' : 'error' } );
+				'it was.', { type: unknown ? 'warn' : 'error', autoHide: false } );
 		} );
 	}
 
@@ -14212,10 +14697,22 @@
 		this.locate.on( 'click', findFilesInFolder );
 
 		this.remove = new OO.ui.ButtonWidget( {
-			icon: 'trash', framed: false, flags: [ 'destructive' ], title: 'Remove from the queue'
+			icon: 'trash', framed: false, flags: [ 'destructive' ], title: 'Remove from the queue',
+			classes: [ 'cbu-on-demand' ]
 		} );
 		this.remove.on( 'click', function () {
 			row.removeJob();
+		} );
+
+		// Leave this file for later, or let it go again, see holdFiles(). On
+		// the row under the pointer or the keyboard while the file waits its
+		// turn, and always while it is paused, since Resume is then the way
+		// out of the state the row is in. See refreshStatus().
+		this.hold = new OO.ui.ButtonWidget( {
+			icon: 'pause', framed: false, invisibleLabel: true, label: 'Pause'
+		} );
+		this.hold.on( 'click', function () {
+			holdFiles( [ row.job ], !row.job.onHold );
 		} );
 
 		// Both buttons below ask for this file by name, and a file that cannot
@@ -14226,12 +14723,15 @@
 			mw.notify( 'This file cannot go yet, and the reason is on its row. ' +
 				( paused ? 'Once that is put right it goes when you press Publish.' :
 					'Once that is put right it goes with the rest of the queue.' ),
-			{ type: 'warn' } );
+			{ type: 'warn', autoHideSeconds: 'long' } );
 		}
 
 		this.retry = new OO.ui.ButtonWidget( { label: 'Retry', framed: false } );
 		this.retry.setTitle( 'Try this one again now, without starting the rest' );
 		this.retry.on( 'click', function () {
+			// Asking for a paused file by name lets it go. The press is the
+			// newer decision.
+			holdFiles( [ job ], false );
 			sendAgain( job );
 			if ( !job.publishNow ) {
 				notReadyYet();
@@ -14252,6 +14752,7 @@
 				'says yes and sends it now, without starting the rest of the queue.'
 		} );
 		this.force.on( 'click', function () {
+			holdFiles( [ job ], false );     // as Retry, above
 			publishAnyway( job );
 			// A publish already out has the answer and needs no asking.
 			if ( !job.publishNow && !publishInFlight( job ) ) {
@@ -14278,7 +14779,7 @@
 		this.$actions = $( '<div>' ).addClass( 'cbu-actions-col' ).append(
 			this.check.$element, this.toggle.$element, this.copyDown.$element,
 			this.locate.$element, this.retry.$element, this.saveCaptions.$element,
-			this.force.$element, this.remove.$element
+			this.force.$element, this.hold.$element, this.remove.$element
 		);
 		// The tag says which preset this file carries, and pressing it is how
 		// you give it one. Reported 2026-09-20: a preset was applied either by
@@ -14365,7 +14866,7 @@
 			row.panel.$element.removeClass( 'cbu-drop-onto' );
 			if ( !metaWritable( row.job ) ) {
 				mw.notify( 'That file is already published, so its description ' +
-					'is not rewritten here.', { type: 'warn' } );
+					'is not rewritten here.', { type: 'warn', autoHideSeconds: 'long' } );
 				return;
 			}
 			var preset = presetNamed( event.dataTransfer.getData( PRESET_MIME ) );
@@ -14685,13 +15186,14 @@
 			undo.setDisabled( true );        // one offer, one use
 			if ( !back ) {
 				mw.notify( 'Too late, those files are gone from the list.',
-					{ type: 'warn' } );
+					{ type: 'warn', autoHideSeconds: 'long' } );
 			}
 		} );
+		var removedText = 'Removed ' + label +
+			( putLogBack ? ', and cleared the log' : '' ) + '.';
 		mw.notify( $( '<span>' ).append(
-			document.createTextNode( 'Removed ' + label +
-				( putLogBack ? ', and cleared the log' : '' ) + '. ' ), undo.$element
-		) );
+			document.createTextNode( removedText + ' ' ), undo.$element
+		), { autoHideSeconds: 'long', ariaText: removedText } );
 		// A file that has left the queue stops lending it its categories, and
 		// stops counting towards the problem it shared with the others.
 		doomed.forEach( function ( job ) {
@@ -14781,6 +15283,9 @@
 		// on every row.
 		if ( this.$moreBox ) {
 			this.$moreBox.toggle( !!settings.showAllFields );
+		}
+		if ( this.moreToggle ) {
+			this.moreToggle.setLabel( moreLabel( this.job.meta, !!settings.showAllFields ) );
 		}
 		if ( this.$catsUsed ) {
 			// Only the visibility here. Working out WHICH categories the batch
@@ -14882,6 +15387,11 @@
 		if ( !job || job.cancelled || job.state === STATES.DONE ) {
 			return null;
 		}
+		// Left for later on purpose, which is not a problem for the bar to
+		// group, and its row keeps saying so in full. See holdFiles().
+		if ( job.onHold ) {
+			return null;
+		}
 		if ( job.sessionError || /assertuserfailed|assertnameduserfailed|notloggedin|no longer logged in/i
 			.test( String( job.error || '' ) ) ) {
 			return { key: 'session', label: 'Logged out' };
@@ -14918,6 +15428,25 @@
 			return { key: 'language', label: 'Language with no template' };
 		}
 		return null;
+	}
+
+	/**
+	 * What is wrong with the file a stopped queue waits at, in a few words.
+	 *
+	 * The notice in the bar named the file and not the problem. Found in a
+	 * usability review on 28 November 2026. The short names of causeOf(),
+	 * except for an error, whose sentence is on the row.
+	 *
+	 * @param {Object} job
+	 * @return {string}
+	 */
+	function stopReason( job ) {
+		var cause = causeOf( job );
+		if ( !cause ) {
+			return 'It needs attention';
+		}
+		return /^error:/.test( cause.key ) ? 'Commons stopped it, and why is on its row' :
+			cause.label;
 	}
 
 	/**
@@ -14959,9 +15488,10 @@
 			return { label: 'Rename them from one pattern', button: 'renameButton',
 				ticks: true };
 		}
-		if ( key === 'unbound' ) {
-			return { label: 'Find them in a folder', button: 'findButton' };
-		}
+		// Not the files to pick again, whose way out is in the strip under the
+		// toolbar, Reconnect and Find, and on each row, and which the bar used
+		// to offer a third time. Found in a usability review on 28 November
+		// 2026.
 		return null;
 	}
 
@@ -14987,8 +15517,13 @@
 			if ( c ) {
 				out[ c.key ] = ( out[ c.key ] || 0 ) + 1;
 			}
+			// Only the rows with a cause, which are the rows a line can be
+			// taken off, so a line is never shortened on rows the bar does not
+			// count. Found in review on 28 November 2026. Four rows with one
+			// line, one of them paused, shortened it on three while the bar,
+			// counting three, said it nowhere.
 			var line = noteLines[ job.id ];
-			if ( line ) {
+			if ( line && c ) {
 				lines[ line ] = ( lines[ line ] || 0 ) + 1;
 			}
 		} );
@@ -15138,6 +15673,9 @@
 			notes.push( needsDescription( job ) ? 'Already uploaded, not published yet' :
 				'Already uploaded, waiting to be published' );
 		}
+		// A paused file says so with its chip and its Resume button, and in
+		// no sentence of its own, which thirty paused rows would each repeat.
+		// See holdFiles().
 		// The queue silently refuses to start a file with no description, which
 		// looks like a broken Publish button. Say so instead, and also once its
 		// bytes have gone ahead of time, see needsDescription().
@@ -15185,8 +15723,14 @@
 			notes.push( 'Waiting a moment before trying again' );
 		}
 		if ( heldForOrder === job.id && job.state !== STATES.DONE ) {
-			notes.push( 'The files are published in the order they are listed, ' +
-				'so the rest of the queue is waiting for this one.' );
+			// A file that needs the user, waited for because Settings asks,
+			// says how the wait ends. One that only waits for a clock ends it
+			// by itself. See stopWanted().
+			notes.push( stopWanted() && !goingUp( job ) ?
+				'Publishing is stopped here until this file is fixed, as set in ' +
+					'Settings. Pause it to publish the rest' :
+				'The files are published in the order they are listed, ' +
+					'so the rest of the queue is waiting for this one.' );
 		}
 		// Under the box the # was typed into. Among the notes of the row it was
 		// "not really obvious", reported on 31 October 2026 by a reader who
@@ -15340,7 +15884,10 @@
 		// "new, bytes not loaded, select this file again; waiting for a
 		// description" is three messages in one breath. Show the state as a
 		// quiet chip and the problems as their own, readable line.
-		this.status.setLabel( STATE_LABEL[ job.state ] || job.state );
+		// Paused says more than "not sent yet" or "on the server", and it is
+		// the one state a person put the file in.
+		var heldByHand = !!job.onHold && job.state !== STATES.DONE;
+		this.status.setLabel( heldByHand ? 'paused' : STATE_LABEL[ job.state ] || job.state );
 		var line = notes.join( ' · ' );
 		this.status.$element.attr( 'title', line || '' );
 		noteLines[ job.id ] = line;
@@ -15352,6 +15899,11 @@
 		// insist on. The sentence stays reachable on hover.
 		var shared = line && lineCounts[ line ] >= SHARED_CAUSE_MIN ?
 			causeOf( job ) : null;
+		// A line that is the name of its cause has nothing to give up, and the
+		// bar does not say it for the row, see updateSummary().
+		if ( shared && shared.label === line ) {
+			shared = null;
+		}
 		this.$notes
 			.text( shared ? shared.label : line )
 			.attr( 'title', shared ? line : null )
@@ -15386,6 +15938,21 @@
 			}
 		} );
 		this.retry.toggle( job.state === STATES.ERROR );
+		// Pause while the file waits its turn, Resume while it is paused, and
+		// neither once it is published. Out of reach while Commons publishes
+		// it, like the bin, see beyondRecall().
+		var sent = beyondRecall( job );
+		this.hold.toggle( job.state !== STATES.DONE );
+		this.hold.setDisabled( sent );
+		this.hold.setIcon( heldByHand ? 'play' : 'pause' );
+		this.hold.setLabel( heldByHand ? 'Resume' : 'Pause' );
+		this.hold.setInvisibleLabel( !heldByHand );
+		this.hold.setTitle( sent ? 'Being published, and a publish that has been ' +
+			'sent cannot be called back' : heldByHand ? 'Let this file go again. It ' +
+			'goes in its turn whenever the queue is publishing' : 'Pause this file. ' +
+			'It is not published until you resume it, and the rest of the queue ' +
+			'goes on without it' );
+		this.hold.$element.toggleClass( 'cbu-on-demand', !heldByHand );
 		// The second half is new: a file held back BEFORE it was sent never
 		// reaches ERROR and never collects a warning, so the button that says
 		// yes to it was not on screen and the row was a dead end.
@@ -15464,6 +16031,10 @@
 			this.buildForm();
 		}
 		this.body.$element.toggle( !!expanded );
+		// An open row shows all its buttons, see the rule for .cbu-on-demand.
+		if ( this.panel ) {
+			this.panel.$element.toggleClass( 'cbu-open', !!expanded );
+		}
 		refreshCollapseAll();
 	};
 
@@ -16239,7 +16810,7 @@
 		// every pending request on that instance, sharing the queue's api
 		// would mean that typing a category, or picking one, aborts the uploads
 		// running at that moment.
-		this.fCats = new mw.widgets.CategoryMultiselectWidget( {
+		this.fCats = categoryInput( {
 			api: new mw.Api(),
 			// Menus inside a dialog are clipped by its scroll container unless
 			// they are rendered in the dialog's overlay.
@@ -16338,9 +16909,14 @@
 			locationGroup.$element.append( button.$element );
 		} );
 		this.locationField = new OO.ui.FieldLayout( locationGroup, {
-			label: 'Location', align: 'top', classes: [ 'cbu-narrow' ],
-			help: 'Published as {{Location}}, and written into the photo itself ' +
-				'when the photo says something different.'
+			// Where the camera stood, which is what {{Location}} says, also
+			// called {{Camera location}}. "Location" alone did not say whether it
+			// was the camera or what the picture shows. Reported 28 November 2026.
+			label: 'Camera location', align: 'top', classes: [ 'cbu-narrow' ],
+			help: 'Where the camera stood, published as {{Location}} and written ' +
+				'into the photo itself when the photo says something different. ' +
+				'Empty when the photo carries no GPS position. The map buttons ' +
+				'open a map to find the spot on.'
 		} );
 
 		// UploadWizard has this and we did not, although buildWikitext has
@@ -16514,7 +17090,12 @@
 		// carries, plus whatever the template documents about itself.
 		this.paramFields = new OO.ui.FieldsetLayout( {
 			classes: [ 'cbu-fields' ],
-			label: 'Parameters of {{' + templateAtBuild + '}}'
+			label: 'Parameters of {{' + templateAtBuild + '}}',
+			// "As I had no clue how to use it, I ended up leaving it blank",
+			// 28 November 2026. The boxes were named and nothing said what a
+			// box is.
+			help: 'Each box is one parameter of the template, written into the ' +
+				'page as |name=value. A box left empty is not written.'
 		} );
 		this.paramWidgets = {};
 		this.addParamField = function ( param, value ) {
@@ -16529,7 +17110,21 @@
 				return row.paramWidgets[ key ];
 			}
 			var input = new OO.ui.TextInputWidget( { value: value || '' } );
+			// What every other field does after an edit, see onChange(). A
+			// write from syncForm is the metadata arriving, not typing, and an
+			// edit wakes the queue, which may be waiting for this very file.
+			function edited() {
+				clearError( job );
+				job.editedAt = Date.now();
+				saveJob( job );
+				row.refreshPreview();
+				row.refreshStatus();
+				pump();
+			}
 			input.on( 'change', function () {
+				if ( row.syncing ) {
+					return;
+				}
 				var params = m.params || ( m.params = {} ),
 					typed = input.getValue();
 				if ( typed.trim() ) {
@@ -16537,16 +17132,30 @@
 				} else {
 					delete params[ key ];
 				}
-				clearError( job );
-				job.editedAt = Date.now();
-				saveJob( job );
-				row.refreshPreview();
-				row.refreshStatus();
+				edited();
+			} );
+			// A parameter could be added and never taken away again. "A small
+			// X-Button next to the line would be enough", 28 November 2026.
+			var drop = new OO.ui.ButtonWidget( {
+					icon: 'close', framed: false, invisibleLabel: true,
+					label: 'Remove ' + key, title: 'Take ' + key + ' off this file'
+				} ),
+				layout = new OO.ui.ActionFieldLayout( input, drop, {
+					label: key, align: 'top'
+				} );
+			drop.on( 'click', function () {
+				if ( m.params ) {
+					delete m.params[ key ];
+				}
+				delete row.paramWidgets[ key ];
+				row.paramFields.removeItems( [ layout ] );
+				if ( row.refreshParamOptions ) {
+					row.refreshParamOptions();   // it is an offer again
+				}
+				edited();
 			} );
 			row.paramWidgets[ key ] = input;
-			row.paramFields.addItems( [ new OO.ui.FieldLayout( input, {
-				label: key, align: 'top'
-			} ) ] );
+			row.paramFields.addItems( [ layout ] );
 			if ( row.refreshParamOptions ) {
 				row.refreshParamOptions();   // it is a field now, not an offer
 			}
@@ -16604,7 +17213,7 @@
 			}
 			var taken = paramTaken( typed );
 			if ( taken ) {
-				mw.notify( taken, { type: 'warn' } );
+				mw.notify( taken, { type: 'warn', autoHideSeconds: 'long' } );
 				// Take them to the field that already exists rather than
 				// leaving them looking for it.
 				if ( row.paramWidgets[ typed ] ) {
@@ -16725,7 +17334,9 @@
 		} );
 		var rawSettle = null;
 		this.fRaw.on( 'change', function () {
-			if ( !row.codeMode ) {
+			// Not the page the fields make being shown here, see
+			// refreshPreview(). Only what is typed makes the code the page.
+			if ( !row.codeMode || row.mirroring ) {
 				return;
 			}
 			m.raw = row.fRaw.getValue();
@@ -16757,10 +17368,10 @@
 		} );
 
 		this.codeNotice = new OO.ui.MessageWidget( { type: 'notice', label:
-			'This file is described by the code below, and the fields are not ' +
-			'used for it while this tab is chosen. Going back to Fields reads ' +
-			'this page into them: the template, its parameters, the licence, ' +
-			'the categories and anything else it carries.' } );
+			'This is the page the fields make, exactly as it will be published. ' +
+			'Typing in it makes the code the page, and the fields stop being used ' +
+			'for this file until you go back to Fields, which reads the page into ' +
+			'them, template, parameters, licence, categories and all.' } );
 
 		this.codePanel = new OO.ui.FieldsetLayout( {
 			items: [ new OO.ui.FieldLayout( this.fRaw, { align: 'top', label: ' ' } ) ]
@@ -16783,9 +17394,25 @@
 				return;
 			}
 			if ( wantCode ) {
-				// Seed from the fields so it is an edit, not a blank page.
-				m.raw = row.fRaw.getValue().trim() || buildWikitextFromFields( job );
-				row.fRaw.setValue( m.raw );
+				// Looking costs nothing. The page the fields make is shown, and
+				// it becomes the page only once something is typed into it.
+				// Found in a usability review on 28 November 2026. Choosing the
+				// tab made the file a page written by hand at once, which takes
+				// its captions away, so the one view of what will be published
+				// changed what would be published.
+				row.codeMode = true;
+				row.refreshPreview();
+				row.applyMode();
+				row.refreshStatus();
+				return;
+			}
+			if ( !( m.raw || '' ).trim() ) {
+				// Nothing was typed, so the fields are still the page and there
+				// is nothing to read back into them.
+				row.codeMode = false;
+				row.applyMode();
+				row.refreshStatus();
+				return;
 			} else {
 				// The page is read back into the fields rather than thrown
 				// away. Whatever template it uses becomes the template, and
@@ -17068,7 +17695,7 @@
 				}, function ( code ) {
 					delete p18Writing[ item.qid ];
 					use.setDisabled( false ).setLabel( 'Failed, try again' );
-					mw.notify( 'Wikidata refused the edit: ' + code, { type: 'error' } );
+					mw.notify( 'Wikidata refused the edit: ' + code, { type: 'error', autoHide: false } );
 				} );
 			} );
 			row.$nearby.append( $( '<div>' ).addClass( 'cbu-nearby-item' ).append(
@@ -17190,7 +17817,7 @@
 					fix.setDisabled( true );
 					mw.notify( 'This file has already been published, so nothing was ' +
 						'changed. Its page and the photograph on Commons have to be ' +
-						'corrected there.', { type: 'warn' } );
+						'corrected there.', { type: 'warn', autoHideSeconds: 'long' } );
 					return;
 				}
 				var lat = Number( better.lat.toFixed( 6 ) ),
@@ -17242,9 +17869,16 @@
 			return;
 		}
 		// While the fields are in charge the code view mirrors them, so opening
-		// the tab shows the page as it stands rather than something stale.
-		if ( !this.codeMode ) {
-			this.fRaw.setValue( buildWikitextFromFields( this.job ) );
+		// the tab shows the page as it stands rather than something stale. So
+		// it does while the tab is only being looked at, nothing typed in it
+		// yet, which its change handler knows by `mirroring`.
+		if ( !this.codeMode || !( this.job.meta.raw || '' ).trim() ) {
+			this.mirroring = true;
+			try {
+				this.fRaw.setValue( buildWikitextFromFields( this.job ) );
+			} finally {
+				this.mirroring = false;
+			}
 		}
 	};
 
@@ -17293,6 +17927,8 @@
 		// added is not taken from under the caret when an EXIF read lands. The
 		// code box is compared as its own change handler stores it, so a page
 		// emptied by hand does not send the row back to the fields.
+		// A code tab only being looked at goes back to the fields here, whose
+		// page it was showing, see refreshPreview().
 		var raw = m.raw || '';
 		if ( ( this.codeMode ? this.fRaw.getValue() !== raw : !!raw.trim() ) ||
 			JSON.stringify( descriptionList( m ) ) !== this.descDrawn ) {
@@ -17372,12 +18008,23 @@
 	 * @class
 	 */
 	function CopyPanel() {
-		var self = this;
-		this.checks = COPYABLE.map( function ( f ) {
-			var box = new OO.ui.CheckboxInputWidget( { selected: !f.off, value: f.key } );
-			return { field: f, box: box,
+		var self = this,
+			groupOf = {};
+		COPY_GROUPS.forEach( function ( group ) {
+			group.keys.forEach( function ( key ) {
+				groupOf[ key ] = group;
+			} );
+		} );
+		// One box per field of the form, see COPY_GROUPS, standing where the
+		// first key of its group stands in COPYABLE.
+		this.checks = COPYABLE.filter( function ( f ) {
+			return !groupOf[ f.key ] || groupOf[ f.key ].keys[ 0 ] === f.key;
+		} ).map( function ( f ) {
+			var group = groupOf[ f.key ],
+				box = new OO.ui.CheckboxInputWidget( { selected: !f.off, value: f.key } );
+			return { field: f, keys: group ? group.keys : [ f.key ], box: box,
 				layout: new OO.ui.FieldLayout( box, {
-					label: f.label, align: 'inline',
+					label: group ? group.label : f.label, align: 'inline',
 					help: f.help || undefined
 				} ) };
 		} );
@@ -17692,6 +18339,7 @@
 			// after this file. Ticking it for them is the difference between
 			// copying the metadata and still not being able to publish.
 			this.nameSeries.setSelected( this.refusedNames > 0 );
+			this.offerWholePage();
 			this.refreshLabels();
 		} else {
 			this.down = null;
@@ -17927,6 +18575,41 @@
 	};
 
 	/**
+	 * Offer the whole page only from a file written by hand.
+	 *
+	 * That is the only file that has one. From any other the box copied
+	 * nothing, or emptied the pages of the files below. Found in a usability
+	 * review on 28 November 2026. It hides the box and takes its tick off,
+	 * and never ticks anything, since the ticks left are the user's.
+	 */
+	CopyPanel.prototype.offerWholePage = function () {
+		var handWritten = !!( this.down && ( ( this.down.meta || {} ).raw || '' ).trim() );
+		this.checks.forEach( function ( c ) {
+			if ( c.field.key === 'raw' && c.layout ) {
+				c.layout.toggle( handWritten );
+				if ( !handWritten ) {
+					c.box.setSelected( false );
+				}
+			}
+		} );
+	};
+
+	/**
+	 * Every key the ticked boxes stand for, in the order of COPYABLE.
+	 *
+	 * @return {string[]}
+	 */
+	CopyPanel.prototype.tickedKeys = function () {
+		var keys = [];
+		this.checks.forEach( function ( c ) {
+			if ( c.box.isSelected() ) {
+				keys = keys.concat( c.keys || [ c.field.key ] );
+			}
+		} );
+		return keys;
+	};
+
+	/**
 	 * Keep the ticked fields as a preset instead of copying them.
 	 *
 	 * The name never travels: a preset that renamed every file it touched
@@ -17934,18 +18617,14 @@
 	 */
 	CopyPanel.prototype.savePreset = function () {
 		var source = this.plan().source,
-			fields = this.checks.filter( function ( c ) {
-				return c.box.isSelected();
-			} ).map( function ( c ) {
-				return c.field.key;
-			} );
+			fields = this.tickedKeys();
 		if ( !source ) {
 			mw.notify( 'There is nothing on this file to keep yet. Describe it first.',
-				{ type: 'warn' } );
+				{ type: 'warn', autoHideSeconds: 'long' } );
 			return;
 		}
 		if ( !fields.length ) {
-			mw.notify( 'Tick at least one field to keep.', { type: 'warn' } );
+			mw.notify( 'Tick at least one field to keep.', { type: 'warn', autoHideSeconds: 'long' } );
 			return;
 		}
 		if ( !dialog || !dialog.presetFromFields ) {
@@ -17977,24 +18656,24 @@
 			targets = plan.targets;
 		if ( !source ) {
 			mw.notify( 'There is nothing on this file to copy yet. Describe it first.',
-				{ type: 'warn' } );
+				{ type: 'warn', autoHideSeconds: 'long' } );
 			return;
 		}
 		if ( !targets.length ) {
 			mw.notify( this.onto === 'ticked' ?
 				'Tick the files to copy onto.' :
 				'No file below this one can be copied to.',
-				{ type: 'warn' } );
+				{ type: 'warn', autoHideSeconds: 'long' } );
 			return;
 		}
-		var fields = this.checks.filter( function ( c ) {
+		var fields = this.tickedKeys(),
+			// What the notice counts, the boxes as the panel shows them.
+			ticked = this.checks.filter( function ( c ) {
 				return c.box.isSelected();
-			} ).map( function ( c ) {
-				return c.field.key;
-			} ),
+			} ).length,
 			numbering = this.nameSeries.isSelected();
 		if ( !fields.length && !numbering ) {
-			mw.notify( 'Tick at least one field to copy.', { type: 'warn' } );
+			mw.notify( 'Tick at least one field to copy.', { type: 'warn', autoHideSeconds: 'long' } );
 			return;
 		}
 		// What copying WRITES, not only what was ticked, as applyPresetTo
@@ -18073,14 +18752,13 @@
 				mw.notify( 'Copy undone.' );
 				pump();
 			} );
-		mw.notify( $( '<span>' ).append(
-			( fields.length ?
-				'Copied ' + plural( fields.length, 'field' ) + ' to ' +
+		var copiedText = ( fields.length ?
+				'Copied ' + plural( ticked, 'field' ) + ' to ' +
 					plural( targets.length, 'file' ) + '. ' : '' ) +
 			( numbering ? 'Numbered ' + plural( run.length, 'file' ) + ' after "' +
-				seriesBase( from ) + '". ' : '' ),
-			$undo
-		) );
+				seriesBase( from ) + '". ' : '' );
+		mw.notify( $( '<span>' ).append( copiedText, $undo ),
+			{ autoHideSeconds: 'long', ariaText: copiedText.trim() } );
 		this.toggle( false );
 		pump();
 	};
@@ -18163,7 +18841,7 @@
 		if ( upgradedElsewhere ) {
 			mw.notify( 'These files were not added. Batch upload has been updated ' +
 				'in another tab, so this page can no longer keep anything. Reload ' +
-				'it and add them again.', { type: 'warn' } );
+				'it and add them again.', { type: 'warn', autoHideSeconds: 'long' } );
 			return;
 		}
 		if ( heldFiles ) {
@@ -18537,7 +19215,18 @@
 	 * called a problem for the six seconds its metadata is settling.
 	 */
 	function markHeldBack() {
+		// An empty list holds nothing back, and the filter goes with the
+		// files. Found in the browser on 28 November 2026. The bin emptied a
+		// list of two, one of which would not go, and "Show only the 1 file
+		// that will not go" stayed in the bar over no files at all, because
+		// this returned before the filter was looked at. Switched off too,
+		// or the next file added would be hidden by a filter nobody sees.
 		if ( !jobs.length ) {
+			flagsFromCheck = false;
+			if ( dialog && dialog.onlyProblems ) {
+				dialog.onlyProblems.setValue( false );
+				dialog.onlyProblems.toggle( false );
+			}
 			return;
 		}
 		var held = publishPlan( jobs, eligibleSoon, STATES, publishInFlight ).held;
@@ -18701,7 +19390,9 @@
 			// them those that wait for their button.
 			heldCaptions = 0, waitingCaptions = 0, waitingWhat = {},
 			// Of the files sent ahead of time, those that wait for a description.
-			sentUndescribed = { uploading: 0, stashed: 0 };
+			sentUndescribed = { uploading: 0, stashed: 0 },
+			// The files paused by hand, by the state they were left in.
+			pausedFiles = 0, pausedIn = {};
 		jobs.forEach( function ( j ) {
 			count[ j.state ] = ( count[ j.state ] || 0 ) + 1;
 			if ( structuredHeld( j ) ) {
@@ -18716,6 +19407,15 @@
 			}
 			if ( !blobs[ j.id ] && j.state !== STATES.DONE && !fullyStashed( j ) ) {
 				unbound++;
+			}
+			// Said once, as paused, which is why it is not going, and in none
+			// of the clauses below. After the bytes, which a paused file needs
+			// back as much as any other, and which Find and Reconnect count.
+			// See holdFiles().
+			if ( j.onHold && j.state !== STATES.DONE && !j.cancelled ) {
+				pausedFiles++;
+				pausedIn[ j.state ] = ( pausedIn[ j.state ] || 0 ) + 1;
+				return;
 			}
 			// Wherever its bytes are, see needsDescription(), and said once, as
 			// the thing it waits for. A file whose bytes are up or going up is
@@ -18762,12 +19462,22 @@
 				}
 			}
 		} );
+		// The file a queue told to wait at a file that needs the user is
+		// waiting for, said in the summary and above the groups of the bar,
+		// because nothing below it moves until it is fixed or paused. See
+		// stopWanted().
+		var waitingAt = stopWanted() && heldForOrder ? jobs.filter( function ( j ) {
+			return j.id === heldForOrder && !goingUp( j );
+		} )[ 0 ] : null;
 		var totals = {
+			state: paused ? '' : waitingAt ? 'stopped' : 'publishing',
 			total: jobs.length,
 			done: count.done,
-			inFlight: count.uploading + count.publishing - sentUndescribed.uploading,
-			stashed: count.stashed - sentUndescribed.stashed,
-			error: count.error,
+			inFlight: count.uploading + count.publishing - sentUndescribed.uploading -
+				( pausedIn.uploading || 0 ) - ( pausedIn.publishing || 0 ),
+			stashed: count.stashed - sentUndescribed.stashed - ( pausedIn.stashed || 0 ),
+			error: count.error - ( pausedIn.error || 0 ),
+			paused: pausedFiles,
 			undescribed: undescribed,
 			unbound: unbound,
 			heldNames: heldNames,
@@ -18801,6 +19511,23 @@
 			withBytes = jobs.filter( function ( j ) {
 				return blobs[ j.id ] && j.state !== STATES.DONE;
 			} ).length;
+		// Told to stop at a file that needs attention, the press publishes the
+		// files above the first such file and no more, so that is the number.
+		// Found in review on 28 November 2026.
+		if ( paused && !selected && stopWanted() ) {
+			var stopsAt = false;
+			readyToStart = 0;
+			jobs.forEach( function ( j ) {
+				if ( stopsAt || j.cancelled || j.state === STATES.DONE || j.onHold ) {
+					return;
+				}
+				if ( goesWhenTicked( j ) ) {
+					readyToStart++;
+				} else {
+					stopsAt = true;
+				}
+			} );
+		}
 		if ( dialog.startButton ) {
 			// `blocked` was exactly !jobs.length, so the first branch of the
 			// ternary below was always the one taken and the other three could
@@ -18842,7 +19569,13 @@
 			} ) + ' of ' + plural( waitingCaptions, 'published file' ) );
 		}
 		if ( dialog.tidyButton ) {
-			dialog.tidyButton.toggle( count.done - heldCaptions > 0 );
+			// Only when published files stay on the list, which they do not
+			// unless Settings says so. With them leaving by themselves the
+			// button came and went with every file that landed, and pushed
+			// the list down each time. Found in a usability review on
+			// 28 November 2026.
+			dialog.tidyButton.toggle( count.done - heldCaptions > 0 &&
+				!!settings && settings.tidyPublished === false );
 			dialog.tidyButton.setLabel( 'Remove ' +
 				plural( count.done - heldCaptions, 'published file' ) + ' from this list' );
 			dialog.tidyButton.setTitle( 'They stay on Commons. This only clears ' +
@@ -18914,9 +19647,30 @@
 			// toolbar, which stays on screen, and the two counts of one list,
 			// "6 files" there and "3 files selected of 6" here, were one
 			// number said twice. Found 4 November 2026.
-			dialog.headCount.setLabel( selected ? selected + ' selected' : '' );
+			// "ticked", the word of the Publish button beside it, and not a
+			// second word for the same boxes. Found in a usability review on
+			// 28 November 2026.
+			dialog.headCount.setLabel( selected ? selected + ' ticked' : '' );
 			dialog.$listHead.toggle( jobs.length > 0 &&
 				!dialog.$setup.is( ':visible' ) );
+			// Pause while any ticked file would still go, Resume once every one
+			// of them is paused. See its click handler.
+			if ( dialog.headHold ) {
+				var holdable = selectedJobs().filter( function ( j ) {
+						return j.state !== STATES.DONE && !j.cancelled && !beyondRecall( j );
+					} ),
+					allHeld = holdable.length > 0 && holdable.every( function ( j ) {
+						return j.onHold;
+					} );
+				dialog.headHold.toggle( holdable.length > 0 );
+				dialog.headHold.setIcon( allHeld ? 'play' : 'pause' );
+				dialog.headHold.setLabel( allHeld ? 'Resume' : 'Pause' );
+				dialog.headHold.setTitle( allHeld ?
+					'Let ' + plural( holdable.length, 'ticked file' ) + ' go again' :
+					'Pause ' + plural( holdable.length, 'ticked file' ) + '. They are ' +
+						'not published until you resume them, and the rest of the ' +
+						'queue goes on without them' );
+			}
 			// One bin, and what it removes follows the ticks, which is how
 			// Publish beside it reads them too. It was a bin for the ticked
 			// files AND a "Remove all 18" beside the count, and the two read
@@ -18930,6 +19684,14 @@
 				inList = jobs.filter( function ( j ) {
 					return j.state !== STATES.DONE && !beyondRecall( j );
 				} ).length;
+			// A tick put in while the bin asks about the whole list changes
+			// what a press removes, so the question is withdrawn. Found in
+			// review on 28 November 2026. "Remove all 30?" stayed, and the
+			// press took only the ticked files.
+			if ( dialog.headRemoveAll.confirming && removable ) {
+				dialog.headRemoveAll.confirming = false;
+				clearTimeout( dialog.headRemoveAll.timer );
+			}
 			dialog.headRemoveAll.setDisabled( !inList );
 			dialog.headRemoveAll.setTitle( !inList ?
 				'Nothing here to remove' :
@@ -18945,6 +19707,11 @@
 			dialog.headRemoveAll.setFlags( {
 				destructive: true, primary: !!dialog.headRemoveAll.confirming
 			} );
+			// The question it is asking, on the button while it asks it. Found
+			// in a usability review on 28 November 2026. The second press
+			// emptied the list, and only a tooltip said so.
+			dialog.headRemoveAll.setLabel( dialog.headRemoveAll.confirming && inList ?
+				'Remove all ' + inList + '?' : '' );
 		}
 		// ONE notice, showing the most urgent thing there is to say. Three
 		// stacked message boxes, each repeating a clause the summary line
@@ -18981,7 +19748,16 @@
 					lines.push( line );
 				}
 			} );
-			if ( lines.length ) {
+			// And only a sentence the rows have stopped saying. Found in a
+			// usability review on 28 November 2026. A fresh batch of ten said
+			// "Needs a description" on every row, in the line above the list,
+			// in the Publish button and again here as "10 files: Needs a
+			// description", where the rows had given up nothing, since their
+			// line is the name of the cause.
+			var collapsed = lines.filter( function ( line ) {
+				return line !== label;
+			} );
+			if ( collapsed.length ) {
 				shared.push( { key: key, n: sharedCauses[ key ], text: lines.join( ' / ' ) } );
 			} else if ( remedyFor( key ) ) {
 				// Unless the group has a way out. Two files that want one name,
@@ -19003,6 +19779,10 @@
 			notice = { type: 'error', text: 'You are no longer logged in, so the ' +
 				'queue stopped. Log in again in another tab, come back and press ' +
 				'Publish. Nothing was lost.' };
+		} else if ( waitingAt ) {
+			notice = { type: 'warning', waitingAt: waitingAt, text: 'Publishing stopped ' +
+				'at ' + ( waitingAt.meta.filename || waitingAt.name ) + '. ' +
+				stopReason( waitingAt ) + '. Fix it, or pause it to publish the rest.' };
 		} else if ( shared.length ) {
 			// The types are those of the MessageWidget, notice, error, warning
 			// and success, not those of mw.notify. Found 2026-10-24. Asked for
@@ -19014,12 +19794,13 @@
 			notice = { type: 'warning', groups: shared, text: shared.map( function ( g ) {
 				return plural( g.n, 'file' ) + ': ' + g.text;
 			} ).join( '  ·  ' ) };
-		} else if ( count.error ) {
+		} else if ( totals.error ) {
 			// "3 need attention" is a count, not a reason. The bar says what
 			// KIND of attention, because the three kinds have three different
-			// answers and only one of them is a button away.
+			// answers and only one of them is a button away. Not a paused one,
+			// which was left for later on purpose.
 			var stopped = jobs.filter( function ( j ) {
-					return j.state === STATES.ERROR;
+					return j.state === STATES.ERROR && !j.onHold;
 				} ),
 				byName = stopped.filter( function ( j ) {
 					return j.nameProblem;
@@ -19101,17 +19882,25 @@
 			// One button per group, so the number can be walked rather than
 			// believed. Built fresh each time, because the groups are.
 			dialog.notice.$element.find( '.cbu-group-jump' ).remove();
+			// The files still on their way, which a group covering all of them
+			// would only show again. Found in a usability review on 28
+			// November 2026.
+			var unfinished = jobs.filter( function ( j ) {
+				return j.state !== STATES.DONE && !j.cancelled;
+			} ).length;
 			( ( notice && notice.groups ) || [] ).forEach( function ( g ) {
-				var button = new OO.ui.ButtonWidget( {
-					label: 'Show these ' + g.n, framed: false, flags: [ 'progressive' ],
-					classes: [ 'cbu-group-jump' ]
-				} );
-				button.on( 'click', function () {
-					causeShown = g.key;
-					dialog.onlyProblems.setValue( true );
-					dialog.applyProblemFilter();
-				} );
-				dialog.notice.$element.append( button.$element );
+				if ( g.n < unfinished ) {
+					var button = new OO.ui.ButtonWidget( {
+						label: 'Show these ' + g.n, framed: false, flags: [ 'progressive' ],
+						classes: [ 'cbu-group-jump' ]
+					} );
+					button.on( 'click', function () {
+						causeShown = g.key;
+						dialog.onlyProblems.setValue( true );
+						dialog.applyProblemFilter();
+					} );
+					dialog.notice.$element.append( button.$element );
+				}
 				// And the way out, beside the way to look. Only when the
 				// control behind it can actually act on these files: the
 				// rename ticks the files whose NAME Commons refuses, so a
@@ -19158,6 +19947,29 @@
 					dialog.notice.$element.append( doIt.$element );
 				}
 			} );
+			// The two ways on from a file the queue waits at, see stopWanted().
+			// With the class of the group buttons, so they go with them.
+			if ( showNotice && notice && notice.waitingAt ) {
+				var at = notice.waitingAt,
+					look = new OO.ui.ButtonWidget( {
+						label: 'Show it', framed: false, flags: [ 'progressive' ],
+						classes: [ 'cbu-group-jump' ]
+					} ),
+					later = new OO.ui.ButtonWidget( {
+						label: 'Pause it', framed: false, flags: [ 'progressive' ],
+						classes: [ 'cbu-group-jump' ]
+					} );
+				look.on( 'click', function () {
+					if ( rows[ at.id ] ) {
+						rows[ at.id ].setExpanded( true );
+					}
+					focusJob( at );
+				} );
+				later.on( 'click', function () {
+					holdFiles( [ at ], true );
+				} );
+				dialog.notice.$element.append( look.$element, later.$element );
+			}
 		}
 		dialog.content.$element.toggleClass( 'cbu-has-files', jobs.length > 0 );
 		// An open row that was removed takes the reason for the button with it.
@@ -19168,7 +19980,12 @@
 		// is the number that differs from "all of them" and the one people are
 		// surprised by afterwards.
 		var tickedGo = paused && selected ?
-			selectedJobs().filter( goesWhenTicked ).length : 0;
+			selectedJobs().filter( function ( j ) {
+				// A paused file ticked goes too, since the press lets it go,
+				// see publishSelectedButton. Asked of a copy, as drawing a
+				// label must not move a file.
+				return goesWhenTicked( j.onHold ? $.extend( {}, j, { onHold: false } ) : j );
+			} ).length : 0;
 		dialog.startButton
 			.setLabel( !paused ? 'Pause' :
 				selected ?
@@ -19268,7 +20085,7 @@
 						addFiles( taken );
 					} else if ( !told ) {
 						mw.notify( 'Commons does not take that kind of file.',
-							{ type: 'warn' } );
+							{ type: 'warn', autoHideSeconds: 'long' } );
 					}
 				} );
 			}
@@ -19376,7 +20193,7 @@
 								addFiles( ok );
 							} else if ( got.length && !told ) {
 								mw.notify( 'Commons does not take that kind of file.',
-									{ type: 'warn' } );
+									{ type: 'warn', autoHideSeconds: 'long' } );
 							}
 						} );
 					} );
@@ -19400,7 +20217,7 @@
 						addFiles( dropped );
 					} else if ( plain.length && !told ) {
 						mw.notify( 'Commons does not take that kind of file.',
-							{ type: 'warn' } );
+							{ type: 'warn', autoHideSeconds: 'long' } );
 					}
 				} );
 				return;
@@ -19464,7 +20281,7 @@
 					updateFolderBar();
 				} else if ( !told ) {
 					mw.notify( 'Nothing in those folders can be uploaded here.',
-						{ type: 'warn' } );
+						{ type: 'warn', autoHideSeconds: 'long' } );
 				}
 			} );
 		}
@@ -19541,7 +20358,7 @@
 				if ( state === 'partly-bound' ) {
 					mw.notify( 'Some of them could not be read. They may have been ' +
 						'moved or renamed since; add those again by hand.',
-						{ type: 'warn' } );
+						{ type: 'warn', autoHideSeconds: 'long' } );
 				} else if ( state === 'no-match' ) {
 					// Everything remembered was read, and pressing again reads
 					// the same files, so the button goes and the rows point at
@@ -19550,11 +20367,11 @@
 					mw.notify( 'Nothing that was remembered matches the files still ' +
 						'waiting. A file is matched by its name, its size and its ' +
 						'date, so a re-exported copy counts as a different file.',
-						{ type: 'warn' } );
+						{ type: 'warn', autoHideSeconds: 'long' } );
 					updateSummary();
 				} else if ( state !== 'bound' ) {
 					mw.notify( 'Nothing could be read back. Select the files by hand.',
-						{ type: 'warn' } );
+						{ type: 'warn', autoHideSeconds: 'long' } );
 				}
 				updateFolderBar();
 				refreshAllRows();
@@ -19609,8 +20426,12 @@
 			// said "Publish 2 ticked files" and published four, under a notice
 			// saying the rest of the queue was untouched.
 			if ( paused ) {
+				// Not a paused one, unless it is ticked, which asks for it.
+				// See holdFiles() and publishSelectedButton.
 				var again = ticked.length ? ticked.filter( serverStopped ) :
-					jobs.filter( serverStopped );
+					jobs.filter( function ( j ) {
+						return serverStopped( j ) && !j.onHold;
+					} );
 				if ( again.length ) {
 					again.forEach( sendAgain );
 					// With nothing ticked this press starts the queue, which sends
@@ -19706,8 +20527,18 @@
 			sessionBack();
 			// `picked` is what Publish read as ticked before it sent any of them
 			// again, which may have taken the ticks off, see there.
-			var plan = publishPlan( picked || selectedJobs(), eligibleSoon, STATES,
-					publishInFlight ),
+			var asked = picked || selectedJobs(),
+				// A paused file ticked and published is asked for by name, which
+				// is the newer decision, so it is let go and goes with the rest.
+				// Only one that can go once let go, the question the button
+				// counts with, see updateSummary(). Found in review on 28
+				// November 2026. Every paused file was let go, so one that still
+				// needed a description lost its pause to a press that could not
+				// send it.
+				resumed = holdFiles( asked.filter( function ( j ) {
+					return j.onHold && goesWhenTicked( $.extend( {}, j, { onHold: false } ) );
+				} ), false ),
+				plan = publishPlan( asked, eligibleSoon, STATES, publishInFlight ),
 				going = plan.going,
 				held = plan.held;
 			// Whatever cannot go is marked either way. Flagging only when
@@ -19723,7 +20554,7 @@
 						plural( held.length, 'file is', 'files are' ) +
 						' marked below, with the reason on the row.' :
 					'Those files are on their way up or published already.',
-				{ type: 'warn' } );
+				{ type: 'warn', autoHideSeconds: 'long' } );
 				// None of them goes, but what a dead session held back is sent
 				// ahead of time again, and the banner about it goes.
 				pump();
@@ -19746,7 +20577,9 @@
 				queuePaused: paused } );
 			pump();
 			mw.notify( 'Publishing ' + plural( going.length, 'ticked file' ) +
-				'. ' + ( plan.already.length ? plural( plan.already.length,
+				'. ' + ( resumed ? plural( resumed, 'of them was paused and goes',
+					'of them were paused and go' ) + ' as well. ' : '' ) +
+				( plan.already.length ? plural( plan.already.length,
 					'other ticked file' ) + ' already on the way. ' : '' ) +
 				( held.length ? plural( held.length, 'ticked file' ) +
 					' cannot go yet and is marked below. ' : '' ) +
@@ -19952,7 +20785,7 @@
 					value: meta.licenseCustom || '', placeholder: 'e.g. GJSTU-2.0'
 				} ),
 				fLang = makeLanguageInput( meta.lang || '' ),
-				fCats = new mw.widgets.CategoryMultiselectWidget( { api: new mw.Api() } );
+				fCats = categoryInput( { api: new mw.Api() } );
 			fCats.setValue( meta.categories || [] );
 
 			var fLicenseCustomField = new OO.ui.FieldLayout( fLicenseCustom, {
@@ -20059,7 +20892,7 @@
 			save.on( 'click', function () {
 				var name = fName.getValue().trim();
 				if ( !name ) {
-					mw.notify( 'A preset needs a name.', { type: 'warn' } );
+					mw.notify( 'A preset needs a name.', { type: 'warn', autoHideSeconds: 'long' } );
 					return;
 				}
 				// Built through presetFromMeta so the "only what is filled in"
@@ -20073,7 +20906,7 @@
 				var at = preset && !seeded ? presets.indexOf( preset ) : -1;
 				if ( preset && !seeded && at === -1 ) {
 					mw.notify( 'That preset was deleted while this was open, ' +
-						'so it was not saved back.', { type: 'warn' } );
+						'so it was not saved back.', { type: 'warn', autoHideSeconds: 'long' } );
 					closePresetEditor( $into );
 					return;
 				}
@@ -20089,7 +20922,7 @@
 				var clash = presetNamed( name );
 				if ( clash && clash !== presets[ at ] ) {
 					mw.notify( 'You already have a preset called ' + name +
-						'. Give this one a different name.', { type: 'warn' } );
+						'. Give this one a different name.', { type: 'warn', autoHideSeconds: 'long' } );
 					return;
 				}
 				var typed = {
@@ -20155,11 +20988,11 @@
 				// file, whatever its source and author said.
 				if ( typed.license === CUSTOM_LICENSE && !typed.licenseCustom ) {
 					mw.notify( 'Type the licence template, or choose a licence from ' +
-						'the list.', { type: 'warn' } );
+						'the list.', { type: 'warn', autoHideSeconds: 'long' } );
 					return;
 				}
 				if ( licenceProblem ) {
-					mw.notify( licenceProblem, { type: 'warn' } );
+					mw.notify( licenceProblem, { type: 'warn', autoHideSeconds: 'long' } );
 					return;
 				}
 				if ( at === -1 ) {
@@ -20242,7 +21075,7 @@
 					fLicenseCustomField,
 					fLangField,
 					new OO.ui.FieldLayout( fLocation, {
-						label: 'Location', align: 'top', classes: [ 'cbu-narrow' ] } ),
+						label: 'Camera location', align: 'top', classes: [ 'cbu-narrow' ] } ),
 					fDateField,
 					new OO.ui.FieldLayout( fExtra, {
 						label: 'Other information', align: 'top',
@@ -20399,7 +21232,8 @@
 						}
 					}, function () {
 						mw.notify( $( '<span>' ).append( document.createTextNode(
-							'Removed ' + removed.label + '. ' ), undo.$element ) );
+							'Removed ' + removed.label + '. ' ), undo.$element ),
+						{ autoHideSeconds: 'long', ariaText: 'Removed ' + removed.label + '.' } );
 					} );
 					renderLicenses();
 					refreshLicenseOptions();
@@ -20456,12 +21290,12 @@
 					.replace( /^\s*\{+\s*/, '' ).replace( /\s*\}+\s*$/, '' )
 					.trim();
 				if ( !data ) {
-					mw.notify( 'A licence needs a template name.', { type: 'warn' } );
+					mw.notify( 'A licence needs a template name.', { type: 'warn', autoHideSeconds: 'long' } );
 					return;
 				}
 				if ( data === CUSTOM_LICENSE ) {
 					mw.notify( 'That name is reserved for "Another template…".',
-						{ type: 'warn' } );
+						{ type: 'warn', autoHideSeconds: 'long' } );
 					return;
 				}
 				var clash = ( settings.licenses || [] ).filter( function ( other, i ) {
@@ -20469,7 +21303,7 @@
 				} ).length;
 				if ( clash ) {
 					mw.notify( 'That template is already on the list.',
-						{ type: 'warn' } );
+						{ type: 'warn', autoHideSeconds: 'long' } );
 					return;
 				}
 				var made = { data: data, label: fLabel.getValue().trim() || data },
@@ -20792,7 +21626,7 @@
 								'their description is not rewritten here.' :
 							'Tick the files to apply it to, or press ' +
 								'the preset tag beside one of them.',
-						{ type: 'warn' } );
+						{ type: 'warn', autoHideSeconds: 'long' } );
 						return;
 					}
 					applyPresetTo( preset, now );
@@ -20903,7 +21737,7 @@
 						mw.notify( $( '<span>' ).append(
 							document.createTextNode( 'Deleted ' + removed.name + '. ' ),
 							undo.$element
-						) );
+						), { autoHideSeconds: 'long', ariaText: 'Deleted ' + removed.name + '.' } );
 					} );
 				} );
 				$into.append( $( '<div>' ).addClass( 'cbu-nearby-item' ).append(
@@ -21267,7 +22101,7 @@
 				return job.state === STATES.DONE;
 			} ) ? 'Every file on this list is published already, so there is ' +
 				'nothing left to send.' : describeReport( report ),
-			offenders.length || report.notLoaded.length ? { type: 'warn' } : {} );
+			offenders.length || report.notLoaded.length ? { type: 'warn', autoHideSeconds: 'long' } : {} );
 			markOffenders( offenders );
 			// Only the row it takes you to. Opening all of them meant that a
 			// batch where every file lacked a licence answered one press of
@@ -21416,7 +22250,13 @@
 			showNearby = new OO.ui.CheckboxInputWidget(),
 			keepBytesBox = new OO.ui.CheckboxInputWidget(),
 			prestashBox = new OO.ui.CheckboxInputWidget(),
-			inOrderBox = new OO.ui.CheckboxInputWidget(),
+			orderInput = new OO.ui.RadioSelectInputWidget( {
+				options: [
+					{ data: 'skip', label: 'List order, skip files that need attention (default)' },
+					{ data: 'wait', label: 'List order, stop at a file that needs attention' },
+					{ data: 'any', label: 'Any order, three at a time' }
+				]
+			} ),
 			tidyBox = new OO.ui.CheckboxInputWidget(),
 			langInput = makeLanguageInput( '' ),
 			chunkInput = new OO.ui.DropdownInputWidget( { options: [
@@ -21550,7 +22390,8 @@
 			showNearby.setSelected( settings.showNearby !== false );
 			keepBytesBox.setSelected( settings.keepBytes !== false );
 			prestashBox.setSelected( settings.prestash !== false );
-			inOrderBox.setSelected( settings.publishInOrder !== false );
+			orderInput.setValue( settings.publishInOrder === false ? 'any' :
+				settings.stopAtProblem === true ? 'wait' : 'skip' );
 			tidyBox.setSelected( settings.tidyPublished !== false );
 			chunkInput.setValue( CHUNK_CHOICES[ settings.chunkSize ] ?
 				settings.chunkSize : DEFAULT_CHUNK );
@@ -21593,7 +22434,9 @@
 			settings.showNearby = showNearby.isSelected();
 			settings.keepBytes = keepBytesBox.isSelected();
 			settings.prestash = prestashBox.isSelected();
-			settings.publishInOrder = inOrderBox.isSelected();
+			var order = orderInput.getValue();
+			settings.publishInOrder = order !== 'any';
+			settings.stopAtProblem = order === 'wait';
 			settings.tidyPublished = tidyBox.isSelected();
 			settings.chunkSize = chunkInput.getValue();
 			// An empty box hands the choice back to the interface language; a
@@ -21671,7 +22514,7 @@
 
 		[ themeInput, showLog, showAllFields, reuseCats, sortLangs, captionsBox, depictsBox,
 			showNearby,
-			keepBytesBox, prestashBox, inOrderBox, tidyBox, chunkInput
+			keepBytesBox, prestashBox, orderInput, tidyBox, chunkInput
 			]
 			.forEach( function ( widget ) {
 				widget.on( 'change', function () {
@@ -21681,6 +22524,16 @@
 					}
 				} );
 			} );
+		// After the handler above has read it. A queue waiting at a file that
+		// needs the user waits on no clock, so going back to stepping over
+		// such a file, which the bar names as the setting behind the wait,
+		// would otherwise wait for something unrelated to wake it. Found in
+		// review on 28 November 2026.
+		orderInput.on( 'change', function () {
+			if ( !filling ) {
+				pump();
+			}
+		} );
 		// Not in the list above: the language box empties itself when it is
 		// entered and fills itself back in when it is left, and every change
 		// here schedules an edit to a page on Commons. Clicking a box and
@@ -21706,7 +22559,7 @@
 			if ( !problem || value !== languageChosen || langInput.editing ) {
 				return false;
 			}
-			mw.notify( problem, { type: 'warn' } );
+			mw.notify( problem, { type: 'warn', autoHideSeconds: 'long' } );
 			langInput.setValue( langInput.takeBackTo() );
 			return true;
 		}
@@ -21785,6 +22638,87 @@
 			target: '_blank'
 		} );
 
+		// The settings hardly anybody changes, folded under one button. Found in
+		// a usability review on 28 November 2026, which counted fourteen
+		// controls and about seven hundred words of help on this screen. The
+		// defaults are what nearly everybody keeps, see SETTINGS_DEFAULTS.
+		dlg.$moreSettings = $( '<div>' ).addClass( 'cbu-more-settings' ).hide().append(
+			new OO.ui.FieldsetLayout( {
+				label: 'How the files are sent and kept, and how this looks',
+				items: [
+					new OO.ui.FieldLayout( themeInput, { label: 'Theme', align: 'top' } ),
+					new OO.ui.FieldLayout( showAllFields, {
+						label: 'Always show source, author, licence and the rest',
+						align: 'inline',
+						classes: [ 'cbu-opt' ],
+						help: 'Source, author, licence, location and other ' +
+							'information are behind one toggle on each row, ' +
+							'because a batch usually answers them once for all ' +
+							'its files. Tick this if you need one of them file by ' +
+							'file, such as {{Personality rights}} on pictures of ' +
+							'people who are not public figures. The toggle on any ' +
+							'row does the same thing and is remembered here.'
+					} ),
+					new OO.ui.FieldLayout( showLog, {
+						label: 'A running log of everything the tool does',
+						align: 'inline', classes: [ 'cbu-opt' ] } ),
+					new OO.ui.FieldLayout( chunkInput, {
+						label: 'How much to send in one request',
+						align: 'top',
+						classes: [ 'cbu-opt' ],
+						help: 'Measured against Commons: a 24 MB photograph took ' +
+							'30.8 seconds in five 5 MB pieces and 24.5 seconds in ' +
+							'one, so each extra request costs about a second and a ' +
+							'half. Asking for more at once is faster; the price is ' +
+							'that a failure part way through resends more. Turn it ' +
+							'down on a connection that drops.'
+					} ),
+					new OO.ui.FieldLayout( prestashBox, {
+						label: 'Send the files as soon as they are added',
+						align: 'inline',
+						classes: [ 'cbu-opt' ],
+						help: 'The bytes go to your own upload stash on Commons ' +
+							'straight away, before the files are described. Nothing ' +
+							'is published by it: only Publish puts a file on ' +
+							'Commons, and the stash is private to you. What it buys ' +
+							'is that a file already sent never has to be found on ' +
+							'this computer again, a reload, a closed tab or a full ' +
+							'disk stop mattering. It costs your upstream bandwidth ' +
+							'before you have decided anything, and Commons keeps a ' +
+							'stashed file for two days, after which it is simply ' +
+							'sent again.'
+					} ),
+					new OO.ui.FieldLayout( keepBytesBox, {
+						label: 'Keep a copy of the files in this browser',
+						align: 'inline',
+						classes: [ 'cbu-opt' ],
+						help: 'What lets a batch carry on by itself after the tab is ' +
+							'closed or the computer is turned off, with nothing to ' +
+							'select again. Each copy is deleted the moment its file ' +
+							'is published, and no more than half the space this ' +
+							'browser offers is ever used. Turn it off to keep the ' +
+							'disk untouched and pick the files again by hand.'
+					} ),
+					new OO.ui.FieldLayout( new OO.ui.Widget( {
+						$content: $( '<div>' ).append( settingsAsJson.$element )
+					} ), {
+						label: 'These settings', align: 'top',
+						help: 'Kept as JSON on ' + settingsPage() + '. The presets ' +
+							'are a page of their own, opened from their own card.'
+					} )
+				]
+			} ).$element
+		);
+		var moreSettings = new OO.ui.ButtonWidget( {
+			label: 'More settings', icon: 'expand', framed: false,
+			classes: [ 'cbu-more-settings-toggle' ]
+		} );
+		moreSettings.on( 'click', function () {
+			var open = !dlg.$moreSettings.is( ':visible' );
+			dlg.$moreSettings.toggle( open );
+			moreSettings.setIcon( open ? 'collapse' : 'expand' );
+		} );
+
 		dlg.$settingsBody = $( '<div>' ).addClass( 'cbu-settings-body' );
 		dlg.$setup.append( $( '<div>' ).addClass( 'cbu-settings-head' ).append(
 			settingsDone.$element,
@@ -21801,6 +22735,19 @@
 						'from now on starts from, and any of them can be given ' +
 						'the job. Applying one to files you have chosen is done ' +
 						'beside the list, where the files are.'
+				} ),
+				// Here, beside the preset it writes to, and not among what is shown.
+				new OO.ui.FieldLayout( langInput, {
+					label: 'Language a description starts in', align: 'top',
+					classes: [ 'cbu-opt' ],
+					help: 'This is the language of the preset marked Default, ' +
+						'so changing it here changes that preset. ' +
+						'Left empty this follows your interface language, ' +
+						'which is the better guess than English but is still a ' +
+						'guess: plenty of people read Commons in one language ' +
+						'and describe their photographs in another. Every row ' +
+						'can still be changed one at a time, and a file can ' +
+						'carry descriptions in several languages at once.'
 				} )
 			]
 		} ).$element, new OO.ui.FieldsetLayout( {
@@ -21821,31 +22768,6 @@
 		} ).$element, new OO.ui.FieldsetLayout( {
 			label: 'What you want to see',
 			items: [
-				new OO.ui.FieldLayout( themeInput, { label: 'Theme', align: 'top' } ),
-				new OO.ui.FieldLayout( langInput, {
-					label: 'Language a description starts in', align: 'top',
-					classes: [ 'cbu-opt' ],
-					help: 'This is the language of the preset marked Default, ' +
-						'so changing it here changes that preset. ' +
-						'Left empty this follows your interface language, ' +
-						'which is the better guess than English but is still a ' +
-						'guess: plenty of people read Commons in one language ' +
-						'and describe their photographs in another. Every row ' +
-						'can still be changed one at a time, and a file can ' +
-						'carry descriptions in several languages at once.'
-				} ),
-				new OO.ui.FieldLayout( showAllFields, {
-					label: 'Always show source, author, licence and the rest',
-					align: 'inline',
-					classes: [ 'cbu-opt' ],
-					help: 'Source, author, licence, location and other ' +
-						'information are behind one toggle on each row, ' +
-						'because a batch usually answers them once for all ' +
-						'its files. Tick this if you need one of them file by ' +
-						'file, such as {{Personality rights}} on pictures of ' +
-						'people who are not public figures. The toggle on any ' +
-						'row does the same thing and is remembered here.'
-				} ),
 				new OO.ui.FieldLayout( reuseCats, {
 					label: 'Categories already used in this batch', align: 'inline',
 					classes: [ 'cbu-opt' ],
@@ -21885,30 +22807,15 @@
 				} ),
 				new OO.ui.FieldLayout( showNearby, {
 					label: 'Nearby subjects with no image', align: 'inline',
-					classes: [ 'cbu-opt' ] } ),
-				new OO.ui.FieldLayout( showLog, {
-					label: 'A running log of everything the tool does',
-					align: 'inline', classes: [ 'cbu-opt' ] } ),
-				new OO.ui.FieldLayout( settingsSaved, { label: ' ', align: 'top' } )
+					classes: [ 'cbu-opt' ] } )
 			]
 		} ).$element, new OO.ui.FieldsetLayout( {
-			// The card began as one storage checkbox, and the name it kept
-			// disowned the two settings in it that are about SENDING bytes
-			// rather than keeping them, the request size and the head start.
-			// The order the files are published in joined them on 2026-09-28.
-			label: 'What is sent, in what order, and what is kept',
+			// What decides how the batch reaches Commons. How the bytes are sent
+			// and kept went under More settings on 28 November 2026, after a
+			// usability review counted fourteen settings on this screen, most
+			// of them about the machinery, which hardly anybody changes.
+			label: 'Publishing',
 			items: [
-				new OO.ui.FieldLayout( chunkInput, {
-					label: 'How much to send in one request',
-					align: 'top',
-					classes: [ 'cbu-opt' ],
-					help: 'Measured against Commons: a 24 MB photograph took ' +
-						'30.8 seconds in five 5 MB pieces and 24.5 seconds in ' +
-						'one, so each extra request costs about a second and a ' +
-						'half. Asking for more at once is faster; the price is ' +
-						'that a failure part way through resends more. Turn it ' +
-						'down on a connection that drops.'
-				} ),
 				new OO.ui.FieldLayout( tidyBox, {
 					label: 'Take files off this list once they are published',
 					align: 'inline',
@@ -21920,61 +22827,28 @@
 						'already uploaded, name it in the copy panel instead ' +
 						'of keeping its row here for ever.'
 				} ),
-				new OO.ui.FieldLayout( prestashBox, {
-					label: 'Send the files as soon as they are added',
-					align: 'inline',
-					classes: [ 'cbu-opt' ],
-					help: 'The bytes go to your own upload stash on Commons ' +
-						'straight away, before the files are described. Nothing ' +
-						'is published by it: only Publish puts a file on ' +
-						'Commons, and the stash is private to you. What it buys ' +
-						'is that a file already sent never has to be found on ' +
-						'this computer again, a reload, a closed tab or a full ' +
-						'disk stop mattering. It costs your upstream bandwidth ' +
-						'before you have decided anything, and Commons keeps a ' +
-						'stashed file for two days, after which it is simply ' +
-						'sent again.'
-				} ),
-				new OO.ui.FieldLayout( inOrderBox, {
-					label: 'Publish the files in the order they are listed',
-					align: 'inline',
+				// One question with three answers. A second box for waiting at a
+				// file that needs you, asked for on 28 November 2026, would have
+				// meant something only while this one was ticked.
+				new OO.ui.FieldLayout( orderInput, {
+					label: 'Order of publishing',
+					align: 'top',
 					classes: [ 'cbu-opt' ],
 					help: 'The order a file lands in is the order it appears ' +
 						'in your upload feed and in other people\'s ' +
 						'watchlists, and nothing can put it back afterwards. ' +
-						'With this on, one file is published at a time, from ' +
-						'the top of the list down, so a batch sorted by the ' +
-						'day the photographs were taken reaches Commons in ' +
-						'that day order. With "Send the files as soon as they ' +
-						'are added" on, which it is unless you turned it off, ' +
-						'the transports this one is not using go on sending ' +
-						'the rest of the batch, which is where nearly all of ' +
-						'the waiting is; with it off, one file goes at a time ' +
-						'from beginning to end and a large batch takes ' +
-						'noticeably longer. Turn this off to publish three at ' +
-						'once and let them land in whichever order Commons ' +
-						'answers.'
-				} ),
-				new OO.ui.FieldLayout( keepBytesBox, {
-					label: 'Keep a copy of the files in this browser',
-					align: 'inline',
-					classes: [ 'cbu-opt' ],
-					help: 'What lets a batch carry on by itself after the tab is ' +
-						'closed or the computer is turned off, with nothing to ' +
-						'select again. Each copy is deleted the moment its file ' +
-						'is published, and no more than half the space this ' +
-						'browser offers is ever used. Turn it off to keep the ' +
-						'disk untouched and pick the files again by hand.'
-				} ),
-				new OO.ui.FieldLayout( new OO.ui.Widget( {
-					$content: $( '<div>' ).append( settingsAsJson.$element )
-				} ), {
-					label: 'These settings', align: 'top',
-					help: 'Kept as JSON on ' + settingsPage() + '. The presets ' +
-						'are a page of their own, opened from their own card.'
+						'Stopping keeps that order and suits a batch you are ' +
+						'watching. Skipping suits a batch left to run alone, so ' +
+						'that one file cannot hold up a hundred.'
 				} )
 			]
-		} ).$element );
+		} ).$element,
+		// Whether the last change reached the settings page, on a line of its
+		// own under the cards. It was the last line of the card of what you
+		// want to see, so a change made in another card was answered in that
+		// one. Seen in the browser on 28 November 2026.
+		$( '<div>' ).addClass( 'cbu-settings-saved' ).append( settingsSaved.$element ),
+		moreSettings.$element, dlg.$moreSettings );
 
 		dlg.$logText = $( '<pre>' ).addClass( 'cbu-log' );
 		/*
@@ -22004,12 +22878,12 @@
 					mw.notify( plural( logLines.length, 'line' ) + ' copied.' );
 				}, function () {
 					mw.notify( 'The browser would not let the script copy it. ' +
-						'Select the text and copy it by hand.', { type: 'warn' } );
+						'Select the text and copy it by hand.', { type: 'warn', autoHideSeconds: 'long' } );
 				} );
 				return;
 			}
 			mw.notify( 'This browser has no clipboard for scripts. Select the ' +
-				'text and copy it by hand.', { type: 'warn' } );
+				'text and copy it by hand.', { type: 'warn', autoHideSeconds: 'long' } );
 		} );
 		/*
 		 * The answer where the eye already is: the icon turns into a check for
@@ -22284,8 +23158,12 @@
 					// The panel stays open on purpose. It holds the only copy
 					// of what was written.
 					send.setDisabled( false ).setLabel( 'Send it' );
+					// The wiki's own words, not those written for an upload,
+					// which said "Commons refused this file" of an edit.
+					// Found in review on 28 November 2026.
 					bodyField.setErrors( [ 'Commons refused the edit (' +
-						uploadErrorText( code, result ) + '). Nothing was ' +
+						( plainWikitext( ( result && result.error && result.error.info ) ||
+							'' ) || code ) + '). Nothing was ' +
 						'posted, and what you wrote is still here.' ] );
 				} );
 			} );
@@ -22320,13 +23198,42 @@
 			)
 		);
 		// Beside the bin, where it was asked for, see collapseAll().
+		// With its word, since a chevron alone was read as nothing in
+		// particular. Found in a usability review on 28 November 2026.
 		dlg.headCollapseAll = new OO.ui.ButtonWidget( {
-			icon: 'collapse', framed: false,
+			icon: 'collapse', framed: false, label: 'Fold all',
 			title: 'Fold every open file'
 		} );
 		dlg.headCollapseAll.toggle( false );
 		dlg.headCollapseAll.on( 'click', collapseAll );
 		dlg.headSelectAll.$element.after( dlg.headCollapseAll.$element );
+		// The pause of the ticked files, beside the bin, which reads the ticks
+		// the same way. Only while some are ticked, since the whole queue has
+		// its own Pause on the toolbar. It lets them go again once every one
+		// of them is paused. See holdFiles() and updateSummary().
+		dlg.headHold = new OO.ui.ButtonWidget( { icon: 'pause', label: 'Pause', framed: false } );
+		dlg.headHold.toggle( false );
+		dlg.headHold.on( 'click', function () {
+			// The files the press can reach, those holdFiles() would change.
+			var ticked = selectedJobs().filter( function ( j ) {
+					return j.state !== STATES.DONE && !j.cancelled && !beyondRecall( j );
+				} ),
+				resume = ticked.length > 0 && ticked.every( function ( j ) {
+					return j.onHold;
+				} ),
+				changed = holdFiles( ticked, !resume );
+			// Unticked once paused or resumed, as Rename unticks what it named.
+			// Found in a usability review on 28 November 2026. Left ticked,
+			// they turned Publish into "Publish 3 ticked files", and that press
+			// let go and published exactly the files just paused.
+			releaseTicks( ticked );
+			if ( changed ) {
+				mw.notify( ( resume ? 'Resumed ' : 'Paused ' ) + plural( changed, 'file' ) +
+					( resume ? '.' : '. Resume on each row lets ' + ( changed === 1 ? 'it' :
+						'them' ) + ' go again.' ) );
+			}
+		} );
+		dlg.headRemoveAll.$element.before( dlg.headHold.$element );
 
 		dlg.$list = $( '<div>' ).addClass( 'cbu-list' );
 		// The class scopes the rules that change OOUI's own look, since the
@@ -22355,6 +23262,11 @@
 				dlg.captionsButton.$element, dlg.tidyButton.$element
 			),
 			$( '<div>' ).addClass( 'cbu-summary' ).append( dlg.summary.$element ),
+			// Pinned with the summary. Found in a usability review on 28
+			// November 2026. It sat above the toolbar and scrolled away with
+			// the page, so a queue stopped at a file looked like one at work,
+			// and its buttons were out of reach exactly when they were needed.
+			dlg.notice.$element,
 			dlg.$stickyPanels
 		);
 		// Two screens, not one page with a panel wedged into it. While the
@@ -22393,7 +23305,6 @@
 				dlg.picker.$element,
 				$( '<div>' ).addClass( 'cbu-top-more' ).append( dlg.$folders )
 			),
-			dlg.notice.$element,
 			$sticky,
 			dlg.copyPanel.panel.$element,
 			dlg.$rename,
@@ -22609,6 +23520,17 @@
 		'.cbu-actions-col{flex:0 0 auto;display:flex;align-items:center;gap:.2em;' +
 			'margin-left:auto}',
 		'.cbu-row:hover{background:var(--background-color-interactive-subtle,#f8f9fa)}',
+		// The buttons a row needs now and then, asked for on 28 November 2026,
+		// shown on the row under the pointer, on the row the keyboard is in,
+		// on an open row, and always on a screen with no pointer that hovers,
+		// as Chrome's guidance and WordPress's list tables do it. Hidden with
+		// visibility, which keeps their place, so nothing moves along the
+		// column, and which puts them out of reach, so a bin nobody can see
+		// cannot be pressed.
+		'.cbu-row .cbu-on-demand{visibility:hidden}',
+		'.cbu-row:hover .cbu-on-demand,.cbu-row:focus-within .cbu-on-demand,' +
+			'.cbu-row.cbu-open .cbu-on-demand{visibility:visible}',
+		'@media (hover:none){.cbu-row .cbu-on-demand{visibility:visible}}',
 		'.cbu-preset-tag{display:inline-block;font-size:.75em;border-radius:2px;' +
 			'padding:.1em .5em;margin-left:.4em;vertical-align:middle;' +
 			'white-space:nowrap;border:1px solid transparent;cursor:pointer;' +
@@ -22965,6 +23887,10 @@
 		'.cbu-settings-body .oo-ui-fieldsetLayout{max-width:none;margin:0;' +
 			'border:1px solid var(--border-color-base,#c8ccd1);border-radius:2px;' +
 			'padding:1em 1.2em 1.2em}',
+		// The fold of the settings hardly anybody changes takes a line of its
+		// own under the cards, rather than a cell of the grid beside them.
+		'.cbu-settings-saved,.cbu-more-settings-toggle,.cbu-more-settings{grid-column:1/-1}',
+		'.cbu-more-settings .oo-ui-fieldsetLayout{max-width:40em}',
 		'.cbu-settings .oo-ui-fieldsetLayout-header{font-weight:700;font-size:1.05em;' +
 			'margin-bottom:.6em}',
 		'.cbu-settings .oo-ui-fieldLayout{display:block;margin:0 0 14px 0}',
@@ -23510,12 +24436,17 @@
 		module.exports = {
 			sanitizeTitle: sanitizeTitle,
 			parseCategories: parseCategories,
+			categoryName: categoryName,
+			categoryList: categoryList,
+			itemIdFrom: itemIdFrom,
 			withoutCategoryLinks: withoutCategoryLinks,
 			buildWikitext: buildWikitext,
 			buildWikitextFromFields: buildWikitextFromFields,
 			copyFields: copyFields,
 			plural: plural,
 			summaryText: summaryText,
+			batchFinishedText: batchFinishedText,
+			moreLabel: moreLabel,
 			uploadSummary: uploadSummary,
 			exifDateToIso: exifDateToIso,
 			webmHead: webmHead,
@@ -23825,15 +24756,14 @@
 		// hundred and forty identical error messages rather than as one. A
 		// batch left overnight is the ordinary case for this tool, and an
 		// expired login is the ordinary thing to come back to.
-		var loggedOut = 'You are not logged in on this page any more, so ' +
-			'nothing will be sent. Log in again in another tab, come ' +
-			'back and press Publish. Nothing has been lost.';
+		// Said by the bar, which sessionDied() sets, and not by a toast as
+		// well, which said the same words beside it. Found in a usability
+		// review on 28 November 2026.
 		api.get( { action: 'query', meta: 'userinfo', formatversion: 2 } ).then(
 			function ( data ) {
 				var who = ( ( data.query || {} ).userinfo || {} ).name;
 				if ( who && who !== mw.config.get( 'wgUserName' ) ) {
 					sessionDied( null );
-					mw.notify( loggedOut, { type: 'warn', autoHide: false } );
 				}
 			},
 			// How the answer actually comes. Found 2026-10-23. Every request
@@ -23846,7 +24776,6 @@
 			function ( code ) {
 				if ( sessionCode( code ) ) {
 					sessionDied( null );
-					mw.notify( loggedOut, { type: 'warn', autoHide: false } );
 				}
 			} );
 		// The files whose publish was out when the page went away, or whose

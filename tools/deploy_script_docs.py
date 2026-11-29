@@ -261,10 +261,10 @@ python3 video_to_webm.py ~/Movies/Trip
 </syntaxhighlight>
 
 * It uses the settings of video2commons: AV1 and Opus in WebM, or VP9 with <code>--vp9</code>. A stream that is already in a free format is copied rather than converted again.
-* Each WebM is written next to its original, under the same name, and nothing is uploaded or deleted. It keeps the date of the original file and the tags the phone wrote, so the tool fills in the '''Date''' and the '''Location''' from them, as it does from a photograph's EXIF. An iPhone's date is the time it started filming, by the clock of the place.
+* Each WebM is written next to its original, under the same name, and nothing is uploaded or deleted. It keeps the date of the original file and the tags the phone wrote, so the tool fills in the '''Date''' and the '''Camera location''' from them, as it does from a photograph's EXIF. An iPhone's date is the time it started filming, by the clock of the place.
 * Then add the WebM files, or the whole folder again. A video with its WebM beside it is not mentioned.
 * The second or two of video that an iPhone keeps beside the photograph of a Live Photo, a .mov with the name of a photograph, is left out, by the tool and by the converter; <code>--live-photos</code> converts it too.
-* Emptying the '''Location''' of a video keeps the place off its file page, but the WebM still carries it in its tags, as a photograph carries it in its EXIF. To leave it out of the file too, convert with <code>--no-location</code>.
+* Emptying the '''Camera location''' of a video keeps the place off its file page, but the WebM still carries it in its tags, as a photograph carries it in its EXIF. To leave it out of the file too, convert with <code>--no-location</code>.
 * The list of nearby subjects with no image is not offered for a video, since an item shows a picture, not a video, as its image on Wikidata.
 * A video filmed in HDR, as recent iPhones film by default, stays HDR, as video2commons keeps it. The copies Commons makes for playing a video are not converted to ordinary colours, so it can look flat in the player and in its thumbnail.
 
@@ -279,12 +279,13 @@ A preset is a set of metadata with a name, such as "Museo Alejandro Otero" or "S
 
 [[File:Batch upload user script on Wikimedia Commons, settings.png|thumb|center|800px|The settings: presets, licence templates, what you want to see, and what is sent, in what order, and what is kept]]
 
-'''Settings''' opens four cards:
+'''Settings''' opens four cards and a folded section:
 
-* '''Your metadata presets''': the presets, which of them is the Default, a new one, or all of them as JSON.
+* '''Your metadata presets''': the presets, which of them is the Default, a new one, or all of them as JSON, and the language a description starts in, which is that of the Default preset and follows your interface language when left empty.
 * '''Your licence templates''': what the licence box offers. The ones that come with the tool are yours to rename or remove, the one marked Default is the licence a new file gets, and "Another template…" always stays, for a licence that is not on the list.
-* '''What you want to see''': the theme; the language a description starts in, which is that of the Default preset and follows your interface language when left empty; whether source, author, licence and the rest are always shown; the categories this batch already uses, as buttons; descriptions in alphabetical order of language; a caption in each language, taken from the description; the Depicts field; nearby subjects with no image; and a running log of everything the tool does.
-* '''What is sent, in what order, and what is kept''': how much to send in one request, taking files off the list once they are published, sending the files as soon as they are added, publishing them in the order they are listed, and keeping a copy of the files in this browser.
+* '''What you want to see''': the categories this batch already uses, as buttons; descriptions in alphabetical order of language; a caption in each language, taken from the description; the Depicts field; and nearby subjects with no image.
+* '''Publishing''': the order of publishing, and taking files off the list once they are published.
+* '''More settings''', folded: the theme; whether source, author, licence and the rest are always shown; a running log of everything the tool does; how much to send in one request; sending the files as soon as they are added; keeping a copy of the files in this browser; and these settings as JSON.
 
 [[File:Batch upload user script on Wikimedia Commons, request size setting.png|thumb|right|300px|How much to send in one request]]
 
@@ -310,15 +311,25 @@ the background.
 is shown before the file is published, with a "Publish anyway" button.
 * Destination names are checked against Commons before anything is sent, so a \
 name that is already taken is known before the upload rather than after.
-* The queue starts paused: nothing leaves the browser until '''Publish''' is \
-pressed, and "Preview wikitext" shows exactly what will be published.
+* Nothing is published until '''Publish''' is pressed. The files are uploaded to \
+your private upload stash as soon as they are added, unless Settings says not to, \
+and the '''Edit code''' tab of a file shows exactly what will be published, \
+changing nothing until you type in it.
 * Files are published in the order they are listed. That is the order they appear \
 in your upload feed and in other people's watchlists, and nothing can put it back \
 afterwards. One file goes at a time, from the top of the list down. A file waiting \
 for a person, one with no description or with a name Commons refuses, is stepped \
 over rather than waited for, and the file the queue ''is'' waiting for says so on \
-its own row. To publish three at once instead, turn off "Publish the files in the \
-order they are listed" in the settings.
+its own row. '''Order of publishing''' in the settings can make publishing stop at \
+such a file instead, which keeps the order of a batch you are watching, or publish \
+three at once in any order. When a batch finishes, the notice says how many files \
+were not published and shows them.
+* A file can be '''paused''' with the pause button on its row, or several with the \
+one beside the bin above the list, which acts on the ticked files. A paused file is \
+left for later. It is not published, the rest of the queue goes on without it, and \
+its bytes are still uploaded to the stash. '''Resume''' lets it go again. The pause \
+and bin buttons of a row show when the pointer or the keyboard is on that row, and \
+always on a touch screen.
 * Once a file is published it is given a caption in each language of its \
 description. The caption is the first line of the description, all of it when it \
 fits in the 250 characters a caption can hold, and otherwise cut where its first \
@@ -341,7 +352,7 @@ files below it, from a box that starts unticked as it is about one photograph, a
 presets do not carry it. It is saved with the captions in the same edit once the \
 file is published, also when captions are switched off. A new version of a file \
 already on Commons keeps what it depicts, and Settings can switch the field off.
-* Coordinates typed in the '''Location''' field are written into the JPEG itself as \
+* Coordinates typed in the '''Camera location''' field are written into the JPEG itself as \
 well as onto the file page, when the photograph says something different or carries \
 none of its own. The field says so before it happens, and nothing else inside the \
 file is touched.
