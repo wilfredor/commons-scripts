@@ -238,7 +238,10 @@ t( 'an empty Source box is own work only beside a licence that says so', functio
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	var notes = source.slice( source.indexOf( 'Row.prototype.refreshStatus = function' ),
 		source.indexOf( 'Row.prototype.refreshTitle' ) );
-	assert.ok( /test\(\s*publishedSource\( job\.meta, templateSpec\( templateFor\( job \) \) \) \)[\s\S]{0,200}Own work with no author/
+	var ownCheck = source.slice( source.indexOf( 'function ownWorkWithoutAuthor( job ) {' ),
+		source.indexOf( 'function hiddenFieldProblem( job ) {' ) );
+	assert.ok( /test\(\s*publishedSource\( job\.meta, templateSpec\( templateFor\( job \) \) \) \)/
+		.test( ownCheck ) && /if \( ownWorkWithoutAuthor\( job \) \) \{\s*notes\.push\( 'Own work with no author' \)/
 		.test( notes ), 'the own work note reads the published source' );
 	assert.ok( /sourceMissing\( job \)[\s\S]{0,120}Needs a source/.test( notes ),
 		'and an empty one is said on the row' );
@@ -1021,24 +1024,31 @@ t( 'a copy button only beside a file with something to copy and somewhere to cop
 		list = { jobs: [ described ] },
 		Row = new Function( 'list', 'plural', 'hasCopyableMeta', [
 			'var jobs = list.jobs;',
+			'function widget() {',
+			'    return { shown: true, title: null,',
+			'        toggle: function ( on ) { this.shown = on; return this; },',
+			'        setTitle: function ( title ) { this.title = title; return this; } };',
+			'}',
 			'function Row( job ) {',
+			'    var copy = widget();',
 			'    this.job = job;',
-			'    this.copyDown = { shown: true, label: "x", $element: { attr: function () {} },',
-			'        toggle: function ( on ) { this.shown = on; },',
-			'        setLabel: function ( label ) { this.label = label; },',
-			'        setTitle: function ( title ) { this.title = title; } };',
+			'    this.copyToOthers = widget();',
+			'    this.copyItem = copy;',
+			'    this.menu = { getMenu: function () { return { findItemFromData: function () {',
+			'        return copy; } }; } };',
 			'}',
 			fn,
 			'return Row;'
 		].join( '\n' ) )( list, lib.plural, lib.hasCopyableMeta ),
 		row = new Row( described );
 	row.refreshCopyDown();
-	assert.strictEqual( row.copyDown.shown, false,
+	assert.deepStrictEqual( [ row.copyToOthers.shown, row.copyItem.shown ], [ false, false ],
 		'THE BUG: the only file in the list had a copy button' );
 	list.jobs.push( { id: 'b', meta: {} } );
 	row.refreshCopyDown();
-	assert.deepStrictEqual( [ row.copyDown.shown, row.copyDown.label ], [ true, '\u2193' ],
-		'with a second file the button is back, arrow and all' );
+	assert.deepStrictEqual( [ row.copyToOthers.shown, row.copyItem.shown, row.copyToOthers.title ],
+		[ true, true, 'Copy metadata from this file to the files after it' ],
+		'with a second file it is offered again, in the form and in the menu' );
 
 	// Nor beside a file with nothing to copy yet. Asked on 2026-10-24: the
 	// panel opened on an undescribed row asked where to copy to and said in
@@ -1046,16 +1056,16 @@ t( 'a copy button only beside a file with something to copy and somewhere to cop
 	// soon as the file is described.
 	var empty = new Row( list.jobs[ 1 ] );
 	empty.refreshCopyDown();
-	assert.strictEqual( empty.copyDown.shown, false,
+	assert.strictEqual( empty.copyToOthers.shown, false,
 		'THE BUG: an undescribed file offered to copy its nothing' );
 	list.jobs[ 1 ].meta.description = 'A street in Maracaibo';
 	empty.refreshCopyDown();
-	assert.strictEqual( empty.copyDown.shown, true, 'described, it has one' );
-	// The hover on the last row counts nothing below it. The button stays
-	// for the files above that can be ticked, and only the arrow goes.
+	assert.strictEqual( empty.copyToOthers.shown, true, 'described, it has one' );
+	// The pointer on the last row's button counts nothing after it. The
+	// button stays for the files above that can be selected.
 	row.refreshCopyDown( 0 );
-	assert.deepStrictEqual( [ row.copyDown.shown, row.copyDown.label ], [ true, null ],
-		'the last row keeps the button without the arrow' );
+	assert.deepStrictEqual( [ row.copyToOthers.shown, /files you select/.test( row.copyToOthers.title ) ],
+		[ true, true ], 'the last row still copies, to the files selected' );
 	// Counting the files below every row on every refresh is quadratic in the
 	// length of the queue, so the refresh asks the free question and the hover
 	// pays for the exact count, which is where it was already being paid.
@@ -1067,7 +1077,7 @@ t( 'a copy button only beside a file with something to copy and somewhere to cop
 		.test( source ), 'the hover passes the exact count' );
 	// It is drawn again with the row, not only once.
 	var status = source.slice( source.indexOf( 'Row.prototype.refreshStatus =' ),
-		source.indexOf( 'Row.prototype.refreshStatus =' ) + 900 );
+		source.indexOf( 'Row.prototype.refreshStatus =' ) + 1800 );
 	assert.ok( /this\.refreshCopyDown\(\);/.test( status ),
 		'the row keeps it right whenever it is redrawn' );
 
@@ -1912,7 +1922,7 @@ function transferHarness( state ) {
 		'    EXIF_SLICE = 512 * 1024, ASYNC_BYTES = 100 * 1024 * 1024,',
 		'    jobs = state.jobs, blobs = state.blobs, rows = state.rows,',
 		'    aborters = {}, prestashing = {}, running = 0, paused = true,',
-		'    publishedSinceStart = false, publishSent = {}, askedNow = {},',
+		'    publishedSinceStart = false, runOn = false, publishSent = {}, askedNow = {},',
 		// What setState() counts a published file in.
 		'    publishedThisRun = {},',
 		'    retryable = lib.retryable, uploadErrorText = lib.uploadErrorText,',
@@ -3108,7 +3118,7 @@ function copyPanelHarness( state ) {
 			'\t/**\n\t * Copy one file\'s metadata onto the files below it in the queue.' ),
 		cut( '\tfunction numberNames(', '\tfunction selectedJobs() {' ),
 		cut( '\tfunction metaWritable( job ) {',
-			'\t/** The ticked files that can still be written to. */' ),
+			'\t/** The selected files that can still be written to. */' ),
 		// The filter unticks what it hides through this.
 		cut( '\tvar tickedByTool = false;', '\t/**\n\t * One file in the batch.' ),
 		cut( '\t\tdlg.applyProblemFilter = function ( keepFocused ) {',
@@ -3215,8 +3225,8 @@ t( 'copying down writes only onto the rows the filter is showing', function () {
 		button: h.panel.apply.label
 	}, {
 		targets: [ 'f4', 'f6', 'f9' ],
-		radio: '3 files below it',
-		button: 'Copy onto 3 files below it'
+		radio: 'The 3 files after this one',
+		button: 'Copy to 3 files'
 	}, 'the targets and both labels are the rows on screen' );
 
 	h.panel.run();
@@ -3254,7 +3264,7 @@ t( 'copying down writes only onto the rows the filter is showing', function () {
 		radio: h.panel.ontoBelow.label
 	}, {
 		targets: [ 'f4', 'f5', 'f6', 'f7', 'f8', 'f9' ],
-		radio: '6 files below it'
+		radio: 'The 6 files after this one'
 	}, 'without the filter nothing changes, and the panel follows the filter' );
 } );
 
@@ -3292,7 +3302,7 @@ t( 'numbering never renames a file already sent, and the rest carry on from it',
 			return job.meta.filename;
 		} );
 	}
-	var keeps = 'Name, numbered: this file keeps its name and the rest carry on from it',
+	var keeps = 'Number the names of the rest',
 		source = file( 's', lib.STATES.DONE, 'Museo Alejandro Otero 05.jpg' ),
 		jobs = [ source, file( 'a', lib.STATES.NEW, 'DSC 0042.jpg', true ),
 			file( 'b', lib.STATES.NEW, 'DSC 0043.jpg', true ) ],
@@ -3300,9 +3310,17 @@ t( 'numbering never renames a file already sent, and the rest carry on from it',
 		h = copyPanelHarness( state );
 	h.panel.down = source;
 	h.panel.nameSeries.setSelected( true );
+	h.panel.nameSeriesField.$help = { text: function ( said ) {
+		this.said = said;
+	} };
 	h.panel.labelTargets();
 	h.panel.refreshLabels();
-	assert.strictEqual( h.panel.nameSeriesField.label, keeps,
+	assert.strictEqual( h.panel.nameSeriesField.$help.said,
+		'This file keeps its name, and the rest carry on from it.',
+		'THE BUG: the rule under the box said this file became 1' );
+	assert.ok( h.panel.nameSeriesField.label === keeps &&
+		/A file already on ' \+\s*'Commons keeps its name\./.test( fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ) ),
 		'the box does not promise to make a published file the 1' );
 	h.panel.run();
 	assert.deepStrictEqual( {
@@ -3329,7 +3347,7 @@ t( 'numbering never renames a file already sent, and the rest carry on from it',
 	state.undo();
 
 	// Taken out of the list while the panel stayed open on it, copying onto
-	// the ticked files. Asked at the press, not at the opening.
+	// the selected files. Asked at the press, not at the opening.
 	source.state = lib.STATES.NEW;
 	source.meta.filename = 'Museo Alejandro Otero 05.jpg';
 	jobs.splice( 0, 1 );
@@ -3349,8 +3367,7 @@ t( 'numbering never renames a file already sent, and the rest carry on from it',
 	state.ticked = [];
 	h.panel.onto = 'below';
 	h.panel.refreshLabels();
-	assert.strictEqual( h.panel.nameSeriesField.label,
-		'Name, numbered: this file becomes 1 and the rest follow' );
+	assert.strictEqual( h.panel.nameSeriesField.label, 'Number the names' );
 	h.panel.run();
 	assert.deepStrictEqual( names(), [ 'Museo Alejandro Otero 01.jpg',
 		'Museo Alejandro Otero 02.jpg', 'Museo Alejandro Otero 03.jpg' ],
@@ -3423,22 +3440,13 @@ t( 'a hash typed into the name box is explained, not silently eaten', function (
 	assert.ok( /this\.nameField\.setNotices\( this\.hashTyped && job\.state !== STATES\.DONE \?/
 		.test( status ), 'the note is put under the name box' );
 	assert.ok( !/notes\.push\( 'A # cannot/.test( status ), 'and not among the notes of the row' );
-	assert.ok( /this\.nameField = helpOnHover\( new OO\.ui\.FieldLayout\( this\.fName,/.test( source ) &&
-		/items: \[\s*\n\s*this\.nameField,/.test( source ),
+	assert.ok( /this\.nameField = new OO\.ui\.FieldLayout\( this\.fName, \{\s*label: 'File name', align: 'top' \} \);/
+		.test( source ) && /items: \[\s*\n\s*this\.nameField,/.test( source ),
 	'and that box is the one on the form' );
-	// And the box explains itself, asked for on 1 November 2026: an icon whose
-	// text shows on pointing at it as well as on a click. OOUI 0.54 titles that
-	// icon "Help" and puts the title on .oo-ui-buttonElement-button inside
-	// .oo-ui-fieldLayout-help, which is where it is replaced.
-	var made = source.slice( source.indexOf( 'var nameHelp = ' ),
-		source.indexOf( 'this.$descList' ) );
-	assert.ok( /help: nameHelp \}/.test( made ), 'the field has the icon' );
-	assert.ok( /helpOnHover\( new OO\.ui\.FieldLayout\( this\.fName, \{[\s\S]*?help: nameHelp \} \), nameHelp \)/
-		.test( made ), 'and its text shows on hover' );
-	var help = made.replace( /'\s*\+\s*\n\s*'/g, '' );
-	assert.ok( /# < > \[ \] \| \{ \} : or \//.test( help ) &&
-		/press Rename on the toolbar/.test( help ) && /## in the pattern/.test( help ),
-	'it says what a title cannot hold and where the numbering is' );
+	// No help icon since 29 November 2026. Its ninety-eight words were what
+	// the documentation says, and the one thing a reader missed, what became
+	// of a typed #, is said under the box when it happens, above.
+	assert.strictEqual( source.indexOf( 'var nameHelp' ), -1, 'no help behind an icon' );
 	[ '#', '<', '>', '[', ']', '|', '{', '}', ':', '/' ].forEach( function ( c ) {
 		assert.strictEqual( lib.sanitizeTitle( 'A' + c + 'B.jpg' ), 'A B.jpg',
 			'and what it says of ' + c + ' is what the box does' );
@@ -3453,15 +3461,17 @@ t( 'a hash typed into the name box is explained, not silently eaten', function (
 t( 'copying has one door, the row, and nothing copies from a file on Commons', function () {
 	// It was three doors, and which files got written to depended on which one
 	// you came through: the row button meant downwards, one menu entry meant
-	// "the first ticked file onto the rest", and a third meant "a file on
+	// "the first selected file onto the rest", and a third meant "a file on
 	// Commons onto the ticked ones". Then one door, the row, with "Copy from"
 	// asked inside. Asked on 2026-10-23: from a row the answer is that row,
 	// so the question went, and the file on Commons came back as a button of
 	// its own. Asked on 2026-10-24: that button is not wanted either.
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
-	assert.ok( !/data: 'copyCommons'/.test( source ) && !/data: 'copy'/.test( source ),
-		'neither copy lives in the selection menu' );
+	assert.ok( !/data: 'copyCommons'/.test( source ) &&
+		( source.match( /data: 'copy'/g ) || [] ).length === 1 &&
+		/data: 'copy', label: 'Copy to other files…'/.test( source ),
+		'neither copy lives in the selection menu, and the row\'s own menu is the door' );
 	assert.ok( source.indexOf( 'copyCommonsButton' ) === -1 &&
 		source.indexOf( 'copyFromCommonsButton' ) === -1 &&
 		source.indexOf( 'dlg.copyButton' ) === -1,
@@ -3480,7 +3490,7 @@ t( 'copying has one door, the row, and nothing copies from a file on Commons', f
 
 t( 'the copy panel refuses nothing at the door', function () {
 	// Both old refusals stopped the panel from opening at all. The last row in
-	// the list can still copy onto the ticked files, so that is no reason to
+	// the list can still copy onto the selected files, so that is no reason to
 	// refuse, and a row with nothing to copy has no button to open it with.
 	// What is missing is said inside, where it can be fixed.
 	var source = fs.readFileSync(
@@ -3500,7 +3510,7 @@ t( 'the copy panel refuses nothing at the door', function () {
 } );
 
 t( 'the row the panel copies from is never one of the files it writes to', function () {
-	// Copying onto the ticked files is new, and the file the panel was opened
+	// Copying onto the selected files is new, and the file the panel was opened
 	// on may well be ticked itself. It is the source, and writing its own
 	// metadata back over it is a no-op that makes the count above the panel a
 	// lie, so it is left out.
@@ -3582,14 +3592,14 @@ t( 'the numbering sentence and the numbering box say the same thing', function (
 		source.indexOf( 'CopyPanel.prototype.savePreset' ) );
 	assert.ok( /this\.nameSeries\.isSelected\(\)/.test( labels ),
 		'the note reads the box instead of assuming it' );
-	assert.ok( /worth ticking/.test( labels ),
+	assert.ok( /worth choosing/.test( labels ),
 		'and has something true to say when the box is empty' );
 	assert.ok( /nameSeriesField\.setNotices\(/.test( labels ),
 		'and it hangs off that box rather than trailing a sentence about ' +
 			'something else' );
 } );
 
-t( 'no ticked file is given up to be the source of a copy', function () {
+t( 'no selected file is given up to be the source of a copy', function () {
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	var plan = source.slice( source.indexOf( 'CopyPanel.prototype.plan =' ),
@@ -3619,7 +3629,7 @@ t( 'a described row is what the panel copies from', function () {
 	h.panel.labelTargets();
 	h.panel.refreshLabels();
 	assert.deepStrictEqual( [ h.panel.plan().source, h.panel.apply.label,
-		h.panel.ontoField.notices ], [ jobs[ 0 ], 'Copy onto 2 files below it', [] ],
+		h.panel.ontoField.notices ], [ jobs[ 0 ], 'Copy to 2 files', [] ],
 	'this file, described, is the source' );
 } );
 
@@ -3944,10 +3954,12 @@ t( 'a file with nothing to copy has no copy button after a reload, whatever the 
 			'var dlg = { $presets: { data: function () {}, hide: function () {} },',
 			'    $presetsSetup: { data: function () {} }, $licenses: { data: function () {} } };',
 			'function Row( job ) {',
+			'    var copy = { shown: true, toggle: function ( on ) { this.shown = on; } };',
 			'    this.job = job;',
-			'    this.copyDown = { shown: true, $element: { attr: function () {} },',
-			'        toggle: function ( on ) { this.shown = on; },',
-			'        setLabel: function () {}, setTitle: function () {} };',
+			'    this.copyToOthers = { shown: true, toggle: function ( on ) { this.shown = on; },',
+			'        setTitle: function () {} };',
+			'    this.menu = { getMenu: function () { return { findItemFromData: function () {',
+			'        return copy; } }; } };',
 			'}',
 			'Row.prototype.refreshPresetTag = function () {};',
 			source.slice( source.indexOf( '\tRow.prototype.refreshCopyDown =' ),
@@ -3960,7 +3972,7 @@ t( 'a file with nothing to copy has no copy button after a reload, whatever the 
 		} );
 		function buttons() {
 			return list.map( function ( job ) {
-				return screen.rows[ job.id ].copyDown.shown;
+				return screen.rows[ job.id ].copyToOthers.shown;
 			} );
 		}
 		judge.read( false, false, [] );      // the list is shown, the presets are read
@@ -4488,7 +4500,7 @@ t( 'a clash is only overridable when it is not with our own batch', function () 
 		'ignorewarnings must not let a batch overwrite itself' );
 
 	var force = source.slice( source.indexOf( 'this.force.toggle(' ),
-		source.indexOf( 'this.remove.toggle(' ) );
+		source.indexOf( '\t\t// A published file has nothing left to edit, so its form is not' ) );
 	assert.ok( /job\.nameTaken && !job\.nameClash && !job\.ignorewarnings/.test( force ),
 		'a file held before it was ever sent still needs the way out on screen' );
 } );
@@ -4596,7 +4608,7 @@ t( 'a batch that nothing can start is not called ready to upload', function () {
 	var bare = batch( 2 );
 	bare.jobs[ 1 ].meta.licence = '';
 	assert.strictEqual( summaryLine( bare.jobs, bare.blobs ),
-		'2 files · 1 still needs a licence' );
+		'2 files · 1 needs a licence' );
 	bare.jobs[ 1 ].meta.raw = '== a page written by hand ==';
 	assert.strictEqual( summaryLine( bare.jobs, bare.blobs ), '2 files · ready to upload',
 		'a page written by hand carries its own licence' );
@@ -4617,10 +4629,10 @@ t( 'a batch that nothing can start is not called ready to upload', function () {
 	mixed.jobs[ 5 ].meta.licence = '';
 	assert.strictEqual( summaryLine( mixed.jobs, mixed.blobs ),
 		'6 files · 1 waiting to be published · 1 needs attention · ' +
-		'1 still needs a description · 1 needs to be picked again · ' +
+		'1 needs a description · 1 needs to be picked again · ' +
 		'1 held until its name changes · 1 would be refused by Commons' );
 	assert.strictEqual( lib.summaryText( { total: 2, refused: 2, unlicensed: 1 } ),
-		'2 files · 2 would be refused by Commons · 1 still needs a licence' );
+		'2 files · 2 would be refused by Commons · 1 needs a licence' );
 } );
 
 t( 'files held for a language with no template, or for the settings page, are not ready to upload',
@@ -4682,7 +4694,7 @@ t( 'a file sent ahead of time without a description still says it needs one', fu
 		ten.push( file( 'f' + i, 'stashed' ) );
 		bound[ 'f' + i ] = true;
 	}
-	assert.strictEqual( summaryLine( ten, bound ), '10 files · 10 still need a description',
+	assert.strictEqual( summaryLine( ten, bound ), '10 files · 10 need a description',
 		'THE BUG: it said "10 waiting to be published"' );
 
 	// Each file said once, under the one thing it waits for, so the clauses
@@ -4706,7 +4718,7 @@ t( 'a file sent ahead of time without a description still says it needs one', fu
 	} );
 	assert.strictEqual( summaryLine( list, all, { sending: true, going: true } ),
 		'9 files · 2 uploading · 1 waiting to be published · 1 needs attention · ' +
-		'3 still need a description · 1 would be refused by Commons',
+		'3 need a description · 1 would be refused by Commons',
 		'one being sent ahead of time is counted as needing a description, one ' +
 		'whose publish is going up is not, and a page written by hand is described' );
 
@@ -4729,7 +4741,7 @@ t( 'a file sent ahead of time without a description still says it needs one', fu
 	// 2026, which counted the same words in five places on a fresh batch.
 	assert.deepStrictEqual( [ h.dialog.summary.label, h.dialog.startButton.title,
 		h.dialog.notice.shown ],
-	[ '10 files · 10 still need a description',
+	[ '10 files · 10 need a description',
 		'A file needs a description before it can be sent', false ],
 	'THE BUG: Publish said nothing was ready, and nothing said why' );
 
@@ -6669,7 +6681,7 @@ t( 'the summary reports the problems it has', function () {
 		error: 1, undescribed: 4, unbound: 0 } );
 	// Singular and plural now agree per clause, not only on the total.
 	assert.strictEqual( busy, '12 files · 3 published · 2 uploading · ' +
-		'1 waiting to be published · 1 needs attention · 4 still need a description' );
+		'1 waiting to be published · 1 needs attention · 4 need a description' );
 	assert.ok( busy.indexOf( 'waiting to be selected' ) === -1 );
 } );
 
@@ -6702,12 +6714,12 @@ t( 'every clause agrees in number', function () {
 	var one = lib.summaryText( { total: 1, done: 0, inFlight: 0, stashed: 0,
 		error: 1, undescribed: 1, unbound: 1 } );
 	assert.ok( one.indexOf( '1 needs attention' ) !== -1, one );
-	assert.ok( one.indexOf( '1 still needs a description' ) !== -1, one );
+	assert.ok( one.indexOf( '1 needs a description' ) !== -1, one );
 	assert.ok( one.indexOf( '1 needs to be picked again' ) !== -1, one );
 	var two = lib.summaryText( { total: 2, done: 0, inFlight: 0, stashed: 0,
 		error: 2, undescribed: 2, unbound: 2 } );
 	assert.ok( two.indexOf( '2 need attention' ) !== -1, two );
-	assert.ok( two.indexOf( '2 still need a description' ) !== -1, two );
+	assert.ok( two.indexOf( '2 need a description' ) !== -1, two );
 } );
 
 /* ------------------------------------------------- resume without truncating */
@@ -8474,6 +8486,9 @@ function logHarness( settings ) {
 			assert.strictEqual( what, ':visible' );
 			return visible( b );
 		};
+		b.offset = function () {
+			return { top: 300 };
+		};
 		return b;
 	}
 	var dom = logPanelDom(),
@@ -8488,10 +8503,15 @@ function logHarness( settings ) {
 			setupButton: { setLabel: function () {}, setIcon: function () {},
 				$element: { find: function () {
 					return { attr: function () {} };
-				} } }
+				} } },
+			// The page, which the screen switch scrolls.
+			window: { pageYOffset: 0, scrolledTo: [], scrollTo: function ( x, y ) {
+				dialog.window.scrolledTo.push( y );
+			} }
 		};
 	var env = new Function( 'dialog', 'settings', [
 		'var dlg = dialog, jobs = [], rows = {}, keepBytesWanted = null,',
+		'    window = dialog.window,',
 		'    settingsUnread = false, storageFull = false,',
 		'    document = { documentElement: {},',
 		'        createTextNode: function ( text ) { return { text: text }; } },',
@@ -8545,6 +8565,25 @@ function logHarness( settings ) {
 	};
 	return env;
 }
+
+t( 'Settings opens at its top, and the way back finds the file it was left at', function () {
+	// Found in the browser on 29 November 2026. Settings is one long column
+	// since that day, and opened from far down the list it showed its last
+	// section. Its top is at 300 here.
+	var env = logHarness( lib.parseSettings( '{}' ) ),
+		win = env.dialog.window;
+	win.pageYOffset = 5000;
+	env.showScreen( 'settings' );
+	assert.deepStrictEqual( win.scrolledTo, [ 300 ], 'THE BUG: Settings opened at its foot' );
+	win.pageYOffset = 900;
+	env.showScreen( 'queue' );
+	assert.deepStrictEqual( win.scrolledTo, [ 300, 5000 ], 'and the list is back where it was' );
+	env.showScreen( 'queue' );
+	assert.strictEqual( win.scrolledTo.length, 2, 'a screen already up is not scrolled again' );
+	win.pageYOffset = 100;
+	env.showScreen( 'settings' );
+	assert.strictEqual( win.scrolledTo.length, 2, 'nor a top already in sight' );
+} );
 
 t( 'the log is on screen as soon as it is switched on, not after a reload', function () {
 	// Found 2026-10-23. Only applying the settings showed the panel or hid it,
@@ -8909,8 +8948,7 @@ t( 'both new display switches reach the Settings panel and come back',
 			source.indexOf( 'function scheduleSave' ) );
 		var bind = source.slice( source.indexOf( '[ themeInput, showLog' ),
 			source.indexOf( '[ themeInput, showLog' ) + 400 );
-		[ [ 'showAllFields', 'settings.showAllFields' ],
-			[ 'reuseCats', 'settings.reuseCategories' ],
+		[ [ 'reuseCats', 'settings.reuseCategories' ],
 			[ 'sortLangs', 'settings.sortLanguages' ],
 			[ 'captionsBox', 'settings.writeCaptions' ],
 			[ 'depictsBox', 'settings.showDepicts' ]
@@ -8922,62 +8960,93 @@ t( 'both new display switches reach the Settings panel and come back',
 			pair[ 0 ] + ' is read back out of the form' );
 			assert.ok( bind.indexOf( pair[ 0 ] ) !== -1,
 				pair[ 0 ] + ' is bound to change, or nothing would save it' );
-			assert.ok( source.indexOf( 'new OO.ui.FieldLayout( ' + pair[ 0 ] ) !== -1,
+			assert.ok( source.indexOf( 'settingField( ' + pair[ 0 ] ) !== -1,
 				pair[ 0 ] + ' is actually on the screen' );
 		} );
 		// The fill happens inside the guard that exists because setting a
 		// widget fires change and every handler writes the whole form back.
-		assert.ok( fill.indexOf( 'filling = true' ) < fill.indexOf( 'showAllFields.setSelected' ),
+		assert.ok( fill.indexOf( 'filling = true' ) < fill.indexOf( 'reuseCats.setSelected' ),
 			'filled inside the guard, not before it' );
 	} );
 
-t( 'the extra fields are a preference, shared by every row and remembered',
+t( 'More fields opens one form, and the next form opens the way it was left',
 	function () {
 		// RoyZuo kept reaching the middle of a batch before remembering that
 		// "Other information", where {{Personality rights}} goes, was behind a
-		// toggle he had to press again on every row.
+		// toggle he had to press again on every row. Until 29 November 2026 a
+		// press therefore opened every form and wrote showAllFields to a page
+		// on Commons. Now it opens that form, writes nothing to Commons, and the
+		// next form opens the way the last one was left, in this browser.
 		var source = fs.readFileSync(
 			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
-		var vis = source.slice( source.indexOf( 'Row.prototype.applyVisibility' ),
-			source.indexOf( 'Row.prototype.refreshPresetTag' ) );
-		assert.ok( /this\.\$moreBox\.toggle\( !!settings\.showAllFields \)/.test( vis ),
-			'every open row reads the one answer' );
-		// Anchored on the widget, not on its label. The label named a screen
-		// that had been merged into the presets, which is the reported failure
-		// this test grew out of, so it was never a safe thing to anchor on.
-		var toggleAt = source.indexOf( 'var moreToggle = new OO.ui.ButtonWidget' ),
-			toggle = source.slice( toggleAt,
-				source.indexOf( 'this.moreToggle = moreToggle', toggleAt ) );
-		assert.ok( toggle.length > 400, 'the slice must still hold the handler' );
-		assert.ok( /settings\.showAllFields = !settings\.showAllFields/.test( toggle ),
-			'the row toggle sets the preference rather than one div' );
-		assert.ok( /scheduleSettingsSave\(\)/.test( toggle ) &&
-			/saveSettingsSoon\(\)/.test( toggle ),
-			'and it is written down a moment later, through the panel\'s own ' +
-			'timer when there is one, so a toggle and a settings edit in the ' +
-			'same two seconds are one write and not two racing' );
-		assert.ok( /syncFieldsBox\(\)/.test( toggle ),
-			'the checkbox in Settings is filled once, so it has to be told' );
-		// Comments stripped: the reason the whole panel is NOT refilled is
-		// written in this handler and would satisfy a plain grep for it.
-		var toggleCode = toggle.split( '\n' ).map( function ( line ) {
-			return line.replace( /\/\/.*$/, '' );
-		} ).join( '\n' );
-		assert.ok( !/fillSettingsForm\(\)/.test( toggleCode ),
-			'but ONE box, not the whole panel, which redraws the licence ' +
-			'list and throws away a licence being edited' );
-		// And that narrow refresh has to be under the same guard as the rest
-		// of the filling, or setting the box writes the whole form back.
-		var sync = source.slice( source.indexOf( 'dlg.syncFieldsBox = function' ),
-			source.indexOf( 'dlg.syncFieldsBox = function' ) + 320 );
-		assert.ok( /filling = true;[\s\S]{0,160}showAllFields\.setSelected/.test( sync ) &&
-			/finally \{[\s\S]{0,60}filling = false/.test( sync ),
-			'guarded, and released even if setting the box throws' );
-		// rebuildForm must not restore a remembered state over the preference.
-		var rebuild = source.slice( source.indexOf( 'Row.prototype.rebuildForm' ),
-			source.indexOf( 'Row.prototype.rebuildForm' ) + 900 );
-		assert.ok( !/openSections\.more/.test( rebuild ),
-			'one authority for the extra fields, not two' );
+		function between( from, to ) {
+			var a = source.indexOf( from ),
+				b = source.indexOf( to, a );
+			assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+			return source.slice( a, b );
+		}
+		var toggle = between( 'var moreToggle = new OO.ui.ButtonWidget',
+			'this.moreToggle = moreToggle' );
+		assert.ok( /label: 'More fields'/.test( toggle ) && !/setLabel/.test( toggle ),
+			'one label, open or closed' );
+		assert.ok( /row\.setMoreOpen\( !row\.moreOpen \);\s*rememberMoreFields\( row\.moreOpen \);/
+			.test( toggle ), 'this form, and remembered for the next' );
+		assert.ok( !/showAllFields|applySettings|scheduleSettingsSave|saveSettingsSoon/.test( toggle ),
+			'THE BUG: one press opened every form and edited a page on Commons' );
+		assert.ok( /'aria-expanded'/.test( toggle ) && /'aria-controls': moreId/.test( toggle ),
+			'and it says whether it is open, and what it opens' );
+		// The memory, run.
+		var code = between( '\tvar MORE_FIELDS_KEY', '\t/**\n\t * A page that says the file is your own work' );
+		function memory( settingsNow, store ) {
+			return new Function( 'window', 'settings', code +
+				'\nreturn { wanted: moreFieldsWanted, remember: rememberMoreFields };' )(
+				{ localStorage: store }, settingsNow );
+		}
+		var kept = {},
+			store = {
+				getItem: function ( key ) {
+					return key in kept ? kept[ key ] : null;
+				},
+				setItem: function ( key, value ) {
+					kept[ key ] = String( value );
+				}
+			};
+		assert.strictEqual( memory( null, store ).wanted(), false, 'closed until asked for' );
+		assert.strictEqual( memory( { showAllFields: true }, store ).wanted(), true,
+			'the old setting answers for somebody who has not pressed it since' );
+		memory( null, store ).remember( true );
+		assert.strictEqual( memory( null, store ).wanted(), true,
+			'the next form opens the way the last was left' );
+		memory( null, store ).remember( false );
+		assert.strictEqual( memory( { showAllFields: true }, store ).wanted(), false,
+			'and a press since outranks the old setting' );
+		var refused = {
+			getItem: function () {
+				throw new Error( 'blocked' );
+			},
+			setItem: function () {
+				throw new Error( 'blocked' );
+			}
+		};
+		assert.doesNotThrow( function () {
+			memory( null, refused ).remember( true );
+		}, 'storage the browser refuses is not an error' );
+		assert.strictEqual( memory( null, refused ).wanted(), false );
+		// No row opens every form any more.
+		var vis = between( 'Row.prototype.applyVisibility', 'Row.prototype.refreshPresetTag' );
+		assert.ok( !/showAllFields/.test( vis ) && !/\$moreBox\.toggle/.test( vis ),
+			'one authority, the form itself' );
+		// A form built again keeps its own state, and a problem behind the
+		// button opens it.
+		var built = between( '\t\t// A form built again, for another template say',
+			'\t\tvar moreId = ' );
+		assert.ok( /if \( this\.moreOpen === undefined \) \{\s*this\.moreOpen = moreFieldsWanted\(\);/
+			.test( built ) && /this\.moreOpen = this\.moreOpen \|\| hiddenFieldProblem\( job \);/
+			.test( built ), 'its own state through a rebuild' );
+		var expand = between( '\tRow.prototype.setExpanded = function ( expanded ) {',
+			'\tRow.prototype.drawCaptions = function () {' );
+		assert.ok( /if \( expanded && this\.built && !this\.moreOpen && hiddenFieldProblem\( this\.job \) \) \{\s*this\.setMoreOpen\( true \);/
+			.test( expand ), 'a problem behind it opens it as the form opens' );
 	} );
 
 t( 'a licence with no label is labelled by its own name', function () {
@@ -9366,7 +9435,8 @@ t( 'clearing the box to type in it is not the language changing', function () {
 
 	assert.ok( /entry\.lang\.onRealChange\( readDescriptions \)/.test( source ),
 		'the description rows write into the file, so they use it' );
-	assert.ok( /langInput\.onRealChange\( readSettingsForm \)/.test( source ),
+	assert.ok( /langInput\.onRealChange\( function \(\) \{\s*changedField = fieldOf\( langInput \);\s*readSettingsForm\(\);/
+		.test( source ),
 		'and so does Settings, which posts an edit to Commons' );
 	assert.ok( !/langInput\s*\n?\s*\]\s*\n?\s*\.forEach/.test( source ),
 		'langInput must not also be in the list that binds change blindly' );
@@ -11085,6 +11155,8 @@ t( 'a form open when its file is published can be folded, and not typed into',
 				'var settings = null;',
 				// The button above the list, which these rows do not have.
 				'function refreshCollapseAll() {}',
+				// Nothing behind More fields needs the user in these rows.
+				'function hiddenFieldProblem() { return false; }',
 				'function Row( job ) {',
 				'    var row = this;',
 				'    this.job = job;',
@@ -11095,7 +11167,7 @@ t( 'a form open when its file is published can be folded, and not typed into',
 				'    this.$moreBox = part();',
 				'    this.codePanel = { $element: part() };',
 				cut( '\t\tthis.toggle = new OO.ui.ButtonWidget( {',
-					'\t\t// Sitting between "edit" and "remove"' ),
+					'\t\t// The same rescue, offered in the row that is complaining.' ),
 				'}',
 				cut( '\tRow.prototype.applyVisibility = function () {',
 					'\tRow.prototype.refreshPresetTag = function () {' ),
@@ -11279,7 +11351,7 @@ t( 'an edit that lets a stopped file go redraws its row, and the log says it onc
 
 t( 'the cure for a refused name is offered where the problem is', function () {
 	// It used to be a second button on the bar, beside the one that names the
-	// ticked files, which ticked the refused ones and opened that same panel.
+	// selected files, which ticked the refused ones and opened that same panel.
 	// Reported live on 2026-09-29: with files ticked, two buttons side by side,
 	// both blue, both an edit icon, both starting with "Name", and one of them
 	// naming nothing. It is gone; the cure lives in the shared banner, next to
@@ -11303,7 +11375,7 @@ t( 'the cure for a refused name is offered where the problem is', function () {
 	assert.ok( /mw\.notify/.test( fn ),
 		'and says so: changing a selection silently is not fair' );
 	// And only where the control reads the selection. "Find them in a folder"
-	// used to tick the files and open the NAMING panel, saying "type one title
+	// used to select the files and open the NAMING panel, saying "type one title
 	// for them", so the button promised a folder and asked for a title.
 	assert.ok( /if \( fix\.ticks \) \{/.test( fn ),
 		'ticking is a property of the remedy, not of every remedy' );
@@ -11338,8 +11410,8 @@ t( 'the numbering is ticked from the selection, not from a plan made too early',
 
 t( 'the numbering is ticked from the destination the panel settles on', function () {
 	// Found 2026-10-23. Opening counted the refused names over the files below
-	// the row, and only then moved to the ticked files when there were none
-	// below. So the copy arrow on the last row, with three ticked files whose
+	// the row, and only then moved to the selected files when there were none
+	// below. So the copy arrow on the last row, with three selected files whose
 	// names Commons refuses, counted nothing, left "Name, numbered" unticked
 	// and said nothing about it, and Copy left the three names refused.
 	function file( id, refused ) {
@@ -12388,7 +12460,7 @@ t( 'one problem holding up many files says itself once', function () {
 	// something of its own to add is not the same line and keeps its sentence.
 	var rowAt = source.indexOf( 'var shared = line && lineCounts' ),
 		row = source.slice( rowAt,
-			source.indexOf( 'if ( job.deletedBefore ||', rowAt ) );
+			source.indexOf( 'if ( this.expanded && ( job.deletedBefore ||', rowAt ) );
 	assert.ok( row.length > 600 && row.length < 3000,
 		'the slice must still hold the rendering and nothing else' );
 	assert.ok( /lineCounts\[ line \] >= SHARED_CAUSE_MIN/.test( row ) );
@@ -12398,9 +12470,9 @@ t( 'one problem holding up many files says itself once', function () {
 	// The row NEVER goes silent. NN/g guideline 8 and the GOV.UK error summary
 	// both forbid the summary being the only indication, because people arrive
 	// at a row by scrolling or by filtering.
-	assert.ok( /\.text\( shared \? shared\.label : line \)/.test( row ),
-		'it names the cause instead of explaining it' );
-	assert.ok( /\.attr\( 'title', shared \? line : null \)/.test( row ),
+	assert.ok( /\.text\( shared \? shared\.label : brief\.join\( ' · ' \) \)/.test( row ),
+		'it names the cause, and otherwise says each note in a few words' );
+	assert.ok( /\.attr\( 'title', line \|\| null \)/.test( row ),
 		'and the sentence stays reachable on the row' );
 	// A word, not a colour: WCAG 1.4.1.
 	assert.ok( /cbu-note-short\{font-style/.test( source ) &&
@@ -12477,7 +12549,7 @@ t( 'one problem holding up many files says itself once', function () {
 	// put its panel away: this press is for the panel, open or not.
 	assert.ok( /dialog\[ fix\.button \]\.emit\( 'click', true \)/.test( source ),
 		'the group presses the control that already exists' );
-	// The naming panel acts on the ticked files, so those remedies tick the
+	// The naming panel acts on the selected files, so those remedies tick the
 	// files of the cause first; finding a folder does not read the selection.
 	// This was `fits: key === 'name'`, which delegated to a second naming
 	// button on the bar that ticked the refused files itself. That button is
@@ -12486,7 +12558,7 @@ t( 'one problem holding up many files says itself once', function () {
 	assert.ok( /ticks: true/.test( rem ) && /if \( fix\.ticks \)/.test( source ),
 		'a remedy whose control reads the selection ticks its own files' );
 	assert.ok( !/fits/.test( rem ), 'and nothing delegates to a second button' );
-	assert.ok( /Ticked ' \+ plural\( mine\.length, 'file' \)/.test( source ),
+	assert.ok( /Selected ' \+ plural\( mine\.length, 'file' \)/.test( source ),
 		'and says so, since changing a selection under somebody has to be told' );
 } );
 
@@ -12557,6 +12629,12 @@ function causesHarness( state ) {
 		};
 		node.append = function () {
 			node.appended = node.appended.concat( [].slice.call( arguments ) );
+			return node;
+		};
+		// As jQuery's, the text and the children both go.
+		node.empty = function () {
+			node.appended = [];
+			node.textValue = '';
 			return node;
 		};
 		node.find = function ( selector ) {
@@ -12650,6 +12728,10 @@ function causesHarness( state ) {
 		'function stopWanted() { return false; }',
 		'function goingUp() { return false; }',
 		'function holdFiles() { return 0; }',
+		// What the menu of a row asks, see refreshMenu(). Before the cuts, so
+		// that a cut holding the real one wins.
+		'function applicablePresets() { return []; }',
+		'function metaWritable() { return true; }',
 		'function hasCopyableMeta( meta, given ) { return lib.hasCopyableMeta( meta, given ); }',
 		'function markHeldBack() {}',
 		'function eligibleSoon( job ) { return !!job.ok; }',
@@ -12697,6 +12779,9 @@ function causesHarness( state ) {
 		'        "locate", "copyDown", "saveCaptions", "hold" ].forEach( function ( name ) {',
 		'        row[ name ] = env.widget(); } );',
 		'    row.$notes = env.el();',
+		'    var items = {};',
+		'    row.menu = { getMenu: function () { return { findItemFromData: function ( data ) {',
+		'        return items[ data ] || ( items[ data ] = env.widget() ); } }; } };',
 		'    rows[ job.id ] = row; } );',
 		'function setState( job, to ) {',
 		'    job.state = to;',
@@ -12882,13 +12967,13 @@ t( 'a row names a shared problem exactly while four rows say it, and says it aga
 		assert.deepStrictEqual( [ stopped.drawn, h.shows( 'p4' ).short ], [ [ 'p4' ], true ],
 			'a row is drawn again only when its count crosses the line' );
 
-		// Two taken away, and the three left say it in full again, as the bar
-		// stops carrying it.
+		// Two taken away, and the three left say it themselves again, in a few
+		// words, as the bar stops carrying it.
 		h.removeJobs( [ files[ 0 ] ], 'Plaza 0.jpg' );
 		h.removeJobs( [ files[ 1 ] ], 'Plaza 1.jpg' );
 		assert.deepStrictEqual( [ 'p2', 'p3', 'p4' ].map( h.shows ).concat( [ h.bar() ] ),
 			[ 'p2', 'p3', 'p4' ].map( function () {
-				return { text: why, short: false, describedBy: null };
+				return { text: lib.briefNote( why ), short: false, describedBy: null };
 			} ).concat( [ '3 files stopped: 3 stopped for another reason, written on the row.' ] ),
 			'THE BUG: they kept "Stopped", pointing at a bar that no longer said why' );
 
@@ -12908,7 +12993,7 @@ t( 'a row names a shared problem exactly while four rows say it, and says it aga
 			r.setState( retried.jobs[ i ], 'new' );
 		} );
 		assert.deepStrictEqual( [ r.shows( 'p2' ), r.shows( 'p0' ).text ],
-			[ { text: why, short: false, describedBy: null }, '' ],
+			[ { text: lib.briefNote( why ), short: false, describedBy: null }, '' ],
 			'and three left after two Retries say it in full' );
 	} );
 
@@ -14496,7 +14581,7 @@ function nearbyHarness( settings ) {
 		'Row.prototype.refreshStatus = function () {};',
 		'Row.prototype.rebuildForm = function () { build( this ); };',
 		// What the bins ask of a row, the real one. These rows draw no menus.
-		cut( '\tRow.prototype.dropMenus = function () {',
+		cut( '\tRow.prototype.dropMenus = function ( gone ) {',
 			'\t/**\n\t * Offer the mirrored coordinates' ),
 		// What buildForm does to the strip, the reset at its top included.
 		'function build( row ) { var job = row.job; ( function () {',
@@ -14511,7 +14596,7 @@ function nearbyHarness( settings ) {
 		cut( '\tfunction tidySoon() {',
 			'\t/** Everything the settings decide about what is on screen. */' ),
 		cut( '\tfunction metaWritable( job ) {',
-			'\t/** The ticked files that can still be written to. */' ),
+			'\t/** The selected files that can still be written to. */' ),
 		cut( '\tRow.prototype.updateNearbyVisibility = function () {',
 			'\t/**\n\t * Lay the EXIF section out again' ),
 		cut( '\tRow.prototype.checkHemisphere = function () {',
@@ -14810,31 +14895,27 @@ t( 'how many hashes were typed is how many digits the number gets', function () 
 		'Wien 01.jpg', 'and one file numbered 01 is a set that will grow' );
 } );
 
-t( 'the pattern box shows an example the tool actually produces', function () {
-	// It shipped advertising 'Wien ## 2023-12-14' while Apply passed the typed
-	// pattern through seriesBase(), whose [\s_-]*\d+$ eats the day off an ISO
-	// date: the preview promised Wien 01 2023-12-14.jpg and the batch came out
-	// Wien 01 2023-12.jpg. Found by two independent readings on 2026-09-28.
-	// Nothing had ever asserted the placeholder, so reverting it left the suite
-	// green.
+t( 'the rule under the New name box is the rule the tool follows', function () {
+	// It shipped advertising 'Wien ## 2023-12-14' in a placeholder while Apply
+	// passed the typed pattern through seriesBase(), whose [\s_-]*\d+$ eats the
+	// day off an ISO date: the preview promised Wien 01 2023-12-14.jpg and the
+	// batch came out Wien 01 2023-12.jpg. Found by two independent readings on
+	// 2026-09-28. Since 29 November 2026 the rule is a line under the box.
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
-	var m = /placeholder: '([^']*)' \+\s*\n\s*'([^']*)'/.exec(
-		source.slice( source.indexOf( 'dlg.renameButton.on' ) ) );
-	assert.ok( m, 'the pattern box has a placeholder' );
-	var shown = m[ 1 ] + m[ 2 ],
-		example = /or (.+?) to place the number/.exec( shown );
-	assert.ok( example, 'and it shows an example: ' + shown );
-	// The example, through the SAME call the panel's preview makes and the SAME
-	// call Apply now makes. They cannot disagree any more, so one assertion
-	// covers both doors.
-	assert.strictEqual(
-		lib.nameFromPattern( example[ 1 ], 0, 12, 'jpg' ),
-		'Wien 01 2023-12-14.jpg',
-		'the name the box promises is the name it writes' );
-	assert.strictEqual(
-		lib.nameFromPattern( example[ 1 ], 11, 12, 'jpg' ),
-		'Wien 12 2023-12-14.jpg' );
+	var panel = source.slice( source.indexOf( "dlg.renameButton.on( 'click'" ),
+		source.indexOf( 'dlg.onlyProblems = new' ) );
+	assert.ok( /help: '## becomes 01, 02, 03\. Without it the number goes at the end\.',\s*helpInline: true/
+		.test( panel ), 'the rule is under the box, not in a placeholder' );
+	assert.ok( !/placeholder:/.test( panel ), 'which went away with the first letter' );
+	assert.deepStrictEqual( [ 0, 1, 2 ].map( function ( i ) {
+		return lib.nameFromPattern( 'Wien ##', i, 3, 'jpg' );
+	} ), [ 'Wien 01.jpg', 'Wien 02.jpg', 'Wien 03.jpg' ], '## becomes 01, 02, 03' );
+	assert.strictEqual( lib.nameFromPattern( 'Wien', 0, 12, 'jpg' ), 'Wien 01.jpg',
+		'and without it the number goes at the end' );
+	assert.deepStrictEqual( [ lib.nameFromPattern( 'Wien ## 2023-12-14', 0, 12, 'jpg' ),
+		lib.nameFromPattern( 'Wien ## 2023-12-14', 11, 12, 'jpg' ) ],
+	[ 'Wien 01 2023-12-14.jpg', 'Wien 12 2023-12-14.jpg' ], 'THE BUG: a date kept whole' );
 	// A typed pattern is taken as given. seriesBase is for a FILENAME, and
 	// running it over a pattern is what dropped the date.
 	var number = source.slice( source.indexOf( 'function numberNames(' ),
@@ -14917,47 +14998,27 @@ t( 'the hash note goes when the form is rebuilt under it', function () {
 	'and a # that was never a counter gets told what to do instead' );
 } );
 
-t( 'the naming panel explains its pattern from an icon, and every example in it is true',
+t( 'the naming panel says its rule under the box, and what it says of names is true',
 	function () {
-		// Asked for on 1 November 2026, about the panel that says "Name 2 ticked
-		// files from one pattern": an icon beside the box that explains it in
-		// full, on pointing at it as well as on a click.
+		// Asked for on 1 November 2026 as an icon beside the box that explained
+		// it in full. Since 29 November 2026 the rule is a line under the box,
+		// called New name, and the long help is in the documentation.
 		var source = fs.readFileSync(
 			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
-		var at = source.indexOf( 'var patternHelp = ' ),
-			panel = source.slice( at, source.indexOf( '.cbu-copy-actions', at ) );
-		assert.ok( at !== -1 && /helpOnHover\( new OO\.ui\.FieldLayout\( input, \{ label: 'Pattern', align: 'top',\s*\n\s*help: patternHelp \} \), patternHelp \)/
-			.test( panel ), 'the Pattern box has the icon, readable on hover' );
-		var help = panel.replace( /'\s*\+\s*\n\s*'/g, '' );
-		assert.ok( /Wien over twelve files gives Wien 01\.jpg to Wien 12\.jpg/.test( help ) );
+		assert.ok( /new OO\.ui\.FieldLayout\( input, \{ label: 'New name', align: 'top',/.test( source ),
+			'the box says what goes in it' );
+		assert.strictEqual( source.indexOf( 'function helpOnHover' ), -1, 'no help behind an icon' );
 		assert.deepStrictEqual( [ lib.nameFromPattern( 'Wien', 0, 12, 'jpg' ),
 			lib.nameFromPattern( 'Wien', 11, 12, 'jpg' ) ], [ 'Wien 01.jpg', 'Wien 12.jpg' ],
 		'no # puts the number at the end' );
-		assert.ok( /Wien ### 2023-12-14 gives Wien 001 2023-12-14\.jpg/.test( help ) );
 		assert.strictEqual( lib.nameFromPattern( 'Wien ### 2023-12-14', 0, 12, 'jpg' ),
 			'Wien 001 2023-12-14.jpg', 'the # is where, and how many is the fewest digits' );
-		assert.ok( /A large set always gets the digits it needs to sort/.test( help ) );
-		assert.strictEqual( lib.nameFromPattern( 'Wien #', 0, 150, 'jpg' ), 'Wien 001.jpg' );
-		assert.ok( /Each file keeps its own extension, so there is no need to type one/.test( help ) );
-		assert.strictEqual( lib.nameFromPattern( 'Wien.jpg', 0, 2, 'mp4' ), 'Wien 1.mp4' );
-		assert.ok( /the files are unticked once they are named/.test( help ) &&
-			/releaseTicks\( selectedJobs\(\) \)/.test( source ), 'as they are' );
-
-		// And the helper itself, run: the text goes on the button OOUI titles.
-		var a = source.indexOf( '\tfunction helpOnHover( field, text ) {' ),
-			helpOnHover = new Function( source.slice( a,
-				source.indexOf( '\t/** The button that folds every row', a ) ) +
-				'return helpOnHover;' )(),
-			titled = null,
-			field = { $element: { find: function ( selector ) {
-				return { attr: function ( key, value ) {
-					if ( selector === '.oo-ui-fieldLayout-help .oo-ui-buttonElement-button' ) {
-						titled = [ key, value ];
-					}
-				} };
-			} } };
-		assert.strictEqual( helpOnHover( field, 'the text' ), field, 'it hands the field back' );
-		assert.deepStrictEqual( titled, [ 'title', 'the text' ] );
+		assert.strictEqual( lib.nameFromPattern( 'Wien #', 0, 150, 'jpg' ), 'Wien 001.jpg',
+			'a large set gets the digits it needs to sort' );
+		assert.strictEqual( lib.nameFromPattern( 'Wien.jpg', 0, 2, 'mp4' ), 'Wien 1.mp4',
+			'each file keeps its own extension' );
+		assert.ok( /releaseTicks\( selectedJobs\(\) \)/.test( source ),
+			'and the files are deselected once they are named' );
 	} );
 
 t( 'the result still goes through the title rules', function () {
@@ -15234,7 +15295,7 @@ function licenceListHarness( state ) {
 		cut( '\tfunction defaultPreset() {',
 			'\t/**\n\t * The presets there is any point in applying' ),
 		cut( '\tfunction saveSettingsOr( undo, done ) {',
-			'\t/**\n\t * Write the settings page a moment after the last change.' ),
+			'\t/**\n\t * Take the published files off the list' ),
 		cut( '\tfunction savePresetsOr( undo, done ) {', '\tfunction savePresets() {' ),
 		cut( '\tfunction makeDefault( preset ) {', '\t/**\n\t * Take the fields worth reusing' ),
 		cut( '\t\tfunction renderLicenses() {',
@@ -16828,10 +16889,13 @@ ta( 'a settings page that could not be read is not taken for the defaults', func
 			license: 'self|cc-by-sa-4.0', categories: [ 'Beetles' ] } } ],
 	blobs: { own: true } } );
 	rows.drawAll();
-	assert.ok( rows.shows( 'own' ).text.indexOf( 'Your settings page could not be read, ' +
+	// Closed, the row names it in a few words, and the sentence is its title
+	// and is said in full once the row is open. Since 29 November 2026.
+	assert.ok( rows.shows( 'own' ).text === 'Settings could not be read' &&
+		rows.rows.own.$notes.attrs.title.indexOf( 'Your settings page could not be read, ' +
 		'and it can say what the parameters of Template:Specimen are called, so this ' +
 		'one is held back rather than published with guessed ones. Reload the page ' +
-		'to try again' ) !== -1, 'the row says why it waits, not "' +
+		'to try again' ) !== -1, 'the row says why it waits: "' +
 		rows.shows( 'own' ).text + '"' );
 
 	// And Settings says what it is showing, before anything is changed there.
@@ -16944,7 +17008,7 @@ function ownPagesHarness( wiki ) {
 		cut( '\tfunction settingsPage() {',
 			'\t/**\n\t * Merge a stored settings object over the defaults' ),
 		cut( '\t/*\n\t * The revision of the settings page this tab read',
-			'\t/**\n\t * Write the settings page a moment after the last change.' ),
+			'\t/**\n\t * Take the published files off the list' ),
 		cut( '\tvar presets = [],', '\t/*\n\t * A preset gets a colour' ),
 		cut( '\tfunction presetPage() {', '\t/**\n\t * Read the presets page, surviving' ),
 		cut( '\tfunction loadPresets() {', '\t/**\n\t * Guarantee the one preset that must exist.' ),
@@ -17384,13 +17448,15 @@ ta( 'a preset change whose answer was lost is not called refused when the page h
 			var source = fs.readFileSync(
 				path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
 				a = source.indexOf( '\t\tfunction scheduleSave( now ) {' ),
-				b = source.indexOf( '\t\t[ themeInput, showLog, showAllFields,', a );
+				b = source.indexOf( '\t\t[ themeInput, showLog, reuseCats,', a );
 			assert.ok( a !== -1 && b > a, 'could not cut scheduleSave' );
 			function label( code ) {
 				var labels = [],
 					refused = jqDeferred();
 				new Function( 'labels', 'answer', 'UNANSWERED', [
-					'var settingsTimer = null,',
+					'var settingsTimer = null, changedField = null, savedTimer = null,',
+					'    settingsUnread = false,',
+					'    saveAgain = { toggle: function () {} },',
 					'    settingsSaved = { setLabel: function ( text ) { labels.push( text ); } };',
 					'function setTimeout( fn ) { fn(); }',
 					'function clearTimeout() {}',
@@ -17407,15 +17473,101 @@ ta( 'a preset change whose answer was lost is not called refused when the page h
 				} );
 			}
 			return label( lib.UNANSWERED ).then( function ( labels ) {
-				assert.deepStrictEqual( labels, [ 'Not saved yet…',
-					'Perhaps not saved: ' + lib.UNANSWERED ], 'not called a failure' );
+				assert.deepStrictEqual( labels, [ 'Perhaps not saved, Commons did not answer.' ],
+					'not called a failure' );
 				return label( 'protectedpage' );
 			} ).then( function ( labels ) {
-				assert.deepStrictEqual( labels, [ 'Not saved yet…',
-					'Could not save: protectedpage' ], 'while a refusal still is' );
+				assert.deepStrictEqual( labels, [ 'Not saved (protectedpage).' ],
+					'while a refusal still is' );
 			} );
 		} );
 	} );
+
+ta( 'one setting says Saved at a time, and a save clears what said Not saved', function () {
+	// Found in the browser on 29 November 2026. Each switch saves at once, and
+	// the second of two saves in a row put away the timer that took the first
+	// "Saved" off the screen, which then stayed there. A "Not saved" under one
+	// setting also stayed after a later save had written the whole page.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+		a = source.indexOf( '\t\tfunction scheduleSave( now ) {' ),
+		b = source.indexOf( '\t\t[ themeInput, showLog, reuseCats,', a );
+	assert.ok( a !== -1 && b > a, 'could not cut scheduleSave' );
+	function field( name ) {
+		return { name: name, success: [], errors: [],
+			setSuccess: function ( list ) {
+				this.success = list;
+			},
+			setErrors: function ( list ) {
+				this.errors = list;
+			} };
+	}
+	var captions = field( 'Captions' ),
+		depicts = field( 'Depicts' ),
+		timers = [],
+		answers = [];
+	var tops = [];
+	var env = new Function( 'fieldsByWidget', 'timers', 'answers', 'UNANSWERED', 'tops', [
+		'var settingsTimer = null, changedField = null, savedTimer = null, savedField = null,',
+		'    settingsUnread = false,',
+		'    saveAgain = { toggle: function ( on ) { tops.push( on ? "again" : "" ); } },',
+		'    settingsSaved = { setLabel: function () {} };',
+		// The save goes at once; the two seconds of "Saved" wait to be run.
+		'function setTimeout( fn, ms ) {',
+		'    if ( !ms ) { fn(); return 0; }',
+		'    timers.push( fn ); return timers.length; }',
+		'function clearTimeout( id ) { if ( id ) { timers[ id - 1 ] = null; } }',
+		'function saveSettings() { return answers.shift(); }',
+		source.slice( a, b ),
+		'return { save: function ( f ) { changedField = f; scheduleSave( true ); },',
+		'    unread: function () { settingsUnread = true; } };'
+	].join( '\n' ) )( [ { field: captions }, { field: depicts } ], timers, answers,
+		lib.UNANSWERED, tops );
+	function runTimers() {
+		timers.splice( 0 ).forEach( function ( fn ) {
+			if ( fn ) {
+				fn();
+			}
+		} );
+	}
+	answers.push( Promise.resolve(), Promise.resolve() );
+	env.save( captions );
+	return Promise.resolve().then( function () {
+		env.save( depicts );
+		return Promise.resolve();
+	} ).then( function () {
+		assert.deepStrictEqual( [ captions.success, depicts.success ], [ [], [ 'Saved' ] ],
+			'THE BUG: the first Saved stayed beside the second' );
+		runTimers();
+		assert.deepStrictEqual( [ captions.success, depicts.success ], [ [], [] ],
+			'and both go once the second has been read' );
+		answers.push( Promise.reject( 'protectedpage' ) );
+		env.save( captions );
+		return new Promise( function ( done ) {
+			setTimeout( done, 0 );
+		} );
+	} ).then( function () {
+		assert.deepStrictEqual( captions.errors, [ 'Not saved (protectedpage).' ] );
+		answers.push( Promise.resolve() );
+		env.save( depicts );
+		return Promise.resolve();
+	} ).then( function () {
+		assert.deepStrictEqual( [ captions.errors, depicts.success ], [ [], [ 'Saved' ] ],
+			'THE BUG: Not saved stayed under a setting the later save wrote' );
+		// A page that could not be read is never written from this tab, so
+		// there is nothing to try again. Found in review on 29 November 2026.
+		tops.length = 0;
+		env.unread();
+		answers.push( Promise.reject( 'the settings page could not be read' ) );
+		env.save( captions );
+		return new Promise( function ( done ) {
+			setTimeout( done, 0 );
+		} );
+	} ).then( function () {
+		assert.deepStrictEqual( tops, [], 'THE BUG: Save again, which could never work' );
+		assert.ok( /could not be read/.test( captions.errors[ 0 ] ), 'the setting still says so' );
+	} );
+} );
 
 t( 'with no preset to apply the toolbar does not offer an empty list of them', function () {
 	// Asked on 2026-10-23: with no presets, why is an empty list of them
@@ -17445,7 +17597,7 @@ t( 'with no preset to apply the toolbar does not offer an empty list of them', f
 			this.shown = on;
 		} }, $presets: panel(), $presetsSetup: panel(), $licenses: panel() };
 	var refresh = new Function( 'state', 'dlg', [
-		'var presets = state.presets, rows = {};',
+		'var presets = state.presets, rows = {}, jobs = state.jobs || [ { id: "x" } ];',
 		'function renderPresets() {}',
 		'function renderLicenses() {}',
 		cut( '\tfunction applicablePresets() {', '\t/**\n\t * Move the default flag' ),
@@ -17655,8 +17807,12 @@ t( 'presets are applied beside the files and managed in Settings', function () {
 	// more thing to read past: making a preset was reachable from a described
 	// file and from Settings, and from neither of them when what you had in
 	// front of you was this panel telling you that you have none.
-	assert.strictEqual( ( bar.match( /new OO\.ui\.ButtonWidget/g ) || [] ).length, 2,
-		'the bar holds the one that closes it and the one that adds a preset' );
+	// Three since 29 November 2026: the way to where presets are changed.
+	assert.strictEqual( ( bar.match( /new OO\.ui\.ButtonWidget/g ) || [] ).length, 3,
+		'the bar holds the one that closes it, the one that adds a preset, and ' +
+		'the way to where they are managed' );
+	assert.ok( /label: 'Manage presets'[\s\S]{0,160}showScreen\( 'settings' \)/.test( bar ),
+		'which opens Settings' );
 	assert.ok( /icon: 'add'[\s\S]{0,200}openPresetEditor\( null, \$into \)/.test( bar ),
 		'and the + opens the blank editor in this panel, as Settings does' );
 	assert.ok( /press \+ above/.test( bar ),
@@ -17822,7 +17978,7 @@ t( 'the heading of the presets bar says what a press writes to, as ticks and fil
 				'\t/**\n\t * Whether this file\'s description can still be rewritten.' ),
 			cut( '\tfunction metaWritable( job ) {',
 				'\t/**\n\t * Whether the numbering in the copy panel' ),
-			cut( '\t/** The ticked files that can still be written to. */',
+			cut( '\t/** The selected files that can still be written to. */',
 				'\t/*\n\t * Files added while the Default preset is still being read' ),
 			cut( '\t\tfunction renderPresets( $into, canApply ) {',
 				'\t\t/* In Settings: the list itself, with everything that changes it. */' ),
@@ -17857,9 +18013,9 @@ t( 'the heading of the presets bar says what a press writes to, as ticks and fil
 		// Two ticked, the bar opened from the toolbar, and two more ticked.
 		tick( 'j1', 'j2' );
 		dlg.presetButton.press();
-		assert.strictEqual( heading(), 'Presets, press one to apply it to 2 ticked files' );
+		assert.strictEqual( heading(), 'Presets, press one to apply it to 2 selected files' );
 		tick( 'j3', 'j4' );
-		assert.strictEqual( heading(), 'Presets, press one to apply it to 4 ticked files',
+		assert.strictEqual( heading(), 'Presets, press one to apply it to 4 selected files',
 			'THE BUG: it still said 2' );
 		press();
 		assert.deepStrictEqual( applied, [ 'Museum onto F1.jpg, F2.jpg, F3.jpg, F4.jpg' ],
@@ -17878,7 +18034,7 @@ t( 'the heading of the presets bar says what a press writes to, as ticks and fil
 		jobs.splice( 0, 1 );
 		delete rows.j1;
 		summary.summary();
-		assert.strictEqual( heading(), 'Presets, press one to apply it to 3 ticked files',
+		assert.strictEqual( heading(), 'Presets, press one to apply it to 3 selected files',
 			'THE BUG: it still named the file that had gone' );
 		press();
 		assert.deepStrictEqual( applied.slice( 1 ), [ 'Museum onto F4.jpg, F5.jpg, F6.jpg' ],
@@ -17888,11 +18044,11 @@ t( 'the heading of the presets bar says what a press writes to, as ticks and fil
 		dlg.presetButton.press();
 		dlg.$presets.data( 'cbu-editing', true );
 		tick( 'j2' );
-		assert.strictEqual( heading(), 'Presets, press one to apply it to 3 ticked files',
+		assert.strictEqual( heading(), 'Presets, press one to apply it to 3 selected files',
 			'an editor open in the panel is not written over' );
 		dlg.$presets.data( 'cbu-editing', false ).hide();
 		tick( 'j3' );
-		assert.strictEqual( heading(), 'Presets, press one to apply it to 3 ticked files',
+		assert.strictEqual( heading(), 'Presets, press one to apply it to 3 selected files',
 			'a bar that is not on screen is drawn afresh when it is opened' );
 	} );
 
@@ -18473,12 +18629,13 @@ function settingsLanguageHarness( presetLang, storedLang ) {
 			'    CHUNK_CHOICES = { big: 1 }, DEFAULT_CHUNK = "big",',
 			'    mw = { notify: function ( text ) { state.notices.push( text ); } },',
 			'    themeInput = new Widget( "auto" ), chunkInput = new Widget( "big" ),',
-			'    showLog = new Widget( false ), showAllFields = new Widget( false ),',
+			'    showLog = new Widget( false ),',
 			'    reuseCats = new Widget( false ), sortLangs = new Widget( false ),',
 			'    captionsBox = new Widget( true ), depictsBox = new Widget( true ),',
 			'    showNearby = new Widget( false ), keepBytesBox = new Widget( false ),',
 			'    prestashBox = new Widget( false ), orderInput = new Widget( "skip" ),',
 			'    tidyBox = new Widget( false ), settingsSaved = { setLabel: function () {} },',
+			'    saveAgain = { toggle: function () { return saveAgain; }, on: function () {} },',
 			'    idle = { data: function () { return false; } },',
 			'    dlg = { $presets: idle, $presetsSetup: idle, $licenses: idle }, dialog = dlg;',
 			'function setTimeout( fn, ms ) { state.timers.push( fn ); state.delays.push( ms );',
@@ -18489,6 +18646,7 @@ function settingsLanguageHarness( presetLang, storedLang ) {
 			'function renderPresets() {}',
 			'function renderLicenses() {}',
 			'function applySettings() {}',
+			'function fieldOf() { return null; }',
 			'function settingsPage() { return "User:Example/batch-uploader.json"; }',
 			'function saveSettings() { state.written++; return { then: function () {} }; }',
 			'function savePresetsOr( undo, done ) {',
@@ -18507,8 +18665,8 @@ function settingsLanguageHarness( presetLang, storedLang ) {
 			'dlg.refreshPresetPanels = refreshPresetPanels;',
 			cut( '\t\tvar filling = false,', '\t\tvar settingsDone = new OO.ui.ButtonWidget( {' ),
 			'fillSettingsForm();',
-			'return { toggles: [ showLog, showAllFields, reuseCats, sortLangs, showNearby ],',
-			'    redraw: refreshPresetPanels, fromRow: dlg.scheduleSettingsSave };'
+			'return { toggles: [ showLog, reuseCats, sortLangs, showNearby ],',
+			'    redraw: refreshPresetPanels };'
 		].join( '\n' ) )( lib, state, box, Widget );
 	return {
 		box: box,
@@ -18525,10 +18683,6 @@ function settingsLanguageHarness( presetLang, storedLang ) {
 		// What saving a preset in its editor, or a save refused, ends with.
 		redraw: function () {
 			form.redraw();
-		},
-		// The row's own toggle, which writes through the same timer.
-		fromRow: function () {
-			form.fromRow();
 		},
 		// How long each timer still waiting was set for, and how many times
 		// the settings page has been written.
@@ -18740,11 +18894,6 @@ t( 'a box ticked in Settings is written at once, and only typing waits for the p
 			'THE BUG: a ticked box waited two seconds to be written' );
 		h.wait();
 		assert.strictEqual( h.written(), 1, 'and it is written, once' );
-		h.fromRow();
-		assert.deepStrictEqual( h.waiting(), [ 0 ],
-			'THE BUG: so did the row\'s own toggle, which shares the timer' );
-		h.wait();
-		assert.strictEqual( h.written(), 2 );
 		// A code being typed still waits for the pause, or every key would be
 		// an edit on Commons, which is why the pause is there at all.
 		h.box.fire( 'focus' );
@@ -18755,7 +18904,7 @@ t( 'a box ticked in Settings is written at once, and only typing waits for the p
 		// And a box ticked while it waits takes the code along in one write.
 		h.click( 1 );
 		h.wait();
-		assert.deepStrictEqual( [ h.written(), h.settings.lang ], [ 3, 'fr' ],
+		assert.deepStrictEqual( [ h.written(), h.settings.lang ], [ 2, 'fr' ],
 			'one write for both' );
 	} );
 
@@ -18775,7 +18924,7 @@ t( 'presets are managed where the files are', function () {
 	// indexOf at -1, so this assertion was reading one tab character.
 	assert.ok( menu.length > 200, 'the slice must still hold the handler' );
 	assert.ok( menu.indexOf( "showScreen( 'settings' )" ) === -1,
-		'acting on the ticked files must not change screen' );
+		'acting on the selected files must not change screen' );
 	var ws = source.slice( source.indexOf( 'function buildWorkspace()' ),
 		source.indexOf( 'function mountWorkspace()' ) );
 	var queue = ws.slice( ws.indexOf( "addClass( 'cbu-screen-queue' )" ) );
@@ -18820,7 +18969,7 @@ t( 'a removal that is taken back comes back whole', function () {
 		'by the time the offer runs out there is nothing left to delete' );
 	assert.ok( /delete pendingUndo\[ id \]/.test( timer ),
 		'the offer running out is what frees the memory it held' );
-	// Every bin, one path: the row's own, the one for the ticked files, and
+	// Every bin, one path: the row's own, the one for the selected files, and
 	// the one that empties the list.
 	assert.strictEqual( ( source.match( /removeJobs\(/g ) || [] ).length, 4,
 		'the definition and exactly three callers' );
@@ -19340,7 +19489,7 @@ t( 'the files that will not go are marked without being asked for', function () 
 	// on, since 2026-10-23, because a filter hidden while on cannot be
 	// switched off. The groups after this one run it.
 	assert.ok( /onlyProblems\.toggle\( dialog\.onlyProblems\.getValue\(\) \|\|\s*\( held\.length > 0 && held\.length < jobs\.length \) \)/
-		.test( mark ) && /'file that will not go'/.test( mark ),
+		.test( mark ) && /'Not ready \(' \+ held\.length \+ '\)'/.test( mark ),
 	'the filter appears by itself, saying how many, and only when it filters' );
 	// Run from updateSummary, which already runs on everything worth noticing.
 	var sum = source.slice( source.indexOf( 'function updateSummary' ),
@@ -19410,12 +19559,18 @@ function filterHarness( state ) {
 			box.clicks.push( fn );
 		} };
 		box.$element = {};
-		box.setSelected = function ( on ) {
+		// As OOUI's: set from the code with `internal`, it says nothing.
+		box.setSelected = function ( on, internal ) {
 			box.input = !!on;
 			if ( box.selected !== !!on ) {
 				box.selected = !!on;
-				box.emit( 'change', box.selected );
+				if ( !internal ) {
+					box.emit( 'change', box.selected );
+				}
 			}
+			return box;
+		};
+		box.setIndeterminate = function () {
 			return box;
 		};
 		box.isSelected = function () {
@@ -19526,7 +19681,15 @@ function filterHarness( state ) {
 		'function saveJob( job ) { state.saved.push( job.id ); }',
 		// Counted, since how often it is drawn is a cost of its own.
 		'function updateSummary() { state.summaries = ( state.summaries || 0 ) + 1;',
-		'    markHeldBack(); }',
+		'    markHeldBack();',
+		// And the box above the list follows the rows shown, as it does
+		// since 29 November 2026, without a word.
+		'    if ( dlg && dlg.headSelectAll ) {',
+		'        var shownNow = jobs.filter( function ( j ) {',
+		'            return !!rows[ j.id ] && shownByFilter( j ); } );',
+		'        dlg.headSelectAll.setSelected( shownNow.length > 0 &&',
+		'            shownNow.every( function ( j ) { return rows[ j.id ].check.isSelected(); } ),',
+		'            true ); } }',
 		'function focusJob( job ) { state.focusedJob = job.id; }',
 		'function checkTemplates() {}',
 		'function validateBatch() { return state.report; }',
@@ -19549,7 +19712,7 @@ function filterHarness( state ) {
 		cut( '\t\tdlg.applyProblemFilter = function ( keepFocused ) {',
 			'\t\tdlg.clearButton = new OO.ui.ButtonWidget( {' ),
 		cut( '\t\tdlg.headSelectAll.on( \'change\', function () {',
-			'\t\t// The bin stands beside the select-all box' ),
+			'\t\t// Remove stands beside the select-all box' ),
 		// The bar's "Show these N", and its "Name them from one pattern".
 		'function group( key ) {',
 		'    var button = env.emitter( {} ), g = { key: key };',
@@ -19658,7 +19821,7 @@ t( 'describing the last file the filter shows brings the list back, and the filt
 			h = filterHarness( state );
 		h.redraw();
 		assert.deepStrictEqual( [ h.dlg.onlyProblems.visible, h.dlg.onlyProblems.label ],
-			[ true, 'Show only the 2 files that will not go' ] );
+			[ true, 'Not ready (2)' ] );
 		h.dlg.onlyProblems.setValue( true );
 		assert.deepStrictEqual( h.shown(), [ 'j8', 'j9' ] );
 		h.describe( 'j8' );
@@ -19704,11 +19867,11 @@ t( 'the flags a check took go back to the continuous rule once the batch changes
 		h.report();
 		h.redraw();
 		assert.deepStrictEqual( [ h.flagged().length, h.dlg.onlyProblems.visible,
-			h.dlg.onlyProblems.label ], [ 10, true, 'Show only the 10 files needing attention' ],
+			h.dlg.onlyProblems.label ], [ 10, true, 'Not ready (10)' ],
 		'its answer stands while nothing has changed' );
 		[ 'j0', 'j1', 'j2', 'j3', 'j4', 'j5', 'j6' ].forEach( h.describe );
 		assert.deepStrictEqual( [ h.flagged(), h.dlg.onlyProblems.label, h.fromCheck() ],
-			[ [ 'j7', 'j8', 'j9' ], 'Show only the 3 files that will not go', false ],
+			[ [ 'j7', 'j8', 'j9' ], 'Not ready (3)', false ],
 			'THE BUG: all ten stayed marked, and the filter offered ten' );
 
 		// Publish pressed while a copied description was still settling. The
@@ -19758,7 +19921,7 @@ t( 'a group narrowed from the bar shows the files still held once its own are pu
 		h.focus( null );
 		assert.deepStrictEqual( [ h.shown(), h.dlg.onlyProblems.getValue(),
 			h.dlg.onlyProblems.visible, h.dlg.onlyProblems.label ],
-		[ [ 'j4', 'j5' ], true, true, 'Show only the 2 files that will not go' ],
+		[ [ 'j4', 'j5' ], true, true, 'Not ready (2)' ],
 		'THE BUG: no row was shown, under a filter offering two' );
 
 		// The last file of the group can stay held for another reason, which
@@ -19805,8 +19968,8 @@ t( 'the toolbar says the four things it can do, and nothing twice', function () 
 			.test( click ), 'with files ticked, Publish publishes those' );
 	assert.strictEqual( ( click.match( /selectedJobs\(\)/g ) || [] ).length, 1,
 		'and reads them nowhere else' );
-	assert.ok( /'Publish ' \+ plural\( tickedGo, 'ticked file' \)/.test( source ) &&
-		/'Publish the ticked files'/.test( source ),
+	assert.ok( /'Publish ' \+ plural\( tickedGo, 'selected file' \)/.test( source ) &&
+		/'Publish the selected files'/.test( source ),
 	'and says so before it is pressed, with the number that will actually go' );
 	// Only while the queue is waiting: running, that button is Pause.
 	assert.ok( /!paused \? 'Pause'/.test( source ) );
@@ -19852,7 +20015,7 @@ t( 'a report costs one field, and carries everything else folded',
 		// A refused edit keeps the panel open: it holds the only copy.
 		assert.ok( /Nothing was ' \+\s*'posted, and what you wrote is still here/
 			.test( panel ) );
-		assert.ok( /cbu-about'[\s\S]{0,600}Report a problem or an idea/.test( source ),
+		assert.ok( /cbu-about'[\s\S]{0,600}'Report a problem'/.test( source ),
 			'the way in is a link at the foot, not another button on the toolbar' );
 
 		// The browser's own errors are the thing a report cannot reconstruct
@@ -20213,12 +20376,13 @@ t( 'an empty workspace says what it is for', function () {
 		/No limit of fifty files\./.test( points ) );
 } );
 
-t( 'one bin, and what it removes follows the ticks', function () {
-	// It was a bin for the ticked files in the actions column AND a
-	// "Remove all 18" beside the count. Reported 2026-09-25 as the same offer
-	// made twice: "el link de Remove all 18 tambien es redundante con el otro
-	// boton a la derecha de borrado de la lista". So there is one, and it
-	// reads the ticks the way Publish beside it does.
+t( 'one Remove, for the selected files, and the whole list only when every file is selected', function () {
+	// It was a bin for the selected files AND a "Remove all 18" beside the
+	// count, reported 2026-09-25 as the same offer made twice. Then one bin
+	// that took the whole list when nothing was selected, which a usability
+	// review on 29 November 2026 found to be a mode nobody could see. Now
+	// Remove is there when files are selected, and emptying the list is
+	// selecting them all, then Remove, which asks.
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	assert.strictEqual( source.indexOf( 'headRemoveList' ), -1,
@@ -20226,25 +20390,19 @@ t( 'one bin, and what it removes follows the ticks', function () {
 	var head = source.slice( source.indexOf( "dlg.headRemoveAll.on( 'click'" ),
 		source.indexOf( "dlg.$listHead = $( '<div>' )" ) );
 	assert.ok( head.length > 400, 'the slice must still hold the handler' );
-	assert.ok( /var ticked = selectedJobs\(\);\s*\n\s*if \( !ticked\.length \)/.test( head ),
-		'ticked files if there are any' );
-	// Two presses for the whole list. A hundred and fifty rows is not
-	// something to lose to one stray click, and a toast you have to catch is
-	// not being asked.
-	assert.ok( /if \( !dlg\.headRemoveAll\.confirming \)[\s\S]{0,200}return;/.test( head ),
-		'and the whole list asks first' );
+	assert.ok( /if \( !doomed\.length \) \{\s*return;/.test( head ),
+		'nothing selected, nothing taken' );
+	assert.ok( /if \( whole\.length > 1 && doomed\.length >= whole\.length \) \{\s*if \( !dlg\.headRemoveAll\.confirming \)[\s\S]{0,200}return;/
+		.test( head ), 'and every file selected asks first' );
 	assert.ok( /setTimeout\( unaskRemoveList/.test( head ),
 		'the question expires rather than waiting for ever' );
 	assert.ok( ( head.match( /job\.state !== STATES\.DONE/g ) || [] ).length === 2,
 		'the published rows are receipts, in both branches' );
-	// The tooltip says which of the two it is about to do, and the count is
-	// in it, because an icon carries no words of its own.
-	var sum = source.slice( source.indexOf( 'dialog.headRemoveAll.setDisabled' ),
+	var sum = source.slice( source.indexOf( 'dialog.headRemoveAll.toggle( removable > 0 );' ),
 		source.indexOf( 'dialog.headRemoveAll.setFlags' ) );
-	assert.ok( /Press again to take all ' \+ inList/.test( sum ) &&
-		/'Remove ' \+ plural\( removable, 'ticked file' \)/.test( sum ) &&
-		/Take all ' \+ inList/.test( sum ),
-	'three states, three sentences' );
+	assert.ok( sum.length > 100 && /Press again to take all ' \+ inList/.test( sum ) &&
+		/'Take ' \+ plural\( removable, 'selected file' \)/.test( sum ),
+	'two states, two sentences' );
 } );
 
 t( 'a row is named by what the file will be called on Commons', function () {
@@ -20265,7 +20423,10 @@ t( 'a row is named by what the file will be called on Commons', function () {
 t( 'a published row can be taken off the list', function () {
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
-	assert.ok( /this\.remove\.toggle\( true \)/.test( source ),
+	var menu = source.slice( source.indexOf( 'Row.prototype.refreshMenu = function' ),
+		source.indexOf( 'Row.prototype.refreshTitle = function' ) );
+	assert.ok( !/remove\.toggle\(/.test( menu ) &&
+		/remove\.setLabel\( job\.state === STATES\.DONE \? 'Remove from the list' : 'Remove' \);/.test( menu ),
 		'hiding the button left rows nobody could get rid of' );
 	assert.ok( /The file stays on Commons/.test( source ),
 		'removing a row must say what it does NOT do' );
@@ -20391,7 +20552,7 @@ t( 'a published row whose P18 button is still to be pressed stays until it is do
 			'removing the published files by hand means all of them' );
 	} );
 
-t( 'the filter never hides a ticked file from the user who ticks it', function () {
+t( 'the filter never hides a selected file from the user who ticks it', function () {
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	// The showing lives in applyProblemFilter now, which the change handler
@@ -20413,7 +20574,7 @@ t( 'the filter never hides a ticked file from the user who ticks it', function (
 	assert.ok( /var was = !!job\.flagged/.test( mark ),
 		'only when something actually moved, since this runs on every redraw' );
 	var all = source.slice( source.indexOf( "dlg.headSelectAll.on( 'change'" ),
-		source.indexOf( "dlg.headSelectAll.on( 'change'" ) + 700 );
+		source.indexOf( "dlg.headSelectAll.on( 'change'" ) + 1200 );
 	assert.ok( /is\( ':visible' \)/.test( all ),
 		'select-all means the rows on screen, not the ones behind the filter' );
 } );
@@ -20496,6 +20657,7 @@ function headBinHarness( state ) {
 	var bin = new Function( 'state', 'lib', 'Date', [
 		'var STATES = lib.STATES, plural = lib.plural, jobs = state.jobs,',
 		'    DOUBLE_CLICK_MS = lib.DOUBLE_CLICK_MS,',
+		'    settings = state.settings || null,',
 		'    publishSent = state.sent, handler = null,',
 		'    dlg = { headRemoveAll: { on: function ( name, fn ) { handler = fn; } } },',
 		'    mw = { notify: function ( text ) { state.notices.push( String( text ) ); } };',
@@ -20571,18 +20733,25 @@ t( 'a file Commons is already publishing stays on the list', function () {
 	state.ticked = [ out, waiting, done ];
 	bin.press();
 	assert.deepStrictEqual( state.removed, [ '1 file from the list' ],
-		'the ticked files that can still be stopped, and only those' );
+		'the selected files that can still be stopped, and only those' );
 	assert.deepStrictEqual( state.notices, [ '1 file being published stayed. A publish ' +
 		'that has been sent cannot be called back, so its row stays until Commons ' +
 		'has answered.', '1 published file stayed. They go on their own a few seconds ' +
 		'after they land, or with the button in the bar above that counts them.' ],
 	'the one that stayed is said, with why, and is not called published' );
-	// Nothing ticked is the whole list, asked for twice.
-	state.ticked = [];
-	state.notices = [];
-	bin.press();
-	bin.press();
-	assert.deepStrictEqual( [ state.removed[ 1 ], state.notices ], [ 'the whole list, 1 file',
+	// Every file selected is the whole list, asked for twice. With nothing
+	// selected nothing goes, since 29 November 2026.
+	var all = { jobs: [ { id: 'a', state: 'stashed' }, { id: 'b', state: 'new' },
+			{ id: 'o2', state: 'publishing' } ], sent: { o2: true } },
+		whole = headBinHarness( all );
+	whole.press();
+	assert.deepStrictEqual( all.removed, [], 'THE BUG: nothing selected took the whole list' );
+	all.ticked = all.jobs.slice();
+	whole.press();
+	assert.deepStrictEqual( [ all.removed, whole.asking() ], [ [], true ],
+		'every file selected asks first' );
+	whole.press();
+	assert.deepStrictEqual( [ all.removed, all.notices ], [ [ '2 files from the list' ],
 		[ '1 file being published stayed. A publish that has been sent cannot be ' +
 			'called back, so its row stays until Commons has answered.' ] ],
 	'the whole list takes what can still be stopped, and says which stayed' );
@@ -20593,10 +20762,12 @@ t( 'a file Commons is already publishing stays on the list', function () {
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	var status = source.slice( source.indexOf( 'Row.prototype.refreshStatus = function' ),
 		source.indexOf( 'Row.prototype.refreshTitle = function' ) );
-	assert.ok( /\t\tthis\.remove\.setDisabled\( beyondRecall\( job \) \);\n/.test( status ),
-		'the bin on the row is out of reach for the same files' );
+	var menu = source.slice( source.indexOf( 'Row.prototype.refreshMenu = function' ),
+		source.indexOf( 'Row.prototype.refreshTitle = function' ) );
+	assert.ok( /sent = beyondRecall\( job \)/.test( menu ) && /remove\.setDisabled\( sent \);/.test( menu ),
+		'Remove in the row\'s menu is out of reach for the same files' );
 	var counts = source.slice( source.indexOf( 'var removable = selectedJobs()' ),
-		source.indexOf( 'dialog.headRemoveAll.setDisabled' ) );
+		source.indexOf( 'dialog.headRemoveAll.toggle( removable > 0 );' ) );
 	assert.strictEqual( ( counts.match(
 		/\t\t\t\t\treturn j\.state !== STATES\.DONE && !beyondRecall\( j \);\n/g ) ||
 		[] ).length, 2, 'and "take all N" counts only what it takes' );
@@ -20614,6 +20785,9 @@ t( 'a double-click on the bin asks before taking the whole list, and does not an
 	}
 	var state = { jobs: list, sent: {} },
 		bin = headBinHarness( state );
+	// Every file selected, which is what empties the list since 29 November
+	// 2026.
+	state.ticked = list.slice();
 	bin.press();
 	bin.press( 120 );
 	bin.press( 120 );
@@ -20814,7 +20988,7 @@ t( 'a row edited while processJob sends its bytes is not published half typed', 
 t( 'a file unticked by hand while processJob sends its bytes waits on the server when they land',
 	function () {
 		// Found 2026-10-24. With the queue waiting, files were ticked and
-		// "Publish the ticked files" pressed. One had not been sent ahead of
+		// "Publish the selected files" pressed. One had not been sent ahead of
 		// time, so its attempt sent the bytes itself, and seeing that it should
 		// not go the user unticked it, which is how a request is taken back.
 		// It was published the moment its bytes landed all the same, while the
@@ -20847,7 +21021,7 @@ t( 'a file unticked by hand while processJob sends its bytes waits on the server
 			f.rows[ job.id ].check.press();
 			job.meta = { filename: job.id + '.jpg' };
 			job.attempts = 0;
-			job.publishNow = true;             // what "Publish the ticked files" does
+			job.publishNow = true;             // what "Publish the selected files" does
 			h.processJob( job );
 		} );
 		// j0 unticked by hand while its bytes go up, and the filter hides j1
@@ -20889,7 +21063,7 @@ t( 'a file unticked by hand while processJob sends its bytes waits on the server
 t( 'a file unticked while processJob sends its bytes is asked for again by the next press',
 	function () {
 		// Found in review on 2026-10-25. With the queue waiting a file was
-		// ticked and "Publish the ticked files" pressed, and its own attempt
+		// ticked and "Publish the selected files" pressed, and its own attempt
 		// sent the bytes. It was unticked, ticked again and asked for again,
 		// and that press called it on its way and asked nothing. The attempt,
 		// told by the untick that nobody wanted the file, left it waiting on
@@ -20966,11 +21140,11 @@ t( 'a file unticked while processJob sends its bytes is asked for again by the n
 		// The file whose bytes are going up, ticked alone.
 		boxes.rows.c.check.press();
 		boxes.rows.d.check.press();
-		assert.strictEqual( press.button().label, 'Publish 1 ticked file',
+		assert.strictEqual( press.button().label, 'Publish 1 selected file',
 			'THE BUG: the button did not count it, and the press did not send it' );
 		press.press();
 		assert.deepStrictEqual( queue.notices,
-			[ 'Publishing 1 ticked file. The rest of the queue is untouched.' ],
+			[ 'Publishing 1 selected file. The rest of the queue is untouched.' ],
 			'THE BUG: it said the file was on its way up' );
 		assert.deepStrictEqual( [ asked, !!a.publishNow, queue.published, a.state ],
 			[ { a: true }, false, [], 'uploading' ],
@@ -20988,7 +21162,7 @@ t( 'a file unticked while processJob sends its bytes is asked for again by the n
 		var pressed = [ queue.notices.slice(), asked.d, !!d.publishNow ];
 		checking.resolve();
 		assert.deepStrictEqual( [ pressed, published, d.state ],
-			[ [ [ 'Publishing 1 ticked file. The rest of the queue is untouched.' ], true, false ],
+			[ [ [ 'Publishing 1 selected file. The rest of the queue is untouched.' ], true, false ],
 				[ 'a', 'd' ], 'done' ], 'a file whose stash is being checked' );
 
 		// What must not change. A file whose publish is out is on its way, and
@@ -20999,7 +21173,7 @@ t( 'a file unticked while processJob sends its bytes is asked for again by the n
 		var label = press.button().label;
 		press.press();
 		assert.deepStrictEqual( [ label, queue.notices, asked.c, !!c.publishNow, c.state ],
-			[ 'Publish the ticked files', [ 'Those files are on their way up or published already.' ],
+			[ 'Publish the selected files', [ 'Those files are on their way up or published already.' ],
 				undefined, false, 'publishing' ], 'a publish already out is not asked for again' );
 		// And a file its attempt has put back, before that attempt has given
 		// back its transport, is asked for on its row, where the queue looks.
@@ -21978,7 +22152,7 @@ function initHarness( env ) {
 			}
 			return node;
 		};
-		node.on = node.off = function () {
+		node.on = node.off = node.attr = function () {
 			return node;
 		};
 		return node;
@@ -21991,6 +22165,8 @@ function initHarness( env ) {
 		'        return id === "t-cbu" && env.linkThere ? {} : null; } },',
 		'    window = { addEventListener: function () {} },',
 		'    setTimeout = function () {},',
+		'    OO = { ui: { ButtonWidget: function () { this.$element = {};',
+		'        this.on = function () {}; } } },',
 		'    mw = { Api: function () {},',
 		'        config: { get: function ( key ) {',
 		"            return key === 'wgUserName' ? 'Wilfredor' : null; } },",
@@ -22076,7 +22252,7 @@ ta( 'a workspace opened in a second tab leaves the queue to the first, and says 
 			// And what the second tab puts on its own page.
 			var elsewhere = initHarness( { elsewhere: true } ),
 				here = initHarness( {} );
-			assert.deepStrictEqual( [ /already open in another tab/.test( elsewhere.page ),
+			assert.deepStrictEqual( [ /open in another tab/.test( elsewhere.page ),
 				/close it and reload this page/.test( elsewhere.page ),
 				elsewhere.heading, elsewhere.modules, elsewhere.links,
 				here.page, here.modules, here.links ],
@@ -22379,6 +22555,10 @@ function runPump( state ) {
 		'    return j.state === STATES.DONE; } );',
 		// What the tab title counts, emptied with that flag.
 		'var publishedThisRun = state.publishedThisRun || {};',
+		// The end of the batch that last finished, which the bar says.
+		'var batchDone = state.batchDone || null;',
+		// Whether a run is under way. A queue the tests start is one.
+		'var runOn = state.runOn === undefined ? !state.paused : !!state.runOn;',
 		'function logEvent( t ) { state.log.push( t ); }',
 		'var mw = { notify: function ( t ) { state.notices.push( t ); } };',
 		'var setTimeout = function () { return 1; };',
@@ -22387,6 +22567,8 @@ function runPump( state ) {
 		'state.heldForOrder = heldForOrder;',
 		'state.paused = paused;',
 		'state.publishedThisRun = publishedThisRun;',
+		'state.batchDone = batchDone;',
+		'state.runOn = runOn;',
 		// Written back, so "it took a transport with it" is an assertion about
 		// what the queue did rather than about what the harness was handed.
 		'state.running = running;',
@@ -22477,7 +22659,8 @@ t( 'the reported second batch, run through the real queue', function () {
 	live.running = 0;
 	live = runPump( live );
 	assert.strictEqual( live.paused, true, 'the finished batch leaves it waiting' );
-	assert.strictEqual( live.notices.length, 1, 'and it says so once' );
+	assert.deepStrictEqual( [ live.notices.length, !!live.batchDone ], [ 0, true ],
+		'and it says so once, in the bar and not in a toast' );
 	assert.ok( live.summaries >= 2, 'and the button is redrawn' );
 
 	live.jobs.push( pumpFile( 'two' ) );
@@ -22914,7 +23097,7 @@ function titleHarness( settings ) {
 	var env = new Function( 'lib', 'settings', 'timers', 'Button', [
 		'var STATES = lib.STATES, TIDY_MS = 4000, jobs = [], rows = {}, blobs = {},',
 		'    tidyTimer = null, lastTicked = null, originalTitle = null,',
-		'    publishedSinceStart = false, publishedThisRun = {},',
+		'    publishedSinceStart = false, publishedThisRun = {}, runOn = false,',
 		'    document = { title: "Batch upload - Wikimedia Commons" },',
 		'    URL = { revokeObjectURL: function () {} },',
 		'    dialog = { clearButton: new Button() }, dlg = dialog;',
@@ -23302,12 +23485,12 @@ t( 'a photograph edited while it is going up is sent again', function () {
 t( 'a file asked for by name and sent again for a new Location is still asked for',
 	function () {
 		// Found 2026-10-23. With the queue waiting, a file was ticked and
-		// "Publish the ticked files" pressed, and processJob began sending its
+		// "Publish the selected files" pressed, and processJob began sending its
 		// bytes. Its Location was corrected meanwhile, which rewrites the
 		// photograph, so when the old bytes landed the file was put back to be
 		// sent again, without the request it had been sent with. A waiting
 		// queue sends only what is asked for. The file went up ahead of time,
-		// sat on the server for good, and the ticked files below it went first.
+		// sat on the server for good, and the selected files below it went first.
 		var landing = fakeDeferred(), sent = [],
 			h = processHarness( {
 				stash: function () {
@@ -23354,7 +23537,7 @@ t( 'the rename panel promises what it will actually do', function () {
 		panel.slice( panel.indexOf( "apply.on( 'click'" ) ) ),
 	'and the rename itself leaves the published ones out' );
 	assert.ok( /Published files keep the /.test( panel ) &&
-		/Every ticked file is already published/.test( panel ),
+		/Every selected file is already published/.test( panel ),
 	'saying so when any are left out, and when all of them are' );
 	assert.ok( /heading\.text\(/.test( panel ) && /apply\.setLabel\(/.test( panel ) &&
 		/sample\.setLabel\(/.test( panel ),
@@ -23376,7 +23559,7 @@ t( 'the rename panel promises what it will actually do', function () {
 } );
 
 t( 'Rename can be pressed with nothing ticked, and its panel asks for the files', function () {
-	// Asked for on 4 November 2026: "Name the ticked files…" became Rename,
+	// Asked for on 4 November 2026: "Name the selected files…" became Rename,
 	// and pressed with nothing ticked it asks for the files to rename. It sat
 	// greyed out until something was ticked, and a disabled button cannot say
 	// why it is disabled: its tooltip did, on hover only.
@@ -23397,7 +23580,7 @@ t( 'Rename can be pressed with nothing ticked, and its panel asks for the files'
 	var panel = source.slice( source.indexOf( "dlg.renameButton.on( 'click'" ),
 		source.indexOf( 'dlg.onlyProblems = new' ) );
 	assert.ok( panel.length > 800, 'the slice must still hold the panel' );
-	assert.ok( /var says = !picked\.length && !skipped \?\s*\n\s*'Tick the files to rename in the list\.'/
+	assert.ok( /var says = !picked\.length && !skipped \?\s*\n\s*'Select the files to rename in the list\.'/
 		.test( panel ), 'with nothing ticked, the panel asks for the files' );
 	// The heading says only what nothing else on the panel says. With files
 	// ticked and none left out, that is nothing: the button says how many, and
@@ -23405,7 +23588,7 @@ t( 'Rename can be pressed with nothing ticked, and its panel asks for the files'
 	assert.ok( /skipped \? 'Published files keep the name they went up ' \+[\s\S]{0,300}: '';\s*\n\s*heading\.text\( says \)\.toggle\( !!says \);/
 		.test( panel ), 'and is away when it would only repeat the button' );
 	assert.ok( !/' from one pattern, numbered in the order they are ' \+/.test( panel ),
-		'THE BUG: "Rename 3 ticked files from one pattern…" over "Rename 3 files"' );
+		'THE BUG: "Rename 3 selected files from one pattern…" over "Rename 3 files"' );
 	assert.ok( /'Rename ' \+ plural\( picked\.length, 'file' \) : 'Rename'/.test( panel ),
 		'and its button says how many it will rename' );
 	// A second press puts it away, as Presets does beside it. The bar above
@@ -23448,16 +23631,16 @@ t( 'the list is counted once, and the head of the list counts only what is ticke
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	var head = source.slice( source.indexOf( 'if ( dialog.headCount ) {' ),
 		source.indexOf( 'dialog.$listHead.toggle(' ) );
-	assert.ok( /dialog\.headCount\.setLabel\( selected \? selected \+ ' ticked' : '' \);/
-		.test( head ), 'the ticked files, or nothing' );
+	assert.ok( /dialog\.headCount\.setLabel\( selected \? selected \+ ' selected' : '' \);/
+		.test( head ), 'the selected files, or nothing' );
 	assert.ok( !/' selected of '|plural\( jobs\.length, 'file' \)/.test( head ),
 		'THE BUG: the size of the list, a second time' );
 	assert.strictEqual( lib.summaryText( { total: 6, done: 0, inFlight: 0, stashed: 0,
-		error: 0, undescribed: 6, unbound: 0 } ), '6 files · 6 still need a description',
+		error: 0, undescribed: 6, unbound: 0 } ), '6 files · 6 need a description',
 	'which the line under the toolbar says' );
 	// The count beside the box was all that named it. A box with no name is
 	// read out as "checkbox, not checked".
-	assert.ok( /dlg\.headSelectAll\.\$input\.attr\( \{\s*\n\s*'aria-label': 'Tick every file shown',/
+	assert.ok( /dlg\.headSelectAll\.\$input\.attr\( \{\s*\n\s*'aria-label': 'Select every file shown',/
 		.test( source ), 'the box above the list has a name of its own' );
 } );
 
@@ -23614,7 +23797,7 @@ t( 'a pattern keeps its number, and does not keep its extension', function () {
 		'Foo.2019 01.jpg', 'digits are not an extension' );
 
 	// sanitizeTitle cuts a long name at 200 characters from the left, so a
-	// long pattern used to lose the number itself and a hundred ticked files
+	// long pattern used to lose the number itself and a hundred selected files
 	// came out with one identical name. The counter is fitted first now and
 	// the typed part is shortened around it.
 	var long = new Array( 250 ).join( 'a' );
@@ -23653,7 +23836,7 @@ t( 'files added to a batch land at the end of it', function () {
 		'an undo still puts the file back in its own place' );
 } );
 
-t( 'the ticked files go together, and only them', function () {
+t( 'the selected files go together, and only them', function () {
 	// RoyZuo, 2026-09-19: queue A B C D E, small batch C D. He describes C,
 	// copies it down over C D E on purpose, and wants C and D published before
 	// he corrects E. "it seems i cannot choose which files in the queue to
@@ -23664,7 +23847,7 @@ t( 'the ticked files go together, and only them', function () {
 	live.jobs[ 3 ].publishNow = true;
 	live = runPump( live );
 	// One at a time since 2026-09-28, because the files are published in the
-	// order they are listed. C is the ticked file nearest the top, so C goes
+	// order they are listed. C is the selected file nearest the top, so C goes
 	// and D waits for it. A, B and E were never asked for and are stepped over.
 	assert.deepStrictEqual( live.published, [ 'c' ], 'the first ticked one' );
 	assert.strictEqual( live.paused, true, 'and the queue is still waiting' );
@@ -23821,7 +24004,8 @@ t( 'the last file of a batch is not given up on while Commons is asked about it'
 		live.running = 0;
 		live = runPump( live );
 		assert.strictEqual( live.paused, true, 'the pause the batch is owed still comes' );
-		assert.strictEqual( live.notices.length, 1 );
+		assert.deepStrictEqual( [ live.notices.length, !!live.batchDone ], [ 0, true ],
+			'said once, in the bar' );
 	} );
 
 t( 'the row that is holding the queue says so, and only that row', function () {
@@ -23987,8 +24171,8 @@ t( 'a row edited in the future does not keep a finished batch running', function
 	ahead.meta.description = '';
 	var live = runPump( pumpState( [ pumpFile( 'a', { state: PUMP_STATES.DONE } ),
 		ahead ] ) );
-	assert.deepStrictEqual( [ live.paused, live.notices.length, live.woken ],
-		[ true, 1, false ], 'THE BUG: the finished batch stayed running' );
+	assert.deepStrictEqual( [ live.paused, !!live.batchDone, live.woken ],
+		[ true, true, false ], 'THE BUG: the finished batch stayed running' );
 	// The control. A real edit a moment ago is a batch in the middle of itself.
 	ahead.editedAt = Date.now();
 	live = runPump( pumpState( [ pumpFile( 'a', { state: PUMP_STATES.DONE } ), ahead ] ) );
@@ -24017,7 +24201,7 @@ t( 'a file waiting on a clock is woken for while another file is being sent', fu
 	// it takes to go up. With a large video going up, a photograph waiting out
 	// a five second backoff was not looked at again until the video was up,
 	// and the batch, published in order, waited with it. So did the files of
-	// "Publish the ticked files" pressed straight after a copy, which sit out
+	// "Publish the selected files" pressed straight after a copy, which sit out
 	// their settle window first.
 	var live = pumpState( [
 		pumpFile( 'a', { state: PUMP_STATES.STASHED, filekey: 'k', retryAt: Date.now() + 5000 } ),
@@ -24037,7 +24221,7 @@ t( 'a file waiting on a clock is woken for while another file is being sent', fu
 	ticked.prestashing = { video: true };
 	ticked = runPump( ticked );
 	assert.deepStrictEqual( [ ticked.published, ticked.woken ], [ [], true ],
-		'THE BUG: the ticked files waited for the video as well' );
+		'THE BUG: the selected files waited for the video as well' );
 
 	// Only while something waits on a clock, so the timer stops by itself, and
 	// the end of a batch still waits for every transport to be free.
@@ -24452,7 +24636,7 @@ t( 'turning the setting off publishes three at once again', function () {
 		'three transports, and whichever answers first lands first' );
 } );
 
-t( 'what the ticked files action would do, file by file', function () {
+t( 'what the selected files action would do, file by file', function () {
 	// Every decision this action makes used to live inside a click handler no
 	// test could reach, so the handler could have been changed to publish the
 	// whole queue with the suite green.
@@ -24462,7 +24646,7 @@ t( 'what the ticked files action would do, file by file', function () {
 	}
 	var going = { id: 'a', ok: true },
 		// Pre-stash is on by default and runs three transports while the batch
-		// is being described, so at any moment a ticked file may be in
+		// is being described, so at any moment a selected file may be in
 		// UPLOADING. Leaving it out of both lists meant it quietly never went
 		// and nothing said why.
 		sending = { id: 'b', state: S.UPLOADING },
@@ -24485,7 +24669,7 @@ t( 'what the ticked files action would do, file by file', function () {
 		{ going: [], already: [], held: [] } );
 } );
 
-t( 'the ticked files action is wired to that plan and to nothing else',
+t( 'the selected files action is wired to that plan and to nothing else',
 	function () {
 		var source = fs.readFileSync(
 			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
@@ -24498,12 +24682,12 @@ t( 'the ticked files action is wired to that plan and to nothing else',
 		// sending the stopped ones again can take the ticks off them.
 		assert.ok( /var asked = picked \|\| selectedJobs\(\),/.test( handler ) &&
 			/plan = publishPlan\( asked, eligibleSoon, STATES, publishInFlight \)/.test( handler ),
-			'it acts on the ticked files, worked out by the tested plan' );
+			'it acts on the selected files, worked out by the tested plan' );
 		// A paused file among them is let go first, since the press asks for
 		// it by name, and the Publish button counts it already. 28 November 2026.
 		// Only one that can go once let go, the question the button asks.
 		assert.ok( /resumed = holdFiles\( asked\.filter\( function \( j \) \{\s*return j\.onHold && goesWhenTicked\( \$\.extend\( \{\}, j, \{ onHold: false \} \) \);\s*\} \), false \)/
-			.test( handler ), 'a paused ticked file is let go by the press' );
+			.test( handler ), 'a paused selected file is let go by the press' );
 		assert.ok( /goesWhenTicked\( j\.onHold \? \$\.extend\( \{\}, j, \{ onHold: false \} \) : j \)/
 			.test( source ), 'and the button counts it, as the press sends it' );
 		// Or asks the attempt that is sending it, see the press test beside
@@ -24585,13 +24769,13 @@ t( 'a file sent ahead of time that cannot be published yet is held, not on its w
 		} );
 		g.redraw();
 		assert.strictEqual( g.dlg.onlyProblems.visible, false,
-			'THE BUG: it offered "Show only the 7 files that will not go"' );
+			'THE BUG: it offered "Not ready (7)"' );
 	} );
 
 /*
  * Pressing Publish, run.
  *
- * Publish and the "Publish the ticked files" it hands the ticked files to
+ * Publish and the "Publish the selected files" it hands the selected files to
  * are click handlers inside buildWorkspace(), which no harness reached, so
  * what a press sends was only ever read off the source. They are cut out of
  * it here with the queue they drive, the cuts runPump() makes, and a press
@@ -24628,7 +24812,7 @@ function pressHarness( state ) {
 		'    upgradedElsewhere = !!state.upgradedElsewhere, settingsUnread = false,',
 		'    SETTLE_MS = 1500, FOCUS_SETTLE_MS = 60000, STATES = lib.STATES, settings = {}, dialog = null,',
 		'    pumpTimer = null, heldForOrder = null, prestashing = {}, rows = {},',
-		'    publishedSinceStart = false, publishedThisRun = {},',
+		'    publishedSinceStart = false, publishedThisRun = {}, runOn = false,',
 		// No connection to the wiki, so the captions of published files, which
 		// this does not test, wait for one.
 		'    api = null,',
@@ -24688,7 +24872,8 @@ function pressHarness( state ) {
 		'    toggle: function () { return button; },',
 		'    setTitle: function ( title ) { button.title = title; return button; },',
 		'    setLabel: function ( label ) { button.label = label; return button; },',
-		'    setFlags: function () { return button; } };',
+		'    setFlags: function () { return button; },',
+		'    setIcon: function () { return button; } };',
 		'var drawButton = ( function () {',
 		'    var dialog = { summary: { setLabel: function () {} }, startButton: button },',
 		'        copyAlone = true;',
@@ -24740,11 +24925,11 @@ function storageStopped( id, extra ) {
 	return job;
 }
 
-t( 'Publish with files ticked sends again only the ticked files the storage stopped',
+t( 'Publish with files ticked sends again only the selected files the storage stopped',
 	function () {
 		// Found 2026-10-23. Two files had been stopped by the storage in an
 		// earlier run and the queue was waiting. Two others were ticked and the
-		// button said "Publish 2 ticked files". The press sent every file the
+		// button said "Publish 2 selected files". The press sent every file the
 		// storage had stopped again, ticked or not, and four went to Commons
 		// under a notice saying the rest of the queue was untouched.
 		var batch = pumpState( [ storageStopped( 's0' ), storageStopped( 's1' ),
@@ -24758,10 +24943,10 @@ t( 'Publish with files ticked sends again only the ticked files the storage stop
 			[ 'error', 'error', true ],
 			'they wait for an unticked Publish or their own Retry, and so does the queue' );
 		assert.deepStrictEqual( batch.notices,
-			[ 'Publishing 2 ticked files. The rest of the queue is untouched.' ],
+			[ 'Publishing 2 selected files. The rest of the queue is untouched.' ],
 			'and nothing says that anything else was sent again' );
 
-		// A ticked file the storage stopped is one of the ticked files. It is
+		// A selected file the storage stopped is one of the selected files. It is
 		// sent again and it goes, and the button counted it before the press.
 		var mine = storageStopped( 'm' ),
 			plain = pumpFile( 'p' ),
@@ -24770,12 +24955,12 @@ t( 'Publish with files ticked sends again only the ticked files the storage stop
 			g = pressHarness( ticked );
 		ticked.ticked = [ 'm', 'p' ];
 		assert.strictEqual( [ mine, plain ].filter( g.goesWhenTicked ).length, 2,
-			'THE BUG: the button said "Publish 1 ticked file"' );
+			'THE BUG: the button said "Publish 1 selected file"' );
 		g.press();
 		assert.deepStrictEqual( [ ticked.published, theirs.state ], [ [ 'm', 'p' ], 'error' ],
 			'the two it counted are the two that went' );
 		assert.ok( /^Sending 1 file again that Commons could not store/.test( ticked.notices[ 0 ] ) &&
-			/^Publishing 2 ticked files\. The rest of the queue is untouched\.$/
+			/^Publishing 2 selected files\. The rest of the queue is untouched\.$/
 				.test( ticked.notices[ 1 ] ), ticked.notices.join( ' | ' ) );
 		// It is counted as it will be once it is back in the queue, so one that
 		// will still be held then is not counted. Neither is a file whose stash
@@ -24794,7 +24979,7 @@ t( 'Publish with files ticked sends again only the ticked files the storage stop
 			'and counting moved nothing' );
 		var source = fs.readFileSync(
 			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
-		// A paused file is asked on a copy let go, see the ticked files action.
+		// A paused file is asked on a copy let go, see the selected files action.
 		assert.ok( /var tickedGo = paused && selected \?\s*selectedJobs\(\)\.filter\( function \( j \) \{(\s*\/\/[^\n]*)*\s*return goesWhenTicked\( j\.onHold \? \$\.extend\( \{\}, j, \{ onHold: false \} \) : j \);\s*\} \)\.length : 0;/
 			.test( source ), 'the button counts with that question' );
 
@@ -24814,7 +24999,7 @@ t( 'a press with the problem filter on publishes the files it was pressed for, a
 		// Found 2026-10-23. Two files described by a copy still to be
 		// corrected, one with no description, and two stopped by the storage.
 		// With the problem filter on, the two stopped files were ticked and the
-		// button said "Publish 2 ticked files". Each one sent again redrew the
+		// button said "Publish 2 selected files". Each one sent again redrew the
 		// list, the filter hid and unticked it once it was no longer held, and
 		// the press, reading the ticks again, found none. It started the queue,
 		// and every file that could go was published.
@@ -24856,7 +25041,7 @@ t( 'a press with the problem filter on publishes the files it was pressed for, a
 		assert.deepStrictEqual( [ b.batch.published, b.h.paused() ], [ [ 's1', 's2' ], true ],
 			'THE BUG: the queue started, and d1 and d2 went with them' );
 		assert.deepStrictEqual( [ b.batch.notices.slice( 1 ), b.f.ticked(), b.f.shown() ],
-			[ [ 'Publishing 2 ticked files. The rest of the queue is untouched.' ], [], [ 'u1' ] ],
+			[ [ 'Publishing 2 selected files. The rest of the queue is untouched.' ], [], [ 'u1' ] ],
 			'it says what it did, and the filter still unticks what it hides' );
 
 		// The box above the list, and the stopped files the only ones held. The
@@ -24877,9 +25062,9 @@ t( 'a press with the problem filter on publishes the files it was pressed for, a
 		m.f.rows.s1.check.press();
 		m.h.press();
 		assert.deepStrictEqual( [ m.batch.published, m.h.paused(), m.batch.notices.slice( 1 ) ],
-			[ [ 's1' ], true, [ 'Publishing 1 ticked file. 1 ticked file cannot go yet and is ' +
+			[ [ 's1' ], true, [ 'Publishing 1 selected file. 1 selected file cannot go yet and is ' +
 				'marked below. The rest of the queue is untouched.' ] ],
-			'THE BUG: "None of the ticked files can go yet", as s1 went' );
+			'THE BUG: "None of the selected files can go yet", as s1 went' );
 	} );
 
 t( 'Pause stops the files Publish sent again, and they go in their place in the list',
@@ -24971,12 +25156,12 @@ t( 'a double-click on Publish, or on Pause, is one press', function () {
 	assert.strictEqual( p.paused(), true, 'THE BUG: the second click started it again' );
 	p.land( 'g0' );
 	assert.deepStrictEqual( stop.published, [ 'g0' ], 'and nothing more goes' );
-	// A press that publishes the ticked files is never lost, however soon.
+	// A press that publishes the selected files is never lost, however soon.
 	p.tick( [ 'g3' ] );
 	stop.now = at + 2250;
 	p.press();
 	assert.deepStrictEqual( [ stop.published, p.paused() ], [ [ 'g0', 'g3' ], true ],
-		'the ticked file goes, and the queue keeps waiting' );
+		'the selected file goes, and the queue keeps waiting' );
 
 	// Nor is one that has nothing to send. It says why, as any press does.
 	var out = pumpFile( 'o', { state: PUMP_STATES.PUBLISHING } ),
@@ -24995,7 +25180,7 @@ t( 'a double-click on Pause does not publish the files ticked while the queue ra
 	// were ticked, to be corrected with a preset. Ticks change nothing while
 	// it runs, so the button still read Pause. A double-click on it paused the
 	// queue with the first click, which turned the button under the pointer
-	// into "Publish 2 ticked files", and the second click published those two,
+	// into "Publish 2 selected files", and the second click published those two,
 	// ahead of the unticked files above them.
 	var at = Date.now(),
 		run = pumpState( [ 'a', 'b', 'c', 'd', 'e' ].map( function ( id ) {
@@ -25011,12 +25196,12 @@ t( 'a double-click on Pause does not publish the files ticked while the queue ra
 		'running, and the ticks change nothing' );
 	run.now = at + 5000;
 	h.press();
-	assert.deepStrictEqual( [ h.paused(), h.button().label ], [ true, 'Publish 2 ticked files' ],
-		'the first click pauses it, and the button now offers the ticked files' );
+	assert.deepStrictEqual( [ h.paused(), h.button().label ], [ true, 'Publish 2 selected files' ],
+		'the first click pauses it, and the button now offers the selected files' );
 	run.now = at + 5120;
 	h.press();
 	assert.deepStrictEqual( [ h.asked(), run.notices ], [ [], [] ],
-		'THE BUG: the second click asked for d and e, "Publishing 2 ticked files"' );
+		'THE BUG: the second click asked for d and e, "Publishing 2 selected files"' );
 	h.land( 'a' );
 	assert.deepStrictEqual( [ run.published, h.paused() ], [ [ 'a' ], true ],
 		'and once the file in flight lands, nothing more goes' );
@@ -25026,7 +25211,7 @@ t( 'a double-click on Pause does not publish the files ticked while the queue ra
 	run.now = at + 6000;
 	h.press();
 	assert.deepStrictEqual( [ run.published, h.paused() ], [ [ 'a', 'd' ], true ],
-		'pressed again a moment later, the ticked files go, and the queue keeps waiting' );
+		'pressed again a moment later, the selected files go, and the queue keeps waiting' );
 	var soon = pumpState( [ 'p', 'q', 'r' ].map( function ( id ) {
 			return pumpFile( id );
 		} ), true ),
@@ -25833,7 +26018,7 @@ t( 'pressing Publish after logging in again answers the banner even when nothing
 		assert.deepStrictEqual( [ h.paused(), back.reported, back.published ], [ true, 1, [] ],
 			'while the queue still waits, the report says why, and nothing is published' );
 
-		// The ticked files answer it the same way when none of them can go.
+		// The selected files answer it the same way when none of them can go.
 		var ticked = pumpState( [ undescribed( 'c' ), undescribed( 'd' ) ], true );
 		ticked.sessionLost = true;
 		ticked.prestash = true;
@@ -25843,8 +26028,8 @@ t( 'pressing Publish after logging in again answers the banner even when nothing
 		assert.deepStrictEqual(
 			[ g.sessionLost(), lastDrawn( ticked ), g.sentAhead(), g.paused(), ticked.published ],
 			[ false, 'logged in', [ 'c', 'd' ], true, [] ],
-			'THE BUG: only a ticked file that could go answered it' );
-		assert.ok( /^None of the ticked files can go yet/.test( ticked.notices[ 0 ] ),
+			'THE BUG: only a selected file that could go answered it' );
+		assert.ok( /^None of the selected files can go yet/.test( ticked.notices[ 0 ] ),
 			ticked.notices.join( ' | ' ) );
 
 		// A press that starts the queue answers it as it always did.
@@ -26097,7 +26282,7 @@ t( 'a tick the tool takes away leaves a file Publish was asked for still asked f
 		state.jobs.forEach( function ( job ) {
 			h.rows[ job.id ].check.press();
 		} );
-		// What "Publish the ticked files" does with the eight that can go.
+		// What "Publish the selected files" does with the eight that can go.
 		going.forEach( function ( id ) {
 			h.job( id ).publishNow = true;
 		} );
@@ -26115,9 +26300,10 @@ t( 'a tick the tool takes away leaves a file Publish was asked for still asked f
 		assert.deepStrictEqual( [ h.ticked(), h.asked(), !!state.naming ],
 			[ [ 'j8', 'j9' ], going, true ], 'THE BUG: naming two files withdrew eight' );
 
-		// Switching the filter resets the box above the list, which unticks
-		// every row on screen when it was ticked. A file asked for whose name
-		// was then refused is one of those rows.
+		// Switching the filter leaves the ticks of the rows on screen as they
+		// are since 29 November 2026, and with them what was asked for. It
+		// reset the box above the list, which unticked every row on screen,
+		// and a file asked for whose name was then refused was one of them.
 		h.job( 'j7' ).ok = false;
 		h.job( 'j7' ).cause = 'name';
 		h.redraw();
@@ -26125,7 +26311,7 @@ t( 'a tick the tool takes away leaves a file Publish was asked for still asked f
 		h.dlg.headSelectAll.press();
 		assert.deepStrictEqual( h.ticked(), [ 'j7', 'j8', 'j9' ] );
 		h.dlg.onlyProblems.setValue( false );
-		assert.deepStrictEqual( [ h.ticked(), h.asked() ], [ [], going ],
+		assert.deepStrictEqual( [ h.ticked(), h.asked() ], [ [ 'j7', 'j8', 'j9' ], going ],
 			'THE BUG: switching the filter off withdrew it' );
 
 		// A hand still says no, on one box, across a shift-click range and on
@@ -26149,7 +26335,7 @@ t( 'a tick the tool takes away leaves a file Publish was asked for still asked f
 t( 'a file unticked by hand while it is being sent is not asked for again by its retry',
 	function () {
 		// Found 2026-10-23. With the queue waiting, files were ticked and
-		// "Publish the ticked files" pressed, and one of them was unticked
+		// "Publish the selected files" pressed, and one of them was unticked
 		// while its bytes went up, which is how a request is taken back. The
 		// attempt had taken the request off the file as it began, so the
 		// untick found nothing to take, and when the connection dropped the
@@ -26170,7 +26356,7 @@ t( 'a file unticked by hand while it is being sent is not asked for again by its
 		going.forEach( function ( job ) {
 			f.rows[ job.id ].check.press();
 			job.meta = { filename: job.id + '.jpg' };
-			job.publishNow = true;             // what "Publish the ticked files" does
+			job.publishNow = true;             // what "Publish the selected files" does
 			h.processJob( job );
 		} );
 		// j0 and j3 unticked by hand while their bytes go up, and the filter
@@ -26285,14 +26471,23 @@ t( 'ticking many rows at once draws the summary once', function () {
 		[ 1, before + 1, [ 'j30', 'j31' ] ],
 		'THE BUG: naming two files drew it once for each of the twenty one it unticked' );
 
-	// The filter unticks what it hides in one go, and the box above the list
-	// it then resets in another.
+	// The filter unticks what it hides in one go, and draws the box above the
+	// list once more. The files still shown stay selected since 29 November
+	// 2026, when the box began to follow the rows and resetting it unticked
+	// them too.
 	h.dlg.headSelectAll.press();
 	assert.deepStrictEqual( [ draws( function () {
 		h.dlg.onlyProblems.setValue( true );
-	} ), h.shown(), h.ticked() ], [ 2, [ 'j30', 'j31', 'j32' ], [] ],
+	} ), h.shown(), h.ticked() ], [ 2, [ 'j30', 'j31', 'j32' ], [ 'j30', 'j31', 'j32' ] ],
 	'THE BUG: switching the filter on drew it once for every row it hid' );
 
+	// The three still shown are selected, so they are unticked first, in one
+	// go, for the loops below to tick again.
+	h.ticksAtOnce( function () {
+		[ 'j30', 'j31', 'j32' ].forEach( function ( id ) {
+			h.rows[ id ].check.setSelected( false );
+		} );
+	} );
 	// A loop inside another draws nothing of its own, and one that throws
 	// half way still has what it changed drawn.
 	assert.strictEqual( draws( function () {
@@ -26431,7 +26626,7 @@ t( 'the report Publish gives counts a file with two problems once', function () 
 		noDescription: state.jobs.slice() } );
 	h.report();
 	assert.deepStrictEqual( [ h.dlg.onlyProblems.label, h.flagged().length ],
-		[ 'Show only the 6 files needing attention', 6 ],
+		[ 'Not ready (6)', 6 ],
 		'THE BUG: it said 12 over six marked rows' );
 	// Each in the place its first problem gives it, since the first is the
 	// row the user is taken to and the only one opened.
@@ -26446,7 +26641,7 @@ t( 'the report Publish gives counts a file with two problems once', function () 
 	o.dlg.onlyProblems.setValue( true );
 	o.report();
 	assert.deepStrictEqual( [ o.dlg.onlyProblems.getValue(), o.dlg.onlyProblems.visible,
-		o.dlg.onlyProblems.label ], [ false, false, 'Show only the 1 file needing attention' ],
+		o.dlg.onlyProblems.label ], [ false, false, 'Not ready (1)' ],
 	'THE BUG: a filter offered for two files, still on' );
 } );
 
@@ -26553,7 +26748,7 @@ t( 'the fields ticked to copy are also the fields a preset keeps', function () {
 	assert.ok( !/this\.toggle\( false \)/.test( keep ),
 		'closing would drop the file it was opened on, which is the answer ' +
 			'being given when the detour began' );
-	assert.ok( /if \( !fields\.length \)[\s\S]{0,160}Tick at least one field to keep/
+	assert.ok( /if \( !fields\.length \)[\s\S]{0,160}Choose at least one field to keep/
 		.test( keep ), 'an empty preset is refused rather than saved' );
 } );
 
@@ -26573,8 +26768,8 @@ t( 'the two column lists are two columns and never three', function () {
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	assert.ok( /minmax\( ?max\( ?18em, ?45% ?\), ?1fr ?\)|minmax\(max\(18em,45%\),1fr\)/
 		.test( source ), 'the floor is a length or 45%, whichever is larger' );
-	// About the width. Asking whether the pointer can hover is not a
-	// breakpoint, see .cbu-on-demand, 28 November 2026.
+	// About the width. Asking whether the pointer can hover was not a
+	// breakpoint either, 28 November 2026.
 	assert.ok( !/@media[^{]*width/.test( source ),
 		'and no breakpoint, because the panel width is what decides, not the screen' );
 	// The rule reaches the group OOUI actually builds. FieldsetLayout puts
@@ -26603,27 +26798,19 @@ t( 'the two column lists are two columns and never three', function () {
 } );
 
 t( 'a preset is applied from the row, not only by dragging onto it', function () {
-	// Reported 2026-09-20: applying a preset meant dragging a chip from a bar
-	// at the top of the queue onto the row, which past three hundred files is
-	// a drag with the list scrolling under the pointer, or ticking the file
-	// first and then pressing the chip, which is three steps for one file.
-	// Which preset a file carries and which preset to give it are the same
-	// question, so the tag that answered the first one now asks the second.
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
-	assert.ok( /\$presetTag = \$\( '<button>' \)\.attr\( 'type', 'button' \)/.test( source ),
-		'a button, so it is reachable by keyboard and announced as one' );
-	assert.ok( /dialog\.pickPresetFor\( row \)/.test( source ),
-		'pressing it asks for a preset for that row' );
+	assert.ok( /data: 'preset', label: 'Apply preset…'/.test( source ) &&
+		/what === 'preset'[\s\S]{0,160}dialog\.pickPresetFor\( row \)/.test( source ),
+		'from the menu of the row, reachable by keyboard and announced as an action' );
+	assert.ok( /this\.\$presetTag = \$\( '<span>' \)\.addClass\( 'cbu-preset-tag' \);/.test( source ),
+		'and the chip beside the name is not pressed, since 29 November 2026' );
 	var pick = source.slice( source.indexOf( 'dlg.pickPresetFor = function' ),
 		source.indexOf( 'function renderPresets(' ) );
 	assert.ok( /row\.panel\.\$element\.after\( dlg\.\$presets \)/.test( pick ),
 		'and the bar opens under that row, as the copy panel does' );
 	assert.ok( /data\( 'cbu-preset-target', row\.job \)/.test( pick ),
 		'aimed at that one file' );
-
-	// Opening it from the toolbar means the ticked files again. A bar still
-	// aimed at a row, reached from the top, would say one thing and do another.
 	var button = source.slice( source.indexOf( "dlg.presetButton.on( 'click'" ),
 		source.indexOf( 'dlg.refreshPresetPanels = ' ) );
 	assert.ok( /removeData\( 'cbu-preset-target' \)/.test( button ),
@@ -26632,38 +26819,25 @@ t( 'a preset is applied from the row, not only by dragging onto it', function ()
 		'and puts the panel under the bar that was pressed' );
 	assert.ok( !/scrollIntoView/.test( button ),
 		'with nothing to scroll to, because that bar is already on screen' );
-
-	// A file taken out of the queue while the bar stood open is not a file to
-	// write to.
 	var target = source.slice( source.indexOf( 'function presetTargetOf' ),
 		source.indexOf( 'function renderPresetBar' ) );
 	assert.ok( /jobs\.indexOf\( job \) !== -1/.test( target ),
 		'a removed file stops being the target' );
 } );
 
-t( 'the empty preset tag appears only when it offers something', function () {
-	// The same word on three hundred rows, opening a panel that says "you
-	// have none yet", is noise with nothing behind it. And a file already on
-	// Commons has nothing left to apply a preset to.
+t( 'Apply preset is offered only with one to apply, and the chip shows only a preset the file has', function () {
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	var tag = source.slice( source.indexOf( 'Row.prototype.refreshPresetTag' ),
-		source.indexOf( 'Row.prototype.refreshPresetTag' ) + 1600 );
-	assert.ok( /applicablePresets\(\)\.length > 0 &&\s*this\.job\.state !== STATES\.DONE/
-		.test( tag ),
-	'shown only with a preset to offer and a file to offer it to' );
-	// And the default one is not something to offer: every new file is already
-	// made from it, so a tag whose whole panel is that one chip opens onto
-	// nothing that can change the file.
+		source.indexOf( 'Row.prototype.refreshPresetTag' ) + 1400 );
+	assert.ok( /apply\.toggle\( this\.job\.state !== STATES\.DONE && applicablePresets\(\)\.length > 0 \);/
+		.test( tag ), 'offered only with a preset to offer and a file to offer it to' );
+	assert.ok( /if \( !name \) \{\s*this\.\$presetTag\.hide\(\);/.test( tag ),
+		'the chip says a preset the file has, and nothing otherwise' );
 	var which = source.slice( source.indexOf( 'function applicablePresets()' ),
 		source.indexOf( 'function makeDefault' ) );
 	assert.ok( /return !preset\.isDefault/.test( which ),
 		'the default is what a file starts from, not something to apply' );
-	assert.ok( /cbu-preset-tag-empty/.test( tag ) &&
-		/removeClass\( 'cbu-preset-tag-empty' \)/.test( tag ),
-		'and the two states are one control, not two' );
-	// Saving the first preset has to light them up, deleting the last has to
-	// put them away, and neither goes through the row.
 	var refresh = source.slice( source.indexOf( 'function refreshPresetPanels' ),
 		source.indexOf( 'function closePresetEditor' ) );
 	assert.ok( /rows\[ id \]\.refreshPresetTag\(\)/.test( refresh ),
@@ -26681,7 +26855,7 @@ t( 'the copy panel asks where to copy as a question, above the fields', function
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	var ctor = source.slice( source.indexOf( 'function CopyPanel()' ),
 		source.indexOf( 'function seriesBase' ) );
-	assert.ok( /label: 'Copy onto', align: 'top'/.test( ctor ),
+	assert.ok( /label: 'Copy to', align: 'top'/.test( ctor ),
 		'the destination is asked as a question, with its label above it' );
 	// Order on screen: onto what, then which fields.
 	var ontoAt = ctor.indexOf( 'this.ontoField.$element' ),
@@ -26713,7 +26887,7 @@ t( 'nothing restates the controls in a sentence above them', function () {
 		'the panel has no sentence above its controls any more' );
 	var labels = source.slice( source.indexOf( 'CopyPanel.prototype.refreshLabels' ),
 		source.indexOf( 'CopyPanel.prototype.savePreset' ) );
-	assert.ok( /this\.apply\.setLabel\( plan\.source && plan\.targets\.length \?\s*'Copy onto ' \+ this\.destinationText/
+	assert.ok( /this\.apply\.setLabel\( plan\.source && plan\.targets\.length \?\s*'Copy to ' \+ plural\( plan\.targets\.length, 'file' \)/
 		.test( labels ), 'what Copy will do is written on Copy' );
 	assert.ok( /this\.ontoField\.setNotices\(/.test( labels ),
 		'and why it cannot work yet is said at the top of the panel' );
@@ -26908,7 +27082,7 @@ t( 'the shared message can be put away, and comes back for a new one', function 
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	assert.ok( /classes: \[ 'cbu-notice-close' \]/.test( source ),
 		'there is a way to put it away' );
-	assert.ok( /noticeDismissed = noticeText/.test( source ),
+	assert.ok( /noticeDismissed = \( notice && notice\.bare \) \|\| noticeText/.test( source ),
 		'and what is put away is the MESSAGE, not the bar' );
 	assert.ok( /if \( noticeText !== noticeDismissed \)[\s\S]{0,200}noticeDismissed = null/
 		.test( source ),
@@ -28930,8 +29104,8 @@ t( 'the captions are wired in where a file lands, where the queue turns, and whe
 		var fieldset = between( 'this.fieldset = new OO.ui.FieldsetLayout( {', 'this.dateField' );
 		assert.ok( fieldset.indexOf( 'this.captionField' ) > fieldset.indexOf( 'this.fDesc' ),
 			'the field sits under the description' );
-		assert.ok( /this\.captionField = helpOnHover\( new OO\.ui\.FieldLayout\( this\.fCaption,/.test( source ),
-			'with its help on hover' );
+		assert.ok( /this\.captionField = new OO\.ui\.FieldLayout\( this\.fCaption, \{[\s\S]{0,140}helpInline: true/.test( source ),
+			'with its hint on the page, or none' );
 		assert.ok( /row\.drawCaptions\(\);/.test( between( 'function readDescriptions()', 'pump();' ) ),
 			'it is drawn again as the description is typed' );
 		assert.ok( /this\.built = true;\s*this\.drawCaptions\(\);/.test( source ),
@@ -29427,8 +29601,8 @@ t( 'the Depicts field is wired in under the Caption field, and follows the categ
 		assert.ok( fieldset.indexOf( 'this.depictsField' ) > fieldset.indexOf( 'this.catsField' ) &&
 			fieldset.indexOf( 'this.catsField' ) > fieldset.indexOf( 'this.captionField' ),
 		'under the categories, whose subjects it suggests' );
-		assert.ok( /this\.depictsField = helpOnHover\( new OO\.ui\.FieldLayout\( this\.fDepicts,/.test( source ),
-			'with its help on hover' );
+		assert.ok( /this\.depictsField = new OO\.ui\.FieldLayout\( this\.fDepicts, \{\s*label: 'Depicts'/.test( source ),
+			'with its hint on the page, or none' );
 		assert.ok( /this\.fDepictsSearch\.on\( 'pick', function \( item \) \{\s*row\.addDepicts\( item \);/
 			.test( source ), 'a pick in the search adds it' );
 		assert.ok( /this\.fCats\.on\( 'change', function \(\) \{\s*row\.drawDepictsSuggestions\(\);/
@@ -30011,19 +30185,19 @@ t( 'emptying the whole list takes the log on screen with it, and one Undo brings
 		} );
 
 		// The bin that empties the list asks for it, and the one for the
-		// ticked files does not.
+		// selected files does not.
 		var source = fs.readFileSync(
 			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
-		assert.ok( source.indexOf( "removeJobs( whole, 'the whole list, ' + " +
-			"plural( whole.length, 'file' ), true );" ) !== -1, 'the whole list takes the log' );
+		assert.ok( /removeJobs\( whole, everything \?\s*'the whole list, ' \+ plural\( whole\.length, 'file' \) :\s*plural\( whole\.length, 'file' \) \+ ' from the list', everything \);/
+			.test( source ), 'the whole list takes the log, and only the whole list' );
 		assert.ok( source.indexOf( "removeJobs( doomed, plural( doomed.length, 'file' ) + " +
-			"' from the list' );" ) !== -1, 'the ticked files leave it' );
+			"' from the list' );" ) !== -1, 'the selected files leave it' );
 		// And the bin says so before it is pressed, in both of its sentences
 		// about the whole list, under the same rule the removal follows.
-		var tip = source.slice( source.indexOf( 'dialog.headRemoveAll.setDisabled' ),
+		var tip = source.slice( source.indexOf( 'dialog.headRemoveAll.toggle( removable > 0 );' ),
 			source.indexOf( 'dialog.headRemoveAll.setFlags' ) );
 		assert.strictEqual( ( tip.match( /\( logGoesWithList\(\) \? ' and clear the log' : '' \)/g ) ||
-			[] ).length, 2, 'the tooltip names the log when it will go' );
+			[] ).length, 1, 'the tooltip names the log when it will go' );
 	} );
 
 /* ---------------------------------------------------------------- videos */
@@ -30556,36 +30730,51 @@ t( 'a lock another request held is waited out, not taken as the file', function 
 } );
 
 t( 'the end of a batch says what it left', function () {
-	var tail = ' New files wait for Publish.';
-	assert.strictEqual( lib.batchFinishedText( 3, [] ), 'Batch finished, 3 published.' + tail );
-	assert.strictEqual( lib.batchFinishedText( 0, [] ), 'Batch finished.' + tail );
+	// Short, and in the bar since 29 November 2026. It was a notice of a
+	// hundred characters that stayed until it was closed.
+	assert.strictEqual( lib.batchFinishedText( 3, [] ), 'Published 3 files.' );
+	assert.strictEqual( lib.batchFinishedText( 0, [] ), 'Nothing was published.' );
 	assert.strictEqual( lib.batchFinishedText( 29, [ { name: 'Steinsäule.jpg' } ] ),
-		'Batch finished, 29 published. 1 file was not published.' + tail,
+		'Published 29 files. 1 file was not published.',
 		'THE BUG: one file of thirty stayed behind and nothing said so' );
 	assert.strictEqual( lib.batchFinishedText( 1, [ { name: 'a.jpg', paused: true } ] ),
-		'Batch finished, 1 published. 1 paused file was not published.' + tail );
+		'Published 1 file. 1 paused file was not published.' );
 	// Counted rather than named, since real names carry commas of their own.
 	var seven = [ 'a', 'b', 'c', 'd', 'e', 'f', 'g' ].map( function ( name, i ) {
 		return { name: '1160 Wien, ' + name + '.jpg', paused: i < 2 };
 	} );
-	assert.strictEqual( lib.batchFinishedText( 2, seven ), 'Batch finished, 2 published. ' +
-		'7 files were not published, 2 of them paused.' + tail );
+	assert.strictEqual( lib.batchFinishedText( 2, seven ), 'Published 2 files. ' +
+		'7 files were not published, 2 of them paused.' );
 	assert.strictEqual( lib.summaryText( { total: 3, done: 1, paused: 2 } ),
 		'3 files · 1 published · 2 paused', 'and the line above the list says paused' );
-	// Through the real queue. The last file published, one paused, and the
-	// notice says so and stays, with its words for a screen reader.
+	// Through the real queue. The last file published and one paused, and the
+	// bar is told, not a toast.
 	var live = pumpState( [ pumpFile( 'up', { state: PUMP_STATES.DONE } ),
 		pumpFile( 'later', { onHold: true } ) ] );
 	live.publishedThisRun = { up: true };
 	live = runPump( live );
-	assert.strictEqual( live.paused, true, 'the batch is finished' );
-	assert.strictEqual( String( live.notices[ 0 ] ), 'Batch finished, 1 published. ' +
-		'1 paused file was not published.' + tail );
+	assert.deepStrictEqual( [ live.paused, live.batchDone, live.notices.length, live.runOn ],
+		[ true, { published: 1 }, 0, false ], 'the batch is finished, and the bar says so' );
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
-	assert.ok( /how = \{ autoHide: false, tag: 'cbu-batch-finished', ariaText: said\.text \};/
-		.test( source ) && /mw\.notify\( said\.message, how \);/.test( source ),
-	'kept on screen, one at a time, and read out' );
+	var bar = source.slice( source.indexOf(
+		'\t\t} else if ( batchDone && !shared.length && !totals.error && !unbound ) {' ),
+		source.indexOf( '\t\t} else if ( shared.length ) {' ) );
+	assert.ok( /type: leftNow\.length \? 'warning' : 'success'/.test( bar ) &&
+		/batchFinishedText\( batchDone\.published, leftNow\.map/.test( bar ),
+		'a warning while files were left, counted as the list stands' );
+	assert.ok( /paused = !paused;\s*batchDone = null;/.test( source ) &&
+		/function addFiles\( fileList \) \{[\s\S]{0,120}batchDone = null;/.test( source ),
+		'and put away when the queue starts again or files are added' );
+	assert.ok( /label: notice\.finished === 1 \? 'Show it' : 'Show them'/.test( source ),
+		'with the way to the files it left' );
+	// Which switches the filter on only when it hides something, and draws it
+	// pressed. Found in the browser on 29 November 2026: the files left were
+	// the whole list, and the filter went on out of sight.
+	assert.ok( /if \( left\.length && left\.length < jobs\.length \) \{\s*dialog\.onlyProblems\.setValue\( true \);\s*dialog\.applyProblemFilter\(\);\s*updateSummary\(\);\s*\}\s*if \( left\[ 0 \] \) \{\s*focusJob\( left\[ 0 \] \);/
+		.test( source ), 'THE BUG: a filter switched on and hidden' );
+	assert.ok( !/cbu-batch-finished/.test( source ) && !/batchFinishedNotice/.test( source ),
+		'and no toast any more' );
 } );
 
 t( 'a paused file is left for later, whatever the order setting says', function () {
@@ -30684,39 +30873,29 @@ t( 'a queue told to wait at a file that needs you waits there, and only then', f
 	assert.deepStrictEqual( any.published, [ 'free' ] );
 } );
 
-t( 'a row shows the buttons it rarely needs only under the pointer or the keyboard', function () {
+t( 'a row keeps its other actions behind one menu that is always there', function () {
+	// The pause and the bin showed only under the pointer or the keyboard until
+	// 29 November 2026, which hid them from screen readers and voice control.
+	// One menu instead, always in sight, as Carbon and the Codex table do.
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
-	// Hidden by visibility, which keeps the place and takes the button out of
-	// reach, never by display, which would move the column.
-	assert.ok( /'\.cbu-row \.cbu-on-demand\{visibility:hidden\}'/.test( source ) &&
-		!/cbu-on-demand\{[^}]*display/.test( source ), 'kept in place, out of reach' );
-	assert.ok( /\.cbu-row:hover \.cbu-on-demand,\.cbu-row:focus-within \.cbu-on-demand,' \+\s*'\.cbu-row\.cbu-open \.cbu-on-demand\{visibility:visible\}/
-		.test( source ), 'shown under the pointer, to the keyboard and on an open row' );
-	assert.ok( /@media \(hover:none\)\{\.cbu-row \.cbu-on-demand\{visibility:visible\}\}/
-		.test( source ), 'and always where nothing hovers' );
+	assert.ok( !/cbu-on-demand/.test( source ), 'nothing hides until the pointer comes' );
+	var row = source.slice( source.indexOf( '\tfunction Row( job ) {' ),
+		source.indexOf( '\tRow.prototype.acceptPresetDrops' ) );
+	assert.ok( /this\.menu = new OO\.ui\.ButtonMenuSelectWidget\( \{\s*icon: 'ellipsis', framed: false, label: 'More actions', invisibleLabel: true,/
+		.test( row ), 'an ellipsis, with a name for those who cannot see it' );
+	[ "data: 'copy', label: 'Copy to other files…'", "data: 'preset', label: 'Apply preset…'",
+		"data: 'hold', label: 'Pause'", "data: 'remove', label: 'Remove'" ].forEach( function ( item ) {
+		assert.ok( row.indexOf( item ) !== -1, item );
+	} );
+	assert.ok( /this\.force\.\$element, this\.hold\.\$element, this\.menu\.\$element/.test( row ) &&
+		!/this\.copyDown|this\.remove = /.test( row ), 'the copy icon and the bin are in it, not beside it' );
+	assert.ok( /this\.hold\.toggle\( heldByHand \);/.test( source ) && /label: 'Resume'/.test( row ),
+		'Resume, in words, while the file is paused' );
 	assert.ok( /this\.panel\.\$element\.toggleClass\( 'cbu-open', !!expanded \);/.test( source ),
 		'an open row says it is open' );
-	// Which ones. The way out of what the row is in never hides, and nor does
-	// copying down, the main action of a row for the people who reported
-	// most, found in a usability review the same day.
-	assert.ok( /classes: \[ 'cbu-copy-down' \],/.test( source ) &&
-		/title: 'Remove from the queue',\s*classes: \[ 'cbu-on-demand' \]/.test( source ),
-	'the bin, and not copy down' );
-	assert.ok( /this\.hold\.\$element\.toggleClass\( 'cbu-on-demand', !heldByHand \);/
-		.test( source ), 'and Pause, which stays on screen as Resume while the file is paused' );
-	var row = source.slice( source.indexOf( '\tfunction Row( job ) {' ),
-		source.indexOf( '\tRow.prototype.refreshStatus = function () {' ) );
-	[ 'this.retry', 'this.force', 'this.locate', 'this.saveCaptions', 'this.toggle',
-		'this.copyDown' ]
-		.forEach( function ( name ) {
-			var made = row.slice( row.indexOf( name + ' = new OO.ui.ButtonWidget(' ) );
-			assert.ok( row.indexOf( name + ' = new OO.ui.ButtonWidget(' ) !== -1 &&
-				made.slice( 0, made.indexOf( '} );' ) ).indexOf( 'cbu-on-demand' ) === -1,
-			name + ' stays where it is' );
-		} );
-	// The pause and play glyphs, which are in a pack of their own.
-	assert.ok( /'oojs-ui\.styles\.icons-media'/.test( source ) );
+	assert.ok( /'oojs-ui\.styles\.icons-media'/.test( source ) &&
+		/'oojs-ui\.styles\.icons-interactions'/.test( source ), 'and its icons are loaded' );
 } );
 
 t( 'a parameter added to a file can be taken off it again', function () {
@@ -30781,9 +30960,9 @@ t( 'waiting at a file that needs you never waits for ever, found in review', fun
 	var cause = source.slice( source.indexOf( '\tfunction causeOf( job ) {' ),
 		source.indexOf( '\tfunction causeOf( job ) {' ) + 400 );
 	assert.ok( /if \( job\.onHold \) \{\s*return null;/.test( cause ), 'not a problem to group' );
-	assert.ok( /tag: 'cbu-batch-finished'/.test( source ),
-		'one end-of-batch notice at a time' );
-	// The pause of the ticked files counts only those it can reach.
+	assert.ok( /batchDone = \{ published: publishedNow \};/.test( source ),
+		'one end-of-batch notice at a time, in the bar' );
+	// The pause of the selected files counts only those it can reach.
 	assert.strictEqual( ( source.match( /j\.state !== STATES\.DONE && !j\.cancelled && !beyondRecall\( j \)/g ) || [] ).length, 2,
 		'the button and its press ask the same question' );
 } );
@@ -30794,7 +30973,7 @@ t( 'the review of 28 November: what pausing, the bar and the toasts say and do',
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	// THE BUG: files paused from the bin's neighbour stayed ticked, so the
-	// next Publish read "Publish 3 ticked files" and let exactly those go.
+	// next Publish read "Publish 3 selected files" and let exactly those go.
 	assert.ok( /changed = holdFiles\( ticked, !resume \);[\s\S]{0,400}releaseTicks\( ticked \);/
 		.test( source ), 'the files are unticked once paused or resumed' );
 	// A paused row says so with its chip and its Resume, not a sentence.
@@ -30815,13 +30994,14 @@ t( 'the review of 28 November: what pausing, the bar and the toasts say and do',
 	assert.ok( ( source.match( /autoHideSeconds: 'long', ariaText:/g ) || [] ).length >= 6,
 		'and every toast with an Undo stays and is read out' );
 	// The words of the settings and of the bar, from one glossary.
-	assert.ok( /'List order, skip files that need attention \(default\)'/.test( source ) &&
+	assert.ok( /'List order, skip files that need attention'/.test( source ) &&
+		!/\(default\)'/.test( source ) &&
 		/'List order, stop at a file that needs attention'/.test( source ) &&
 		/'Any order, three at a time'/.test( source ), 'the difference comes first' );
 	assert.ok( /label: 'Pause it', framed: false/.test( source ) &&
 		source.indexOf( "'Leave it for later'" ) === -1, 'the bar says what its button does' );
-	assert.ok( /'Publishing stopped ' \+\s*'at ' \+/.test( source ) &&
-		/stopReason\( waitingAt \)/.test( source ), 'and what is wrong with the file' );
+	assert.ok( /text: 'Publishing stopped at ' \+ \( waitingAt\.meta\.filename \|\| waitingAt\.name \) \+/
+		.test( source ) && /stopReason\( waitingAt \)/.test( source ), 'and what is wrong with the file' );
 	// The documentation no longer promises a button that does not exist.
 	var docs = fs.readFileSync( path.join( __dirname, '..', 'tools', 'deploy_script_docs.py' ), 'utf8' );
 	assert.strictEqual( docs.indexOf( 'Preview wikitext' ), -1 );
@@ -30833,7 +31013,7 @@ t( 'the line above the list says whether the queue is publishing', function () {
 	assert.strictEqual( lib.summaryText( { total: 2, state: 'publishing', done: 1 } ),
 		'Publishing · 2 files · 1 published' );
 	assert.strictEqual( lib.summaryText( { total: 2, state: 'stopped' } ),
-		'Publishing stopped · 2 files · ready to upload' );
+		'2 files · ready to upload' );
 	assert.strictEqual( lib.summaryText( { total: 2, state: '' } ), '2 files · ready to upload',
 		'and nothing while it waits for Publish' );
 } );
@@ -30940,56 +31120,98 @@ t( 'the copy panel has one box per field of the form', function () {
 	assert.ok( /this\.offerWholePage\(\);/.test( source ) );
 } );
 
-t( 'the folded fields name the licence the file is published under', function () {
-	lib.setSettings( { licenses: [] } );
-	assert.strictEqual( lib.moreLabel( { license: 'self|cc-by-sa-4.0' }, false ),
-		'Licence CC BY-SA 4.0 (own work) · source, author, location, other information',
-		'THE BUG: the licence was published without ever being seen' );
-	assert.strictEqual( lib.moreLabel( { license: lib.CUSTOM_LICENSE,
-		licenseCustom: '{{GJSTU-2.0}}' }, false ),
-	'Licence {{GJSTU-2.0}} · source, author, location, other information' );
-	assert.strictEqual( lib.moreLabel( { license: 'self|cc-zero' }, true ),
-		'Source, author, licence, location, other information', 'open, it names the fields' );
-	lib.setSettings( null );
+t( 'the licence is in sight, and More fields holds what most files share', function () {
+	// Found in a usability review on 29 November 2026. The licence sat behind
+	// the toggle, which named it in a label of twelve words to make up for
+	// it. A licence cannot be taken back once the file is published.
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
-	assert.ok( /this\.moreToggle\.setLabel\( moreLabel\( this\.job\.meta, !!settings\.showAllFields \) \);/
-		.test( source ), 'and every row redraws it with its own licence' );
+	var shown = source.slice( source.indexOf( '\t\tthis.fieldset = new OO.ui.FieldsetLayout( {' ),
+		source.indexOf( '\t\tthis.moreFields = new OO.ui.FieldsetLayout( {' ) );
+	assert.ok( /this\.dateField,[\s\S]{0,400}new OO\.ui\.FieldLayout\( this\.fLicense, \{ label: 'Licence'/
+		.test( shown ), 'under the date, never folded' );
+	var folded = source.slice( source.indexOf( '\t\tthis.moreFields = new OO.ui.FieldsetLayout( {' ),
+		source.indexOf( '\t\tthis.paramFields = new OO.ui.FieldsetLayout( {' ) );
+	assert.ok( !/fLicense/.test( folded ) && /fSource/.test( folded ) && /locationField/.test( folded ),
+		'and not behind More fields' );
+	assert.strictEqual( typeof lib.moreLabel, 'undefined', 'the twelve-word label is gone' );
+	// The button right under the fields it adds to, and what is done with
+	// the form on the line after them.
+	assert.ok( /this\.fieldset\.\$element,\s*moreToggle\.\$element,\s*this\.\$moreBox,\s*tools\.\$element,/
+		.test( source ), 'in the order they are read' );
+	assert.ok( /items: \[ this\.copyToOthers, presetFromThis, nearbyToggle \]/.test( source ),
+		'copying and saving as a preset, with words, at the end of the form' );
 } );
 
 t( 'the buttons above the list say what they do', function () {
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
-	assert.ok( /icon: 'collapse', framed: false, label: 'Fold all',/.test( source ),
+	assert.ok( /icon: 'collapse', framed: false, label: 'Collapse all',/.test( source ),
 		'a chevron alone was read as nothing in particular' );
 	assert.ok( /dialog\.headHold\.setLabel\( allHeld \? 'Resume' : 'Pause' \);/.test( source ) );
-	assert.ok( /dialog\.headRemoveAll\.setLabel\( dialog\.headRemoveAll\.confirming && inList \?\s*'Remove all ' \+ inList \+ '\?' : '' \);/
+	assert.ok( /dialog\.headRemoveAll\.setLabel\( dialog\.headRemoveAll\.confirming \?\s*'Remove all ' \+ inList \+ '\?' : 'Remove' \);/
 		.test( source ), 'the bin says, while it asks, what the second press does' );
-	assert.ok( /selected \+ ' ticked'/.test( source ) && !/selected \+ ' selected'/.test( source ),
+	assert.ok( /selected \+ ' selected'/.test( source ) && !/' ticked'/.test( source ),
 		'one word for the boxes, the word of the Publish button' );
 } );
 
-t( 'the settings hardly anybody changes are folded under More settings', function () {
+t( 'the settings are one column of short sections, and the rarely changed are under Advanced', function () {
+	// Found in a usability review on 29 November 2026. Four cards in a grid,
+	// titled with clauses, checkboxes for settings that act at once, and help
+	// behind icons.
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	var fold = source.slice( source.indexOf( "dlg.$moreSettings = $( '<div>' )" ),
 		source.indexOf( 'var moreSettings = new OO.ui.ButtonWidget' ) );
-	[ 'themeInput', 'showAllFields', 'showLog', 'chunkInput', 'prestashBox', 'keepBytesBox',
-		'settingsAsJson' ].forEach( function ( name ) {
-		assert.ok( fold.indexOf( name ) !== -1, name + ' is under More settings' );
+	[ 'showLog', 'chunkInput', 'prestashBox', 'keepBytesBox', 'settingsAsJson',
+		'presetsAsJson' ].forEach( function ( name ) {
+		assert.ok( fold.indexOf( name ) !== -1, name + ' is under Advanced' );
 	} );
 	assert.ok( /\.hide\(\)\.append\(/.test( fold ), 'folded until asked for' );
-	var publishing = source.slice( source.indexOf( "label: 'Publishing'," ),
+	assert.ok( !/label: 'How the files are sent/.test( fold ), 'with no second title inside it' );
+	var toggle = source.slice( source.indexOf( 'var moreSettings = new OO.ui.ButtonWidget' ),
+		source.indexOf( '\t\tdlg.$settingsBody = ' ) );
+	assert.ok( /label: 'Advanced', indicator: 'down'/.test( toggle ) && /'aria-expanded'/.test( toggle ),
+		'called Advanced, and it says whether it is open' );
+	var body = source.slice( source.indexOf( '\t\tdlg.$settingsBody = ' ),
 		source.indexOf( 'moreSettings.$element, dlg.$moreSettings' ) );
-	assert.ok( publishing.indexOf( 'orderInput' ) !== -1 && publishing.indexOf( 'tidyBox' ) !== -1 &&
-		publishing.indexOf( 'chunkInput' ) === -1, 'the order of publishing stays in sight' );
-	var presets = source.slice( source.indexOf( "label: 'Your metadata presets'," ),
-		source.indexOf( "label: 'Your licence templates'," ) );
+	var at = [ "label: 'Presets',", "label: 'Licences',", "label: 'Display',",
+		"label: 'Publishing'," ].map( function ( title ) {
+		return body.indexOf( title );
+	} );
+	assert.ok( at.every( function ( where, i ) {
+		return where !== -1 && ( i === 0 || where > at[ i - 1 ] );
+	} ), 'four sections with short names, in that order: ' + at );
+	assert.ok( !/What you want to see|Your metadata presets|Your licence templates/.test( body ),
+		'no clauses for titles' );
+	var display = body.slice( at[ 2 ], at[ 3 ] ),
+		publishing = body.slice( at[ 3 ] ),
+		presets = body.slice( at[ 0 ], at[ 1 ] );
+	[ 'themeInput', 'reuseCats', 'showNearby' ].forEach( function ( name ) {
+		assert.ok( display.indexOf( name ) !== -1, name + ' is under Display' );
+	} );
+	// What changes what is published, not what is shown.
+	[ 'orderInput', 'tidyBox', 'captionsBox', 'depictsBox', 'sortLangs' ].forEach( function ( name ) {
+		assert.ok( publishing.indexOf( name ) !== -1, name + ' is under Publishing' );
+	} );
 	assert.ok( presets.indexOf( 'langInput' ) !== -1,
 		'the language of new files sits beside the preset it is kept in' );
+	// Switches for what acts at once, with a checkbox's two methods.
+	assert.ok( /function settingSwitch\(\) \{\s*var widget = new OO\.ui\.ToggleSwitchWidget\(\);/
+		.test( source ) && /widget\.isSelected = function/.test( source ) &&
+		/widget\.setSelected = function/.test( source ), 'a switch that reads like a checkbox' );
+	[ 'showLog', 'reuseCats', 'sortLangs', 'captionsBox', 'depictsBox', 'showNearby',
+		'keepBytesBox', 'prestashBox', 'tidyBox' ].forEach( function ( name ) {
+		assert.ok( source.indexOf( name + ' = settingSwitch()' ) !== -1, name + ' is a switch' );
+	} );
+	// Help on the page, in a line, not behind an icon.
+	assert.ok( !/\bhelp: '[^']*' \+\s*'[^']*' \+\s*'[^']*' \+/.test( body + fold ),
+		'no help of three lines or more' );
+	assert.ok( /'\.cbu-settings-body\{max-width:46em\}'/.test( source ) &&
+		!/cbu-settings-body\{display:grid/.test( source ), 'one column, not a grid' );
 	// Every box is still wired to the save, wherever it now sits.
 	var wired = source.slice( source.indexOf( '[ themeInput, showLog,' ) );
-	[ 'themeInput', 'showLog', 'showAllFields', 'chunkInput', 'prestashBox', 'keepBytesBox',
+	[ 'themeInput', 'showLog', 'chunkInput', 'prestashBox', 'keepBytesBox',
 		'orderInput', 'tidyBox' ].forEach( function ( name ) {
 		assert.ok( wired.slice( 0, 300 ).indexOf( name ) !== -1, name + ' is still saved' );
 	} );
@@ -31032,7 +31254,7 @@ t( 'the final review of 28 November: what the bar is drawn with, and one publish
 	assert.ok( /if \( paused && !selected && stopWanted\(\) \) \{[\s\S]{0,400}readyToStart\+\+;[\s\S]{0,80}stopsAt = true;/
 		.test( source ), 'the button counts what the press publishes' );
 	// A tick withdraws the bin's question about the whole list.
-	assert.ok( /if \( dialog\.headRemoveAll\.confirming && removable \) \{\s*dialog\.headRemoveAll\.confirming = false;/
+	assert.ok( /if \( dialog\.headRemoveAll\.confirming && !everything \) \{\s*dialog\.headRemoveAll\.confirming = false;/
 		.test( source ), 'the bin asks about what a press would remove' );
 	// A file that could not be sent ahead of time is promised nothing.
 	assert.strictEqual( lib.uploadErrorText( 'http', null, 'ahead' ),
@@ -31043,12 +31265,12 @@ t( 'the final review of 28 November: what the bar is drawn with, and one publish
 
 t( 'the browser check of 28 November: an empty list takes the filter with it, and the save line has a row of its own', function () {
 	// THE BUG: the bin emptied a list of two, one of which would not go, and
-	// "Show only the 1 file that will not go" stayed in the bar over no files.
+	// "Not ready (1)" stayed in the bar over no files.
 	var state = { jobs: filterJobs( 2, { 0: 'nodesc' } ) },
 		h = filterHarness( state );
 	h.redraw();
 	assert.deepStrictEqual( [ h.dlg.onlyProblems.visible, h.dlg.onlyProblems.label ],
-		[ true, 'Show only the 1 file that will not go' ] );
+		[ true, 'Not ready (1)' ] );
 	state.jobs.length = 0;
 	h.redraw();
 	assert.deepStrictEqual( [ h.dlg.onlyProblems.visible, h.dlg.onlyProblems.getValue() ],
@@ -31064,17 +31286,290 @@ t( 'the browser check of 28 November: an empty list takes the filter with it, an
 	g.redraw();
 	assert.deepStrictEqual( [ g.dlg.onlyProblems.visible, g.dlg.onlyProblems.getValue() ],
 		[ false, false ], 'switched off as well as hidden' );
-	// Whether a change reached the settings page is said under the cards, not
-	// as the last line of one of them.
+	// Whether a save went through is said beside the setting since 29
+	// November 2026, and a save that did not, at the top, with Save again.
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
-	var see = source.slice( source.indexOf( "label: 'What you want to see'," ),
-		source.indexOf( "label: 'Publishing'," ) );
-	assert.strictEqual( see.indexOf( 'settingsSaved' ), -1, 'not inside one card' );
-	assert.ok( /\.addClass\( 'cbu-settings-saved' \)\.append\( settingsSaved\.\$element \)/
-		.test( source ), 'a line of its own' );
-	assert.ok( /'\.cbu-settings-saved,[^']*\{grid-column:1\/-1\}'/.test( source ),
-		'across the whole grid' );
+	assert.ok( /\.addClass\( 'cbu-settings-saved' \)\.append\(\s*settingsSaved\.\$element, saveAgain\.\$element \)/
+		.test( source ), 'a line of its own, with the way to try again' );
+	var saving = source.slice( source.indexOf( '\t\tfunction scheduleSave( now ) {' ),
+		source.indexOf( '\t\t[ themeInput, showLog, reuseCats,' ) );
+	assert.ok( /field\.setSuccess\( \[ 'Saved' \] \)/.test( saving ) &&
+		/field\.setErrors\( \[ said \] \)/.test( saving ), 'and beside the setting that changed' );
+} );
+
+t( 'the review of 29 November: what a row says closed, and its menu', function () {
+	// A closed row names each problem in a few words. Found in a usability
+	// review on 29 November 2026: up to two hundred and thirty characters of
+	// bold orange, far from the fields they were about.
+	assert.strictEqual( lib.briefNote( 'Commons refuses this name: it is a name the wiki ' +
+		'blacklists as too generic (Nikon, Fuji, Polaroid). Describe what the picture shows ' +
+		'instead.' ), 'Name not allowed' );
+	assert.strictEqual( lib.briefNote( 'This exact name has been deleted 2 times on Commons ' +
+		'before' ), 'Name deleted before' );
+	assert.strictEqual( lib.briefNote( 'Needs a source. With a licence that is not for your ' +
+		'own work, the page has to say where the file comes from' ), 'Needs a source' );
+	assert.strictEqual( lib.briefNote( 'Needs a description' ), 'Needs a description',
+		'a short note is said as it is' );
+	assert.strictEqual( lib.briefNote( 'A different name clears this on its own: the warning ' +
+		'is about the title, not about the picture' ), '',
+	'a note that only explains the one before it is left out' );
+	assert.strictEqual( lib.briefNote( 'Commons did not answer, or the connection dropped, ' +
+		'and it will be sent again by itself.' ), 'Commons did not answer',
+	'one it does not know is cut at its first clause' );
+	var long = lib.briefNote( 'An unexpectedly long sentence that has no comma anywhere in ' +
+		'it at all and goes on' );
+	assert.ok( long.length <= 41 && /…$/.test( long ), 'and at its first words: ' + long );
+
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	// Open, every sentence, each on a line, and the deletion log with them.
+	var status = source.slice( source.indexOf( 'Row.prototype.refreshStatus = function' ),
+		source.indexOf( 'Row.prototype.refreshMenu = function' ) );
+	assert.ok( /if \( this\.expanded \) \{\s*notes\.forEach\( function \( note \) \{\s*this\.\$notes\.append\( \$\( '<div>' \)\.text\( note \) \);/
+		.test( status ), 'open, every sentence' );
+	assert.ok( /if \( this\.expanded && \( job\.deletedBefore \|\|/.test( status ) &&
+		/\.text\( 'Deletion log' \)/.test( status ), 'and the log of a deleted name' );
+	assert.ok( /if \( this\.\$notes \) \{\s*this\.refreshStatus\(\);\s*\}/.test( source ),
+		'drawn again as the row opens and closes' );
+	// No chip for the state every new file is in, and no capitals.
+	assert.ok( /this\.status\.toggle\( heldByHand \|\| job\.state !== STATES\.NEW \);/.test( status ) &&
+		/chip\.charAt\( 0 \)\.toUpperCase\(\) \+ chip\.slice\( 1 \)/.test( status ),
+	'"Not sent yet" is not said three hundred times' );
+	assert.ok( !/cbu-state\{[^']*'?\s*\+?\s*'?[^']*text-transform:uppercase/.test( source ),
+		'and the chip is in sentence case' );
+	// The box above the list follows the rows, without its change event.
+	assert.ok( /dialog\.headSelectAll\.setSelected\(\s*shownNow\.length > 0 && pickedNow === shownNow\.length, true \);/
+		.test( source ) && /dialog\.headSelectAll\.setIndeterminate\(\s*pickedNow > 0 && pickedNow < shownNow\.length, true \);/
+		.test( source ), 'all, some or none, set without selecting every row' );
+
+	// The menu of a row, run.
+	function item() {
+		return { shown: true, disabled: false, label: '', title: null,
+			toggle: function ( on ) { this.shown = !!on; }, setDisabled: function ( off ) { this.disabled = !!off; },
+			setLabel: function ( label ) { this.label = label; }, setTitle: function ( title ) { this.title = title; } };
+	}
+	var sent = {};
+	// One item per row, made by the test.
+	var made = new Function( 'STATES', 'sent', 'ITEM', [
+		'function beyondRecall( job ) { return !!sent[ job.id ]; }',
+		'function Row( job ) {',
+		'    var items = { hold: ITEM(), remove: ITEM() };',
+		'    this.job = job;',
+		'    this.items = items;',
+		'    this.menu = { getMenu: function () { return { findItemFromData: function ( d ) {',
+		'        return items[ d ]; } }; } };',
+		'}',
+		source.slice( source.indexOf( '\tRow.prototype.refreshMenu = function' ),
+			source.indexOf( '\tRow.prototype.refreshTitle = function' ) ),
+		'return Row;'
+	].join( '\n' ) )( lib.STATES, sent, item );
+	var waiting = new made( { id: 'w', state: lib.STATES.NEW } );
+	waiting.refreshMenu( false );
+	assert.deepStrictEqual( [ waiting.items.hold.shown, waiting.items.hold.label,
+		waiting.items.remove.label ], [ true, 'Pause', 'Remove' ] );
+	waiting.refreshMenu( true );
+	assert.strictEqual( waiting.items.hold.label, 'Resume', 'Resume while it is paused' );
+	var done = new made( { id: 'd', state: lib.STATES.DONE } );
+	done.refreshMenu( false );
+	assert.deepStrictEqual( [ done.items.hold.shown, done.items.remove.label,
+		done.items.remove.title ], [ false, 'Remove from the list',
+		'Take this row off the list. The file stays on Commons.' ],
+	'a published file is not paused, and taking it off says what it does not do' );
+	sent.p = true;
+	var going = new made( { id: 'p', state: lib.STATES.PUBLISHING } );
+	going.refreshMenu( false );
+	assert.deepStrictEqual( [ going.items.hold.disabled, going.items.remove.disabled ],
+		[ true, true ], 'a publish already sent cannot be called back' );
+} );
+
+t( 'the box above the list selects every file shown, whatever was selected before', function () {
+	// Found in the browser on 29 November 2026. The box selected nothing at
+	// all: putting the Remove question away redrew the summary, which set the
+	// box back to what the rows said before the handler read it. The press on
+	// its dash cleared the one file that was selected.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var from = source.indexOf( "\t\tdlg.headSelectAll.on( 'change', function () {" ),
+		to = source.indexOf( '\t\t// Remove stands beside the select-all box', from );
+	assert.ok( from > 0 && to > from, 'the handler is where the test cuts it' );
+	function press( picked ) {
+		var set = [],
+			rows = {},
+			jobs = [ { id: 'a' }, { id: 'b' }, { id: 'c' } ];
+		// A box as OOUI makes it: a redraw sets it without its change event.
+		var box = { selected: false, handler: null,
+			on: function ( name, fn ) {
+				box.handler = fn;
+			},
+			isSelected: function () {
+				return box.selected;
+			} };
+		jobs.forEach( function ( job ) {
+			rows[ job.id ] = { selected: picked.indexOf( job.id ) !== -1,
+				check: { setSelected: function ( on ) {
+					rows[ job.id ].selected = on;
+					set.push( job.id + ' ' + on );
+				} },
+				panel: { $element: { is: function () {
+					return true;
+				} } } };
+		} );
+		var dlg = { headSelectAll: box,
+			// What updateSummary() does to the box: all, or not.
+			unaskRemoveList: function () {
+				box.selected = jobs.every( function ( job ) {
+					return rows[ job.id ].selected;
+				} );
+			} };
+		new Function( 'dlg', 'jobs', 'rows', 'ticksAtOnce', source.slice( from, to ) )(
+			dlg, jobs, rows, function ( fn ) {
+				fn();
+			} );
+		// The press. OOUI turns the box on, or off, and then says so.
+		box.selected = !( picked.length === jobs.length );
+		box.handler( box.selected, false );
+		return jobs.filter( function ( job ) {
+			return rows[ job.id ].selected;
+		} ).map( function ( job ) {
+			return job.id;
+		} );
+	}
+	assert.deepStrictEqual( press( [] ), [ 'a', 'b', 'c' ],
+		'THE BUG: with nothing selected the box selected nothing' );
+	assert.deepStrictEqual( press( [ 'b' ] ), [ 'a', 'b', 'c' ],
+		'THE BUG: a press on its dash cleared the one file selected' );
+	assert.deepStrictEqual( press( [ 'a', 'b', 'c' ] ), [],
+		'and with every file selected it clears them' );
+} );
+
+t( 'the end of a batch with nothing published says it once', function () {
+	assert.strictEqual( lib.batchFinishedText( 0, [ { name: 'a.jpg', paused: true } ] ),
+		'1 paused file was not published.',
+	'THE BUG: "Nothing was published. 1 paused file was not published."' );
+	assert.strictEqual( lib.batchFinishedText( 0, [ { name: 'a.jpg' }, { name: 'b.jpg' },
+		{ name: 'c.jpg', paused: true } ] ), '3 files were not published, 1 of them paused.' );
+	assert.strictEqual( lib.batchFinishedText( 0, [] ), 'Nothing was published.' );
+	// And Undo puts its toast away once it has worked.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.ok( /holdFiles\( pausing, false \);[\s\S]{0,300}toast\.then\( function \( shown \) \{\s*if \( shown && shown\.close \) \{\s*shown\.close\(\);/
+		.test( source ), 'the toast closes after Undo' );
+} );
+
+t( 'the independent review of 29 November: what it found in version 216', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function between( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	// The second tab says what it says with nothing of OOUI, which is not
+	// loaded on that path.
+	var elsewhere = between( 'if ( onWorkspacePage() && queueElsewhere ) {',
+		'if ( onWorkspacePage() && !queueElsewhere ) {' );
+	assert.ok( !/OO\.ui/.test( elsewhere ) && /\$\( '<button>' \)/.test( elsewhere ),
+		'THE BUG: a widget of OOUI threw before the page said anything' );
+	// The end of a batch is said over the groups, not in their place.
+	assert.ok( /\} else if \( batchDone && !shared\.length && !totals\.error && !unbound \) \{/
+		.test( source ) && /text: doneSaid \+ groupsSaid \}/.test( source ) &&
+		/text: doneSaid \+ stoppedSaid \}/.test( source ) &&
+		/text: doneSaid \+ unboundSaid \}/.test( source ),
+	'THE BUG: the end of a batch hid the cause of what it left, and its button' );
+	assert.ok( /dismiss\.on\( 'click', function \(\) \{[\s\S]{0,200}batchDone = null;\s*noticeDismissed = \( notice && notice\.bare \) \|\| noticeText;/
+		.test( source ), 'closed, it goes, and the groups stay put away without it' );
+	// The filter leaves the box above the list to follow the rows.
+	var filter = between( "dlg.onlyProblems.on( 'change', function ( on ) {",
+		'if ( on ) {' );
+	assert.ok( !/headSelectAll\.setSelected/.test( filter ) && /updateSummary\(\);/.test( filter ),
+		'THE BUG: switching the filter unticked a selection made by hand' );
+	// The menu of a row opens in the overlay, and goes out with the row.
+	assert.ok( /classes: \[ 'cbu-row-menu' \],[\s\S]{0,400}\$overlay: overlay \|\| true,/.test( source ),
+		'THE BUG: the menu of a published row was faded and covered' );
+	assert.ok( /Row\.prototype\.dropMenus = function \( gone \) \{\s*\/\/[^\n]*\n\s*if \( gone && this\.menu \) \{\s*this\.menu\.getMenu\(\)\.\$element\.detach\(\);/
+		.test( source ) && ( source.match( /\.dropMenus\( true \);/g ) || [] ).length === 2,
+	'and leaves nothing in the page when the row is taken off the list' );
+	// The presets bar points at the menu, not at a tag that does nothing.
+	assert.ok( /'Select the files to apply it to, or choose ' \+\s*'Apply preset in the menu of one of them\.'/
+		.test( source ) && !/preset tag beside/.test( source ), 'THE BUG: press the preset tag' );
+	// Removing every file says which published ones stayed.
+	assert.ok( /keptDone = ticked\.filter\( function \( job \) \{\s*return job\.state === STATES\.DONE;/
+		.test( source ), 'THE BUG: published files selected with the rest stayed without a word' );
+	// And what is said of them is true with the tidying switched off. Found in
+	// the browser the same day.
+	assert.ok( /settings && settings\.tidyPublished === false \?\s*'The button in the bar above that counts them takes them off ' \+/
+		.test( source ), 'they go by themselves only while that is on' );
+	// No Save again for a page that could not be read.
+	assert.ok( /if \( !settingsUnread \) \{\s*settingsSaved\.setLabel\( said \);\s*saveAgain\.toggle\( true \);/
+		.test( source ), 'THE BUG: Save again offered where it could never work' );
+	// More fields opens as a field under it comes to need something.
+	assert.ok( /var hiddenNeed = !!this\.built && hiddenFieldProblem\( job \);\s*if \( hiddenNeed && !this\.hiddenNeedWas && this\.expanded && !this\.moreOpen \) \{\s*this\.setMoreOpen\( true \);/
+		.test( source ), 'THE BUG: a Source asked for under a fold that stayed closed' );
+	// A run counts from its own start, and Publish the selected files puts
+	// the end of the last one away.
+	assert.ok( /if \( !paused && !runOn \) \{\s*runOn = true;\s*publishedThisRun = \{\};\s*publishedSinceStart = false;/
+		.test( source ) && /publishedThisRun = \{\};\s*runOn = false;/.test( source ),
+	'THE BUG: a run started at "Publishing 3 of 13"' );
+	assert.ok( /dlg\.publishSelectedButton\.on\( 'click', function \( picked \) \{[\s\S]{0,300}batchDone = null;/
+		.test( source ), 'and a green end of batch was left over the files sent after it' );
+	// Comments that described what is gone, and a function nobody called.
+	assert.ok( !/saveSettingsSoon|helpOnHover|batchFinishedNotice|per-row bins|bin on its own row/
+		.test( source ), 'the old words are gone' );
+} );
+
+t( 'the review of 29 November: the bar, the summary and the notices', function () {
+	// How far a run has got, said while it runs, in place of the published
+	// count. Found in a usability review on 29 November 2026.
+	assert.strictEqual( lib.summaryText( { total: 30, state: 'publishing', ran: 12, toGo: 16,
+		done: 12, paused: 2 } ), 'Publishing 12 of 28 · 30 files · 2 paused' );
+	assert.strictEqual( lib.summaryText( { total: 3, state: 'stopped', undescribed: 1 } ),
+		'3 files · 1 needs a description',
+	'a queue stopped at a file says so in the bar, not here as well' );
+	assert.strictEqual( lib.summaryText( { total: 2, state: 'publishing', ran: 0, toGo: 0,
+		undescribed: 2 } ), 'Publishing · 2 files · 2 need a description',
+	'and with nothing on its way the run says no progress' );
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	// The file the queue waits at, with a reason in words, two buttons that
+	// say what they do, and no way to close what the queue is waiting on.
+	assert.ok( /name: 'Commons does not accept its name',/.test( source ) &&
+		/STOP_SENTENCES\[ cause\.key \] \|\| cause\.label/.test( source ), 'a reason, not a label' );
+	assert.ok( /notice = \{ type: 'warning', waitingAt: waitingAt, fixed: true,/.test( source ) &&
+		/notice = \{ type: 'error', fixed: true,/.test( source ) &&
+		/if \( showNotice && !\( notice && notice\.fixed \) \) \{/.test( source ),
+	'no close button on a wait or on a lost login' );
+	assert.ok( /label: named \? 'Rename' : 'Fix'/.test( source ) &&
+		/box\.scrollIntoView\( \{ block: 'center' \} \);\s*\}\s*rows\[ at\.id \]\.fName\.focus\(\);/
+			.test( source ), 'Rename goes to the name, in the middle of the screen' );
+	// And the top of the form it opens is under the bar, not behind it. Found
+	// in the browser on 29 November 2026: the row centred put File name under
+	// the bar that stays at the top.
+	assert.ok( /setExpanded\( true \);\s*\}\s*showRowTop\( at \);/.test( source ) &&
+		/function showRowTop\( job \) \{[\s\S]{0,200}\$\( '\.cbu-sticky' \)\.outerHeight\(\)[\s\S]{0,120}offset\(\)\.top - bar - 8/
+			.test( source ), 'the opened form starts under the bar' );
+	// The filter keeps its words, with an icon.
+	assert.ok( /new OO\.ui\.ToggleButtonWidget\( \{ label: '', icon: 'funnel' \} \)/.test( source ) &&
+		!/'Show only the '/.test( source ), 'Not ready, and its count' );
+	// A pause, said in a sentence and taken back with Undo.
+	assert.ok( /pausing = resume \? \[\] : ticked\.filter\( function \( j \) \{\s*return !j\.onHold;/
+		.test( source ) && /holdFiles\( pausing, false \);/.test( source ) &&
+		!/'\. Resume on each row lets '/.test( source ), 'Undo lets go what the press paused' );
+	// Presets once there are files, the pause sign while the queue runs, and
+	// the first blue button of an empty list.
+	assert.ok( /dialog\.presetButton\.toggle\( jobs\.length > 0 && applicablePresets\(\)\.length > 0 \);/
+		.test( source ) && /dlg\.presetButton\.toggle\( applicable && jobs\.length > 0 \);/.test( source ),
+	'Presets with files' );
+	assert.ok( /dialog\.startButton\.setIcon\( paused \? null : 'pause' \);/.test( source ),
+		'the pause sign while the queue runs' );
+	assert.ok( /dialog\.picker\.selectButton\.setFlags\( \{ progressive: !jobs\.length \} \);/.test( source ),
+		'Select files is the one blue button of an empty list' );
+	// The foot, and the other tab.
+	assert.ok( /\.text\( 'About this tool' \),/.test( source ) &&
+		/\.text\( 'Report a problem' \)/.test( source ), 'two short links' );
+	assert.ok( /'Batch upload is open in another tab\. Use that tab, or close it and ' \+\s*'reload this page\. Nothing is lost\.' \), again \);/
+		.test( source ), 'shorter, with Reload' );
 } );
 
 ( function runLater() {
