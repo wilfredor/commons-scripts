@@ -363,6 +363,19 @@ file is touched.
 # newest first, dated by when it went live.
 PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[User:Wilfredor/commons-batch-uploader|Batch upload]] that you may notice, newest first, one entry per version. A version is one save of the script on Commons, and its number is that save's place in the [[Special:History/User:Wilfredor/commons-batch-uploader.js|page history]]. From version 199 on, the tool gives its number in its log and in every report sent from it. Each entry links to the code of that version and to what changed in it. Before version 175 the changes were noted a day at a time, so each of those entries covers that day's versions. A new version reaches your browser after a hard reload, {{key press|Ctrl|Shift|R}}.
 
+== Version 215 ==
+29 November 2026 · [[Special:PermanentLink/1308230185|code]] · [[Special:Diff/1304844551/1308230185|changes]]
+* Each file has a pause button, shown when you point at its row, and the pause button at the head of the list pauses the ticked files. A paused file is not published until you press Resume on its row, whatever the order of publishing.
+* Settings has a new choice under Order of publishing, "List order, stop at a file that needs attention". The queue then waits at the first file it cannot publish and says which one and why, with buttons to show it or pause it, so the files below it are not published ahead of it. Skipping such a file stays the default.
+* The notice at the end of a batch says how many files were not published, and how many of those you paused, and stays until you close it.
+* A category pasted with Category: in front, in brackets or with a sort key is taken by its name, and a Wikidata item pasted into Depicts, as Q42 or as its link, is added when you leave the box or press Enter.
+* Each parameter added to the description template has an X that removes it, and the Location field is called Camera location.
+* A file that Commons refused because its storage was busy (lockmanager-fail) is sent again by itself, and the errors from Commons are said in plain words, with the code in brackets.
+* The bar under the buttons stays in sight while you scroll, and starts with Publishing or Publishing stopped while the queue works. A description you are typing is not published while the cursor is still in that file's form, for up to a minute.
+* Edit code shows the page exactly as it will be published, and turns the file into hand-written code only once you type in it.
+* The copy panel has a box for each field, the folded part of a file's form names its licence, and the bin at the head of the list asks Remove all on the button itself.
+* Settings shows four cards, with the settings few people change folded under More settings and the language of new files beside the presets. Error notices stay until you close them, and warnings and notices with Undo stay for thirty seconds.
+
 == Version 214 ==
 22 November 2026 · [[Special:PermanentLink/1304844551|code]] · [[Special:Diff/1304686739/1304844551|changes]]
 * The nearby subjects with no image, and their "Use this file as its image" button, are now offered only for photographs and other still images. A geotagged video offered them too, and the button made the video the image of the item on Wikidata, which is for pictures.
