@@ -1,0 +1,122 @@
+{{Languages|User:Wilfredor/commons-social}}
+<!-- Translated from revision {{REVID}} of the English page. Update this translation when the English page changes. -->
+{{Infobox user script
+ | name = commons-social
+ | desc = Mostrar o lado comunitário do Commons como faz uma rede social, com publicações, comentários, curtidas, um feed e perfis
+ | author = [[User:Wilfredor|Wilfredor]]
+ | status = Experimental
+ | released = 2026-09-15
+ | mainsource = User:Wilfredor/commons-social.js
+ | source = [[User:Wilfredor/commons-social.js]]
+}}
+''Esta página é uma tradução da [[User:Wilfredor/commons-social|documentação em inglês]], que é a versão de referência.''
+
+'''commons-social''' mostra o lado comunitário do Commons do jeito que se lê uma rede social. Uma discussão vira uma publicação com comentários embaixo, um agradecimento vira '''Like''' (curtir), uma página de usuário ganha um perfil com as fotos da pessoa, e '''Feed''' mostra o que as pessoas que você segue fizeram nos últimos tempos.
+
+Ele só escreve no Commons quando você pressiona um botão, e só escreve três coisas. Envia um agradecimento quando você pressiona '''Like''', uma inscrição quando você pressiona '''Follow''' (seguir) numa discussão, e marca suas notificações como lidas quando você pede. As pessoas que você segue ficam guardadas no seu navegador, e ninguém fica sabendo.
+
+== Instalação ==
+
+Adicione esta linha à página [[Special:MyPage/common.js]] e recarregue a página com {{key press|Ctrl|Shift|R}}, ou {{key press|Cmd|Shift|R}} no Mac:
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/commons-social.js');
+</syntaxhighlight>
+
+Para desinstalar, apague a linha e recarregue a página. Para voltar à aparência de sempre sem desinstalar, use o interruptor descrito em Configurações.
+
+== Uso ==
+
+=== A barra do topo ===
+
+Cada página ganha no topo uma barra própria, com o botão do Commons, a busca, '''Notifications''' (notificações), '''Feed''' e o interruptor '''Social'''. '''⋯''' reúne as abas da página, as de editar, o histórico e as demais, e o botão redondo com a sua inicial reúne os seus links pessoais, como a sua página de usuário, as suas preferências, as suas páginas vigiadas e Sair.
+
+O menu da esquerda mantém os seus links, cada um com um ícone, e recolhe em '''See more''' (ver mais) todas as caixas a partir da terceira.
+
+=== Páginas de usuário ===
+
+Uma página de usuário, ou uma página de discussão de usuário, começa com um perfil. A capa é o carregamento mais recente da pessoa, e abaixo do nome ficam os grupos de usuário dela e os botões '''Follow''', menos no seu próprio perfil, '''Message''' (mensagem), '''Photos''' (fotos) e '''Timeline''' (linha do tempo). Depois vêm as edições, as curtidas que ela recebeu, quando ela chegou, os números de imagens de qualidade, imagens valiosas e imagens destacadas, e os oito carregamentos mais recentes. A página de usuário continua lá, embaixo do perfil.
+
+'''Follow''' num perfil fica guardado só neste navegador. Ninguém fica sabendo, e o Commons não guarda nenhuma lista de seguidores. Você pode seguir até 30 contas. Pressione '''Following''' (seguindo) para deixar de seguir.
+
+Deixe o ponteiro sobre um link para um usuário, em qualquer lugar, e um cartão mostra o mesmo em resumo.
+
+=== Discussões ===
+
+Nas páginas de discussão e em páginas como a Esplanada, cada seção com uma assinatura vira uma publicação. O primeiro comentário é a publicação, embaixo do título, e as respostas são comentários embaixo dela, cada um com o nome e a hora.
+
+* '''Like''' embaixo de um comentário agradece ao autor dele pela edição que o acrescentou.
+* '''Share''' (compartilhar) copia um link para o comentário.
+* '''Comment''' (comentar) e '''Reply''' (responder) abrem a ferramenta de resposta do Commons.
+* Com mais de três comentários, os mais antigos ficam recolhidos em '''View''' ''n'' '''previous comments''' (ver os ''n'' comentários anteriores).
+* '''Write a comment...''' (escreva um comentário), no pé da publicação, abre a caixa de resposta embaixo do primeiro comentário.
+* '''Follow''' ao lado do título avisa você quando alguém publica naquela discussão, e '''Following''' para de avisar. Onde o Commons mostra o próprio botão de inscrição no título, esse botão fica, com o nome dele.
+* '''⋯''' numa publicação tem '''Edit this section''' (editar esta seção), '''Copy link to this post''' (copiar o link desta publicação), '''Open the wikitext''' (abrir o wikitexto) e '''Unfold the whole post''' (expandir a publicação inteira).
+
+Publicações longas são cortadas, com '''See more''' para ler o resto. O que a página tem antes do primeiro título fica recolhido num cartão, '''About''' (sobre) e o nome da página, com '''Show''' (mostrar). Numa tela larga, uma coluna à direita lista os tópicos da página, e numa tela estreita uma lista no topo faz o mesmo.
+
+=== Arquivos e categorias ===
+
+Na página de um arquivo, a imagem fica sobre um fundo escuro com '''Like''', que agradece a quem criou a página do arquivo, e '''Share''', que copia um link para ela. O histórico do arquivo, as páginas que usam o arquivo e os detalhes da câmera ficam recolhidos, cada um com '''Show'''.
+
+Na página de uma categoria, as subcategorias viram álbuns, cada um com quantas fotos e álbuns contém, e os arquivos viram um mural de fotos quadradas.
+
+=== Histórico, contribuições e páginas vigiadas ===
+
+O histórico de uma página, as suas contribuições, as suas páginas vigiadas e os registros aparecem como uma linha do tempo. No histórico de uma página e numa diferença, '''Like''' fica no lugar do link de agradecimento, e uma edição que você já agradeceu mostra '''Liked''' (curtido). [[Special:ListFiles]] mostra uma imagem de cada arquivo.
+
+=== Feed ===
+
+'''Feed''' abre um painel. '''People''' (pessoas) tem as últimas edições das pessoas que você segue, as mais recentes primeiro, cada uma com '''Like''' e '''See the change''' (ver a mudança). '''Pages''' (páginas) tem as suas páginas vigiadas. '''Refresh''' (atualizar) lê tudo de novo.
+
+=== Notificações ===
+
+'''Notifications''' mostra quantas você tem sem ler, e as abre em palavras simples, como quem curtiu a sua edição e em qual página. '''Earlier''' (anteriores) acrescenta as que já foram lidas. '''Mark all as read''' (marcar todas como lidas) marca todas, não só as que aparecem.
+
+== Edições ==
+
+Ele escreve três coisas, e cada uma só com um clique.
+
+* '''Like''' envia um agradecimento. Um agradecimento é público, fica no [[Special:Log/thanks|registro de agradecimentos]] com o seu nome e não pode ser desfeito, e não há confirmação. Num comentário ele agradece a edição que acrescentou o comentário, num arquivo a quem criou a página do arquivo, e numa linha do histórico ou do feed aquela edição.
+* '''Follow''' numa discussão inscreve você nela, como o botão de inscrição do Commons, e '''Following''' cancela a inscrição.
+* '''Mark all as read''' marca as suas notificações como lidas.
+
+'''Message''', '''Comment''', '''Reply''', '''Write a comment...''', '''Edit this section''' e '''Open the wikitext''' abrem o editor de sempre do Commons, e você salva ali como em qualquer outra página.
+
+== Configurações ==
+
+'''Social layer''' (camada social), no menu Ferramentas, abre cinco caixas, todas marcadas no início.
+
+* '''Profile on user pages''' (perfil nas páginas de usuário)
+* '''Discussions as posts and comments''' (discussões como publicações e comentários), que abrange também as páginas de arquivo, as categorias, as diferenças e as páginas de linha do tempo
+* '''Like buttons''' (botões de curtir), nos históricos, nas diferenças e nas páginas de arquivo
+* '''Feed of the people you follow''' (feed das pessoas que você segue)
+* '''Notifications inbox''' (caixa de notificações)
+
+Uma mudança vale quando a página é recarregada, com '''Reload now''' (recarregar agora) ou à mão. '''Turn everything off''' (desligar tudo) desmarca as cinco.
+
+O interruptor '''Social''' da barra desliga tudo de uma vez e recarrega a página. Ele passa a mostrar '''Classic Commons''' (Commons clássico), entre os seus links pessoais, e pressioná-lo liga tudo de novo. Com tudo desligado, as páginas ficam como o Commons as mostra e nada é pedido à wiki.
+
+As caixas e as pessoas que você segue ficam guardadas neste navegador. Outro navegador ou outro computador começa com tudo ligado e sem seguir ninguém, e o mesmo acontece ao apagar os dados do site.
+
+== Limitações ==
+
+* Ele foi feito para o tema Vector legado (2010). Os outros temas não são suportados.
+* Os rótulos dele estão em inglês.
+* Uma curtida num comentário vai para a edição que acrescentou o comentário a esta página. Numa página cujos comentários vieram de outra página, ou foram arquivados, ela pode agradecer a edição errada.
+* Uma curtida num arquivo agradece a quem criou a página do arquivo, que pode ser um robô ou uma transferência em vez do fotógrafo.
+* Depois de recarregar, um comentário, uma foto ou uma linha do feed que você curtiu volta a mostrar '''Like'''.
+* Uma seção sem uma assinatura que ele consiga ler fica como estava.
+* Enquanto ele está ligado, o sumário, as legendas embaixo das imagens de uma galeria e a linha embaixo do título da página ficam escondidos. Mude para '''Classic Commons''' para vê-los.
+* Numa janela estreita, como num celular, o menu da esquerda fica escondido, e '''Social layer''' com ele. O interruptor da barra continua funcionando.
+* Num navegador que não guarda os dados do site, as pessoas que você segue são esquecidas ao recarregar, e o interruptor não consegue guardar a configuração.
+* O feed mostra as dez últimas edições de cada conta que você segue, até sessenta linhas, e o painel de notificações até cinquenta.
+
+== Relatar um problema ==
+
+Relate um problema na [[User talk:Wilfredor|minha página de discussão]] ou numa [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue no GitLab]. Diga em que página você estava, o que fez, o que esperava e o que aconteceu no lugar. Se o console do navegador, que abre com {{key press|F12}}, mostrar um erro ou a versão do script, inclua isso também.
+
+== Ver também ==
+
+* [[Special:Log/thanks]], o registro de agradecimentos, onde cada curtida fica anotada
+* [[mw:Help:DiscussionTools]], a ferramenta de resposta e as inscrições que as publicações usam

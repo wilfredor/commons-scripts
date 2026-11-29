@@ -1,0 +1,121 @@
+{{Languages|User:Wilfredor/commons-social}}
+{{Infobox user script
+ | name = commons-social
+ | desc = Show the community side of Commons the way a social network does, with posts, comments, likes, a feed and profiles
+ | author = [[User:Wilfredor|Wilfredor]]
+ | status = Experimental
+ | released = 2026-09-15
+ | mainsource = User:Wilfredor/commons-social.js
+ | source = [[User:Wilfredor/commons-social.js]]
+}}
+'''commons-social''' draws the community side of Commons the way people read a social network. A discussion becomes a post with comments under it, a thanks becomes '''Like''', a user page gets a profile with the person's photos, and '''Feed''' shows what the people you follow have done lately.
+
+It writes to Commons only when you press a button, and it writes three things only. A thanks goes out when you press '''Like''', a subscription when you press '''Follow''' on a discussion, and your notifications are marked as read when you ask for it. The people you follow are kept in your browser, and nobody is told.
+
+== Installation ==
+
+Add this line to [[Special:MyPage/common.js]], then reload the page with {{key press|Ctrl|Shift|R}}, or {{key press|Cmd|Shift|R}} on a Mac:
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/commons-social.js');
+</syntaxhighlight>
+
+To uninstall it, remove the line and reload the page. To go back to the usual look without uninstalling it, use the switch described under Settings.
+
+== Usage ==
+
+=== The bar at the top ===
+
+Every page gets a bar of its own at the top, with the Commons button, the search box, '''Notifications''', '''Feed''' and the switch '''Social'''. '''⋯''' holds the tabs of the page, the ones for editing, the history and the rest, and the round button with your initial holds your personal links, such as your user page, your preferences, your watchlist and Log out.
+
+The menu on the left keeps its links, each with an icon, and folds every box after the second under '''See more'''.
+
+=== User pages ===
+
+A user page, or a user talk page, starts with a profile. The cover is the person's newest upload, and under the name are their user groups and the buttons '''Follow''', except on your own profile, '''Message''', '''Photos''' and '''Timeline'''. Then come their edits, the likes they have received, when they joined, their counts of quality images, valued images and featured pictures, and their eight newest uploads. The user page itself is still there, under the profile.
+
+'''Follow''' on a profile is kept in this browser only. Nobody is told, and Commons keeps no list of followers. You can follow up to 30 accounts. Press '''Following''' to stop.
+
+Rest the pointer on a link to a user, anywhere, and a card shows the same in short.
+
+=== Discussions ===
+
+On talk pages and on pages such as the Village pump, each section with a signature becomes a post. The first comment is the post, under the heading, and the replies are comments under it, each with the name and the time.
+
+* '''Like''' under a comment thanks its author for the edit that added it.
+* '''Share''' copies a link to the comment.
+* '''Comment''' and '''Reply''' open the reply tool of Commons.
+* With more than three comments, the older ones are folded under '''View''' ''n'' '''previous comments'''.
+* '''Write a comment...''', at the foot of the post, opens the reply box under the first comment.
+* '''Follow''' next to the heading gets you a notification when somebody posts in that discussion, and '''Following''' stops it. Where Commons draws its own subscribe button on the heading, that one stays, with its own label.
+* '''⋯''' on a post has '''Edit this section''', '''Copy link to this post''', '''Open the wikitext''' and '''Unfold the whole post'''.
+
+Long posts are cut, with '''See more''' to read the rest. What the page has above its first heading is folded into a card, '''About''' and the name of the page, with '''Show'''. On a wide screen a column on the right lists the topics of the page, and on a narrow one a list at the top does the same.
+
+=== Files and categories ===
+
+On a file page, the picture sits on a dark ground with '''Like''', which thanks the person who created the file page, and '''Share''', which copies a link to it. The file history, the pages that use the file and the camera details are folded, each with '''Show'''.
+
+On a category page, the subcategories become albums, each with how many photos and albums it holds, and the files become a wall of square photos.
+
+=== History, contributions and watchlist ===
+
+The page history, your contributions, your watchlist and the logs are drawn as a timeline. On a page history and on a diff, '''Like''' takes the place of the thanks link, and an edit you have already thanked reads '''Liked'''. [[Special:ListFiles]] shows a picture of each file.
+
+=== Feed ===
+
+'''Feed''' opens a panel. '''People''' has the latest edits of the people you follow, newest first, each with '''Like''' and '''See the change'''. '''Pages''' has your watchlist. '''Refresh''' reads them again.
+
+=== Notifications ===
+
+'''Notifications''' shows how many you have unread, and opens them in plain words, such as who liked your edit and on which page. '''Earlier''' adds the ones already read. '''Mark all as read''' marks all of them, not only the ones shown.
+
+== Edits ==
+
+It writes three things, and each one only on a click.
+
+* '''Like''' sends a thanks. A thanks is public, goes in [[Special:Log/thanks|the thanks log]] under your name and cannot be undone, and there is no confirmation. On a comment it thanks the edit that added the comment, on a file the person who created the file page, and on a history row or a feed row that edit.
+* '''Follow''' on a discussion subscribes you to it, as the subscribe button of Commons does, and '''Following''' unsubscribes you.
+* '''Mark all as read''' marks your notifications as read.
+
+'''Message''', '''Comment''', '''Reply''', '''Write a comment...''', '''Edit this section''' and '''Open the wikitext''' open the usual editor of Commons, and you save there as on any other page.
+
+== Settings ==
+
+'''Social layer''', in the Tools menu, opens five boxes, all ticked at the start.
+
+* '''Profile on user pages'''
+* '''Discussions as posts and comments''', which covers file pages, categories, diffs and the timeline pages too
+* '''Like buttons''', on page histories, diffs and file pages
+* '''Feed of the people you follow'''
+* '''Notifications inbox'''
+
+A change applies when the page is reloaded, with '''Reload now''' or by hand. '''Turn everything off''' unticks all five.
+
+The switch '''Social''' in the bar turns everything off at once and reloads the page. It then reads '''Classic Commons''', among your personal links, and pressing it turns everything on again. With everything off, the pages are as Commons draws them and nothing is asked of the wiki.
+
+The boxes and the people you follow are kept in this browser. Another browser or another computer starts with everything on and nobody followed, and so does clearing the data of the site.
+
+== Limitations ==
+
+* It is made for the Vector legacy (2010) skin. Other skins are not supported.
+* Its labels are in English.
+* A like on a comment goes to the edit that added the comment to this page. On a page whose comments were moved there from another page, or archived, it can thank the wrong edit.
+* A like on a file thanks whoever created the file page, which can be a bot or a transfer rather than the photographer.
+* After a reload, a comment, a photo or a feed row you liked reads '''Like''' again.
+* A section with no signature it can read stays as it was drawn.
+* While it is on, the table of contents, the captions under the pictures of a gallery and the line under the title of the page are hidden. Switch to '''Classic Commons''' to see them.
+* In a narrow window, such as on a phone, the menu on the left is hidden, and '''Social layer''' with it. The switch in the bar still works.
+* In a browser that does not keep site data, the people you follow are forgotten on reload, and the switch cannot keep its setting.
+* The feed shows the last ten edits of each account you follow, up to sixty rows, and the notifications panel up to fifty.
+
+== Reporting problems ==
+
+Report a problem on [[User talk:Wilfredor|my talk page]] or as an [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue on GitLab]. Say which page you were on, what you did, what you expected and what happened instead. If the browser console, opened with {{key press|F12}}, shows an error or the version of the script, give those too.
+
+== See also ==
+
+* [[Special:Log/thanks]], the thanks log, where every like is recorded
+* [[mw:Help:DiscussionTools]], the reply tool and the subscriptions that the posts use
+
+[[Category:User scripts by Wilfredor|commons-social]]
