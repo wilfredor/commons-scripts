@@ -8,6 +8,10 @@
  | released = 2026-09-04
  | mainsource = User:Wilfredor/commons-subcat-overlap.js
  | source = [[User:Wilfredor/commons-subcat-overlap.js]]
+ | screenshot = File:Subcategory overlap user script on Wikimedia Commons, marks on a category page.png
+ | screenshotsize = 300px
+ | screenshotalt = Sept vitraux parmi les fichiers d'une page de catégorie, sous la ligne du script. Deux n'ont pas de marque, deux ont une bordure grise et trois une bordure ambre, et chacun des fichiers marqués nomme la sous-catégorie où il se trouve aussi
+ | screenshot-caption = Les marques sur les miniatures d'une page de catégorie
 }}
 ''Cette page est une traduction de [[User:Wilfredor/commons-subcat-overlap|la documentation en anglais]], qui fait référence.''
 

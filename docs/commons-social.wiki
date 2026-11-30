@@ -7,6 +7,10 @@
  | released = 2026-09-15
  | mainsource = User:Wilfredor/commons-social.js
  | source = [[User:Wilfredor/commons-social.js]]
+ | screenshot = File:Social layer user script on Wikimedia Commons, category as albums.png
+ | screenshotsize = 300px
+ | screenshotalt = A category page with the social layer on. A bar at the top holds the Commons button, the search box, Notifications with a count, Feed, the Social switch and the round button of the account, the menu on the left has an icon on each link, and the subcategories are shown as albums with how many photos each holds
+ | screenshot-caption = A category with its subcategories as albums
 }}
 '''commons-social''' draws the community side of Commons the way people read a social network. A discussion becomes a post with comments under it, a thanks becomes '''Like''', a user page gets a profile with the person's photos, and '''Feed''' shows what the people you follow have done lately.
 

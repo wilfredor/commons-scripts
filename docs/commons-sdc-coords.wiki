@@ -7,6 +7,10 @@
  | released = 2026-09-07
  | mainsource = User:Wilfredor/commons-sdc-coords.js
  | source = [[User:Wilfredor/commons-sdc-coords.js]]
+ | screenshot = File:SDC coordinates user script on Wikimedia Commons, panel on a file page.png
+ | screenshotsize = 300px
+ | screenshotalt = The panel of the script on a file page. Under Camera location, the wikitext and the structured data give coordinates that disagree by 4.6 km, the camera EXIF backs the structured data, and two buttons offer to copy the wikitext to structured data or to delete the structured data statement
+ | screenshot-caption = The panel on a file whose two coordinates disagree
 }}
 '''commons-sdc-coords''' shows, on a file page, the coordinates written in the wikitext next to the ones held in structured data, the distance between them, and buttons to fix whichever side is wrong.
 

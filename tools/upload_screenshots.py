@@ -318,6 +318,66 @@ FILES = [
      "files), one description per language with a button that adds another, "
      "and the categories. Nothing is written until Save is pressed. The "
      "thumbnail is the uploader's own file."),
+
+    # The shots of 29 November 2026, for the five documentation pages that
+    # had none: three scripts of this repository, and the photobook and the
+    # social layer, whose pages were written that day.
+    ("subcat-overlap-marks.png",
+     "Subcategory overlap user script on Wikimedia Commons, marks on a category page.png",
+     "Screenshot of the subcategory overlap user script on "
+     "[[:Category:Stained-glass windows in Quebec City]] on Wikimedia Commons. "
+     "The line above the files says how many of the files on the page are also "
+     "in one of the categories below it, and how many of those nothing "
+     "explains. Each marked thumbnail names the subcategory it is also in. A "
+     "grey border means something explains the file, here that this category "
+     "was added after the file was already filed below, and an amber border "
+     "means nothing explains it yet. The other files of the category, and the "
+     "buttons of another script, are left out of the screenshot. The "
+     "thumbnails are the uploader's own files."),
+
+    ("sdc-coords-panel.png",
+     "SDC coordinates user script on Wikimedia Commons, panel on a file page.png",
+     "Screenshot of the SDC coordinates user script on Wikimedia Commons, on "
+     "[[:File:Mallorca (22127982379).jpg]]. Under Camera location, the panel "
+     "shows the coordinates written in the wikitext next to the ones in "
+     "structured data, the distance between them, and which of the two the "
+     "camera EXIF agrees with, with buttons to copy the wikitext to structured "
+     "data or to delete the structured data statement. Nothing is written "
+     "without a click. The photograph of that file is not in the screenshot."),
+
+    ("justreplace-dialog.png",
+     "JustReplace user script on Wikimedia Commons, Global replace dialog.png",
+     "Screenshot of the JustReplace user script on Wikimedia Commons. Global "
+     "replace, in the More menu of a file page, opens this dialog, which "
+     "belongs to the AjaxQuickDelete gadget. It asks for the file that should "
+     "take the place of this one wherever it is used, and for a reason, which "
+     "is logged publicly, with boxes to skip the check of the new file, to "
+     "leave user, project and talk pages alone, and to replace the usage at "
+     "once with your own account. Opened on the uploader's own file "
+     "[[:File:Cathedral of the Holy Trinity, Quebec city, Canada 009.jpg]], "
+     "and cancelled without replacing anything."),
+
+    ("photobook-overview.png",
+     "Photobook user script on Wikimedia Commons, workbench overview.png",
+     "Screenshot of the photobook user script on Wikimedia Commons, with a "
+     "book of 12 openings and 22 photographs made from "
+     "[[:Category:Autumn by Wilfredor]]. The Overview shows every opening at "
+     "once. On the left are the openings and the reserve of photographs kept "
+     "back, on the right what the book is and what the engine measured, and "
+     "at the top the buttons to make another reading of the same photographs, "
+     "to print, to save the book as a PDF or a web page, and to keep the "
+     "project on Commons or in a file. The photographs are the uploader's "
+     "own files."),
+
+    ("social-albums.png",
+     "Social layer user script on Wikimedia Commons, category as albums.png",
+     "Screenshot of the social layer user script on Wikimedia Commons, on "
+     "[[:Category:Files of Wilfredor by Subject]]. The script draws its own "
+     "bar at the top, with the search box, Notifications, Feed and the switch "
+     "back to the usual look, puts an icon on each link of the menu on the "
+     "left, and shows the subcategories of a category as albums, each with "
+     "how many photos and albums it holds. The categories are the uploader's "
+     "own."),
 ]
 
 CATS = "[[Category:Commons screenshots]]\n[[Category:User scripts by Wilfredor]]"
@@ -336,6 +396,16 @@ DATE_OF = {
     "ListFiles editor user script on Wikimedia Commons, form under a row.png":
         "2026-11-26",
     "Batch upload user script on Wikimedia Commons, settings in four cards.png":
+        "2026-11-29",
+    "Subcategory overlap user script on Wikimedia Commons, marks on a category page.png":
+        "2026-11-29",
+    "SDC coordinates user script on Wikimedia Commons, panel on a file page.png":
+        "2026-11-29",
+    "JustReplace user script on Wikimedia Commons, Global replace dialog.png":
+        "2026-11-29",
+    "Photobook user script on Wikimedia Commons, workbench overview.png":
+        "2026-11-29",
+    "Social layer user script on Wikimedia Commons, category as albums.png":
         "2026-11-29",
 }
 for _title in ("first screen", "list with the menu of a file", "form of one file",

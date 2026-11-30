@@ -8,6 +8,10 @@
  | released = 2026-09-15
  | mainsource = User:Wilfredor/commons-social.js
  | source = [[User:Wilfredor/commons-social.js]]
+ | screenshot = File:Social layer user script on Wikimedia Commons, category as albums.png
+ | screenshotsize = 300px
+ | screenshotalt = Una página de categoría con la capa social activada. Una barra arriba reúne el botón de Commons, el buscador, Notifications con un número, Feed, el interruptor Social y el botón redondo de la cuenta, el menú de la izquierda tiene un icono en cada enlace, y las subcategorías se muestran como álbumes con cuántas fotos tiene cada uno
+ | screenshot-caption = Una categoría con sus subcategorías como álbumes
 }}
 ''Esta página es una traducción de [[User:Wilfredor/commons-social|la documentación en inglés]], que es la versión de referencia.''
 

@@ -7,6 +7,10 @@
  | released = 2024-07-30
  | mainsource = User:Wilfredor/justReplace.js
  | source = [[User:Wilfredor/justReplace.js]]
+ | screenshot = File:JustReplace user script on Wikimedia Commons, Global replace dialog.png
+ | screenshotsize = 300px
+ | screenshotalt = The JustReplace dialog, asking for the new file name and for a reason that is logged publicly, with boxes to ignore the file check and the user, project and talk namespaces and to replace the usage at once with your own account, and the Proceed and Cancel buttons
+ | screenshot-caption = The dialog that Global replace opens
 }}
 '''justReplace''' exposes the file-replacement half of [[MediaWiki:AjaxQuickDelete.js|AjaxQuickDelete]] on its own. It replaces every use of a file, on every wiki, with another file, without going through a deletion request first.
 
@@ -24,7 +28,7 @@ To uninstall it, remove the line and reload the page.
 
 == Usage ==
 
-On a file page, '''Global replace''' in the ''More'' menu asks for the file that should take its place, then replaces every use of this file, on every wiki, with that one, and reports its progress wiki by wiki.
+On a file page, '''Global replace''' in the ''More'' menu asks for the file that should take its place, then replaces every use of this file, on every wiki, with that one, and reports its progress wiki by wiki. The same dialog asks for a reason, which is logged publicly, and leaves user, project and talk pages alone unless you untick them.
 
 == Edits ==
 

@@ -7,6 +7,10 @@
  | released = 2026-09-04
  | mainsource = User:Wilfredor/commons-subcat-overlap.js
  | source = [[User:Wilfredor/commons-subcat-overlap.js]]
+ | screenshot = File:Subcategory overlap user script on Wikimedia Commons, marks on a category page.png
+ | screenshotsize = 300px
+ | screenshotalt = Seven stained-glass windows in the files of a category page, under the line of the script. Two are unmarked, two have a grey border and three an amber one, and each marked one names the subcategory it is also in
+ | screenshot-caption = Marks on the thumbnails of a category page
 }}
 '''commons-subcat-overlap''' shows, on a category page, which files sitting directly in the category are also in a category below it, and through which path.
 

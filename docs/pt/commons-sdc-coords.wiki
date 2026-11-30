@@ -8,6 +8,10 @@
  | released = 2026-09-07
  | mainsource = User:Wilfredor/commons-sdc-coords.js
  | source = [[User:Wilfredor/commons-sdc-coords.js]]
+ | screenshot = File:SDC coordinates user script on Wikimedia Commons, panel on a file page.png
+ | screenshotsize = 300px
+ | screenshotalt = O painel do script na página de um arquivo. Em Camera location, o wikitexto e os dados estruturados dão coordenadas que diferem em 4,6 km, o EXIF da câmera confirma os dados estruturados, e dois botões oferecem copiar o wikitexto para os dados estruturados ou apagar a declaração dos dados estruturados
+ | screenshot-caption = O painel num arquivo cujas duas coordenadas não batem
 }}
 ''Esta página é uma tradução da [[User:Wilfredor/commons-sdc-coords|documentação em inglês]], que é a versão de referência.''
 

@@ -8,6 +8,10 @@
  | released = 2024-07-30
  | mainsource = User:Wilfredor/justReplace.js
  | source = [[User:Wilfredor/justReplace.js]]
+ | screenshot = File:JustReplace user script on Wikimedia Commons, Global replace dialog.png
+ | screenshotsize = 300px
+ | screenshotalt = El diálogo JustReplace, que pide el nombre del archivo nuevo y un motivo que queda registrado públicamente, con casillas para omitir la comprobación del archivo y los espacios de nombres de usuario, proyecto y discusión y para reemplazar los usos en el acto con tu propia cuenta, y los botones Proceed y Cancel
+ | screenshot-caption = El diálogo que abre Global replace
 }}
 ''Esta página es una traducción de [[User:Wilfredor/justReplace|la documentación en inglés]], que es la versión de referencia.''
 
@@ -27,7 +31,7 @@ Para desinstalarlo, borra la línea y recarga la página.
 
 == Uso ==
 
-En la página de un archivo, '''Global replace''' (reemplazo global), en el menú ''Más'', pide el archivo que debe ocupar su lugar, y luego sustituye cada uso de este archivo, en todos los wikis, por ese otro, e informa de su avance wiki por wiki.
+En la página de un archivo, '''Global replace''' (reemplazo global), en el menú ''Más'', pide el archivo que debe ocupar su lugar, y luego sustituye cada uso de este archivo, en todos los wikis, por ese otro, e informa de su avance wiki por wiki. El mismo diálogo pide un motivo, que queda registrado públicamente, y deja fuera las páginas de usuario, de proyecto y de discusión salvo que desmarques sus casillas.
 
 == Ediciones ==
 
