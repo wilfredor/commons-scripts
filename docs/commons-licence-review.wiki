@@ -6,7 +6,7 @@
  | status = Maintained
  | released = 2026-12-05
  | browsers = All those in which Commons runs its own scripts
- | skins = Vector 2022, Vector legacy, MonoBook and Timeless, not MinervaNeue
+ | skins = Vector 2022, Vector legacy, MonoBook, Timeless and MinervaNeue
  | mainsource = User:Wilfredor/commons-licence-review.js
  | source = [[User:Wilfredor/commons-licence-review.js]]
  | screenshot = File:Licence review user script on Wikimedia Commons, panel on a review queue.png
@@ -31,7 +31,7 @@ To uninstall it, remove the line and reload the page.
 It needs:
 * An account, logged in. The script does nothing for a reader who is not.
 * The licence reviewer right, or the administrator one, to sign. Without either, the cards show the same things but have no '''Sign review''' button. The right is asked for at [[Commons:License review/Requests]].
-* The desktop site. It was tried on 5 December 2026 in Vector 2022, Vector legacy, MonoBook and Timeless. In MinervaNeue, the skin of the mobile site, the '''Review licences''' link does not show.
+* The desktop site, in one of the skins it was tried in on 5 December 2026: Vector 2022, Vector legacy, MonoBook, Timeless or MinervaNeue. In MinervaNeue, the '''Review licences''' link is in the ⋮ menu of the page.
 
 Once it is installed, the browser console, opened with {{key press|F12}}, says ''[licence-review] build …, ready'' on every category page and file page.
 
@@ -175,14 +175,13 @@ A note shows on the card of its file, with a green edge for <code>pass</code>, a
 * Without a key, it does not ask YouTube's Data API or Flickr.
 * It does not fail reviews or tag files.
 * It reads twenty files at a time, so a large category is read batch by batch.
-* It does not work in MinervaNeue, the skin of the mobile site.
-* Its labels are in English. This page is also in Spanish, French and Portuguese, and a translation into another language is welcome as a subpage named after the language's code, such as /de, which the bar at the top then lists.
+* Its labels are in English.
 
 == Reporting problems ==
 
 Some problems have a quick answer:
 ; '''Review licences''' does not show
-: It shows to logged-in users only, on a category whose name says it is a review queue, with ''license review'', ''review needed'' or ''needing human review'' in it, and only when the page is read, not edited. After installing, reload the page with {{key press|Ctrl|Shift|R}}.
+: It shows to logged-in users only, on a category whose name says it is a review queue, with ''license review'', ''review needed'' or ''needing human review'' in it, and only when the page is read, not edited. After installing, reload the page with {{key press|Ctrl|Shift|R}}. In MinervaNeue it is in the ⋮ menu of the page.
 ; '''Sign review''' stays grey
 : It turns on once you open one of the card's source or archive links, as long as the fields of the review are filled in. A lookup that finds a reason to stop turns it off again.
 ; There is no '''Sign review''' button
@@ -196,7 +195,7 @@ Some problems have a quick answer:
 
 Report any other problem on [[User talk:Wilfredor|my talk page]] or as an [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue on GitLab]. Say which page you were on, what you did, what you expected and what happened instead. If the browser console, opened with {{key press|F12}}, shows an error or the version of the script, give those too.
 
-The script is written and tested in the [https://gitlab.wikimedia.org/wilfredor2/commons-scripts commons-scripts repository] on Wikimedia GitLab, under the MIT licence. The page on Commons is a copy of it, replaced at each version, so a change is best put forward there, as a merge request. [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md CONTRIBUTING.md] says how.
+The script is written and tested in the [https://gitlab.wikimedia.org/wilfredor2/commons-scripts commons-scripts repository] on Wikimedia GitLab, under the MIT licence. The page on Commons is a copy of it, replaced at each version, so a change is best put forward there, as a merge request. [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md CONTRIBUTING.md] says how. This page is also in Spanish, French and Portuguese, and a translation into another language is welcome as a subpage named after the language's code, such as /de, which the bar at the top then lists.
 
 == See also ==
 

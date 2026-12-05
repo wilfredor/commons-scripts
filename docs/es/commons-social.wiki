@@ -6,6 +6,8 @@
  | author = [[User:Wilfredor|Wilfredor]]
  | status = Experimental
  | released = 2026-09-15
+ | browsers = Todos aquellos en los que Commons ejecuta sus propios scripts
+ | skins = Vector 2022, Vector 2010, MonoBook, Timeless y MinervaNeue
  | mainsource = User:Wilfredor/commons-social.js
  | source = [[User:Wilfredor/commons-social.js]]
  | screenshot = File:Social layer user script on Wikimedia Commons, category as albums.png
@@ -29,7 +31,21 @@ importScript('User:Wilfredor/commons-social.js');
 
 Para desinstalarlo, borra la línea y recarga la página. Para volver al aspecto de siempre sin desinstalarlo, usa el interruptor que se explica en Configuración.
 
+Necesita:
+* Ningún permiso.
+* El sitio de escritorio, con una de las apariencias en que se probó el 5 de diciembre de 2026: Vector 2022, Vector 2010, MonoBook, Timeless o MinervaNeue. En Vector 2022 y Timeless el buscador de la barra queda descolocado, y en MinervaNeue la barra no tiene buscador.
+
+Una vez instalado, la consola del navegador, que se abre con {{key press|F12}}, dice ''[commons-social] build …, ready'' en cada página.
+
 == Uso ==
+
+=== Inicio rápido ===
+
+# Abre una discusión, como [[Commons:Café]]. Cada sección con una firma se muestra como una publicación, con sus respuestas como comentarios debajo.
+# Bajo un comentario, pulsa '''Like''' para dar las gracias a su autor, o '''Reply''' (responder) para contestarle con la herramienta de respuesta de Commons. Un «me gusta» es público y no se puede deshacer.
+# En la página de usuario de alguien cuyo trabajo quieras ver, pulsa '''Follow''', bajo el nombre.
+# Pulsa '''Feed''', en la barra superior. '''People''' (personas) tiene las últimas ediciones de las personas a las que sigues, las más recientes primero.
+# Para ver Commons con su aspecto de siempre, pulsa el interruptor '''Social''' de la barra. Entonces dice '''Classic Commons''' (Commons clásico), entre tus enlaces personales, y al pulsarlo otra vez se vuelve a activar todo.
 
 === La barra superior ===
 
@@ -51,7 +67,7 @@ En las páginas de discusión y en páginas como el Café, cada sección con una
 
 * '''Like''' bajo un comentario agradece a su autor la edición que lo añadió.
 * '''Share''' (compartir) copia un enlace al comentario.
-* '''Comment''' (comentar) y '''Reply''' (responder) abren la herramienta de respuesta de Commons.
+* '''Comment''' (comentar) y '''Reply''' abren la herramienta de respuesta de Commons.
 * Con más de tres comentarios, los más antiguos se pliegan bajo '''View''' ''n'' '''previous comments''' (ver los ''n'' comentarios anteriores).
 * '''Write a comment...''' (escribe un comentario), al pie de la publicación, abre la caja de respuesta bajo el primer comentario.
 * '''Follow''' junto al título te avisa cuando alguien publica en esa discusión, y '''Following''' deja de avisarte. Donde Commons dibuja su propio botón de suscripción en el título, ese se queda, con su propio nombre.
@@ -71,7 +87,7 @@ El historial de una página, tus contribuciones, tu lista de seguimiento y los r
 
 === Novedades ===
 
-'''Feed''' abre un panel. '''People''' (personas) tiene las últimas ediciones de las personas a las que sigues, las más recientes primero, cada una con '''Like''' y '''See the change''' (ver el cambio). '''Pages''' (páginas) tiene tu lista de seguimiento. '''Refresh''' (actualizar) las vuelve a leer.
+'''Feed''' abre un panel. '''People''' tiene las últimas ediciones de las personas a las que sigues, las más recientes primero, cada una con '''Like''' y '''See the change''' (ver el cambio). '''Pages''' (páginas) tiene tu lista de seguimiento. '''Refresh''' (actualizar) las vuelve a leer.
 
 === Notificaciones ===
 
@@ -99,9 +115,18 @@ Escribe tres cosas, y cada una solo con un clic.
 
 Un cambio se aplica al recargar la página, con '''Reload now''' (recargar ahora) o a mano. '''Turn everything off''' (desactivarlo todo) desmarca las cinco.
 
-El interruptor '''Social''' de la barra lo desactiva todo de una vez y recarga la página. Entonces dice '''Classic Commons''' (Commons clásico), entre tus enlaces personales, y al pulsarlo se vuelve a activar todo. Con todo desactivado, las páginas son como las dibuja Commons y no se le pide nada a la wiki.
+El interruptor '''Social''' de la barra lo desactiva todo de una vez y recarga la página. Entonces dice '''Classic Commons''', entre tus enlaces personales, y al pulsarlo se vuelve a activar todo. Con todo desactivado, las páginas son como las dibuja Commons y no se le pide nada a la wiki.
 
 Las casillas y las personas a las que sigues se guardan en este navegador. Otro navegador u otro ordenador empieza con todo activado y sin seguir a nadie, y lo mismo pasa al borrar los datos del sitio.
+
+== Privacidad ==
+
+* No pregunta nada a ningún sitio que no sea de Wikimedia.
+* Lo que lee de Commons es lo que cualquiera puede leer allí, como ediciones, subidas, grupos de usuario y el registro de agradecimientos, salvo tres cosas que son solo tuyas: tus notificaciones, cuando abres '''Notifications''', los últimos cambios de tu lista de seguimiento, cuando abres '''Pages''' en '''Feed''', y si sigues una discusión, donde dibuja su propio botón '''Follow''' para ella.
+* Abrir '''Notifications''' o pulsar '''Earlier''' no marca nada como leído. Solo lo hace '''Mark all as read''', y las marca todas.
+* Las personas a las que sigues y las cinco casillas de la configuración se guardan en el almacenamiento local de tu navegador, como <code>commons-social:follows</code> y <code>commons-social:prefs</code>. No están en ninguna página de la wiki, nadie se entera de a quién sigues y no te siguen a otro navegador.
+* También guarda ahí una copia de lo último que leyó, para preguntar menos a Commons: las últimas ediciones de cada persona a la que sigues, como <code>commons-social:feed:</code> seguido del nombre, y los últimos cambios de tu lista de seguimiento, como <code>commons-social:watchlist</code>, que vuelve a leer cuando tienen más de cinco minutos, y el perfil de cada usuario cuya página o tarjeta abriste, como <code>commons-social:profile:</code> seguido del nombre, que vuelve a leer cuando tiene más de diez minutos. Estas copias se quedan en el navegador hasta que se borran sus datos de Commons.
+* No guarda nada en tus preferencias de Commons ni escribe ninguna página de la wiki. De las tres cosas que envía, solo el «me gusta» es público: queda en el registro de agradecimientos con tu nombre.
 
 == Limitaciones ==
 
@@ -118,7 +143,21 @@ Las casillas y las personas a las que sigues se guardan en este navegador. Otro 
 
 == Informar de un problema ==
 
-Informa de un problema en [[User talk:Wilfredor|mi página de discusión]] o como una [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues incidencia en GitLab]. Di en qué página estabas, qué hiciste, qué esperabas y qué pasó en su lugar. Si la consola del navegador, que se abre con {{key press|F12}}, muestra un error o la versión del script, inclúyelos también.
+Algunos problemas tienen una respuesta rápida:
+; No hay barra arriba
+: Con todo desactivado, las páginas son como las dibuja Commons, y el interruptor entre tus enlaces personales dice '''Classic Commons'''. Púlsalo para volver a activarlo todo. Después de instalarlo, recarga la página con {{key press|Ctrl|Shift|R}}.
+; '''Social layer''' no está en el menú de la izquierda
+: En una ventana estrecha, como en un teléfono, el menú de la izquierda queda oculto, y ese enlace con él. Ensancha la ventana o usa el interruptor de la barra, que ahí aparece sin su nombre.
+; ''The like could not be sent&#58; …'' (no se pudo enviar el «me gusta»)
+: Commons no aceptó el agradecimiento, y el código que sigue a los dos puntos dice por qué. No los acepta por tus propias ediciones ni por las de un bot. No se envió nada.
+; ''The edit that added this comment could not be found, so there is nothing to like.'' (no se encontró la edición que añadió este comentario, así que no hay nada a lo que dar «me gusta»)
+: El comentario no lo añadió su autor a esta página, como cuando se trasladó o se archivó aquí. Dale las gracias a su autor desde el historial de la página donde lo escribió.
+; ''This browser will not store the setting.'' (este navegador no guardará el ajuste)
+: El navegador no deja que el script guarde datos de Commons, así que no se pueden guardar las casillas, el interruptor ni las personas a las que sigues. Permite los datos del sitio para commons.wikimedia.org en la configuración del navegador.
+
+Informa de cualquier otro problema en [[User talk:Wilfredor|mi página de discusión]] o como una [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues incidencia en GitLab]. Di en qué página estabas, qué hiciste, qué esperabas y qué pasó en su lugar. Si la consola del navegador, que se abre con {{key press|F12}}, muestra un error o la versión del script, inclúyelos también.
+
+El script se escribe y se prueba en el [https://gitlab.wikimedia.org/wilfredor2/commons-scripts repositorio commons-scripts] de Wikimedia GitLab, con licencia MIT. La página de Commons es una copia suya que se reemplaza en cada versión, así que un cambio conviene proponerlo allí, como solicitud de fusión. [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md CONTRIBUTING.md] explica cómo. Esta página también está en inglés, francés y portugués, y una traducción a otro idioma es bienvenida como subpágina con el código del idioma, como /de, que la barra de arriba muestra entonces.
 
 == Véase también ==
 

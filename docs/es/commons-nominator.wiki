@@ -6,6 +6,8 @@
  | author = [[User:Wilfredor|Wilfredor]]
  | status = Mantenido
  | released = 2026-06-13
+ | browsers = Todos aquellos en los que Commons ejecuta sus propios scripts
+ | skins = Vector 2022, Vector 2010, MonoBook, Timeless y MinervaNeue
  | mainsource = User:Wilfredor/commons-nominator.js
  | source = [[User:Wilfredor/commons-nominator.js]]
  | screenshot = File:Commons nominator user script, Quality Image dialog.jpg
@@ -27,7 +29,19 @@ importScript('User:Wilfredor/commons-nominator.js');
 
 Para desinstalarlo, borra la línea y recarga la página.
 
+Necesita:
+* Una cuenta, con la sesión iniciada.
+* Para '''Rename''' (renombrar), en una nominación a imagen destacada, el permiso de [[Commons:File renaming|renombrador de archivos]], o el de administrador, porque renombra el archivo.
+* El sitio de escritorio, con una de las apariencias en que se probó el 5 de diciembre de 2026: Vector 2022, Vector 2010, MonoBook, Timeless o MinervaNeue.
+
 == Uso ==
+
+=== Inicio rápido ===
+
+# Abre la página de una imagen tuya que todavía no sea imagen de calidad.
+# Pulsa '''🅀 Nominate for QI''' (nominar a imagen de calidad), en la fila de enlaces que hay encima de la imagen.
+# En '''Short description''' (descripción breve), revisa la línea que se rellena con la descripción del archivo, en inglés si la tiene, o escribe una.
+# Pulsa '''Submit nomination''' (enviar la nominación). La nominación queda bajo la fecha de hoy en [[Commons:Quality images candidates/candidate list|la lista de candidatas]], que se abre a continuación.
 
 === En la página de un archivo ===
 
@@ -51,20 +65,20 @@ Cada enlace se pone en gris cuando no puede actuar. El enlace QIC se pone gris e
 La respuesta se escribe sobre las propias miniaturas de la página de la categoría, porque para decidir si una imagen merece una nominación hay que mirar la imagen.
 
 ; 🅰 QI
-: En cada archivo de la página que todavía no es imagen de calidad. '''Verde y con un halo cuando el archivo es una imagen destacada''' y aún no tiene la valoración de calidad, que es el caso en el que conviene actuar. Una imagen destacada ya ha superado un listón más alto que el que pide QI, así que esa falta es casi siempre un descuido. Gris en cualquier otra imagen.
+: En cada archivo de la página que todavía no es imagen de calidad. '''Verde y con un halo cuando el archivo es una imagen destacada''' y aún no tiene la valoración de calidad, que es el caso en el que conviene actuar. Una imagen destacada ya ha superado un listón más alto que el que pide QI, así que esa falta es casi siempre un descuido. Gris en cualquier otra imagen. Es una casilla. Marca las imágenes que quieras nominar, hasta las nominaciones que te quedan hoy, y pulsa '''Nominate the''' ''n'' '''ticked for QI''' (nominar las n marcadas a QI) en la barra de abajo a la derecha. Entran en la lista de candidatas en una sola edición, cada una con la descripción de su archivo.
 ; 🗓 POTD, ⭐ en-FP, 🔎 Articles
 : En las imágenes destacadas, las mismas tres acciones que en la página del archivo.
 ; Insignias fijas
 : Una imagen que ya ha sido imagen del día, o que ya es destacada en la Wikipedia en inglés, recibe una insignia discreta que lo indica en lugar de un enlace que no haría nada.
 
-==== Archivos sin el botón QI ====
+==== Archivos sin la casilla QI ====
 
 * '''El archivo ya es imagen de calidad.''' No hay nada que hacer.
 * '''El archivo no es una imagen.''' Una categoría contiene video, audio, PDF y DjVu, y la de imagen de calidad es una valoración de imágenes.
-* '''Un mapa de bits de menos de dos megapíxeles.''' La página [[Commons:Image guidelines]] dice que «las imágenes deben tener al menos 2 megapíxeles reales de información (salvo las animaciones, los videos y los SVG)». Por debajo de eso, la nominación recibiría casi con seguridad votos en contra, así que no se ofrece. Esa misma frase exime a los SVG, que conservan el botón.
-* '''Ya están presentadas las cinco de hoy.''' Todos los botones de la página se ponen grises y lo indican en su texto emergente, y hacer clic no hace nada. Las nominaciones hechas desde una miniatura se van descontando, así que la quinta del día pone en gris las demás al instante.
+* '''Un mapa de bits de menos de dos megapíxeles.''' La página [[Commons:Image guidelines]] dice que «las imágenes deben tener al menos 2 megapíxeles reales de información (salvo las animaciones, los videos y los SVG)». Por debajo de eso, la nominación recibiría casi con seguridad votos en contra, así que no se ofrece. Esa misma frase exime a los SVG, que conservan la casilla.
+* '''Ya están presentadas las cinco de hoy.''' Todas las casillas de la página se ponen grises y lo indican en su texto emergente. La cuenta baja con cada nominación, así que la quinta del día pone en gris las demás al instante.
 
-La comprobación de que la imagen es obra tuya se hace '''en el momento del clic''', no antes, así que en la página de una categoría ese rechazo llega después de pulsar y no como un botón en gris. Explica el motivo y el botón desaparece, para que no se vuelva a ofrecer el mismo clic equivocado.
+En la página de una categoría no se comprueba si la imagen es obra tuya, como sí se hace en la página de un archivo, así que marca solo imágenes tuyas. Una imagen que ya espera en la lista de candidatas, o que entretanto se ha vuelto imagen de calidad, se deja fuera, y un mensaje dice cuáles y por qué.
 
 === En la página de una nominación ===
 
@@ -76,9 +90,27 @@ Solo cuentan para tu cupo diario las nominaciones que hiciste tú. Un día dedic
 
 Si no se puede leer la lista de candidatas, la nominación se rechaza en lugar de presentarse suponiendo que hoy no se presentó ninguna.
 
+== Privacidad ==
+
+* No pregunta nada a ningún sitio que no sea de Wikimedia: solo a Commons, a Wikidata y a la Wikipedia en inglés.
+* Guarda un solo dato en el almacenamiento local de tu navegador, <code>cn-potd-next-free</code>: la última fecha libre de imagen del día que encontró, desde la que empieza a buscar la siguiente.
+* Todo lo que escribe son ediciones normales a tu nombre, que cualquiera puede leer: las nominaciones, las páginas de la imagen del día, las imágenes que pone en Wikidata, las nominaciones en la Wikipedia en inglés y el aviso que una nominación a imagen destacada puede dejar en la página de discusión de quien subió el archivo.
+
 == Informar de un problema ==
 
-Informa de un problema en [[User talk:Wilfredor|mi página de discusión]] o como una [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues incidencia en GitLab]. Di en qué página estabas, qué hiciste, qué esperabas y qué pasó en su lugar. Si la consola del navegador, que se abre con {{key press|F12}}, muestra un error o la versión del script, inclúyelos también.
+Algunos problemas tienen una respuesta rápida:
+; No aparecen los enlaces de nominación
+: Aparecen con la sesión iniciada, en las páginas de archivos, en la fila de enlaces que hay encima de la imagen y en el menú ''Más''. '''🗓 Make Picture of the Day''' (hacer imagen del día), '''🖼 Set as Wikidata image''' (poner como imagen en Wikidata) y '''🔎 Find en.wp articles''' (buscar artículos de en.wp) solo aparecen en las imágenes destacadas. Después de instalarlo, recarga la página con {{key press|Ctrl|Shift|R}}.
+; '''🅀 Nominate for QI''' está en gris
+: Su texto emergente dice por qué: el archivo ya es imagen de calidad o no es obra tuya. Un archivo cuenta como obra tuya cuando su autor es tu cuenta, o cuando la página lo marca como obra propia y lo subiste tú primero.
+; ''Cannot nominate. QIC allows no more than 5 images per day per nominator, …'' (no se puede nominar&#58; QIC no admite más de 5 imágenes al día por nominador…)
+: Ya hay cinco nominaciones tuyas bajo la fecha de hoy en la lista de candidatas. La cuenta vuelve a empezar a las 00:00 UTC.
+; ''Cannot nominate. FPC rule 11 caps active nominations.'' (no se puede nominar&#58; la regla 11 de FPC limita las nominaciones activas)
+: Ya tienes dos nominaciones a imagen destacada abiertas a las que les quedan más de dos días. Espera a que una de ellas se cierre o a que le queden dos días o menos.
+
+Informa de cualquier otro problema en [[User talk:Wilfredor|mi página de discusión]] o como una [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues incidencia en GitLab]. Di en qué página estabas, qué hiciste, qué esperabas y qué pasó en su lugar. Si la consola del navegador, que se abre con {{key press|F12}}, muestra un error o la versión del script, inclúyelos también.
+
+El script se escribe y se prueba en el [https://gitlab.wikimedia.org/wilfredor2/commons-scripts repositorio commons-scripts] de Wikimedia GitLab, con licencia MIT. La página de Commons es una copia suya que se reemplaza en cada versión, así que un cambio conviene proponerlo allí, como solicitud de fusión. [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md CONTRIBUTING.md] explica cómo. Esta página también está en inglés, francés y portugués, y una traducción a otro idioma es bienvenida como subpágina con el código del idioma, como /de, que la barra de arriba muestra entonces.
 
 == Véase también ==
 

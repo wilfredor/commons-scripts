@@ -6,6 +6,8 @@
  | author = [[User:Wilfredor|Wilfredor]]
  | status = Mantido
  | released = 2024-07-30
+ | browsers = Todos aqueles em que o Commons executa os próprios scripts
+ | skins = Vector 2022, Vector 2010, MonoBook e Timeless
  | mainsource = User:Wilfredor/justReplace.js
  | source = [[User:Wilfredor/justReplace.js]]
  | screenshot = File:JustReplace user script on Wikimedia Commons, Global replace dialog.png
@@ -29,17 +31,46 @@ O gadget AjaxQuickDelete precisa estar ativo, porque o script reaproveita a caix
 
 Para desinstalar, apague a linha e recarregue a página.
 
+É preciso:
+* O direito de [[Commons:File renaming|movedor de arquivos]], ou o de administrador. Para qualquer outra conta, '''Global replace''' (substituição global) não aparece.
+* O site para computador, com um dos temas em que foi testado em 5 de dezembro de 2026: Vector 2022, Vector 2010, MonoBook ou Timeless. No MinervaNeue, '''Global replace''' não aparece.
+
 == Uso ==
 
-Na página de um arquivo, '''Global replace''' (substituição global), no menu ''Mais'', pede o arquivo que deve ficar no lugar dele e depois substitui cada uso deste arquivo, em todas as wikis, por esse outro, informando o andamento wiki por wiki. A mesma caixa de diálogo pede um motivo, que fica registrado publicamente, e deixa de fora as páginas de usuário, de projeto e de discussão, a não ser que você desmarque as caixas delas.
+=== Início rápido ===
+
+# Na página do arquivo que você quer substituir, clique em '''Global replace''' no menu ''Mais''.
+# Em '''What should be the new filename?''' (qual deve ser o novo nome do arquivo?), troque o nome pelo do arquivo que deve ficar no lugar dele.
+# Em '''Reason (publicly logged)''' (motivo, registrado publicamente), diga por quê.
+# Deixe as caixas como estão e clique em '''Proceed''' (prosseguir). O andamento aparece wiki por wiki.
+
+=== Na página de um arquivo ===
+
+Na página de um arquivo, '''Global replace''', no menu ''Mais'', pede o arquivo que deve ficar no lugar dele e depois substitui cada uso deste arquivo, em todas as wikis, por esse outro, informando o andamento wiki por wiki. A mesma caixa de diálogo pede um motivo, que fica registrado publicamente, e deixa de fora as páginas de usuário, de projeto e de discussão, a não ser que você desmarque as caixas delas.
 
 == Edições ==
 
 A substituição é feita com a '''sua''' conta em todas as wikis em que ela mexe, então as edições aparecem nas suas contribuições globais.
 
+== Privacidade ==
+
+* Ele não pergunta nada a nenhum site que não seja da Wikimedia. Com '''Try to replace usage immediately using your user account:''' (tentar substituir os usos na hora com a sua conta) marcada, como vem no início, o seu próprio navegador faz as edições em cada wiki. Desmarcada, a substituição fica por conta do bot CommonsDelinker.
+* Ele não guarda nada no seu navegador.
+* O motivo que você dá é público, como diz a caixa de diálogo.
+
 == Relatar um problema ==
 
-Relate um problema na [[User talk:Wilfredor|minha página de discussão]]. Diga em que página você estava, o que fez, o que esperava e o que aconteceu no lugar.
+Alguns problemas têm uma resposta rápida:
+; '''Global replace''' não aparece
+: Ele só aparece para os movedores de arquivos e os administradores, no menu ''Mais'' da página de um arquivo. Depois de instalar, recarregue a página com {{key press|Ctrl|Shift|R}}.
+; Depois de '''Proceed''', a caixa de diálogo pede o nome de novo
+: O Commons não tem nenhum arquivo com esse nome. Confira o nome, com a extensão, e clique em '''Proceed''' outra vez.
+; O arquivo continua sendo usado em algumas páginas
+: Os usos em páginas de usuário, de projeto e de discussão ficam como estão enquanto '''Ignore User namespace:''', '''Ignore Project namespace:''' e '''Ignore Talk namespace:''' (ignorar os domínios de usuário, de projeto e de discussão) estiverem marcadas, como vêm no início. Desmarque-as para substituir esses usos também.
+
+Relate qualquer outro problema na [[User talk:Wilfredor|minha página de discussão]]. Diga em que página você estava, o que fez, o que esperava e o que aconteceu no lugar.
+
+O código só está em [[User:Wilfredor/justReplace.js]], então o melhor é propor uma mudança também na minha página de discussão. Esta página também está em inglês, espanhol e francês, e uma tradução para outro idioma é bem-vinda como subpágina com o código do idioma, como /de, que a barra no topo passa a mostrar.
 
 == Ver também ==
 

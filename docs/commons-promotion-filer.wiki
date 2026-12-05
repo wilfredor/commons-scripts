@@ -5,6 +5,8 @@
  | author = [[User:Wilfredor|Wilfredor]]
  | status = Maintained
  | released = 2026-09-27
+ | browsers = All those in which Commons runs its own scripts
+ | skins = Vector 2022, Vector legacy, MonoBook, Timeless and MinervaNeue
  | mainsource = User:Wilfredor/commons-promotion-filer.js
  | source = [[User:Wilfredor/commons-promotion-filer.js]]
  | screenshot = File:Promotion filer user script on Wikimedia Commons, badge and both lists.png
@@ -26,11 +28,23 @@ importScript('User:Wilfredor/commons-promotion-filer.js');
 
 To uninstall it, remove the line and reload the page.
 
+It needs:
+* An account, logged in. The script does nothing for a reader who is not.
+* A promotion notice of the kind QICbot and FPCBot leave, on your talk page or on one of its subpages, such as an archive. Without one, your talk page has no badge.
+* The desktop site, in one of the skins it was tried in on 5 December 2026: Vector 2022, Vector legacy, MonoBook, Timeless or MinervaNeue.
+
 == Usage ==
 
 The seal is in colour while your talk page has a Quality Image notice, and the star while it has a Featured Picture one. Either is greyed out when only the archives of your talk page have one, for instance because the archiving bot took the notice away before you filed its picture, and a kind with no notice anywhere is left out of the badge. Press it. For each kind it reads the promotion notices on your talk page and in its archives, compares them with your category, and shows the pictures that are not in it yet, the Quality Images and the Featured Pictures one under the other. '''Nothing is written until you press the button under a list.''' Press the badge again to close the lists.
 
 The first time, it asks which category your Quality Images and your Featured Pictures go in, with the name your account already uses filled in. It looks for that category under your user name and under the names your own latest uploads credit you as, such as ''Your Name'' in <code><nowiki>[[User:You|Your Name]]</nowiki></code>, and when more than one exists it offers the one that holds the most pictures. The gear at the top of the panel changes it later.
+
+=== Quick start ===
+
+# Open your own talk page. The badge sits by its title, at the top right. It is the Quality Image seal with the Featured Picture star on its corner, or only one of the two when your notices are all of one kind.
+# Press it. The first time, it asks which categories your Quality Images and your Featured Pictures go in, with names filled in. Check them and press '''Save'''.
+# The lists come up, one for each kind, with the pictures of yours that are not in the category yet.
+# Press the button under a list, which says what it will do, such as '''Add the category to 3 files, then tidy this page'''. Each row gets a ✓ once its file is written.
 
 === Sets ===
 
@@ -62,13 +76,30 @@ Under each list there is a box, ''Take the notices of filed pictures off this pa
 
 A notice goes only when its own picture is in your category. Nothing that is not a promotion notice is ever removed, and a whole section goes only when nothing but signatures is left in it. One sentence written by anybody and the section stays.
 
+== Privacy ==
+
+* It asks no site but Wikimedia's.
+* The names of your two categories, and your answer to the box ''Take the notices of filed pictures off this page'', are kept in your browser's local storage, as <code>cpf-categories:''you''</code> and <code>cpf-tidy:''you''</code>. They are on no wiki page and do not follow you to another browser.
+
 == Limitations ==
 
 It works on your own talk page and nowhere else, writes nothing without a click, and never edits anybody else's page.
 
 == Reporting problems ==
 
-Report a problem on [[User talk:Wilfredor|my talk page]] or as an [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue on GitLab]. Say which page you were on, what you did, what you expected and what happened instead. If the browser console, opened with {{key press|F12}}, shows an error or the version of the script, give those too.
+Some problems have a quick answer:
+; There is no badge by the title
+: It shows on your own talk page only, when you are logged in, and only once your talk page or one of its subpages has a promotion notice from QICbot or FPCBot. After installing, reload the page with {{key press|Ctrl|Shift|R}}.
+; ''… were uploaded by somebody else and are left alone …''
+: The script took those pictures for somebody else's. ''The … it left alone, and why'', under the list, shows the author line of each. Tick one that is yours, and the button counts it and files it with the others.
+; ''Could not read it (…). Nothing was written.''
+: Your talk page or one of its archives could not be read, for the reason in brackets. Press the badge twice, to close the lists and open them again, which reads them afresh.
+; ''Added to … of … files. … could not be written&#58; …''
+: The files that failed are marked ✗ in the list. Press the badge twice and press the button again. The pictures already filed are no longer in the list.
+
+Report any other problem on [[User talk:Wilfredor|my talk page]] or as an [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue on GitLab]. Say which page you were on, what you did, what you expected and what happened instead. If the browser console, opened with {{key press|F12}}, shows an error or the version of the script, give those too.
+
+The script is written and tested in the [https://gitlab.wikimedia.org/wilfredor2/commons-scripts commons-scripts repository] on Wikimedia GitLab, under the MIT licence. The page on Commons is a copy of it, replaced at each version, so a change is best put forward there, as a merge request. [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md CONTRIBUTING.md] says how. This page is also in Spanish, French and Portuguese, and a translation into another language is welcome as a subpage named after the language's code, such as /de, which the bar at the top then lists.
 
 == See also ==
 

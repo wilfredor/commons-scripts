@@ -6,6 +6,8 @@
  | author = [[User:Wilfredor|Wilfredor]]
  | status = Maintenu
  | released = 2024-07-30
+ | browsers = Tous ceux dans lesquels Commons exécute ses propres scripts
+ | skins = Vector 2022, Vector 2010, MonoBook et Timeless
  | mainsource = User:Wilfredor/justReplace.js
  | source = [[User:Wilfredor/justReplace.js]]
  | screenshot = File:JustReplace user script on Wikimedia Commons, Global replace dialog.png
@@ -29,17 +31,46 @@ Le gadget AjaxQuickDelete doit être activé, car le script réutilise sa boîte
 
 Pour le désinstaller, supprimez la ligne et rechargez la page.
 
+Il faut :
+* Le droit de [[Commons:File renaming|renommeur de fichiers]], ou celui d'administrateur. Pour tout autre compte, '''Global replace''' (remplacement global) n'apparaît pas.
+* Le site pour ordinateur, avec l'un des habillages avec lesquels il a été essayé le 5 décembre 2026 : Vector 2022, Vector 2010, MonoBook ou Timeless. Avec MinervaNeue, '''Global replace''' n'apparaît pas.
+
 == Utilisation ==
 
-Sur la page d'un fichier, '''Global replace''' (remplacement global), dans le menu ''Plus'', demande le fichier qui doit prendre sa place, puis remplace chaque utilisation de ce fichier, sur tous les wikis, par celui-là, en indiquant l'avancement wiki par wiki. La même boîte de dialogue demande un motif, inscrit publiquement, et laisse de côté les pages utilisateur, de projet et de discussion sauf si vous décochez leurs cases.
+=== Démarrage rapide ===
+
+# Sur la page du fichier à remplacer, cliquez sur '''Global replace''' dans le menu ''Plus''.
+# Dans '''What should be the new filename?''' (quel doit être le nouveau nom du fichier ?), remplacez le nom par celui du fichier qui doit prendre sa place.
+# Dans '''Reason (publicly logged)''' (motif, inscrit publiquement), dites pourquoi.
+# Laissez les cases telles quelles et cliquez sur '''Proceed''' (continuer). L'avancement s'affiche wiki par wiki.
+
+=== Sur la page d'un fichier ===
+
+Sur la page d'un fichier, '''Global replace''', dans le menu ''Plus'', demande le fichier qui doit prendre sa place, puis remplace chaque utilisation de ce fichier, sur tous les wikis, par celui-là, en indiquant l'avancement wiki par wiki. La même boîte de dialogue demande un motif, inscrit publiquement, et laisse de côté les pages utilisateur, de projet et de discussion sauf si vous décochez leurs cases.
 
 == Modifications ==
 
 Le remplacement s'effectue avec '''votre''' compte sur chaque wiki concerné, si bien que les modifications apparaissent dans vos contributions globales.
 
+== Confidentialité ==
+
+* Il n'interroge aucun site en dehors de ceux de Wikimedia. Avec '''Try to replace usage immediately using your user account:''' (essayer de remplacer les usages tout de suite avec votre compte) cochée, comme elle l'est au départ, votre navigateur fait lui-même les modifications sur chaque wiki. Décochée, le remplacement est laissé au bot CommonsDelinker.
+* Il ne garde rien dans votre navigateur.
+* Le motif que vous donnez est public, comme le dit la boîte de dialogue.
+
 == Signaler un problème ==
 
-Signalez un problème sur [[User talk:Wilfredor|ma page de discussion]]. Indiquez la page où vous étiez, ce que vous avez fait, ce que vous attendiez et ce qui s'est passé à la place.
+Certains problèmes ont une réponse rapide :
+; '''Global replace''' n'apparaît pas
+: Il n'apparaît qu'aux renommeurs de fichiers et aux administrateurs, dans le menu ''Plus'' de la page d'un fichier. Après l'installation, rechargez la page avec {{key press|Ctrl|Maj|R}}.
+; Après '''Proceed''', la boîte de dialogue redemande le nom
+: Commons n'a aucun fichier de ce nom. Vérifiez le nom, avec son extension, et cliquez de nouveau sur '''Proceed'''.
+; Le fichier est encore utilisé sur certaines pages
+: Les usages sur les pages utilisateur, de projet et de discussion sont laissés tels quels tant que '''Ignore User namespace:''', '''Ignore Project namespace:''' et '''Ignore Talk namespace:''' (ignorer les espaces de noms utilisateur, projet et discussion) sont cochées, comme elles le sont au départ. Décochez-les pour remplacer aussi ces usages.
+
+Signalez tout autre problème sur [[User talk:Wilfredor|ma page de discussion]]. Indiquez la page où vous étiez, ce que vous avez fait, ce que vous attendiez et ce qui s'est passé à la place.
+
+Le code n'est que sur [[User:Wilfredor/justReplace.js]] : une modification se propose donc, elle aussi, sur ma page de discussion. Cette page existe aussi en anglais, en espagnol et en portugais, et une traduction dans une autre langue est la bienvenue, en sous-page nommée d'après le code de la langue, comme /de, que la barre du haut affiche alors.
 
 == Voir aussi ==
 

@@ -6,6 +6,8 @@
  | author = [[User:Wilfredor|Wilfredor]]
  | status = Mantenido
  | released = 2026-05-23
+ | browsers = Todos aquellos en los que Commons ejecuta sus propios scripts
+ | skins = Vector 2022, Vector 2010, MonoBook, Timeless y MinervaNeue
  | mainsource = User:Wilfredor/fpc-voter.js
  | source = [[User:Wilfredor/fpc-voter.js]]
  | screenshot = File:FPC voter user script on Wikimedia Commons, technical panel.jpg
@@ -29,15 +31,29 @@ importScript('User:Wilfredor/fpc-voter.js');
 
 Para desinstalarlo, borra la línea y recarga la página.
 
+Necesita:
+* Una cuenta, con la sesión iniciada. El script no muestra nada a quien lee sin haber iniciado sesión.
+* Para los botones de voto, una cuenta de al menos 10 días con al menos 100 ediciones fuera de las páginas de usuario y de discusión, como pide la [[Commons:Featured picture candidates/rules#General rules|regla 4]]. Una cuenta con al menos 1000 ediciones, registrada hace al menos un año, se da por buena sin contar sus ediciones. En tu propia nominación siempre puedes votar. [[#Quién puede votar y qué botones ve cada uno|Quién puede votar y qué botones ve cada uno]] explica qué botones ve cada persona.
+* El sitio de escritorio, con una de las apariencias en que se probó el 5 de diciembre de 2026: Vector 2022, Vector 2010, MonoBook, Timeless o MinervaNeue.
+
+Una vez instalado, la consola del navegador, que se abre con {{key press|F12}}, dice ''[fpc-voter] v…'' en [[Commons:Featured picture candidates]] y en cada una de sus subpáginas.
+
 == Uso ==
 
 [[File:FPC voter user script on Wikimedia Commons, nomination with technical panel.png|thumb|center|900px|Una nominación con el script en funcionamiento. Encima de la imagen están su antigüedad, el recuento y lo que todavía le falta, la etiqueta FP-ready (lista para imagen destacada) y el botón Vote report (informe de votos). Al lado, el panel técnico. Debajo de los votos, la barra de votación y el patrón de los votos hasta el momento. La fotografía es [[:File:Citerne souterraine d'Henchir Rougga.jpg]], de [[User:Skander zarrad|Skander zarrad]].]]
+
+=== Inicio rápido ===
+
+# Abre [[Commons:Featured picture candidates]]. Al pie de cada nominación abierta, debajo de sus votos, hay una fila de botones como '''Support''' (a favor) y '''Oppose''' (en contra).
+# Mira la imagen, con el panel técnico al lado. Al apuntar a la imagen, la lupa la muestra al 100%.
+# Haz clic en tu voto, como '''Support''' u '''Oppose'''. Se abre un pequeño panel con un cuadro para tus argumentos, que puede quedarse vacío.
+# Haz clic en el botón que hay debajo del cuadro, que nombra tu voto, como '''Submit Support''' (enviar Support). El voto queda en la página de la nominación, firmado, y la fila dice entonces ''Already voted: Support'' (voto ya emitido: Support).
 
 === Barra de votos y comentarios ===
 
 [[File:FPC voter user script on Wikimedia Commons, More menu and quick critiques.png|thumb|right|360px|El menú More (más) de la barra, con las críticas rápidas que se añaden a un comentario.]]
 
-Aparece al final de cada nominación abierta (justo donde se acumulan los votos) con los botones Support, Weak support (apoyo débil), Oppose, Weak oppose (oposición débil) y Neutral, y un menú '''··· More''' con Question, Comment y Request, además de Info y Withdraw para el nominador. En una propuesta de retirada, los votos son Delist (retirar) y Keep (mantener), que se escriben {{tl|Delist}} y {{tl|Keep}}. Delist and replace (retirar y sustituir) solo se ofrece cuando la nominación ya propone una imagen sustituta, con una segunda imagen o con un voto por una, porque FPCBot deja que sea una persona quien cuente esas nominaciones. Al hacer clic en uno se abre un pequeño panel con un cuadro de texto opcional para el argumento; el script comprueba algunas cosas y luego añade a la subpágina de la nominación una línea de voto con el formato correcto ({{code|* &#123;&#123;Support&#125;&#125; rationale --[[User:Wilfredor|Wilfredor]] ([[User talk:Wilfredor|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 17:30, 28 May 2026 (UTC)}}). Solo escribe en la subpágina de la nominación, solo cuando haces clic y una edición cada vez.
+Aparece al final de cada nominación abierta (justo donde se acumulan los votos) con los botones Support, Weak support (apoyo débil), Oppose, Weak oppose (oposición débil) y Neutral, y un menú '''⋯ More''' (más) con Question, Comment y Request, además de Info y Withdraw para el nominador. En una propuesta de retirada, los votos son Delist (retirar) y Keep (mantener), que se escriben {{tl|Delist}} y {{tl|Keep}}. Delist and replace (retirar y sustituir) solo se ofrece cuando la nominación ya propone una imagen sustituta, con una segunda imagen o con un voto por una, porque FPCBot deja que sea una persona quien cuente esas nominaciones. Al hacer clic en uno se abre un pequeño panel con un cuadro de texto opcional para el argumento; el script comprueba algunas cosas y luego añade a la subpágina de la nominación una línea de voto con el formato correcto ({{code|* &#123;&#123;Support&#125;&#125; rationale --[[User:Wilfredor|Wilfredor]] ([[User talk:Wilfredor|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 17:30, 28 May 2026 (UTC)}}). Un voto solo se escribe en la subpágina de la nominación, solo cuando haces clic y una edición cada vez.
 
 El menú More también ofrece '''críticas rápidas''', que son {{tl|OE}}, {{tl|UE}}, {{tl|CA}}, {{tl|OOF}}, {{tl|Dust}}, {{tl|Bad crop}}, {{tl|Overprocessed}}, {{tl|Oversaturated}} y {{tl|White balance}}. Se añaden a un comentario, donde les agregas tus propias palabras.
 
@@ -78,7 +94,7 @@ En una propuesta de retirada, el nuevo voto es Delist o Keep. Con alternativas, 
 
 === Barra compacta ===
 
-Una sola fila bajo cada nominación, con los botones de voto (un juego por alternativa), el menú ··· More para todo lo demás y la insignia del patrón. La insignia «Already voted» y el botón ✏ Edit my vote aparecen cuando ya has votado. Nada se duplica, ni siquiera en las subpáginas con subencabezados <code>====Alternative====</code>.
+Una sola fila bajo cada nominación, con los botones de voto (un juego por alternativa), el menú ⋯ More para todo lo demás y la insignia del patrón. La insignia «Already voted» y el botón ✏ Edit my vote aparecen cuando ya has votado. Nada se duplica, ni siquiera en las subpáginas con subencabezados <code>====Alternative====</code>.
 
 === El recuento ===
 
@@ -151,9 +167,32 @@ El botón '''⚙''', abajo a la derecha de la página, abre las opciones. Puedes
 '''Save''' guarda las opciones en una página tuya, <code>User:''you''/fpc-voter.json</code>, para que te acompañen en cualquier navegador; '''Reset''' (restablecer) recupera los valores predeterminados.
 {{clear}}
 
+== Privacidad ==
+
+* No pregunta nada a ningún sitio que no sea de Wikimedia. Además de Commons, lee la Wikipedia en inglés, para el artículo de la cámara y para el lugar al que apuntan las coordenadas de una foto, y Wikidata, para el país de ese lugar y para las declaraciones «representa» que sugiere. Los enlaces a OpenStreetMap y a Google Maps junto a las coordenadas son solo enlaces.
+* Guarda en el almacenamiento local de tu navegador:
+** <code>fpc-voter-prefs-v1</code>, una copia de tus opciones;
+** <code>fpcVoter.eligibleSince.''you''</code>, cuándo empezó tu cuenta a cumplir la regla 4, para que tus ediciones se cuenten una sola vez;
+** <code>fpcArchiver.cameraArticles</code>, los artículos de Wikipedia que encontró para las cámaras;
+** <code>fpcVoter.reviewerProfiles</code>, una copia de [[User:Wilfredor/fpc-reviewer-profiles.json]], que el informe de votos consulta, renovada pasados 30 días.
+* Escribe dos páginas tuyas. Solo tú puedes editarlas, pero cualquiera puede leerlas, igual que su historial. <code>User:''you''/fpc-voter.json</code> guarda tus opciones cuando pulsas '''Save'''. <code>User:''you''/fpc-thanked.json</code> se escribe cuando das las gracias a alguien en tu propia nominación, con '''🙏 thank''' (agradecer) o '''🙏 Thank all supporters''' (agradecer a todos los que apoyan). Enumera las ediciones por las que diste las gracias en los últimos 30 días, para no agradecer dos veces la misma edición.
+* Una declaración «representa» que propone '''Suggest from categories''' (sugerir a partir de las categorías) se añade a los datos estructurados del archivo cuando pulsas '''Add''' (añadir) a su lado. Es una edición normal a tu nombre, que cualquiera puede leer.
+
 == Informar de un problema ==
 
-Informa de un problema en [[User talk:Wilfredor|mi página de discusión]] o como una [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues incidencia en GitLab]. Di en qué página estabas, qué hiciste, qué esperabas y qué pasó en su lugar. Si la consola del navegador, que se abre con {{key press|F12}}, muestra un error o la versión del script, inclúyelos también.
+Algunos problemas tienen una respuesta rápida:
+; No hay botones al pie de las nominaciones
+: Solo aparecen con la sesión iniciada, en [[Commons:Featured picture candidates]] y en sus subpáginas, como la página de una nominación. Después de instalarlo, recarga la página con {{key press|Ctrl|Shift|R}}.
+; ''voting needs an account 10 days old with 100 edits outside user and talk pages (you&#58; …)'' (para votar hace falta una cuenta de 10 días con 100 ediciones fuera de las páginas de usuario y de discusión)
+: Los botones de voto siguen ocultos hasta que tu cuenta cumpla las dos cosas, como pide la [[Commons:Featured picture candidates/rules#General rules|regla 4]]. El menú '''⋯ More''' se queda, para una pregunta o un comentario, y en tu propia nominación siempre puedes votar.
+; ''voting ended'' (votación terminada) o ''closed by 5th-day rule …'' (cerrada por la regla del 5.º día)
+: Los nueve días de votación terminaron, o una regla del quinto día ya decidió una nominación de una sola imagen. Un voto ya no contaría, así que los botones se ocultan.
+; ''could not load this nomination (network or server busy)'' (no se pudo cargar esta nominación, por la red o porque el servidor está ocupado)
+: Haz clic en '''↻ Retry''' (reintentar), que vuelve a leer la nominación.
+
+Informa de cualquier otro problema en [[User talk:Wilfredor|mi página de discusión]] o como una [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues incidencia en GitLab]. Di en qué página estabas, qué hiciste, qué esperabas y qué pasó en su lugar. Si la consola del navegador, que se abre con {{key press|F12}}, muestra un error o la versión del script, inclúyelos también.
+
+El script se escribe y se prueba en el [https://gitlab.wikimedia.org/wilfredor2/commons-scripts repositorio commons-scripts] de Wikimedia GitLab, con licencia MIT. La página de Commons es una copia suya que se reemplaza en cada versión, así que un cambio conviene proponerlo allí, como solicitud de fusión. [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md CONTRIBUTING.md] explica cómo. Esta página también está en inglés, francés y portugués, y una traducción a otro idioma es bienvenida como subpágina con el código del idioma, como /de, que la barra de arriba muestra entonces.
 
 == Véase también ==
 

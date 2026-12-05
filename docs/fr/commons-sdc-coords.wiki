@@ -6,6 +6,8 @@
  | author = [[User:Wilfredor|Wilfredor]]
  | status = Maintenu
  | released = 2026-09-07
+ | browsers = Tous ceux dans lesquels Commons exécute ses propres scripts
+ | skins = Vector 2022, Vector 2010, MonoBook, Timeless et MinervaNeue
  | mainsource = User:Wilfredor/commons-sdc-coords.js
  | source = [[User:Wilfredor/commons-sdc-coords.js]]
  | screenshot = File:SDC coordinates user script on Wikimedia Commons, panel on a file page.png
@@ -29,7 +31,20 @@ importScript('User:Wilfredor/commons-sdc-coords.js');
 
 Pour le désinstaller, supprimez la ligne et rechargez la page.
 
+Il faut :
+* Un compte, connecté. Le script ne fait rien pour un lecteur qui ne l'est pas.
+* Le site pour ordinateur, avec l'un des habillages avec lesquels il a été essayé le 5 décembre 2026 : Vector 2022, Vector 2010, MonoBook, Timeless ou MinervaNeue. Avec MinervaNeue, le lien des pages de catégorie n'apparaît pas.
+
 == Utilisation ==
+
+=== Démarrage rapide ===
+
+# Ouvrez la page d'un fichier dont les deux coordonnées ne concordent pas, comme l'une de celles de [[:Category:Pages with local camera coordinates and mismatching SDC coordinates]].
+# En haut de la page, le panneau donne les coordonnées de '''Wikitext''' (wikicode) et de '''Structured data''' (données structurées), et la distance qui les sépare. '''The camera EXIF backs''' (l'EXIF de l'appareil confirme) indique laquelle des deux est la plus proche de la position que l'appareil a enregistrée, quand il en a enregistré une.
+# Si le wikicode est juste, cliquez sur '''Copy the wikitext to structured data''' (copier le wikicode vers les données structurées). Si la déclaration des données structurées doit partir, cliquez sur '''Delete the structured data statement''' (supprimer la déclaration des données structurées). Si ce sont les données structurées qui sont justes, corrigez le wikicode dans l'éditeur.
+# Le panneau affiche ''Written. Reload to see it.'' (écrit, rechargez pour le voir) ou ''Deleted. Reload to see it.'' (supprimé, rechargez pour le voir). Rechargez la page pour voir la modification.
+
+=== Sur une page de fichier ===
 
 Quand les deux côtés divergent, l'écart se compte en kilomètres, pas en une décimale arrondie. Il n'y a donc aucun seuil à régler. Le panneau affiche la distance et c'est vous qui décidez.
 
@@ -47,6 +62,11 @@ Recopier le wikicode réutilise l'identifiant de la déclaration existante quand
 
 Chaque écriture porte la balise <code>ToolSDC</code>, ce qui rend les modifications faciles à retrouver dans vos contributions. Rien n'est écrit sans un clic.
 
+== Confidentialité ==
+
+* Il n'interroge aucun site en dehors de Commons, à qui il demande la page du fichier et ses données structurées.
+* Il ne garde rien dans votre navigateur ni dans vos préférences, et n'écrit aucune page à lui.
+
 == Limites ==
 
 ; Degrés, minutes et secondes
@@ -58,7 +78,17 @@ Chaque écriture porte la balise <code>ToolSDC</code>, ce qui rend les modificat
 
 == Signaler un problème ==
 
-Signalez un problème sur [[User talk:Wilfredor|ma page de discussion]] ou dans un [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues ticket sur GitLab]. Indiquez la page où vous étiez, ce que vous avez fait, ce que vous attendiez et ce qui s'est passé à la place. Si la console du navigateur, qui s'ouvre avec {{key press|F12}}, affiche une erreur ou la version du script, joignez-les aussi.
+Certains problèmes ont une réponse rapide :
+; Il n'y a pas de panneau sur une page de fichier
+: Il n'apparaît que s'il y a quelque chose à dire : deux coordonnées qui ne concordent pas, un côté qui a une coordonnée et l'autre aucune, ou un modèle écrit en degrés, minutes et secondes, qu'il laisse tel quel. Deux coordonnées qui concordent n'affichent rien. Il n'apparaît qu'aux utilisateurs connectés, sur une page de fichier qu'on lit, pas qu'on modifie. Après l'installation, rechargez la page avec {{key press|Ctrl|Maj|R}}.
+; ''Failed&#58; …'' (échec &#58; …)
+: La modification n'a pas abouti, pour la raison qui suit, et rien n'a été écrit. Un conflit de modification veut dire que la page a été modifiée après sa lecture : rechargez-la et regardez de nouveau.
+; '''Reconcile coordinates (off)''' (réconcilier les coordonnées, désactivé), sur une page de catégorie
+: Un clic dessus indique que le passage sur toute une catégorie est désactivé, parce que son test pour choisir le côté à garder était faux et qu'il a écrasé des corrections faites à la main. Le panneau de chaque page de fichier fonctionne toujours.
+
+Signalez tout autre problème sur [[User talk:Wilfredor|ma page de discussion]] ou dans un [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues ticket sur GitLab]. Indiquez la page où vous étiez, ce que vous avez fait, ce que vous attendiez et ce qui s'est passé à la place. Si la console du navigateur, qui s'ouvre avec {{key press|F12}}, affiche une erreur ou la version du script, joignez-les aussi.
+
+Le script est écrit et testé dans le [https://gitlab.wikimedia.org/wilfredor2/commons-scripts dépôt commons-scripts] sur Wikimedia GitLab, sous licence MIT. La page sur Commons en est une copie, remplacée à chaque version : une modification se propose donc de préférence là-bas, comme demande de fusion. [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md CONTRIBUTING.md] explique comment. Cette page existe aussi en anglais, en espagnol et en portugais, et une traduction dans une autre langue est la bienvenue, en sous-page nommée d'après le code de la langue, comme /de, que la barre du haut affiche alors.
 
 == Voir aussi ==
 

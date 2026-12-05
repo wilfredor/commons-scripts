@@ -6,6 +6,8 @@
  | author = [[User:Wilfredor|Wilfredor]]
  | status = Maintenu
  | released = 2026-09-27
+ | browsers = Tous ceux dans lesquels Commons exécute ses propres scripts
+ | skins = Vector 2022, Vector 2010, MonoBook, Timeless et MinervaNeue
  | mainsource = User:Wilfredor/commons-promotion-filer.js
  | source = [[User:Wilfredor/commons-promotion-filer.js]]
  | screenshot = File:Promotion filer user script on Wikimedia Commons, badge and both lists.png
@@ -29,11 +31,23 @@ importScript('User:Wilfredor/commons-promotion-filer.js');
 
 Pour le désinstaller, supprimez la ligne et rechargez la page.
 
+Il faut :
+* Un compte, connecté. Le script ne fait rien pour un lecteur qui ne l'est pas.
+* Un message de promotion comme ceux que laissent QICbot et FPCBot, sur votre page de discussion ou sur l'une de ses sous-pages, comme une archive. Sans un tel message, votre page de discussion n'a pas de badge.
+* Le site pour ordinateur, avec l'un des habillages avec lesquels il a été essayé le 5 décembre 2026 : Vector 2022, Vector 2010, MonoBook, Timeless ou MinervaNeue.
+
 == Utilisation ==
 
 Le sceau est en couleur tant que votre page de discussion contient un message Image de qualité, et l'étoile tant qu'elle contient un message Image remarquable. L'un ou l'autre est grisé quand seules les archives de votre page de discussion en contiennent un, par exemple parce que le bot d'archivage a emporté le message avant que vous ayez classé son image, et un type qui n'a de message nulle part n'apparaît pas sur le badge. Cliquez dessus. Pour chaque type, il lit les messages de promotion de votre page de discussion et de ses archives, les compare avec votre catégorie et affiche les images qui n'y sont pas encore, en deux listes l'une sous l'autre, celle des images de qualité et celle des images remarquables. '''Rien n'est écrit tant que vous n'avez pas appuyé sur le bouton placé sous une liste.''' Cliquez de nouveau sur le badge pour fermer les listes.
 
 La première fois, il demande dans quelle catégorie vont vos images de qualité et vos images remarquables, en préremplissant le nom que votre compte utilise déjà. Il cherche cette catégorie sous votre nom d'utilisateur et sous les noms que vos derniers téléversements vous attribuent, comme ''Your Name'' dans <code><nowiki>[[User:You|Your Name]]</nowiki></code>, et quand il en existe plusieurs, il propose celle qui contient le plus d'images. La roue dentée en haut du panneau permet de la changer plus tard.
+
+=== Démarrage rapide ===
+
+# Ouvrez votre propre page de discussion. Le badge se trouve à côté de son titre, en haut à droite. C'est le sceau des Images de qualité avec l'étoile des Images remarquables dans un coin, ou l'un des deux seulement quand tous vos messages sont d'un même type.
+# Cliquez dessus. La première fois, il demande dans quelles catégories vont vos images de qualité et vos images remarquables, avec des noms préremplis. Vérifiez-les et appuyez sur '''Save''' (enregistrer).
+# Les listes s'affichent, une par type, avec celles de vos images qui ne sont pas encore dans la catégorie.
+# Appuyez sur le bouton sous une liste, qui indique ce qu'il va faire, comme '''Add the category to 3 files, then tidy this page''' (ajouter la catégorie à 3 fichiers, puis ranger cette page). Chaque ligne reçoit un ✓ dès que son fichier est écrit.
 
 === Ensembles ===
 
@@ -65,13 +79,30 @@ Sous chaque liste se trouve une case, ''Take the notices of filed pictures off t
 
 Un message n'est retiré que si sa propre image est dans votre catégorie. Rien de ce qui n'est pas un message de promotion n'est jamais retiré, et une section entière n'est supprimée que s'il n'y reste que des signatures. Une seule phrase écrite par qui que ce soit, et la section reste.
 
+== Confidentialité ==
+
+* Il n'interroge aucun site en dehors de ceux de Wikimedia.
+* Les noms de vos deux catégories et votre réponse à la case ''Take the notices of filed pictures off this page'' sont gardés dans le stockage local de votre navigateur, sous <code>cpf-categories:''you''</code> et <code>cpf-tidy:''you''</code>. Ils ne sont sur aucune page du wiki et ne vous suivent pas dans un autre navigateur.
+
 == Limites ==
 
 Il fonctionne sur votre propre page de discussion et nulle part ailleurs, n'écrit rien sans un clic, et ne modifie jamais la page de quelqu'un d'autre.
 
 == Signaler un problème ==
 
-Signalez un problème sur [[User talk:Wilfredor|ma page de discussion]] ou dans un [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues ticket sur GitLab]. Indiquez la page où vous étiez, ce que vous avez fait, ce que vous attendiez et ce qui s'est passé à la place. Si la console du navigateur, qui s'ouvre avec {{key press|F12}}, affiche une erreur ou la version du script, joignez-les aussi.
+Certains problèmes ont une réponse rapide :
+; Il n'y a pas de badge à côté du titre
+: Il n'apparaît que sur votre propre page de discussion, quand vous êtes connecté, et seulement quand votre page de discussion ou l'une de ses sous-pages contient un message de promotion de QICbot ou de FPCBot. Après l'installation, rechargez la page avec {{key press|Ctrl|Maj|R}}.
+; ''… were uploaded by somebody else and are left alone …'' (téléversées par quelqu'un d'autre, elles sont laissées de côté)
+: Le script a pris ces images pour celles de quelqu'un d'autre. ''The … it left alone, and why'', sous la liste, montre la ligne d'auteur de chacune. Cochez celle qui est à vous, et le bouton la compte et la classe avec les autres.
+; ''Could not read it (…). Nothing was written.'' (lecture impossible ; rien n'a été écrit)
+: Votre page de discussion ou l'une de ses archives n'a pas pu être lue, pour la raison indiquée entre parenthèses. Cliquez deux fois sur le badge, pour fermer les listes et les rouvrir, ce qui les relit.
+; ''Added to … of … files. … could not be written&#58; …'' (catégorie ajoutée à … fichiers sur … ; … n'ont pas pu être écrits)
+: Les fichiers en échec sont marqués d'un ✗ dans la liste. Cliquez deux fois sur le badge et appuyez de nouveau sur le bouton. Les images déjà classées ne sont plus dans la liste.
+
+Signalez tout autre problème sur [[User talk:Wilfredor|ma page de discussion]] ou dans un [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues ticket sur GitLab]. Indiquez la page où vous étiez, ce que vous avez fait, ce que vous attendiez et ce qui s'est passé à la place. Si la console du navigateur, qui s'ouvre avec {{key press|F12}}, affiche une erreur ou la version du script, joignez-les aussi.
+
+Le script est écrit et testé dans le [https://gitlab.wikimedia.org/wilfredor2/commons-scripts dépôt commons-scripts] sur Wikimedia GitLab, sous licence MIT. La page sur Commons en est une copie, remplacée à chaque version : une modification se propose donc de préférence là-bas, comme demande de fusion. [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md CONTRIBUTING.md] explique comment. Cette page existe aussi en anglais, en espagnol et en portugais, et une traduction dans une autre langue est la bienvenue, en sous-page nommée d'après le code de la langue, comme /de, que la barre du haut affiche alors.
 
 == Voir aussi ==
 

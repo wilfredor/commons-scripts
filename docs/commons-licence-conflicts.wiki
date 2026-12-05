@@ -5,6 +5,8 @@
  | author = [[User:Wilfredor|Wilfredor]]
  | status = Maintained
  | released = 2026-11-15
+ | browsers = All those in which Commons runs its own scripts
+ | skins = Vector 2022, Vector legacy, MonoBook, Timeless and MinervaNeue
  | mainsource = User:Wilfredor/commons-licence-conflicts.js
  | source = [[User:Wilfredor/commons-licence-conflicts.js]]
  | screenshot = File:Licence conflicts user script on Wikimedia Commons, note under the licence.png
@@ -24,7 +26,18 @@ importScript('User:Wilfredor/commons-licence-conflicts.js');
 
 To uninstall it, remove the line and reload the page.
 
+It needs:
+* No right. The actions open the dialogs of QuickDelete.
+* The desktop site, in one of the skins it was tried in on 5 December 2026: Vector 2022, Vector legacy, MonoBook, Timeless or MinervaNeue. In MinervaNeue, '''Check licences''' is only in the ⋮ menu of the page.
+
 == Usage ==
+
+=== Quick start ===
+
+# Open a file page. When something on the page disagrees with its licence, a yellow note shows under the licensing heading, above the licence templates.
+# Read the note. Its lines quote what disagrees with the licence, and its last line, ''What to check:'', says what to look at, such as the source the page gives.
+# If the answer is no, click the action on that line, '''Nominate for deletion''' or '''Tag as missing permission''', and fill in the dialog of QuickDelete that opens.
+# To check a whole category, click '''Check licences''' by its title, choose how far down to look and press '''Check'''. A table lists the files it marked, each with the action that fits.
 
 === On a file page ===
 
@@ -70,13 +83,31 @@ A category page shows no licence box, so there the licences are read off the nam
 * A version that the page's licence template gives. A template that gives several versions at once, such as CC BY-SA 3.0, 2.5, 2.0 and 1.0, shows only the first of them on the page, so the names of the templates are read too.
 * Structured data that gives fewer licences than the page, which is incomplete rather than contradictory.
 
+== Privacy ==
+
+* It asks nothing of any site but Wikimedia's. When the structured data of a file gives a licence the script does not know, it asks Wikidata which licence that is, as a reader who is not logged in.
+* It keeps nothing in your browser, saves nothing in your preferences and writes no wiki page.
+* The actions are QuickDelete's. Once you confirm its dialog, the tag on the file, the message to the uploader and, for a nomination, the deletion request are edits under your name, public like any other.
+
 == Limitations ==
 
 It does not decide anything. Each line can have an innocent explanation, and the note says so. It writes nothing itself.
 
 == Reporting problems ==
 
-Report a problem on [[User talk:Wilfredor|my talk page]] or as an [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue on GitLab]. Say which page you were on, what you did, what you expected and what happened instead. If the browser console, opened with {{key press|F12}}, shows an error or the version of the script, give those too.
+Some problems have a quick answer:
+; There is no note on a file page
+: The note shows only when something on the page disagrees with its licence. It is not shown on an old revision of the page, nor while the page is edited. After installing, reload the page with {{key press|Ctrl|Shift|R}}.
+; '''Check licences''' does not show
+: It is on category pages only, by the title and in the Tools menu, when the page is read, not edited. In MinervaNeue it is in the ⋮ menu of the page.
+; '''Nominate for deletion''' or '''Tag as missing permission''' opens a page, not a dialog
+: QuickDelete could not be loaded, so the action opens the page that explains it instead. Reload the page and try again.
+; ''The check could not finish (…).''
+: One of the requests to Commons failed, and the word in brackets says why. Press '''Check''' to start again.
+
+Report any other problem on [[User talk:Wilfredor|my talk page]] or as an [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue on GitLab]. Say which page you were on, what you did, what you expected and what happened instead. If the browser console, opened with {{key press|F12}}, shows an error or the version of the script, give those too.
+
+The script is written and tested in the [https://gitlab.wikimedia.org/wilfredor2/commons-scripts commons-scripts repository] on Wikimedia GitLab, under the MIT licence. The page on Commons is a copy of it, replaced at each version, so a change is best put forward there, as a merge request. [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md CONTRIBUTING.md] says how. This page is also in Spanish, French and Portuguese, and a translation into another language is welcome as a subpage named after the language's code, such as /de, which the bar at the top then lists.
 
 == See also ==
 

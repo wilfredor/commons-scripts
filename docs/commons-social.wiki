@@ -5,6 +5,8 @@
  | author = [[User:Wilfredor|Wilfredor]]
  | status = Experimental
  | released = 2026-09-15
+ | browsers = All those in which Commons runs its own scripts
+ | skins = Vector 2022, Vector legacy, MonoBook, Timeless and MinervaNeue
  | mainsource = User:Wilfredor/commons-social.js
  | source = [[User:Wilfredor/commons-social.js]]
  | screenshot = File:Social layer user script on Wikimedia Commons, category as albums.png
@@ -26,7 +28,21 @@ importScript('User:Wilfredor/commons-social.js');
 
 To uninstall it, remove the line and reload the page. To go back to the usual look without uninstalling it, use the switch described under Settings.
 
+It needs:
+* No right.
+* The desktop site, in one of the skins it was tried in on 5 December 2026: Vector 2022, Vector legacy, MonoBook, Timeless or MinervaNeue. In Vector 2022 and Timeless the search field of the bar sits out of line, and in MinervaNeue the bar has no search field.
+
+Once it is installed, the browser console, opened with {{key press|F12}}, says ''[commons-social] build …, ready'' on every page.
+
 == Usage ==
+
+=== Quick start ===
+
+# Open a discussion, such as [[Commons:Village pump]]. Each section with a signature is drawn as a post, with its replies as comments under it.
+# Under a comment, press '''Like''' to thank its author, or '''Reply''' to answer it in the reply tool of Commons. A like is public and cannot be undone.
+# On the user page of somebody whose work you want to see, press '''Follow''', under the name.
+# Press '''Feed''', in the bar at the top. '''People''' has the latest edits of the people you follow, newest first.
+# To see Commons as it usually looks, press the switch '''Social''' in the bar. It then reads '''Classic Commons''', among your personal links, and pressing it again turns everything back on.
 
 === The bar at the top ===
 
@@ -100,6 +116,15 @@ The switch '''Social''' in the bar turns everything off at once and reloads the 
 
 The boxes and the people you follow are kept in this browser. Another browser or another computer starts with everything on and nobody followed, and so does clearing the data of the site.
 
+== Privacy ==
+
+* It asks nothing of any site but Wikimedia's.
+* What it reads from Commons is what anybody can read there, such as edits, uploads, user groups and the thanks log, except three things that are yours alone: your notifications, when you open '''Notifications''', the latest changes on your watchlist, when you open '''Pages''' in '''Feed''', and whether you follow a discussion, where it draws its own '''Follow''' button for it.
+* Opening '''Notifications''' or pressing '''Earlier''' marks nothing as read. Only '''Mark all as read''' does, and it marks all of them.
+* The people you follow and the five boxes of the settings are kept in your browser's local storage, as <code>commons-social:follows</code> and <code>commons-social:prefs</code>. They are on no wiki page, nobody is told whom you follow, and they do not follow you to another browser.
+* It also keeps there a copy of what it read last, so as to ask Commons less often: the latest edits of each person you follow, as <code>commons-social:feed:</code> followed by the name, and the latest changes on your watchlist, as <code>commons-social:watchlist</code>, which it reads again once they are more than five minutes old, and the profile of each user whose page or card you opened, as <code>commons-social:profile:</code> followed by the name, which it reads again once it is more than ten minutes old. These copies stay in the browser until its data for Commons is cleared.
+* It saves nothing in your preferences on Commons and writes no wiki page. Of the three things it sends, only a like is public: it goes in the thanks log under your name.
+
 == Limitations ==
 
 * It is made for the Vector legacy (2010) skin. Other skins are not supported.
@@ -115,7 +140,21 @@ The boxes and the people you follow are kept in this browser. Another browser or
 
 == Reporting problems ==
 
-Report a problem on [[User talk:Wilfredor|my talk page]] or as an [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue on GitLab]. Say which page you were on, what you did, what you expected and what happened instead. If the browser console, opened with {{key press|F12}}, shows an error or the version of the script, give those too.
+Some problems have a quick answer:
+; There is no bar at the top
+: When everything is turned off, the pages are as Commons draws them, and the switch among your personal links reads '''Classic Commons'''. Press it to turn everything on again. After installing, reload the page with {{key press|Ctrl|Shift|R}}.
+; '''Social layer''' is not in the menu on the left
+: In a narrow window, such as on a phone, the menu on the left is hidden, and that link with it. Widen the window, or use the switch in the bar, which shows there without its label.
+; ''The like could not be sent&#58; …''
+: Commons did not take the thanks, and the code after the colon says why. It takes none for your own edits or a bot's. Nothing was sent.
+; ''The edit that added this comment could not be found, so there is nothing to like.''
+: The comment was not added to this page by its author, as when it was moved or archived here. Thank its author from the history of the page where it was written.
+; ''This browser will not store the setting.''
+: The browser does not let the script keep data for Commons, so the boxes, the switch and the people you follow cannot be kept. Allow site data for commons.wikimedia.org in the browser's settings.
+
+Report any other problem on [[User talk:Wilfredor|my talk page]] or as an [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue on GitLab]. Say which page you were on, what you did, what you expected and what happened instead. If the browser console, opened with {{key press|F12}}, shows an error or the version of the script, give those too.
+
+The script is written and tested in the [https://gitlab.wikimedia.org/wilfredor2/commons-scripts commons-scripts repository] on Wikimedia GitLab, under the MIT licence. The page on Commons is a copy of it, replaced at each version, so a change is best put forward there, as a merge request. [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md CONTRIBUTING.md] says how. This page is also in Spanish, French and Portuguese, and a translation into another language is welcome as a subpage named after the language's code, such as /de, which the bar at the top then lists.
 
 == See also ==
 

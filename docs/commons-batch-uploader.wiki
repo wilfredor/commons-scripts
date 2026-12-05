@@ -5,6 +5,8 @@
  | author = [[User:Wilfredor|Wilfredor]]
  | status = Experimental
  | released = 2026-08-12
+ | browsers = All those in which Commons runs its own scripts
+ | skins = Vector 2022, Vector legacy, MonoBook, Timeless and MinervaNeue
  | mainsource = User:Wilfredor/commons-batch-uploader.js
  | source = [[User:Wilfredor/commons-batch-uploader.js]]
  | screenshot = File:Batch upload user script on Wikimedia Commons, list with the menu of a file.png
@@ -39,7 +41,20 @@ importScript('User:Wilfredor/commons-batch-uploader.js');
 
 To uninstall it, remove the line and reload the page.
 
+It needs:
+* An account, logged in. The script does nothing for a reader who is not.
+* The browser's own storage, IndexedDB, where the list and what you type are kept. Without it the queue cannot start, and the tool says so.
+* The desktop site, in one of the skins it was tried in on 5 December 2026: Vector 2022, Vector legacy, MonoBook, Timeless or MinervaNeue. In MinervaNeue, its link is in the ⋮ menu of the page.
+
 == Usage ==
+
+=== Quick start ===
+
+# Click '''Batch upload''' in the sidebar, after Upload file. It opens [[Special:BlankPage/batch-upload]].
+# Drop the files, or whole folders, into the box, or pick them with '''Select files'''. Each file becomes a row of the list.
+# Click the pencil of the first file and fill in its form, from the '''File name''' to the '''Licence'''. To give the same fields to other files, choose '''Copy to other files…''' in the '''⋯''' menu of its row, then change in each file what differs.
+# Press '''Publish'''. The files are published one at a time, in the order of the list, while you go on with the others.
+# Keep the tab open until the bar above the list says how many files were published.
 
 === Opening it ===
 
@@ -112,13 +127,14 @@ python3 video_to_webm.py ~/Movies/Trip
 
 === Closing the tab ===
 
-Everything you typed is kept in this browser. If the tab is closed, the browser crashes or the connection drops, reopening the tool brings back the list and every description in it. The files themselves are ''not'' kept, since a batch is easily several gigabytes. A folder dragged onto the panel is remembered, so the files in it are found again by themselves the next time; files picked one at a time are matched back to their metadata by name, size and modification date, and the bar at the top offers to find them in a folder in one dialog rather than asking for three hundred files again.
+Everything you typed is kept in this browser. If the tab is closed, the browser crashes or the connection drops, reopening the tool brings back the list and every description in it. The files themselves are kept too, while the browser has room for them, unless '''Keep a copy of the files in this browser''' is switched off in the settings. A file with no copy is found again on this computer: a folder dragged onto the panel is remembered, so the files in it come back by themselves the next time; files picked one at a time are matched back to their metadata by name, size and modification date, and the bar at the top offers to find them in a folder in one dialog rather than asking for three hundred files again.
 
 == Edits ==
 
 * Once a file is published it is given a caption in each language of its description. The caption is the first line of the description, all of it when it fits in the 250 characters a caption can hold, and otherwise cut where its first sentence ends or at a comma. A line that only quotes a placard or an inscription is read together with the line after it. The '''Caption''' field shows each caption before you publish, and what you type there is what the file gets. Where the caption would hold a template that shows more than plain words, such as the name of a Wikidata item, none is made until you type one. A page written by hand, and a new version of a file already on Commons, get none. The captions are saved from the page the files were published from. When that page was closed first, or Commons refused them, the file stays in the list with a '''Save the captions''' button. A caption someone added to the file in the meantime is left as it is. Like all structured data on Commons, a caption is published under CC0, and Settings can switch captions off.
 * The '''Depicts''' field, under the categories, says what the file shows, as items of Wikidata. Type in it to search Wikidata, or press one of the subjects the file's categories suggest, which are never added by themselves. The star marks the main subject, which Commons calls prominent. What a file depicts can be copied to the files below it, from a box that starts unticked as it is about one photograph, and presets do not carry it. It is saved with the captions in the same edit once the file is published, also when captions are switched off. A new version of a file already on Commons keeps what it depicts, and Settings can switch the field off.
 * Coordinates typed in the '''Camera location''' field are written into the JPEG itself as well as onto the file page, when the photograph says something different or carries none of its own. The field says so before it happens, and nothing else inside the file is touched.
+* '''Use this file as its image''', beside each item that '''Nearby subjects with no image''' lists, gives that Wikidata item the published file as its image (P18). It is an edit on Wikidata under your name, made only on that click, and only for an image, never for a video, a sound or a PDF.
 
 == Settings ==
 
@@ -142,13 +158,36 @@ An '''Upload piece size''' of 32 MB is the fastest, but a failure part way throu
 The settings are kept as JSON on <code>User:''you''/commons-batch-uploader-settings.json</code>, which '''Edit settings as JSON''', under '''Advanced''', opens.
 {{clear}}
 
+== Privacy ==
+
+* It asks nothing of any site but Wikimedia's. Besides Commons, it asks Wikidata for what a file depicts, and the Wikidata query service for '''Nearby subjects with no image''', sending it the coordinates of the file when you open that list.
+* The two map buttons beside '''Camera location''' are links to Google Maps and OpenStreetMap. Those sites are asked nothing until you click one, which opens it in a new tab at the coordinates in the box.
+* In your browser, an IndexedDB database named <code>commons-batch-uploader</code> holds the list, what you type, how far each file has got, the folders and files you picked, where the browser allows it, and the copy of each file that '''Keep a copy of the files in this browser''' makes, deleted once that file is published. Local storage holds <code>cbu-intro-seen</code>, once the first screen has shown its introduction, and <code>cbu-more-fields</code>, which remembers whether '''More fields''' was left open.
+* The files sent as soon as they are added wait in your upload stash on Commons, which is private to you, until they are published.
+* The [[#Settings|settings]] and the [[#Presets|presets]] are on <code>User:''you''/commons-batch-uploader-settings.json</code> and <code>User:''you''/commons-batch-uploader-presets.json</code>. Only you can edit them, but anyone can read them and their history.
+* '''Report a problem''' posts to [[User talk:Wilfredor/commons-batch-uploader]], which anyone can read, and the log it adds carries the names of your files.
+
 == Limitations ==
 
 The tab must stay open while the queue runs. A user script cannot upload in the background.
 
 == Reporting problems ==
 
-Use '''Report a problem''', at the foot of the tool. It posts a new section to [[User talk:Wilfredor/commons-batch-uploader]], signed by you, with the version of the tool and its log folded under it. The log carries your file names. You can also write on that page directly, or open an [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue on GitLab].
+Some problems have a quick answer:
+; The '''Batch upload''' link does not show
+: It shows to logged-in users only, in the sidebar after Upload file. In MinervaNeue it is in the ⋮ menu of the page. After installing, reload the page with {{key press|Ctrl|Shift|R}}.
+; ''Batch upload is open in another tab. …''
+: Only one tab of this browser runs the queue. Go on in that tab, or close it and press '''Reload''' here. Nothing is lost.
+; ''The queue could not be opened&#58; …''
+: The browser would not open the tool's storage, most often because another tab has an older version of the tool open. Close the other tabs of Commons and reload the page. What you typed is still there.
+; ''You are no longer logged in, so the queue stopped. …''
+: The login ended, or the tab is now logged in as somebody else, while the files were waiting. Log in again in another tab, come back and press '''Publish'''. The files go on from where they stopped.
+; ''Waiting for this tab to be brought to the front&#58; …''
+: A tab in the background cannot finish loading the workspace. Click the tab, and it loads.
+
+For any other problem, use '''Report a problem''', at the foot of the tool. It posts a new section to [[User talk:Wilfredor/commons-batch-uploader]], signed by you, with the version of the tool and its log folded under it. The log carries your file names. You can also write on that page directly, or open an [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue on GitLab].
+
+The script is written and tested in the [https://gitlab.wikimedia.org/wilfredor2/commons-scripts commons-scripts repository] on Wikimedia GitLab, under the MIT licence. The page on Commons is a copy of it, replaced at each version, so a change is best put forward there, as a merge request. [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md CONTRIBUTING.md] says how. This page is also in Spanish, French and Portuguese, and a translation into another language is welcome as a subpage named after the language's code, such as /de, which the bar at the top then lists.
 
 == See also ==
 

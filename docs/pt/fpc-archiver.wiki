@@ -6,6 +6,8 @@
  | author = [[User:Wilfredor|Wilfredor]]
  | status = Mantido
  | released = 2026-05-23
+ | browsers = Todos aqueles em que o Commons executa os próprios scripts
+ | skins = Vector 2022, Vector 2010, MonoBook, Timeless e MinervaNeue
  | mainsource = User:Wilfredor/fpc-archiver.js
  | source = [[User:Wilfredor/fpc-archiver.js]]
  | screenshot = File:FPC archiver user script on Wikimedia Commons, toolbar.jpg
@@ -15,7 +17,7 @@
 }}
 ''Esta página é uma tradução da [[User:Wilfredor/fpc-archiver|documentação em inglês]], que é a versão de referência.''
 
-O '''fpc-archiver''' é um script de usuário que roda no navegador, feito para quem participa das [[Commons:Featured picture candidates|candidatas a imagem destacada]] (FPC) e para quem avalia as candidatas. Ele acrescenta um botão '''Close…''' (encerrar) ao título de cada indicação e, depois que a predefinição de resultado é gravada, executa o '''procedimento de arquivamento''' completo, com nove etapas (o trabalho que o [[User:FPCBot|FPCBot]] faz nas suas execuções, três vezes por dia), ''na mesma sessão do navegador em que a indicação foi encerrada''. Cada etapa lê a página antes e é pulada se já tiver sido feita, então a convivência com o FPCBot é segura e não gera edições duplicadas. Além do encerramento, ele confere cada voto segundo as regras de votação, sinaliza os proponentes que passaram do limite de duas indicações (regra 11) e lista as indicações abertas que correm o risco de fracassar por falta de avaliações.
+O '''fpc-archiver''' é um script de usuário que roda no navegador, feito para quem participa das [[Commons:Featured picture candidates|candidatas a imagem destacada]] (FPC) e para quem avalia as candidatas. Ele acrescenta um botão '''Close…''' (encerrar) ao título de cada indicação pronta para encerrar e, depois que a predefinição de resultado é gravada, executa o '''procedimento de arquivamento''' completo (o trabalho que o [[User:FPCBot|FPCBot]] faz nas suas execuções, três vezes por dia), ''na mesma sessão do navegador em que a indicação foi encerrada''. Cada etapa lê a página antes e é pulada se já tiver sido feita, então a convivência com o FPCBot é segura e não gera edições duplicadas. Além do encerramento, ele confere cada voto segundo as regras de votação, sinaliza os proponentes que passaram do limite de duas indicações (regra 11) e lista as indicações abertas que correm o risco de fracassar por falta de avaliações.
 
 == Instalação ==
 
@@ -27,18 +29,35 @@ importScript('User:Wilfredor/fpc-archiver.js');
 
 Para desinstalar, apague a linha e recarregue a página.
 
+É preciso:
+* Uma conta, com a sessão iniciada. Cada edição dele confere se você continua na conta, para que nada seja salvo a partir de uma sessão encerrada.
+* Nenhum direito ou grupo. O script não confere quem encerra. O que ele confere são os votos, como explica [[#Proteções|Proteções]].
+* O site para computador, com um dos temas em que foi testado em 5 de dezembro de 2026: Vector 2022, Vector 2010, MonoBook, Timeless ou MinervaNeue.
+
+Depois de instalado, o console do navegador, que abre com {{key press|F12}}, diz ''[fpc-archiver] build …, ready'' em [[Commons:Featured picture candidates]] e em cada uma das subpáginas dela.
+
 == Uso ==
+
+=== Início rápido ===
+
+# Abra [[Commons:Featured picture candidates]]. A barra '''FPC archiver:''' (arquivador de FPC), acima da primeira indicação, conta as indicações que estão prontas para encerrar.
+# Embaixo do título de uma indicação cuja etiqueta diz ''ready to close'' (pronta para encerrar), clique em '''Close…'''. O painel mostra a contagem e uma prévia da predefinição de resultado que ele vai gravar.
+# Confira o resultado escolhido em '''Result:''' (resultado), que segue a contagem, e preencha '''Gallery''' (galeria) se o painel pedir.
+# Clique em '''Apply close''' (aplicar o encerramento). O resultado é salvo na indicação, e depois uma lista marca com um ✓ cada etapa posterior ao encerramento à medida que ela termina.
+# Uma indicação cuja etiqueta diz ''awaiting review'' (aguardando revisão) já foi contada pelo FPCBot e tem '''✓ Confirm & archive''' (confirmar e arquivar) no lugar. O painel dela confere os votantes e, quando eles batem com a contagem do bot, '''✓ Confirm & archive''' no painel salva o resultado do bot, assinado por você, e executa as mesmas etapas.
 
 === Encerramento e arquivamento ===
 
-* '''Botão Close''' no título de cada indicação. O painel de encerramento mostra a sua contagem ao lado da contagem não revisada do FPCBot (com qualquer diferença destacada em vermelho) e uma prévia ao vivo da predefinição {{tl|FPC-results-reviewed}} que será gravada.
+* '''Botão Close''' no título de cada indicação pronta para encerrar. O painel de encerramento mostra a sua contagem ao lado da contagem não revisada do FPCBot (com qualquer diferença destacada em vermelho) e uma prévia ao vivo da predefinição {{tl|FPC-results-reviewed}} que será gravada.
 * '''Botão Confirm''' (confirmar) nas indicações que o FPCBot contou e deixou aguardando revisão ({{tl|FPC-results-unreviewed}}). Antes de gravar qualquer coisa, ele confere os votantes como faz um encerramento. Quando os votos que contam são diferentes da contagem do FPCBot, o painel lista o motivo (um voto contado duas vezes, um voto dado depois do período de votação, uma conta que ainda não podia votar, uma conta bloqueada por uso de fantoches) e oferece encerrar com a contagem conferida. Você ainda pode confirmar a contagem do FPCBot. Caso contrário, um clique transforma o resultado do bot numa {{tl|FPC-results-reviewed}} assinada e executa o procedimento de arquivamento.
 * '''Botão Archive''' (arquivar, em âmbar 🗂), que aparece nas indicações que já têm uma predefinição de resultado mas ainda estão na lista de candidatas (por exemplo, encerradas por outro avaliador, ou por você numa sessão anterior). Um clique conclui o procedimento de arquivamento.
 * '''Lista de progresso'''. Assim que a edição de encerramento é salva, o formulário, a prévia e a barra Apply (aplicar) somem e uma lista de etapas em sequência toma o lugar deles, marcando cada etapa posterior ao encerramento com um ✓ à medida que ela termina. A mesma lista aparece quando você clica em '''Archive''' numa indicação já encerrada.
-* Nove etapas posteriores ao encerramento são executadas em sequência:
+* Onze etapas posteriores ao encerramento são executadas em sequência, as oito primeiras só quando a imagem é promovida:
 *# Acrescentar ao fim de [[Commons:Featured pictures, list]]
 *# Acrescentar à página da galeria (trata as âncoras de subseção e, quando não dá, usa a seção Unsorted)
+*# Fazer o link para a galeria no resultado apontar para a seção em que a imagem foi acrescentada
 *# Acrescentar {{tl|Assessments}} a cada arquivo promovido
+*# Acrescentar a avaliação de imagem destacada (P6731) aos dados estruturados de cada arquivo promovido
 *# Acrescentar a entrada do arquivo cronológico
 *# Avisar o proponente na página de discussão dele
 *# Avisar quem carregou e quem criou a imagem (etapa pulada se for o próprio proponente)
@@ -77,9 +96,27 @@ Quando um proponente tem mais de duas indicações normais abertas, ou mais de d
 * Etiqueta '''Your stats''' (suas estatísticas) na barra superior, com as suas indicações do último ano e como terminaram, e quantos votos você deu nas indicações de outras pessoas.
 * '''Notas na imagem''' na própria página de candidatas. As caixas {{tl|ImageNote}} de cada indicação são desenhadas sobre a imagem dela, e arrastar sobre a imagem acrescenta uma nota, que é salva na subpágina da indicação.
 
+== Privacidade ==
+
+* Ele não pergunta nada a nenhum site que não seja o Commons.
+* Ele guarda duas coisas no armazenamento local do seu navegador. <code>fpcArchiver.pendingClose</code> guarda os encerramentos cujas etapas não terminaram todas, por até um dia, para que elas possam ser concluídas. <code>fpcArchiver.introOpen</code> guarda se a introdução da página está aberta. Elas não acompanham você em outro navegador.
+* Depois de um encerramento feito com '''Apply close''' ou '''Auto-close ready''' (encerrar automaticamente as que estão prontas), ele atualiza <code>User:''you''/fpc-eligible-users.json</code>, uma página JSON com os votantes que ele achou aptos a votar, o momento em que cada um passou a cumprir a regra de votação e o número de edições de cada um. Só você pode editá-la, mas qualquer pessoa pode lê-la, assim como o histórico dela.
+
 == Relatar um problema ==
 
-Relate um problema na [[User talk:Wilfredor|minha página de discussão]] ou numa [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue no GitLab]. Diga em que página você estava, o que fez, o que esperava e o que aconteceu no lugar. Se o console do navegador, que abre com {{key press|F12}}, mostrar um erro ou a versão do script, inclua isso também.
+Alguns problemas têm uma resposta rápida:
+; Não há botão '''Close…''' numa indicação
+: Ele aparece quando a indicação já pode ser encerrada. Isso acontece depois dos nove dias de votação, quando uma regra do quinto dia decide uma indicação de uma imagem só, ou quando a indicação é retirada ou recebe FPX ou FPD. Uma indicação que o FPCBot já contou tem '''✓ Confirm & archive''' no lugar, e uma que já tem o resultado tem '''🗂 Archive''' (arquivar).
+; '''Auto-close ready''' não grava nada
+: Enquanto a caixa '''Dry-run (preview only)''' (simulação, só prévia) estiver marcada, como fica toda vez que a página carrega, ele só lista o que encerraria. Desmarque a caixa para encerrá-las.
+; '''Auto-close ready''' deixa uma indicação aberta
+: Ele só encerra o que não exige nenhuma escolha. Os pedidos de remoção do destaque, as indicações com alternativas e as indicações com votos de contas bloqueadas ou travadas ficam para o botão '''Close…''' delas. Uma indicação retirada ou com FPX ou FPD espera até um dia depois da última edição.
+; ''Your Commons session expired. Please refresh and log in again, half-finished actions will resume on next load.'' (a sua sessão no Commons expirou; recarregue e entre de novo, e as ações pela metade continuam no próximo carregamento)
+: Entre na conta de novo e, em até um dia, recarregue uma página de Featured picture candidates no mesmo navegador. As etapas que faltavam rodam sozinhas.
+
+Relate qualquer outro problema na [[User talk:Wilfredor|minha página de discussão]] ou numa [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue no GitLab]. Diga em que página você estava, o que fez, o que esperava e o que aconteceu no lugar. Se o console do navegador, que abre com {{key press|F12}}, mostrar um erro ou a versão do script, inclua isso também.
+
+O script é escrito e testado no [https://gitlab.wikimedia.org/wilfredor2/commons-scripts repositório commons-scripts] do Wikimedia GitLab, sob a licença MIT. A página no Commons é uma cópia dele, substituída a cada versão, então o melhor é propor uma mudança lá, como merge request. O [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md CONTRIBUTING.md] explica como. Esta página também está em inglês, espanhol e francês, e uma tradução para outro idioma é bem-vinda como subpágina com o código do idioma, como /de, que a barra no topo passa a mostrar.
 
 == Ver também ==
 

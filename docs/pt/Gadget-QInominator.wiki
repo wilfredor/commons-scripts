@@ -5,12 +5,14 @@
  | desc = Indicar vários arquivos para imagem de qualidade de uma vez, numa cópia pessoal do gadget QInominator
  | author = Original de [[User:Dschwen|Dschwen]]; cópia mantida por [[User:Wilfredor|Wilfredor]]
  | status = Cópia pessoal
+ | browsers = Todos aqueles em que o Commons executa os próprios scripts
+ | skins = Vector 2022, Vector 2010, MonoBook, Timeless e MinervaNeue
  | mainsource = User:Wilfredor/Gadget-QInominator.js
  | source = [[User:Wilfredor/Gadget-QInominator.js]]
 }}
 ''Esta página é uma tradução da [[User:Wilfredor/Gadget-QInominator|documentação em inglês]], que é a versão de referência.''
 
-O '''Gadget-QInominator''' é uma cópia local do gadget do Commons [[MediaWiki:Gadget-QInominator.js]], que acrescenta um controle '''nominate for QI''' (indicar como imagem de qualidade) às páginas dos arquivos e guarda uma cesta de indicações pendentes no armazenamento local do navegador até que elas sejam enviadas de uma só vez às [[Commons:Quality images candidates|candidatas a imagem de qualidade]].
+O '''Gadget-QInominator''' é uma cópia local do gadget do Commons [[MediaWiki:Gadget-QInominator.js]], que acrescenta um controle '''Nominate this image for QI''' (indicar esta imagem como imagem de qualidade) às páginas dos arquivos e guarda uma cesta de indicações pendentes no armazenamento local do navegador até que elas sejam enviadas de uma só vez às [[Commons:Quality images candidates|candidatas a imagem de qualidade]]. Quem envia não é o gadget, mas o [[MediaWiki:QIvoter.js]]: enquanto a cesta tem algo, ele mostra uma barra no alto da janela de edição de [[Commons:Quality images candidates/candidate list]], e um clique nela põe as indicações na primeira galeria e esvazia a cesta.
 
 '''Este não é um script original.''' O crédito é de [[User:Dschwen|Dschwen]], que escreveu o gadget em 2011, e de quem o manteve depois. A cópia existe só para que uma mudança no gadget do site não quebre uma sessão de indicações em andamento. Se você quer essa funcionalidade, ative '''QInominator''' nas [[Special:Preferences#mw-prefsection-gadgets|suas preferências de gadgets]] em vez de instalar esta página.
 
@@ -24,9 +26,26 @@ importScript('User:Wilfredor/Gadget-QInominator.js');
 
 Para desinstalar, apague a linha e recarregue a página.
 
+É preciso:
+* O site para computador, com um dos temas em que foi testado em 5 de dezembro de 2026: Vector 2022, Vector 2010, MonoBook, Timeless ou MinervaNeue. No MinervaNeue, ele oferece '''Nominate this image for QI''' mesmo num arquivo que já é imagem de qualidade, porque esse tema não mostra as categorias ocultas que o gadget lê.
+
+== Privacidade ==
+
+* Ele não pergunta nada a nenhum site que não seja da Wikimedia.
+* Os arquivos que você escolhe, com os textos de indicação, ficam guardados no armazenamento local do seu navegador, como <code>QINominator</code>, até que você os tire da lista ou a barra do QIvoter os coloque na lista de candidatas. Eles não ficam em nenhuma página da wiki nem acompanham você em outro navegador.
+* Esta cópia não escreve em nenhuma página da wiki.
+
 == Relatar um problema ==
 
-Relate um problema desta cópia na [[User talk:Wilfredor|minha página de discussão]], e um do próprio gadget na [[MediaWiki talk:Gadget-QInominator.js|página de discussão dele]].
+Alguns problemas têm uma resposta rápida:
+; '''Nominate this image for QI''' não aparece
+: Ele só aparece nas páginas de arquivos, ao lê-las, no começo dos links acima da imagem. Quando o arquivo não pode ser acrescentado, uma mensagem aparece no lugar dele, como ''This already is a QI!'' (já é uma imagem de qualidade).
+; ''Please nominate no more than five images per day.'' (não indique mais de cinco imagens por dia)
+: Já há cinco arquivos na sua lista. Clique no número entre parênteses ao lado da mensagem, tire um com o primeiro ícone da linha dele e recarregue a página.
+
+Relate qualquer outro problema desta cópia na [[User talk:Wilfredor|minha página de discussão]], e um do próprio gadget em [[MediaWiki talk:Gadget-QInominator.js]].
+
+O código desta cópia só está em [[User:Wilfredor/Gadget-QInominator.js]]. Esta página também está em inglês, espanhol e francês, e uma tradução para outro idioma é bem-vinda como subpágina com o código do idioma, como /de, que a barra no topo passa a mostrar.
 
 == Ver também ==
 

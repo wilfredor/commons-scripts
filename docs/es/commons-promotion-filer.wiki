@@ -6,6 +6,8 @@
  | author = [[User:Wilfredor|Wilfredor]]
  | status = Mantenido
  | released = 2026-09-27
+ | browsers = Todos aquellos en los que Commons ejecuta sus propios scripts
+ | skins = Vector 2022, Vector 2010, MonoBook, Timeless y MinervaNeue
  | mainsource = User:Wilfredor/commons-promotion-filer.js
  | source = [[User:Wilfredor/commons-promotion-filer.js]]
  | screenshot = File:Promotion filer user script on Wikimedia Commons, badge and both lists.png
@@ -29,11 +31,23 @@ importScript('User:Wilfredor/commons-promotion-filer.js');
 
 Para desinstalarlo, borra la línea y recarga la página.
 
+Necesita:
+* Una cuenta, con la sesión iniciada. El script no hace nada para quien lee sin haber iniciado sesión.
+* Un aviso de promoción como los que dejan QICbot y FPCBot, en tu página de discusión o en una de sus subpáginas, como las de tus discusiones archivadas. Sin ninguno, tu página de discusión no tiene insignia.
+* El sitio de escritorio, con una de las apariencias en que se probó el 5 de diciembre de 2026: Vector 2022, Vector 2010, MonoBook, Timeless o MinervaNeue.
+
 == Uso ==
 
 El sello aparece en color mientras tu página de discusión tenga un aviso de imagen de calidad, y la estrella mientras tenga uno de imagen destacada. Cualquiera de los dos se ve en gris cuando el aviso solo está en tus discusiones archivadas, por ejemplo porque el bot de archivado se llevó el aviso antes de que clasificaras su imagen, y un tipo que no tiene ningún aviso en ningún sitio no aparece en la insignia. Al pulsarla, para cada tipo lee los avisos de promoción de tu página de discusión y de tus discusiones archivadas, los compara con tu categoría y muestra las imágenes que aún no están en ella, con las de calidad y las destacadas en dos listas, una debajo de la otra. '''No se escribe nada hasta que pulsas el botón que hay debajo de una lista.''' Vuelve a pulsar la insignia para cerrar las listas.
 
 La primera vez te pregunta en qué categoría van tus imágenes de calidad y tus imágenes destacadas, y deja escrito el nombre que ya usa tu cuenta. Busca esa categoría con tu nombre de usuario y con los nombres con los que te acreditan tus subidas más recientes, como ''Your Name'' en <code><nowiki>[[User:You|Your Name]]</nowiki></code>, y si hay más de una, te propone la que tiene más imágenes. Más adelante puedes cambiarla con el engranaje de la parte superior del panel.
+
+=== Inicio rápido ===
+
+# Abre tu propia página de discusión. La insignia está junto a su título, arriba a la derecha. Es el sello de imagen de calidad con la estrella de imagen destacada en una esquina, o solo uno de los dos cuando todos tus avisos son del mismo tipo.
+# Púlsala. La primera vez te pregunta en qué categorías van tus imágenes de calidad y tus imágenes destacadas, con los nombres ya escritos. Compruébalos y pulsa '''Save''' (guardar).
+# Aparecen las listas, una por tipo, con tus imágenes que aún no están en la categoría.
+# Pulsa el botón que hay debajo de una lista, que dice lo que va a hacer, como '''Add the category to 3 files, then tidy this page''' (añadir la categoría a 3 archivos y luego ordenar esta página). Cada fila recibe una ✓ en cuanto se escribe su archivo.
 
 === Conjuntos ===
 
@@ -65,13 +79,30 @@ Debajo de cada lista hay una casilla, ''Take the notices of filed pictures off t
 
 Un aviso solo se quita cuando su propia imagen está en tu categoría. Nunca se elimina nada que no sea un aviso de promoción, y una sección entera solo se quita cuando en ella no quedan más que firmas. Basta una frase escrita por cualquiera para que la sección se quede.
 
+== Privacidad ==
+
+* No pregunta nada a ningún sitio que no sea de Wikimedia.
+* Los nombres de tus dos categorías y tu respuesta a la casilla ''Take the notices of filed pictures off this page'' se guardan en el almacenamiento local de tu navegador, como <code>cpf-categories:''you''</code> y <code>cpf-tidy:''you''</code>. No están en ninguna página de la wiki ni te siguen a otro navegador.
+
 == Limitaciones ==
 
 Funciona en tu propia página de discusión y en ningún otro sitio, no escribe nada sin un clic y nunca edita la página de otra persona.
 
 == Informar de un problema ==
 
-Informa de un problema en [[User talk:Wilfredor|mi página de discusión]] o como una [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues incidencia en GitLab]. Di en qué página estabas, qué hiciste, qué esperabas y qué pasó en su lugar. Si la consola del navegador, que se abre con {{key press|F12}}, muestra un error o la versión del script, inclúyelos también.
+Algunos problemas tienen una respuesta rápida:
+; No hay insignia junto al título
+: Solo aparece en tu propia página de discusión, con la sesión iniciada, y solo cuando tu página de discusión o una de sus subpáginas tiene un aviso de promoción de QICbot o de FPCBot. Después de instalarlo, recarga la página con {{key press|Ctrl|Shift|R}}.
+; ''… were uploaded by somebody else and are left alone …'' (las subió otra persona y se dejan de lado)
+: El script tomó esas imágenes por obra de otra persona. ''The … it left alone, and why'', debajo de la lista, muestra la línea de autor de cada una. Marca la que sea tuya, y el botón la cuenta y la clasifica con las demás.
+; ''Could not read it (…). Nothing was written.'' (no se pudo leer; no se escribió nada)
+: No se pudo leer tu página de discusión o una de tus discusiones archivadas, por el motivo que va entre paréntesis. Pulsa la insignia dos veces, para cerrar las listas y volver a abrirlas, y se leen de nuevo.
+; ''Added to … of … files. … could not be written&#58; …'' (categoría añadida a … de … archivos; … no se pudieron escribir)
+: Los archivos que fallaron quedan marcados con ✗ en la lista. Pulsa la insignia dos veces y vuelve a pulsar el botón. Las imágenes ya clasificadas ya no están en la lista.
+
+Informa de cualquier otro problema en [[User talk:Wilfredor|mi página de discusión]] o como una [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues incidencia en GitLab]. Di en qué página estabas, qué hiciste, qué esperabas y qué pasó en su lugar. Si la consola del navegador, que se abre con {{key press|F12}}, muestra un error o la versión del script, inclúyelos también.
+
+El script se escribe y se prueba en el [https://gitlab.wikimedia.org/wilfredor2/commons-scripts repositorio commons-scripts] de Wikimedia GitLab, con licencia MIT. La página de Commons es una copia suya que se reemplaza en cada versión, así que un cambio conviene proponerlo allí, como solicitud de fusión. [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md CONTRIBUTING.md] explica cómo. Esta página también está en inglés, francés y portugués, y una traducción a otro idioma es bienvenida como subpágina con el código del idioma, como /de, que la barra de arriba muestra entonces.
 
 == Véase también ==
 

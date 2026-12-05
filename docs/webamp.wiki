@@ -5,6 +5,8 @@
  | author = [[User:Wilfredor|Wilfredor]]
  | status = Maintained
  | released = 2026-04-18
+ | browsers = All those in which Commons runs its own scripts
+ | skins = Vector 2022, Vector legacy, MonoBook, Timeless and MinervaNeue
  | mainsource = User:Wilfredor/webamp.js
  | source = [[User:Wilfredor/webamp.js]]
  | screenshot = File:Webamp user script on Wikimedia Commons, track attribution panel.jpg
@@ -26,7 +28,18 @@ The player lives at [[User:Wilfredor/webamp.bundle.js]] and is loaded from Commo
 
 To uninstall it, remove the line and reload the page.
 
+It needs:
+* No right.
+* The desktop site, in one of the skins it was tried in on 5 December 2026: Vector 2022, Vector legacy, MonoBook, Timeless or MinervaNeue. In MinervaNeue, its links are the grey squares with no label at the end of the row of icons under the page title.
+
 == Usage ==
+
+=== Quick start ===
+
+# Open a category that holds sound files.
+# In the '''Webamp''' menu, click '''🎵 Play this category'''. The player opens with the sound files of the category as its playlist, and its play button starts them.
+# The panel under the player links to the file page of the track that is playing, and gives its licence and its author.
+# Later, '''🎵 Open Webamp''', in the same menu, opens the player again with the same playlist.
 
 === The Webamp menu ===
 
@@ -55,9 +68,25 @@ Inside the player, the playlist ''ADD'' menu and its right click menu take more 
 
 For whatever is playing, the player shows what a reuser needs, which is a link to its file page, its licence and its author. A player that detaches free files from their terms is not much use on Commons, so this is drawn in the player itself rather than left behind on the page you came from.
 
+== Privacy ==
+
+* It asks no site but Wikimedia's: the player is loaded from Commons, and the sound files from Wikimedia's servers. The one exception is an address you add with '''ADD URL''', which the player loads from wherever it points.
+* It keeps the playlist, with the track it was on, in your browser's local storage as <code>webamp-commons-state-v1</code>, and where you left the windows as <code>webamp-commons-windows-v1</code>. They are on no wiki page and do not follow you to another browser.
+* '''SAVE PLAYLIST…''' saves the playlist on <code>User:YourName/webamp-playlists.json</code>, a wiki page that anyone can read, with its history.
+
 == Reporting problems ==
 
-Report a problem on [[User talk:Wilfredor|my talk page]] or as an [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue on GitLab]. Say which page you were on, what you did, what you expected and what happened instead. If the browser console, opened with {{key press|F12}}, shows an error or the version of the script, give those too.
+Some problems have a quick answer:
+; ''No audio files in Category&#58;…''
+: None of the files in the category itself is a sound file. '''🎵 Play this category''' leaves its subcategories out, but '''ADD CAT''', in the player, takes them in with '''Include subcategories''' ticked.
+; ''No Commons files in playlist (URL-only tracks cannot be saved).''
+: Only the tracks that are files on Commons can be saved, and those added with '''ADD URL''' are not.
+; A playlist you have just saved is not in the right click menu
+: The player reads your playlists when it first opens on a page. Reload the page and open the player again.
+
+Report any other problem on [[User talk:Wilfredor|my talk page]] or as an [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue on GitLab]. Say which page you were on, what you did, what you expected and what happened instead. If the browser console, opened with {{key press|F12}}, shows an error or the version of the script, give those too.
+
+The script is written in the [https://gitlab.wikimedia.org/wilfredor2/commons-scripts commons-scripts repository] on Wikimedia GitLab, under the MIT licence. The page on Commons is a copy of it, replaced at each version, so a change is best put forward there, as a merge request. [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md CONTRIBUTING.md] says how. The player it opens, [[User:Wilfredor/webamp.bundle.js]], is not in the repository: it is Webamp, by Jordan Eldredge, under its own MIT licence. This page is also in Spanish, French and Portuguese, and a translation into another language is welcome as a subpage named after the language's code, such as /de, which the bar at the top then lists.
 
 == See also ==
 

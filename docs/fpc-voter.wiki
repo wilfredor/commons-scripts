@@ -5,6 +5,8 @@
  | author = [[User:Wilfredor|Wilfredor]]
  | status = Maintained
  | released = 2026-05-23
+ | browsers = All those in which Commons runs its own scripts
+ | skins = Vector 2022, Vector legacy, MonoBook, Timeless and MinervaNeue
  | mainsource = User:Wilfredor/fpc-voter.js
  | source = [[User:Wilfredor/fpc-voter.js]]
  | screenshot = File:FPC voter user script on Wikimedia Commons, technical panel.jpg
@@ -26,15 +28,29 @@ importScript('User:Wilfredor/fpc-voter.js');
 
 To uninstall it, remove the line and reload the page.
 
+It needs:
+* An account, logged in. The script shows nothing to a reader who is not.
+* For the vote buttons, an account at least 10 days old with at least 100 edits outside user and talk pages, as [[Commons:Featured picture candidates/rules#General rules|rule 4]] asks. An account with at least 1,000 edits, registered at least a year ago, is taken to meet the rule without its edits being counted. On your own nomination you can always vote. [[#Voting eligibility / role gating|Voting eligibility / role gating]] says which buttons each person sees.
+* The desktop site, in one of the skins it was tried in on 5 December 2026: Vector 2022, Vector legacy, MonoBook, Timeless or MinervaNeue.
+
+Once it is installed, the browser console, opened with {{key press|F12}}, says ''[fpc-voter] v…'' on [[Commons:Featured picture candidates]] and on each of its subpages.
+
 == Usage ==
 
 [[File:FPC voter user script on Wikimedia Commons, nomination with technical panel.png|thumb|center|900px|A nomination with the script running. Above the image: its age, the tally and what it still needs, the FP-ready pill and the Vote report button. Beside it, the technical panel. Under the votes, the vote toolbar and the pattern of the votes so far. The photograph is [[:File:Citerne souterraine d'Henchir Rougga.jpg]] by [[User:Skander zarrad|Skander zarrad]].]]
+
+=== Quick start ===
+
+# Open [[Commons:Featured picture candidates]]. At the foot of each open nomination, under its votes, is a row of buttons such as '''Support''' and '''Oppose'''.
+# Look at the picture, with the technical panel beside it. Pointing at the picture shows it at 100%, in the hover zoom.
+# Click your vote, such as '''Support''' or '''Oppose'''. A small panel opens, with a box for your reasons, which can stay empty.
+# Click the button under the box, which names your vote, such as '''Submit Support'''. The vote goes on the nomination's page, signed, and the row then says ''Already voted: Support''.
 
 === Vote / comment toolbar ===
 
 [[File:FPC voter user script on Wikimedia Commons, More menu and quick critiques.png|thumb|right|360px|The More menu of the toolbar, with the quick critiques that go into a comment.]]
 
-Appears at the bottom of every open nomination, right where votes accumulate, with Support, Weak support, Oppose, Weak oppose and Neutral, and a '''··· More''' menu with Question, Comment and Request, plus Info and Withdraw for the nominator. On a delisting the votes are Delist and Keep, written {{tl|Delist}} and {{tl|Keep}}. Delist and replace is offered only where the nomination already puts a replacement forward, with a second image or a vote for one, because FPCBot leaves such a nomination to a person to count. Clicking one opens a small panel with an optional rationale textarea, validates a few things, then appends a properly-formatted vote line ({{code|* &#123;&#123;Support&#125;&#125; rationale --[[User:Wilfredor|Wilfredor]] ([[User talk:Wilfredor|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 17:30, 28 May 2026 (UTC)}}) to the nomination subpage. It writes only to the nomination subpage, only on a click, one edit at a time.
+Appears at the bottom of every open nomination, right where votes accumulate, with Support, Weak support, Oppose, Weak oppose and Neutral, and a '''⋯ More''' menu with Question, Comment and Request, plus Info and Withdraw for the nominator. On a delisting the votes are Delist and Keep, written {{tl|Delist}} and {{tl|Keep}}. Delist and replace is offered only where the nomination already puts a replacement forward, with a second image or a vote for one, because FPCBot leaves such a nomination to a person to count. Clicking one opens a small panel with an optional rationale textarea, validates a few things, then appends a properly-formatted vote line ({{code|* &#123;&#123;Support&#125;&#125; rationale --[[User:Wilfredor|Wilfredor]] ([[User talk:Wilfredor|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 17:30, 28 May 2026 (UTC)}}) to the nomination subpage. A vote is written only to the nomination subpage, only on a click, one edit at a time.
 
 The More menu also offers '''quick critiques''', which are {{tl|OE}}, {{tl|UE}}, {{tl|CA}}, {{tl|OOF}}, {{tl|Dust}}, {{tl|Bad crop}}, {{tl|Overprocessed}}, {{tl|Oversaturated}} and {{tl|White balance}}. They go into a comment, where you add your own words to them.
 
@@ -75,7 +91,7 @@ On a delisting the new vote is Delist or Keep. With alternatives the panel asks 
 
 === Compact toolbar layout ===
 
-A single inline row under each nom holds the vote buttons (one set per alternative), the ··· More menu for everything else, and the pattern badge. The "Already voted" badge and the ✏ Edit my vote button appear once you've voted. Nothing is duplicated even on subpages with <code>====Alternative====</code> sub-headings.
+A single inline row under each nom holds the vote buttons (one set per alternative), the ⋯ More menu for everything else, and the pattern badge. The "Already voted" badge and the ✏ Edit my vote button appear once you've voted. Nothing is duplicated even on subpages with <code>====Alternative====</code> sub-headings.
 
 === The count ===
 
@@ -148,9 +164,32 @@ The '''⚙''' button at the bottom right of the page opens the options, which ar
 '''Save''' keeps the options on a page of your own, <code>User:''you''/fpc-voter.json</code>, so they follow you to any browser; '''Reset''' brings back the defaults.
 {{clear}}
 
+== Privacy ==
+
+* It asks no site but Wikimedia's. Besides Commons, it reads English Wikipedia, for the article of the camera and for the place that a photo's coordinates point to, and Wikidata, for the country of that place and for the depicts statements it suggests. The OpenStreetMap and Google Maps links by the coordinates are only links.
+* It keeps in your browser's local storage:
+** <code>fpc-voter-prefs-v1</code>, a copy of your options;
+** <code>fpcVoter.eligibleSince.''you''</code>, when your account met rule 4, so that your edits are counted once;
+** <code>fpcArchiver.cameraArticles</code>, the Wikipedia articles it found for cameras;
+** <code>fpcVoter.reviewerProfiles</code>, a copy of [[User:Wilfredor/fpc-reviewer-profiles.json]], which the vote report reads, fetched again after 30 days.
+* It writes two pages of your own. Only you can edit them, but anyone can read them and their history. <code>User:''you''/fpc-voter.json</code> holds your options once you press '''Save'''. <code>User:''you''/fpc-thanked.json</code> is written when you thank someone on your own nomination, with '''🙏 thank''' or '''🙏 Thank all supporters'''. It lists the edits you sent thanks for in the last 30 days, so that no edit is thanked twice.
+* A depicts statement that '''Suggest from categories''' proposes is added to the structured data of the file when you click '''Add''' beside it. That is an ordinary edit in your name, which anyone can read.
+
 == Reporting problems ==
 
-Report a problem on [[User talk:Wilfredor|my talk page]] or as an [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue on GitLab]. Say which page you were on, what you did, what you expected and what happened instead. If the browser console, opened with {{key press|F12}}, shows an error or the version of the script, give those too.
+Some problems have a quick answer:
+; There are no buttons at the foot of the nominations
+: They show to logged-in users only, on [[Commons:Featured picture candidates]] and its subpages, such as the page of a nomination. After installing, reload the page with {{key press|Ctrl|Shift|R}}.
+; ''voting needs an account 10 days old with 100 edits outside user and talk pages (you&#58; …)''
+: The vote buttons stay hidden until your account has both, as [[Commons:Featured picture candidates/rules#General rules|rule 4]] asks. The '''⋯ More''' menu stays, for a question or a comment, and on your own nomination you can always vote.
+; ''voting ended'' or ''closed by 5th-day rule …''
+: The nine days of voting are over, or a rule of the fifth day has decided a nomination of one picture. A vote would no longer count, so the buttons are hidden.
+; ''could not load this nomination (network or server busy)''
+: Click '''↻ Retry''', which reads the nomination again.
+
+Report any other problem on [[User talk:Wilfredor|my talk page]] or as an [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue on GitLab]. Say which page you were on, what you did, what you expected and what happened instead. If the browser console, opened with {{key press|F12}}, shows an error or the version of the script, give those too.
+
+The script is written and tested in the [https://gitlab.wikimedia.org/wilfredor2/commons-scripts commons-scripts repository] on Wikimedia GitLab, under the MIT licence. The page on Commons is a copy of it, replaced at each version, so a change is best put forward there, as a merge request. [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md CONTRIBUTING.md] says how. This page is also in Spanish, French and Portuguese, and a translation into another language is welcome as a subpage named after the language's code, such as /de, which the bar at the top then lists.
 
 == See also ==
 

@@ -6,6 +6,8 @@
  | author = [[User:Wilfredor|Wilfredor]]
  | status = Mantenido
  | released = 2026-09-07
+ | browsers = Todos aquellos en los que Commons ejecuta sus propios scripts
+ | skins = Vector 2022, Vector 2010, MonoBook, Timeless y MinervaNeue
  | mainsource = User:Wilfredor/commons-sdc-coords.js
  | source = [[User:Wilfredor/commons-sdc-coords.js]]
  | screenshot = File:SDC coordinates user script on Wikimedia Commons, panel on a file page.png
@@ -29,7 +31,20 @@ importScript('User:Wilfredor/commons-sdc-coords.js');
 
 Para desinstalarlo, borra la línea y recarga la página.
 
+Necesita:
+* Una cuenta, con la sesión iniciada. El script no hace nada para quien lee sin haber iniciado sesión.
+* El sitio de escritorio, con una de las apariencias en que se probó el 5 de diciembre de 2026: Vector 2022, Vector 2010, MonoBook, Timeless o MinervaNeue. En MinervaNeue no aparece el enlace de las páginas de categoría.
+
 == Uso ==
+
+=== Inicio rápido ===
+
+# Abre la página de un archivo cuyas dos coordenadas no coinciden, como una de [[:Category:Pages with local camera coordinates and mismatching SDC coordinates]].
+# Arriba de la página, el panel da las coordenadas de '''Wikitext''' (wikitexto) y de '''Structured data''' (datos estructurados), y la distancia entre ellas. '''The camera EXIF backs''' (el EXIF de la cámara respalda) dice cuál de las dos está más cerca de la posición que registró la cámara, cuando registró una.
+# Si el wikitexto es el correcto, pulsa '''Copy the wikitext to structured data''' (copiar el wikitexto a los datos estructurados). Si la declaración de los datos estructurados tiene que irse, pulsa '''Delete the structured data statement''' (borrar la declaración de los datos estructurados). Si lo correcto son los datos estructurados, corrige el wikitexto en el editor.
+# El panel dice ''Written. Reload to see it.'' (escrito, recarga para verlo) o ''Deleted. Reload to see it.'' (borrado, recarga para verlo). Recarga la página para ver el cambio.
+
+=== En la página de un archivo ===
 
 Cuando los dos lados no coinciden, la diferencia es de kilómetros, no de un decimal redondeado, así que no hay ningún umbral que fijar. El panel muestra la distancia y tú decides.
 
@@ -47,6 +62,11 @@ Al copiar el wikitexto se reutiliza el identificador de la declaración existent
 
 Cada escritura lleva la etiqueta <code>ToolSDC</code>, así que las ediciones son fáciles de encontrar en tus contribuciones. No se escribe nada sin un clic.
 
+== Privacidad ==
+
+* No pregunta nada a ningún sitio que no sea Commons, al que pide la página del archivo y sus datos estructurados.
+* No guarda nada en tu navegador ni en tus preferencias, y no escribe ninguna página propia.
+
 == Limitaciones ==
 
 ; Grados, minutos y segundos
@@ -58,7 +78,17 @@ Cada escritura lleva la etiqueta <code>ToolSDC</code>, así que las ediciones so
 
 == Informar de un problema ==
 
-Informa de un problema en [[User talk:Wilfredor|mi página de discusión]] o como una [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues incidencia en GitLab]. Di en qué página estabas, qué hiciste, qué esperabas y qué pasó en su lugar. Si la consola del navegador, que se abre con {{key press|F12}}, muestra un error o la versión del script, inclúyelos también.
+Algunos problemas tienen una respuesta rápida:
+; No hay panel en la página de un archivo
+: Solo aparece cuando hay algo que decir: dos coordenadas que no coinciden, un lado con una coordenada y el otro sin ninguna, o una plantilla escrita en grados, minutos y segundos, que deja como está. Dos que coinciden no muestran nada. Solo aparece con la sesión iniciada, en la página de un archivo que se lee, no que se edita. Después de instalarlo, recarga la página con {{key press|Ctrl|Shift|R}}.
+; ''Failed&#58; …'' (falló&#58; …)
+: La edición no se hizo, por el motivo que sigue, y no se escribió nada. Un conflicto de edición quiere decir que la página se editó después de leerla: recárgala y vuelve a mirar.
+; '''Reconcile coordinates (off)''' (conciliar coordenadas, desactivado), en la página de una categoría
+: Al pulsarlo dice que la pasada por una categoría entera está desactivada, porque su prueba para decidir qué lado conservar estaba mal y sobrescribió correcciones que la gente había hecho a mano. El panel de cada página de archivo sigue funcionando.
+
+Informa de cualquier otro problema en [[User talk:Wilfredor|mi página de discusión]] o como una [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues incidencia en GitLab]. Di en qué página estabas, qué hiciste, qué esperabas y qué pasó en su lugar. Si la consola del navegador, que se abre con {{key press|F12}}, muestra un error o la versión del script, inclúyelos también.
+
+El script se escribe y se prueba en el [https://gitlab.wikimedia.org/wilfredor2/commons-scripts repositorio commons-scripts] de Wikimedia GitLab, con licencia MIT. La página de Commons es una copia suya que se reemplaza en cada versión, así que un cambio conviene proponerlo allí, como solicitud de fusión. [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md CONTRIBUTING.md] explica cómo. Esta página también está en inglés, francés y portugués, y una traducción a otro idioma es bienvenida como subpágina con el código del idioma, como /de, que la barra de arriba muestra entonces.
 
 == Véase también ==
 

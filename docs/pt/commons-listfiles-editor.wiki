@@ -6,6 +6,8 @@
  | author = [[User:Wilfredor|Wilfredor]]
  | status = Mantido
  | released = 2026-08-24
+ | browsers = Todos aqueles em que o Commons executa os próprios scripts
+ | skins = Vector 2022, Vector 2010, MonoBook, Timeless e MinervaNeue
  | mainsource = User:Wilfredor/commons-listfiles-editor.js
  | source = [[User:Wilfredor/commons-listfiles-editor.js]]
  | screenshot = File:ListFiles editor user script on Wikimedia Commons, form under a row.png
@@ -29,7 +31,23 @@ importScript('User:Wilfredor/commons-listfiles-editor.js');
 
 Para desinstalar, apague a linha e recarregue a página.
 
+É preciso:
+* Uma conta, com a sessão iniciada. O script não faz nada para quem lê sem entrar na conta.
+* O direito de [[Commons:File renaming|movedor de arquivos]], para renomear. Sem ele, o formulário não tem o campo '''Name''' (nome), e descrever e categorizar funcionam do mesmo jeito.
+* O site para computador, com um dos temas em que foi testado em 5 de dezembro de 2026: Vector 2022, Vector 2010, MonoBook, Timeless ou MinervaNeue.
+
+Depois de instalado, o console do navegador, que abre com {{key press|F12}}, diz ''[listfiles-editor] build …, ready'' em [[Special:ListFiles]], quando a página mostra uma tabela de arquivos.
+
 == Uso ==
+
+=== Início rápido ===
+
+# Abra [[Special:MyUploads]], que lista os arquivos que você enviou.
+# Clique no lápis ao lado do nome de um arquivo. Um formulário se abre embaixo da linha dele, com as descrições e as categorias do arquivo, e o nome dele se você tiver permissão para renomear arquivos.
+# Mude o que for preciso e clique em '''Save''' (salvar). Um aviso diz ''Saved'' (salvo) e o nome do arquivo.
+# Para acrescentar uma categoria a vários arquivos, marque as caixas deles, escolha a categoria na barra acima da tabela e clique em '''Add to the ticked files''' (acrescentar aos arquivos marcados).
+
+=== Na lista de arquivos ===
 
 * Um '''lápis''' em cada linha. Ele abre, embaixo dessa linha, um formulário com o '''nome''' do arquivo, as suas '''descrições''' e as suas '''categorias''', lidos da própria página do arquivo. O nome só aparece se você tiver permissão para renomear arquivos.
 * '''Uma linha por idioma''' nesse formulário. A página de um arquivo pode descrevê-lo em quantos idiomas quiser, então o formulário mostra todos os que ela tem, a caixa de idioma completa o código enquanto você digita e ''Add a description'' (adicionar uma descrição) dá ao arquivo mais uma descrição.
@@ -45,13 +63,32 @@ Renomear exige o direito de [[Commons:File renaming|movedor de arquivos]], e o f
 
 Cada salvamento confere a revisão que leu. Assim, se outra pessoa editou a página enquanto o formulário estava aberto, o salvamento é recusado em vez de sobrescrever essa edição.
 
+== Privacidade ==
+
+* Ele não pergunta nada a nenhum site além do Commons.
+* Ele não guarda nada no seu navegador nem nas suas preferências, e não escreve nenhuma página própria.
+
 == Limitações ==
 
 A coluna ''Descrição'' dessa tabela é o '''comentário do carregamento''', o resumo digitado quando o arquivo foi enviado. O MediaWiki guarda esse texto na tabela de imagens e nada consegue editá-lo. A descrição que este script grava é a da página do arquivo, dentro de <code>{{tl|Information}}</code>, que é a que os leitores veem.
 
 == Relatar um problema ==
 
-Relate um problema na [[User talk:Wilfredor|minha página de discussão]] ou numa [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue no GitLab]. Diga em que página você estava, o que fez, o que esperava e o que aconteceu no lugar. Se o console do navegador, que abre com {{key press|F12}}, mostrar um erro ou a versão do script, inclua isso também.
+Alguns problemas têm uma resposta rápida:
+; Não há lápis nas linhas
+: Os lápis e as caixas só aparecem para quem entrou na conta, em [[Special:ListFiles]]. Depois de instalar, recarregue a página com {{key press|Ctrl|Shift|R}}.
+; O formulário não tem o campo '''Name'''
+: Só uma conta com o direito de movedor de arquivos pode renomear, então só ela recebe o campo. As descrições e as categorias funcionam sem ele.
+; ''The first template on this page has no description parameter, so there is nowhere here to write one. …'' (a primeira predefinição desta página não tem parâmetro de descrição, então não há onde escrever uma aqui. …)
+: A descrição vai no parâmetro <code>description</code> da primeira predefinição da página, como em {{tl|Information}}. Quando essa predefinição não tem esse parâmetro, ou outra predefinição vem antes dela, acrescente a descrição no editor.
+; ''Failed&#58; editconflict, …'' (falhou&#58; editconflict, …)
+: Alguém editou a página do arquivo enquanto o formulário estava aberto, e nada foi salvo. Copie o que você digitou, recarregue a página e abra o formulário de novo.
+; O navegador pergunta antes de sair da página
+: Alguns formulários têm mudanças não salvas. Salve antes, com '''Save''' em cada formulário, ou com o botão da barra acima da tabela que salva todos os arquivos editados.
+
+Relate qualquer outro problema na [[User talk:Wilfredor|minha página de discussão]] ou numa [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue no GitLab]. Diga em que página você estava, o que fez, o que esperava e o que aconteceu no lugar. Se o console do navegador, que abre com {{key press|F12}}, mostrar um erro ou a versão do script, inclua isso também.
+
+O script é escrito e testado no [https://gitlab.wikimedia.org/wilfredor2/commons-scripts repositório commons-scripts] do Wikimedia GitLab, sob a licença MIT. A página no Commons é uma cópia dele, substituída a cada versão, então o melhor é propor uma mudança lá, como merge request. O [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md CONTRIBUTING.md] explica como. Esta página também está em inglês, espanhol e francês, e uma tradução para outro idioma é bem-vinda como subpágina com o código do idioma, como /de, que a barra no topo passa a mostrar.
 
 == Ver também ==
 

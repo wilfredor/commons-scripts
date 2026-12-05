@@ -5,6 +5,8 @@
  | author = [[User:Wilfredor|Wilfredor]]
  | status = Maintained
  | released = 2024-07-30
+ | browsers = All those in which Commons runs its own scripts
+ | skins = Vector 2022, Vector legacy, MonoBook and Timeless
  | mainsource = User:Wilfredor/justReplace.js
  | source = [[User:Wilfredor/justReplace.js]]
  | screenshot = File:JustReplace user script on Wikimedia Commons, Global replace dialog.png
@@ -26,7 +28,20 @@ It requires the AjaxQuickDelete gadget to be active, since it reuses its dialog.
 
 To uninstall it, remove the line and reload the page.
 
+It needs:
+* The [[Commons:File renaming|file mover]] right, or the administrator one. For any other account, '''Global replace''' does not show.
+* The desktop site, in one of the skins it was tried in on 5 December 2026: Vector 2022, Vector legacy, MonoBook or Timeless. In MinervaNeue, '''Global replace''' does not show.
+
 == Usage ==
+
+=== Quick start ===
+
+# On the page of the file to replace, click '''Global replace''' in the ''More'' menu.
+# In '''What should be the new filename?''', replace the name with that of the file that should take its place.
+# In '''Reason (publicly logged)''', say why.
+# Leave the boxes as they are and click '''Proceed'''. The progress is shown wiki by wiki.
+
+=== On a file page ===
 
 On a file page, '''Global replace''' in the ''More'' menu asks for the file that should take its place, then replaces every use of this file, on every wiki, with that one, and reports its progress wiki by wiki. The same dialog asks for a reason, which is logged publicly, and leaves user, project and talk pages alone unless you untick them.
 
@@ -34,9 +49,25 @@ On a file page, '''Global replace''' in the ''More'' menu asks for the file that
 
 The replacement runs under '''your''' account on every wiki it touches, so the edits appear in your global contributions.
 
+== Privacy ==
+
+* It asks no site but Wikimedia's. With '''Try to replace usage immediately using your user account:''' ticked, as it is at first, your browser makes the edits on each wiki itself. Unticked, the replacement is left to the CommonsDelinker bot.
+* It keeps nothing in your browser.
+* The reason you give is public, as the dialog says.
+
 == Reporting problems ==
 
-Report a problem on [[User talk:Wilfredor|my talk page]]. Say which page you were on, what you did, what you expected and what happened instead.
+Some problems have a quick answer:
+; '''Global replace''' does not show
+: It shows to file movers and administrators only, in the ''More'' menu of a file page. After installing, reload the page with {{key press|Ctrl|Shift|R}}.
+; After '''Proceed''', the dialog asks for the name again
+: Commons has no file of that name. Check the name, with its extension, and click '''Proceed''' again.
+; The file is still used on some pages
+: Uses on user, project and talk pages are left alone while '''Ignore User namespace:''', '''Ignore Project namespace:''' and '''Ignore Talk namespace:''' are ticked, as they are at first. Untick them to replace those too.
+
+Report any other problem on [[User talk:Wilfredor|my talk page]]. Say which page you were on, what you did, what you expected and what happened instead.
+
+The code is only on [[User:Wilfredor/justReplace.js]], so a change to it is best put forward on my talk page as well. This page is also in Spanish, French and Portuguese, and a translation into another language is welcome as a subpage named after the language's code, such as /de, which the bar at the top then lists.
 
 == See also ==
 

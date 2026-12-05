@@ -4,10 +4,12 @@
  | desc = Review Quality image candidates from the candidate list
  | author = [[User:Wilfredor|Wilfredor]]
  | status = Superseded by the site gadget
+ | browsers = All those in which Commons runs its own scripts
+ | skins = Vector 2022, Vector legacy, MonoBook, Timeless and MinervaNeue
  | mainsource = User:Wilfredor/QICvote.js
  | source = [[User:Wilfredor/QICvote.js]]
 }}
-'''QICvote''' adds a review bar to [[Commons:Quality images candidates/candidate list]], with a promote / decline / discuss selector next to each candidate, a filter to show only one class of nomination, a toggle to hide the descriptions, and a single '''Confirm reviews''' button that writes every decision in one pass, section by section.
+'''QICvote''' adds a review bar to [[Commons:Quality images candidates/candidate list]], with a promote / decline / discuss selector next to each candidate, a filter to show only one class of nomination, a toggle to hide the descriptions, and a single '''Confirm reviews''' button that writes every decision in one edit of the list.
 
 The maintained version of this script is the site gadget [[MediaWiki:Gadget-QICvote.js]], which can be enabled from [[Special:Preferences#mw-prefsection-gadgets|your gadget preferences]], no installation needed. This user-space page is an older, divergent copy kept for reference; prefer the gadget.
 
@@ -21,9 +23,20 @@ importScript('User:Wilfredor/QICvote.js');
 
 To uninstall it, remove the line and reload the page.
 
+It needs:
+* The desktop site, in one of the skins it was tried in on 5 December 2026: Vector 2022, Vector legacy, MonoBook, Timeless or MinervaNeue.
+
+== Privacy ==
+
+* It asks no site but Wikimedia's.
+* It keeps nothing in your browser.
+* '''Confirm reviews''' saves your reviews on [[Commons:Quality images candidates/candidate list]], signed with your name, where anyone can read them.
+
 == Reporting problems ==
 
-This copy is no longer changed. Report a problem with the gadget on [[MediaWiki talk:Gadget-QICvote.js|its talk page]].
+This copy is no longer changed. Report a problem with the gadget on [[MediaWiki talk:Gadget-QICvote.js]].
+
+The code of this copy is only on [[User:Wilfredor/QICvote.js]]. This page is also in Spanish, French and Portuguese, and a translation into another language is welcome as a subpage named after the language's code, such as /de, which the bar at the top then lists.
 
 == See also ==
 

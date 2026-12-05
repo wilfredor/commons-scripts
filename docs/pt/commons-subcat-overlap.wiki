@@ -6,6 +6,8 @@
  | author = [[User:Wilfredor|Wilfredor]]
  | status = Mantido
  | released = 2026-09-04
+ | browsers = Todos aqueles em que o Commons executa os próprios scripts
+ | skins = Vector 2022, Vector 2010, MonoBook, Timeless e MinervaNeue
  | mainsource = User:Wilfredor/commons-subcat-overlap.js
  | source = [[User:Wilfredor/commons-subcat-overlap.js]]
  | screenshot = File:Subcategory overlap user script on Wikimedia Commons, marks on a category page.png
@@ -29,19 +31,31 @@ importScript('User:Wilfredor/commons-subcat-overlap.js');
 
 Para desinstalar, apague a linha e recarregue a página.
 
+É preciso:
+* Nenhum direito. Ele só lê.
+* O site para computador, com um dos temas em que foi testado em 5 de dezembro de 2026: Vector 2022, Vector 2010, MonoBook, Timeless ou MinervaNeue.
+
+Depois de instalado, o console do navegador, que abre com {{key press|F12}}, diz ''[subcat-overlap] build …, ready'' em cada página de categoria.
+
 == Uso ==
+
+=== Início rápido ===
+
+# Abra uma categoria que tenha arquivos e subcategorias.
+# Espere sumir a barra que avança no começo da linha logo acima dos arquivos, sob o título ''Arquivos multimídia na categoria''. A linha diz então quantos dos arquivos da página também estão numa categoria abaixo e quantos desses nada explica. Numa categoria com mais de cem subcategorias, clique antes em '''read it anyway''' (ler mesmo assim) nessa linha.
+# Olhe as miniaturas. Uma miniatura marcada diz em que subcategoria o arquivo também está, ou em quantas, e a borda dela o classifica: clara quando alguma coisa o explica, âmbar quando nada o explica ainda e vermelha quando esta categoria estava aqui primeiro e o arquivo foi colocado abaixo depois.
+# Quando sobram mais de 25 arquivos em âmbar, a linha oferece '''read the history of the''' ''n'' '''files left''' (ler o histórico dos ''n'' arquivos que sobram). Clique nesse texto para ler os históricos deles, o que deixa alguns claros ou vermelhos. Com 25 ou menos, ele os lê sozinho.
+# Abra um arquivo de borda âmbar ou vermelha e decida se ele pertence às duas categorias. O script não muda nada.
+
+=== Na página de uma categoria ===
 
 * '''Nada para apertar.''' A página se lê sozinha ao abrir, e as marcas já estão lá quando você chega. Uma categoria com mais de cem subcategorias espera, e a leitura só começa quando você clica numa palavra da linha, porque o custo cresce com a largura da árvore.
 * '''Uma linha''' logo acima dos arquivos, sob o título ''Arquivos multimídia na categoria'', com uma barra que avança enquanto o script lê. Ele olha um nível abaixo, que é onde está quase toda a sobreposição.
 * '''Ele lê os arquivos que a página está mostrando.''' Uma categoria de nove mil arquivos vem em páginas de duzentos, e cada página se lê ao ser aberta, então cada resultado está na sua frente, e não numa página em que você não está.
 * A linha diz quantos arquivos foram lidos, quantos também estão abaixo e quantos desses nada explica. Todo o resto está nas miniaturas.
 * A resposta escrita '''nas próprias miniaturas da página da categoria'''. Saber se uma fotografia pertence às duas categorias depende do que ela mostra, então o resultado precisa chegar até você onde a imagem está. Uma miniatura marcada diz em que mais ela está, com uma subcategoria citada pelo nome ou com um número que se abre na lista, e por que ela foi lida daquele jeito. Não existe lista de resultados em lugar nenhum, porque uma lista ao lado das miniaturas seria o mesmo resultado duas vezes, com uma rolagem entre os dois.
-* Uma etiqueta nos grupos cuja subcategoria traz {{tl|Non-diffusing subcategory}}, que diz com todas as letras que o conteúdo dela também está na categoria-mãe, e uma etiqueta nos grupos que têm um único arquivo.
+* Uma nota num arquivo que está abaixo numa única subcategoria, quando essa subcategoria traz {{tl|Non-diffusing subcategory}}, que diz com todas as letras que o conteúdo dela também está na categoria-mãe.
 * '''Em quantos lugares abaixo cada arquivo está''', no próprio arquivo. Uma fotografia em cinco subcategorias quase sempre é uma vista geral, uma rua com cinco prédios ou um grupo com cinco pessoas, enquanto uma fotografia em exatamente uma é o caso em que a categoria-mãe talvez não tenha mais nada a dizer.
-
-=== Grupos ===
-
-Os resultados são agrupados pela relação entre as duas categorias, em vez de listados um arquivo de cada vez. Uma subcategoria que é um prédio da mesma rua produz dezenas de resultados que são todos o mesmo resultado, e lê-los um por um enterra os poucos que não são. Uma relação com um único arquivo é a que merece atenção.
 
 === Leitura das marcas ===
 
@@ -49,11 +63,11 @@ A árvore de categorias pode dizer que um arquivo está numa categoria e abaixo 
 
 Duas dessas explicações vêm com a leitura. Um arquivo que está abaixo em vários lugares ao mesmo tempo quase sempre é uma vista geral, uma rua com cinco prédios ou um grupo com cinco pessoas. Um arquivo cujo próprio nome traz o assunto desta categoria é um arquivo sobre esta categoria.
 
-A terceira explicação é oferecida em vez de executada, para os arquivos que sobram, porque custa uma requisição por arquivo. Ela lê o histórico deles e pergunta se esta categoria foi acrescentada na mesma edição que a de baixo, se foi acrescentada depois, ou se estava aqui primeiro e o arquivo só foi colocado abaixo mais tarde. Só o último desses casos parece algo esquecido, e é ele que ganha uma borda própria. Um arquivo sobre o qual alguém decidiu deixa de chamar atenção, e um arquivo cujo histórico não diz nada mantém a borda que tinha.
+A terceira explicação custa uma requisição por arquivo, então ela só é executada sozinha para os arquivos que sobram quando eles são 25 ou menos, e fora isso é oferecida na linha. Ela lê o histórico deles e pergunta se esta categoria foi acrescentada na mesma edição que a de baixo, se foi acrescentada depois, ou se estava aqui primeiro e o arquivo só foi colocado abaixo mais tarde. Só o último desses casos parece algo esquecido, e é ele que ganha uma borda própria. Um arquivo sobre o qual alguém decidiu deixa de chamar atenção, e um arquivo cujo histórico não diz nada mantém a borda que tinha.
 
-'''As bordas dizem tudo.''' Clara quer dizer que alguma coisa explica este arquivo, âmbar quer dizer que nada explica ainda e vermelha quer dizer que esta categoria estava aqui primeiro e o arquivo foi colocado abaixo depois. Ao passar o mouse, aparece em palavras qual é o caso.
+'''As bordas dizem tudo.''' Clara quer dizer que alguma coisa explica este arquivo, âmbar quer dizer que nada explica ainda e vermelha quer dizer que esta categoria estava aqui primeiro e o arquivo foi colocado abaixo depois. Depois que o histórico de um arquivo é lido, passar o mouse sobre ele mostra em palavras o que esse histórico revelou.
 
-As categorias marcadas com {{tl|User category}} ficam isentas da sobrecategorização pela própria regra, e o painel diz isso em vez de listar resultados.
+As categorias marcadas com {{tl|User category}} ficam isentas da sobrecategorização pela própria regra, e a linha diz isso antes dos resultados.
 
 Nada aqui é um veredito. Cada marca traz o motivo de ter sido lida daquele jeito, e, quando nada explica um arquivo, a ferramenta não diz nada, em vez de dizer que ele está errado.
 
@@ -64,17 +78,35 @@ Duas linhas em [[Special:MyPage/common.js]] mudam o que ele faz sozinho:
 * <code>window.commonsSubcatOverlapAuto = false;</code> faz com que todas as categorias esperem um clique na palavra da linha, não só as que têm mais de cem subcategorias.
 * <code>window.commonsSubcatOverlapDepth = 2;</code> olha dois níveis abaixo em vez de um.
 
+== Privacidade ==
+
+* Ele não pergunta nada a nenhum site que não seja da Wikimedia.
+* Ele não guarda nada no seu navegador nem nas suas preferências, e não grava nenhuma página da wiki.
+* As duas linhas das configurações, se você as adicionar, ficam no seu common.js, uma página da wiki que qualquer pessoa pode ler.
+
 == Limitações ==
 
 Ele '''nunca edita nada'''. Nenhuma página é gravada, nenhuma categoria de manutenção é acrescentada, nenhuma página de pendências é montada e nada é posto na fila de ninguém. O resultado vive na aba do navegador e vai embora quando a aba fecha.
 
 Isso é proposital. Um arquivo estar numa categoria e abaixo dela é uma descrição da árvore, e não um defeito. Uma fotografia pode pertencer tanto a uma rua quanto a um prédio dessa rua, e uma foto de grupo pode pertencer tanto à categoria do grupo quanto à categoria de uma das pessoas dele. Saber se um arquivo é redundante depende do que ele mostra, e isso não está na árvore de categorias.
 
-Uma árvore muito larga não é lida até o fim. A leitura para em 300 categorias e 5000 arquivos, e o painel avisa quando isso acontece, porque uma resposta cortada que parece completa é pior do que nenhuma resposta.
+Uma árvore muito larga não é lida até o fim. A leitura para em 300 categorias, e a linha avisa quando isso acontece, porque uma resposta cortada que parece completa é pior do que nenhuma resposta.
 
 == Relatar um problema ==
 
-Relate um problema na [[User talk:Wilfredor|minha página de discussão]] ou numa [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue no GitLab]. Diga em que página você estava, o que fez, o que esperava e o que aconteceu no lugar. Se o console do navegador, que abre com {{key press|F12}}, mostrar um erro ou a versão do script, inclua isso também.
+Alguns problemas têm uma resposta rápida:
+; Não há nenhuma linha acima dos arquivos
+: Ela só aparece na página de uma categoria ao lê-la, não ao editá-la, e fica vazia numa categoria sem subcategorias. Depois de instalar, recarregue a página com {{key press|Ctrl|Shift|R}}.
+; ''… subcategories below this one, which is more than is read on sight.'' (… subcategorias abaixo desta, mais do que é lido de imediato)
+: A categoria tem mais de cem subcategorias, então a leitura espera você pedir. Clique em '''read it anyway''', no fim da linha.
+; ''Stopped part way.'' (parado no meio)
+: Você clicou em '''stop''' (parar), então os números e as marcas cobrem só o que tinha sido lido até ali. Recarregue a página para ler tudo.
+; ''The wiki refused a request&#58; …'' (a wiki recusou uma requisição)
+: Uma das requisições ao Commons falhou, pelo motivo depois dos dois-pontos, e a leitura parou. Recarregue a página para ler de novo.
+
+Relate qualquer outro problema na [[User talk:Wilfredor|minha página de discussão]] ou numa [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue no GitLab]. Diga em que página você estava, o que fez, o que esperava e o que aconteceu no lugar. Se o console do navegador, que abre com {{key press|F12}}, mostrar um erro ou a versão do script, inclua isso também.
+
+O script é escrito e testado no [https://gitlab.wikimedia.org/wilfredor2/commons-scripts repositório commons-scripts] do Wikimedia GitLab, sob a licença MIT. A página no Commons é uma cópia dele, substituída a cada versão, então o melhor é propor uma mudança lá, como merge request. O [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md CONTRIBUTING.md] explica como. Esta página também está em inglês, espanhol e francês, e uma tradução para outro idioma é bem-vinda como subpágina com o código do idioma, como /de, que a barra no topo passa a mostrar.
 
 == Ver também ==
 

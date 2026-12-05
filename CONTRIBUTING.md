@@ -81,23 +81,35 @@ order, so that somebody who has read one knows where to look in the next.
 
 1. `{{Languages|User:Wilfredor/<name>}}` on the first line.
 2. `{{Infobox user script}}` with the name, a description that starts with a
-   verb, the author, the status, the date of the first release, `mainsource`,
-   `source` and, when there is one, a screenshot with its caption and its
-   alternative text. There is no `updated`, because with `mainsource` the
-   infobox reads the date of the last save of the script by itself.
+   verb, the author, the status, the date of the first release, the browsers
+   and the skins it was tried in, `mainsource`, `source` and, when there is
+   one, a screenshot with its caption and its alternative text. There is no
+   `updated`, because with `mainsource` the infobox reads the date of the last
+   save of the script by itself. A skin goes in only once the script has been
+   tried in it.
 3. A lead with no heading, saying what the script does and where, and whether
    it writes anything.
-4. **Installation**, with the `importScript` line and how to remove it.
-5. **Usage**, with one subsection for each place the script shows up in, or
+4. **Installation**, with the `importScript` line, how to remove it, what the
+   script needs (an account, a right, the desktop site and the skins it was
+   tried in), and the line it writes in the browser console when it starts,
+   when it writes one.
+5. **Usage**, opening with **Quick start**, a few numbered steps through the
+   main task, then one subsection for each place the script shows up in, or
    for each task.
 6. Sections of the script's own, such as **Checks**.
 7. **Edits**, for a script that writes, saying what it writes and where.
 8. **Settings**, where there are any, and where they are kept.
-9. **Limitations**, for what it does not do or leaves alone, and where it stops.
-10. **Reporting problems**, saying where to report and what to include.
-11. **See also**, with the changelog, the companion scripts and the Commons
+9. **Privacy**, saying which sites the script asks besides Wikimedia's, if
+   any, what it keeps in the browser and under which names, and which of the
+   pages it writes anybody can read.
+10. **Limitations**, for what it does not do or leaves alone, and where it stops.
+11. **Reporting problems**, opening with a few common problems and their
+    answers, as a definition list whose terms are what the person sees, then
+    saying where to report and what to include, where the code is written and
+    how to put a change forward, and that a translation is welcome.
+12. **See also**, with the changelog, the companion scripts and the Commons
     pages the script follows.
-12. The category, on the English page only, so that each script is listed once.
+13. The category, on the English page only, so that each script is listed once.
 
 A part with nothing in it is left out, and the others keep their order.
 

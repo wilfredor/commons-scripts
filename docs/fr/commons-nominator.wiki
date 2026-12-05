@@ -6,6 +6,8 @@
  | author = [[User:Wilfredor|Wilfredor]]
  | status = Maintenu
  | released = 2026-06-13
+ | browsers = Tous ceux dans lesquels Commons exécute ses propres scripts
+ | skins = Vector 2022, Vector 2010, MonoBook, Timeless et MinervaNeue
  | mainsource = User:Wilfredor/commons-nominator.js
  | source = [[User:Wilfredor/commons-nominator.js]]
  | screenshot = File:Commons nominator user script, Quality Image dialog.jpg
@@ -27,7 +29,19 @@ importScript('User:Wilfredor/commons-nominator.js');
 
 Pour le désinstaller, supprimez la ligne et rechargez la page.
 
+Il faut :
+* Un compte, connecté.
+* Pour '''Rename''' (renommer), sur une proposition d'image remarquable, le droit de [[Commons:File renaming|renommeur de fichiers]], ou celui d'administrateur, puisqu'il renomme le fichier.
+* Le site pour ordinateur, avec l'un des habillages avec lesquels il a été essayé le 5 décembre 2026 : Vector 2022, Vector 2010, MonoBook, Timeless ou MinervaNeue.
+
 == Utilisation ==
+
+=== Démarrage rapide ===
+
+# Ouvrez la page d'une de vos images qui n'est pas encore une image de qualité.
+# Cliquez sur '''🅀 Nominate for QI''' (proposer en image de qualité), dans la rangée de liens au-dessus de l'image.
+# Sous '''Short description''' (courte description), vérifiez la ligne remplie à partir de la description du fichier, en anglais s'il en a une, ou écrivez-en une.
+# Cliquez sur '''Submit nomination''' (envoyer la proposition). La proposition s'ajoute sous la date du jour dans [[Commons:Quality images candidates/candidate list|la liste des candidates]], qui s'ouvre ensuite.
 
 === Sur la page d'un fichier ===
 
@@ -51,20 +65,20 @@ Chaque lien se grise quand il ne peut pas agir. Le lien QIC devient gris sur un 
 La réponse est écrite sur les vignettes mêmes de la page de catégorie, car pour décider si une image mérite d'être proposée, il faut la regarder.
 
 ; 🅰 QI
-: Sur chaque fichier de la page qui n'est pas déjà une image de qualité. '''Vert avec un halo quand le fichier est une image remarquable''' qui n'a toujours pas été évaluée en image de qualité, le cas où il vaut la peine d'agir. Une image remarquable a déjà franchi une barre plus haute que celle des images de qualité, et ce manque est donc presque toujours un oubli. Gris sur toute autre image.
+: Sur chaque fichier de la page qui n'est pas déjà une image de qualité. '''Vert avec un halo quand le fichier est une image remarquable''' qui n'a toujours pas été évaluée en image de qualité, le cas où il vaut la peine d'agir. Une image remarquable a déjà franchi une barre plus haute que celle des images de qualité, et ce manque est donc presque toujours un oubli. Gris sur toute autre image. C'est une case à cocher. Cochez les images à proposer, dans la limite des propositions qui vous restent aujourd'hui, puis appuyez sur '''Nominate the''' ''n'' '''ticked for QI''' (proposer les n cochées en QI) dans la barre en bas à droite. Elles entrent dans la liste des candidates en une seule modification, chacune avec la description de son fichier.
 ; 🗓 POTD, ⭐ en-FP, 🔎 Articles
 : Sur les images remarquables, les trois mêmes actions que sur la page du fichier.
 ; Badges fixes
 : Une image qui a déjà été image du jour, ou qui est déjà image remarquable sur Wikipédia en anglais, reçoit un badge discret qui l'indique, au lieu d'un lien qui ne ferait rien.
 
-==== Fichiers sans le bouton QI ====
+==== Fichiers sans la case QI ====
 
 * '''Le fichier est déjà une image de qualité.''' Il n'y a rien à faire.
 * '''Le fichier n'est pas une image.''' Une catégorie contient des vidéos, des fichiers audio, des PDF et des DjVu, et le label image de qualité ne s'applique qu'aux images.
-* '''Une image matricielle de moins de deux mégapixels.''' Selon [[Commons:Image guidelines]], « les images devraient avoir au moins 2 mégapixels réels d'information (à l'exception des animations, des vidéos et des SVG) ». En dessous, une proposition recevrait presque à coup sûr des votes contre ; le bouton n'est donc pas affiché. Les SVG sont exemptés par cette même phrase et gardent le bouton.
-* '''Les cinq propositions du jour sont déjà déposées.''' Tous les boutons de la page deviennent gris et l'indiquent dans leur infobulle, et un clic ne fait rien. Chaque proposition faite depuis une vignette est décomptée, si bien que la cinquième du jour grise aussitôt les autres boutons.
+* '''Une image matricielle de moins de deux mégapixels.''' Selon [[Commons:Image guidelines]], « les images devraient avoir au moins 2 mégapixels réels d'information (à l'exception des animations, des vidéos et des SVG) ». En dessous, une proposition recevrait presque à coup sûr des votes contre ; la case n'est donc pas affichée. Les SVG sont exemptés par cette même phrase et gardent la case.
+* '''Les cinq propositions du jour sont déjà déposées.''' Toutes les cases de la page deviennent grises et l'indiquent dans leur infobulle. Le compte baisse à chaque proposition, si bien que la cinquième du jour grise aussitôt les autres cases.
 
-Le fait que l'image soit votre propre œuvre est vérifié '''au moment du clic''', pas avant. Sur une page de catégorie, ce refus arrive donc après votre clic et non sous la forme d'un bouton grisé. Il indique pourquoi, et le bouton disparaît, pour que le même clic erroné ne vous soit pas proposé deux fois.
+Sur une page de catégorie, il n'est pas vérifié que l'image est votre propre œuvre, comme c'est le cas sur une page de fichier : ne cochez donc que vos propres images. Une image qui attend déjà dans la liste des candidates, ou qui est devenue entre-temps une image de qualité, est laissée de côté, et un message indique lesquelles et pourquoi.
 
 === Sur une page de proposition ===
 
@@ -76,9 +90,27 @@ Seules les propositions que vous avez faites comptent dans votre quota quotidien
 
 Si la liste des candidates est totalement illisible, la proposition est refusée plutôt que déposée en supposant que rien n'a été déposé aujourd'hui.
 
+== Confidentialité ==
+
+* Il n'interroge aucun site en dehors de ceux de Wikimedia : Commons, Wikidata et la Wikipédia en anglais.
+* Il garde une seule valeur dans le stockage local de votre navigateur, <code>cn-potd-next-free</code> : la dernière date libre d'image du jour qu'il a trouvée, d'où part sa recherche suivante.
+* Tout ce qu'il écrit, ce sont des modifications ordinaires à votre nom, que tout le monde peut lire : les propositions, les pages de l'image du jour, les images définies sur Wikidata, les propositions sur la Wikipédia en anglais, et le message qu'une proposition d'image remarquable peut laisser sur la page de discussion de la personne qui a téléversé le fichier.
+
 == Signaler un problème ==
 
-Signalez un problème sur [[User talk:Wilfredor|ma page de discussion]] ou dans un [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues ticket sur GitLab]. Indiquez la page où vous étiez, ce que vous avez fait, ce que vous attendiez et ce qui s'est passé à la place. Si la console du navigateur, qui s'ouvre avec {{key press|F12}}, affiche une erreur ou la version du script, joignez-les aussi.
+Certains problèmes ont une réponse rapide :
+; Les liens de proposition n'apparaissent pas
+: Ils apparaissent aux utilisateurs connectés, sur les pages de fichiers, dans la rangée de liens au-dessus de l'image et dans le menu ''Plus''. '''🗓 Make Picture of the Day''' (faire image du jour), '''🖼 Set as Wikidata image''' (définir comme image sur Wikidata) et '''🔎 Find en.wp articles''' (trouver des articles de en.wp) n'apparaissent que sur les images remarquables. Après l'installation, rechargez la page avec {{key press|Ctrl|Maj|R}}.
+; '''🅀 Nominate for QI''' est grisé
+: Son infobulle dit pourquoi : le fichier est déjà une image de qualité, ou il n'est pas votre propre œuvre. Un fichier compte comme votre propre œuvre quand son auteur est votre compte, ou quand la page le marque comme œuvre personnelle et que c'est vous qui l'avez téléversé en premier.
+; ''Cannot nominate. QIC allows no more than 5 images per day per nominator, …'' (impossible de proposer &#58; QIC n'accepte pas plus de 5 images par jour et par proposant…)
+: Cinq de vos propositions sont déjà sous la date du jour dans la liste des candidates. Le compte repart de zéro à 00:00 UTC.
+; ''Cannot nominate. FPC rule 11 caps active nominations.'' (impossible de proposer &#58; la règle 11 de FPC limite les propositions en cours)
+: Vous avez déjà deux propositions d'image remarquable ouvertes auxquelles il reste plus de deux jours. Attendez que l'une d'elles soit close ou qu'il lui reste deux jours ou moins.
+
+Signalez tout autre problème sur [[User talk:Wilfredor|ma page de discussion]] ou dans un [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues ticket sur GitLab]. Indiquez la page où vous étiez, ce que vous avez fait, ce que vous attendiez et ce qui s'est passé à la place. Si la console du navigateur, qui s'ouvre avec {{key press|F12}}, affiche une erreur ou la version du script, joignez-les aussi.
+
+Le script est écrit et testé dans le [https://gitlab.wikimedia.org/wilfredor2/commons-scripts dépôt commons-scripts] sur Wikimedia GitLab, sous licence MIT. La page sur Commons en est une copie, remplacée à chaque version : une modification se propose donc de préférence là-bas, comme demande de fusion. [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md CONTRIBUTING.md] explique comment. Cette page existe aussi en anglais, en espagnol et en portugais, et une traduction dans une autre langue est la bienvenue, en sous-page nommée d'après le code de la langue, comme /de, que la barre du haut affiche alors.
 
 == Voir aussi ==
 

@@ -5,6 +5,8 @@
  | author = [[User:Wilfredor|Wilfredor]]
  | status = Maintained
  | released = 2026-09-07
+ | browsers = All those in which Commons runs its own scripts
+ | skins = Vector 2022, Vector legacy, MonoBook, Timeless and MinervaNeue
  | mainsource = User:Wilfredor/commons-sdc-coords.js
  | source = [[User:Wilfredor/commons-sdc-coords.js]]
  | screenshot = File:SDC coordinates user script on Wikimedia Commons, panel on a file page.png
@@ -26,7 +28,20 @@ importScript('User:Wilfredor/commons-sdc-coords.js');
 
 To uninstall it, remove the line and reload the page.
 
+It needs:
+* An account, logged in. The script does nothing for a reader who is not.
+* The desktop site, in one of the skins it was tried in on 5 December 2026: Vector 2022, Vector legacy, MonoBook, Timeless or MinervaNeue. In MinervaNeue, the link on category pages does not show.
+
 == Usage ==
+
+=== Quick start ===
+
+# Open a file page whose two coordinates disagree, such as one in [[:Category:Pages with local camera coordinates and mismatching SDC coordinates]].
+# At the top of the page, the panel gives the coordinates of the '''Wikitext''' and of the '''Structured data''', and how far apart they are. '''The camera EXIF backs''' says which of the two is nearer to the position the camera recorded, when it recorded one.
+# If the wikitext is right, click '''Copy the wikitext to structured data'''. If the statement in structured data should go, click '''Delete the structured data statement'''. If it is the structured data that is right, correct the wikitext in the editor.
+# The panel says ''Written. Reload to see it.'' or ''Deleted. Reload to see it.'' Reload the page to see the change.
+
+=== On a file page ===
 
 When the two sides disagree they disagree by kilometres, not by a rounded decimal place, so there is no threshold to set. The panel shows the distance and you decide.
 
@@ -44,6 +59,11 @@ Copying the wikitext over reuses the existing statement id where there is one, s
 
 Every write is tagged <code>ToolSDC</code>, so the edits are easy to find in your contributions. Nothing is written without a click.
 
+== Privacy ==
+
+* It asks nothing of any site but Commons, which it asks for the file page and its structured data.
+* It keeps nothing in your browser or in your preferences, and writes no page of its own.
+
 == Limitations ==
 
 ; Degrees, minutes and seconds
@@ -55,7 +75,17 @@ Every write is tagged <code>ToolSDC</code>, so the edits are easy to find in you
 
 == Reporting problems ==
 
-Report a problem on [[User talk:Wilfredor|my talk page]] or as an [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue on GitLab]. Say which page you were on, what you did, what you expected and what happened instead. If the browser console, opened with {{key press|F12}}, shows an error or the version of the script, give those too.
+Some problems have a quick answer:
+; There is no panel on a file page
+: It shows only when there is something to say: two coordinates that disagree, one side with a coordinate and the other with none, or a template written in degrees, minutes and seconds, which it leaves alone. Two that agree show nothing. It shows to logged-in users only, on a file page that is read, not edited. After installing, reload the page with {{key press|Ctrl|Shift|R}}.
+; ''Failed&#58; …''
+: The edit did not go through, for the reason that follows, and nothing was written. An edit conflict means that the page was edited after it was read: reload it and look again.
+; '''Reconcile coordinates (off)''', on a category page
+: A click on it says that the run over a whole category is switched off, because its test for which side to keep was wrong and it overwrote corrections people had made by hand. The panel on each file page still works.
+
+Report any other problem on [[User talk:Wilfredor|my talk page]] or as an [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue on GitLab]. Say which page you were on, what you did, what you expected and what happened instead. If the browser console, opened with {{key press|F12}}, shows an error or the version of the script, give those too.
+
+The script is written and tested in the [https://gitlab.wikimedia.org/wilfredor2/commons-scripts commons-scripts repository] on Wikimedia GitLab, under the MIT licence. The page on Commons is a copy of it, replaced at each version, so a change is best put forward there, as a merge request. [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md CONTRIBUTING.md] says how. This page is also in Spanish, French and Portuguese, and a translation into another language is welcome as a subpage named after the language's code, such as /de, which the bar at the top then lists.
 
 == See also ==
 

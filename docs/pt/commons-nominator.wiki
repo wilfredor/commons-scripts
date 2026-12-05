@@ -6,6 +6,8 @@
  | author = [[User:Wilfredor|Wilfredor]]
  | status = Mantido
  | released = 2026-06-13
+ | browsers = Todos aqueles em que o Commons executa os próprios scripts
+ | skins = Vector 2022, Vector 2010, MonoBook, Timeless e MinervaNeue
  | mainsource = User:Wilfredor/commons-nominator.js
  | source = [[User:Wilfredor/commons-nominator.js]]
  | screenshot = File:Commons nominator user script, Quality Image dialog.jpg
@@ -27,7 +29,19 @@ importScript('User:Wilfredor/commons-nominator.js');
 
 Para desinstalar, apague a linha e recarregue a página.
 
+É preciso:
+* Uma conta, com a sessão iniciada.
+* Para '''Rename''' (renomear), numa indicação a imagem destacada, o direito de [[Commons:File renaming|movedor de arquivos]], ou o de administrador, já que ele renomeia o arquivo.
+* O site para computador, com um dos temas em que foi testado em 5 de dezembro de 2026: Vector 2022, Vector 2010, MonoBook, Timeless ou MinervaNeue.
+
 == Uso ==
+
+=== Início rápido ===
+
+# Abra a página de uma imagem sua que ainda não seja imagem de qualidade.
+# Clique em '''🅀 Nominate for QI''' (indicar para imagem de qualidade), na fileira de links acima da imagem.
+# Em '''Short description''' (descrição curta), confira a linha preenchida com a descrição do arquivo, em inglês quando houver, ou escreva uma.
+# Clique em '''Submit nomination''' (enviar a indicação). A indicação entra sob a data de hoje na [[Commons:Quality images candidates/candidate list|lista de candidatas]], que se abre em seguida.
 
 === Na página de um arquivo ===
 
@@ -51,20 +65,20 @@ Cada link fica cinza quando não pode agir. O link QIC fica cinza num arquivo qu
 A resposta é escrita nas próprias miniaturas da página da categoria, porque decidir se uma imagem merece uma indicação exige olhar para a imagem.
 
 ; 🅰 QI
-: Em todo arquivo da página que ainda não é imagem de qualidade. '''Verde, com um halo, quando o arquivo é uma imagem destacada''' e ainda não tem avaliação de qualidade, que é o caso em que vale a pena agir. Uma imagem destacada já passou por uma exigência maior do que a de QI, então a falta quase sempre é um descuido. Cinza em qualquer outra imagem.
+: Em todo arquivo da página que ainda não é imagem de qualidade. '''Verde, com um halo, quando o arquivo é uma imagem destacada''' e ainda não tem avaliação de qualidade, que é o caso em que vale a pena agir. Uma imagem destacada já passou por uma exigência maior do que a de QI, então a falta quase sempre é um descuido. Cinza em qualquer outra imagem. É uma caixa de seleção. Marque as imagens a indicar, até o número de indicações que ainda restam hoje, e aperte '''Nominate the''' ''n'' '''ticked for QI''' (indicar as n marcadas para QI) na barra embaixo à direita. Elas entram na lista de candidatas numa só edição, cada uma com a descrição do seu arquivo.
 ; 🗓 POTD, ⭐ en-FP, 🔎 Articles
 : Nas imagens destacadas, as mesmas três ações da página do arquivo.
 ; Selos fixos
 : Uma imagem que já foi Imagem do dia, ou que já é destacada na Wikipédia em inglês, recebe um selo discreto que diz isso, em vez de um link que não faria nada.
 
-==== Arquivos sem o botão QI ====
+==== Arquivos sem a caixa QI ====
 
 * '''O arquivo já é uma imagem de qualidade.''' Não há nada a fazer.
 * '''O arquivo não é uma imagem.''' Uma categoria contém vídeo, áudio, PDF e DjVu, e imagem de qualidade é uma avaliação de imagens.
-* '''Um bitmap com menos de dois megapixels.''' Segundo [[Commons:Image guidelines]], "as imagens devem ter pelo menos 2 megapixels reais de informação (com exceção de animações, vídeos e SVGs)". Abaixo disso, a indicação quase certamente recebe votos contra, então o botão não é oferecido. Os SVGs ficam isentos por essa mesma frase e mantêm o botão.
-* '''As cinco de hoje já foram feitas.''' Todos os botões da página ficam cinza e dizem isso no tooltip, e clicar não faz nada. Indicar a partir de uma miniatura já desconta do total, então a quinta indicação do dia deixa os outros botões cinza na mesma hora.
+* '''Um bitmap com menos de dois megapixels.''' Segundo [[Commons:Image guidelines]], "as imagens devem ter pelo menos 2 megapixels reais de informação (com exceção de animações, vídeos e SVGs)". Abaixo disso, a indicação quase certamente recebe votos contra, então a caixa não é oferecida. Os SVGs ficam isentos por essa mesma frase e mantêm a caixa.
+* '''As cinco de hoje já foram feitas.''' Todas as caixas da página ficam cinza e dizem isso no tooltip. A contagem cai a cada indicação, então a quinta do dia deixa as outras caixas cinza na mesma hora.
 
-O script só confere se a imagem é trabalho seu '''no momento do clique''', e não antes. Por isso, numa página de categoria, essa recusa chega depois que você aperta o botão, e não na forma de um botão cinza. Ela diz o motivo e o botão some, para que o mesmo clique errado não seja oferecido duas vezes.
+Numa página de categoria, o script não confere se a imagem é trabalho seu, como faz na página de um arquivo, então marque só imagens suas. Uma imagem que já espera na lista de candidatas, ou que nesse meio-tempo virou imagem de qualidade, fica de fora, e uma mensagem diz quais e por quê.
 
 === Na página de uma indicação ===
 
@@ -76,9 +90,27 @@ Só as indicações que você fez contam para a sua cota diária. Um dia passado
 
 Se não for possível ler a lista de candidatas, a indicação é recusada, em vez de ser feita supondo que nada foi indicado hoje.
 
+== Privacidade ==
+
+* Ele não pergunta nada a nenhum site que não seja da Wikimedia: só ao Commons, ao Wikidata e à Wikipédia em inglês.
+* Ele guarda um único dado no armazenamento local do seu navegador, <code>cn-potd-next-free</code>: a última data livre de Imagem do dia que encontrou, de onde começa a próxima busca.
+* Tudo o que ele escreve são edições comuns em seu nome, que qualquer pessoa pode ler: as indicações, as páginas da Imagem do dia, as imagens definidas no Wikidata, as indicações na Wikipédia em inglês e o aviso que uma indicação a imagem destacada pode deixar na página de discussão de quem enviou o arquivo.
+
 == Relatar um problema ==
 
-Relate um problema na [[User talk:Wilfredor|minha página de discussão]] ou numa [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue no GitLab]. Diga em que página você estava, o que fez, o que esperava e o que aconteceu no lugar. Se o console do navegador, que abre com {{key press|F12}}, mostrar um erro ou a versão do script, inclua isso também.
+Alguns problemas têm uma resposta rápida:
+; Os links de indicação não aparecem
+: Eles aparecem com a sessão iniciada, nas páginas de arquivos, na fileira de links acima da imagem e no menu ''Mais''. '''🗓 Make Picture of the Day''' (fazer Imagem do dia), '''🖼 Set as Wikidata image''' (definir como imagem no Wikidata) e '''🔎 Find en.wp articles''' (encontrar artigos da en.wp) só aparecem nas imagens destacadas. Depois de instalar, recarregue a página com {{key press|Ctrl|Shift|R}}.
+; '''🅀 Nominate for QI''' está cinza
+: O tooltip dele diz por quê: o arquivo já é imagem de qualidade, ou não é trabalho seu. Um arquivo conta como trabalho seu quando o autor dele é a sua conta, ou quando a página o marca como trabalho próprio e foi você quem o enviou primeiro.
+; ''Cannot nominate. QIC allows no more than 5 images per day per nominator, …'' (não é possível indicar&#58; a QIC não aceita mais de 5 imagens por dia por proponente…)
+: Já há cinco indicações suas sob a data de hoje na lista de candidatas. A contagem recomeça às 00:00 UTC.
+; ''Cannot nominate. FPC rule 11 caps active nominations.'' (não é possível indicar&#58; a regra 11 da FPC limita as indicações ativas)
+: Você já tem duas indicações a imagem destacada abertas com mais de dois dias pela frente. Espere até que uma delas se encerre ou fique com dois dias ou menos.
+
+Relate qualquer outro problema na [[User talk:Wilfredor|minha página de discussão]] ou numa [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue no GitLab]. Diga em que página você estava, o que fez, o que esperava e o que aconteceu no lugar. Se o console do navegador, que abre com {{key press|F12}}, mostrar um erro ou a versão do script, inclua isso também.
+
+O script é escrito e testado no [https://gitlab.wikimedia.org/wilfredor2/commons-scripts repositório commons-scripts] do Wikimedia GitLab, sob a licença MIT. A página no Commons é uma cópia dele, substituída a cada versão, então o melhor é propor uma mudança lá, como merge request. O [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md CONTRIBUTING.md] explica como. Esta página também está em inglês, espanhol e francês, e uma tradução para outro idioma é bem-vinda como subpágina com o código do idioma, como /de, que a barra no topo passa a mostrar.
 
 == Ver também ==
 

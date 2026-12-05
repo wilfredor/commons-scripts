@@ -6,6 +6,8 @@
  | author = [[User:Wilfredor|Wilfredor]]
  | status = Mantenido
  | released = 2026-04-18
+ | browsers = Todos aquellos en los que Commons ejecuta sus propios scripts
+ | skins = Vector 2022, Vector 2010, MonoBook, Timeless y MinervaNeue
  | mainsource = User:Wilfredor/webamp.js
  | source = [[User:Wilfredor/webamp.js]]
  | screenshot = File:Webamp user script on Wikimedia Commons, track attribution panel.jpg
@@ -29,7 +31,18 @@ El reproductor está en [[User:Wilfredor/webamp.bundle.js]] y se carga desde Com
 
 Para desinstalarlo, borra la línea y recarga la página.
 
+Necesita:
+* Ningún permiso.
+* El sitio de escritorio, con una de las apariencias en que se probó el 5 de diciembre de 2026: Vector 2022, Vector 2010, MonoBook, Timeless o MinervaNeue. En MinervaNeue, sus enlaces son los cuadrados grises sin texto al final de la fila de iconos bajo el título de la página.
+
 == Uso ==
+
+=== Inicio rápido ===
+
+# Abre una categoría que contenga archivos de sonido.
+# En el menú '''Webamp''', pulsa '''🎵 Play this category''' (reproducir esta categoría). El reproductor se abre con los archivos de sonido de la categoría como lista de reproducción, y su botón de reproducir los pone en marcha.
+# El panel que hay debajo del reproductor enlaza a la página del archivo de la pista que suena, y da su licencia y su autor.
+# Más tarde, '''🎵 Open Webamp''' (abrir Webamp), en el mismo menú, vuelve a abrir el reproductor con la misma lista.
 
 === El menú Webamp ===
 
@@ -58,9 +71,25 @@ Dentro del reproductor, el menú ''ADD'' (añadir) de la lista de reproducción 
 
 Cada pista lleva lo que necesita quien vaya a reutilizarla (un enlace a la página del archivo, su licencia y su autor), y eso se muestra para lo que esté sonando. Un reproductor que separa los archivos libres de sus condiciones de uso no sirve de mucho en Commons, así que esta información se dibuja en el propio reproductor en lugar de quedarse en la página de la que vienes.
 
+== Privacidad ==
+
+* No pregunta nada a ningún sitio que no sea de Wikimedia: el reproductor se carga desde Commons, y los archivos de sonido, desde los servidores de Wikimedia. La única excepción es una dirección que añadas con '''ADD URL''', que el reproductor carga desde donde apunte.
+* Guarda la lista de reproducción, con la pista en la que iba, en el almacenamiento local de tu navegador, como <code>webamp-commons-state-v1</code>, y el lugar en el que dejaste las ventanas, como <code>webamp-commons-windows-v1</code>. No están en ninguna página de la wiki ni te siguen a otro navegador.
+* '''SAVE PLAYLIST…''' (guardar la lista) guarda la lista en <code>User:YourName/webamp-playlists.json</code>, una página de la wiki que cualquiera puede leer, igual que su historial.
+
 == Informar de un problema ==
 
-Informa de un problema en [[User talk:Wilfredor|mi página de discusión]] o como una [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues incidencia en GitLab]. Di en qué página estabas, qué hiciste, qué esperabas y qué pasó en su lugar. Si la consola del navegador, que se abre con {{key press|F12}}, muestra un error o la versión del script, inclúyelos también.
+Algunos problemas tienen una respuesta rápida:
+; ''No audio files in Category&#58;…'' (no hay audios en Category&#58;…)
+: Ninguno de los archivos de la propia categoría es un archivo de sonido. '''🎵 Play this category''' deja fuera sus subcategorías, pero '''ADD CAT''', en el reproductor, las incluye si marcas '''Include subcategories''' (incluir subcategorías).
+; ''No Commons files in playlist (URL-only tracks cannot be saved).'' (no hay archivos de Commons en la lista&#58; las pistas que solo son una URL no se pueden guardar)
+: Solo se pueden guardar las pistas que son archivos de Commons, y las añadidas con '''ADD URL''' no lo son.
+; Una lista que acabas de guardar no aparece en el menú contextual
+: El reproductor lee tus listas la primera vez que se abre en una página. Recarga la página y vuelve a abrirlo.
+
+Informa de cualquier otro problema en [[User talk:Wilfredor|mi página de discusión]] o como una [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues incidencia en GitLab]. Di en qué página estabas, qué hiciste, qué esperabas y qué pasó en su lugar. Si la consola del navegador, que se abre con {{key press|F12}}, muestra un error o la versión del script, inclúyelos también.
+
+El script se escribe en el [https://gitlab.wikimedia.org/wilfredor2/commons-scripts repositorio commons-scripts] de Wikimedia GitLab, con licencia MIT. La página de Commons es una copia suya que se reemplaza en cada versión, así que un cambio conviene proponerlo allí, como solicitud de fusión. [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md CONTRIBUTING.md] explica cómo. El reproductor que abre, [[User:Wilfredor/webamp.bundle.js]], no está en el repositorio: es Webamp, de Jordan Eldredge, con su propia licencia MIT. Esta página también está en inglés, francés y portugués, y una traducción a otro idioma es bienvenida como subpágina con el código del idioma, como /de, que la barra de arriba muestra entonces.
 
 == Véase también ==
 

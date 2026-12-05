@@ -4,10 +4,12 @@
  | desc = Nominate several files for Quality images at once, in a personal copy of the QInominator gadget
  | author = Originally [[User:Dschwen|Dschwen]]; copy maintained by [[User:Wilfredor|Wilfredor]]
  | status = Personal copy
+ | browsers = All those in which Commons runs its own scripts
+ | skins = Vector 2022, Vector legacy, MonoBook, Timeless and MinervaNeue
  | mainsource = User:Wilfredor/Gadget-QInominator.js
  | source = [[User:Wilfredor/Gadget-QInominator.js]]
 }}
-'''Gadget-QInominator''' is a local copy of the Commons gadget [[MediaWiki:Gadget-QInominator.js]], which adds a '''nominate for QI''' control to file pages and keeps a basket of pending nominations in the browser's local storage until they are submitted to [[Commons:Quality images candidates|Quality images candidates]] in one go.
+'''Gadget-QInominator''' is a local copy of the Commons gadget [[MediaWiki:Gadget-QInominator.js]], which adds a '''Nominate this image for QI''' control to file pages and keeps a basket of pending nominations in the browser's local storage until they are submitted to [[Commons:Quality images candidates|Quality images candidates]] in one go. The submitting is not done by the gadget but by [[MediaWiki:QIvoter.js]]: while the basket holds something, it shows a bar at the top of the edit window of [[Commons:Quality images candidates/candidate list]], and clicking it puts the nominations in the first gallery and empties the basket.
 
 '''This is not an original script.''' Credit belongs to [[User:Dschwen|Dschwen]], who wrote the gadget in 2011, and to its later maintainers. The copy exists only so that a change to the site gadget cannot break a nomination session in progress. If you want this functionality, enable '''QInominator''' in [[Special:Preferences#mw-prefsection-gadgets|your gadget preferences]] instead of installing this page.
 
@@ -21,9 +23,26 @@ importScript('User:Wilfredor/Gadget-QInominator.js');
 
 To uninstall it, remove the line and reload the page.
 
+It needs:
+* The desktop site, in one of the skins it was tried in on 5 December 2026: Vector 2022, Vector legacy, MonoBook, Timeless or MinervaNeue. In MinervaNeue it offers '''Nominate this image for QI''' even on a file that is already a quality image, because that skin does not show the hidden categories the gadget reads.
+
+== Privacy ==
+
+* It asks no site but Wikimedia's.
+* The files you pick, with their nomination texts, are kept in your browser's local storage as <code>QINominator</code>, until you remove them from the list or the bar of QIvoter puts them on the candidate list. They are on no wiki page and do not follow you to another browser.
+* This copy writes no wiki page.
+
 == Reporting problems ==
 
-Report a problem with this copy on [[User talk:Wilfredor|my talk page]], and one with the gadget itself on [[MediaWiki talk:Gadget-QInominator.js|its talk page]].
+Some problems have a quick answer:
+; '''Nominate this image for QI''' does not show
+: It shows on file pages only, when the page is read, at the start of the links above the image. When the file cannot be added, a message takes its place, such as ''This already is a QI!''.
+; ''Please nominate no more than five images per day.''
+: Five files are in your list already. Click the count in brackets next to the message, remove one with the first icon of its line, and reload the page.
+
+Report any other problem with this copy on [[User talk:Wilfredor|my talk page]], and one with the gadget itself on [[MediaWiki talk:Gadget-QInominator.js]].
+
+The code of this copy is only on [[User:Wilfredor/Gadget-QInominator.js]]. This page is also in Spanish, French and Portuguese, and a translation into another language is welcome as a subpage named after the language's code, such as /de, which the bar at the top then lists.
 
 == See also ==
 

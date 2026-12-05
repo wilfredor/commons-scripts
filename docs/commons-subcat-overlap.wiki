@@ -5,6 +5,8 @@
  | author = [[User:Wilfredor|Wilfredor]]
  | status = Maintained
  | released = 2026-09-04
+ | browsers = All those in which Commons runs its own scripts
+ | skins = Vector 2022, Vector legacy, MonoBook, Timeless and MinervaNeue
  | mainsource = User:Wilfredor/commons-subcat-overlap.js
  | source = [[User:Wilfredor/commons-subcat-overlap.js]]
  | screenshot = File:Subcategory overlap user script on Wikimedia Commons, marks on a category page.png
@@ -26,19 +28,31 @@ importScript('User:Wilfredor/commons-subcat-overlap.js');
 
 To uninstall it, remove the line and reload the page.
 
+It needs:
+* No right. It only reads.
+* The desktop site, in one of the skins it was tried in on 5 December 2026: Vector 2022, Vector legacy, MonoBook, Timeless or MinervaNeue.
+
+Once it is installed, the browser console, opened with {{key press|F12}}, says ''[subcat-overlap] build …, ready'' on every category page.
+
 == Usage ==
+
+=== Quick start ===
+
+# Open a category that holds files and has subcategories.
+# Wait for the moving bar at the start of the line above the files, under the ''Media in category'' heading, to go away. The line then says how many of the files on the page are also in a category below, and how many of those nothing explains. On a category with more than a hundred subcategories, click '''read it anyway''' in that line first.
+# Look at the thumbnails. A marked one says which subcategory the file is also in, or in how many, and its border sorts it: pale when something explains it, amber when nothing does yet, and red when this category was here first and the file was filed below afterwards.
+# When more than 25 files are left amber, the line offers '''read the history of the''' ''n'' '''files left'''. Click it to read their histories, which turns some of them pale or red. With 25 or fewer, it reads them by itself.
+# Open a file with an amber or red border and decide whether it belongs in both categories. The script changes nothing.
+
+=== On a category page ===
 
 * '''Nothing to press.''' The page reads itself as it opens and the marks are there when you arrive. A category with more than a hundred subcategories waits instead, with the reading behind a word in the line, since the cost rises with the width of the tree.
 * '''One line''' immediately above the files, under the ''Media in category'' heading, with a bar that walks while it reads. It looks one level down, which is where nearly all the overlap sits.
 * '''It reads the files the page is showing.''' A category of nine thousand comes in pages of two hundred, and each page reads itself as it is opened, so every finding is in front of you rather than on a page you are not on.
 * The line says how many files were read, how many are also below and how many of those nothing explains. Everything else is on the thumbnails.
 * The answer written '''on the category page's own thumbnails'''. Whether a photograph belongs in both categories depends on what it shows, so the finding has to reach you where the picture is. A marked thumbnail says what it is also in, one subcategory named outright or a count that opens into the list, and why it was read the way it was. There is no list of results anywhere, because a list beside the thumbnails is the same findings twice with a scroll between them.
-* A tag on the groups whose subcategory carries {{tl|Non-diffusing subcategory}}, which says outright that its content is in the parent as well, and a tag on the groups that hold a single file.
+* A note on a file that is below in one subcategory only, when that subcategory carries {{tl|Non-diffusing subcategory}}, which says outright that its content is in the parent as well.
 * '''How many places each file is below in''', on the file itself. A photograph in five subcategories is almost always a general view, a street with five buildings on it or a group with five people in it, while a photograph in exactly one is where the parent may have nothing left to say.
-
-=== Groups ===
-
-The findings are grouped by the relationship between the two categories rather than listed one file at a time. A subcategory that is a building on the same street produces dozens of findings that are all the same finding, and reading them one by one buries the few that are not. A relationship holding a single file is the one worth looking at.
 
 === Reading the marks ===
 
@@ -46,11 +60,11 @@ The category tree can say that a file is in a category and below it. It cannot s
 
 Two of those explanations come with the run. A file that is below in several places at once is almost always a general view, a street with five buildings on it or a group with five people in it. A file whose own name carries the subject of this category is a file about this category.
 
-The third explanation is offered rather than run, over the files that are left, because it costs a request each. It reads their history and asks whether this category was added in the same edit as the one below it, added afterwards, or was here first while the file was filed below later. Only the last of those looks like something forgotten, and it is the one that gets a border of its own. A file somebody decided goes quiet; a file whose history says nothing keeps the border it had.
+The third explanation costs a request for each file, so it runs by itself over the files that are left only when they are 25 or fewer, and is otherwise offered in the line. It reads their history and asks whether this category was added in the same edit as the one below it, added afterwards, or was here first while the file was filed below later. Only the last of those looks like something forgotten, and it is the one that gets a border of its own. A file somebody decided goes quiet; a file whose history says nothing keeps the border it had.
 
-'''The borders are the whole of it.''' Pale means something explains this file, amber means nothing does yet, red means this category was here first and the file was filed below afterwards. Hovering says which in words.
+'''The borders are the whole of it.''' Pale means something explains this file, amber means nothing does yet, red means this category was here first and the file was filed below afterwards. Once the history of a file has been read, hovering over it says in words what the history showed.
 
-Categories marked with {{tl|User category}} are exempt from over-categorisation by the rule itself, and the panel says so instead of listing findings.
+Categories marked with {{tl|User category}} are exempt from over-categorisation by the rule itself, and the line says so before its findings.
 
 Nothing here is a verdict. Every mark carries the reason it was read that way, and where nothing explains a file the tool says nothing rather than calling it wrong.
 
@@ -61,17 +75,35 @@ Two lines in [[Special:MyPage/common.js]] change what it does by itself:
 * <code>window.commonsSubcatOverlapAuto = false;</code> makes every category wait for a click on the word in the line, not only the ones with more than a hundred subcategories.
 * <code>window.commonsSubcatOverlapDepth = 2;</code> looks two levels down instead of one.
 
+== Privacy ==
+
+* It asks nothing of any site but Wikimedia's.
+* It keeps nothing in your browser, saves nothing in your preferences and writes no wiki page.
+* The two settings, when you add them, are lines of your common.js, a wiki page that anyone can read.
+
 == Limitations ==
 
 It '''never edits anything'''. No page is written, no maintenance category is added, no backlog page is built and nothing is queued for anybody else. The result lives in the browser tab and goes when the tab goes.
 
 That is deliberate. A file being in a category and below it is a description of the tree, not a fault. A photograph can belong both in a street and in a building on that street, and a group photograph can belong both in a category for the group and in the category of one person in it. Whether a particular file is redundant depends on what it shows, which is not in the category tree.
 
-A very wide tree is not read to the end. It stops at 300 categories and 5000 files, and the panel says so when that happens, because a truncated answer that looks complete is worse than no answer.
+A very wide tree is not read to the end. It stops at 300 categories, and the line says so when that happens, because a truncated answer that looks complete is worse than no answer.
 
 == Reporting problems ==
 
-Report a problem on [[User talk:Wilfredor|my talk page]] or as an [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue on GitLab]. Say which page you were on, what you did, what you expected and what happened instead. If the browser console, opened with {{key press|F12}}, shows an error or the version of the script, give those too.
+Some problems have a quick answer:
+; There is no line above the files
+: It shows only on a category page that is read, not edited, and stays empty on a category with no subcategories. After installing, reload the page with {{key press|Ctrl|Shift|R}}.
+; ''… subcategories below this one, which is more than is read on sight.''
+: The category has more than a hundred subcategories, so the reading waits until you ask for it. Click '''read it anyway''', at the end of the line.
+; ''Stopped part way.''
+: You clicked '''stop''', so the counts and the marks cover only what had been read by then. Reload the page to read it all.
+; ''The wiki refused a request&#58; …''
+: One of the requests to Commons failed, for the reason after the colon, and the reading stopped. Reload the page to read it again.
+
+Report any other problem on [[User talk:Wilfredor|my talk page]] or as an [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue on GitLab]. Say which page you were on, what you did, what you expected and what happened instead. If the browser console, opened with {{key press|F12}}, shows an error or the version of the script, give those too.
+
+The script is written and tested in the [https://gitlab.wikimedia.org/wilfredor2/commons-scripts commons-scripts repository] on Wikimedia GitLab, under the MIT licence. The page on Commons is a copy of it, replaced at each version, so a change is best put forward there, as a merge request. [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md CONTRIBUTING.md] says how. This page is also in Spanish, French and Portuguese, and a translation into another language is welcome as a subpage named after the language's code, such as /de, which the bar at the top then lists.
 
 == See also ==
 

@@ -5,6 +5,8 @@
  | author = [[User:Wilfredor|Wilfredor]]
  | status = Maintained
  | released = 2026-06-13
+ | browsers = All those in which Commons runs its own scripts
+ | skins = Vector 2022, Vector legacy, MonoBook, Timeless and MinervaNeue
  | mainsource = User:Wilfredor/commons-nominator.js
  | source = [[User:Wilfredor/commons-nominator.js]]
  | screenshot = File:Commons nominator user script, Quality Image dialog.jpg
@@ -24,7 +26,19 @@ importScript('User:Wilfredor/commons-nominator.js');
 
 To uninstall it, remove the line and reload the page.
 
+It needs:
+* An account, logged in.
+* For '''Rename''', on a featured picture nomination, the [[Commons:File renaming|file mover]] right, or the administrator one, since it moves the file.
+* The desktop site, in one of the skins it was tried in on 5 December 2026: Vector 2022, Vector legacy, MonoBook, Timeless or MinervaNeue.
+
 == Usage ==
+
+=== Quick start ===
+
+# Open the page of a picture of your own that is not a quality image yet.
+# Click '''🅀 Nominate for QI''', in the row of links above the picture.
+# Under '''Short description''', check the line filled in from the file's description, in English when there is one, or write one.
+# Click '''Submit nomination'''. The nomination goes under today's date on [[Commons:Quality images candidates/candidate list|the candidate list]], which then opens.
 
 === On a file page ===
 
@@ -48,20 +62,20 @@ Each link greys itself out when it cannot act. The QIC link goes grey on a file 
 The answer is written on the category page's own thumbnails, because deciding whether a picture deserves a nomination means looking at the picture.
 
 ; 🅰 QI
-: On every file on the page that is not already a quality image. '''Green with a halo when the file is a featured picture''' and still has no quality assessment, which is the case worth acting on. A featured picture has already cleared a higher bar than QI asks for, so the gap is nearly always an oversight. Grey on any other picture.
+: On every file on the page that is not already a quality image. '''Green with a halo when the file is a featured picture''' and still has no quality assessment, which is the case worth acting on. A featured picture has already cleared a higher bar than QI asks for, so the gap is nearly always an oversight. Grey on any other picture. It is a tick box. Tick the pictures to nominate, up to the nominations left today, and press '''Nominate the''' ''n'' '''ticked for QI''' in the bar at the bottom right. They go on the candidate list in one edit, each with the description of its file.
 ; 🗓 POTD, ⭐ en-FP, 🔎 Articles
 : On the featured pictures, the same three actions as on the file page.
 ; Static badges
 : A picture that has already been Picture of the Day, or is already featured on English Wikipedia, gets a quiet badge saying so instead of a link that would do nothing.
 
-==== Files without the QI button ====
+==== Files without the QI tick box ====
 
 * '''The file is already a quality image.''' Nothing to do.
 * '''The file is not a picture.''' A category holds video, audio, PDF and DjVu, and quality image is a picture assessment.
-* '''A bitmap below two megapixels.''' [[Commons:Image guidelines]]: "Images should have at least 2 real megapixels of information (with the exception of animations, videos, and SVGs)". Below that the nomination is a near certain oppose, so it is not offered. SVGs are exempt by that same sentence and keep the button.
-* '''Today's five are already filed.''' Every button on the page turns grey and says so in its tooltip, and clicking does nothing. Nominating from a thumbnail counts down, so the fifth nomination of the day greys out the rest immediately.
+* '''A bitmap below two megapixels.''' [[Commons:Image guidelines]]: "Images should have at least 2 real megapixels of information (with the exception of animations, videos, and SVGs)". Below that the nomination is a near certain oppose, so it is not offered. SVGs are exempt by that same sentence and keep the tick box.
+* '''Today's five are already filed.''' Every tick box on the page turns grey and says so in its tooltip. The count goes down with each nomination, so the fifth of the day greys out the rest at once.
 
-Whether the picture is your own work is checked '''at the moment of the click''', not before, so on a category page that refusal arrives after you press rather than as a greyed out button. It says why, and the button goes, so the same wrong click is not offered twice.
+On a category page it is not checked whether a picture is your own work, as it is on a file page, so tick only pictures of your own. A picture that is already waiting on the candidate list, or that has become a quality image meanwhile, is left out, and a message says which and why.
 
 === On a nomination page ===
 
@@ -73,9 +87,27 @@ Only the nominations you made count against your daily quota. A day spent review
 
 If the candidate list cannot be read at all, the nomination is refused rather than filed on the assumption that nothing was filed today.
 
+== Privacy ==
+
+* It asks no site but Wikimedia's: Commons, Wikidata and English Wikipedia.
+* It keeps one value in your browser's local storage, <code>cn-potd-next-free</code>: the free Picture of the Day date it found last, where its next search for one starts.
+* Everything it writes is an ordinary edit in your name, which anyone can read: the nominations, the Picture of the Day pages, the images set on Wikidata, the nominations on English Wikipedia, and the note that a featured picture nomination can leave on the uploader's talk page.
+
 == Reporting problems ==
 
-Report a problem on [[User talk:Wilfredor|my talk page]] or as an [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue on GitLab]. Say which page you were on, what you did, what you expected and what happened instead. If the browser console, opened with {{key press|F12}}, shows an error or the version of the script, give those too.
+Some problems have a quick answer:
+; The nomination links do not show
+: They show to logged-in users on file pages, in the row of links above the picture and in the ''More'' menu. '''🗓 Make Picture of the Day''', '''🖼 Set as Wikidata image''' and '''🔎 Find en.wp articles''' show on featured pictures only. After installing, reload the page with {{key press|Ctrl|Shift|R}}.
+; '''🅀 Nominate for QI''' is grey
+: Its tooltip says why: the file is already a quality image, or it is not your own work. A file counts as your own work when its author is your account, or when the page marks it as own work and you uploaded it first.
+; ''Cannot nominate. QIC allows no more than 5 images per day per nominator, …''
+: Five of your nominations are already under today's date on the candidate list. The count starts again at 00:00 UTC.
+; ''Cannot nominate. FPC rule 11 caps active nominations.''
+: You already have two open featured picture nominations with more than two days left. Wait until one of them closes or has two days or fewer left.
+
+Report any other problem on [[User talk:Wilfredor|my talk page]] or as an [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue on GitLab]. Say which page you were on, what you did, what you expected and what happened instead. If the browser console, opened with {{key press|F12}}, shows an error or the version of the script, give those too.
+
+The script is written and tested in the [https://gitlab.wikimedia.org/wilfredor2/commons-scripts commons-scripts repository] on Wikimedia GitLab, under the MIT licence. The page on Commons is a copy of it, replaced at each version, so a change is best put forward there, as a merge request. [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md CONTRIBUTING.md] says how. This page is also in Spanish, French and Portuguese, and a translation into another language is welcome as a subpage named after the language's code, such as /de, which the bar at the top then lists.
 
 == See also ==
 

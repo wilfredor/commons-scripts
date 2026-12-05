@@ -5,6 +5,8 @@
  | author = [[User:Wilfredor|Wilfredor]]
  | status = Maintained
  | released = 2026-08-24
+ | browsers = All those in which Commons runs its own scripts
+ | skins = Vector 2022, Vector legacy, MonoBook, Timeless and MinervaNeue
  | mainsource = User:Wilfredor/commons-listfiles-editor.js
  | source = [[User:Wilfredor/commons-listfiles-editor.js]]
  | screenshot = File:ListFiles editor user script on Wikimedia Commons, form under a row.png
@@ -26,7 +28,23 @@ importScript('User:Wilfredor/commons-listfiles-editor.js');
 
 To uninstall it, remove the line and reload the page.
 
+It needs:
+* An account, logged in. The script does nothing for a reader who is not.
+* The [[Commons:File renaming|file mover]] right, to rename. Without it the form has no '''Name''' field, and describing and categorising work the same.
+* The desktop site, in one of the skins it was tried in on 5 December 2026: Vector 2022, Vector legacy, MonoBook, Timeless or MinervaNeue.
+
+Once it is installed, the browser console, opened with {{key press|F12}}, says ''[listfiles-editor] build …, ready'' on [[Special:ListFiles]], when it shows a table of files.
+
 == Usage ==
+
+=== Quick start ===
+
+# Open [[Special:MyUploads]], which lists the files you uploaded.
+# Click the pencil beside the name of a file. A form opens under its row, with the file's descriptions and categories, and its name if you may rename files.
+# Change what needs changing and press '''Save'''. A notice says ''Saved'' and the name of the file.
+# To add one category to several files, tick their boxes, choose the category in the bar above the table and press '''Add to the ticked files'''.
+
+=== In the list of files ===
 
 * A '''pencil''' in every row. It opens a form under that row with the file's '''name''', its '''descriptions''' and its '''categories''', read from the file page itself. The name is only there if you may rename files.
 * '''One line per language''' in that form. A file page can describe the file in as many languages as it likes, so the form shows every one it has, the language box completes the code as it is typed, and ''Add a description'' gives the file another one.
@@ -42,13 +60,32 @@ Renaming needs the [[Commons:File renaming|file mover]] right, and the form show
 
 Each save checks the revision it read, so an edit made by someone else while the form was open is refused instead of overwritten.
 
+== Privacy ==
+
+* It asks nothing of any site but Commons.
+* It keeps nothing in your browser or in your preferences, and writes no page of its own.
+
 == Limitations ==
 
 The ''Description'' column of that table is the '''upload comment''', the summary typed when the file was sent. MediaWiki keeps it in the image table and nothing can edit it. The description this script writes is the one on the file page, inside <code>{{tl|Information}}</code>, which is the one readers see.
 
 == Reporting problems ==
 
-Report a problem on [[User talk:Wilfredor|my talk page]] or as an [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue on GitLab]. Say which page you were on, what you did, what you expected and what happened instead. If the browser console, opened with {{key press|F12}}, shows an error or the version of the script, give those too.
+Some problems have a quick answer:
+; There is no pencil in the rows
+: The pencils and the tick boxes show to logged-in users only, on [[Special:ListFiles]]. After installing, reload the page with {{key press|Ctrl|Shift|R}}.
+; The form has no '''Name''' field
+: Only an account with the file mover right can rename, so only such an account gets the field. The descriptions and the categories work without it.
+; ''The first template on this page has no description parameter, so there is nowhere here to write one. …''
+: The description goes in the <code>description</code> parameter of the first template on the page, as in {{tl|Information}}. When that template has no such parameter, or another template comes before it, add the description in the editor.
+; ''Failed&#58; editconflict, …''
+: Somebody edited the file page while the form was open, and nothing was saved. Copy what you typed, reload the page and open the form again.
+; The browser asks before leaving the page
+: Some forms hold changes that are not saved. Save them first, with '''Save''' in each form, or with the button in the bar above the table that saves every edited file.
+
+Report any other problem on [[User talk:Wilfredor|my talk page]] or as an [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue on GitLab]. Say which page you were on, what you did, what you expected and what happened instead. If the browser console, opened with {{key press|F12}}, shows an error or the version of the script, give those too.
+
+The script is written and tested in the [https://gitlab.wikimedia.org/wilfredor2/commons-scripts commons-scripts repository] on Wikimedia GitLab, under the MIT licence. The page on Commons is a copy of it, replaced at each version, so a change is best put forward there, as a merge request. [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md CONTRIBUTING.md] says how. This page is also in Spanish, French and Portuguese, and a translation into another language is welcome as a subpage named after the language's code, such as /de, which the bar at the top then lists.
 
 == See also ==
 

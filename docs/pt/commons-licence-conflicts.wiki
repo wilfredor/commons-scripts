@@ -6,6 +6,8 @@
  | author = [[User:Wilfredor|Wilfredor]]
  | status = Mantido
  | released = 2026-11-15
+ | browsers = Todos aqueles em que o Commons executa os próprios scripts
+ | skins = Vector 2022, Vector 2010, MonoBook, Timeless e MinervaNeue
  | mainsource = User:Wilfredor/commons-licence-conflicts.js
  | source = [[User:Wilfredor/commons-licence-conflicts.js]]
  | screenshot = File:Licence conflicts user script on Wikimedia Commons, note under the licence.png
@@ -27,11 +29,22 @@ importScript('User:Wilfredor/commons-licence-conflicts.js');
 
 Para desinstalar, apague a linha e recarregue a página.
 
+É preciso:
+* Nenhum direito. As ações abrem as caixas de diálogo do QuickDelete.
+* O site para computador, com um dos temas em que foi testado em 5 de dezembro de 2026: Vector 2022, Vector 2010, MonoBook, Timeless ou MinervaNeue. No MinervaNeue, '''Check licences''' (verificar licenças) fica só no menu ⋮ da página.
+
 == Uso ==
+
+=== Início rápido ===
+
+# Abra a página de um arquivo. Quando alguma coisa na página contradiz a licença, uma nota amarela aparece abaixo do título de licenciamento, acima das predefinições de licença.
+# Leia a nota. As linhas dela citam o que discorda da licença, e a última, ''What to check:'' (o que conferir), diz o que olhar, como a fonte que a página indica.
+# Se a resposta for não, clique na ação dessa linha, '''Nominate for deletion''' (propor a eliminação) ou '''Tag as missing permission''' (marcar como sem permissão), e preencha a caixa de diálogo do QuickDelete que se abre.
+# Para verificar uma categoria inteira, clique em '''Check licences''' ao lado do título dela, escolha até onde olhar e pressione '''Check''' (verificar). Uma tabela lista os arquivos marcados, cada um com a ação adequada.
 
 === Na página de um arquivo ===
 
-Abra a página de qualquer arquivo. Quando nada contradiz a licença, nada muda. Quando algo contradiz, uma nota amarela aparece logo abaixo do título de licenciamento, acima das predefinições de licença. Uma frase diz o que a página declara, como ''Every licence on this page is public domain, but:'' (todas as licenças desta página são de domínio público, mas…), e a lista embaixo dela diz o que discorda, citando o que o arquivo ou a página diz. Uma última linha diz o que conferir em seguida, com a ação adequada para quando a resposta é não. A ação é '''Nominate for deletion''' (propor a eliminação) quando a fonte não sustenta a licença, ou '''Tag as missing permission''' (marcar como sem permissão) quando há uma agência ou o nome de outra pessoa envolvido, o que dá a quem carregou o arquivo sete dias para enviar a permissão ao [[Commons:Volunteer Response Team|VRT]]. Quando só os dados estruturados discordam, a nota aponta para o histórico da página, porque o lado certo depende de qual dos dois foi mudado por último. '''About this note''' (sobre esta nota), no rodapé da nota, leva a esta página.
+Abra a página de qualquer arquivo. Quando nada contradiz a licença, nada muda. Quando algo contradiz, uma nota amarela aparece logo abaixo do título de licenciamento, acima das predefinições de licença. Uma frase diz o que a página declara, como ''Every licence on this page is public domain, but:'' (todas as licenças desta página são de domínio público, mas…), e a lista embaixo dela diz o que discorda, citando o que o arquivo ou a página diz. Uma última linha diz o que conferir em seguida, com a ação adequada para quando a resposta é não. A ação é '''Nominate for deletion''' quando a fonte não sustenta a licença, ou '''Tag as missing permission''' quando há uma agência ou o nome de outra pessoa envolvido, o que dá a quem carregou o arquivo sete dias para enviar a permissão ao [[Commons:Volunteer Response Team|VRT]]. Quando só os dados estruturados discordam, a nota aponta para o histórico da página, porque o lado certo depende de qual dos dois foi mudado por último. '''About this note''' (sobre esta nota), no rodapé da nota, leva a esta página.
 
 As ações são as do [[Help:QuickDelete|QuickDelete]], o gadget do próprio Commons. Um clique abre a caixa de diálogo dele, que pede o motivo ou uma confirmação, marca o arquivo e avisa quem o carregou. O script em si não grava nada. Sem login, as ações são simples links para as páginas que as explicam.
 
@@ -39,7 +52,7 @@ Ele funciona do mesmo jeito em qualquer idioma da interface, porque lê as licen
 
 === Na página de uma categoria ===
 
-Na página de uma categoria, '''Check licences''' (verificar licenças), ao lado do título ou no menu Ferramentas, abre um painel no topo da página. Ele confere os arquivos da categoria, ou também os das subcategorias, um ou dois níveis abaixo, conforme a escolha feita antes de pressionar '''Check''' (verificar), até mil arquivos. Numa categoria sem arquivos próprios, ele começa pelas subcategorias. Leva alguns segundos a cada duzentos arquivos, mostra até onde já chegou e não muda nada.
+Na página de uma categoria, '''Check licences''', ao lado do título ou no menu Ferramentas, abre um painel no topo da página. Ele confere os arquivos da categoria, ou também os das subcategorias, um ou dois níveis abaixo, conforme a escolha feita antes de pressionar '''Check''', até mil arquivos. Numa categoria sem arquivos próprios, ele começa pelas subcategorias. Leva alguns segundos a cada duzentos arquivos, mostra até onde já chegou e não muda nada.
 
 A resposta é uma mensagem no formato da wiki e uma tabela ordenável dos arquivos que ele marcou, cada um com a miniatura, a subcategoria em que foi encontrado, o que contradiz a licença dele e a ação adequada, que é '''Nominate for deletion''', '''Tag as missing permission''' ou o '''History''' (histórico) do arquivo, quando só os dados estruturados discordam. A fonte de um arquivo não aparece na página da categoria, então o tooltip de cada ação diz o que conferir primeiro. Os arquivos mostrados na própria página também ganham uma linha embaixo da miniatura.
 
@@ -73,13 +86,31 @@ A página de uma categoria não mostra caixa de licença, então ali as licença
 * Uma versão que a predefinição de licença da página traz. Uma predefinição que traz várias versões de uma vez, como CC BY-SA 3.0, 2.5, 2.0 e 1.0, mostra só a primeira delas na página, então os nomes das predefinições também são lidos.
 * Dados estruturados que trazem menos licenças do que a página, o que é incompleto, e não contraditório.
 
+== Privacidade ==
+
+* Ele não pergunta nada a nenhum site que não seja da Wikimedia. Quando os dados estruturados de um arquivo indicam uma licença que o script não conhece, ele pergunta ao Wikidata que licença é essa, como alguém que não entrou na conta.
+* Ele não guarda nada no seu navegador nem nas suas preferências, e não grava nenhuma página da wiki.
+* As ações são as do QuickDelete. Depois que você confirma a caixa de diálogo dele, a marca no arquivo, o aviso a quem o enviou e, numa proposta de eliminação, o pedido de eliminação são edições com o seu nome, públicas como qualquer outra.
+
 == Limitações ==
 
 Ele não decide nada. Cada linha pode ter uma explicação inocente, e a nota diz isso. Ele não grava nada por conta própria.
 
 == Relatar um problema ==
 
-Relate um problema na [[User talk:Wilfredor|minha página de discussão]] ou numa [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue no GitLab]. Diga em que página você estava, o que fez, o que esperava e o que aconteceu no lugar. Se o console do navegador, que abre com {{key press|F12}}, mostrar um erro ou a versão do script, inclua isso também.
+Alguns problemas têm uma resposta rápida:
+; Não há nota na página de um arquivo
+: A nota só aparece quando alguma coisa na página contradiz a licença. Ela não aparece numa revisão antiga da página nem enquanto a página é editada. Depois de instalar, recarregue a página com {{key press|Ctrl|Shift|R}}.
+; '''Check licences''' não aparece
+: Ele só fica nas páginas de categoria, ao lado do título e no menu Ferramentas, ao ler a página, não ao editá-la. No MinervaNeue, ele fica no menu ⋮ da página.
+; '''Nominate for deletion''' ou '''Tag as missing permission''' abre uma página em vez de uma caixa de diálogo
+: O QuickDelete não pôde ser carregado, então a ação abre no lugar dele a página que a explica. Recarregue a página e tente de novo.
+; ''The check could not finish (…).'' (a verificação não pôde terminar)
+: Uma das requisições ao Commons falhou, e a palavra entre parênteses diz por quê. Pressione '''Check''' para começar de novo.
+
+Relate qualquer outro problema na [[User talk:Wilfredor|minha página de discussão]] ou numa [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue no GitLab]. Diga em que página você estava, o que fez, o que esperava e o que aconteceu no lugar. Se o console do navegador, que abre com {{key press|F12}}, mostrar um erro ou a versão do script, inclua isso também.
+
+O script é escrito e testado no [https://gitlab.wikimedia.org/wilfredor2/commons-scripts repositório commons-scripts] do Wikimedia GitLab, sob a licença MIT. A página no Commons é uma cópia dele, substituída a cada versão, então o melhor é propor uma mudança lá, como merge request. O [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md CONTRIBUTING.md] explica como. Esta página também está em inglês, espanhol e francês, e uma tradução para outro idioma é bem-vinda como subpágina com o código do idioma, como /de, que a barra no topo passa a mostrar.
 
 == Ver também ==
 

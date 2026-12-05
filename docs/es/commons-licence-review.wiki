@@ -7,7 +7,7 @@
  | status = Mantenido
  | released = 2026-12-05
  | browsers = Todos aquellos en los que Commons ejecuta sus propios scripts
- | skins = Vector 2022, Vector 2010, MonoBook y Timeless, no MinervaNeue
+ | skins = Vector 2022, Vector 2010, MonoBook, Timeless y MinervaNeue
  | mainsource = User:Wilfredor/commons-licence-review.js
  | source = [[User:Wilfredor/commons-licence-review.js]]
  | screenshot = File:Licence review user script on Wikimedia Commons, panel on a review queue.png
@@ -35,7 +35,7 @@ Para desinstalarlo, borra la línea y recarga la página.
 Necesita:
 * Una cuenta, con la sesión iniciada. El script no hace nada para quien lee sin haber iniciado sesión.
 * El permiso de revisor de licencias, o el de administrador, para firmar. Sin ninguno de los dos, las tarjetas muestran lo mismo, pero sin el botón '''Sign review'''. El permiso se pide en [[Commons:License review/Requests]].
-* El sitio de escritorio. Se probó el 5 de diciembre de 2026 en Vector 2022, Vector 2010, MonoBook y Timeless. En MinervaNeue, la apariencia del sitio móvil, no aparece el enlace '''Review licences'''.
+* El sitio de escritorio, con una de las apariencias en que se probó el 5 de diciembre de 2026: Vector 2022, Vector 2010, MonoBook, Timeless o MinervaNeue. En MinervaNeue, el enlace '''Review licences''' (revisar licencias) está en el menú ⋮ de la página.
 
 Una vez instalado, la consola del navegador, que se abre con {{key press|F12}}, dice ''[licence-review] build …, ready'' en cada página de categoría y de archivo.
 
@@ -44,14 +44,14 @@ Una vez instalado, la consola del navegador, que se abre con {{key press|F12}}, 
 === Inicio rápido ===
 
 # Abre una categoría de la cola, como [[:Category:License review needed]].
-# Pulsa '''Review licences''' (revisar licencias), junto al título. Los primeros veinte archivos aparecen como tarjetas.
+# Pulsa '''Review licences''', junto al título. Los primeros veinte archivos aparecen como tarjetas.
 # En una tarjeta, lee la licencia que indica la página. Luego abre la fuente, o su copia archivada cuando la fuente ya no está, y comprueba que da esa licencia, o que la daba cuando se subió el archivo.
 # Si la da y nada en la tarjeta está en rojo, pulsa '''Sign review'''. Si no, pulsa '''Open in the editor''' (abrir en el editor) y rechaza allí la revisión con el gadget LicenseReview. '''Skip''' (saltar) deja un archivo para más tarde.
 # Al pie del panel, '''Read 20 more''' (leer 20 más) lee los archivos siguientes.
 
 === En la página de una categoría ===
 
-En una categoría de la cola de revisión, como [[:Category:License review needed]], [[:Category:YouTube review needed]] o [[:Category:INaturalist images needing human review]], '''Review licences''' (revisar licencias), junto al título o en el menú Herramientas, abre un panel en la parte superior de la página. Lee los archivos de veinte en veinte, en el orden de la página de la categoría y desde donde empieza la página, y '''Read 20 more''' (leer 20 más) lee los siguientes. La línea de arriba cuenta los archivos leídos: los que puedes firmar ahí mismo, los que van al editor, los que esperan a un bot y los que ya están revisados. A su lado, '''Look up the sources''' (consultar las fuentes) activa o desactiva las [[#Consultas|consultas]].
+En una categoría de la cola de revisión, como [[:Category:License review needed]], [[:Category:YouTube review needed]] o [[:Category:INaturalist images needing human review]], '''Review licences''', junto al título o en el menú Herramientas, abre un panel en la parte superior de la página. Lee los archivos de veinte en veinte, en el orden de la página de la categoría y desde donde empieza la página, y '''Read 20 more''' (leer 20 más) lee los siguientes. La línea de arriba cuenta los archivos leídos: los que puedes firmar ahí mismo, los que van al editor, los que esperan a un bot y los que ya están revisados. A su lado, '''Look up the sources''' (consultar las fuentes) activa o desactiva las [[#Consultas|consultas]].
 
 Cada archivo tiene una tarjeta con:
 * su miniatura y su nombre, que abren la página del archivo en una pestaña nueva;
@@ -179,14 +179,13 @@ Una nota aparece en la tarjeta de su archivo, con un borde verde para <code>pass
 * Sin una clave, no pregunta a la API de datos de YouTube ni a Flickr.
 * No rechaza revisiones ni marca archivos.
 * Lee veinte archivos a la vez, así que una categoría grande se lee por tandas.
-* No funciona en MinervaNeue, la apariencia del sitio móvil.
-* Sus etiquetas están en inglés. Esta página también está en inglés, francés y portugués, y una traducción a otro idioma es bienvenida como subpágina con el código del idioma, como /de, que la barra de arriba muestra entonces.
+* Sus etiquetas están en inglés.
 
 == Informar de un problema ==
 
 Algunos problemas tienen una respuesta rápida:
 ; No aparece '''Review licences'''
-: Solo aparece con la sesión iniciada, en una categoría cuyo nombre dice que es una cola de revisión, porque lleva ''license review'', ''review needed'' o ''needing human review'', y solo al leer la página, no al editarla. Después de instalarlo, recarga la página con {{key press|Ctrl|Shift|R}}.
+: Solo aparece con la sesión iniciada, en una categoría cuyo nombre dice que es una cola de revisión, porque lleva ''license review'', ''review needed'' o ''needing human review'', y solo al leer la página, no al editarla. Después de instalarlo, recarga la página con {{key press|Ctrl|Shift|R}}. En MinervaNeue está en el menú ⋮ de la página.
 ; '''Sign review''' sigue en gris
 : Se activa cuando abres uno de los enlaces de la tarjeta a la fuente o a su copia archivada, siempre que los campos de la revisión estén rellenos. Una consulta que encuentra un motivo para detenerse lo vuelve a desactivar.
 ; No hay botón '''Sign review'''
@@ -200,7 +199,7 @@ Algunos problemas tienen una respuesta rápida:
 
 Informa de cualquier otro problema en [[User talk:Wilfredor|mi página de discusión]] o como una [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues incidencia en GitLab]. Di en qué página estabas, qué hiciste, qué esperabas y qué pasó en su lugar. Si la consola del navegador, que se abre con {{key press|F12}}, muestra un error o la versión del script, inclúyelos también.
 
-El script se escribe y se prueba en el [https://gitlab.wikimedia.org/wilfredor2/commons-scripts repositorio commons-scripts] de Wikimedia GitLab, con licencia MIT. La página de Commons es una copia suya que se reemplaza en cada versión, así que un cambio conviene proponerlo allí, como solicitud de fusión. [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md CONTRIBUTING.md] explica cómo.
+El script se escribe y se prueba en el [https://gitlab.wikimedia.org/wilfredor2/commons-scripts repositorio commons-scripts] de Wikimedia GitLab, con licencia MIT. La página de Commons es una copia suya que se reemplaza en cada versión, así que un cambio conviene proponerlo allí, como solicitud de fusión. [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md CONTRIBUTING.md] explica cómo. Esta página también está en inglés, francés y portugués, y una traducción a otro idioma es bienvenida como subpágina con el código del idioma, como /de, que la barra de arriba muestra entonces.
 
 == Véase también ==
 

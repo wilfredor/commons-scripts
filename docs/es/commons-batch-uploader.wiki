@@ -6,6 +6,8 @@
  | author = [[User:Wilfredor|Wilfredor]]
  | status = Experimental
  | released = 2026-08-12
+ | browsers = Todos aquellos en los que Commons ejecuta sus propios scripts
+ | skins = Vector 2022, Vector 2010, MonoBook, Timeless y MinervaNeue
  | mainsource = User:Wilfredor/commons-batch-uploader.js
  | source = [[User:Wilfredor/commons-batch-uploader.js]]
  | screenshot = File:Batch upload user script on Wikimedia Commons, list with the menu of a file.png
@@ -42,13 +44,26 @@ importScript('User:Wilfredor/commons-batch-uploader.js');
 
 Para desinstalarlo, borra la línea y recarga la página.
 
+Necesita:
+* Una cuenta, con la sesión iniciada. El script no hace nada para quien lee sin haber iniciado sesión.
+* El almacenamiento propio del navegador, IndexedDB, donde se guardan la lista y lo que escribes. Sin él, la cola no puede arrancar, y la herramienta lo dice.
+* El sitio de escritorio, con una de las apariencias en que se probó el 5 de diciembre de 2026: Vector 2022, Vector 2010, MonoBook, Timeless o MinervaNeue. En MinervaNeue, su enlace está en el menú ⋮ de la página.
+
 == Uso ==
+
+=== Inicio rápido ===
+
+# Pulsa '''Batch upload''' (subida por lotes) en la barra lateral, después de Subir archivo. Abre [[Special:BlankPage/batch-upload]].
+# Arrastra al recuadro los archivos o carpetas enteras, o elígelos con '''Select files''' (seleccionar archivos). Cada archivo pasa a ser una fila de la lista.
+# Pulsa el lápiz del primer archivo y rellena su formulario, desde '''File name''' (el nombre en Commons) hasta '''Licence''' (licencia). Para dar los mismos campos a otros archivos, elige '''Copy to other files…''' (copiar a otros archivos) en el menú '''⋯''' de su fila, y luego cambia en cada archivo lo que sea distinto.
+# Pulsa '''Publish'''. Los archivos se publican uno a uno, en el orden de la lista, mientras sigues con los demás.
+# Deja la pestaña abierta hasta que la barra encima de la lista diga cuántos archivos se publicaron.
 
 === Cómo abrirlo ===
 
 [[File:Batch upload user script on Wikimedia Commons, sidebar link.png|thumb|right|200px|El enlace en la barra lateral, después de Subir archivo]]
 
-Una vez instalada, la herramienta queda a un clic. '''Batch upload''' (subida por lotes) está justo después de Subir archivo en la barra lateral, y [[Special:UploadWizard|UploadWizard]] gana un botón bajo su selector de archivos, '''Batch upload, describe first, upload in the background''' (subida por lotes, primero se describe y luego se sube en segundo plano). Los dos abren [[Special:BlankPage/batch-upload]], la página en la que trabaja la herramienta. Su primera pantalla solo pide los archivos. Arrastra al recuadro los archivos o carpetas enteras, o elígelos con '''Select files''' (seleccionar archivos).
+Una vez instalada, la herramienta queda a un clic. '''Batch upload''' está justo después de Subir archivo en la barra lateral, y [[Special:UploadWizard|UploadWizard]] gana un botón bajo su selector de archivos, '''Batch upload, describe first, upload in the background''' (subida por lotes, primero se describe y luego se sube en segundo plano). Los dos abren [[Special:BlankPage/batch-upload]], la página en la que trabaja la herramienta. Su primera pantalla solo pide los archivos. Arrastra al recuadro los archivos o carpetas enteras, o elígelos con '''Select files'''.
 {{clear}}
 <gallery widths="360px" heights="240px">
 File:Batch upload user script on Wikimedia Commons, button in UploadWizard.png|El botón bajo el selector de archivos de UploadWizard
@@ -59,7 +74,7 @@ File:Batch upload user script on Wikimedia Commons, first screen.png|La primera 
 
 [[File:Batch upload user script on Wikimedia Commons, list with the menu of a file.png|thumb|right|400px|Archivos de la lista, con su nombre en Commons, lo que le falta a cada uno y el menú de uno de ellos]]
 
-Cada archivo es una fila de la lista, con su miniatura, su nombre en Commons, el preajuste que lleva y lo que le falta para poder publicarse. El lápiz abre su formulario, y '''⋯''', al final de la fila, reúne lo demás que se puede hacer con ese archivo, '''Copy to other files…''' (copiar a otros archivos), '''Apply preset…''' (aplicar un preajuste), '''Pause''' (pausar) y '''Remove''' (quitar).
+Cada archivo es una fila de la lista, con su miniatura, su nombre en Commons, el preajuste que lleva y lo que le falta para poder publicarse. El lápiz abre su formulario, y '''⋯''', al final de la fila, reúne lo demás que se puede hacer con ese archivo, '''Copy to other files…''', '''Apply preset…''' (aplicar un preajuste), '''Pause''' (pausar) y '''Remove''' (quitar).
 
 El formulario pide primero lo que cambia de un archivo a otro, es decir, el nombre en Commons ('''File name'''), la descripción en tantos idiomas como quieras, las categorías, lo que representa el archivo, la fecha, leída de la fotografía, y la licencia. La leyenda está debajo de la descripción, y lo que representa el archivo, debajo de las categorías. La plantilla de descripción, la fuente, el autor, la ubicación de la cámara, otra información y cualquier otro parámetro de la plantilla están en '''More fields''' (más campos), que se queda abierto o cerrado como lo dejes, en este navegador, y se abre solo en un archivo en el que alguno de esos campos necesita algo. '''Wikitext''' (wikitexto) describe el archivo con el wikitexto de su página, y al volver a '''Fields''' (campos) el contenido de esa página pasa a los campos. '''Save as preset''' (guardar como preajuste) guarda los campos para el siguiente lote, y '''Copy to other files…''' los copia a otros archivos de la lista.
 {{clear}}
@@ -115,13 +130,14 @@ python3 video_to_webm.py ~/Movies/Trip
 
 === Cerrar la pestaña ===
 
-Todo lo que escribes se guarda en este navegador. Si se cierra la pestaña, el navegador falla o se corta la conexión, al volver a abrir la herramienta recuperas la lista y todas sus descripciones. Los archivos en sí ''no'' se guardan, porque un lote ocupa fácilmente varios gigabytes. Una carpeta arrastrada al panel se recuerda, así que la próxima vez sus archivos se vuelven a encontrar solos; los archivos elegidos uno a uno se vuelven a emparejar con sus metadatos por nombre, tamaño y fecha de modificación, y la barra superior ofrece buscarlos en una carpeta con un solo cuadro de diálogo en lugar de volver a pedirte trescientos archivos.
+Todo lo que escribes se guarda en este navegador. Si se cierra la pestaña, el navegador falla o se corta la conexión, al volver a abrir la herramienta recuperas la lista y todas sus descripciones. Los archivos en sí también se guardan, mientras el navegador tenga sitio para ellos, salvo que '''Keep a copy of the files in this browser''' (guardar una copia de los archivos en este navegador) esté desactivado en la configuración. Un archivo sin copia se vuelve a encontrar en este equipo: una carpeta arrastrada al panel se recuerda, así que la próxima vez sus archivos vuelven solos; los archivos elegidos uno a uno se vuelven a emparejar con sus metadatos por nombre, tamaño y fecha de modificación, y la barra superior ofrece buscarlos en una carpeta con un solo cuadro de diálogo en lugar de volver a pedirte trescientos archivos.
 
 == Ediciones ==
 
 * Una vez publicado, cada archivo recibe una leyenda en cada idioma de su descripción. La leyenda es la primera línea de la descripción, entera si cabe en los 250 caracteres que admite una leyenda, y si no, cortada donde termina su primera frase o en una coma. Una línea que solo cita un cartel o una inscripción se lee junto con la línea siguiente. El campo '''Caption''' (leyenda) muestra cada leyenda antes de publicar, y lo que escribas ahí es lo que recibe el archivo. Si la leyenda fuera a contener una plantilla que muestra algo más que texto simple, como el nombre de un elemento de Wikidata, no se crea ninguna hasta que escribas una. Una página escrita a mano, y una nueva versión de un archivo que ya está en Commons, no reciben ninguna. Las leyendas se guardan desde la misma página en la que se publicaron los archivos. Si esa página se cerró antes, o Commons las rechazó, el archivo se queda en la lista con un botón '''Save the captions''' (guardar las leyendas). Una leyenda que alguien haya añadido al archivo mientras tanto se deja como está. Como todos los datos estructurados de Commons, una leyenda se publica bajo CC0, y desde Settings se pueden desactivar las leyendas.
 * El campo '''Depicts''', debajo de las categorías, indica lo que muestra el archivo, como elementos de Wikidata. Escribe en él para buscar en Wikidata, o pulsa uno de los temas que sugieren las categorías del archivo, que nunca se añaden solos. La estrella marca el tema principal, que Commons llama prominente. Lo que representa un archivo se puede copiar a los archivos que tiene debajo, desde una casilla que empieza sin marcar porque se refiere a una sola fotografía, y los preajustes no lo llevan. Se guarda junto con las leyendas, en la misma edición, una vez publicado el archivo, también cuando las leyendas están desactivadas. Una nueva versión de un archivo que ya está en Commons conserva lo que representa, y desde Settings se puede desactivar el campo.
 * Las coordenadas escritas en el campo '''Camera location''' se escriben en el propio JPEG además de en la página del archivo, cuando la fotografía dice algo distinto o no lleva ninguna. El campo lo advierte antes de que ocurra, y no se toca nada más dentro del archivo.
+* '''Use this file as its image''' (usar este archivo como su imagen), junto a cada elemento que lista '''Nearby subjects with no image''' (temas cercanos sin imagen), pone el archivo publicado como imagen (P18) de ese elemento de Wikidata. Es una edición en Wikidata con tu nombre, que solo se hace con ese clic, y solo para una imagen, nunca para un vídeo, un sonido o un PDF.
 
 == Configuración ==
 
@@ -130,7 +146,7 @@ Todo lo que escribes se guarda en este navegador. Si se cierra la pestaña, el n
 '''Settings''' (configuración) es una columna de cuatro secciones, con otra plegada debajo:
 
 * '''Presets''' (preajustes): los preajustes, cuál de ellos es el Default, uno nuevo, y el idioma con el que empieza una descripción, que es el del preajuste Default y, si se deja vacío, sigue el idioma de tu interfaz.
-* '''Licences''' (licencias): lo que ofrece el campo '''Licence''' (licencia). Las que vienen con la herramienta puedes renombrarlas o quitarlas, la marcada como Default es la licencia que recibe un archivo nuevo y «Another template…» (otra plantilla) siempre se queda, para una licencia que no está en la lista.
+* '''Licences''' (licencias): lo que ofrece el campo '''Licence'''. Las que vienen con la herramienta puedes renombrarlas o quitarlas, la marcada como Default es la licencia que recibe un archivo nuevo y «Another template…» (otra plantilla) siempre se queda, para una licencia que no está en la lista.
 * '''Display''' (visualización): el tema, las categorías que ya usa este lote, como botones, y los temas cercanos sin imagen.
 * '''Publishing''' (publicación): el orden de publicación, quitar los archivos de la lista una vez publicados, una leyenda en cada idioma, tomada de la descripción, el campo Depicts (representa) y las descripciones en orden alfabético de idioma.
 * '''Advanced''' (avanzado), plegada: un registro continuo de todo lo que hace la herramienta, el tamaño de los trozos en que se envía un archivo, enviar los archivos en cuanto se añaden, guardar una copia de los archivos en este navegador, y la configuración y los preajustes como JSON.
@@ -145,13 +161,36 @@ Un '''Upload piece size''' (tamaño de cada trozo) de 32 MB es lo más rápido, 
 La configuración se guarda como JSON en <code>User:''you''/commons-batch-uploader-settings.json</code>, que se abre con '''Edit settings as JSON''' (editar la configuración como JSON), en '''Advanced'''.
 {{clear}}
 
+== Privacidad ==
+
+* No pregunta nada a ningún sitio que no sea de Wikimedia. Además de Commons, pregunta a Wikidata por lo que representa un archivo, y al servicio de consultas de Wikidata por '''Nearby subjects with no image''', al que envía las coordenadas del archivo cuando abres esa lista.
+* Los dos botones de mapa junto a '''Camera location''' son enlaces a Google Maps y a OpenStreetMap. A esos sitios no se les pregunta nada hasta que pulsas uno, que se abre en una pestaña nueva en las coordenadas del campo.
+* En tu navegador, una base de datos IndexedDB llamada <code>commons-batch-uploader</code> guarda la lista, lo que escribes, hasta dónde ha llegado cada archivo, las carpetas y los archivos que elegiste, si el navegador lo permite, y la copia de cada archivo que hace '''Keep a copy of the files in this browser''', que se borra en cuanto ese archivo se publica. El almacenamiento local guarda <code>cbu-intro-seen</code>, una vez que la primera pantalla ha mostrado su presentación, y <code>cbu-more-fields</code>, que recuerda si '''More fields''' quedó abierto.
+* Los archivos enviados en cuanto se añaden esperan en tu almacén temporal de subidas en Commons, que solo ves tú, hasta que se publican.
+* La [[#Configuración|configuración]] y los [[#Preajustes|preajustes]] están en <code>User:''you''/commons-batch-uploader-settings.json</code> y <code>User:''you''/commons-batch-uploader-presets.json</code>. Solo tú puedes editarlos, pero cualquiera puede leerlos, igual que su historial.
+* '''Report a problem''' (informar de un problema) publica en [[User talk:Wilfredor/commons-batch-uploader]], que cualquiera puede leer, y el registro que añade lleva los nombres de tus archivos.
+
 == Limitaciones ==
 
 La pestaña tiene que seguir abierta mientras avanza la cola. Un script de usuario no puede subir archivos en segundo plano.
 
 == Informar de un problema ==
 
-Usa '''Report a problem''' (informar de un problema), al pie de la herramienta. Publica una sección nueva en [[User talk:Wilfredor/commons-batch-uploader]], firmada por ti, con la versión de la herramienta y su registro plegados debajo. El registro lleva los nombres de tus archivos. También puedes escribir en esa página directamente, o abrir una [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues incidencia en GitLab].
+Algunos problemas tienen una respuesta rápida:
+; No aparece el enlace '''Batch upload'''
+: Solo aparece con la sesión iniciada, en la barra lateral, después de Subir archivo. En MinervaNeue está en el menú ⋮ de la página. Después de instalarlo, recarga la página con {{key press|Ctrl|Shift|R}}.
+; ''Batch upload is open in another tab. …'' (Batch upload está abierto en otra pestaña. …)
+: Solo una pestaña de este navegador lleva la cola. Sigue en esa pestaña, o ciérrala y pulsa aquí '''Reload''' (recargar). No se pierde nada.
+; ''The queue could not be opened&#58; …'' (no se pudo abrir la cola&#58; …)
+: El navegador no abrió el almacenamiento de la herramienta, casi siempre porque otra pestaña tiene abierta una versión anterior de la herramienta. Cierra las demás pestañas de Commons y recarga la página. Lo que escribiste sigue ahí.
+; ''You are no longer logged in, so the queue stopped. …'' (ya no tienes la sesión iniciada, así que la cola se detuvo. …)
+: La sesión terminó, o la pestaña tiene ahora iniciada la sesión de otra cuenta, mientras los archivos esperaban. Inicia sesión de nuevo en otra pestaña, vuelve y pulsa '''Publish'''. Los archivos siguen desde donde se detuvieron.
+; ''Waiting for this tab to be brought to the front&#58; …'' (esperando a que esta pestaña pase al frente&#58; …)
+: Una pestaña en segundo plano no puede terminar de cargar el espacio de trabajo. Haz clic en la pestaña y se carga.
+
+Para cualquier otro problema, usa '''Report a problem''', al pie de la herramienta. Publica una sección nueva en [[User talk:Wilfredor/commons-batch-uploader]], firmada por ti, con la versión de la herramienta y su registro plegados debajo. El registro lleva los nombres de tus archivos. También puedes escribir en esa página directamente, o abrir una [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues incidencia en GitLab].
+
+El script se escribe y se prueba en el [https://gitlab.wikimedia.org/wilfredor2/commons-scripts repositorio commons-scripts] de Wikimedia GitLab, con licencia MIT. La página de Commons es una copia suya que se reemplaza en cada versión, así que un cambio conviene proponerlo allí, como solicitud de fusión. [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md CONTRIBUTING.md] explica cómo. Esta página también está en inglés, francés y portugués, y una traducción a otro idioma es bienvenida como subpágina con el código del idioma, como /de, que la barra de arriba muestra entonces.
 
 == Véase también ==
 

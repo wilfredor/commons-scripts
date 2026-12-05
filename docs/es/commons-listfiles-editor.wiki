@@ -6,6 +6,8 @@
  | author = [[User:Wilfredor|Wilfredor]]
  | status = Mantenido
  | released = 2026-08-24
+ | browsers = Todos aquellos en los que Commons ejecuta sus propios scripts
+ | skins = Vector 2022, Vector 2010, MonoBook, Timeless y MinervaNeue
  | mainsource = User:Wilfredor/commons-listfiles-editor.js
  | source = [[User:Wilfredor/commons-listfiles-editor.js]]
  | screenshot = File:ListFiles editor user script on Wikimedia Commons, form under a row.png
@@ -29,7 +31,23 @@ importScript('User:Wilfredor/commons-listfiles-editor.js');
 
 Para desinstalarlo, borra la línea y recarga la página.
 
+Necesita:
+* Una cuenta, con la sesión iniciada. El script no hace nada para quien lee sin haber iniciado sesión.
+* El permiso de [[Commons:File renaming|renombrador de archivos]], para renombrar. Sin él, el formulario no tiene el campo '''Name''' (nombre), y describir y categorizar funcionan igual.
+* El sitio de escritorio, con una de las apariencias en que se probó el 5 de diciembre de 2026: Vector 2022, Vector 2010, MonoBook, Timeless o MinervaNeue.
+
+Una vez instalado, la consola del navegador, que se abre con {{key press|F12}}, dice ''[listfiles-editor] build …, ready'' en [[Special:ListFiles]], cuando muestra una tabla de archivos.
+
 == Uso ==
+
+=== Inicio rápido ===
+
+# Abre [[Special:MyUploads]], que muestra los archivos que subiste.
+# Pulsa el lápiz junto al nombre de un archivo. Se abre un formulario debajo de su fila, con las descripciones y las categorías del archivo, y su nombre si tienes permiso para renombrar archivos.
+# Cambia lo que haga falta y pulsa '''Save''' (guardar). Un aviso dice ''Saved'' (guardado) y el nombre del archivo.
+# Para añadir una categoría a varios archivos, marca sus casillas, elige la categoría en la barra encima de la tabla y pulsa '''Add to the ticked files''' (añadir a los archivos marcados).
+
+=== En la lista de archivos ===
 
 * Un '''lápiz''' en cada fila. Abre debajo de esa fila un formulario con el '''nombre''' del archivo, sus '''descripciones''' y sus '''categorías''', leídos de la propia página del archivo. El nombre solo aparece si tienes permiso para renombrar archivos.
 * '''Una línea por idioma''' en ese formulario. La página de un archivo puede describirlo en tantos idiomas como quiera, así que el formulario muestra todas las descripciones que tiene, el campo del idioma completa el código mientras lo escribes y ''Add a description'' (añadir una descripción) le da al archivo una más.
@@ -45,13 +63,32 @@ Para renombrar hace falta el permiso de [[Commons:File renaming|renombrador de a
 
 Cada guardado comprueba la revisión que leyó, así que si otra persona edita la página mientras el formulario está abierto, el guardado se rechaza en lugar de sobrescribir su edición.
 
+== Privacidad ==
+
+* No pregunta nada a ningún sitio que no sea Commons.
+* No guarda nada en tu navegador ni en tus preferencias, y no escribe ninguna página propia.
+
 == Limitaciones ==
 
 La columna ''Descripción'' de esa tabla es el '''comentario de subida''', el resumen que se escribió al enviar el archivo. MediaWiki lo guarda en la tabla de imágenes y nada puede editarlo. La descripción que escribe este script es la de la página del archivo, dentro de <code>{{tl|Information}}</code>, que es la que ven los lectores.
 
 == Informar de un problema ==
 
-Informa de un problema en [[User talk:Wilfredor|mi página de discusión]] o como una [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues incidencia en GitLab]. Di en qué página estabas, qué hiciste, qué esperabas y qué pasó en su lugar. Si la consola del navegador, que se abre con {{key press|F12}}, muestra un error o la versión del script, inclúyelos también.
+Algunos problemas tienen una respuesta rápida:
+; No hay lápiz en las filas
+: Los lápices y las casillas solo aparecen con la sesión iniciada, en [[Special:ListFiles]]. Después de instalarlo, recarga la página con {{key press|Ctrl|Shift|R}}.
+; El formulario no tiene el campo '''Name'''
+: Solo una cuenta con el permiso de renombrador de archivos puede renombrar, así que solo esa cuenta recibe el campo. Las descripciones y las categorías funcionan sin él.
+; ''The first template on this page has no description parameter, so there is nowhere here to write one. …'' (la primera plantilla de esta página no tiene parámetro de descripción, así que aquí no hay dónde escribirla. …)
+: La descripción va en el parámetro <code>description</code> de la primera plantilla de la página, como en {{tl|Information}}. Si esa plantilla no tiene ese parámetro, o si otra plantilla va antes, añade la descripción en el editor.
+; ''Failed&#58; editconflict, …'' (falló&#58; editconflict, …)
+: Alguien editó la página del archivo mientras el formulario estaba abierto, y no se guardó nada. Copia lo que escribiste, recarga la página y vuelve a abrir el formulario.
+; El navegador pregunta antes de salir de la página
+: Algunos formularios tienen cambios sin guardar. Guárdalos antes, con '''Save''' en cada formulario, o con el botón de la barra encima de la tabla que guarda todos los archivos editados.
+
+Informa de cualquier otro problema en [[User talk:Wilfredor|mi página de discusión]] o como una [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues incidencia en GitLab]. Di en qué página estabas, qué hiciste, qué esperabas y qué pasó en su lugar. Si la consola del navegador, que se abre con {{key press|F12}}, muestra un error o la versión del script, inclúyelos también.
+
+El script se escribe y se prueba en el [https://gitlab.wikimedia.org/wilfredor2/commons-scripts repositorio commons-scripts] de Wikimedia GitLab, con licencia MIT. La página de Commons es una copia suya que se reemplaza en cada versión, así que un cambio conviene proponerlo allí, como solicitud de fusión. [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md CONTRIBUTING.md] explica cómo. Esta página también está en inglés, francés y portugués, y una traducción a otro idioma es bienvenida como subpágina con el código del idioma, como /de, que la barra de arriba muestra entonces.
 
 == Véase también ==
 

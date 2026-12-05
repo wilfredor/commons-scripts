@@ -6,6 +6,8 @@
  | author = [[User:Wilfredor|Wilfredor]]
  | status = Maintenu
  | released = 2026-09-04
+ | browsers = Tous ceux dans lesquels Commons exécute ses propres scripts
+ | skins = Vector 2022, Vector 2010, MonoBook, Timeless et MinervaNeue
  | mainsource = User:Wilfredor/commons-subcat-overlap.js
  | source = [[User:Wilfredor/commons-subcat-overlap.js]]
  | screenshot = File:Subcategory overlap user script on Wikimedia Commons, marks on a category page.png
@@ -29,19 +31,31 @@ importScript('User:Wilfredor/commons-subcat-overlap.js');
 
 Pour le désinstaller, supprimez la ligne et rechargez la page.
 
+Il faut :
+* Aucun droit. Il ne fait que lire.
+* Le site pour ordinateur, avec l'un des habillages avec lesquels il a été essayé le 5 décembre 2026 : Vector 2022, Vector 2010, MonoBook, Timeless ou MinervaNeue.
+
+Une fois installé, la console du navigateur, qui s'ouvre avec {{key press|F12}}, affiche ''[subcat-overlap] build …, ready'' sur chaque page de catégorie.
+
 == Utilisation ==
+
+=== Démarrage rapide ===
+
+# Ouvrez une catégorie qui contient des fichiers et des sous-catégories.
+# Attendez que disparaisse la barre animée au début de la ligne placée au-dessus des fichiers, sous le titre ''Médias dans la catégorie''. La ligne indique alors combien des fichiers de la page se trouvent aussi dans une catégorie plus bas, et combien de ceux-là rien n'explique. Sur une catégorie qui a plus de cent sous-catégories, cliquez d'abord sur '''read it anyway''' (la lire quand même) dans cette ligne.
+# Regardez les vignettes. Une vignette marquée indique dans quelle sous-catégorie le fichier se trouve aussi, ou dans combien, et sa bordure le classe : pâle quand quelque chose l'explique, ambre quand rien ne l'explique encore, et rouge quand cette catégorie était là en premier et que le fichier a été classé plus bas ensuite.
+# Quand plus de 25 fichiers restent en ambre, la ligne propose '''read the history of the''' ''n'' '''files left''' (lire l'historique des ''n'' fichiers restants). Cliquez dessus pour lire leurs historiques, ce qui rend certains d'entre eux pâles ou rouges. Quand il en reste 25 ou moins, il les lit de lui-même.
+# Ouvrez un fichier à bordure ambre ou rouge et décidez s'il a sa place dans les deux catégories. Le script ne change rien.
+
+=== Sur une page de catégorie ===
 
 * '''Aucun bouton à presser.''' La page est lue dès son ouverture et les marques sont là dès votre arrivée. Une catégorie qui a plus de cent sous-catégories attend au contraire, et la lecture se lance d'un clic sur un mot de la ligne, car le coût augmente avec la largeur de l'arborescence.
 * '''Une ligne''' juste au-dessus des fichiers, sous le titre ''Médias dans la catégorie'', avec une barre qui s'anime pendant la lecture. Le script regarde un niveau plus bas, là où se trouve presque tout le recouvrement.
 * '''Il lit les fichiers que la page affiche.''' Une catégorie de neuf mille fichiers s'affiche par pages de deux cents, et chaque page est lue à son ouverture. Chaque résultat est donc sous vos yeux, et non sur une page où vous n'êtes pas.
 * La ligne indique combien de fichiers ont été lus, combien se trouvent aussi plus bas, et combien de ceux-là rien n'explique. Tout le reste est sur les vignettes.
 * La réponse est écrite '''sur les vignettes mêmes de la page de catégorie'''. La place d'une photographie dans les deux catégories dépend de ce qu'elle montre, le résultat doit donc vous parvenir là où se trouve l'image. Une vignette marquée indique où le fichier se trouve aussi, soit une sous-catégorie nommée directement, soit un nombre qui s'ouvre sur la liste, et pourquoi il a été interprété ainsi. Il n'y a de liste de résultats nulle part, car une liste à côté des vignettes répéterait les mêmes résultats avec un défilement entre les deux.
-* Une étiquette sur les groupes dont la sous-catégorie porte {{tl|Non-diffusing subcategory}}, qui dit explicitement que son contenu se trouve aussi dans la catégorie parente, et une étiquette sur les groupes qui ne contiennent qu'un seul fichier.
+* Une note sur un fichier qui ne se trouve plus bas que dans une seule sous-catégorie, quand celle-ci porte {{tl|Non-diffusing subcategory}}, qui dit explicitement que son contenu se trouve aussi dans la catégorie parente.
 * '''Le nombre d'endroits où chaque fichier se trouve plus bas''', sur le fichier lui-même. Une photographie présente dans cinq sous-catégories est presque toujours une vue d'ensemble, une rue avec cinq bâtiments ou un groupe de cinq personnes, alors que pour une photographie présente dans une seule, c'est peut-être la catégorie parente qui n'a plus rien à dire.
-
-=== Groupes ===
-
-Les résultats sont regroupés selon la relation entre les deux catégories au lieu d'être listés fichier par fichier. Une sous-catégorie consacrée à un bâtiment de la même rue produit des dizaines de résultats qui sont tous le même résultat, et les lire un à un noie les rares qui ne le sont pas. C'est la relation qui ne concerne qu'un seul fichier qui mérite qu'on s'y arrête.
 
 === Lecture des marques ===
 
@@ -49,11 +63,11 @@ L'arborescence des catégories peut dire qu'un fichier est dans une catégorie e
 
 Deux de ces explications sont fournies avec la lecture. Un fichier qui se trouve plus bas à plusieurs endroits à la fois est presque toujours une vue d'ensemble, une rue avec cinq bâtiments ou un groupe de cinq personnes. Un fichier dont le nom même porte le sujet de cette catégorie est un fichier consacré à cette catégorie.
 
-La troisième explication est proposée plutôt que lancée d'office, sur les fichiers qui restent, car elle coûte une requête par fichier. Elle lit leur historique et cherche si cette catégorie a été ajoutée dans la même modification que celle du dessous, si elle a été ajoutée après, ou si elle était là en premier et que le fichier a été classé plus bas ensuite. Seul ce dernier cas ressemble à un oubli, et c'est lui qui reçoit une bordure à part. Un fichier pour lequel quelqu'un a pris une décision ne se signale plus ; un fichier dont l'historique ne dit rien garde la bordure qu'il avait.
+La troisième explication coûte une requête par fichier : elle n'est donc lancée d'office sur les fichiers qui restent que lorsqu'ils sont 25 ou moins, et sinon elle est proposée dans la ligne. Elle lit leur historique et cherche si cette catégorie a été ajoutée dans la même modification que celle du dessous, si elle a été ajoutée après, ou si elle était là en premier et que le fichier a été classé plus bas ensuite. Seul ce dernier cas ressemble à un oubli, et c'est lui qui reçoit une bordure à part. Un fichier pour lequel quelqu'un a pris une décision ne se signale plus ; un fichier dont l'historique ne dit rien garde la bordure qu'il avait.
 
-'''Tout tient dans les bordures.''' Une bordure pâle signifie que quelque chose explique ce fichier, ambre que rien ne l'explique encore, rouge que cette catégorie était là en premier et que le fichier a été classé plus bas ensuite. Au survol, l'explication s'affiche en toutes lettres.
+'''Tout tient dans les bordures.''' Une bordure pâle signifie que quelque chose explique ce fichier, ambre que rien ne l'explique encore, rouge que cette catégorie était là en premier et que le fichier a été classé plus bas ensuite. Une fois l'historique d'un fichier lu, le survol de ce fichier dit en toutes lettres ce que cet historique a montré.
 
-La règle de surcatégorisation exempte elle-même les catégories marquées {{tl|User category}}, et le panneau l'indique au lieu de lister des résultats.
+La règle de surcatégorisation exempte elle-même les catégories marquées {{tl|User category}}, et la ligne l'indique avant ses résultats.
 
 Rien de tout cela n'est un verdict. Chaque marque indique pourquoi le fichier a été interprété ainsi, et quand rien n'explique un fichier, l'outil n'en dit rien au lieu de le déclarer fautif.
 
@@ -64,17 +78,35 @@ Deux lignes dans [[Special:MyPage/common.js]] changent ce qu'il fait de lui-mêm
 * Avec <code>window.commonsSubcatOverlapAuto = false;</code>, toutes les catégories attendent un clic sur le mot de la ligne, et pas seulement celles qui ont plus de cent sous-catégories.
 * <code>window.commonsSubcatOverlapDepth = 2;</code> regarde deux niveaux plus bas au lieu d'un.
 
+== Confidentialité ==
+
+* Il n'interroge aucun site en dehors de ceux de Wikimedia.
+* Il ne garde rien dans votre navigateur ni dans vos préférences, et n'écrit aucune page du wiki.
+* Les deux lignes des paramètres, si vous les ajoutez, sont dans votre common.js, une page du wiki que tout le monde peut lire.
+
 == Limites ==
 
 Il '''ne modifie jamais rien'''. Aucune page n'est écrite, aucune catégorie de maintenance n'est ajoutée, aucune page de tâches en attente n'est créée et rien n'est mis en file pour qui que ce soit. Le résultat vit dans l'onglet du navigateur et disparaît avec lui.
 
 C'est voulu. Qu'un fichier soit à la fois dans une catégorie et plus bas décrit l'arborescence, ce n'est pas une faute. Une photographie peut avoir sa place à la fois dans une rue et dans un bâtiment de cette rue, et une photo de groupe à la fois dans la catégorie du groupe et dans celle d'une des personnes qui en font partie. Savoir si un fichier donné est redondant dépend de ce qu'il montre, et cela ne figure pas dans l'arborescence des catégories.
 
-Une arborescence très large n'est pas lue jusqu'au bout. La lecture s'arrête à 300 catégories et 5000 fichiers, et le panneau le signale quand cela arrive, car une réponse tronquée qui a l'air complète est pire que pas de réponse du tout.
+Une arborescence très large n'est pas lue jusqu'au bout. La lecture s'arrête à 300 catégories, et la ligne le signale quand cela arrive, car une réponse tronquée qui a l'air complète est pire que pas de réponse du tout.
 
 == Signaler un problème ==
 
-Signalez un problème sur [[User talk:Wilfredor|ma page de discussion]] ou dans un [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues ticket sur GitLab]. Indiquez la page où vous étiez, ce que vous avez fait, ce que vous attendiez et ce qui s'est passé à la place. Si la console du navigateur, qui s'ouvre avec {{key press|F12}}, affiche une erreur ou la version du script, joignez-les aussi.
+Certains problèmes ont une réponse rapide :
+; Il n'y a pas de ligne au-dessus des fichiers
+: Elle n'apparaît que sur une page de catégorie qu'on lit, pas qu'on modifie, et reste vide sur une catégorie sans sous-catégories. Après l'installation, rechargez la page avec {{key press|Ctrl|Maj|R}}.
+; ''… subcategories below this one, which is more than is read on sight.'' (… sous-catégories sous celle-ci, plus que ce qui est lu d'office)
+: La catégorie a plus de cent sous-catégories, donc la lecture attend que vous la demandiez. Cliquez sur '''read it anyway''', au bout de la ligne.
+; ''Stopped part way.'' (arrêté en cours de route)
+: Vous avez cliqué sur '''stop''' (arrêter), donc les nombres et les marques ne couvrent que ce qui avait été lu jusque-là. Rechargez la page pour tout lire.
+; ''The wiki refused a request&#58; …'' (le wiki a refusé une requête)
+: Une des requêtes à Commons a échoué, pour la raison qui suit les deux-points, et la lecture s'est arrêtée. Rechargez la page pour la relancer.
+
+Signalez tout autre problème sur [[User talk:Wilfredor|ma page de discussion]] ou dans un [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues ticket sur GitLab]. Indiquez la page où vous étiez, ce que vous avez fait, ce que vous attendiez et ce qui s'est passé à la place. Si la console du navigateur, qui s'ouvre avec {{key press|F12}}, affiche une erreur ou la version du script, joignez-les aussi.
+
+Le script est écrit et testé dans le [https://gitlab.wikimedia.org/wilfredor2/commons-scripts dépôt commons-scripts] sur Wikimedia GitLab, sous licence MIT. La page sur Commons en est une copie, remplacée à chaque version : une modification se propose donc de préférence là-bas, comme demande de fusion. [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md CONTRIBUTING.md] explique comment. Cette page existe aussi en anglais, en espagnol et en portugais, et une traduction dans une autre langue est la bienvenue, en sous-page nommée d'après le code de la langue, comme /de, que la barre du haut affiche alors.
 
 == Voir aussi ==
 

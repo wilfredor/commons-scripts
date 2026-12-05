@@ -7,7 +7,7 @@
  | status = Maintenu
  | released = 2026-12-05
  | browsers = Tous ceux dans lesquels Commons exécute ses propres scripts
- | skins = Vector 2022, Vector 2010, MonoBook et Timeless, pas MinervaNeue
+ | skins = Vector 2022, Vector 2010, MonoBook, Timeless et MinervaNeue
  | mainsource = User:Wilfredor/commons-licence-review.js
  | source = [[User:Wilfredor/commons-licence-review.js]]
  | screenshot = File:Licence review user script on Wikimedia Commons, panel on a review queue.png
@@ -35,7 +35,7 @@ Pour le désinstaller, supprimez la ligne et rechargez la page.
 Il faut :
 * Un compte, connecté. Le script ne fait rien pour un lecteur qui ne l'est pas.
 * Le droit de vérificateur de licences, ou celui d'administrateur, pour signer. Sans l'un ou l'autre, les fiches montrent la même chose, mais sans le bouton '''Sign review'''. Le droit se demande sur [[Commons:License review/Requests]].
-* Le site pour ordinateur. Il a été essayé le 5 décembre 2026 avec Vector 2022, Vector 2010, MonoBook et Timeless. Avec MinervaNeue, l'habillage du site mobile, le lien '''Review licences''' n'apparaît pas.
+* Le site pour ordinateur, avec l'un des habillages avec lesquels il a été essayé le 5 décembre 2026 : Vector 2022, Vector 2010, MonoBook, Timeless ou MinervaNeue. Avec MinervaNeue, le lien '''Review licences''' (vérifier les licences) se trouve dans le menu ⋮ de la page.
 
 Une fois installé, la console du navigateur, qui s'ouvre avec {{key press|F12}}, affiche ''[licence-review] build …, ready'' sur chaque page de catégorie et de fichier.
 
@@ -44,14 +44,14 @@ Une fois installé, la console du navigateur, qui s'ouvre avec {{key press|F12}}
 === Démarrage rapide ===
 
 # Ouvrez une catégorie de la file, comme [[:Category:License review needed]].
-# Cliquez sur '''Review licences''' (vérifier les licences), à côté du titre. Les vingt premiers fichiers s'affichent en fiches.
+# Cliquez sur '''Review licences''', à côté du titre. Les vingt premiers fichiers s'affichent en fiches.
 # Sur une fiche, lisez la licence que donne la page. Ouvrez ensuite la source, ou sa copie archivée quand la source a disparu, et vérifiez qu'elle donne cette licence, ou qu'elle la donnait quand le fichier a été téléversé.
 # Si c'est le cas et que rien n'est en rouge sur la fiche, cliquez sur '''Sign review'''. Sinon, cliquez sur '''Open in the editor''' (ouvrir dans l'éditeur) et refusez la vérification là-bas, avec le gadget LicenseReview. '''Skip''' (passer) laisse un fichier pour plus tard.
 # Au pied du panneau, '''Read 20 more''' (lire 20 de plus) lit les fichiers suivants.
 
 === Sur une page de catégorie ===
 
-Dans une catégorie de la file de vérification, comme [[:Category:License review needed]], [[:Category:YouTube review needed]] ou [[:Category:INaturalist images needing human review]], '''Review licences''' (vérifier les licences), à côté du titre ou dans le menu Outils, ouvre un panneau en haut de la page. Il lit les fichiers vingt par vingt, dans l'ordre de la page de la catégorie et à partir de là où commence la page, et '''Read 20 more''' (lire 20 de plus) lit les suivants. La ligne du haut compte les fichiers lus : ceux que vous pouvez signer sur place, ceux qui vont à l'éditeur, ceux qui attendent un bot et ceux qui sont déjà vérifiés. À côté, '''Look up the sources''' (interroger les sources) active ou désactive les [[#Requêtes externes|requêtes externes]].
+Dans une catégorie de la file de vérification, comme [[:Category:License review needed]], [[:Category:YouTube review needed]] ou [[:Category:INaturalist images needing human review]], '''Review licences''', à côté du titre ou dans le menu Outils, ouvre un panneau en haut de la page. Il lit les fichiers vingt par vingt, dans l'ordre de la page de la catégorie et à partir de là où commence la page, et '''Read 20 more''' (lire 20 de plus) lit les suivants. La ligne du haut compte les fichiers lus : ceux que vous pouvez signer sur place, ceux qui vont à l'éditeur, ceux qui attendent un bot et ceux qui sont déjà vérifiés. À côté, '''Look up the sources''' (interroger les sources) active ou désactive les [[#Requêtes externes|requêtes externes]].
 
 Chaque fichier a une fiche avec :
 * sa vignette et son nom, qui ouvrent la page du fichier dans un nouvel onglet ;
@@ -179,14 +179,13 @@ Une note apparaît sur la fiche de son fichier, avec un bord vert pour <code>pas
 * Sans clé, il n'interroge ni l'API de données de YouTube ni Flickr.
 * Il ne refuse pas de vérifications et n'appose pas de modèles sur les fichiers.
 * Il lit vingt fichiers à la fois : une grande catégorie se lit lot par lot.
-* Il ne fonctionne pas avec MinervaNeue, l'habillage du site mobile.
-* Ses libellés sont en anglais. Cette page existe aussi en anglais, en espagnol et en portugais, et une traduction dans une autre langue est la bienvenue, en sous-page nommée d'après le code de la langue, comme /de, que la barre du haut affiche alors.
+* Ses libellés sont en anglais.
 
 == Signaler un problème ==
 
 Certains problèmes ont une réponse rapide :
 ; '''Review licences''' n'apparaît pas
-: Il n'apparaît qu'aux utilisateurs connectés, sur une catégorie dont le nom dit que c'est une file de vérification, parce qu'il contient ''license review'', ''review needed'' ou ''needing human review'', et seulement quand on lit la page, pas quand on la modifie. Après l'installation, rechargez la page avec {{key press|Ctrl|Shift|R}}.
+: Il n'apparaît qu'aux utilisateurs connectés, sur une catégorie dont le nom dit que c'est une file de vérification, parce qu'il contient ''license review'', ''review needed'' ou ''needing human review'', et seulement quand on lit la page, pas quand on la modifie. Après l'installation, rechargez la page avec {{key press|Ctrl|Shift|R}}. Avec MinervaNeue, il se trouve dans le menu ⋮ de la page.
 ; '''Sign review''' reste grisé
 : Il s'active dès que vous ouvrez un des liens de la fiche vers la source ou sa copie archivée, à condition que les champs de la vérification soient remplis. Une requête externe qui trouve une raison d'arrêter le désactive de nouveau.
 ; Il n'y a pas de bouton '''Sign review'''
@@ -200,7 +199,7 @@ Certains problèmes ont une réponse rapide :
 
 Signalez tout autre problème sur [[User talk:Wilfredor|ma page de discussion]] ou dans un [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues ticket sur GitLab]. Indiquez la page où vous étiez, ce que vous avez fait, ce que vous attendiez et ce qui s'est passé à la place. Si la console du navigateur, qui s'ouvre avec {{key press|F12}}, affiche une erreur ou la version du script, joignez-les aussi.
 
-Le script est écrit et testé dans le [https://gitlab.wikimedia.org/wilfredor2/commons-scripts dépôt commons-scripts] sur Wikimedia GitLab, sous licence MIT. La page sur Commons en est une copie, remplacée à chaque version : une modification se propose donc de préférence là-bas, comme demande de fusion. [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md CONTRIBUTING.md] explique comment.
+Le script est écrit et testé dans le [https://gitlab.wikimedia.org/wilfredor2/commons-scripts dépôt commons-scripts] sur Wikimedia GitLab, sous licence MIT. La page sur Commons en est une copie, remplacée à chaque version : une modification se propose donc de préférence là-bas, comme demande de fusion. [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md CONTRIBUTING.md] explique comment. Cette page existe aussi en anglais, en espagnol et en portugais, et une traduction dans une autre langue est la bienvenue, en sous-page nommée d'après le code de la langue, comme /de, que la barre du haut affiche alors.
 
 == Voir aussi ==
 

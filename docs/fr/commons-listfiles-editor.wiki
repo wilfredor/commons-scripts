@@ -6,6 +6,8 @@
  | author = [[User:Wilfredor|Wilfredor]]
  | status = Maintenu
  | released = 2026-08-24
+ | browsers = Tous ceux dans lesquels Commons exécute ses propres scripts
+ | skins = Vector 2022, Vector 2010, MonoBook, Timeless et MinervaNeue
  | mainsource = User:Wilfredor/commons-listfiles-editor.js
  | source = [[User:Wilfredor/commons-listfiles-editor.js]]
  | screenshot = File:ListFiles editor user script on Wikimedia Commons, form under a row.png
@@ -29,7 +31,23 @@ importScript('User:Wilfredor/commons-listfiles-editor.js');
 
 Pour le désinstaller, supprimez la ligne et rechargez la page.
 
+Il faut :
+* Un compte, connecté. Le script ne fait rien pour un lecteur qui ne l'est pas.
+* Le droit de [[Commons:File renaming|renommeur de fichiers]], pour renommer. Sans lui, le formulaire n'a pas de champ '''Name''' (nom), et décrire et catégoriser fonctionnent de la même façon.
+* Le site pour ordinateur, avec l'un des habillages avec lesquels il a été essayé le 5 décembre 2026 : Vector 2022, Vector 2010, MonoBook, Timeless ou MinervaNeue.
+
+Une fois installé, la console du navigateur, qui s'ouvre avec {{key press|F12}}, affiche ''[listfiles-editor] build …, ready'' sur [[Special:ListFiles]], quand la page affiche un tableau de fichiers.
+
 == Utilisation ==
+
+=== Démarrage rapide ===
+
+# Ouvrez [[Special:MyUploads]], qui liste les fichiers que vous avez téléversés.
+# Cliquez sur le crayon à côté du nom d'un fichier. Un formulaire s'ouvre sous sa ligne, avec les descriptions et les catégories du fichier, et son nom si vous avez le droit de renommer des fichiers.
+# Changez ce qu'il faut et appuyez sur '''Save''' (enregistrer). Une notification affiche ''Saved'' (enregistré) et le nom du fichier.
+# Pour ajouter une catégorie à plusieurs fichiers, cochez leurs cases, choisissez la catégorie dans la barre au-dessus du tableau et appuyez sur '''Add to the ticked files''' (ajouter aux fichiers cochés).
+
+=== Dans la liste des fichiers ===
 
 * Un '''crayon''' sur chaque ligne. Il ouvre sous cette ligne un formulaire avec le '''nom''' du fichier, ses '''descriptions''' et ses '''catégories''', lus sur la page du fichier elle-même. Le nom n'y figure que si vous avez le droit de renommer des fichiers.
 * '''Une ligne par langue''' dans ce formulaire. La page d'un fichier peut le décrire dans autant de langues qu'elle le veut ; le formulaire les affiche donc toutes, le champ de langue complète le code au fil de la saisie, et ''Add a description'' (ajouter une description) en donne une de plus au fichier.
@@ -45,13 +63,32 @@ Le renommage exige le droit de [[Commons:File renaming|renommeur de fichiers]], 
 
 Chaque enregistrement vérifie la version qu'il a lue. Si quelqu'un d'autre a modifié la page pendant que le formulaire était ouvert, l'enregistrement est refusé au lieu d'écraser sa modification.
 
+== Confidentialité ==
+
+* Il n'interroge aucun site en dehors de Commons.
+* Il ne garde rien dans votre navigateur ni dans vos préférences, et n'écrit aucune page à lui.
+
 == Limites ==
 
 La colonne ''Description'' de ce tableau est le '''commentaire de téléversement''', le résumé saisi lors de l'envoi du fichier. MediaWiki le conserve dans la table « image » et rien ne permet de le modifier. La description qu'écrit ce script est celle de la page du fichier, dans <code>{{tl|Information}}</code>, celle que voient les lecteurs.
 
 == Signaler un problème ==
 
-Signalez un problème sur [[User talk:Wilfredor|ma page de discussion]] ou dans un [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues ticket sur GitLab]. Indiquez la page où vous étiez, ce que vous avez fait, ce que vous attendiez et ce qui s'est passé à la place. Si la console du navigateur, qui s'ouvre avec {{key press|F12}}, affiche une erreur ou la version du script, joignez-les aussi.
+Certains problèmes ont une réponse rapide :
+; Il n'y a pas de crayon sur les lignes
+: Les crayons et les cases n'apparaissent qu'aux utilisateurs connectés, sur [[Special:ListFiles]]. Après l'installation, rechargez la page avec {{key press|Ctrl|Maj|R}}.
+; Le formulaire n'a pas de champ '''Name'''
+: Seul un compte qui a le droit de renommeur de fichiers peut renommer, si bien que lui seul reçoit ce champ. Les descriptions et les catégories fonctionnent sans lui.
+; ''The first template on this page has no description parameter, so there is nowhere here to write one. …'' (le premier modèle de cette page n'a pas de paramètre de description, il n'y a donc nulle part où en écrire une ici. …)
+: La description va dans le paramètre <code>description</code> du premier modèle de la page, comme dans {{tl|Information}}. Quand ce modèle n'a pas ce paramètre, ou qu'un autre modèle vient avant lui, ajoutez la description dans l'éditeur.
+; ''Failed&#58; editconflict, …'' (échec &#58; editconflict, …)
+: Quelqu'un a modifié la page du fichier pendant que le formulaire était ouvert, et rien n'a été enregistré. Copiez ce que vous avez saisi, rechargez la page et rouvrez le formulaire.
+; Le navigateur demande une confirmation avant de quitter la page
+: Des formulaires contiennent des changements non enregistrés. Enregistrez-les d'abord, avec '''Save''' dans chaque formulaire, ou avec le bouton de la barre au-dessus du tableau qui enregistre tous les fichiers modifiés.
+
+Signalez tout autre problème sur [[User talk:Wilfredor|ma page de discussion]] ou dans un [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues ticket sur GitLab]. Indiquez la page où vous étiez, ce que vous avez fait, ce que vous attendiez et ce qui s'est passé à la place. Si la console du navigateur, qui s'ouvre avec {{key press|F12}}, affiche une erreur ou la version du script, joignez-les aussi.
+
+Le script est écrit et testé dans le [https://gitlab.wikimedia.org/wilfredor2/commons-scripts dépôt commons-scripts] sur Wikimedia GitLab, sous licence MIT. La page sur Commons en est une copie, remplacée à chaque version : une modification se propose donc de préférence là-bas, comme demande de fusion. [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md CONTRIBUTING.md] explique comment. Cette page existe aussi en anglais, en espagnol et en portugais, et une traduction dans une autre langue est la bienvenue, en sous-page nommée d'après le code de la langue, comme /de, que la barre du haut affiche alors.
 
 == Voir aussi ==
 

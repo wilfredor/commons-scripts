@@ -5,12 +5,14 @@
  | desc = Évaluer les candidates aux images de qualité depuis la liste des candidates
  | author = [[User:Wilfredor|Wilfredor]]
  | status = Remplacé par le gadget du site
+ | browsers = Tous ceux dans lesquels Commons exécute ses propres scripts
+ | skins = Vector 2022, Vector 2010, MonoBook, Timeless et MinervaNeue
  | mainsource = User:Wilfredor/QICvote.js
  | source = [[User:Wilfredor/QICvote.js]]
 }}
 ''Cette page est une traduction de [[User:Wilfredor/QICvote|la documentation en anglais]], qui fait référence.''
 
-'''QICvote''' ajoute une barre d'évaluation à [[Commons:Quality images candidates/candidate list]]. Elle comprend, à côté de chaque candidate, un sélecteur promouvoir / refuser / discuter, un filtre pour n'afficher qu'un type de proposition, un bouton pour masquer les descriptions, et un unique bouton '''Confirm reviews''' (confirmer les évaluations) qui enregistre toutes les décisions en une seule passe, section par section.
+'''QICvote''' ajoute une barre d'évaluation à [[Commons:Quality images candidates/candidate list]]. Elle comprend, à côté de chaque candidate, un sélecteur promouvoir / refuser / discuter, un filtre pour n'afficher qu'un type de proposition, un bouton pour masquer les descriptions, et un unique bouton '''Confirm reviews''' (confirmer les évaluations) qui enregistre toutes les décisions en une seule modification de la liste.
 
 La version maintenue de ce script est le gadget du site [[MediaWiki:Gadget-QICvote.js]], que vous pouvez activer dans [[Special:Preferences#mw-prefsection-gadgets|l'onglet Gadgets de vos préférences]], sans rien installer. Cette page de l'espace utilisateur est une copie plus ancienne et divergente, conservée pour référence. Utilisez plutôt le gadget.
 
@@ -24,9 +26,20 @@ importScript('User:Wilfredor/QICvote.js');
 
 Pour le désinstaller, supprimez la ligne et rechargez la page.
 
+Il faut :
+* Le site pour ordinateur, avec l'un des habillages avec lesquels il a été essayé le 5 décembre 2026 : Vector 2022, Vector 2010, MonoBook, Timeless ou MinervaNeue.
+
+== Confidentialité ==
+
+* Il n'interroge aucun site en dehors de ceux de Wikimedia.
+* Il ne garde rien dans votre navigateur.
+* '''Confirm reviews''' enregistre vos évaluations sur [[Commons:Quality images candidates/candidate list]], signées de votre nom, où tout le monde peut les lire.
+
 == Signaler un problème ==
 
-Cette copie n'est plus modifiée. Signalez un problème du gadget sur [[MediaWiki talk:Gadget-QICvote.js|sa page de discussion]].
+Cette copie n'est plus modifiée. Signalez un problème du gadget sur [[MediaWiki talk:Gadget-QICvote.js]].
+
+Le code de cette copie n'est que sur [[User:Wilfredor/QICvote.js]]. Cette page existe aussi en anglais, en espagnol et en portugais, et une traduction dans une autre langue est la bienvenue, en sous-page nommée d'après le code de la langue, comme /de, que la barre du haut affiche alors.
 
 == Voir aussi ==
 

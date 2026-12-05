@@ -5,6 +5,8 @@
  | author = [[User:Wilfredor|Wilfredor]]
  | status = Maintained
  | released = 2026-05-23
+ | browsers = All those in which Commons runs its own scripts
+ | skins = Vector 2022, Vector legacy, MonoBook, Timeless and MinervaNeue
  | mainsource = User:Wilfredor/fpc-archiver.js
  | source = [[User:Wilfredor/fpc-archiver.js]]
  | screenshot = File:FPC archiver user script on Wikimedia Commons, toolbar.jpg
@@ -12,7 +14,7 @@
  | screenshotalt = The archiver bar at the top of a candidate page, with the Auto-close ready button, the Dry-run box and the list of under-reviewed nominations, folded
  | screenshot-caption = The archiver bar on a candidate page: how many nominations are ready to close, a warning for under reviewed nominations, and the dry run switch, which is on by default.
 }}
-'''fpc-archiver''' is a user script for [[Commons:Featured picture candidates|Featured picture candidates]] (FPC) participants and reviewers. It adds a '''Close…''' button to every nomination heading and, after the result template is written, runs the full nine-step '''parking procedure''' (the work [[User:FPCBot|FPCBot]] does on its runs, three times a day) ''in the same browser session as the close''. Every step reads first and skips if already done, so coexistence with FPCBot is safe and produces no duplicate edits. Beyond the close workflow it checks every vote against the voting rules, flags nominators over the two-nomination limit (rule 11), and lists the open nominations that risk failing for want of reviews.
+'''fpc-archiver''' is a user script for [[Commons:Featured picture candidates|Featured picture candidates]] (FPC) participants and reviewers. It adds a '''Close…''' button to the heading of every nomination that is ready to close and, after the result template is written, runs the full '''parking procedure''' (the work [[User:FPCBot|FPCBot]] does on its runs, three times a day) ''in the same browser session as the close''. Every step reads first and skips if already done, so coexistence with FPCBot is safe and produces no duplicate edits. Beyond the close workflow it checks every vote against the voting rules, flags nominators over the two-nomination limit (rule 11), and lists the open nominations that risk failing for want of reviews.
 
 == Installation ==
 
@@ -24,18 +26,35 @@ importScript('User:Wilfredor/fpc-archiver.js');
 
 To uninstall it, remove the line and reload the page.
 
+It needs:
+* An account, logged in. Each of its edits checks that you are, so that nothing is saved from a session that has logged out.
+* No right or group. The script does not check who closes. It checks the votes, as [[#Safety rails|Safety rails]] describes.
+* The desktop site, in one of the skins it was tried in on 5 December 2026: Vector 2022, Vector legacy, MonoBook, Timeless or MinervaNeue.
+
+Once it is installed, the browser console, opened with {{key press|F12}}, says ''[fpc-archiver] build …, ready'' on [[Commons:Featured picture candidates]] and on each of its subpages.
+
 == Usage ==
+
+=== Quick start ===
+
+# Open [[Commons:Featured picture candidates]]. The '''FPC archiver:''' bar above the first nomination counts the nominations that are ready to close.
+# Under the heading of a nomination whose badge says ''ready to close'', click '''Close…'''. The panel shows the count and a preview of the result template it will write.
+# Check the result chosen under '''Result:''', which follows the count, and fill in '''Gallery''' if the panel asks for it.
+# Click '''Apply close'''. The result is saved on the nomination, and a checklist then marks each step after the close with a ✓ as it is done.
+# A nomination whose badge says ''awaiting review'' has been counted by FPCBot and has '''✓ Confirm & archive''' instead. Its panel checks the voters, and when they agree with the bot's count, '''✓ Confirm & archive''' in the panel saves the bot's result, signed by you, and runs the same steps.
 
 === Closing and archiving ===
 
-* '''Close button''' on every nomination heading. The close panel shows your tally vs FPCBot's unreviewed tally (highlighting any discrepancy in red) and a live preview of the {{tl|FPC-results-reviewed}} template that will be written.
+* '''Close button''' on the heading of every nomination that is ready to close. The close panel shows your tally vs FPCBot's unreviewed tally (highlighting any discrepancy in red) and a live preview of the {{tl|FPC-results-reviewed}} template that will be written.
 * '''Confirm button''' on nominations that FPCBot has counted and left awaiting review ({{tl|FPC-results-unreviewed}}). Before anything is written it checks the voters the way a close does. When the votes that count differ from FPCBot's count, the panel lists why (a vote counted twice, a vote cast after the voting period, an account that could not vote yet, an account blocked for sock puppetry) and offers to close with the checked count instead; you can still confirm FPCBot's count. Otherwise one click turns the bot's result into a signed {{tl|FPC-results-reviewed}} and runs the parking procedure.
 * '''Archive button''' (amber 🗂) appears on nominations that already have a result template but are still in the candidate list (e.g., closed by another reviewer or by you in a previous session). One click finishes the parking procedure.
 * '''Progress checklist'''. As soon as the close edit lands, the form, the preview and the Apply bar are hidden and a checklist takes over, marking each post-close step with a ✓ as it completes. The same checklist appears when you click '''Archive''' on an already-closed nom.
-* Nine post-close steps run sequentially:
+* Eleven post-close steps run one after another, the first eight only when the picture is promoted:
 *# Append to [[Commons:Featured pictures, list]]
 *# Add to the gallery page (handles sub-section anchors, falls back to the Unsorted section)
+*# Make the gallery link in the result point at the section the picture was added to
 *# Add {{tl|Assessments}} to every promoted file
+*# Add the featured picture assessment (P6731) to the structured data of every promoted file
 *# Add the chronological-archive entry
 *# Notify the nominator on their talk page
 *# Notify uploader and creator (skipped if they are the nominator)
@@ -74,9 +93,27 @@ When a nominator has more than two regular nominations open, or more than two de
 * '''Your stats''' pill in the top bar, with your nominations of the last year and how they ended, and how many votes you cast on other people's nominations.
 * '''Image notes''' on the candidate page itself. The {{tl|ImageNote}} boxes of each nomination are drawn over its picture, and dragging over the picture adds a note, saved to the nomination subpage.
 
+== Privacy ==
+
+* It asks no site but Commons.
+* It keeps two things in your browser's local storage. <code>fpcArchiver.pendingClose</code> holds the closes whose steps are not all done, for up to a day, so that they can be finished. <code>fpcArchiver.introOpen</code> holds whether the introduction of the page is open. They do not follow you to another browser.
+* After a close made with '''Apply close''' or '''Auto-close ready''', it updates <code>User:''you''/fpc-eligible-users.json</code>, a JSON page with the voters it found eligible, when each one met the voting rule and their edit count. Only you can edit it, but anyone can read it and its history.
+
 == Reporting problems ==
 
-Report a problem on [[User talk:Wilfredor|my talk page]] or as an [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue on GitLab]. Say which page you were on, what you did, what you expected and what happened instead. If the browser console, opened with {{key press|F12}}, shows an error or the version of the script, give those too.
+Some problems have a quick answer:
+; There is no '''Close…''' button on a nomination
+: It shows once the nomination can be closed. That is after the nine days of voting, when a rule of the fifth day decides a nomination of one picture, or once the nomination is withdrawn, FPXed or FPDed. A nomination that FPCBot has counted has '''✓ Confirm & archive''' instead, and one that already has its result has '''🗂 Archive'''.
+; '''Auto-close ready''' writes nothing
+: While '''Dry-run (preview only)''' is ticked, as it is each time the page loads, it only lists what it would close. Untick the box to close them.
+; '''Auto-close ready''' leaves a nomination open
+: It closes only what needs no choice. Delistings, nominations with alternatives and nominations with votes from blocked or locked accounts are left to their '''Close…''' button. A withdrawn, FPXed or FPDed nomination waits until a day after its last edit.
+; ''Your Commons session expired. Please refresh and log in again, half-finished actions will resume on next load.''
+: Log in again, then, within a day, reload a page of Featured picture candidates in the same browser. The steps that were left run by themselves.
+
+Report any other problem on [[User talk:Wilfredor|my talk page]] or as an [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue on GitLab]. Say which page you were on, what you did, what you expected and what happened instead. If the browser console, opened with {{key press|F12}}, shows an error or the version of the script, give those too.
+
+The script is written and tested in the [https://gitlab.wikimedia.org/wilfredor2/commons-scripts commons-scripts repository] on Wikimedia GitLab, under the MIT licence. The page on Commons is a copy of it, replaced at each version, so a change is best put forward there, as a merge request. [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md CONTRIBUTING.md] says how. This page is also in Spanish, French and Portuguese, and a translation into another language is welcome as a subpage named after the language's code, such as /de, which the bar at the top then lists.
 
 == See also ==
 
