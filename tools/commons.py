@@ -143,16 +143,18 @@ class Commons:
         return r.json()
 
     def edit(self, title, text, summary, minor=False, bot=True):
-        res = self._post(
-            action="edit",
-            title=title,
-            text=text,
-            summary=summary,
-            token=self.csrf,
-            bot=1 if bot else 0,
-            minor=1 if minor else 0,
-        )
-        return res
+        # The API reads a boolean parameter as true whenever it is PRESENT,
+        # whatever its value: minor=0 marked every deploy as a minor edit (the
+        # promotion filer deploy of 2026-11-20, rev 1303925473, among them) and
+        # bot=0 asked for the very flag it meant to refuse. So each is sent
+        # only when it is meant.
+        data = dict(action="edit", title=title, text=text, summary=summary,
+                    token=self.csrf)
+        if bot:
+            data["bot"] = 1
+        if minor:
+            data["minor"] = 1
+        return self._post(**data)
 
     def user_contribs_categories(self, user, limit=50):
         """Sample recent uploads by user, return categories seen."""
