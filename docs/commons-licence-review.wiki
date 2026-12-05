@@ -5,6 +5,8 @@
  | author = [[User:Wilfredor|Wilfredor]]
  | status = Maintained
  | released = 2026-12-05
+ | browsers = All those in which Commons runs its own scripts
+ | skins = Vector 2022, Vector legacy, MonoBook and Timeless, not MinervaNeue
  | mainsource = User:Wilfredor/commons-licence-review.js
  | source = [[User:Wilfredor/commons-licence-review.js]]
  | screenshot = File:Licence review user script on Wikimedia Commons, panel on a review queue.png
@@ -12,7 +14,9 @@
  | screenshotalt = The licence review panel at the top of Category:YouTube review needed, with the count of the files read and the card of a sound file: who uploaded it and when, the licence on the page, the links to the source and to its archived copies, a note on what to check first, the Read on field, the Sign review, Open in the editor and Skip buttons, and the wikitext that signing writes
  | screenshot-caption = The panel on [[:Category:YouTube review needed]], after the archived copy of the first file was opened
 }}
-'''commons-licence-review''' is for [[Commons:License review|licence reviewers]]. On a category of files waiting for a licence review, it shows the files as cards, one under the other: the thumbnail, the licence the page gives, the links to the source, a link to the copy of the source that the Wayback Machine kept nearest the day of the upload, and whatever should stop the review. Once you have opened the source or its archived copy, '''Sign review''' signs the review with your name and today's date. That click is the only time it writes. It never fails a review: that is done in the editor, with the [[MediaWiki:Gadget-LicenseReview|LicenseReview gadget]]. With its lookups turned on, it also asks iNaturalist, the Wayback Machine, YouTube and Flickr what they say about each source.
+'''commons-licence-review''' is for [[Commons:License review|licence reviewers]]. On a category of files waiting for a licence review, it shows the files as cards, one under the other: the thumbnail, the licence the page gives, the links to the source, a link to the copy of the source that the Wayback Machine kept nearest the day of the upload, and whatever should stop the review.
+
+Once you have opened the source or its archived copy, '''Sign review''' signs the review with your name and today's date. That click is the only time it writes. It never fails a review: that is done in the editor, with the [[MediaWiki:Gadget-LicenseReview|LicenseReview gadget]]. With its lookups turned on, it also asks iNaturalist, the Wayback Machine, YouTube and Flickr what they say about each source.
 
 == Installation ==
 
@@ -24,7 +28,22 @@ importScript('User:Wilfredor/commons-licence-review.js');
 
 To uninstall it, remove the line and reload the page.
 
+It needs:
+* An account, logged in. The script does nothing for a reader who is not.
+* The licence reviewer right, or the administrator one, to sign. Without either, the cards show the same things but have no '''Sign review''' button. The right is asked for at [[Commons:License review/Requests]].
+* The desktop site. It was tried on 5 December 2026 in Vector 2022, Vector legacy, MonoBook and Timeless. In MinervaNeue, the skin of the mobile site, the '''Review licences''' link does not show.
+
+Once it is installed, the browser console, opened with {{key press|F12}}, says ''[licence-review] build …, ready'' on every category page and file page.
+
 == Usage ==
+
+=== Quick start ===
+
+# Open a category of the queue, such as [[:Category:License review needed]].
+# Click '''Review licences''', by the title. The first twenty files come up as cards.
+# On a card, read the licence the page gives. Then open the source, or its archived copy when the source is gone, and check that it gives that licence, or gave it when the file was uploaded.
+# If it does, and nothing on the card is in red, click '''Sign review'''. If it does not, click '''Open in the editor''' and fail the review there with the LicenseReview gadget. '''Skip''' leaves a file for later.
+# At the foot of the panel, '''Read 20 more''' reads the next files.
 
 === On a category page ===
 
@@ -143,20 +162,45 @@ You can keep notes for the cards in [[Special:MyPage/licence-review-notes.json]]
 
 A note shows on the card of its file, with a green edge for <code>pass</code>, a red one for <code>fail</code> and an orange one for <code>check</code>, which is what a note without a verdict gets. The script only reads that page.
 
+== Privacy ==
+
+* Without the lookups, the script asks nothing of any site but Wikimedia's.
+* With them, it also asks api.inaturalist.org, inaturalist-open-data.s3.amazonaws.com, archive.org, i.ytimg.com, www.googleapis.com and api.flickr.com, and no other site. They are sent the address or the id of a source, never your name, with no cookie and no referrer. Like any site, they see your IP address.
+* The switch of the lookups and the two keys are kept in your browser's local storage, as <code>clr-lookups</code>, <code>clr-youtube-key</code> and <code>clr-flickr-key</code>. They are on no wiki page and do not follow you to another browser. Emptying the field of a key deletes it.
+* The [[#Notes|notes page]] is a wiki page like any other: only you can edit it, but anyone can read it and its history.
+
 == Limitations ==
 
 * Without the lookups, it does not open the sources itself: the source, its archived copy and iNaturalist are links you open. With them, it reads what the sources say now, which is not always what they said on the day of the upload.
 * Without a key, it does not ask YouTube's Data API or Flickr.
 * It does not fail reviews or tag files.
 * It reads twenty files at a time, so a large category is read batch by batch.
-* Its labels are in English.
+* It does not work in MinervaNeue, the skin of the mobile site.
+* Its labels are in English. This page is also in Spanish, French and Portuguese, and a translation into another language is welcome as a subpage named after the language's code, such as /de, which the bar at the top then lists.
 
 == Reporting problems ==
 
-Report a problem on [[User talk:Wilfredor|my talk page]] or as an [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue on GitLab]. Say which page you were on, what you did, what you expected and what happened instead. If the browser console, opened with {{key press|F12}}, shows an error or the version of the script, give those too.
+Some problems have a quick answer:
+; '''Review licences''' does not show
+: It shows to logged-in users only, on a category whose name says it is a review queue, with ''license review'', ''review needed'' or ''needing human review'' in it, and only when the page is read, not edited. After installing, reload the page with {{key press|Ctrl|Shift|R}}.
+; '''Sign review''' stays grey
+: It turns on once you open one of the card's source or archive links, as long as the fields of the review are filled in. A lookup that finds a reason to stop turns it off again.
+; There is no '''Sign review''' button
+: Only licence reviewers and administrators have it, and a card with a line in red, or with a review that the card cannot sign, has none: that review is for the editor.
+; ''Somebody edited the page after it was read''
+: Nothing was saved. Reload the page to get a card of the page as it is now.
+; ''The lists of questionable Flickr users and YouTube channels could not be read''
+: Reload the page. Until they are read, no card can be signed.
+; ''No answer from …''
+: A site the lookups asked did not answer, or not in a way the script could read. The card works without it, and the lookup is made again when the page is reloaded.
+
+Report any other problem on [[User talk:Wilfredor|my talk page]] or as an [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue on GitLab]. Say which page you were on, what you did, what you expected and what happened instead. If the browser console, opened with {{key press|F12}}, shows an error or the version of the script, give those too.
+
+The script is written and tested in the [https://gitlab.wikimedia.org/wilfredor2/commons-scripts commons-scripts repository] on Wikimedia GitLab, under the MIT licence. The page on Commons is a copy of it, replaced at each version, so a change is best put forward there, as a merge request. [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md CONTRIBUTING.md] says how.
 
 == See also ==
 
+* [[User:Wilfredor/commons-licence-review/Changelog]], the changes you may notice, one entry per version
 * [[Commons:License review]], the policy the reviews follow
 * [[MediaWiki:Gadget-LicenseReview|LicenseReview gadget]], which passes and fails reviews from the editor
 * [[Commons:YouTube files]], [[Commons:INaturalist]] and [[Commons:Flickr files]]

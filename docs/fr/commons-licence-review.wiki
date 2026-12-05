@@ -6,6 +6,8 @@
  | author = [[User:Wilfredor|Wilfredor]]
  | status = Maintenu
  | released = 2026-12-05
+ | browsers = Tous ceux dans lesquels Commons exécute ses propres scripts
+ | skins = Vector 2022, Vector 2010, MonoBook et Timeless, pas MinervaNeue
  | mainsource = User:Wilfredor/commons-licence-review.js
  | source = [[User:Wilfredor/commons-licence-review.js]]
  | screenshot = File:Licence review user script on Wikimedia Commons, panel on a review queue.png
@@ -16,7 +18,9 @@
 ''Cette page est une traduction de [[User:Wilfredor/commons-licence-review|la documentation en anglais]], qui fait référence.''
 ----
 
-'''commons-licence-review''' s'adresse aux [[Commons:License review|vérificateurs de licences]]. Dans une catégorie de fichiers qui attendent une vérification de licence, il présente les fichiers sous forme de fiches, les unes sous les autres : la vignette, la licence que donne la page, les liens vers la source, un lien vers la copie de la source que la Wayback Machine a gardée au plus près du jour du téléversement, et ce qui devrait arrêter la vérification. Une fois que vous avez ouvert la source ou sa copie archivée, '''Sign review''' (signer la vérification) signe la vérification avec votre nom et la date du jour. Ce clic est le seul moment où il écrit. Il ne refuse jamais une vérification : cela se fait dans l'éditeur, avec le [[MediaWiki:Gadget-LicenseReview|gadget LicenseReview]]. Quand ses requêtes externes sont activées, il demande aussi à iNaturalist, à la Wayback Machine, à YouTube et à Flickr ce qu'ils disent de chaque source.
+'''commons-licence-review''' s'adresse aux [[Commons:License review|vérificateurs de licences]]. Dans une catégorie de fichiers qui attendent une vérification de licence, il présente les fichiers sous forme de fiches, les unes sous les autres : la vignette, la licence que donne la page, les liens vers la source, un lien vers la copie de la source que la Wayback Machine a gardée au plus près du jour du téléversement, et ce qui devrait arrêter la vérification.
+
+Une fois que vous avez ouvert la source ou sa copie archivée, '''Sign review''' (signer la vérification) signe la vérification avec votre nom et la date du jour. Ce clic est le seul moment où il écrit. Il ne refuse jamais une vérification : cela se fait dans l'éditeur, avec le [[MediaWiki:Gadget-LicenseReview|gadget LicenseReview]]. Quand ses requêtes externes sont activées, il demande aussi à iNaturalist, à la Wayback Machine, à YouTube et à Flickr ce qu'ils disent de chaque source.
 
 == Installation ==
 
@@ -28,7 +32,22 @@ importScript('User:Wilfredor/commons-licence-review.js');
 
 Pour le désinstaller, supprimez la ligne et rechargez la page.
 
+Il faut :
+* Un compte, connecté. Le script ne fait rien pour un lecteur qui ne l'est pas.
+* Le droit de vérificateur de licences, ou celui d'administrateur, pour signer. Sans l'un ou l'autre, les fiches montrent la même chose, mais sans le bouton '''Sign review'''. Le droit se demande sur [[Commons:License review/Requests]].
+* Le site pour ordinateur. Il a été essayé le 5 décembre 2026 avec Vector 2022, Vector 2010, MonoBook et Timeless. Avec MinervaNeue, l'habillage du site mobile, le lien '''Review licences''' n'apparaît pas.
+
+Une fois installé, la console du navigateur, qui s'ouvre avec {{key press|F12}}, affiche ''[licence-review] build …, ready'' sur chaque page de catégorie et de fichier.
+
 == Utilisation ==
+
+=== Démarrage rapide ===
+
+# Ouvrez une catégorie de la file, comme [[:Category:License review needed]].
+# Cliquez sur '''Review licences''' (vérifier les licences), à côté du titre. Les vingt premiers fichiers s'affichent en fiches.
+# Sur une fiche, lisez la licence que donne la page. Ouvrez ensuite la source, ou sa copie archivée quand la source a disparu, et vérifiez qu'elle donne cette licence, ou qu'elle la donnait quand le fichier a été téléversé.
+# Si c'est le cas et que rien n'est en rouge sur la fiche, cliquez sur '''Sign review'''. Sinon, cliquez sur '''Open in the editor''' (ouvrir dans l'éditeur) et refusez la vérification là-bas, avec le gadget LicenseReview. '''Skip''' (passer) laisse un fichier pour plus tard.
+# Au pied du panneau, '''Read 20 more''' (lire 20 de plus) lit les fichiers suivants.
 
 === Sur une page de catégorie ===
 
@@ -147,20 +166,45 @@ Vous pouvez garder des notes pour les fiches dans [[Special:MyPage/licence-revie
 
 Une note apparaît sur la fiche de son fichier, avec un bord vert pour <code>pass</code>, rouge pour <code>fail</code> et orange pour <code>check</code>, qui est celui d'une note sans verdict. Le script ne fait que lire cette page.
 
+== Confidentialité ==
+
+* Sans les requêtes externes, le script n'interroge aucun site en dehors de ceux de Wikimedia.
+* Avec elles, il interroge aussi api.inaturalist.org, inaturalist-open-data.s3.amazonaws.com, archive.org, i.ytimg.com, www.googleapis.com et api.flickr.com, et aucun autre site. Ils reçoivent l'adresse ou l'identifiant d'une source, jamais votre nom, sans cookie ni référent. Comme n'importe quel site, ils voient votre adresse IP.
+* L'interrupteur des requêtes externes et les deux clés sont gardés dans le stockage local de votre navigateur, sous <code>clr-lookups</code>, <code>clr-youtube-key</code> et <code>clr-flickr-key</code>. Ils ne sont sur aucune page du wiki et ne vous suivent pas dans un autre navigateur. Vider le champ d'une clé l'efface.
+* La [[#Notes|page de notes]] est une page du wiki comme les autres : vous seul pouvez la modifier, mais tout le monde peut la lire, ainsi que son historique.
+
 == Limites ==
 
 * Sans les requêtes externes, il n'ouvre pas les sources lui-même : la source, sa copie archivée et iNaturalist sont des liens que vous ouvrez. Avec elles, il lit ce que disent les sources aujourd'hui, qui n'est pas toujours ce qu'elles disaient le jour du téléversement.
 * Sans clé, il n'interroge ni l'API de données de YouTube ni Flickr.
 * Il ne refuse pas de vérifications et n'appose pas de modèles sur les fichiers.
 * Il lit vingt fichiers à la fois : une grande catégorie se lit lot par lot.
-* Ses libellés sont en anglais.
+* Il ne fonctionne pas avec MinervaNeue, l'habillage du site mobile.
+* Ses libellés sont en anglais. Cette page existe aussi en anglais, en espagnol et en portugais, et une traduction dans une autre langue est la bienvenue, en sous-page nommée d'après le code de la langue, comme /de, que la barre du haut affiche alors.
 
 == Signaler un problème ==
 
-Signalez un problème sur [[User talk:Wilfredor|ma page de discussion]] ou dans un [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues ticket sur GitLab]. Indiquez la page où vous étiez, ce que vous avez fait, ce que vous attendiez et ce qui s'est passé à la place. Si la console du navigateur, qui s'ouvre avec {{key press|F12}}, affiche une erreur ou la version du script, joignez-les aussi.
+Certains problèmes ont une réponse rapide :
+; '''Review licences''' n'apparaît pas
+: Il n'apparaît qu'aux utilisateurs connectés, sur une catégorie dont le nom dit que c'est une file de vérification, parce qu'il contient ''license review'', ''review needed'' ou ''needing human review'', et seulement quand on lit la page, pas quand on la modifie. Après l'installation, rechargez la page avec {{key press|Ctrl|Shift|R}}.
+; '''Sign review''' reste grisé
+: Il s'active dès que vous ouvrez un des liens de la fiche vers la source ou sa copie archivée, à condition que les champs de la vérification soient remplis. Une requête externe qui trouve une raison d'arrêter le désactive de nouveau.
+; Il n'y a pas de bouton '''Sign review'''
+: Seuls les vérificateurs de licences et les administrateurs l'ont, et une fiche avec une ligne en rouge, ou avec une vérification que la fiche ne peut pas signer, n'en a pas : cette vérification se fait dans l'éditeur.
+; ''Somebody edited the page after it was read'' (quelqu'un a modifié la page après sa lecture)
+: Rien n'a été enregistré. Rechargez la page pour avoir une fiche de la page telle qu'elle est maintenant.
+; ''The lists of questionable Flickr users and YouTube channels could not be read'' (les listes d'utilisateurs Flickr et de chaînes YouTube douteux n'ont pas pu être lues)
+: Rechargez la page. Tant qu'elles ne sont pas lues, aucune fiche ne peut être signée.
+; ''No answer from …'' (pas de réponse de …)
+: Un site interrogé n'a pas répondu, ou pas d'une façon que le script pouvait lire. La fiche fonctionne sans lui, et la requête est refaite quand la page est rechargée.
+
+Signalez tout autre problème sur [[User talk:Wilfredor|ma page de discussion]] ou dans un [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues ticket sur GitLab]. Indiquez la page où vous étiez, ce que vous avez fait, ce que vous attendiez et ce qui s'est passé à la place. Si la console du navigateur, qui s'ouvre avec {{key press|F12}}, affiche une erreur ou la version du script, joignez-les aussi.
+
+Le script est écrit et testé dans le [https://gitlab.wikimedia.org/wilfredor2/commons-scripts dépôt commons-scripts] sur Wikimedia GitLab, sous licence MIT. La page sur Commons en est une copie, remplacée à chaque version : une modification se propose donc de préférence là-bas, comme demande de fusion. [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md CONTRIBUTING.md] explique comment.
 
 == Voir aussi ==
 
+* [[User:Wilfredor/commons-licence-review/Changelog]], les changements que vous pouvez remarquer, une entrée par version
 * [[Commons:License review]], la règle que suivent les vérifications
 * [[MediaWiki:Gadget-LicenseReview|Gadget LicenseReview]], qui valide et refuse les vérifications depuis l'éditeur
 * [[Commons:YouTube files]], [[Commons:INaturalist]] et [[Commons:Flickr files]]

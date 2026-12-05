@@ -6,6 +6,8 @@
  | author = [[User:Wilfredor|Wilfredor]]
  | status = Mantido
  | released = 2026-12-05
+ | browsers = Todos aqueles em que o Commons executa os próprios scripts
+ | skins = Vector 2022, Vector 2010, MonoBook e Timeless, não o MinervaNeue
  | mainsource = User:Wilfredor/commons-licence-review.js
  | source = [[User:Wilfredor/commons-licence-review.js]]
  | screenshot = File:Licence review user script on Wikimedia Commons, panel on a review queue.png
@@ -16,7 +18,9 @@
 ''Esta página é uma tradução da [[User:Wilfredor/commons-licence-review|documentação em inglês]], que é a versão de referência.''
 ----
 
-'''commons-licence-review''' é para os [[Commons:License review|revisores de licenças]]. Numa categoria de arquivos que esperam uma revisão de licença, ele mostra os arquivos como cartões, um embaixo do outro: a miniatura, a licença que a página indica, os links para a fonte, um link para a cópia da fonte que a Wayback Machine guardou mais perto do dia do envio e o que deveria impedir a revisão. Depois que você abre a fonte ou a cópia arquivada, '''Sign review''' (assinar a revisão) assina a revisão com o seu nome e a data de hoje. Esse clique é o único momento em que ele escreve. Ele nunca reprova uma revisão: isso se faz no editor, com o [[MediaWiki:Gadget-LicenseReview|gadget LicenseReview]]. Com as consultas ativadas, ele também pergunta ao iNaturalist, à Wayback Machine, ao YouTube e ao Flickr o que dizem de cada fonte.
+'''commons-licence-review''' é para os [[Commons:License review|revisores de licenças]]. Numa categoria de arquivos que esperam uma revisão de licença, ele mostra os arquivos como cartões, um embaixo do outro: a miniatura, a licença que a página indica, os links para a fonte, um link para a cópia da fonte que a Wayback Machine guardou mais perto do dia do envio e o que deveria impedir a revisão.
+
+Depois que você abre a fonte ou a cópia arquivada, '''Sign review''' (assinar a revisão) assina a revisão com o seu nome e a data de hoje. Esse clique é o único momento em que ele escreve. Ele nunca reprova uma revisão: isso se faz no editor, com o [[MediaWiki:Gadget-LicenseReview|gadget LicenseReview]]. Com as consultas ativadas, ele também pergunta ao iNaturalist, à Wayback Machine, ao YouTube e ao Flickr o que dizem de cada fonte.
 
 == Instalação ==
 
@@ -28,7 +32,22 @@ importScript('User:Wilfredor/commons-licence-review.js');
 
 Para desinstalar, apague a linha e recarregue a página.
 
+É preciso:
+* Uma conta, com a sessão iniciada. O script não faz nada para quem lê sem entrar na conta.
+* O direito de revisor de licenças, ou o de administrador, para assinar. Sem nenhum dos dois, os cartões mostram o mesmo, mas sem o botão '''Sign review'''. O direito é pedido em [[Commons:License review/Requests]].
+* O site para computador. Ele foi testado em 5 de dezembro de 2026 no Vector 2022, no Vector 2010, no MonoBook e no Timeless. No MinervaNeue, o tema do site móvel, o link '''Review licences''' não aparece.
+
+Depois de instalado, o console do navegador, que abre com {{key press|F12}}, diz ''[licence-review] build …, ready'' em cada página de categoria e de arquivo.
+
 == Uso ==
+
+=== Início rápido ===
+
+# Abra uma categoria da fila, como [[:Category:License review needed]].
+# Clique em '''Review licences''' (revisar licenças), ao lado do título. Os primeiros vinte arquivos aparecem como cartões.
+# Num cartão, leia a licença que a página indica. Depois abra a fonte, ou a cópia arquivada quando a fonte já não existe, e confira que ela dá essa licença, ou que dava quando o arquivo foi enviado.
+# Se der, e nada no cartão estiver em vermelho, clique em '''Sign review'''. Se não der, clique em '''Open in the editor''' (abrir no editor) e reprove a revisão lá, com o gadget LicenseReview. '''Skip''' (pular) deixa um arquivo para depois.
+# No pé do painel, '''Read 20 more''' (ler mais 20) lê os arquivos seguintes.
 
 === Na página de uma categoria ===
 
@@ -147,20 +166,45 @@ Você pode guardar notas para os cartões em [[Special:MyPage/licence-review-not
 
 Uma nota aparece no cartão do seu arquivo, com uma borda verde para <code>pass</code>, vermelha para <code>fail</code> e laranja para <code>check</code>, que é a de uma nota sem veredito. O script só lê essa página.
 
+== Privacidade ==
+
+* Sem as consultas, o script não pergunta nada a nenhum site que não seja da Wikimedia.
+* Com elas, ele pergunta também a api.inaturalist.org, inaturalist-open-data.s3.amazonaws.com, archive.org, i.ytimg.com, www.googleapis.com e api.flickr.com, e a nenhum outro site. Eles recebem o endereço ou o identificador de uma fonte, nunca o seu nome, sem cookies nem referenciador. Como qualquer site, eles veem o seu endereço IP.
+* O interruptor das consultas e as duas chaves ficam guardados no armazenamento local do seu navegador, como <code>clr-lookups</code>, <code>clr-youtube-key</code> e <code>clr-flickr-key</code>. Não ficam em nenhuma página da wiki nem acompanham você em outro navegador. Esvaziar o campo de uma chave a apaga.
+* A [[#Notas|página de notas]] é uma página da wiki como qualquer outra: só você pode editá-la, mas qualquer pessoa pode lê-la, assim como o histórico dela.
+
 == Limitações ==
 
 * Sem as consultas, ele não abre as fontes por conta própria: a fonte, a cópia arquivada e o iNaturalist são links que você abre. Com elas, ele lê o que as fontes dizem agora, que nem sempre é o que diziam no dia do envio.
 * Sem uma chave, ele não pergunta à API de dados do YouTube nem ao Flickr.
 * Ele não reprova revisões nem marca arquivos.
 * Ele lê vinte arquivos de cada vez, então uma categoria grande é lida aos poucos.
-* Os rótulos dele estão em inglês.
+* Ele não funciona no MinervaNeue, o tema do site móvel.
+* Os rótulos dele estão em inglês. Esta página também está em inglês, espanhol e francês, e uma tradução para outro idioma é bem-vinda como subpágina com o código do idioma, como /de, que a barra no topo passa a mostrar.
 
 == Relatar um problema ==
 
-Relate um problema na [[User talk:Wilfredor|minha página de discussão]] ou numa [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue no GitLab]. Diga em que página você estava, o que fez, o que esperava e o que aconteceu no lugar. Se o console do navegador, que abre com {{key press|F12}}, mostrar um erro ou a versão do script, inclua isso também.
+Alguns problemas têm uma resposta rápida:
+; '''Review licences''' não aparece
+: Ele só aparece para quem entrou na conta, numa categoria cujo nome diz que é uma fila de revisão, porque contém ''license review'', ''review needed'' ou ''needing human review'', e só ao ler a página, não ao editá-la. Depois de instalar, recarregue a página com {{key press|Ctrl|Shift|R}}.
+; '''Sign review''' continua cinza
+: Ele se ativa quando você abre um dos links do cartão para a fonte ou para a cópia arquivada, desde que os campos da revisão estejam preenchidos. Uma consulta que encontra um motivo para parar o desativa de novo.
+; Não há botão '''Sign review'''
+: Só os revisores de licenças e os administradores o têm, e um cartão com uma linha em vermelho, ou com uma revisão que o cartão não pode assinar, não tem: essa revisão fica para o editor.
+; ''Somebody edited the page after it was read'' (alguém editou a página depois que ela foi lida)
+: Nada foi salvo. Recarregue a página para ter um cartão da página como ela está agora.
+; ''The lists of questionable Flickr users and YouTube channels could not be read'' (não foi possível ler as listas de usuários do Flickr e de canais do YouTube questionáveis)
+: Recarregue a página. Enquanto elas não forem lidas, nenhum cartão pode ser assinado.
+; ''No answer from …'' (sem resposta de …)
+: Um site das consultas não respondeu, ou não de um jeito que o script conseguisse ler. O cartão funciona sem ele, e a consulta é feita de novo quando a página é recarregada.
+
+Relate qualquer outro problema na [[User talk:Wilfredor|minha página de discussão]] ou numa [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue no GitLab]. Diga em que página você estava, o que fez, o que esperava e o que aconteceu no lugar. Se o console do navegador, que abre com {{key press|F12}}, mostrar um erro ou a versão do script, inclua isso também.
+
+O script é escrito e testado no [https://gitlab.wikimedia.org/wilfredor2/commons-scripts repositório commons-scripts] do Wikimedia GitLab, sob a licença MIT. A página no Commons é uma cópia dele, substituída a cada versão, então o melhor é propor uma mudança lá, como merge request. O [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md CONTRIBUTING.md] explica como.
 
 == Ver também ==
 
+* [[User:Wilfredor/commons-licence-review/Changelog]], as mudanças que você pode notar, uma entrada por versão
 * [[Commons:License review]], a política que as revisões seguem
 * [[MediaWiki:Gadget-LicenseReview|Gadget LicenseReview]], que aprova e reprova revisões a partir do editor
 * [[Commons:YouTube files]], [[Commons:INaturalist]] e [[Commons:Flickr files]]

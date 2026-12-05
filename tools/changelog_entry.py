@@ -1,8 +1,8 @@
 """Add the changelog entry of the version just deployed.
 
-    python3 tools/changelog_entry.py [batch|voter] "<change>" ["<change>" ...]
+    python3 tools/changelog_entry.py [batch|voter|review] "<change>" ["<change>" ...]
 
-Run it after `upload_fpc_scripts.py ... batch` (or `... voter`); the target
+Run it after `upload_fpc_scripts.py ... batch` (or `... voter`, `... review`); the target
 defaults to batch. It reads the page history of the script, takes its latest
 save as the version just deployed, checks that the save carries that number
 in SCRIPT_VERSION, and writes the entry at the top of the script's changelog
@@ -27,6 +27,7 @@ DOCS = os.path.join(HERE, 'deploy_script_docs.py')
 TARGETS = {
     'batch': ('User:Wilfredor/commons-batch-uploader.js', 'User:Wilfredor/commons-batch-uploader/Changelog'),
     'voter': ('User:Wilfredor/fpc-voter.js', 'User:Wilfredor/fpc-voter/Changelog'),
+    'review': ('User:Wilfredor/commons-licence-review.js', 'User:Wilfredor/commons-licence-review/Changelog'),
 }
 HEADERS = {'User-Agent': 'Wilfredor-deploy-check/1.0 (changelog entry)'}
 

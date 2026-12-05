@@ -424,6 +424,14 @@ PAGES['User:Wilfredor/fpc-voter/Changelog'] = """The changes to [[User:Wilfredor
 * First releases. Vote and comment buttons under every nomination, separate votes on each alternative, Edit my vote, the checks before a vote is saved, the technical panel next to each image (it came from fpc-archiver), the readiness pill and the vote report. The edit summaries in the page history say what each save changed.
 * Version 132 offers the vote buttons only to an account the closer will count: ten days old, with a hundred edits outside user and talk pages, as rule 4 asks.
 """
+
+PAGES['User:Wilfredor/commons-licence-review/Changelog'] = """The changes to [[User:Wilfredor/commons-licence-review|commons-licence-review]] that you may notice, newest first, one entry per version. A version is one save of the script on Commons, and its number is that save's place in the [[Special:History/User:Wilfredor/commons-licence-review.js|page history]]. The script names its version in the browser console when it starts, as in ''[licence-review] build v1 …, ready''. A new version reaches your browser after a hard reload, {{key press|Ctrl|Shift|R}}.
+
+== Version 1 ==
+5 December 2026 · [[Special:PermanentLink/1310873304|code]] · [[Special:History/User:Wilfredor/commons-licence-review.js|history]]
+* First version. On a category of the review queue, the files as cards, with the licence the page gives, the links to the source and to its archived copy, and what should stop the review. The review is signed in one click once a source has been opened. The same card sits on the page of a file whose review waits.
+* The lookups to iNaturalist, the Wayback Machine, YouTube and Flickr, off until you turn them on, and the notes page.
+"""
 # ------------------------------------------------- category tags for .js pages
 
 TAGS = {
