@@ -15,6 +15,7 @@ else can pick the work up.
 | `commons-batch-uploader` | Describe a batch of files first and upload it in the background. A queue in IndexedDB survives a reload, sends the bytes ahead of time and publishes the described files one at a time, in the order they are listed. | [doc](https://commons.wikimedia.org/wiki/User:Wilfredor/commons-batch-uploader) |
 | `commons-listfiles-editor` | Rename, describe and categorise files from `Special:ListFiles` instead of opening every file page. | [doc](https://commons.wikimedia.org/wiki/User:Wilfredor/commons-listfiles-editor) |
 | `commons-licence-conflicts` | On a file page, a short note under the licence when something on the page disagrees with it: a copyright line in the file itself, a picture agency in the credit, or a licence in the structured data that the page does not give, with what to check and QuickDelete's action when the answer is no. On a category page, on request, the same check for every file of the category and, one or two levels down, of its subcategories, listed with their actions. Writes nothing itself. | [doc](https://commons.wikimedia.org/wiki/User:Wilfredor/commons-licence-conflicts) |
+| `commons-licence-review` | For licence reviewers: the files of a review queue on cards, each with its source links, a Wayback link for the day of the upload, the licence the page gives and what should stop the review, and the review signed in one click once the source has been opened. Signs `{{LicenseReview}}`, the reviews of Finna, the European Parliament, the European Commission's Audiovisual Centre and Indafotó, `{{YouTubeReview}}`, the iNaturalist reviews its bot could not decide and the pages only `{{ArrangedLicenseReview}}` or a typed queue category asks a review for, keeps the archived copy that `{{ArrangedLicenseReview}}` alone gives in the source field, and stops at the Flickr users and YouTube channels the lists of Commons warn about. Optional lookups, off until turned on, ask iNaturalist, the Wayback Machine, YouTube and Flickr about each source. Failing a review stays with the LicenseReview gadget in the editor. | [doc](https://commons.wikimedia.org/wiki/User:Wilfredor/commons-licence-review) |
 | `commons-subcat-overlap` | On a category page, which files sitting directly in it are also in a category below it, grouped by the relationship that produced them. Reads only. | [doc](https://commons.wikimedia.org/wiki/User:Wilfredor/commons-subcat-overlap) |
 | `fpc-archiver` | Close and archive featured picture candidacies, which is eleven edits across seven pages done by hand otherwise. | [doc](https://commons.wikimedia.org/wiki/User:Wilfredor/fpc-archiver) |
 | `commons-nominator` | Nominate a file for featured picture, quality image or valued image from its own file page. | [doc](https://commons.wikimedia.org/wiki/User:Wilfredor/commons-nominator) |
@@ -31,6 +32,7 @@ reload with Ctrl Shift R.
 ```javascript
 importScript( 'User:Wilfredor/commons-batch-uploader.js' );
 importScript( 'User:Wilfredor/commons-licence-conflicts.js' );
+importScript( 'User:Wilfredor/commons-licence-review.js' );
 importScript( 'User:Wilfredor/commons-listfiles-editor.js' );
 importScript( 'User:Wilfredor/commons-nominator.js' );
 importScript( 'User:Wilfredor/commons-social.js' );
@@ -42,7 +44,8 @@ importScript( 'User:Wilfredor/fpc-voter.js' );
 `exif-surgery` is not installed on its own. The batch uploader loads it when a
 JPEG needs its EXIF rewritten before publication.
 
-Nothing here needs a gadget definition, an account right or an administrator.
+Nothing here needs a gadget definition or an administrator, and only signing
+with `commons-licence-review` needs an account right, that of licence reviewer.
 A user script is read from your own `common.js`, so installing one is an edit to
 a page only you can edit, and uninstalling one is removing that line.
 

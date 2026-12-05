@@ -1,0 +1,166 @@
+{{Languages|User:Wilfredor/commons-licence-review}}
+{{Infobox user script
+ | name = commons-licence-review
+ | desc = Review the licences waiting in a review queue, one card per file, and sign each review in one click
+ | author = [[User:Wilfredor|Wilfredor]]
+ | status = Maintained
+ | released = 2026-12-05
+ | mainsource = User:Wilfredor/commons-licence-review.js
+ | source = [[User:Wilfredor/commons-licence-review.js]]
+ | screenshot = File:Licence review user script on Wikimedia Commons, panel on a review queue.png
+ | screenshotsize = 300px
+ | screenshotalt = The licence review panel at the top of Category:YouTube review needed, with the count of the files read and the card of a sound file: who uploaded it and when, the licence on the page, the links to the source and to its archived copies, a note on what to check first, the Read on field, the Sign review, Open in the editor and Skip buttons, and the wikitext that signing writes
+ | screenshot-caption = The panel on [[:Category:YouTube review needed]], after the archived copy of the first file was opened
+}}
+'''commons-licence-review''' is for [[Commons:License review|licence reviewers]]. On a category of files waiting for a licence review, it shows the files as cards, one under the other: the thumbnail, the licence the page gives, the links to the source, a link to the copy of the source that the Wayback Machine kept nearest the day of the upload, and whatever should stop the review. Once you have opened the source or its archived copy, '''Sign review''' signs the review with your name and today's date. That click is the only time it writes. It never fails a review: that is done in the editor, with the [[MediaWiki:Gadget-LicenseReview|LicenseReview gadget]]. With its lookups turned on, it also asks iNaturalist, the Wayback Machine, YouTube and Flickr what they say about each source.
+
+== Installation ==
+
+Add this line to [[Special:MyPage/common.js]], then reload the page with {{key press|Ctrl|Shift|R}}, or {{key press|Cmd|Shift|R}} on a Mac:
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/commons-licence-review.js');
+</syntaxhighlight>
+
+To uninstall it, remove the line and reload the page.
+
+== Usage ==
+
+=== On a category page ===
+
+On a category of the review queue, such as [[:Category:License review needed]], [[:Category:YouTube review needed]] or [[:Category:INaturalist images needing human review]], '''Review licences''', by the title or in the Tools menu, opens a panel at the top of the page. It reads the files twenty at a time, in the order of the category page and from where the page starts, and '''Read 20 more''' reads the next ones. The line at the top counts the files read: those you can sign there, those for the editor, those waiting for a bot and those already reviewed. Next to it, '''Look up the sources''' turns the [[#Lookups|lookups]] on or off.
+
+Each file has a card with:
+* its thumbnail and its name, which open the file page in a new tab;
+* who uploaded it, when, and its size;
+* the licence the page gives, as Commons reads it from the licence templates, with the template's name when that says more, as in ''CC BY 3.0 (YouTube CC-BY)'';
+* the links to the source that the page gives, named after what they lead to, such as a YouTube video, an iNaturalist photo or a Flickr photo, and an archived copy when the page gives one;
+* '''Archived:''' links, to the copy of each source that the Wayback Machine kept nearest the day of the upload;
+* '''First version''', when somebody uploaded a later version, to compare the file as it was first uploaded with the source;
+* in red, what stops the review, in brown, what to look at first, and in green, what speaks for the file.
+
+Then come the fields of the review:
+* for {{tl|LicenseReview}}, the reviews of other sites that take the same fields and a page that has only {{tl|ArrangedLicenseReview}}, '''Read on''', the address where you read the licence, filled in with the first link of the card, the others being offered as you type;
+* for {{tl|YouTubeReview}}, nothing: the id and the title of the video come from the page;
+* for {{tl|INaturalistreview}} that INaturalistReviewBot could not decide, '''iNaturalist page''', '''Licence on iNaturalist''', set to the licence the page gives, and '''Author’s login''', the author's login on iNaturalist, which can stay empty.
+
+Under them, '''Writes''' shows the template that will take the place of the review on the page, and what else the edit takes off. '''Sign review''' stays grey until you open one of the card's source or archive links, and the link you opened gets a tick. '''Open in the editor''' opens the page in the editor in a new tab, where the LicenseReview gadget passes or fails any review, and '''Skip''' hides the card. Once signed, the card fades, its fields lock and '''See the edit''' shows the change.
+
+Anyone can open the panel, but the '''Sign review''' button is only there for licence reviewers and administrators.
+
+=== On a file page ===
+
+[[File:Licence review user script on Wikimedia Commons, card on a file page.png|thumb|right|400px|The card at the top of a file page, while its YouTube review waits]]
+
+On the page of a file in one of these categories, the same card sits at the top of the page while a review waits there. It is not shown on an old revision of the page.
+
+== Reviews ==
+
+=== Signed from the card ===
+
+* {{tl|LicenseReview}}, under any of its names, such as {{tl|Review}} or {{tl|LR}}, when no reviewer has signed it. It becomes <code><nowiki>{{LicenseReview|site=…|user=…|date=…}}</nowiki></code>.
+* {{tl|FinnaReview}}, {{tl|European Parliament}}, {{tl|EC-Audiovisual Center}} and {{tl|Indafotó review}}, when no reviewer has signed them. They take the same three fields as {{tl|LicenseReview}}, as the gadget signs them, and keep what else they had, such as the year in {{tl|European Parliament}}.
+* {{tl|YouTubeReview}} without the id of the video, which is how the template counts it as open, even when someone has signed it. It becomes <code><nowiki>{{YouTubeReview|id=…|title=…|date=…|reviewer=…}}</nowiki></code> and keeps what else it had, such as an archived copy. The id is read from the review, from {{tl|From YouTube}}, also when the rest of an address or the title follows it there, or from the address of the video in the source, and the title only when it is plain text. The template is read by any of its spellings, such as {{tl|youtubereview}} or {{tl|YouTube Review}}.
+* {{tl|INaturalistreview}} that INaturalistReviewBot left as an error. It becomes a manual pass with the licence you chose, CC0, CC BY 4.0 or CC BY-SA 4.0, which has to be a licence the page gives. When iNaturalist gives another one, change the page's licence in the editor first, as the bot does.
+* {{tl|ArrangedLicenseReview}} alone, on a page with no other review template. The LicenseReview gadget finds nothing to sign there, so such a file never leaves the queue. A signed {{tl|LicenseReview}} takes its place.
+* A queue category written on the page by hand, such as <nowiki>[[Category:YouTube review needed]]</nowiki>, on a page with no review template: a signed {{tl|LicenseReview}} takes its place too.
+
+Two open reviews, one of the licence and one of the YouTube video, are one review when only one of them is given anything, or neither: File:Giao Linh.jpg had {{tl|YouTubeReview}} twice. The card signs the one given something, or else {{tl|LicenseReview}}, since {{tl|YouTubeReview}} is deprecated in its favour, and the same edit takes off the others.
+
+In the same edit, as the LicenseReview gadget does, the signature takes off {{tl|ArrangedLicenseReview}} and the categories that news agency pages carry as text, such as ''Tasnimnews review needed''. It also takes off the queue's own categories when they are written on the page by hand, which would keep the file in the queue after the review. Unlike the gadget, it keeps the archived copy that {{tl|ArrangedLicenseReview}} gives when the page gives it nowhere else, and where it shows: as <code>archive=</code> in {{tl|YouTubeReview}} and {{tl|INaturalistreview}}, when they have none of their own, and otherwise at the end of the source field, as {{tl|Wayback}} for a copy of the Wayback Machine and as the address for the others, unless it is already the '''Read on''' address. {{tl|LicenseReview}} has no place for it. A page with no source field to take it is left to the editor.
+
+=== Left to the editor ===
+
+* Failing a review, which tags the file and tells the uploader.
+* The Flickr reviews that FlickreviewR 2 could not pass, and the review templates of other sites with fields of their own, such as {{tl|GODL-India}} or {{tl|NROER}}.
+* An {{tl|INaturalistreview}} that INaturalistReviewBot failed, but for a copy of the photo archived before, which a person has to read.
+* A page with two open reviews that are each given something, or with no link to open.
+* {{tl|ArrangedLicenseReview}}, or a queue category written by hand, beside the review template of a site the script does not know.
+
+=== Left to the bots ===
+
+An {{tl|INaturalistreview}} that INaturalistReviewBot has not read yet, and an empty {{tl|Flickrreview}}, which FlickreviewR 2 reads. The card says it is waiting for them and since when, and when the wait is longer than two days, more than INaturalistReviewBot takes, it says that the bot may have stopped.
+
+=== Already reviewed ===
+
+A file whose review is signed counts as already reviewed. Some of them stay in the queue because of {{tl|ArrangedLicenseReview}}, which files a page in the queue whatever its review says. EatchaBot, which took that template off after a review, stopped editing in December 2023, and the card says when it is all that keeps a file there. A review signed from a card takes it off. The card also names a queue category written on the page by hand, which nothing takes off once the review is signed: it can go in the editor.
+
+== Checks ==
+
+=== What stops the signature ===
+
+* You uploaded the file, or a version of it. [[Commons:License review]] does not let reviewers review their own uploads.
+* A deletion tag or a deletion request on the page, since the review waits for its outcome.
+* More than one open review on the page, unless the others are given nothing: those go with the signature.
+* A Flickr user listed on [[Commons:Questionable Flickr images/Users]] or [[User:FlickreviewR/bad-authors]], whose photos the LicenseReview gadget does not pass either. The user is found as the gadget finds it, by a numeric id such as 11121189@N04 or the address of a Flickr link anywhere on the page.
+* A YouTube channel listed on [[Commons:Questionable YouTube videos/Users]] or [[User:YouTubeReviewBot/bad-authors]], with the reason the list gives.
+* These lists, when they could not be read: reload the page.
+
+=== What the card points out ===
+
+* A later version uploaded by somebody else, with its upload comment, such as a rotation by SteinsplitterBot.
+* The reason INaturalistReviewBot gave for not deciding, as its code means it. After a rotation, the card adds that the rotation is a likely reason: the bot compares the current version with the photo on iNaturalist, and '''First version''' is the one to compare.
+* A sound from iNaturalist: the bot looks for a photo, and on iNaturalist a sound has a licence of its own, which can differ from the photos’.
+* A review signed without the video id, naming who signed it. Signing puts your name in its place.
+* A page with no link to its source, or whose source is the home page of a site.
+* Words such as ''all rights reserved'' or ''used with permission'' on the page or in the file's own metadata.
+* A picture agency or a stock site, such as Getty Images, Reuters or AFP, named as the author, in the credit or in the file's own metadata.
+* For a YouTube file, what the deletion requests held against such files most often, read in the name of the file and the title of the video: a logo, a trailer, a music video, a whole film or episode, or footage from a security, body or dashboard camera. And the time in the video of the frame, when {{tl|From YouTube}} gives it.
+* A file larger than the photos iNaturalist keeps, 2048 pixels on the long side, or wider than a YouTube video can be, 3840 pixels.
+* A Flickr review that FlickreviewR 2 left as something other than passed, with the licence it read.
+* In green, a YouTube channel listed on [[User:YouTubeReviewBot/Trusted]].
+
+== Edits ==
+
+One edit for each click on '''Sign review''', on the page of that file. The edit replaces the review template, takes off {{tl|ArrangedLicenseReview}}, keeping its archived copy on the page, the copies of the review given nothing, the agency queue categories and the queue categories written by hand when the page has them, and changes nothing else, with the summary ''License review passed with commons-licence-review''. The name and the date are yours and today's, in UTC. It is saved against the revision the card was read from, so when somebody has edited the page in between, nothing is saved and the card says so. It is an ordinary edit, not a bot edit, marked minor as the LicenseReview gadget marks a pass, and it leaves your watchlist as it is.
+
+== Settings ==
+
+=== Lookups ===
+
+[[File:Licence review user script on Wikimedia Commons, iNaturalist sound with lookups.png|thumb|right|400px|With the lookups on, iNaturalist gives the licence of the sound and the observer's login, which fill in the review]]
+
+'''Look up the sources''', at the top of the panel, lets the script ask other sites about the source of each card. It is off until you turn it on, and the setting is kept in your browser. It asks:
+* iNaturalist, for the licence of the photo, or of the sound itself when the file is a sound, and the login of the observer, which fill in the fields of an iNaturalist review, and for its picture, shown under the file's. For a picture whose review waits for a person, it also says whether a version of the file is the photo on iNaturalist byte for byte: after a rotation, the first version still is.
+* The Wayback Machine, for the copy of each source it keeps closest to the day of the upload. The link then gives the date of that copy, which can be after the upload, or says that there is none, with a link to save one, which does not count as opening the source.
+* YouTube, for the picture it shows for the video, which it no longer has once the video is deleted or private. With a key of the YouTube Data API, also whether the licence of the video is Creative Commons now, its channel, checked against the lists, and the day it was published.
+* Flickr, with a key of Flickr's API, for the licence of the photo now, its owner, checked against the lists, and the day it was posted.
+
+What a lookup finds is added to the card in the same colours, and a listed channel or Flickr user it finds stops the signature too. The sites are sent the address or the id of the source, with no cookie and no referrer; like any site, they see your IP address. The two keys go in the fields next to the switch. They are kept in your browser only, never on a wiki page, and each is sent only to its own service.
+
+A lookup is not a review. '''Sign review''' still waits until you open a source or an archived copy, and what a source says now is not always what it said on the day of the upload.
+
+=== Notes ===
+
+You can keep notes for the cards in [[Special:MyPage/licence-review-notes.json]], a JSON page that only you can edit, under the name of each file:
+
+<syntaxhighlight lang="json">
+{
+  "Example file.jpg": { "verdict": "pass", "note": "CC BY on the channel in 2019, archived copy" },
+  "Other file.webm": "The video is gone, and the archived copy of 2016 shows the licence"
+}
+</syntaxhighlight>
+
+A note shows on the card of its file, with a green edge for <code>pass</code>, a red one for <code>fail</code> and an orange one for <code>check</code>, which is what a note without a verdict gets. The script only reads that page.
+
+== Limitations ==
+
+* Without the lookups, it does not open the sources itself: the source, its archived copy and iNaturalist are links you open. With them, it reads what the sources say now, which is not always what they said on the day of the upload.
+* Without a key, it does not ask YouTube's Data API or Flickr.
+* It does not fail reviews or tag files.
+* It reads twenty files at a time, so a large category is read batch by batch.
+* Its labels are in English.
+
+== Reporting problems ==
+
+Report a problem on [[User talk:Wilfredor|my talk page]] or as an [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue on GitLab]. Say which page you were on, what you did, what you expected and what happened instead. If the browser console, opened with {{key press|F12}}, shows an error or the version of the script, give those too.
+
+== See also ==
+
+* [[Commons:License review]], the policy the reviews follow
+* [[MediaWiki:Gadget-LicenseReview|LicenseReview gadget]], which passes and fails reviews from the editor
+* [[Commons:YouTube files]], [[Commons:INaturalist]] and [[Commons:Flickr files]]
+* [[Commons:Questionable Flickr images]] and [[Commons:Questionable YouTube videos]]
+* [[User:Wilfredor/commons-licence-conflicts|commons-licence-conflicts]], which shows what a file page says against its own licence
+
+[[Category:User scripts by Wilfredor|commons-licence-review]]

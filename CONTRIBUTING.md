@@ -49,8 +49,12 @@ suite is the only thing standing between a change and a live wiki.
   changed since it was read, a duplicate upload: all of these stop and ask.
 - **Send a request anywhere except a Wikimedia API.** No analytics, no third
   party endpoints, no CDN. Coordinates are rendered as a link to Google Maps or
-  OpenStreetMap, which the user may click or ignore, and that is the only thing
-  in here that points off Wikimedia at all. Nothing is requested from either.
+  OpenStreetMap, which the user may click or ignore. Nothing is requested from
+  either. The one exception is the lookups of `commons-licence-review`, which
+  are off until a licence reviewer turns them on: they ask iNaturalist, the
+  Internet Archive, YouTube and Flickr about the source a card shows, from one
+  function, `lookup`, that knows those hosts, with no cookie and no referrer,
+  and with keys kept in the reviewer's browser. Its test holds that in place.
 
 ## Deploying to Commons
 

@@ -1,0 +1,168 @@
+{{Languages|User:Wilfredor/commons-licence-review}}
+<!-- Translated from revision {{REVID}} of the English page. Update this translation when the English page changes. -->
+{{Infobox user script
+ | name = commons-licence-review
+ | desc = Vérifier les licences qui attendent dans une file de vérification, une fiche par fichier, et signer chaque vérification d'un clic
+ | author = [[User:Wilfredor|Wilfredor]]
+ | status = Maintenu
+ | released = 2026-12-05
+ | mainsource = User:Wilfredor/commons-licence-review.js
+ | source = [[User:Wilfredor/commons-licence-review.js]]
+ | screenshot = File:Licence review user script on Wikimedia Commons, panel on a review queue.png
+ | screenshotsize = 300px
+ | screenshotalt = Le panneau de vérification des licences en haut de Category:YouTube review needed, avec le compte des fichiers lus et la fiche d'un fichier son : qui l'a téléversé et quand, la licence de la page, les liens vers la source et vers ses copies archivées, une note sur ce qu'il faut regarder d'abord, le champ Read on, les boutons Sign review, Open in the editor et Skip, et le wikicode qu'écrit la signature
+ | screenshot-caption = Le panneau sur [[:Category:YouTube review needed]], après l'ouverture de la copie archivée du premier fichier
+}}
+''Cette page est une traduction de [[User:Wilfredor/commons-licence-review|la documentation en anglais]], qui fait référence.''
+----
+
+'''commons-licence-review''' s'adresse aux [[Commons:License review|vérificateurs de licences]]. Dans une catégorie de fichiers qui attendent une vérification de licence, il présente les fichiers sous forme de fiches, les unes sous les autres : la vignette, la licence que donne la page, les liens vers la source, un lien vers la copie de la source que la Wayback Machine a gardée au plus près du jour du téléversement, et ce qui devrait arrêter la vérification. Une fois que vous avez ouvert la source ou sa copie archivée, '''Sign review''' (signer la vérification) signe la vérification avec votre nom et la date du jour. Ce clic est le seul moment où il écrit. Il ne refuse jamais une vérification : cela se fait dans l'éditeur, avec le [[MediaWiki:Gadget-LicenseReview|gadget LicenseReview]]. Quand ses requêtes externes sont activées, il demande aussi à iNaturalist, à la Wayback Machine, à YouTube et à Flickr ce qu'ils disent de chaque source.
+
+== Installation ==
+
+Ajoutez cette ligne à [[Special:MyPage/common.js]], puis rechargez la page avec {{key press|Ctrl|Maj|R}}, ou {{key press|Cmd|Maj|R}} sur un Mac :
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/commons-licence-review.js');
+</syntaxhighlight>
+
+Pour le désinstaller, supprimez la ligne et rechargez la page.
+
+== Utilisation ==
+
+=== Sur une page de catégorie ===
+
+Dans une catégorie de la file de vérification, comme [[:Category:License review needed]], [[:Category:YouTube review needed]] ou [[:Category:INaturalist images needing human review]], '''Review licences''' (vérifier les licences), à côté du titre ou dans le menu Outils, ouvre un panneau en haut de la page. Il lit les fichiers vingt par vingt, dans l'ordre de la page de la catégorie et à partir de là où commence la page, et '''Read 20 more''' (lire 20 de plus) lit les suivants. La ligne du haut compte les fichiers lus : ceux que vous pouvez signer sur place, ceux qui vont à l'éditeur, ceux qui attendent un bot et ceux qui sont déjà vérifiés. À côté, '''Look up the sources''' (interroger les sources) active ou désactive les [[#Requêtes externes|requêtes externes]].
+
+Chaque fichier a une fiche avec :
+* sa vignette et son nom, qui ouvrent la page du fichier dans un nouvel onglet ;
+* qui l'a téléversé, quand, et sa taille ;
+* la licence que donne la page, telle que Commons la lit dans les modèles de licence, avec le nom du modèle quand il en dit plus, comme dans ''CC BY 3.0 (YouTube CC-BY)'' ;
+* les liens vers la source que donne la page, nommés d'après ce vers quoi ils mènent, comme une vidéo YouTube, une photo iNaturalist ou une photo Flickr, et une copie archivée quand la page en donne une ;
+* des liens '''Archived:''' (archivé), vers la copie de chaque source que la Wayback Machine a gardée au plus près du jour du téléversement ;
+* '''First version''' (première version), quand quelqu'un a téléversé une version ultérieure, pour comparer le fichier tel qu'il a d'abord été téléversé avec la source ;
+* en rouge, ce qui arrête la vérification, en brun, ce qu'il faut regarder en premier, et en vert, ce qui plaide pour le fichier.
+
+Viennent ensuite les champs de la vérification :
+* pour {{tl|LicenseReview}}, les vérifications d'autres sites qui prennent les mêmes champs et une page qui n'a que {{tl|ArrangedLicenseReview}}, '''Read on''' (lue sur), l'adresse où vous avez lu la licence, remplie avec le premier lien de la fiche, les autres étant proposés pendant la saisie ;
+* pour {{tl|YouTubeReview}}, rien : l'identifiant et le titre de la vidéo viennent de la page ;
+* pour un {{tl|INaturalistreview}} que INaturalistReviewBot n'a pas pu trancher, '''iNaturalist page''' (page sur iNaturalist), '''Licence on iNaturalist''' (licence sur iNaturalist), réglée sur la licence que donne la page, et '''Author’s login''' (identifiant de l'auteur), l'identifiant de l'auteur sur iNaturalist, qui peut rester vide.
+
+En dessous, '''Writes''' (écrit) montre le modèle qui prendra la place de la vérification sur la page, et ce que la modification retire en plus. '''Sign review''' reste grisé tant que vous n'avez pas ouvert l'un des liens de la fiche vers la source ou sa copie archivée, et le lien ouvert reçoit une coche. '''Open in the editor''' (ouvrir dans l'éditeur) ouvre la page dans l'éditeur dans un nouvel onglet, où le gadget LicenseReview valide ou refuse n'importe quelle vérification, et '''Skip''' (passer) masque la fiche. Une fois signée, la fiche s'estompe, ses champs se verrouillent et '''See the edit''' (voir la modification) montre le changement.
+
+Tout le monde peut ouvrir le panneau, mais le bouton '''Sign review''' n'apparaît que pour les vérificateurs de licences et les administrateurs.
+
+=== Sur une page de fichier ===
+
+[[File:Licence review user script on Wikimedia Commons, card on a file page.png|thumb|right|400px|La fiche en haut de la page d'un fichier, tant que sa vérification YouTube attend]]
+
+Sur la page d'un fichier de l'une de ces catégories, la même fiche apparaît en haut de la page tant qu'une vérification y attend. Elle n'apparaît pas sur une ancienne version de la page.
+
+== Vérifications ==
+
+=== Signées depuis la fiche ===
+
+* {{tl|LicenseReview}}, sous n'importe lequel de ses noms, comme {{tl|Review}} ou {{tl|LR}}, quand aucun vérificateur ne l'a signé. Il devient <code><nowiki>{{LicenseReview|site=…|user=…|date=…}}</nowiki></code>.
+* {{tl|FinnaReview}}, {{tl|European Parliament}}, {{tl|EC-Audiovisual Center}} et {{tl|Indafotó review}}, quand aucun vérificateur ne les a signés. Ils prennent les trois mêmes champs que {{tl|LicenseReview}}, comme le gadget les signe, et gardent ce qu'ils avaient d'autre, comme l'année dans {{tl|European Parliament}}.
+* {{tl|YouTubeReview}} sans l'identifiant de la vidéo, ce qui le fait compter comme ouvert par le modèle, même quand quelqu'un l'a signé. Il devient <code><nowiki>{{YouTubeReview|id=…|title=…|date=…|reviewer=…}}</nowiki></code> et garde ce qu'il avait d'autre, comme une copie archivée. L'identifiant est lu dans la vérification, dans {{tl|From YouTube}}, même quand la suite d'une adresse ou le titre l'y suit, ou dans l'adresse de la vidéo donnée comme source, et le titre seulement quand c'est du texte simple. Le modèle est lu quelle que soit son écriture, comme {{tl|youtubereview}} ou {{tl|YouTube Review}}.
+* {{tl|INaturalistreview}} que INaturalistReviewBot a laissé en erreur. Il devient une validation manuelle avec la licence choisie, CC0, CC BY 4.0 ou CC BY-SA 4.0, qui doit être une licence que donne la page. Si iNaturalist en donne une autre, changez d'abord la licence de la page dans l'éditeur, comme le fait le bot.
+* {{tl|ArrangedLicenseReview}} seul, sur une page sans autre modèle de vérification. Le gadget LicenseReview n'y trouve rien à signer, si bien qu'un tel fichier ne quitte jamais la file. Un {{tl|LicenseReview}} signé prend sa place.
+* Une catégorie de la file écrite à la main sur la page, comme <nowiki>[[Category:YouTube review needed]]</nowiki>, sur une page sans modèle de vérification : un {{tl|LicenseReview}} signé prend aussi sa place.
+
+Deux vérifications ouvertes, l'une de la licence et l'autre de la vidéo YouTube, n'en font qu'une quand une seule d'entre elles reçoit quelque chose, ou aucune : File:Giao Linh.jpg avait deux fois {{tl|YouTubeReview}}. La fiche signe celle qui reçoit quelque chose, ou sinon {{tl|LicenseReview}}, puisque {{tl|YouTubeReview}} est obsolète à son profit, et la même modification retire les autres.
+
+Dans la même modification, comme le fait le gadget LicenseReview, la signature retire {{tl|ArrangedLicenseReview}} et les catégories que les pages d'agences de presse portent en texte, comme ''Tasnimnews review needed''. Elle retire aussi les catégories propres à la file quand elles sont écrites à la main sur la page, qui laisseraient le fichier dans la file après la vérification. À la différence du gadget, elle garde la copie archivée que donne {{tl|ArrangedLicenseReview}} quand la page ne la donne nulle part ailleurs, et là où elle se voit : en <code>archive=</code> dans {{tl|YouTubeReview}} et {{tl|INaturalistreview}}, quand ils n'en ont pas déjà une, et sinon à la fin du champ de la source, avec {{tl|Wayback}} pour une copie de la Wayback Machine et telle quelle pour les autres, sauf si c'est déjà l'adresse de '''Read on'''. {{tl|LicenseReview}} n'a pas de place pour elle. Une page sans champ de source pour la recevoir est laissée à l'éditeur.
+
+=== Laissées à l'éditeur ===
+
+* Refuser une vérification, ce qui appose un modèle sur le fichier et prévient la personne qui l'a téléversé.
+* Les vérifications Flickr que FlickreviewR 2 n'a pas pu valider, et les modèles de vérification d'autres sites qui ont leurs propres champs, comme {{tl|GODL-India}} ou {{tl|NROER}}.
+* Un {{tl|INaturalistreview}} que INaturalistReviewBot a refusé, sauf pour une copie de la photo archivée auparavant, qu'une personne doit lire.
+* Une page avec deux vérifications ouvertes qui reçoivent chacune quelque chose, ou sans aucun lien à ouvrir.
+* {{tl|ArrangedLicenseReview}}, ou une catégorie de la file écrite à la main, à côté du modèle de vérification d'un site que le script ne connaît pas.
+
+=== Laissées aux bots ===
+
+Un {{tl|INaturalistreview}} que INaturalistReviewBot n'a pas encore lu, et un {{tl|Flickrreview}} vide, que lit FlickreviewR 2. La fiche indique qu'elle les attend et depuis quand, et quand l'attente dépasse deux jours, plus que ce que met INaturalistReviewBot, elle indique que le bot s'est peut-être arrêté.
+
+=== Déjà vérifiées ===
+
+Un fichier dont la vérification est signée compte comme déjà vérifié. Certains restent dans la file à cause de {{tl|ArrangedLicenseReview}}, qui place une page dans la file quoi que dise sa vérification. EatchaBot, qui retirait ce modèle après une vérification, ne modifie plus rien depuis décembre 2023, et la fiche indique quand c'est la seule chose qui garde un fichier là. Une vérification signée depuis une fiche le retire. La fiche nomme aussi une catégorie de la file écrite à la main sur la page, que rien ne retire une fois la vérification signée : elle peut partir dans l'éditeur.
+
+== Contrôles ==
+
+=== Ce qui arrête la signature ===
+
+* Vous avez téléversé le fichier, ou une version de celui-ci. [[Commons:License review]] ne permet pas aux vérificateurs de vérifier leurs propres téléversements.
+* Un modèle de suppression ou une demande de suppression sur la page, car la vérification attend son issue.
+* Plus d'une vérification ouverte sur la page, sauf si les autres ne reçoivent rien : celles-là partent avec la signature.
+* Un utilisateur de Flickr inscrit sur [[Commons:Questionable Flickr images/Users]] ou sur [[User:FlickreviewR/bad-authors]], dont le gadget LicenseReview ne valide pas non plus les photos. L'utilisateur est trouvé comme le trouve le gadget, par un identifiant numérique comme 11121189@N04 ou par l'adresse d'un lien Flickr n'importe où sur la page.
+* Une chaîne YouTube inscrite sur [[Commons:Questionable YouTube videos/Users]] ou sur [[User:YouTubeReviewBot/bad-authors]], avec la raison que donne la liste.
+* Ces listes, quand elles n'ont pas pu être lues : rechargez la page.
+
+=== Ce que la fiche signale ===
+
+* Une version ultérieure téléversée par quelqu'un d'autre, avec son commentaire de téléversement, comme une rotation par SteinsplitterBot.
+* La raison donnée par INaturalistReviewBot pour ne pas trancher, telle que l'entend son code. Après une rotation, la fiche ajoute que la rotation en est une raison probable : le bot compare la version actuelle avec la photo sur iNaturalist, et c'est '''First version''' qu'il faut comparer.
+* Un son d'iNaturalist : le bot cherche une photo, et sur iNaturalist un son a sa propre licence, qui peut différer de celle des photos.
+* Une vérification signée sans l'identifiant de la vidéo, avec le nom de qui l'a signée. En signant, votre nom prend sa place.
+* Une page sans aucun lien vers sa source, ou dont la source est la page d'accueil d'un site.
+* Des mots comme ''all rights reserved'' (tous droits réservés) ou ''used with permission'' (utilisé avec autorisation) sur la page ou dans les métadonnées du fichier lui-même.
+* Une agence photo ou une banque d'images, comme Getty Images, Reuters ou l'AFP, nommée comme auteur, dans le crédit ou dans les métadonnées du fichier lui-même.
+* Pour un fichier de YouTube, ce que les demandes de suppression ont le plus souvent reproché à ces fichiers, lu dans le nom du fichier et le titre de la vidéo : un logo, une bande-annonce, un clip, un film ou un épisode entier, ou des images d'une caméra de surveillance, piéton ou embarquée. Et le moment de la vidéo où se trouve l'image, quand {{tl|From YouTube}} le donne.
+* Un fichier plus grand que les photos que garde iNaturalist, 2048 pixels sur le grand côté, ou plus large que ne peut l'être une vidéo YouTube, 3840 pixels.
+* Une vérification Flickr que FlickreviewR 2 a laissée dans un autre état que validée, avec la licence qu'il a lue.
+* En vert, une chaîne YouTube inscrite sur [[User:YouTubeReviewBot/Trusted]].
+
+== Modifications ==
+
+Une modification pour chaque clic sur '''Sign review''', sur la page de ce fichier. La modification remplace le modèle de vérification, retire {{tl|ArrangedLicenseReview}}, en gardant sa copie archivée sur la page, les copies de la vérification qui ne reçoivent rien, les catégories de file des agences et les catégories de la file écrites à la main quand la page en a, et ne change rien d'autre, avec le résumé ''License review passed with commons-licence-review''. Le nom et la date sont les vôtres et ceux du jour, en UTC. Elle est enregistrée par rapport à la version de la page que la fiche a lue : si quelqu'un a modifié la page entre-temps, rien n'est enregistré et la fiche le signale. C'est une modification ordinaire, pas une modification de bot, marquée mineure comme le gadget LicenseReview marque une validation, et elle laisse votre liste de suivi telle quelle.
+
+== Paramètres ==
+
+=== Requêtes externes ===
+
+[[File:Licence review user script on Wikimedia Commons, iNaturalist sound with lookups.png|thumb|right|400px|Avec les requêtes externes activées, iNaturalist donne la licence du son et l'identifiant de l'observateur, qui remplissent la vérification]]
+
+'''Look up the sources''' (interroger les sources), en haut du panneau, laisse le script interroger d'autres sites sur la source de chaque fiche. C'est désactivé tant que vous ne l'activez pas, et le réglage est gardé dans votre navigateur. Il interroge :
+* iNaturalist, sur la licence de la photo, ou celle du son lui-même quand le fichier est un son, et l'identifiant de l'observateur, qui remplissent les champs d'une vérification iNaturalist, et sur son image, montrée sous celle du fichier. Pour une image dont la vérification attend une personne, il indique aussi si une version du fichier est la photo d'iNaturalist octet pour octet : après une rotation, la première version l'est toujours ;
+* la Wayback Machine, sur la copie de chaque source qu'elle garde au plus près du jour du téléversement. Le lien donne alors la date de cette copie, qui peut être postérieure au téléversement, ou indique qu'il n'y en a aucune, avec un lien pour en enregistrer une, qui ne compte pas comme ouvrir la source ;
+* YouTube, sur l'image qu'il montre pour la vidéo, qu'il n'a plus quand la vidéo est supprimée ou privée. Avec une clé de l'API de données de YouTube, aussi si la licence de la vidéo est Creative Commons aujourd'hui, sa chaîne, vérifiée dans les listes, et le jour de sa publication ;
+* Flickr, avec une clé de l'API de Flickr, sur la licence de la photo aujourd'hui, son propriétaire, vérifié dans les listes, et le jour de sa publication.
+
+Ce que trouve une requête s'ajoute à la fiche dans les mêmes couleurs, et une chaîne ou un utilisateur de Flickr inscrits sur les listes qu'elle trouve arrêtent aussi la signature. Les sites reçoivent l'adresse ou l'identifiant de la source, sans cookie ni référent ; comme n'importe quel site, ils voient votre adresse IP. Les deux clés se saisissent dans les champs à côté de l'interrupteur. Elles sont gardées dans votre navigateur seulement, jamais sur une page wiki, et chacune n'est envoyée qu'à son propre service.
+
+Une requête n'est pas une vérification. '''Sign review''' attend toujours que vous ouvriez une source ou une copie archivée, et ce que dit une source aujourd'hui n'est pas toujours ce qu'elle disait le jour du téléversement.
+
+=== Notes ===
+
+Vous pouvez garder des notes pour les fiches dans [[Special:MyPage/licence-review-notes.json]], une page JSON que personne d'autre que vous ne peut modifier, sous le nom de chaque fichier :
+
+<syntaxhighlight lang="json">
+{
+  "Example file.jpg": { "verdict": "pass", "note": "CC BY sur la chaîne en 2019, copie archivée" },
+  "Other file.webm": "La vidéo a disparu, et la copie archivée de 2016 montre la licence"
+}
+</syntaxhighlight>
+
+Une note apparaît sur la fiche de son fichier, avec un bord vert pour <code>pass</code>, rouge pour <code>fail</code> et orange pour <code>check</code>, qui est celui d'une note sans verdict. Le script ne fait que lire cette page.
+
+== Limites ==
+
+* Sans les requêtes externes, il n'ouvre pas les sources lui-même : la source, sa copie archivée et iNaturalist sont des liens que vous ouvrez. Avec elles, il lit ce que disent les sources aujourd'hui, qui n'est pas toujours ce qu'elles disaient le jour du téléversement.
+* Sans clé, il n'interroge ni l'API de données de YouTube ni Flickr.
+* Il ne refuse pas de vérifications et n'appose pas de modèles sur les fichiers.
+* Il lit vingt fichiers à la fois : une grande catégorie se lit lot par lot.
+* Ses libellés sont en anglais.
+
+== Signaler un problème ==
+
+Signalez un problème sur [[User talk:Wilfredor|ma page de discussion]] ou dans un [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues ticket sur GitLab]. Indiquez la page où vous étiez, ce que vous avez fait, ce que vous attendiez et ce qui s'est passé à la place. Si la console du navigateur, qui s'ouvre avec {{key press|F12}}, affiche une erreur ou la version du script, joignez-les aussi.
+
+== Voir aussi ==
+
+* [[Commons:License review]], la règle que suivent les vérifications
+* [[MediaWiki:Gadget-LicenseReview|Gadget LicenseReview]], qui valide et refuse les vérifications depuis l'éditeur
+* [[Commons:YouTube files]], [[Commons:INaturalist]] et [[Commons:Flickr files]]
+* [[Commons:Questionable Flickr images]] et [[Commons:Questionable YouTube videos]]
+* [[User:Wilfredor/commons-licence-conflicts/fr|commons-licence-conflicts]], qui montre ce qu'une page de fichier dit contre sa propre licence

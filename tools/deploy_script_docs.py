@@ -435,6 +435,7 @@ TAGS = {
     'commons-sdc-coords.js': 'commons-sdc-coords',
     'commons-promotion-filer.js': 'commons-promotion-filer',
     'commons-licence-conflicts.js': 'commons-licence-conflicts',
+    'commons-licence-review.js': 'commons-licence-review',
     'fpc-voter.js': 'fpc-voter',
     'fpc-archiver.js': 'fpc-archiver',
     'commons-nominator.js': 'commons-nominator',

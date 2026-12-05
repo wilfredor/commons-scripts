@@ -1,0 +1,168 @@
+{{Languages|User:Wilfredor/commons-licence-review}}
+<!-- Translated from revision {{REVID}} of the English page. Update this translation when the English page changes. -->
+{{Infobox user script
+ | name = commons-licence-review
+ | desc = Revisar las licencias que esperan en una cola de revisión, una tarjeta por archivo, y firmar cada revisión con un clic
+ | author = [[User:Wilfredor|Wilfredor]]
+ | status = Mantenido
+ | released = 2026-12-05
+ | mainsource = User:Wilfredor/commons-licence-review.js
+ | source = [[User:Wilfredor/commons-licence-review.js]]
+ | screenshot = File:Licence review user script on Wikimedia Commons, panel on a review queue.png
+ | screenshotsize = 300px
+ | screenshotalt = El panel de revisión de licencias arriba de Category:YouTube review needed, con la cuenta de los archivos leídos y la tarjeta de un archivo de sonido: quién lo subió y cuándo, la licencia de la página, los enlaces a la fuente y a sus copias archivadas, una nota de lo que conviene mirar primero, el campo Read on, los botones Sign review, Open in the editor y Skip, y el wikitexto que escribe la firma
+ | screenshot-caption = El panel en [[:Category:YouTube review needed]], después de abrir la copia archivada del primer archivo
+}}
+''Esta página es una traducción de [[User:Wilfredor/commons-licence-review|la documentación en inglés]], que es la versión de referencia.''
+----
+
+'''commons-licence-review''' es para los [[Commons:License review|revisores de licencias]]. En una categoría de archivos que esperan una revisión de licencia, muestra los archivos como tarjetas, una debajo de otra: la miniatura, la licencia que indica la página, los enlaces a la fuente, un enlace a la copia de la fuente que la Wayback Machine guardó más cerca del día de la subida y lo que debería detener la revisión. Cuando has abierto la fuente o su copia archivada, '''Sign review''' (firmar la revisión) firma la revisión con tu nombre y la fecha de hoy. Ese clic es lo único que escribe. Nunca rechaza una revisión: eso se hace en el editor, con el [[MediaWiki:Gadget-LicenseReview|gadget LicenseReview]]. Con las consultas activadas, también pregunta a iNaturalist, a la Wayback Machine, a YouTube y a Flickr qué dicen de cada fuente.
+
+== Instalación ==
+
+Añade esta línea a [[Special:MyPage/common.js]] y recarga la página con {{key press|Ctrl|Shift|R}}, o con {{key press|Cmd|Shift|R}} en un Mac:
+
+<syntaxhighlight lang="javascript" copy>
+importScript('User:Wilfredor/commons-licence-review.js');
+</syntaxhighlight>
+
+Para desinstalarlo, borra la línea y recarga la página.
+
+== Uso ==
+
+=== En la página de una categoría ===
+
+En una categoría de la cola de revisión, como [[:Category:License review needed]], [[:Category:YouTube review needed]] o [[:Category:INaturalist images needing human review]], '''Review licences''' (revisar licencias), junto al título o en el menú Herramientas, abre un panel en la parte superior de la página. Lee los archivos de veinte en veinte, en el orden de la página de la categoría y desde donde empieza la página, y '''Read 20 more''' (leer 20 más) lee los siguientes. La línea de arriba cuenta los archivos leídos: los que puedes firmar ahí mismo, los que van al editor, los que esperan a un bot y los que ya están revisados. A su lado, '''Look up the sources''' (consultar las fuentes) activa o desactiva las [[#Consultas|consultas]].
+
+Cada archivo tiene una tarjeta con:
+* su miniatura y su nombre, que abren la página del archivo en una pestaña nueva;
+* quién lo subió, cuándo y su tamaño;
+* la licencia que indica la página, tal como Commons la lee en las plantillas de licencia, con el nombre de la plantilla cuando este dice algo más, como en ''CC BY 3.0 (YouTube CC-BY)'';
+* los enlaces a la fuente que da la página, nombrados según lo que enlazan, como un video de YouTube, una foto de iNaturalist o una foto de Flickr, y una copia archivada cuando la página da una;
+* enlaces '''Archived:''' (archivado), a la copia de cada fuente que la Wayback Machine guardó más cerca del día de la subida;
+* '''First version''' (primera versión), cuando alguien subió una versión posterior, para comparar el archivo tal como se subió primero con la fuente;
+* en rojo, lo que detiene la revisión, en marrón, lo que conviene mirar primero, y en verde, lo que habla a favor del archivo.
+
+Después vienen los campos de la revisión:
+* para {{tl|LicenseReview}}, las revisiones de otros sitios que llevan los mismos campos y una página que solo tiene {{tl|ArrangedLicenseReview}}, '''Read on''' (leída en), la dirección donde leíste la licencia, rellenada con el primer enlace de la tarjeta, mientras que los demás se ofrecen al escribir;
+* para {{tl|YouTubeReview}}, nada: el identificador y el título del video salen de la página;
+* para un {{tl|INaturalistreview}} que INaturalistReviewBot no pudo decidir, '''iNaturalist page''' (página en iNaturalist), '''Licence on iNaturalist''' (licencia en iNaturalist), con la licencia que indica la página, y '''Author’s login''' (usuario del autor), el nombre de usuario del autor en iNaturalist, que puede quedar vacío.
+
+Debajo, '''Writes''' (escribe) muestra la plantilla que ocupará el lugar de la revisión en la página, y lo demás que quita la edición. '''Sign review''' sigue gris hasta que abres uno de los enlaces de la tarjeta a la fuente o a su copia archivada, y el enlace que abriste recibe una marca. '''Open in the editor''' (abrir en el editor) abre la página en el editor en una pestaña nueva, donde el gadget LicenseReview aprueba o rechaza cualquier revisión, y '''Skip''' (saltar) oculta la tarjeta. Una vez firmada, la tarjeta se atenúa, sus campos se bloquean y '''See the edit''' (ver la edición) muestra el cambio.
+
+Cualquiera puede abrir el panel, pero el botón '''Sign review''' solo aparece para los revisores de licencias y los administradores.
+
+=== En la página de un archivo ===
+
+[[File:Licence review user script on Wikimedia Commons, card on a file page.png|thumb|right|400px|La tarjeta arriba de la página de un archivo, mientras su revisión de YouTube espera]]
+
+En la página de un archivo de una de estas categorías, la misma tarjeta aparece en la parte superior mientras haya una revisión esperando en ella. No aparece en una revisión antigua de la página.
+
+== Revisiones ==
+
+=== Las que se firman desde la tarjeta ===
+
+* {{tl|LicenseReview}}, con cualquiera de sus nombres, como {{tl|Review}} o {{tl|LR}}, cuando ningún revisor la ha firmado. Pasa a ser <code><nowiki>{{LicenseReview|site=…|user=…|date=…}}</nowiki></code>.
+* {{tl|FinnaReview}}, {{tl|European Parliament}}, {{tl|EC-Audiovisual Center}} e {{tl|Indafotó review}}, cuando ningún revisor las ha firmado. Llevan los mismos tres campos que {{tl|LicenseReview}}, como las firma el gadget, y conservan lo demás que tenían, como el año en {{tl|European Parliament}}.
+* {{tl|YouTubeReview}} sin el identificador del video, que es como la plantilla la cuenta como abierta, aunque alguien la haya firmado. Pasa a ser <code><nowiki>{{YouTubeReview|id=…|title=…|date=…|reviewer=…}}</nowiki></code> y conserva lo demás que tenía, como una copia archivada. El identificador se lee de la revisión, de {{tl|From YouTube}}, también cuando ahí lo sigue el resto de una dirección o el título, o de la dirección del video en la fuente, y el título solo cuando es texto simple. La plantilla se lee escrita de cualquier forma, como {{tl|youtubereview}} o {{tl|YouTube Review}}.
+* {{tl|INaturalistreview}} que INaturalistReviewBot dejó como error. Pasa a ser una aprobación manual con la licencia que elegiste, CC0, CC BY 4.0 o CC BY-SA 4.0, que tiene que ser una licencia que indica la página. Si iNaturalist da otra, cambia primero la licencia de la página en el editor, como hace el bot.
+* {{tl|ArrangedLicenseReview}} sola, en una página sin otra plantilla de revisión. El gadget LicenseReview no encuentra nada que firmar ahí, así que ese archivo nunca sale de la cola. Un {{tl|LicenseReview}} firmado ocupa su lugar.
+* Una categoría de la cola escrita a mano en la página, como <nowiki>[[Category:YouTube review needed]]</nowiki>, en una página sin plantilla de revisión: un {{tl|LicenseReview}} firmado ocupa también su lugar.
+
+Dos revisiones abiertas, una de la licencia y otra del video de YouTube, son una sola revisión cuando solo una de ellas lleva algo, o ninguna: File:Giao Linh.jpg tenía {{tl|YouTubeReview}} dos veces. La tarjeta firma la que lleva algo, o si no {{tl|LicenseReview}}, ya que {{tl|YouTubeReview}} está obsoleta en su favor, y la misma edición quita las otras.
+
+En la misma edición, como hace el gadget LicenseReview, la firma quita {{tl|ArrangedLicenseReview}} y las categorías que las páginas de agencias de noticias llevan como texto, como ''Tasnimnews review needed''. También quita las categorías propias de la cola cuando están escritas a mano en la página, que dejarían el archivo en la cola después de la revisión. A diferencia del gadget, conserva la copia archivada que da {{tl|ArrangedLicenseReview}} cuando la página no la da en otro sitio, y donde se ve: como <code>archive=</code> en {{tl|YouTubeReview}} y en {{tl|INaturalistreview}}, cuando no tienen una propia, y si no al final del campo de la fuente, con {{tl|Wayback}} para una copia de la Wayback Machine y como dirección para las demás, salvo que ya sea la dirección de '''Read on'''. {{tl|LicenseReview}} no tiene sitio para ella. Una página sin campo de fuente donde ponerla queda para el editor.
+
+=== Las que quedan para el editor ===
+
+* Rechazar una revisión, lo que marca el archivo y avisa a quien lo subió.
+* Las revisiones de Flickr que FlickreviewR 2 no pudo aprobar, y las plantillas de revisión de otros sitios con campos propios, como {{tl|GODL-India}} o {{tl|NROER}}.
+* Un {{tl|INaturalistreview}} que INaturalistReviewBot rechazó, salvo por una copia de la foto archivada antes, que tiene que leer una persona.
+* Una página con dos revisiones abiertas que llevan algo cada una, o sin ningún enlace que abrir.
+* {{tl|ArrangedLicenseReview}}, o una categoría de la cola escrita a mano, junto a la plantilla de revisión de un sitio que el script no conoce.
+
+=== Las que quedan para los bots ===
+
+Un {{tl|INaturalistreview}} que INaturalistReviewBot aún no ha leído, y un {{tl|Flickrreview}} vacío, que lee FlickreviewR 2. La tarjeta dice que espera por ellos y desde cuándo, y si la espera pasa de dos días, más de lo que tarda INaturalistReviewBot, dice que el bot puede haberse detenido.
+
+=== Las ya revisadas ===
+
+Un archivo cuya revisión está firmada cuenta como ya revisado. Algunos siguen en la cola por {{tl|ArrangedLicenseReview}}, que pone una página en la cola diga lo que diga su revisión. EatchaBot, que quitaba esa plantilla después de una revisión, dejó de editar en diciembre de 2023, y la tarjeta dice cuándo es lo único que mantiene un archivo ahí. Una revisión firmada desde una tarjeta la quita. La tarjeta nombra también una categoría de la cola escrita a mano en la página, que nada quita una vez firmada la revisión: puede quitarse en el editor.
+
+== Comprobaciones ==
+
+=== Lo que detiene la firma ===
+
+* Que hayas subido el archivo, o una versión de él. [[Commons:License review]] no permite a los revisores revisar sus propias subidas.
+* Una plantilla de borrado o una solicitud de borrado en la página, porque la revisión espera a que se resuelva.
+* Más de una revisión abierta en la página, salvo que las otras no lleven nada: esas se van con la firma.
+* Un usuario de Flickr que figura en [[Commons:Questionable Flickr images/Users]] o en [[User:FlickreviewR/bad-authors]], cuyas fotos tampoco aprueba el gadget LicenseReview. El usuario se encuentra como lo encuentra el gadget, por un identificador numérico como 11121189@N04 o por la dirección de un enlace de Flickr en cualquier parte de la página.
+* Un canal de YouTube que figura en [[Commons:Questionable YouTube videos/Users]] o en [[User:YouTubeReviewBot/bad-authors]], con el motivo que da la lista.
+* Estas listas, cuando no se pudieron leer: recarga la página.
+
+=== Lo que señala la tarjeta ===
+
+* Una versión posterior subida por otra persona, con su comentario de subida, como una rotación de SteinsplitterBot.
+* El motivo que dio INaturalistReviewBot para no decidir, tal como lo entiende su código. Después de una rotación, la tarjeta añade que la rotación es un motivo probable: el bot compara la versión actual con la foto de iNaturalist, y '''First version''' es la que hay que comparar.
+* Un sonido de iNaturalist: el bot busca una foto, y en iNaturalist un sonido tiene su propia licencia, que puede no ser la de las fotos.
+* Una revisión firmada sin el identificador del video, con el nombre de quien la firmó. Al firmar, tu nombre ocupa su lugar.
+* Una página sin ningún enlace a su fuente, o cuya fuente es la página de inicio de un sitio.
+* Palabras como ''all rights reserved'' (todos los derechos reservados) o ''used with permission'' (usado con permiso) en la página o en los metadatos del propio archivo.
+* Una agencia de fotos o un banco de imágenes, como Getty Images, Reuters o AFP, nombrado como autor, en el crédito o en los metadatos del propio archivo.
+* En un archivo de YouTube, lo que las solicitudes de borrado reprocharon más a menudo a esos archivos, leído en el nombre del archivo y en el título del video: un logotipo, un tráiler, un videoclip, una película o un episodio completos, o imágenes de una cámara de seguridad, corporal o de salpicadero. Y el momento del video en que está el fotograma, cuando lo da {{tl|From YouTube}}.
+* Un archivo más grande que las fotos que guarda iNaturalist, 2048 píxeles en el lado largo, o más ancho de lo que puede ser un video de YouTube, 3840 píxeles.
+* Una revisión de Flickr que FlickreviewR 2 dejó en un estado distinto de aprobada, con la licencia que leyó.
+* En verde, un canal de YouTube que figura en [[User:YouTubeReviewBot/Trusted]].
+
+== Ediciones ==
+
+Una edición por cada clic en '''Sign review''', en la página de ese archivo. La edición sustituye la plantilla de revisión, quita {{tl|ArrangedLicenseReview}}, conservando su copia archivada en la página, las copias de la revisión que no llevan nada, las categorías de cola de las agencias y las categorías de la cola escritas a mano cuando la página las tiene, y no cambia nada más, con el resumen ''License review passed with commons-licence-review''. El nombre y la fecha son los tuyos y los de hoy, en UTC. Se guarda sobre la revisión de la página que leyó la tarjeta, así que si alguien editó la página entretanto, no se guarda nada y la tarjeta lo dice. Es una edición normal, no de bot, marcada como menor como marca el gadget LicenseReview una aprobación, y deja tu lista de seguimiento como está.
+
+== Configuración ==
+
+=== Consultas ===
+
+[[File:Licence review user script on Wikimedia Commons, iNaturalist sound with lookups.png|thumb|right|400px|Con las consultas activadas, iNaturalist da la licencia del sonido y el nombre de usuario del observador, que rellenan la revisión]]
+
+'''Look up the sources''' (consultar las fuentes), en la parte superior del panel, deja que el script pregunte a otros sitios por la fuente de cada tarjeta. Está desactivado hasta que lo activas, y el ajuste se guarda en tu navegador. Pregunta:
+* a iNaturalist, por la licencia de la foto, o la del propio sonido cuando el archivo es un sonido, y el nombre de usuario de quien hizo la observación, que rellenan los campos de una revisión de iNaturalist, y por su imagen, que se muestra bajo la del archivo. En una imagen cuya revisión espera a una persona, dice además si alguna versión del archivo es la foto de iNaturalist byte a byte: después de una rotación, la primera versión lo sigue siendo;
+* a la Wayback Machine, por la copia de cada fuente que guarda más cerca del día de la subida. El enlace da entonces la fecha de esa copia, que puede ser posterior a la subida, o dice que no hay ninguna, con un enlace para guardar una, que no cuenta como abrir la fuente;
+* a YouTube, por la imagen que muestra del video, que ya no tiene cuando el video se borró o es privado. Con una clave de la API de datos de YouTube, también si la licencia del video es Creative Commons ahora, su canal, comprobado con las listas, y el día en que se publicó;
+* a Flickr, con una clave de la API de Flickr, por la licencia de la foto ahora, su propietario, comprobado con las listas, y el día en que se publicó.
+
+Lo que encuentra una consulta se añade a la tarjeta con los mismos colores, y un canal o un usuario de Flickr de las listas que encuentre también detiene la firma. A los sitios se les envía la dirección o el identificador de la fuente, sin cookies ni referente; como cualquier sitio, ven tu dirección IP. Las dos claves van en los campos junto al interruptor. Se guardan solo en tu navegador, nunca en una página wiki, y cada una se envía solo a su propio servicio.
+
+Una consulta no es una revisión. '''Sign review''' sigue esperando a que abras una fuente o una copia archivada, y lo que dice una fuente ahora no siempre es lo que decía el día de la subida.
+
+=== Notas ===
+
+Puedes guardar notas para las tarjetas en [[Special:MyPage/licence-review-notes.json]], una página JSON que solo tú puedes editar, bajo el nombre de cada archivo:
+
+<syntaxhighlight lang="json">
+{
+  "Example file.jpg": { "verdict": "pass", "note": "CC BY en el canal en 2019, copia archivada" },
+  "Other file.webm": "El video ya no está, y la copia archivada de 2016 muestra la licencia"
+}
+</syntaxhighlight>
+
+Una nota aparece en la tarjeta de su archivo, con un borde verde para <code>pass</code>, uno rojo para <code>fail</code> y uno naranja para <code>check</code>, que es el que recibe una nota sin veredicto. El script solo lee esa página.
+
+== Limitaciones ==
+
+* Sin las consultas, no abre las fuentes por sí mismo: la fuente, su copia archivada e iNaturalist son enlaces que abres tú. Con ellas, lee lo que dicen las fuentes ahora, que no siempre es lo que decían el día de la subida.
+* Sin una clave, no pregunta a la API de datos de YouTube ni a Flickr.
+* No rechaza revisiones ni marca archivos.
+* Lee veinte archivos a la vez, así que una categoría grande se lee por tandas.
+* Sus etiquetas están en inglés.
+
+== Informar de un problema ==
+
+Informa de un problema en [[User talk:Wilfredor|mi página de discusión]] o como una [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues incidencia en GitLab]. Di en qué página estabas, qué hiciste, qué esperabas y qué pasó en su lugar. Si la consola del navegador, que se abre con {{key press|F12}}, muestra un error o la versión del script, inclúyelos también.
+
+== Véase también ==
+
+* [[Commons:License review]], la norma que siguen las revisiones
+* [[MediaWiki:Gadget-LicenseReview|Gadget LicenseReview]], que aprueba y rechaza revisiones desde el editor
+* [[Commons:YouTube files]], [[Commons:INaturalist]] y [[Commons:Flickr files]]
+* [[Commons:Questionable Flickr images]] y [[Commons:Questionable YouTube videos]]
+* [[User:Wilfredor/commons-licence-conflicts/es|commons-licence-conflicts]], que muestra lo que la página de un archivo dice en contra de su propia licencia

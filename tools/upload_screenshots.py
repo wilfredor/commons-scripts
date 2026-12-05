@@ -378,6 +378,54 @@ FILES = [
      "left, and shows the subcategories of a category as albums, each with "
      "how many photos and albums it holds. The categories are the uploader's "
      "own."),
+
+    # The shots of 5 December 2026 for the licence review script, in the
+    # legacy Vector skin. The cards are of sound files, whose thumbnail is
+    # MediaWiki's own icon, so no file still under review is shown.
+    ("licence-review-panel.png",
+     "Licence review user script on Wikimedia Commons, panel on a review queue.png",
+     "Screenshot of the licence review user script on "
+     "[[:Category:YouTube review needed]] on Wikimedia Commons. Review "
+     "licences, by the title, opened the panel at the top of the category, "
+     "whose first line counts the files read: those that can be signed there, "
+     "those for the editor, those waiting for a bot and those already "
+     "reviewed. The card of the first file, a sound, gives its uploader, the "
+     "licence on the page, the links to the source and to its archived "
+     "copies, and in brown what to check first. Its archived copy has been "
+     "opened, so the link has a tick and Sign review is ready. Under the "
+     "buttons is the wikitext the signature writes, the archived copy that "
+     "only ArrangedLicenseReview gave, which goes to the source field, and "
+     "what the edit takes off. Nothing was signed. The thumbnail is "
+     "MediaWiki's icon for a sound file, and the buttons of other scripts are "
+     "left out of the screenshot."),
+
+    ("licence-review-file-page.png",
+     "Licence review user script on Wikimedia Commons, card on a file page.png",
+     "Screenshot of the licence review user script on "
+     "[[:File:Geiger counter sound KCl.oga]] on Wikimedia Commons. While a "
+     "review waits on a file page, the script shows the card of the file at "
+     "the top of the page, above the file. This one is a YouTube review: the "
+     "card links to the video and to the copy of it that the Wayback Machine "
+     "kept nearest the day of the upload, and shows the template the "
+     "signature writes, with the id of the video read from the page. Sign "
+     "review stays grey until one of the links is opened. The thumbnail is "
+     "MediaWiki's icon for a sound file, and the links of another script are "
+     "left out of the screenshot."),
+
+    ("licence-review-inaturalist.png",
+     "Licence review user script on Wikimedia Commons, iNaturalist sound with lookups.png",
+     "Screenshot of the licence review user script on "
+     "[[:Category:INaturalist images needing human review]] on Wikimedia "
+     "Commons, with Look up the sources turned on and, beside it, the fields "
+     "for a YouTube and a Flickr API key, both empty. The card is a sound "
+     "from iNaturalist that INaturalistReviewBot could not decide on: it "
+     "gives the bot's reason and says that on iNaturalist a sound has a "
+     "licence of its own. The lookups asked iNaturalist, which gave the "
+     "licence of the sound and the login of the observer, and these fill in "
+     "the fields of the review, and they asked the Wayback Machine, which "
+     "has no copy of the observation, so the card offers a link to save one. "
+     "Nothing was signed. The thumbnail is MediaWiki's icon for a sound "
+     "file."),
 ]
 
 CATS = "[[Category:Commons screenshots]]\n[[Category:User scripts by Wilfredor]]"
@@ -407,6 +455,12 @@ DATE_OF = {
         "2026-11-29",
     "Social layer user script on Wikimedia Commons, category as albums.png":
         "2026-11-29",
+    "Licence review user script on Wikimedia Commons, panel on a review queue.png":
+        "2026-12-05",
+    "Licence review user script on Wikimedia Commons, card on a file page.png":
+        "2026-12-05",
+    "Licence review user script on Wikimedia Commons, iNaturalist sound with lookups.png":
+        "2026-12-05",
 }
 for _title in ("first screen", "list with the menu of a file", "form of one file",
                "form with More fields open", "copy panel", "settings in one column"):
