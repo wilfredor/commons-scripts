@@ -2,7 +2,7 @@
 {{Infobox user script
  | name = justReplace
  | desc = Replace a file everywhere it is used, without deleting it
- | author = [[User:Wilfredor|Wilfredor]]
+ | author = Originally [[User:Perhelion|Perhelion]]; copy maintained by [[User:Wilfredor|Wilfredor]]
  | status = Maintained
  | released = 2024-07-30
  | browsers = All those in which Commons runs its own scripts
@@ -15,6 +15,8 @@
  | screenshot-caption = The dialog that Global replace opens
 }}
 '''justReplace''' exposes the file-replacement half of [[MediaWiki:AjaxQuickDelete.js|AjaxQuickDelete]] on its own. It replaces every use of a file, on every wiki, with another file, without going through a deletion request first.
+
+It is a copy of [[User:Perhelion/justReplace.js]], which [[User:Perhelion|Perhelion]] wrote in 2017 from [[MediaWiki:Gadget-libGlobalReplace.js|libGlobalReplace]] and from [[User:Sreejithk2000/JustReplace.js|the JustReplace of Sreejithk2000]]. Credit for the code belongs to them.
 
 == Installation ==
 

@@ -51,8 +51,10 @@ It puts a '''Webamp''' menu next to ''More'' holding three actions:
 : Replaces the playlist with every audio file in the category you are looking at.
 ; ➕ Add to playlist
 : Appends them to the playlist instead of replacing it.
+; 🎵 Play recursively
+: Like '''🎵 Play this category''', with the audio files of its subcategories too, and of their subcategories.
 
-The last two only appear on a category that actually holds files, so the menu does not offer something that would do nothing.
+'''🎵 Play this category''' and '''➕ Add to playlist''' only appear on a category that actually holds files, and '''🎵 Play recursively''' only on one that has subcategories, so the menu does not offer something that would do nothing.
 
 === In the player ===
 
@@ -78,7 +80,7 @@ For whatever is playing, the player shows what a reuser needs, which is a link t
 
 Some problems have a quick answer:
 ; ''No audio files in Category&#58;…''
-: None of the files in the category itself is a sound file. '''🎵 Play this category''' leaves its subcategories out, but '''ADD CAT''', in the player, takes them in with '''Include subcategories''' ticked.
+: None of the files in the category itself is a sound file. '''🎵 Play this category''' leaves its subcategories out, but '''🎵 Play recursively''' takes them in, and so does '''ADD CAT''', in the player, with '''Include subcategories''' ticked.
 ; ''No Commons files in playlist (URL-only tracks cannot be saved).''
 : Only the tracks that are files on Commons can be saved, and those added with '''ADD URL''' are not.
 ; A playlist you have just saved is not in the right click menu

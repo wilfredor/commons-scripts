@@ -3010,7 +3010,17 @@
             m.cancelBtn.disabled = true;
             m.status.textContent = 'Adding to the QIC candidate list…';
             var line = buildQicLine( filePageName, clean.value, user );
-            insertQicLine( filePageName, line, user, api ).then( function () {
+            insertQicLine( filePageName, line, user, api ).then( function ( r ) {
+                // The writer asks again what the click asked, against the page
+                // as it is now, and may refuse. That is not a nomination, and
+                // the dialog used to say "Nominated." all the same.
+                if ( !r.done.length ) {
+                    m.status.innerHTML = '<span style="color:#b91c1c"><b>Not nominated:</b> ' +
+                        escapeAttr( r.refused.length ? r.refused[ 0 ].why : 'nothing was written' ) + '.</span>';
+                    m.submitBtn.disabled = false;
+                    m.cancelBtn.disabled = false;
+                    return;
+                }
                 if ( onDone ) {
                     m.status.textContent = 'Nominated.';
                     setTimeout( function () {
@@ -3466,8 +3476,9 @@
             //
             // Whether a file is the current user's own work is NOT checked
             // here. It costs one wikitext read per file and a category page
-            // can hold hundreds, so the check stays at the moment of writing,
-            // which refuses with a reason rather than guessing beforehand.
+            // can hold hundreds, so it is asked at the moment of writing, by
+            // insertQicLines, which refuses with a reason rather than guessing
+            // beforehand.
             var qiButtons = [];
 
             titles.forEach( function ( title ) {
@@ -4451,21 +4462,56 @@
         // file that had been a Quality Image for years. A reviewer declined it
         // with "Already a QI", which is somebody else's minute spent on a
         // question this tool had the answer to.
+        //
+        // Whose work it is gets asked here too. A category page draws its
+        // tick boxes without reading hundreds of file pages, and nothing read
+        // them later either, so a ticked picture by somebody else went on the
+        // list as the user's own (found 5 December 2026). It is five files at
+        // most, one read each.
         var wanted = items.map( function ( it ) {
             return it.title;
         } );
-        return fetchAlreadyQi( wanted, api ).then( function ( promoted ) {
-            var promotedRefusals = [],
-                left = [];
-            items.forEach( function ( it ) {
-                if ( promoted[ it.title ] ) {
-                    promotedRefusals.push( { title: it.title, why: 'already a Quality Image' } );
-                } else {
-                    left.push( it );
-                }
-            } );
-            return insertQicLinesChecked( left, promotedRefusals, user, api );
+        return Promise.all( [
+            fetchAlreadyQi( wanted, api ),
+            Promise.all( wanted.map( function ( t ) {
+                return checkFileOwnWork( t, user, api );
+            } ) )
+        ] ).then( function ( r ) {
+            var sorted = refuseBeforeWriting( items, r[ 0 ], r[ 1 ] );
+            return insertQicLinesChecked( sorted.left, sorted.refused, user, api );
         } );
+    }
+
+    /**
+     * Which files are refused before the candidate list is read.
+     *
+     * Pure so it can be tested. A file whose page could not be read is
+     * refused too, because on a category page nothing else has asked whose
+     * work it is.
+     *
+     * @param {Array} items [ { title, line } ]
+     * @param {Object} promoted title: true for each Quality Image
+     * @param {Array} owns the computeOwnWork() verdicts, in the order of items
+     * @return {Object} { left: [ items ], refused: [ { title, why } ] }
+     */
+    function refuseBeforeWriting( items, promoted, owns ) {
+        var left = [],
+            refused = [];
+        items.forEach( function ( it, i ) {
+            var ow = owns[ i ];
+            if ( promoted[ it.title ] ) {
+                refused.push( { title: it.title, why: 'already a Quality Image' } );
+            } else if ( !ow || ow.unknown ) {
+                refused.push( { title: it.title, why: 'its page could not be read to see whose work it is' } );
+            } else if ( !ow.isOwn ) {
+                refused.push( { title: it.title, why: 'not your own work' +
+                    ( ow.author && ow.author.username ? ', it credits ' + ow.author.username :
+                        ow.uploader ? ', uploaded by ' + ow.uploader : '' ) } );
+            } else {
+                left.push( it );
+            }
+        } );
+        return { left: left, refused: refused };
     }
 
     function insertQicLinesChecked( items, promotedRefusals, user, api ) {

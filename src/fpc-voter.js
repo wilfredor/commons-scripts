@@ -2312,6 +2312,9 @@
             if ( live.length ) {
                 hideButtons( widget, '.fpc-voter-btn[data-vote-kind="vote"]' );
                 appendBadge( widget, 'Already voted: ' + live.map( describeVote ).join( '; ' ), 'fpc-voter-already' );
+                // The same button as on a nomination with alternatives, which
+                // is where the documentation of the script says it is.
+                appendEditVoteButton( ctx, widget );
                 tagVotesForBlur( widget._head, ctx.userName );
                 attachThankButtons( ctx, widget._head, widget._nomPage, isNominator, nom );
             } else {
@@ -9552,12 +9555,14 @@
         var ratio = ( imageinfo && imageinfo.width && imageinfo.height )
             ? ( imageinfo.width / imageinfo.height ) : 0;
         var isPanoramic = ratio >= 2.5;
-        if ( isPanoramic ) {
+        // A box with no room beside its image comes here as well, from the
+        // frame loop of the side placement below.
+        function placeBelow( target ) {
             var below = document.createElement( 'div' );
             below.className = 'fpc-archiver-exif-below';
             below.dataset.fpcKey = key;
             below.innerHTML = exifText;
-            var anchor = img.closest( '.thumb, figure, .floatright, .floatleft, .wpImageAnnotatorFile' ) || img;
+            var anchor = target.closest( '.thumb, figure, .floatright, .floatleft, .wpImageAnnotatorFile' ) || target;
             if ( anchor.parentNode ) {
                 anchor.parentNode.insertBefore( below, anchor.nextSibling );
             } else {
@@ -9576,6 +9581,9 @@
             [ 'mousedown', 'mouseup', 'click', 'dblclick' ].forEach( function ( evt ) {
                 below.addEventListener( evt, function ( e ) { e.stopPropagation(); } );
             } );
+        }
+        if ( isPanoramic ) {
+            placeBelow( img );
             return;
         }
 
@@ -9792,6 +9800,18 @@
                 } else {
                     startTween( baseW, baseH, true ); // animate back to authored size
                 }
+            }
+            // A box with no room beside its image goes under it, as a
+            // panorama's does. Beside a nomination at a window 1054 px wide it
+            // ran past the right edge of the page (5 December 2026). The room
+            // is measured for the image at the size it is growing to, so the
+            // box moves once, before the image has grown.
+            var room = document.documentElement ? document.documentElement.clientWidth : 0;
+            var boxW = aside.offsetWidth;
+            if ( room > 0 && boxW > 0 && rect.left + ( tween ? tween.toW : img.offsetWidth ) + 8 + boxW > room ) {
+                cleanup();
+                aside.remove();
+                placeBelow( img );
             }
         }
         function cleanup() {

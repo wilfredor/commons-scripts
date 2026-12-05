@@ -34,7 +34,7 @@ It needs:
 
 == Reporting problems ==
 
-This copy is no longer changed. Report a problem with the gadget on [[MediaWiki talk:Gadget-QICvote.js]].
+This copy is changed only to fix its errors. Since 5 December 2026 it adds your reviews to the list as it is at the moment of saving, so it no longer overwrites what somebody saved there in between, and it tells you which reviews it could not save because their nomination has left the list. Report a problem with the gadget on [[MediaWiki talk:Gadget-QICvote.js]].
 
 The code of this copy is only on [[User:Wilfredor/QICvote.js]]. This page is also in Spanish, French and Portuguese, and a translation into another language is welcome as a subpage named after the language's code, such as /de, which the bar at the top then lists.
 

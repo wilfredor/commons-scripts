@@ -54,8 +54,10 @@ Il ajoute à côté du menu ''Plus'' un menu '''Webamp''' qui propose trois acti
 : Remplace la liste de lecture par tous les fichiers audio de la catégorie que vous consultez.
 ; ➕ Add to playlist (ajouter à la liste de lecture)
 : Les ajoute à la fin de la liste au lieu de la remplacer.
+; 🎵 Play recursively (lire récursivement)
+: Comme '''🎵 Play this category''', avec aussi les fichiers audio de ses sous-catégories et des sous-catégories de celles-ci.
 
-Les deux dernières n'apparaissent que sur une catégorie qui contient vraiment des fichiers, pour que le menu ne propose pas une action qui ne ferait rien.
+'''🎵 Play this category''' et '''➕ Add to playlist''' n'apparaissent que sur une catégorie qui contient vraiment des fichiers, et '''🎵 Play recursively''' que sur une catégorie qui a des sous-catégories, pour que le menu ne propose pas une action qui ne ferait rien.
 
 === Dans le lecteur ===
 
@@ -81,7 +83,7 @@ Chaque piste est accompagnée de ce dont un réutilisateur a besoin, le lien ver
 
 Certains problèmes ont une réponse rapide :
 ; ''No audio files in Category&#58;…'' (aucun fichier audio dans Category&#58;…)
-: Aucun des fichiers de la catégorie elle-même n'est un fichier audio. '''🎵 Play this category''' laisse de côté ses sous-catégories, mais '''ADD CAT''', dans le lecteur, les inclut si vous cochez '''Include subcategories''' (inclure les sous-catégories).
+: Aucun des fichiers de la catégorie elle-même n'est un fichier audio. '''🎵 Play this category''' laisse de côté ses sous-catégories, mais '''🎵 Play recursively''' les inclut, tout comme '''ADD CAT''', dans le lecteur, si vous cochez '''Include subcategories''' (inclure les sous-catégories).
 ; ''No Commons files in playlist (URL-only tracks cannot be saved).'' (aucun fichier de Commons dans la liste &#58; les pistes qui ne sont qu'une URL ne peuvent pas être enregistrées)
 : Seules les pistes qui sont des fichiers de Commons peuvent être enregistrées, et celles ajoutées avec '''ADD URL''' n'en sont pas.
 ; Une liste que vous venez d'enregistrer n'est pas dans le menu contextuel

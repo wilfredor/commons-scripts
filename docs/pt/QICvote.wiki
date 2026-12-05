@@ -37,7 +37,7 @@ Para desinstalar, apague a linha e recarregue a página.
 
 == Relatar um problema ==
 
-Esta cópia não é mais alterada. Relate um problema do gadget em [[MediaWiki talk:Gadget-QICvote.js]].
+Esta cópia só é alterada para corrigir os erros dela. Desde 5 de dezembro de 2026, ela acrescenta as suas avaliações à lista como ela está no momento de salvar, então não apaga mais o que outra pessoa salvou ali nesse meio-tempo, e avisa quais avaliações não pôde salvar porque a indicação já saiu da lista. Relate um problema do gadget em [[MediaWiki talk:Gadget-QICvote.js]].
 
 O código desta cópia só está em [[User:Wilfredor/QICvote.js]]. Esta página também está em inglês, espanhol e francês, e uma tradução para outro idioma é bem-vinda como subpágina com o código do idioma, como /de, que a barra no topo passa a mostrar.
 

@@ -52,10 +52,12 @@ Coloca junto a ''Más'' un menú '''Webamp''' con tres acciones:
 : Abre el reproductor con la lista de reproducción que tenías la última vez. La lista se guarda en tu navegador, así que se conserva aunque cierres la pestaña.
 ; 🎵 Play this category
 : Sustituye la lista de reproducción por todos los archivos de audio de la categoría que estás viendo.
-; ➕ Add to playlist
+; ➕ Add to playlist (añadir a la lista de reproducción)
 : Los añade al final de la lista de reproducción en lugar de sustituirla.
+; 🎵 Play recursively (reproducir recursivamente)
+: Como '''🎵 Play this category''', pero también con los archivos de audio de sus subcategorías y de las subcategorías de estas.
 
-Las dos últimas solo aparecen en una categoría que de verdad contiene archivos, para que el menú no ofrezca algo que no haría nada.
+'''🎵 Play this category''' y '''➕ Add to playlist''' solo aparecen en una categoría que de verdad contiene archivos, y '''🎵 Play recursively''' solo en una que tiene subcategorías, para que el menú no ofrezca algo que no haría nada.
 
 === En el reproductor ===
 
@@ -81,7 +83,7 @@ Cada pista lleva lo que necesita quien vaya a reutilizarla (un enlace a la pági
 
 Algunos problemas tienen una respuesta rápida:
 ; ''No audio files in Category&#58;…'' (no hay audios en Category&#58;…)
-: Ninguno de los archivos de la propia categoría es un archivo de sonido. '''🎵 Play this category''' deja fuera sus subcategorías, pero '''ADD CAT''', en el reproductor, las incluye si marcas '''Include subcategories''' (incluir subcategorías).
+: Ninguno de los archivos de la propia categoría es un archivo de sonido. '''🎵 Play this category''' deja fuera sus subcategorías, pero '''🎵 Play recursively''' las incluye, y también '''ADD CAT''', en el reproductor, si marcas '''Include subcategories''' (incluir subcategorías).
 ; ''No Commons files in playlist (URL-only tracks cannot be saved).'' (no hay archivos de Commons en la lista&#58; las pistas que solo son una URL no se pueden guardar)
 : Solo se pueden guardar las pistas que son archivos de Commons, y las añadidas con '''ADD URL''' no lo son.
 ; Una lista que acabas de guardar no aparece en el menú contextual

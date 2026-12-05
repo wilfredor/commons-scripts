@@ -37,7 +37,7 @@ Il faut :
 
 == Signaler un problème ==
 
-Cette copie n'est plus modifiée. Signalez un problème du gadget sur [[MediaWiki talk:Gadget-QICvote.js]].
+Cette copie n'est modifiée que pour corriger ses erreurs. Depuis le 5 décembre 2026, elle ajoute vos évaluations à la liste telle qu'elle est au moment de l'enregistrement, elle n'efface donc plus ce que quelqu'un y a enregistré entre-temps, et elle vous indique les évaluations qu'elle n'a pas pu enregistrer parce que leur proposition a quitté la liste. Signalez un problème du gadget sur [[MediaWiki talk:Gadget-QICvote.js]].
 
 Le code de cette copie n'est que sur [[User:Wilfredor/QICvote.js]]. Cette page existe aussi en anglais, en espagnol et en portugais, et une traduction dans une autre langue est la bienvenue, en sous-page nommée d'après le code de la langue, comme /de, que la barre du haut affiche alors.
 

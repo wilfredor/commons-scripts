@@ -75,7 +75,7 @@ The answer is written on the category page's own thumbnails, because deciding wh
 * '''A bitmap below two megapixels.''' [[Commons:Image guidelines]]: "Images should have at least 2 real megapixels of information (with the exception of animations, videos, and SVGs)". Below that the nomination is a near certain oppose, so it is not offered. SVGs are exempt by that same sentence and keep the tick box.
 * '''Today's five are already filed.''' Every tick box on the page turns grey and says so in its tooltip. The count goes down with each nomination, so the fifth of the day greys out the rest at once.
 
-On a category page it is not checked whether a picture is your own work, as it is on a file page, so tick only pictures of your own. A picture that is already waiting on the candidate list, or that has become a quality image meanwhile, is left out, and a message says which and why.
+On a category page, whether a picture is your own work is checked when you press '''Nominate the''' ''n'' '''ticked for QI''', not when the tick boxes are drawn. A picture that is not your own work, that is already waiting on the candidate list, or that has become a quality image meanwhile, is left out, and a message says which and why.
 
 === On a nomination page ===
 

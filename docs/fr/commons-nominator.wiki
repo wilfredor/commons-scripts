@@ -78,7 +78,7 @@ La réponse est écrite sur les vignettes mêmes de la page de catégorie, car p
 * '''Une image matricielle de moins de deux mégapixels.''' Selon [[Commons:Image guidelines]], « les images devraient avoir au moins 2 mégapixels réels d'information (à l'exception des animations, des vidéos et des SVG) ». En dessous, une proposition recevrait presque à coup sûr des votes contre ; la case n'est donc pas affichée. Les SVG sont exemptés par cette même phrase et gardent la case.
 * '''Les cinq propositions du jour sont déjà déposées.''' Toutes les cases de la page deviennent grises et l'indiquent dans leur infobulle. Le compte baisse à chaque proposition, si bien que la cinquième du jour grise aussitôt les autres cases.
 
-Sur une page de catégorie, il n'est pas vérifié que l'image est votre propre œuvre, comme c'est le cas sur une page de fichier : ne cochez donc que vos propres images. Une image qui attend déjà dans la liste des candidates, ou qui est devenue entre-temps une image de qualité, est laissée de côté, et un message indique lesquelles et pourquoi.
+Sur une page de catégorie, le fait que l'image soit votre propre œuvre est vérifié quand vous appuyez sur '''Nominate the''' ''n'' '''ticked for QI''', pas quand les cases sont dessinées. Une image qui n'est pas votre propre œuvre, qui attend déjà dans la liste des candidates ou qui est devenue entre-temps une image de qualité est laissée de côté, et un message indique lesquelles et pourquoi.
 
 === Sur une page de proposition ===
 

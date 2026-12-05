@@ -1605,6 +1605,58 @@ test( 'an old image that finishes loading after a refresh does not measure the g
     assert.strictEqual( second.style.height, '700px', 'a shorter box still gets an image as tall as itself' );
 } );
 
+// A page as wide as a window, and boxes 560 px wide, as the side placement
+// measures them.
+function narrowBoxPage( windowWidth ) {
+    var p = boxPage( false );
+    p.page.document.documentElement = { clientWidth: windowWidth };
+    p.page.El.prototype.insertBefore = function ( c, ref ) {
+        if ( c.parentNode ) c.parentNode.removeChild( c );
+        c.parentNode = this;
+        var i = ref ? this.children.indexOf( ref ) : -1;
+        if ( i < 0 ) this.children.push( c );
+        else this.children.splice( i, 0, c );
+        return c;
+    };
+    Object.defineProperty( p.page.El.prototype, 'offsetWidth', { configurable: true, get: function () { return 560; } } );
+    return p;
+}
+
+test( 'a box with no room beside its image goes under it, and the image keeps its own size', function () {
+    // Seen at a window 1054 px wide: the image grown to 556 px from 40 px,
+    // then 8 px, then a box 560 px wide, ends at 1164 px.
+    var p = narrowBoxPage( 1054 );
+    var img = p.place( p.image( true ) );
+    var figure = img.parentNode;
+    p.attach( img );
+    assert.strictEqual( p.box(), undefined, 'no box beside the image' );
+    var after = figure.parentNode.children[ figure.parentNode.children.indexOf( figure ) + 1 ];
+    assert.ok( after && after.className === 'fpc-archiver-exif-below', 'the box is right under the image' );
+    assert.strictEqual( img.style.height, '', 'the image is not grown to the box' );
+    assert.strictEqual( figure.style.minHeight, '', 'nor its figure' );
+    p.tick();
+    p.tick();
+    assert.strictEqual( p.page.pending(), 0, 'nothing keeps placing the old box' );
+} );
+
+test( 'a box with room beside its image stays there', function () {
+    var p = narrowBoxPage( 1400 );
+    var img = p.place( p.image( true ) );
+    p.attach( img );
+    assert.ok( p.box(), 'the box is beside the image' );
+    assert.strictEqual( img.style.height, '834px', 'which is grown to it' );
+    p.box()._cleanup();
+} );
+
+test( 'Edit my vote is offered beside Already voted on a nomination of one picture too', function () {
+    // The documentation said so and only nominations with alternatives had it.
+    var src = fs.readFileSync( path.join( __dirname, '..', 'src', 'fpc-voter.js' ), 'utf8' );
+    var at = src.indexOf( "appendBadge( widget, 'Already voted: '" );
+    assert.ok( at > 0, 'the badge of a nomination of one picture' );
+    var branch = src.slice( at, src.indexOf( '} else {', at ) );
+    assert.ok( branch.indexOf( 'appendEditVoteButton( ctx, widget );' ) > 0, 'has the button next to it' );
+} );
+
 /* ---------------- summary ---------------- */
 console.log( '\n' + ( fail === 0 ? '✅ ALL PASS' : '❌ FAIL' ) + ', ' + pass + ' passed, ' + fail + ' failed' );
 process.exit( fail === 0 ? 0 : 1 );

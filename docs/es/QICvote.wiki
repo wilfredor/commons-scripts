@@ -37,7 +37,7 @@ Necesita:
 
 == Informar de un problema ==
 
-Esta copia ya no se modifica. Informa de un problema del accesorio en [[MediaWiki talk:Gadget-QICvote.js]].
+Esta copia solo se modifica para corregir sus errores. Desde el 5 de diciembre de 2026 añade tus revisiones a la lista tal como está al guardarlas, así que ya no borra lo que otra persona guardó entretanto, y te dice qué revisiones no pudo guardar porque su nominación ya salió de la lista. Informa de un problema del accesorio en [[MediaWiki talk:Gadget-QICvote.js]].
 
 El código de esta copia solo está en [[User:Wilfredor/QICvote.js]]. Esta página también está en inglés, francés y portugués, y una traducción a otro idioma es bienvenida como subpágina con el código del idioma, como /de, que la barra de arriba muestra entonces.
 

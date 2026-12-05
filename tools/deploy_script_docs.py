@@ -396,6 +396,11 @@ A thorough review of the tool found a long list of defects. The ones closest to 
 
 PAGES['User:Wilfredor/fpc-voter/Changelog'] = """The changes to [[User:Wilfredor/fpc-voter|FPC voter]] that you may notice, newest first, one entry per version. A version is one save of the script on Commons, and its number is that save's place in the [[Special:History/User:Wilfredor/fpc-voter.js|page history]]. From version 133 on, the script names its version in the browser console when it starts. Each entry links to the code of that version and to what changed in it. A new version reaches your browser after a hard reload, {{key press|Ctrl|Shift|R}}.
 
+== Version 136 ==
+5 December 2026 · [[Special:PermanentLink/1310990588|code]] · [[Special:Diff/1297224086/1310990588|changes]]
+* Edit my vote is offered on a nomination of a single picture too, next to Already voted, and not only on a nomination with alternatives.
+* When the window has no room for the technical panel beside the image, the panel opens under the image instead of running past the edge of the page.
+
 == Version 135 ==
 7 November 2026 · [[Special:PermanentLink/1297224086|code]] · [[Special:Diff/1296937112/1297224086|changes]]
 * On a nomination with an alternative each version has its own buttons, and your vote is written as a plain Support under the version it is for, where the close counts it; an alternative posted later under its own heading counts as a version too. The edit summary names the file.

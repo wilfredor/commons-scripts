@@ -1364,6 +1364,13 @@
 					'pt-webamp-add-cat',
 					function () { appendCategoryFromUI( pageName ); } );
 			}
+			// Los mensajes y la lectura recursiva existían, pero ningún enlace
+			// la ofrecía (visto el 5 de diciembre de 2026).
+			if ( info.subcats > 0 ) {
+				addWebampPortletLink( '🎵 ' + _t( 'play-cat-rec' ), _t( 'play-cat-rec-tt' ),
+					'pt-webamp-play-cat-rec',
+					function () { playCategoryFromUI( pageName, { recursive: true } ); } );
+			}
 		} );
 	}
 

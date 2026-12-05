@@ -3,7 +3,7 @@
 {{Infobox user script
  | name = justReplace
  | desc = Sustituir un archivo en todos los lugares donde se usa, sin borrarlo
- | author = [[User:Wilfredor|Wilfredor]]
+ | author = Original de [[User:Perhelion|Perhelion]]; copia mantenida por [[User:Wilfredor|Wilfredor]]
  | status = Mantenido
  | released = 2024-07-30
  | browsers = Todos aquellos en los que Commons ejecuta sus propios scripts
@@ -18,6 +18,8 @@
 ''Esta página es una traducción de [[User:Wilfredor/justReplace|la documentación en inglés]], que es la versión de referencia.''
 
 '''justReplace''' ofrece por separado la parte de [[MediaWiki:AjaxQuickDelete.js|AjaxQuickDelete]] que sustituye archivos. Sustituye cada uso de un archivo, en todos los wikis, por otro archivo, sin pasar antes por una solicitud de borrado.
+
+Es una copia de [[User:Perhelion/justReplace.js]], que [[User:Perhelion|Perhelion]] escribió en 2017 a partir de [[MediaWiki:Gadget-libGlobalReplace.js|libGlobalReplace]] y del [[User:Sreejithk2000/JustReplace.js|JustReplace de Sreejithk2000]]. El mérito del código es de ellos.
 
 == Instalación ==
 

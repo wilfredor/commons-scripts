@@ -78,7 +78,7 @@ A resposta é escrita nas próprias miniaturas da página da categoria, porque d
 * '''Um bitmap com menos de dois megapixels.''' Segundo [[Commons:Image guidelines]], "as imagens devem ter pelo menos 2 megapixels reais de informação (com exceção de animações, vídeos e SVGs)". Abaixo disso, a indicação quase certamente recebe votos contra, então a caixa não é oferecida. Os SVGs ficam isentos por essa mesma frase e mantêm a caixa.
 * '''As cinco de hoje já foram feitas.''' Todas as caixas da página ficam cinza e dizem isso no tooltip. A contagem cai a cada indicação, então a quinta do dia deixa as outras caixas cinza na mesma hora.
 
-Numa página de categoria, o script não confere se a imagem é trabalho seu, como faz na página de um arquivo, então marque só imagens suas. Uma imagem que já espera na lista de candidatas, ou que nesse meio-tempo virou imagem de qualidade, fica de fora, e uma mensagem diz quais e por quê.
+Numa página de categoria, o script confere se a imagem é trabalho seu quando você aperta '''Nominate the''' ''n'' '''ticked for QI''', não quando desenha as caixas. Uma imagem que não é trabalho seu, que já espera na lista de candidatas ou que nesse meio-tempo virou imagem de qualidade fica de fora, e uma mensagem diz quais e por quê.
 
 === Na página de uma indicação ===
 

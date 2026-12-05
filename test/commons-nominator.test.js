@@ -32,7 +32,7 @@ global.mw = {
 };
 
 let src = fs.readFileSync( path.join( SRC, 'commons-nominator.js' ), 'utf8' );
-const exportLine = '\nif (typeof module !== "undefined" && module.exports) { module.exports = { buildQicLine, buildVicSubpage, qicTodayHeadingText, qicTodayHeadingRe, firstTemplateParam1, fragmentHasUser, countQicNomsToday, qicAlreadyNominated, vicAlreadyNominated, canonUser, sanitizeWikiField, computeOwnWork, parseAuthorField, QIC_DAILY_CAP, QI_MIN_PIXELS, QIC_DESC_MAX, truncateDescription, qicWithLine, qicPickWithinCap, qicTickState, assessmentsInWikitext, findNextFreePotdDate, potdDateStr }; }\n';
+const exportLine = '\nif (typeof module !== "undefined" && module.exports) { module.exports = { buildQicLine, buildVicSubpage, qicTodayHeadingText, qicTodayHeadingRe, firstTemplateParam1, fragmentHasUser, countQicNomsToday, qicAlreadyNominated, vicAlreadyNominated, canonUser, sanitizeWikiField, computeOwnWork, refuseBeforeWriting, parseAuthorField, QIC_DAILY_CAP, QI_MIN_PIXELS, QIC_DESC_MAX, truncateDescription, qicWithLine, qicPickWithinCap, qicTickState, assessmentsInWikitext, findNextFreePotdDate, potdDateStr }; }\n';
 src = src.replace( /\n\}\(\) \);\s*$/, exportLine + '\n}() );\n' );
 const tmp = path.join( require( 'os' ).tmpdir(), 'cn_export_' + process.pid + '.js' );
 fs.writeFileSync( tmp, src );
@@ -112,6 +112,33 @@ ok( 'own verdict carries author + uploader for the reason message',
     ( function () { var v = M.computeOwnWork( '{{Information|Author=[[User:Poco a poco|Poco]]}}', 'Poco a poco', 'Tester' ); return v.author.username === 'Poco a poco' && v.uploader === 'Poco a poco'; } )() );
 ok( 'parseAuthorField resolves a [[User:X]] author', M.parseAuthorField( '|Author=[[User:Foo|Foo]]' ).username === 'Foo' );
 ok( 'parseAuthorField returns null username for a plain name', M.parseAuthorField( '|Author=Jane Roe' ).username === null );
+
+console.log( 'the writer refuses what is not the user\'s own work' );
+( function () {
+    // A category page ticks files without reading them, so the one writer
+    // has to (found 5 December 2026: nothing asked whose work a ticked file was).
+    const items = [ 'File:Mine.jpg', 'File:Theirs.jpg', 'File:Unread.jpg', 'File:Promoted.jpg' ].map( ( t ) => ( { title: t, line: t } ) );
+    const owns = [
+        M.computeOwnWork( '{{Information|Author=[[User:Tester|Tester]]}}', 'Tester', 'Tester' ),
+        M.computeOwnWork( '{{Information|Author=[[User:Poco a poco|Poco]]|Source={{own}}}}', 'Poco a poco', 'Tester' ),
+        { isOwn: true, unknown: true, author: { raw: null, username: null }, uploader: null },
+        M.computeOwnWork( '{{Information|Author=[[User:Tester|Tester]]}}', 'Tester', 'Tester' )
+    ];
+    const r = M.refuseBeforeWriting( items, { 'File:Promoted.jpg': true }, owns );
+    const why = {};
+    r.refused.forEach( ( x ) => { why[ x.title ] = x.why; } );
+    ok( 'only the own work that is not yet a QI is left to write', r.left.length === 1 && r.left[ 0 ].title === 'File:Mine.jpg', JSON.stringify( r.left ) );
+    ok( 'somebody else\'s picture is refused, naming whose it is', why[ 'File:Theirs.jpg' ] === 'not your own work, it credits Poco a poco', why[ 'File:Theirs.jpg' ] );
+    ok( 'a page that could not be read is refused, not guessed', /could not be read/.test( why[ 'File:Unread.jpg' ] || '' ) );
+    ok( 'a Quality Image is refused as before', why[ 'File:Promoted.jpg' ] === 'already a Quality Image' );
+}() );
+( function () {
+    const s = fs.readFileSync( path.join( SRC, 'commons-nominator.js' ), 'utf8' );
+    const writer = s.slice( s.indexOf( '    function insertQicLines( items, user, api ) {' ), s.indexOf( '    function refuseBeforeWriting(' ) );
+    ok( 'insertQicLines reads each file\'s own-work verdict before writing', /checkFileOwnWork\( t, user, api \)/.test( writer ) && /refuseBeforeWriting\(/.test( writer ) );
+    const dialog = s.slice( s.indexOf( 'insertQicLine( filePageName, line, user, api ).then(' ) );
+    ok( 'the file page dialog says when the writer refused, instead of "Nominated."', /^insertQicLine\( filePageName, line, user, api \)\.then\( function \( r \) \{[\s\S]{0,400}if \( !r\.done\.length \)/.test( dialog ) );
+}() );
 
 console.log( 'free-text sanitisation (wiki-injection guard)' );
 ok( 'top-level pipe -> {{!}}', M.sanitizeWikiField( 'a | b' ).value === 'a {{!}} b' );

@@ -78,7 +78,7 @@ La respuesta se escribe sobre las propias miniaturas de la página de la categor
 * '''Un mapa de bits de menos de dos megapíxeles.''' La página [[Commons:Image guidelines]] dice que «las imágenes deben tener al menos 2 megapíxeles reales de información (salvo las animaciones, los videos y los SVG)». Por debajo de eso, la nominación recibiría casi con seguridad votos en contra, así que no se ofrece. Esa misma frase exime a los SVG, que conservan la casilla.
 * '''Ya están presentadas las cinco de hoy.''' Todas las casillas de la página se ponen grises y lo indican en su texto emergente. La cuenta baja con cada nominación, así que la quinta del día pone en gris las demás al instante.
 
-En la página de una categoría no se comprueba si la imagen es obra tuya, como sí se hace en la página de un archivo, así que marca solo imágenes tuyas. Una imagen que ya espera en la lista de candidatas, o que entretanto se ha vuelto imagen de calidad, se deja fuera, y un mensaje dice cuáles y por qué.
+En la página de una categoría, si la imagen es obra tuya se comprueba al pulsar '''Nominate the''' ''n'' '''ticked for QI''', no al dibujar las casillas. Una imagen que no es obra tuya, que ya espera en la lista de candidatas o que entretanto se ha vuelto imagen de calidad se deja fuera, y un mensaje dice cuáles y por qué.
 
 === En la página de una nominación ===
 

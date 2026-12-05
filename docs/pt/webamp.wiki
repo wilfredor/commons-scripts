@@ -54,8 +54,10 @@ Ele coloca um menu '''Webamp''' ao lado de ''Mais'', com três ações:
 : Troca a playlist por todos os arquivos de áudio da categoria que você está vendo.
 ; ➕ Add to playlist (adicionar à playlist)
 : Acrescenta esses arquivos à playlist em vez de substituí-la.
+; 🎵 Play recursively (tocar recursivamente)
+: Como '''🎵 Play this category''', mas também com os arquivos de áudio das subcategorias dela e das subcategorias destas.
 
-As duas últimas só aparecem numa categoria que realmente contém arquivos, para que o menu não ofereça algo que não faria nada.
+'''🎵 Play this category''' e '''➕ Add to playlist''' só aparecem numa categoria que realmente contém arquivos, e '''🎵 Play recursively''' só numa que tem subcategorias, para que o menu não ofereça algo que não faria nada.
 
 === No player ===
 
@@ -81,7 +83,7 @@ Cada faixa traz aquilo de que alguém precisa para reutilizá-la. O link para a 
 
 Alguns problemas têm uma resposta rápida:
 ; ''No audio files in Category&#58;…'' (nenhum arquivo de áudio em Category&#58;…)
-: Nenhum dos arquivos da própria categoria é um arquivo de som. '''🎵 Play this category''' deixa as subcategorias de fora, mas '''ADD CAT''', no player, as inclui se você marcar '''Include subcategories''' (incluir subcategorias).
+: Nenhum dos arquivos da própria categoria é um arquivo de som. '''🎵 Play this category''' deixa as subcategorias de fora, mas '''🎵 Play recursively''' as inclui, assim como '''ADD CAT''', no player, se você marcar '''Include subcategories''' (incluir subcategorias).
 ; ''No Commons files in playlist (URL-only tracks cannot be saved).'' (não há arquivos do Commons na playlist&#58; as faixas que são só uma URL não podem ser salvas)
 : Só as faixas que são arquivos do Commons podem ser salvas, e as acrescentadas com '''ADD URL''' não são.
 ; Uma playlist que você acabou de salvar não aparece no menu do botão direito
