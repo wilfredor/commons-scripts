@@ -3,3 +3,7 @@ node_modules/
 .DS_Store
 __pycache__/
 *.pyc
+# Robocito: credentials, plans and logs stay outside the repository
+.creds*
+bots/robocito/*.json
+bots/robocito/*.jsonl

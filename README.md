@@ -49,6 +49,15 @@ with `commons-licence-review` needs an account right, that of licence reviewer.
 A user script is read from your own `common.js`, so installing one is an edit to
 a page only you can edit, and uninstalling one is removing that line.
 
+## Robocito
+
+`bots/robocito/` holds [Robocito](https://commons.wikimedia.org/wiki/User:Robocito),
+the bot account that adds the temperature, the elevation and the location to my
+own photos. It is not a user script: it runs on my computer, from a plan that I
+read before anything is saved. Its README explains a run step by step, and the
+request for its bot flag is
+[Commons:Bots/Requests/Robocito (2)](https://commons.wikimedia.org/wiki/Commons:Bots/Requests/Robocito_(2)).
+
 ## How the repository is laid out
 
 ```
@@ -56,6 +65,7 @@ src/     the scripts, one file each, no build step and no bundler
 test/    one suite per script, plus the fixtures and the oracle they read
 tools/   the Python that puts the scripts and their documentation on Commons,
          and video_to_webm.py, which runs on your own computer
+bots/    robocito/, the code of the bot account User:Robocito
 ```
 
 `tools/video_to_webm.py` converts the videos Commons refuses, such as a phone's
