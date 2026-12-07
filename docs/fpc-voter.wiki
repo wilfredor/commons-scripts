@@ -198,3 +198,4 @@ The script is written and tested in the [https://gitlab.wikimedia.org/wilfredor2
 * [[Commons:Featured picture candidates/rules]], the rules the script implements
 
 [[Category:User scripts by Wilfredor|fpc-voter]]
+[[Category:Commons user scripts|fpc-voter]]

@@ -1,0 +1,699 @@
+[
+  {
+    "name": "commonswiki-wilfredor-commons-batch-uploader",
+    "title": "Batch upload",
+    "subtitle": "Describe a batch of files first, upload them in a background queue",
+    "description": "Uploads batches of up to a few hundred files to Wikimedia Commons. Each file is sent in the background while you describe it, and published when you ask, in the order of the list. It reads the date and camera location from the EXIF of photos and from the tags of WebM videos, copies fields from one file to the others, names a set of files from a pattern, keeps presets, and writes captions and depicts statements once a file is published.",
+    "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-batch-uploader",
+    "tool_type": "user script",
+    "for_wikis": [
+      "commons.wikimedia.org"
+    ],
+    "author": [
+      {
+        "name": "Wilfredor",
+        "wiki_username": "Wilfredor"
+      }
+    ],
+    "license": "MIT",
+    "repository": "https://gitlab.wikimedia.org/wilfredor2/commons-scripts",
+    "user_docs_url": [
+      {
+        "language": "en",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-batch-uploader"
+      },
+      {
+        "language": "es",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-batch-uploader/es"
+      },
+      {
+        "language": "fr",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-batch-uploader/fr"
+      },
+      {
+        "language": "pt",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-batch-uploader/pt"
+      }
+    ],
+    "developer_docs_url": [
+      {
+        "language": "en",
+        "url": "https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md"
+      }
+    ],
+    "feedback_url": [
+      {
+        "language": "en",
+        "url": "https://commons.wikimedia.org/wiki/User_talk:Wilfredor/commons-batch-uploader"
+      }
+    ],
+    "technology_used": [
+      "JavaScript"
+    ],
+    "available_ui_languages": [
+      "en"
+    ],
+    "experimental": true
+  },
+  {
+    "name": "commonswiki-wilfredor-fpc-voter",
+    "title": "FPC voter",
+    "subtitle": "Vote and comment on Featured picture candidates, with the tally and the technical facts of each picture beside it",
+    "description": "Adds voting and comment buttons to each nomination on Commons:Featured picture candidates. Beside each picture it shows the tally, counted the way the closing rules count it, and the technical facts of the file.",
+    "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/fpc-voter",
+    "tool_type": "user script",
+    "for_wikis": [
+      "commons.wikimedia.org"
+    ],
+    "author": [
+      {
+        "name": "Wilfredor",
+        "wiki_username": "Wilfredor"
+      }
+    ],
+    "license": "MIT",
+    "repository": "https://gitlab.wikimedia.org/wilfredor2/commons-scripts",
+    "user_docs_url": [
+      {
+        "language": "en",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/fpc-voter"
+      },
+      {
+        "language": "es",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/fpc-voter/es"
+      },
+      {
+        "language": "fr",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/fpc-voter/fr"
+      },
+      {
+        "language": "pt",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/fpc-voter/pt"
+      }
+    ],
+    "developer_docs_url": [
+      {
+        "language": "en",
+        "url": "https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md"
+      }
+    ],
+    "feedback_url": [
+      {
+        "language": "en",
+        "url": "https://commons.wikimedia.org/wiki/User_talk:Wilfredor"
+      }
+    ],
+    "technology_used": [
+      "JavaScript"
+    ],
+    "available_ui_languages": [
+      "en"
+    ]
+  },
+  {
+    "name": "commonswiki-wilfredor-fpc-archiver",
+    "title": "FPC archiver",
+    "subtitle": "Close and archive Featured picture candidacies from the candidate page",
+    "description": "For the people who close Featured picture candidacies. It counts the votes of a nomination by the rule in force when each vote was cast, and closes, confirms and archives the nomination from the candidate page.",
+    "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/fpc-archiver",
+    "tool_type": "user script",
+    "for_wikis": [
+      "commons.wikimedia.org"
+    ],
+    "author": [
+      {
+        "name": "Wilfredor",
+        "wiki_username": "Wilfredor"
+      }
+    ],
+    "license": "MIT",
+    "repository": "https://gitlab.wikimedia.org/wilfredor2/commons-scripts",
+    "user_docs_url": [
+      {
+        "language": "en",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/fpc-archiver"
+      },
+      {
+        "language": "es",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/fpc-archiver/es"
+      },
+      {
+        "language": "fr",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/fpc-archiver/fr"
+      },
+      {
+        "language": "pt",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/fpc-archiver/pt"
+      }
+    ],
+    "developer_docs_url": [
+      {
+        "language": "en",
+        "url": "https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md"
+      }
+    ],
+    "feedback_url": [
+      {
+        "language": "en",
+        "url": "https://commons.wikimedia.org/wiki/User_talk:Wilfredor"
+      }
+    ],
+    "technology_used": [
+      "JavaScript"
+    ],
+    "available_ui_languages": [
+      "en"
+    ]
+  },
+  {
+    "name": "commonswiki-wilfredor-commons-nominator",
+    "title": "Nominator",
+    "subtitle": "Nominate files for FP, QI and VI, from the file page and from category thumbnails",
+    "description": "Nominates a file for Featured picture, Quality image or Valued image from its file page, or several files from the thumbnails of a category, and writes each nomination where its process expects it.",
+    "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-nominator",
+    "tool_type": "user script",
+    "for_wikis": [
+      "commons.wikimedia.org"
+    ],
+    "author": [
+      {
+        "name": "Wilfredor",
+        "wiki_username": "Wilfredor"
+      }
+    ],
+    "license": "MIT",
+    "repository": "https://gitlab.wikimedia.org/wilfredor2/commons-scripts",
+    "user_docs_url": [
+      {
+        "language": "en",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-nominator"
+      },
+      {
+        "language": "es",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-nominator/es"
+      },
+      {
+        "language": "fr",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-nominator/fr"
+      },
+      {
+        "language": "pt",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-nominator/pt"
+      }
+    ],
+    "developer_docs_url": [
+      {
+        "language": "en",
+        "url": "https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md"
+      }
+    ],
+    "feedback_url": [
+      {
+        "language": "en",
+        "url": "https://commons.wikimedia.org/wiki/User_talk:Wilfredor"
+      }
+    ],
+    "technology_used": [
+      "JavaScript"
+    ],
+    "available_ui_languages": [
+      "en"
+    ]
+  },
+  {
+    "name": "commonswiki-wilfredor-commons-listfiles-editor",
+    "title": "ListFiles editor",
+    "subtitle": "Rename, describe and categorise files from Special:ListFiles",
+    "description": "Turns Special:ListFiles into a place where files can be edited. A pencil in each row opens a form with the name of the file, its descriptions in every language and its categories, and a bar above the table adds or removes a category across the ticked files. It saves only what changed, under your own account.",
+    "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-listfiles-editor",
+    "tool_type": "user script",
+    "for_wikis": [
+      "commons.wikimedia.org"
+    ],
+    "author": [
+      {
+        "name": "Wilfredor",
+        "wiki_username": "Wilfredor"
+      }
+    ],
+    "license": "MIT",
+    "repository": "https://gitlab.wikimedia.org/wilfredor2/commons-scripts",
+    "user_docs_url": [
+      {
+        "language": "en",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-listfiles-editor"
+      },
+      {
+        "language": "es",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-listfiles-editor/es"
+      },
+      {
+        "language": "fr",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-listfiles-editor/fr"
+      },
+      {
+        "language": "pt",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-listfiles-editor/pt"
+      }
+    ],
+    "developer_docs_url": [
+      {
+        "language": "en",
+        "url": "https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md"
+      }
+    ],
+    "feedback_url": [
+      {
+        "language": "en",
+        "url": "https://commons.wikimedia.org/wiki/User_talk:Wilfredor"
+      }
+    ],
+    "technology_used": [
+      "JavaScript"
+    ],
+    "available_ui_languages": [
+      "en"
+    ]
+  },
+  {
+    "name": "commonswiki-wilfredor-commons-promotion-filer",
+    "title": "Promotion filer",
+    "subtitle": "File your own promoted pictures in your own categories",
+    "description": "Files your own Quality images and Featured pictures in the personal categories you keep for them. A picture is filed only when its file page shows that it is yours.",
+    "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-promotion-filer",
+    "tool_type": "user script",
+    "for_wikis": [
+      "commons.wikimedia.org"
+    ],
+    "author": [
+      {
+        "name": "Wilfredor",
+        "wiki_username": "Wilfredor"
+      }
+    ],
+    "license": "MIT",
+    "repository": "https://gitlab.wikimedia.org/wilfredor2/commons-scripts",
+    "user_docs_url": [
+      {
+        "language": "en",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-promotion-filer"
+      },
+      {
+        "language": "es",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-promotion-filer/es"
+      },
+      {
+        "language": "fr",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-promotion-filer/fr"
+      },
+      {
+        "language": "pt",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-promotion-filer/pt"
+      }
+    ],
+    "developer_docs_url": [
+      {
+        "language": "en",
+        "url": "https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md"
+      }
+    ],
+    "feedback_url": [
+      {
+        "language": "en",
+        "url": "https://commons.wikimedia.org/wiki/User_talk:Wilfredor"
+      }
+    ],
+    "technology_used": [
+      "JavaScript"
+    ],
+    "available_ui_languages": [
+      "en"
+    ]
+  },
+  {
+    "name": "commonswiki-wilfredor-commons-subcat-overlap",
+    "title": "Subcategory overlap",
+    "subtitle": "Show which files of a category are also in a category below it",
+    "description": "Shows, on a category page, which of its files are also in one of its subcategories and through which path, marked on the thumbnails themselves.",
+    "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-subcat-overlap",
+    "tool_type": "user script",
+    "for_wikis": [
+      "commons.wikimedia.org"
+    ],
+    "author": [
+      {
+        "name": "Wilfredor",
+        "wiki_username": "Wilfredor"
+      }
+    ],
+    "license": "MIT",
+    "repository": "https://gitlab.wikimedia.org/wilfredor2/commons-scripts",
+    "user_docs_url": [
+      {
+        "language": "en",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-subcat-overlap"
+      },
+      {
+        "language": "es",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-subcat-overlap/es"
+      },
+      {
+        "language": "fr",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-subcat-overlap/fr"
+      },
+      {
+        "language": "pt",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-subcat-overlap/pt"
+      }
+    ],
+    "developer_docs_url": [
+      {
+        "language": "en",
+        "url": "https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md"
+      }
+    ],
+    "feedback_url": [
+      {
+        "language": "en",
+        "url": "https://commons.wikimedia.org/wiki/User_talk:Wilfredor"
+      }
+    ],
+    "technology_used": [
+      "JavaScript"
+    ],
+    "available_ui_languages": [
+      "en"
+    ]
+  },
+  {
+    "name": "commonswiki-wilfredor-commons-sdc-coords",
+    "title": "Coordinates check",
+    "subtitle": "Compare the coordinates in the wikitext with the ones in structured data, and fix the wrong side",
+    "description": "Compares the coordinates written on a file page with the ones in its structured data, shows where they disagree, and fixes the side that is wrong.",
+    "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-sdc-coords",
+    "tool_type": "user script",
+    "for_wikis": [
+      "commons.wikimedia.org"
+    ],
+    "author": [
+      {
+        "name": "Wilfredor",
+        "wiki_username": "Wilfredor"
+      }
+    ],
+    "license": "MIT",
+    "repository": "https://gitlab.wikimedia.org/wilfredor2/commons-scripts",
+    "user_docs_url": [
+      {
+        "language": "en",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-sdc-coords"
+      },
+      {
+        "language": "es",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-sdc-coords/es"
+      },
+      {
+        "language": "fr",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-sdc-coords/fr"
+      },
+      {
+        "language": "pt",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-sdc-coords/pt"
+      }
+    ],
+    "developer_docs_url": [
+      {
+        "language": "en",
+        "url": "https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md"
+      }
+    ],
+    "feedback_url": [
+      {
+        "language": "en",
+        "url": "https://commons.wikimedia.org/wiki/User_talk:Wilfredor"
+      }
+    ],
+    "technology_used": [
+      "JavaScript"
+    ],
+    "available_ui_languages": [
+      "en"
+    ]
+  },
+  {
+    "name": "commonswiki-wilfredor-commons-social",
+    "title": "Social layer",
+    "subtitle": "Show the community side of Commons the way a social network does, with posts, comments, likes, a feed and profiles",
+    "description": "Draws the community side of Commons the way people read a social network. A discussion becomes a post with comments under it, a thanks becomes Like, a user page gets a profile with the photos of its owner, and Feed shows what the people you follow did. It writes to Commons only when you press a button.",
+    "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-social",
+    "tool_type": "user script",
+    "for_wikis": [
+      "commons.wikimedia.org"
+    ],
+    "author": [
+      {
+        "name": "Wilfredor",
+        "wiki_username": "Wilfredor"
+      }
+    ],
+    "license": "MIT",
+    "repository": "https://gitlab.wikimedia.org/wilfredor2/commons-scripts",
+    "user_docs_url": [
+      {
+        "language": "en",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-social"
+      },
+      {
+        "language": "es",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-social/es"
+      },
+      {
+        "language": "fr",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-social/fr"
+      },
+      {
+        "language": "pt",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-social/pt"
+      }
+    ],
+    "developer_docs_url": [
+      {
+        "language": "en",
+        "url": "https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md"
+      }
+    ],
+    "feedback_url": [
+      {
+        "language": "en",
+        "url": "https://commons.wikimedia.org/wiki/User_talk:Wilfredor"
+      }
+    ],
+    "technology_used": [
+      "JavaScript"
+    ],
+    "available_ui_languages": [
+      "en"
+    ],
+    "experimental": true
+  },
+  {
+    "name": "commonswiki-wilfredor-commons-licence-conflicts",
+    "title": "Licence conflicts",
+    "subtitle": "Show what a file page says against its own licence, file by file or for a whole category",
+    "description": "Puts a note under the licence of a file page when the page or the file itself says something against it, such as a copyright line in the metadata of a public domain file, a picture agency in the credit, or a licence in the structured data that the page does not give. It only reads and decides nothing.",
+    "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-licence-conflicts",
+    "tool_type": "user script",
+    "for_wikis": [
+      "commons.wikimedia.org"
+    ],
+    "author": [
+      {
+        "name": "Wilfredor",
+        "wiki_username": "Wilfredor"
+      }
+    ],
+    "license": "MIT",
+    "repository": "https://gitlab.wikimedia.org/wilfredor2/commons-scripts",
+    "user_docs_url": [
+      {
+        "language": "en",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-licence-conflicts"
+      },
+      {
+        "language": "es",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-licence-conflicts/es"
+      },
+      {
+        "language": "fr",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-licence-conflicts/fr"
+      },
+      {
+        "language": "pt",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-licence-conflicts/pt"
+      }
+    ],
+    "developer_docs_url": [
+      {
+        "language": "en",
+        "url": "https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md"
+      }
+    ],
+    "feedback_url": [
+      {
+        "language": "en",
+        "url": "https://commons.wikimedia.org/wiki/User_talk:Wilfredor"
+      }
+    ],
+    "technology_used": [
+      "JavaScript"
+    ],
+    "available_ui_languages": [
+      "en"
+    ]
+  },
+  {
+    "name": "commonswiki-wilfredor-commons-licence-review",
+    "title": "Licence review",
+    "subtitle": "Review the licences waiting in a review queue, one card per file, and sign each review in one click",
+    "description": "For licence reviewers. On a category of files waiting for a licence review, it shows each file as a card with its thumbnail, the licence the page gives and the links to the source and to its archived copies. Once the source has been opened, Sign review signs the review with your name and the date, and that click is the only time it writes.",
+    "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-licence-review",
+    "tool_type": "user script",
+    "for_wikis": [
+      "commons.wikimedia.org"
+    ],
+    "author": [
+      {
+        "name": "Wilfredor",
+        "wiki_username": "Wilfredor"
+      }
+    ],
+    "license": "MIT",
+    "repository": "https://gitlab.wikimedia.org/wilfredor2/commons-scripts",
+    "user_docs_url": [
+      {
+        "language": "en",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-licence-review"
+      },
+      {
+        "language": "es",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-licence-review/es"
+      },
+      {
+        "language": "fr",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-licence-review/fr"
+      },
+      {
+        "language": "pt",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-licence-review/pt"
+      }
+    ],
+    "developer_docs_url": [
+      {
+        "language": "en",
+        "url": "https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md"
+      }
+    ],
+    "feedback_url": [
+      {
+        "language": "en",
+        "url": "https://commons.wikimedia.org/wiki/User_talk:Wilfredor"
+      }
+    ],
+    "technology_used": [
+      "JavaScript"
+    ],
+    "available_ui_languages": [
+      "en"
+    ]
+  },
+  {
+    "name": "commonswiki-wilfredor-webamp",
+    "title": "Webamp player",
+    "subtitle": "Play the audio files of a Commons category in a Winamp style player",
+    "description": "Adds Play and Add to playlist links to category pages, and plays the audio files of a category, or of a category and its subcategories, in Webamp, a player in the style of Winamp.",
+    "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/webamp",
+    "tool_type": "user script",
+    "for_wikis": [
+      "commons.wikimedia.org"
+    ],
+    "author": [
+      {
+        "name": "Wilfredor",
+        "wiki_username": "Wilfredor"
+      }
+    ],
+    "license": "MIT",
+    "repository": "https://gitlab.wikimedia.org/wilfredor2/commons-scripts",
+    "user_docs_url": [
+      {
+        "language": "en",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/webamp"
+      },
+      {
+        "language": "es",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/webamp/es"
+      },
+      {
+        "language": "fr",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/webamp/fr"
+      },
+      {
+        "language": "pt",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/webamp/pt"
+      }
+    ],
+    "developer_docs_url": [
+      {
+        "language": "en",
+        "url": "https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/CONTRIBUTING.md"
+      }
+    ],
+    "feedback_url": [
+      {
+        "language": "en",
+        "url": "https://commons.wikimedia.org/wiki/User_talk:Wilfredor"
+      }
+    ],
+    "technology_used": [
+      "JavaScript"
+    ],
+    "available_ui_languages": [
+      "en"
+    ]
+  },
+  {
+    "name": "commonswiki-wilfredor-video-to-webm",
+    "title": "Video to WebM",
+    "subtitle": "Convert the videos Commons refuses into WebM, as video2commons does",
+    "description": "A Python script that converts the videos Commons refuses, such as the .mov of a phone or the .mp4 of a camera, into WebM with the settings of video2commons. The WebM keeps the date and place of filming in its tags, which the Batch upload script reads.",
+    "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-batch-uploader#Videos",
+    "tool_type": "command line tool",
+    "for_wikis": [
+      "commons.wikimedia.org"
+    ],
+    "author": [
+      {
+        "name": "Wilfredor",
+        "wiki_username": "Wilfredor"
+      }
+    ],
+    "license": "MIT",
+    "repository": "https://gitlab.wikimedia.org/wilfredor2/commons-scripts",
+    "user_docs_url": [
+      {
+        "language": "en",
+        "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-batch-uploader#Videos"
+      }
+    ],
+    "feedback_url": [
+      {
+        "language": "en",
+        "url": "https://commons.wikimedia.org/wiki/User_talk:Wilfredor/commons-batch-uploader"
+      }
+    ],
+    "technology_used": [
+      "Python",
+      "FFmpeg"
+    ]
+  }
+]

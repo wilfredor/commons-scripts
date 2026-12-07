@@ -92,3 +92,4 @@ The script is written and tested in the [https://gitlab.wikimedia.org/wilfredor2
 * [[Commons:Geocoding]], how a location is given on Commons
 
 [[Category:User scripts by Wilfredor|commons-sdc-coords]]
+[[Category:Commons user scripts|commons-sdc-coords]]

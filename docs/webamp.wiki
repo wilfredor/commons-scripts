@@ -96,3 +96,4 @@ The script is written in the [https://gitlab.wikimedia.org/wilfredor2/commons-sc
 * [https://webamp.org Webamp], the open source player the script opens
 
 [[Category:User scripts by Wilfredor|webamp]]
+[[Category:Commons user scripts|webamp]]

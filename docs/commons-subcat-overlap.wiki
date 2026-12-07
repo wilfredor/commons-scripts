@@ -110,3 +110,4 @@ The script is written and tested in the [https://gitlab.wikimedia.org/wilfredor2
 * [[Commons:Categories#Over-categorization]], the rule the findings are about
 
 [[Category:User scripts by Wilfredor|commons-subcat-overlap]]
+[[Category:Commons user scripts|commons-subcat-overlap]]

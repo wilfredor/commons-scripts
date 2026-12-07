@@ -162,3 +162,4 @@ The script is written and tested in the [https://gitlab.wikimedia.org/wilfredor2
 * [[mw:Help:DiscussionTools]], the reply tool and the subscriptions that the posts use
 
 [[Category:User scripts by Wilfredor|commons-social]]
+[[Category:Commons user scripts|commons-social]]

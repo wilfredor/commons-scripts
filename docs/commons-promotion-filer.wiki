@@ -106,3 +106,4 @@ The script is written and tested in the [https://gitlab.wikimedia.org/wilfredor2
 * [[User:Wilfredor/commons-nominator|commons-nominator]], for nominating your pictures for FP, QI and VI
 
 [[Category:User scripts by Wilfredor|commons-promotion-filer]]
+[[Category:Commons user scripts|commons-promotion-filer]]

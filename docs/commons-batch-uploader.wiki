@@ -195,3 +195,4 @@ The script is written and tested in the [https://gitlab.wikimedia.org/wilfredor2
 * [[Special:UploadWizard]], the upload form of Commons
 
 [[Category:User scripts by Wilfredor|commons-batch-uploader]]
+[[Category:Commons user scripts|commons-batch-uploader]]

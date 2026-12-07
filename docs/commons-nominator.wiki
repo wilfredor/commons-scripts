@@ -116,3 +116,4 @@ The script is written and tested in the [https://gitlab.wikimedia.org/wilfredor2
 * [[User:Wilfredor/commons-promotion-filer|commons-promotion-filer]], for filing your promoted pictures in your own categories
 
 [[Category:User scripts by Wilfredor|commons-nominator]]
+[[Category:Commons user scripts|commons-nominator]]

@@ -123,3 +123,4 @@ The script is written and tested in the [https://gitlab.wikimedia.org/wilfredor2
 * [[User:FPCBot]], the bot whose work the script repeats locally
 
 [[Category:User scripts by Wilfredor|fpc-archiver]]
+[[Category:Commons user scripts|fpc-archiver]]

@@ -207,3 +207,4 @@ The script is written and tested in the [https://gitlab.wikimedia.org/wilfredor2
 * [[User:Wilfredor/commons-licence-conflicts|commons-licence-conflicts]], which shows what a file page says against its own licence
 
 [[Category:User scripts by Wilfredor|commons-licence-review]]
+[[Category:Commons user scripts|commons-licence-review]]

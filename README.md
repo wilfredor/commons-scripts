@@ -66,7 +66,13 @@ test/    one suite per script, plus the fixtures and the oracle they read
 tools/   the Python that puts the scripts and their documentation on Commons,
          and video_to_webm.py, which runs on your own computer
 bots/    robocito/, the code of the bot account User:Robocito
+toolinfo.json   the record of every script for Toolhub
 ```
+
+`toolinfo.json` describes the scripts for [Toolhub](https://toolhub.wikimedia.org),
+the catalogue of Wikimedia tools, which reads it from this repository once its
+address is registered there. Change it when a script is added, renamed or
+retired.
 
 `tools/video_to_webm.py` converts the videos Commons refuses, such as a phone's
 .mov, into WebM, with the settings video2commons uses. The batch uploader can
