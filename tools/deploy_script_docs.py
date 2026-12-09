@@ -76,6 +76,12 @@ for _name in DOCS:
 # newest first, dated by when it went live.
 PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[User:Wilfredor/commons-batch-uploader|Batch upload]] that you may notice, newest first, one entry per version. A version is one save of the script on Commons, and its number is that save's place in the [[Special:History/User:Wilfredor/commons-batch-uploader.js|page history]]. From version 199 on, the tool gives its number in its log and in every report sent from it. Each entry links to the code of that version and to what changed in it. Before version 175 the changes were noted a day at a time, so each of those entries covers that day's versions. A new version reaches your browser after a hard reload, {{key press|Ctrl|Shift|R}}.
 
+== Version 217 ==
+9 December 2026 · [[Special:PermanentLink/1313376213|code]] · [[Special:Diff/1308394158/1313376213|changes]]
+* The line above the list, with the number of files selected, the box that selects them all, Collapse all, Pause and Remove, stays under the toolbar however far down the list you go, so what you do to the selected files is always in reach.
+* Pause and Remove there are icons, a pause sign and a bin, and pointing at one says what it does. Remove all 12? still shows in words while it asks.
+* A box reached with the keyboard, or a file the page takes you to, is no longer left hidden under the toolbar.
+
 == Version 216 ==
 29 November 2026 · [[Special:PermanentLink/1308394158|code]] · [[Special:Diff/1308230185/1308394158|changes]]
 * The form of a file shows the licence with the fields that change from one file to the next. The template, source, author, camera location and other information are under More fields, which stays open or closed as you leave it, in this browser, and opens by itself on a file where one of them needs something. Opening it no longer edits your settings page.
