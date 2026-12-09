@@ -101,7 +101,8 @@ Une seule ligne sous chaque proposition, avec les boutons de vote (un jeu par va
 À côté de chaque proposition, le script indique son âge, le décompte actuel et ce qui lui manque encore. Ce décompte est celui qu'utilisera [[User:Wilfredor/fpc-archiver/fr|fpc-archiver]] pour clôturer la proposition, lu de la même façon, et les tests des deux scripts vérifient qu'ils concordent :
 
 * Un vote par personne, le dernier exprimé. Un vote exprimé deux fois ne compte qu'une fois, si bien que la règle du 5e jour n'est pas atteinte trop tôt.
-* Seuls comptent les votes signés, exprimés avant le résultat et avant la fin de la période de vote. Les votes barrés ne comptent pas ; un vote placé dans une réponse compte.
+* Seuls comptent les votes signés, y compris ceux signés avec {{tl|Unsigned}}, exprimés avant le résultat et avant la fin de la période de vote. Les votes barrés ne comptent pas ; un vote placé dans une réponse compte.
+* Les votes sont lus comme [[User:FPCBot|FPCBot]] les lit. Un modèle de vote dans une autre langue que FPCBot compte, comme {{tl|Pro}}, est un vote, et rien de ce qui se trouve dans un commentaire, une boîte repliée ou un passage barré n'est lu.
 * « per <nowiki>[[User:X]]</nowiki> » dans le commentaire de quelqu'un n'est pas un vote de X, et deux votes collés sur une même ligne restent attribués chacun à son signataire.
 * Sur une proposition de retrait, Delist et Keep sont comptés comme Support et Oppose sur une proposition ordinaire.
 

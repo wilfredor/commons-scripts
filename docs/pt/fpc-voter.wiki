@@ -101,7 +101,8 @@ Uma única fileira embaixo de cada indicação, com os botões de voto (um conju
 Ao lado de cada indicação, o script mostra a idade dela, a contagem até agora e o que ainda falta. A contagem é a mesma que o [[User:Wilfredor/fpc-archiver/pt|fpc-archiver]] vai usar para encerrar a indicação, lida do mesmo jeito, e os testes dos dois scripts conferem que as duas coincidem:
 
 * Um voto por pessoa, o último dado. Um voto dado duas vezes conta uma vez, então a regra do 5º dia não é atingida antes da hora.
-* Só contam os votos assinados, dados antes do resultado e antes do fim do período de votação. Votos riscados não contam, e um voto colocado numa resposta conta.
+* Só contam os votos assinados, inclusive os assinados com {{tl|Unsigned}}, dados antes do resultado e antes do fim do período de votação. Votos riscados não contam, e um voto colocado numa resposta conta.
+* Os votos são lidos como o [[User:FPCBot|FPCBot]] os lê. Uma predefinição de voto em outra língua que o FPCBot conta, como {{tl|Pro}}, é um voto, e nada do que está dentro de um comentário, de uma caixa recolhida ou de um trecho riscado é lido.
 * "per <nowiki>[[User:X]]</nowiki>" no comentário de alguém não é um voto de X, e dois votos colados numa linha mantêm cada um quem o assinou.
 * Num pedido de remoção do destaque, Delist e Keep são contados como Support e Oppose numa indicação.
 

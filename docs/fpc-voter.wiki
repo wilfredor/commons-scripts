@@ -98,7 +98,8 @@ A single inline row under each nom holds the vote buttons (one set per alternati
 Next to every nomination the script shows how old it is, the tally so far and what it still needs. The tally is the one [[User:Wilfredor/fpc-archiver|fpc-archiver]] will use to close the nomination, read the same way, and the tests of both scripts check that they agree:
 
 * One vote per person, the last one cast. A vote cast twice counts once, so the 5th-day rule is not reached early.
-* Only signed votes count, cast before the result and before the voting period ended. Struck votes do not count; a vote placed in a reply does.
+* Only signed votes count, a vote signed with {{tl|Unsigned}} included, cast before the result and before the voting period ended. Struck votes do not count; a vote placed in a reply does.
+* Votes are read as [[User:FPCBot|FPCBot]] reads them. A vote template in another language that FPCBot counts, such as {{tl|Pro}}, is a vote, and nothing inside a comment, a collapsed box or a struck passage is read.
 * "per <nowiki>[[User:X]]</nowiki>" in somebody's comment is not a vote by X, and two votes pasted on one line keep their own signers.
 * On a delisting, Delist and Keep are counted the way Support and Oppose are on a nomination.
 

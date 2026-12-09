@@ -101,7 +101,8 @@ Una sola fila bajo cada nominación, con los botones de voto (un juego por alter
 Junto a cada nominación, el script muestra su antigüedad, el recuento hasta el momento y lo que todavía le falta. El recuento es el mismo que usará [[User:Wilfredor/fpc-archiver/es|fpc-archiver]] para cerrar la nominación, leído de la misma manera, y las pruebas de los dos scripts comprueban que coinciden:
 
 * Un voto por persona, el último emitido. Un voto emitido dos veces cuenta una vez, así que no se llega antes de tiempo a la regla del 5.º día.
-* Solo cuentan los votos firmados y emitidos antes del resultado y antes de que terminara el periodo de votación. Los votos tachados no cuentan; un voto dentro de una respuesta, sí.
+* Solo cuentan los votos firmados, también los firmados con {{tl|Unsigned}}, y emitidos antes del resultado y antes de que terminara el periodo de votación. Los votos tachados no cuentan; un voto dentro de una respuesta, sí.
+* Los votos se leen como los lee [[User:FPCBot|FPCBot]]. Una plantilla de voto en otro idioma que FPCBot cuenta, como {{tl|Pro}}, es un voto, y no se lee nada de lo que hay dentro de un comentario, una caja plegada o un pasaje tachado.
 * «per <nowiki>[[User:X]]</nowiki>» en el comentario de alguien no es un voto de X, y dos votos pegados en una misma línea conservan cada uno su firmante.
 * En una propuesta de retirada, Delist y Keep se cuentan igual que Support y Oppose en una nominación.
 

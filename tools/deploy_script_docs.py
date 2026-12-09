@@ -396,6 +396,11 @@ A thorough review of the tool found a long list of defects. The ones closest to 
 
 PAGES['User:Wilfredor/fpc-voter/Changelog'] = """The changes to [[User:Wilfredor/fpc-voter|FPC voter]] that you may notice, newest first, one entry per version. A version is one save of the script on Commons, and its number is that save's place in the [[Special:History/User:Wilfredor/fpc-voter.js|page history]]. From version 133 on, the script names its version in the browser console when it starts. Each entry links to the code of that version and to what changed in it. A new version reaches your browser after a hard reload, {{key press|Ctrl|Shift|R}}.
 
+== Version 137 ==
+9 December 2026 · [[Special:PermanentLink/1313369188|code]] · [[Special:Diff/1310990588/1313369188|changes]]
+* The tally reads votes as [[User:FPCBot|FPCBot]] reads them: a vote template in another language that FPCBot counts, such as {{tl|Pro}}, counts, and so does a vote signed with {{tl|Unsigned}}, for the user it names.
+* Nothing inside a comment, a collapsed box, a struck passage or an image note counts, and a template that is not a vote for FPCBot, such as {{tl|ws}}, no longer counts as one.
+
 == Version 136 ==
 5 December 2026 · [[Special:PermanentLink/1310990588|code]] · [[Special:Diff/1297224086/1310990588|changes]]
 * Edit my vote is offered on a nomination of a single picture too, next to Already voted, and not only on a nomination with alternatives.
