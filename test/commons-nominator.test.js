@@ -35,7 +35,7 @@ global.mw = {
 };
 
 let src = fs.readFileSync( path.join( SRC, 'commons-nominator.js' ), 'utf8' );
-const exportLine = '\nif (typeof module !== "undefined" && module.exports) { module.exports = { buildQicLine, buildVicSubpage, qicTodayHeadingText, qicTodayHeadingRe, firstTemplateParam1, fragmentHasUser, countQicNomsToday, qicAlreadyNominated, vicAlreadyNominated, canonUser, sanitizeWikiField, computeOwnWork, refuseBeforeWriting, parseAuthorField, QIC_DAILY_CAP, QI_MIN_PIXELS, QIC_DESC_MAX, truncateDescription, qicWithLine, qicPickWithinCap, qicTickState, assessmentsInWikitext, findNextFreePotdDate, potdDateStr, qiFactsQuery, qiFactsFromPages, queueRefusal, refusalCode, nominateQueue, QIC_LIST }; }\n';
+const exportLine = '\nif (typeof module !== "undefined" && module.exports) { module.exports = { buildQicLine, buildVicSubpage, qicTodayHeadingText, qicTodayHeadingRe, firstTemplateParam1, fragmentHasUser, countQicNomsToday, qicAlreadyNominated, vicAlreadyNominated, canonUser, sanitizeWikiField, computeOwnWork, refuseBeforeWriting, parseAuthorField, QIC_DAILY_CAP, QI_MIN_PIXELS, QIC_DESC_MAX, truncateDescription, qicWithLine, qicPickWithinCap, qicTickState, assessmentsInWikitext, findNextFreePotdDate, potdDateStr, qiFactsQuery, qiFactsFromPages, queueRefusal, refusalCode, nominateQueue, QIC_LIST, fetchActiveNomsByUser, nomsCountingAgainstCap, activeNomLimitText, activeNomLimitHtml, lockNominationSave, submitNomination, FPC_VOTING_DAYS, FPC_ACTIVE_CAP }; }\n';
 src = src.replace( /\n\}\(\) \);\s*$/, exportLine + '\n}() );\n' );
 const tmp = path.join( require( 'os' ).tmpdir(), 'cn_export_' + process.pid + '.js' );
 fs.writeFileSync( tmp, src );
@@ -676,6 +676,121 @@ function dayFromToday( n ) {
         ok( 'a caller may ask for fewer than the day allows',
             h.left === 1 && h.done.join( '|' ) === 'File:Good one.jpg' &&
             capped.owns.indexOf( 'File:Good two.jpg' ) === -1, JSON.stringify( h ) );
+    }
+    {
+        // FPC rule 11: "Only two active nominations by the same user (that
+        // is, nominations under review and not yet closed) are allowed". A
+        // nomination used to stop counting two days before its vote ended,
+        // which let a third one through; asked on 2026-12-09 to refuse it.
+        console.log( 'FPC: two nominations still being voted on' );
+        const MONTHS = [ 'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
+            'September', 'October', 'November', 'December' ];
+        const stamp = ( daysAgo ) => {
+            const d = new Date( Date.now() - daysAgo * 86400000 );
+            const two = ( n ) => String( n ).padStart( 2, '0' );
+            return two( d.getUTCHours() ) + ':' + two( d.getUTCMinutes() ) + ', ' + d.getUTCDate() + ' ' +
+                MONTHS[ d.getUTCMonth() ] + ' ' + d.getUTCFullYear() + ' (UTC)';
+        };
+        const nom = ( file, who, daysAgo, extra ) => '===[[:' + file + ']]===\n[[' + file + '|frameless]]\n' +
+            '{{Info}} A picture. --[[User:' + who + '|' + who + ']] ' + stamp( daysAgo ) + '\n' + ( extra || '' );
+        const FPC = 'Commons:Featured picture candidates/';
+        // The candidate list transcludes every nomination given.
+        const fpcWiki = ( noms ) => {
+            const pages = Object.assign( { [ FPC + 'candidate list' ]: Object.keys( noms ).map( ( t ) => '{{' + t + '}}' ).join( '\n' ) }, noms );
+            const w = {
+                posts: [],
+                get: ( q ) => Promise.resolve( { query: { pages: q.titles.split( '|' ).map( ( t ) => pages[ t ] === undefined ?
+                    { title: t, missing: true } : { title: t, revisions: [ { slots: { main: { content: pages[ t ] } } } ] } ) } } ),
+                postWithToken: ( type, p ) => {
+                    w.posts.push( p );
+                    return Promise.resolve( { edit: { result: 'Success' } } );
+                }
+            };
+            return w;
+        };
+        const wiki = fpcWiki( {
+            [ FPC + 'File:Two days.jpg' ]: nom( 'File:Two days.jpg', 'Tester', 2 ),
+            [ FPC + 'File:Eight days.jpg' ]: nom( 'File:Eight days.jpg', 'Tester', 8 ),
+            [ FPC + 'File:Vote over.jpg' ]: nom( 'File:Vote over.jpg', 'Tester', 9.5 ),
+            [ FPC + 'File:Counted.jpg' ]: nom( 'File:Counted.jpg', 'Tester', 6,
+                '{{FPC-results-unreviewed|support=12|oppose=0|neutral=0|featured=yes|gallery=Places|sig=x}}' ),
+            [ FPC + 'File:Withdrawn.jpg' ]: nom( 'File:Withdrawn.jpg', 'Tester', 1,
+                '{{Withdraw}} --[[User:Tester|Tester]] ' + stamp( 0.5 ) ),
+            [ FPC + 'File:Theirs.jpg' ]: nom( 'File:Theirs.jpg', 'Other', 1 ),
+            [ FPC + 'removal/File:Old.jpg' ]: nom( 'File:Old.jpg', 'Tester', 1 )
+        } );
+        const noms = await M.fetchActiveNomsByUser( 'Tester', wiki );
+        const names = noms.map( ( n ) => n.title.replace( FPC, '' ) ).sort().join( '|' );
+        ok( 'the closed, counted, withdrawn and other people\'s nominations are left out',
+            names === 'File:Eight days.jpg|File:Two days.jpg|File:Vote over.jpg|removal/File:Old.jpg', names );
+        const regular = M.nomsCountingAgainstCap( noms, FPC + 'File:New.jpg' );
+        ok( 'a nomination counts to the end of its nine days, and one whose vote is over does not',
+            regular.map( ( n ) => n.title.replace( FPC, '' ) ).join( '|' ) === 'File:Eight days.jpg|File:Two days.jpg',
+            JSON.stringify( regular ) );
+        ok( 'a delisting counts against delistings only, and regular ones not against it',
+            M.nomsCountingAgainstCap( noms, FPC + 'removal/File:Another.jpg' ).map( ( n ) => n.title ).join() ===
+            FPC + 'removal/File:Old.jpg' );
+        const text = M.activeNomLimitText( regular, FPC + 'File:New.jpg' );
+        ok( 'the refusal names both nominations, the days of voting they have left and the rule',
+            /FPC rule 11 allows 2 at a time/.test( text ) && /Eight days\.jpg \(1\.0 days of voting left\)/.test( text ) &&
+            /Two days\.jpg \(7\.0 days of voting left\)/.test( text ), text );
+        // The rules page numbers each section's list on its own: the
+        // delisting limit is the fifth featuring and delisting rule.
+        const delistText = M.activeNomLimitText( [ { title: FPC + 'removal/File:Old.jpg', daysOld: 4 },
+            { title: FPC + 'removal/File:Older.jpg', daysOld: 1 } ], FPC + 'removal/File:Another.jpg' );
+        ok( 'a refused delisting cites the delisting limit by the number the rules page gives it',
+            /^You already have 2 delisting nominations still being voted on: removal\/File:Old\.jpg \(5\.0 days of voting left\), removal\/File:Older\.jpg \(8\.0 days of voting left\)\. FPC featuring and delisting rule 5 allows 2 at a time/.test( delistText ) &&
+            !/rule 1[16]/.test( delistText ), delistText );
+
+        // Two open nominations, one of them on day eight: the case that used
+        // to let a third one through.
+        const pair = fpcWiki( {
+            [ FPC + 'File:Two days.jpg' ]: nom( 'File:Two days.jpg', 'Tester', 2 ),
+            [ FPC + 'File:Eight days.jpg' ]: nom( 'File:Eight days.jpg', 'Tester', 8 )
+        } );
+        let refused = null;
+        try {
+            await M.submitNomination( 'File:New.jpg', 'New.jpg', 'Tester', 'Places', 'A picture.', false, '', pair );
+        } catch ( e ) {
+            refused = e;
+        }
+        ok( 'a third nomination is refused at the moment of saving, and nothing is written',
+            refused && /rule 11/.test( refused.message ) && pair.posts.length === 0, refused && refused.message );
+        const room = fpcWiki( {
+            [ FPC + 'File:Two days.jpg' ]: nom( 'File:Two days.jpg', 'Tester', 2 ),
+            [ FPC + 'File:Eight days.jpg' ]: nom( 'File:Eight days.jpg', 'Tester', 8,
+                '{{FPC-results-reviewed|support=9|oppose=0|neutral=0|featured=yes|gallery=Places|sig=x}}' )
+        } );
+        const made = await M.submitNomination( 'File:New.jpg', 'New.jpg', 'Tester', 'Places', 'A picture.', false, '', room );
+        ok( 'with one of the two closed, the new one is saved, as a new page',
+            made === FPC + 'File:New.jpg' && room.posts.length === 1 && room.posts[ 0 ].createonly === 1 &&
+            room.posts[ 0 ].title === FPC + 'File:New.jpg', JSON.stringify( room.posts ) );
+
+        // The editor's banner, for a nomination page typed by hand: saving
+        // is off and stays off, with nothing on the banner to turn it back on.
+        const saved = { doc: global.document, notify: global.mw.notify, scrollTo: global.scrollTo };
+        const button = { disabled: false, dataset: {}, title: '' };
+        let banner = null, onSubmit = null, notified = null, prevented = false;
+        global.document = Object.assign( {}, saved.doc, {
+            createElement: () => ( { className: '', innerHTML: '' } ),
+            getElementById: ( id ) => id === 'mw-content-text' ? { firstChild: null, insertBefore: ( b ) => { banner = b; } } :
+                id === 'editform' ? { addEventListener: ( type, fn ) => { if ( type === 'submit' ) onSubmit = fn; } } : null,
+            querySelectorAll: ( sel ) => sel === '#wpSave' ? [ button ] : []
+        } );
+        global.mw.notify = ( msg ) => { notified = msg; };
+        global.scrollTo = () => {};
+        try {
+            M.lockNominationSave( M.activeNomLimitHtml( regular, FPC + 'File:New.jpg' ), 'Save blocked. ' + text );
+            onSubmit( { preventDefault: () => { prevented = true; }, stopImmediatePropagation: () => {} } );
+        } finally {
+            global.document = saved.doc;
+            global.mw.notify = saved.notify;
+            global.scrollTo = saved.scrollTo;
+        }
+        ok( 'the editor disables saving, blocks a submit and offers no way past it',
+            button.disabled === true && prevented && notified === 'Save blocked. ' + text &&
+            !/<button/i.test( banner.innerHTML ) && /rule 11/.test( banner.innerHTML ) &&
+            /Eight days\.jpg<\/a>, <b>1\.0 days<\/b> of voting left/.test( banner.innerHTML ), banner && banner.innerHTML );
     }
     console.log( '\n' + ( fail === 0 ? '✅ ALL PASS' : '❌ FAIL' ) + ', ' + pass + ' passed, ' + fail + ' failed' );
     process.exit( fail ? 1 : 0 );
