@@ -483,7 +483,10 @@ test( 'a delisting\'s Close and Confirm save its result and stop before a promot
         assert.ok( parking > back, name + ' reaches the parking before it stops for a delisting' );
         assert.ok( b.indexOf( 'recordPendingClose(' ) > back, name + ' records a delisting for a resumed parking' );
     } );
-    var confirm = body( 'renderConfirmer' );
+    // The panel and archiveReady write the same text, built in one place.
+    assert.ok( body( 'renderConfirmer' ).indexOf( 'confirmedText( entry, wt, counts, status, galleryLink )' ) > 0,
+        'the Confirm panel does not build its text with confirmedText' );
+    var confirm = body( 'confirmedText' );
     [ "'{{FPC-delist-results-reviewed'", "'|delist='", "'|keep='", "'|delisted='" ].forEach( function ( part ) {
         assert.ok( confirm.indexOf( part ) > 0, 'Confirm does not write ' + part );
     } );
@@ -2737,6 +2740,243 @@ testAsync( 'the voter reads blocks once per name, fifty at a time', function () 
         return VOTER.report.readVoterBlocks( api, [ 'Voter3', 'Voter59' ] );
     } ).then( function () {
         assert.strictEqual( asked.length, 3, 'nothing is asked for again' );
+    } );
+} );
+
+/* ---------------- finishing what is ready, from any page ---------------- */
+group( 'archiveReady (asked by commons-sweep)' );
+
+var S = lib.sweep,
+    LIST = 'Commons:Featured picture candidates/candidate list',
+    FPCP = 'Commons:Featured picture candidates/',
+    EN_MONTHS = [ 'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
+        'September', 'October', 'November', 'December' ];
+
+// A signature `days` days ago, as MediaWiki writes it.
+function stampAgo( days ) {
+    var d = new Date( Date.now() - days * 86400000 );
+    function p2( n ) { return ( n < 10 ? '0' : '' ) + n; }
+    return p2( d.getUTCHours() ) + ':' + p2( d.getUTCMinutes() ) + ', ' + d.getUTCDate() + ' ' +
+        EN_MONTHS[ d.getUTCMonth() ] + ' ' + d.getUTCFullYear() + ' (UTC)';
+}
+
+// A nomination opened `days` days ago, with its votes cast the next hour.
+function sweepNom( file, o ) {
+    o = o || {};
+    var days = o.days === undefined ? 10 : o.days, i,
+        lines = [ '===[[:' + file + ']]===', '[[' + file + '|500x320px|A bird]]', '' ];
+    if ( o.gallery !== false ) {
+        lines.push( "*'''Gallery:''' [[Commons:Featured pictures/Animals/Birds#Passeriformes]]" );
+    }
+    lines.push( '*{{Info}} A bird. Created by [[User:Nominator|Nominator]] -- [[User:Nominator|Nominator]] ' +
+        stampAgo( days ) );
+    for ( i = 0; i < ( o.support || 0 ); i++ ) {
+        lines.push( '*{{Support}} --[[User:Voter' + i + '|Voter' + i + ']] ' + stampAgo( days - 0.05 ) );
+    }
+    for ( i = 0; i < ( o.oppose || 0 ); i++ ) {
+        lines.push( '*{{Oppose}} --[[User:Critic' + i + '|Critic' + i + ']] ' + stampAgo( days - 0.06 ) );
+    }
+    if ( o.tail ) lines.push( '', o.tail );
+    return lines.join( '\n' ) + '\n';
+}
+
+function botResult( s, featured, gallery ) {
+    return '{{FPC-results-unreviewed|support=' + s + '|oppose=0|neutral=0|featured=' + featured +
+        ( gallery === undefined ? '|gallery=Animals/Birds#Passeriformes' : gallery ) +
+        '|sig=[[User:FPCBot|FPCBot]] 05:00, 1 January 2026 (UTC)}}';
+}
+
+function loaded( nomPage, wt ) {
+    var e = S.candidateEntries( '{{' + nomPage + '}}' )[ 0 ];
+    e.wikitext = wt;
+    e.lastRevTime = new Date( Date.now() - 2 * 86400000 ).toISOString();
+    V.analyse( e );
+    e.status = 'loaded';
+    return e;
+}
+
+test( 'the candidate list is read as FPCBot reads it', function () {
+    var list = [
+        '{{Commons:Featured picture candidates/File:Open.jpg}}',
+        '<!-- {{Commons:Featured picture candidates/File:Commented out.jpg}} -->',
+        '{{Commons:Featured_picture_candidates/File:Expired_bird.jpg}}',
+        '{{ Commons:Featured picture candidates/Set/Three owls }}',
+        '{{Commons:Featured picture candidates/removal/File:Old.jpg}}',
+        '{{Commons:Featured picture candidates/File:Again.jpg/2}}',
+        '{{Commons:Featured picture candidates/File:Section.jpg#Votes}}',
+        '{{Commons:Featured picture candidates/What to do after voting is finished}}',
+        '{{Commons:Featured picture candidates/File:Open.jpg}}'
+    ].join( '\n' );
+    var e = S.candidateEntries( list );
+    assert.deepStrictEqual( e.map( function ( x ) { return x.nomPage.replace( FPCP, '' ); } ),
+        [ 'File:Open.jpg', 'File:Expired bird.jpg', 'Set/Three owls', 'removal/File:Old.jpg', 'File:Again.jpg/2' ] );
+    assert.strictEqual( e[ 2 ].isSet, true );
+    assert.strictEqual( e[ 3 ].isDelist, true );
+    assert.strictEqual( e[ 4 ].isRenomination, true );
+    assert.strictEqual( e[ 4 ].fileTitle, 'File:Again.jpg' );
+    assert.ok( e.every( function ( x ) { return x.head === null && x.status === 'unloaded'; } ) );
+} );
+
+test( 'each nomination gets the button its heading would offer, and only where nobody has to judge', function () {
+    function act( wt, nomPage ) {
+        return S.sweepAction( loaded( nomPage || FPCP + 'File:X.jpg', wt ) );
+    }
+    var open = act( sweepNom( 'File:X.jpg', { days: 2, support: 3 } ) );
+    assert.strictEqual( open.action, null );
+    assert.strictEqual( open.wait, true, 'a nomination still open is waited for' );
+    assert.strictEqual( act( sweepNom( 'File:X.jpg', { support: 8 } ) ).action, 'close' );
+    assert.strictEqual( act( sweepNom( 'File:X.jpg', { support: 2 } ) ).action, 'close', 'a failed one is closed too' );
+    var noGallery = act( sweepNom( 'File:X.jpg', { support: 8, gallery: false } ) );
+    assert.strictEqual( noGallery.action, null );
+    assert.ok( !noGallery.wait && /gallery/.test( noGallery.why ), JSON.stringify( noGallery ) );
+    assert.strictEqual( act( sweepNom( 'File:X.jpg', { support: 8, tail: botResult( 8, 'yes' ) } ) ).action, 'confirm' );
+    var botNoGallery = act( sweepNom( 'File:X.jpg', { support: 8, gallery: false, tail: botResult( 8, 'yes', '' ) } ) );
+    assert.strictEqual( botNoGallery.action, null );
+    assert.ok( /gallery/.test( botNoGallery.why ), botNoGallery.why );
+    var reviewed = '{{FPC-results-reviewed|support=8|oppose=0|neutral=0|featured=yes|' +
+        'gallery=Animals/Birds#Passeriformes|sig=--[[User:Closer|Closer]] 05:00, 1 January 2026 (UTC)}}';
+    assert.strictEqual( act( sweepNom( 'File:X.jpg', { support: 8, tail: reviewed } ) ).action, 'archive' );
+    var twoFiles = sweepNom( 'File:X.jpg', { support: 8, tail: botResult( 8, 'yes' ) } )
+        .replace( '[[File:X.jpg|500x320px|A bird]]', '[[File:X.jpg|500x320px|A bird]]\n[[File:Y.jpg|500x320px|Another]]' );
+    var alt = act( twoFiles );
+    assert.strictEqual( alt.action, null );
+    assert.ok( /alternatives/.test( alt.why ), alt.why );
+    var delisting = act( delistSample(),
+        FPCP + 'removal/File:Golden-Mantled Ground Squirrel, Mount Rainier, July 2006.jpg' );
+    assert.strictEqual( delisting.action, null );
+    assert.ok( !delisting.wait && /delisting/.test( delisting.why ), JSON.stringify( delisting ) );
+    var withdrawn = loaded( FPCP + 'File:X.jpg', sweepNom( 'File:X.jpg', { days: 3, support: 1,
+        tail: '*{{Withdraw}} --[[User:Nominator|Nominator]] ' + stampAgo( 2.5 ) } ) );
+    withdrawn.lastEditDate = new Date();
+    assert.strictEqual( S.sweepAction( withdrawn ).wait, true, 'a withdrawal is left a day, as FPCBot leaves it' );
+    withdrawn.lastEditDate = new Date( Date.now() - 2 * 86400000 );
+    assert.strictEqual( S.sweepAction( withdrawn ).action, 'close' );
+} );
+
+test( 'archiveReady confirms with exactly the text the Confirm panel saves', function () {
+    var text = pokrovska(),
+        entry = loaded( POKROVSKA, text );
+    assert.strictEqual( S.confirmedText( entry, text, { support: 2, oppose: 2, neutral: 0 }, 'not featured',
+        'Places/Architecture/Religious buildings#Ukraine' ), confirmedPokrovska( text ) );
+} );
+
+// A candidate list of five, and what is on each page.
+function sweepWiki() {
+    var pages = {}, names = [ 'Open', 'Expired', 'Bot closed', 'Reviewed' ];
+    pages[ LIST ] = names.map( function ( n ) {
+        return '{{Commons:Featured picture candidates/File:' + n + '.jpg}}';
+    } ).join( '\n' ) + '\n{{Commons:Featured picture candidates/removal/File:Golden-Mantled Ground Squirrel, Mount Rainier, July 2006.jpg}}\n';
+    pages[ FPCP + 'File:Open.jpg' ] = sweepNom( 'File:Open.jpg', { days: 2, support: 3 } );
+    pages[ FPCP + 'File:Expired.jpg' ] = sweepNom( 'File:Expired.jpg', { support: 8 } );
+    pages[ FPCP + 'File:Bot closed.jpg' ] = sweepNom( 'File:Bot closed.jpg', { support: 8, tail: botResult( 8, 'yes' ) } );
+    pages[ FPCP + 'File:Reviewed.jpg' ] = sweepNom( 'File:Reviewed.jpg', { support: 8,
+        tail: '{{FPC-results-reviewed|support=8|oppose=0|neutral=0|featured=yes|gallery=Animals/Birds#Passeriformes' +
+            '|sig=--[[User:Closer|Closer]] 05:00, 1 January 2026 (UTC)}}' } );
+    pages[ FPCP + 'removal/File:Golden-Mantled Ground Squirrel, Mount Rainier, July 2006.jpg' ] = delistSample();
+    return closeWiki( pages );
+}
+
+// Runs archiveReady with the parking replaced, as the tests of the close do.
+function sweepRun( wiki, opts ) {
+    var parked = [], events = [],
+        previous = A._setCloseRunner( function ( entry, result, gallery, counts ) {
+            parked.push( { nomPage: entry.nomPage, result: result, gallery: gallery, counts: counts } );
+            return Promise.resolve( 'Post-close actions complete.' );
+        } ),
+        hadDocument = 'document' in global;
+    if ( !hadDocument ) global.document = { querySelector: function () { return null; } };
+    lib.eligibility._reset( {} );
+    S._whitelistState( true, false );
+    Q._setNoms( [] );
+    opts = opts || {};
+    opts.onProgress = function ( ev ) { events.push( ev ); };
+    function restore() {
+        A._setCloseRunner( previous );
+        if ( !hadDocument ) delete global.document;
+    }
+    return S.archiveReady( wiki, opts ).then( function ( report ) {
+        restore();
+        return { report: report, parked: parked, events: events };
+    }, function ( e ) {
+        restore();
+        throw e;
+    } );
+}
+
+testAsync( 'a dry run says what it would do and writes nothing', function () {
+    var wiki = sweepWiki();
+    return sweepRun( wiki, { dryRun: true } ).then( function ( r ) {
+        assert.strictEqual( wiki.saves.length, 0 );
+        assert.strictEqual( r.parked.length, 0 );
+        assert.deepStrictEqual( r.report.done.map( function ( d ) {
+            return d.nomPage.replace( FPCP, '' ) + ' ' + d.action + ' ' + d.result;
+        } ), [ 'File:Expired.jpg close featured', 'File:Bot closed.jpg confirm featured',
+            'File:Reviewed.jpg archive featured' ] );
+        assert.strictEqual( r.report.waiting, 1 );
+        assert.strictEqual( r.report.left.length, 1 );
+        assert.ok( /removal\//.test( r.report.left[ 0 ].nomPage ) );
+        var plan = r.events.filter( function ( e ) { return e.kind === 'plan'; } )[ 0 ];
+        assert.strictEqual( plan.count, 3 );
+    } );
+} );
+
+testAsync( 'a run closes, confirms and archives, each as its own button would', function () {
+    var wiki = sweepWiki();
+    return sweepRun( wiki ).then( function ( r ) {
+        assert.deepStrictEqual( wiki.saves.map( function ( s ) { return s.title.replace( FPCP, '' ); } ),
+            [ 'File:Expired.jpg', 'File:Bot closed.jpg' ], 'only the two results are written here' );
+        var closed = wiki.pages[ FPCP + 'File:Expired.jpg' ],
+            confirmed = wiki.pages[ FPCP + 'File:Bot closed.jpg' ];
+        assert.ok( /^===\[\[:File:Expired\.jpg\]\], featured===/.test( closed ), closed.slice( 0, 80 ) );
+        assert.ok( /\{\{FPC-results-reviewed\|support=8\|oppose=0\|neutral=0\|featured=yes\|gallery=Animals\/Birds#Passeriformes\|sig=~~~~\}\}/
+            .test( closed ), closed.slice( -200 ) );
+        assert.ok( /^===\[\[:File:Bot closed\.jpg\]\], featured===/.test( confirmed ) );
+        assert.ok( /\{\{FPC-results-reviewed\|support=8\|oppose=0\|neutral=0\|featured=yes\|gallery=Animals\/Birds#Passeriformes\|sig=--~~~~\}\}/
+            .test( confirmed ), confirmed.slice( -200 ) );
+        assert.strictEqual( confirmed.indexOf( 'FPC-results-unreviewed' ), -1 );
+        assert.ok( /^Confirming FPCBot's auto-close as featured \(8s\/0o\/0n\)/.test( wiki.saves[ 1 ].summary ) );
+        assert.strictEqual( wiki.saves[ 1 ].baserevid, 1293008323, 'the confirm is pinned to the revision it read' );
+        assert.deepStrictEqual( r.parked.map( function ( p ) { return p.nomPage.replace( FPCP, '' ) + ' ' + p.result; } ),
+            [ 'File:Expired.jpg featured', 'File:Bot closed.jpg featured', 'File:Reviewed.jpg featured' ] );
+        assert.strictEqual( r.parked[ 1 ].gallery, 'Animals/Birds#Passeriformes' );
+        assert.deepStrictEqual( r.parked[ 1 ].counts, { support: 8, oppose: 0, neutral: 0 } );
+        assert.ok( r.report.done.every( function ( d ) { return !d.partial; } ), JSON.stringify( r.report.done ) );
+        assert.strictEqual( r.report.failed.length, 0, JSON.stringify( r.report.failed ) );
+        assert.strictEqual( r.events.filter( function ( e ) { return e.kind === 'end'; } ).length, 3 );
+    } );
+} );
+
+testAsync( 'a count that is not FPCBot\'s is left for the Confirm panel, and nothing is written', function () {
+    var pages = {};
+    pages[ LIST ] = '{{Commons:Featured picture candidates/File:Miscounted.jpg}}';
+    // FPCBot says nine; eight votes are there.
+    pages[ FPCP + 'File:Miscounted.jpg' ] = sweepNom( 'File:Miscounted.jpg', { support: 8, tail: botResult( 9, 'yes' ) } );
+    var wiki = closeWiki( pages );
+    return sweepRun( wiki ).then( function ( r ) {
+        assert.strictEqual( wiki.saves.length, 0 );
+        assert.strictEqual( r.parked.length, 0 );
+        assert.strictEqual( r.report.left.length, 1 );
+        assert.ok( /FPCBot counted 9S/.test( r.report.left[ 0 ].why ), r.report.left[ 0 ].why );
+    } );
+} );
+
+testAsync( 'a run asked to stop stops before the next nomination', function () {
+    var wiki = sweepWiki(), asked = 0;
+    return sweepRun( wiki, { shouldStop: function () { return ++asked > 1; } } ).then( function ( r ) {
+        assert.strictEqual( r.report.stopped, true );
+        assert.strictEqual( r.report.done.length, 1 );
+        assert.deepStrictEqual( wiki.saves.map( function ( s ) { return s.title.replace( FPCP, '' ); } ), [ 'File:Expired.jpg' ] );
+    } );
+} );
+
+testAsync( 'no voter is checked before the whitelist page is read', function () {
+    // saveWhitelist writes the whole page from memory, so checking voters
+    // with nothing read would save a handful of them over all of it.
+    S._whitelistState( false, true );
+    return S.ensureWhitelist( {} ).then( function () {
+        throw new Error( 'went on with an unread whitelist' );
+    }, function ( e ) {
+        assert.ok( /could not be read/.test( e.message ), e.message );
     } );
 } );
 

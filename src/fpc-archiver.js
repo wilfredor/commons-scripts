@@ -80,6 +80,10 @@
     // from before eligibleSince also carry ageDays and are looked up again.
     var whitelist = {};
     var whitelistLoaded = false;
+    // Asked for already, by init() or by archiveReady, which can run on a
+    // page where init() never did.
+    var whitelistRequested = false;
+    var whitelistUnread = false;
     var whitelistDirty = false;
     // Cache kept by the image-info helper.
     var imageInfoCache = {};
@@ -662,6 +666,7 @@
     }
 
     function loadWhitelist( api ) {
+        whitelistRequested = true;
         api.get( {
             action: 'query',
             titles: WHITELIST_PAGE,
@@ -686,11 +691,41 @@
         } ).fail( function () {
             whitelist = {};
             whitelistLoaded = true;
+            // What the page holds is not known, so it is not written over.
+            whitelistUnread = true;
+        } );
+    }
+
+    /**
+     * The whitelist, read before any voter is checked.
+     *
+     * saveWhitelist writes the whole page from what is in memory, so a check
+     * made before the page was read would save the few voters it looked up
+     * over everything the page held. waitForWhitelist gives up after five
+     * seconds and lets that happen; archiveReady waits here instead, longer,
+     * and checks nobody when the page does not come.
+     *
+     * @param {Object} api
+     * @return {Promise} Rejected when the page was not read in time
+     */
+    function ensureWhitelist( api ) {
+        if ( !whitelistRequested ) loadWhitelist( api );
+        return new Promise( function ( resolve, reject ) {
+            var waited = 0;
+            ( function poll() {
+                if ( whitelistLoaded && !whitelistUnread ) return resolve();
+                if ( whitelistUnread || ( waited += 100 ) > 30000 ) {
+                    return reject( new Error( WHITELIST_PAGE + ' could not be read; no voter was checked' ) );
+                }
+                setTimeout( poll, 100 );
+            }() );
         } );
     }
 
     function saveWhitelist( api ) {
-        if ( !whitelistDirty ) return Promise.resolve();
+        // A page that could not be read would be replaced by the few voters
+        // looked up since.
+        if ( !whitelistDirty || whitelistUnread ) return Promise.resolve();
         // Clear the dirty flag BEFORE the API call so concurrent writes to
         // `whitelist` during the network round-trip flip it back to true and
         // trigger a follow-up save. Setting it after the response means any
@@ -2494,7 +2529,9 @@
     }
 
     function renderBadge( entry ) {
-        if ( entry.status !== 'loaded' ) return;
+        // archiveReady's entries come from the candidate list, not from a
+        // heading on this page, and have nothing to draw on.
+        if ( entry.status !== 'loaded' || !entry.head ) return;
         var hostRow = ( entry.head.nextElementSibling && entry.head.nextElementSibling.classList.contains( 'fpc-widgets-row' ) ) ? entry.head.nextElementSibling : null;
         if ( hostRow ) {
             hostRow.querySelectorAll( '.fpc-archiver-badge, .fpc-archiver-invalid, .fpc-archiver-overlimit' ).forEach( function ( el ) { el.remove(); } );
@@ -3000,33 +3037,8 @@
         submit.addEventListener( 'click', function () {
             submit.disabled = true; submit.textContent = 'Saving…';
             cancel.disabled = true;
-            // Build the converted template. ~~~~ expands server-side on save.
-            var lines = entry.isDelist ? [
-                '{{FPC-delist-results-reviewed',
-                '|delist=' + counts.support,
-                '|keep=' + counts.oppose,
-                '|neutral=' + counts.neutral,
-                '|delisted=' + ( status === 'delisted' ? 'yes' : 'no' )
-            ] : [
-                '{{FPC-results-reviewed',
-                '|support=' + counts.support,
-                '|oppose=' + counts.oppose,
-                '|neutral=' + counts.neutral,
-                '|featured=' + ( status === 'featured' ? 'yes' : 'no' )
-            ];
-            if ( galleryLink ) lines.push( '|gallery=' + galleryLink );
-            if ( u.alternative && !entry.isDelist ) lines.push( '|alternative=' + u.alternative );
-            lines.push( '|sig=--' + '~' + '~~' + '~' );
-            lines.push( '}}' );
-            var newTemplate = lines.join( '' );
-            var newText = wt.slice( 0, entry.unreviewed.start ) + newTemplate + wt.slice( entry.unreviewed.end );
-            newText = updateHeadingLine( newText, status );
-
-            var summary = "Confirming FPCBot's auto-close as " + status +
-                ' (' + ( entry.isDelist ?
-                    counts.support + ' delist/' + counts.oppose + ' keep/' + counts.neutral + ' neutral' :
-                    counts.support + 's/' + counts.oppose + 'o/' + counts.neutral + 'n' ) + ')' +
-                ' via [[User:Wilfredor/fpc-archiver.js|fpc-archiver]]';
+            var newText = confirmedText( entry, wt, counts, status, galleryLink );
+            var summary = confirmSummary( entry, counts, status );
             saveConfirmedResult( entry, wt, newText, summary, api ).then( function () {
                 var stale = panel.querySelector( '.fpc-archiver-confirm-problem' );
                 if ( stale ) stale.remove();
@@ -3141,6 +3153,52 @@
                 submit.disabled = false; submit.textContent = '↻ Retry';
             } );
         } );
+    }
+
+    /**
+     * The nomination with FPCBot's unreviewed result turned into a signed
+     * reviewed one and the result in its heading: what Confirm saves, from
+     * its panel or from archiveReady, which must not write it any other way.
+     *
+     * @param {Object} entry With the unreviewed template found by analyse
+     * @param {string} wt The text that template was found in
+     * @param {Object} counts FPCBot's count (botTally)
+     * @param {string} status 'featured' or 'not featured', on a delisting
+     *  'delisted' or 'not delisted'
+     * @param {string} galleryLink
+     * @return {string}
+     */
+    function confirmedText( entry, wt, counts, status, galleryLink ) {
+        var u = entry.unreviewed.params || {};
+        // Build the converted template. ~~~~ expands server-side on save.
+        var lines = entry.isDelist ? [
+            '{{FPC-delist-results-reviewed',
+            '|delist=' + counts.support,
+            '|keep=' + counts.oppose,
+            '|neutral=' + counts.neutral,
+            '|delisted=' + ( status === 'delisted' ? 'yes' : 'no' )
+        ] : [
+            '{{FPC-results-reviewed',
+            '|support=' + counts.support,
+            '|oppose=' + counts.oppose,
+            '|neutral=' + counts.neutral,
+            '|featured=' + ( status === 'featured' ? 'yes' : 'no' )
+        ];
+        if ( galleryLink ) lines.push( '|gallery=' + galleryLink );
+        if ( u.alternative && !entry.isDelist ) lines.push( '|alternative=' + u.alternative );
+        lines.push( '|sig=--' + '~' + '~~' + '~' );
+        lines.push( '}}' );
+        var newTemplate = lines.join( '' );
+        var newText = wt.slice( 0, entry.unreviewed.start ) + newTemplate + wt.slice( entry.unreviewed.end );
+        return updateHeadingLine( newText, status );
+    }
+
+    function confirmSummary( entry, counts, status ) {
+        return "Confirming FPCBot's auto-close as " + status +
+            ' (' + ( entry.isDelist ?
+                counts.support + ' delist/' + counts.oppose + ' keep/' + counts.neutral + ' neutral' :
+                counts.support + 's/' + counts.oppose + 'o/' + counts.neutral + 'n' ) + ')' +
+            ' via [[User:Wilfredor/fpc-archiver.js|fpc-archiver]]';
     }
 
     // Detect status keyword from a closed nom's wikitext. Returns one of
@@ -3689,6 +3747,14 @@
         } );
     }
 
+    // A toast, unless the nomination is being finished by archiveReady, whose
+    // caller draws its own progress and would get one toast per nomination
+    // on top of it. Everything a toast says there reaches it as a line too.
+    function toast( entry, msg, options ) {
+        if ( entry && entry.quiet ) return;
+        mw.notify( msg, options );
+    }
+
     function doClose( opts ) {
         // A delisting is closed with its own template and words (see
         // resultWords). Two kinds are refused before anything is written,
@@ -3703,7 +3769,7 @@
             opts.entry.cancelled ?
                 'This delisting is ' + opts.entry.cancelled + '; FPCBot moves it to the log a day after its last edit.' : '' );
         if ( delistRefusal ) {
-            mw.notify( delistRefusal + ' Nothing was written.', { type: 'error', autoHide: false } );
+            toast( opts.entry, delistRefusal + ' Nothing was written.', { type: 'error', autoHide: false } );
             return;
         }
         var words = resultWords( opts.entry );
@@ -3734,7 +3800,7 @@
             // Auto-close has nobody to ask, so it leaves the nomination open;
             // a panel that has not shown them yet shows them and waits.
             if ( flagged.length && opts.keepFlagged === undefined && !opts.panel ) {
-                mw.notify( entry.fileTitle + ' left open: ' + flagged.length + ' vote(s) from blocked or ' +
+                toast( entry, entry.fileTitle + ' left open: ' + flagged.length + ' vote(s) from blocked or ' +
                     'locked accounts need a decision. Close it from its own panel.', { type: 'warn', autoHide: false } );
                 if ( opts.onDone ) opts.onDone( null, 'skipped' );
                 return;
@@ -3859,7 +3925,7 @@
             // T, so the edit summary gives the count the result records.
             doSaveClose( opts, newText, struckLines, T, result );
         } ).catch( function ( e ) {
-            mw.notify( 'Failed to verify voters: ' + ( ( e && e.message ) || e ), { type: 'error' } );
+            toast( entry, 'Failed to verify voters: ' + ( ( e && e.message ) || e ), { type: 'error' } );
             if ( submit ) { submit.disabled = false; submit.textContent = 'Apply close'; }
             if ( cancel ) cancel.disabled = false;
             // Bulk-close ('Auto-close expired') chains noms via opts.onDone.
@@ -4026,6 +4092,8 @@
             showPostClosePanel( opts.panel, result );
             postCloseActions( entry, result, galleryLink, counts, opts.api, function ( line ) {
                 appendPostCloseLine( opts.panel, line );
+                // archiveReady has no panel and shows the steps itself.
+                if ( opts.onProgress ) opts.onProgress( line );
             } ).then( function ( summary ) {
                 clearPending( entry.nomPage );
                 appendPostCloseLine( opts.panel, summary );
@@ -4040,10 +4108,11 @@
                     '. ' + summary );
             }, function ( err ) {
                 appendPostCloseLine( opts.panel, '✗ ' + ( ( err && err.message ) || err ) );
+                if ( opts.onProgress ) opts.onProgress( '✗ ' + ( ( err && err.message ) || err ) );
                 // Restore the bar so the closer can dismiss or retry.
                 if ( submit ) { submit.disabled = false; submit.textContent = 'Apply close'; }
                 if ( cancel ) cancel.disabled = false;
-                finishKeepPanel( 'Closed: ' + result + 'post-close had errors; FPCBot will finish remaining steps.' );
+                finishKeepPanel( 'Closed: ' + result + '. Post-close had errors; FPCBot will finish remaining steps.' );
             } );
         }
 
@@ -4051,12 +4120,12 @@
         // and fires onDone but leaves the panel intact so the progress log
         // stays visible (matches the Archive button's UX).
         function finishKeepPanel( msg ) {
-            mw.notify( msg, { type: 'success', autoHide: true } );
+            toast( entry, msg, { type: 'success', autoHide: true } );
             if ( opts.onDone ) opts.onDone( null, msg );
         }
 
         function done( msg ) {
-            mw.notify( msg, { type: 'success', autoHide: true } );
+            toast( entry, msg, { type: 'success', autoHide: true } );
             if ( opts.panel ) opts.panel.innerHTML = '<div class="fpc-archiver-status">' + msg + '</div>';
             if ( opts.onDone ) opts.onDone( null, msg );
         }
@@ -4066,7 +4135,7 @@
             // JSON.stringify gives "{}" for it. That was all a closer saw when
             // the nomination had changed since the page loaded.
             var msg = ( e && e.error && e.error.info ) || ( e && e.message ) || JSON.stringify( e );
-            mw.notify( 'Close failed: ' + msg, { type: 'error', autoHide: false } );
+            toast( entry, 'Close failed: ' + msg, { type: 'error', autoHide: false } );
             if ( submit ) { submit.disabled = false; submit.textContent = 'Apply close'; }
             if ( cancel ) cancel.disabled = false;
             if ( opts.onDone ) opts.onDone( e );
@@ -6208,7 +6277,7 @@
                     onProgress( '✗ HALT: a delisting is parked by FPCBot from its reviewed result, ' +
                         'not by this script.' );
                     logStep( 'preflight', 'HALT', 'delisting, parked by FPCBot' );
-                    mw.notify( 'Post-close refused: a delisting is parked by FPCBot from its reviewed result.',
+                    toast( entry, 'Post-close refused: a delisting is parked by FPCBot from its reviewed result.',
                         { type: 'error', autoHide: false } );
                     clearPending( subpageName );
                     throw permanentError( 'A delisting is parked by FPCBot; nothing was written.' );
@@ -6217,7 +6286,7 @@
                     onProgress( '✗ HALT: featured but gallery= is empty or invalid. ' +
                         'Fix the {{FPC-results-reviewed|gallery=…}} parameter, then re-run close.' );
                     logStep( 'preflight', 'HALT', 'featured without gallery' );
-                    mw.notify( 'Post-close halted: nom is featured but gallery= is empty. Fix and re-close.',
+                    toast( entry, 'Post-close halted: nom is featured but gallery= is empty. Fix and re-close.',
                         { type: 'error', autoHide: false } );
                     clearPending( subpageName );
                     throw permanentError( 'Halted, gallery= is empty or invalid; nothing was written.' );
@@ -6236,7 +6305,7 @@
                         onProgress( '✗ HALT: this nom has ' + imgCount + ' alternatives but no `alternative=` ' +
                             'in the result template. Set it (e.g., alternative=File:Winner.jpg) and re-run.' );
                         logStep( 'preflight', 'HALT', 'multi-alt without alternative= param' );
-                        mw.notify( 'Post-close halted: multi-image nom with no alternative= selected.',
+                        toast( entry, 'Post-close halted: multi-image nom with no alternative= selected.',
                             { type: 'error', autoHide: false } );
                         clearPending( subpageName );
                         throw permanentError( 'Halted, multi-image nomination with no alternative= selected; ' +
@@ -6252,7 +6321,7 @@
                         onProgress( '✗ HALT: alternative=' + altInTpl + ' does not name a file. ' +
                             'Write it as alternative=File:Winner.jpg and re-run.' );
                         logStep( 'preflight', 'HALT', 'alternative= is not a file title' );
-                        mw.notify( 'Post-close halted: alternative= does not name a file.',
+                        toast( entry, 'Post-close halted: alternative= does not name a file.',
                             { type: 'error', autoHide: false } );
                         clearPending( subpageName );
                         throw permanentError( 'Halted, alternative= does not name a file; nothing was written.' );
@@ -6261,7 +6330,7 @@
                         onProgress( '✗ HALT: ' + winner + ', named in alternative=, is not a file on Commons. ' +
                             'Correct the name and re-run.' );
                         logStep( 'preflight', 'HALT', 'alternative= names a missing or invalid file' );
-                        mw.notify( 'Post-close halted: the file named in alternative= is not on Commons.',
+                        toast( entry, 'Post-close halted: the file named in alternative= is not on Commons.',
                             { type: 'error', autoHide: false } );
                         clearPending( subpageName );
                         throw permanentError( 'Halted, ' + winner + ' is not a file on Commons; nothing was written.' );
@@ -6442,6 +6511,338 @@
                 mw.notify( 'Resume of ' + p.nomPage + ' complete', { type: 'success' } );
             }, function ( err ) {
                 console.error( '[fpc-archiver][resume] failed:', err );
+            } );
+        } );
+    }
+
+    // ─── Finishing what is ready, from any page (asked by commons-sweep) ───
+
+    /**
+     * The nominations the candidate list transcludes, as entries like the
+     * ones init() makes from the headings of a page, but with no heading.
+     *
+     * Read as FPCBot reads them (find_candidates): comments taken out, one
+     * entry per transclusion, in the order of the list, and a transclusion
+     * of a section left alone, as FPCBot leaves it. Only the three kinds of
+     * subpage a heading is read for (headingNomPage).
+     *
+     * @param {string} wt The candidate list
+     * @return {Object[]} Entries with status 'unloaded' and head null
+     */
+    function candidateEntries( wt ) {
+        var text = String( wt || '' ).replace( /<!--[\s\S]*?-->/g, '' ),
+            re = /\{\{\s*(Commons:Featured[ _]picture[ _]candidates\/[^\n}]+?)\s*\}\}/g,
+            seen = {},
+            out = [],
+            m;
+        while ( ( m = re.exec( text ) ) ) {
+            if ( /#|&num;/i.test( m[ 1 ] ) ) continue;
+            var nomPage = m[ 1 ].replace( /[ _]+/g, ' ' );
+            if ( !/^Commons:Featured picture candidates\/(File:|Set\/|removal\/)/.test( nomPage ) ) continue;
+            if ( seen[ nomPage ] ) continue;
+            seen[ nomPage ] = true;
+            var rest = nomPage.replace( /^Commons:Featured picture candidates\//, '' );
+            out.push( {
+                head: null,
+                fileTitle: rest.replace( /\/\d+$/, '' ),
+                nomPage: nomPage,
+                isRenomination: /\/\d+$/.test( rest ),
+                isSet: /^Set\//.test( rest ),
+                isDelist: /^removal\//.test( rest ),
+                status: 'unloaded'
+            } );
+        }
+        return out;
+    }
+
+    /**
+     * What archiveReady does with a loaded nomination: the button its heading
+     * would offer (headingActions), where using it needs nobody's judgement,
+     * or nothing. Nothing comes with `wait` when it is only not time yet, and
+     * with `why` alone when a person has to look.
+     *
+     * The refusals are the ones the parking would stop at after the result
+     * was saved, asked before anything is written, so nothing is left half
+     * done for want of a gallery or of the winning alternative.
+     *
+     * @param {Object} entry Loaded by loadNom
+     * @return {Object} { action: 'close'|'confirm'|'archive'|null, wait, why }
+     */
+    function sweepAction( entry ) {
+        if ( entry.status !== 'loaded' ) {
+            return { action: null, why: 'the nomination could not be read' };
+        }
+        var wt = entry.wikitext || '',
+            can = headingActions( entry ),
+            several = !entry.isSet && ( !!entry.hasAlternatives ||
+                ( entry.imageCount || estimateImageCount( wt ) ) > 1 );
+        if ( can.archive ) {
+            var status = detectClosedStatus( wt ),
+                alt = String( currentResultParams( wt ).alternative || '' )
+                    .replace( /<!--[\s\S]*?(?:-->|$)/g, '' ).trim();
+            if ( status === FPC.SUCCESS_KEYWORD && !extractGalleryFromResultTemplate( wt ) ) {
+                return { action: null, why: 'featured, but its result names no gallery' };
+            }
+            if ( status === FPC.SUCCESS_KEYWORD && several && !alt ) {
+                return { action: null, why: 'featured with alternatives, and its result does not say which' };
+            }
+            return { action: 'archive' };
+        }
+        if ( can.confirm ) {
+            var u = entry.unreviewed.params || {},
+                words = resultWords( entry );
+            if ( several ) {
+                return { action: null, why: 'alternatives, whose votes are counted in the Close panel' };
+            }
+            if ( !entry.isDelist && ( u[ words.flag ] || '' ).toLowerCase() === 'yes' &&
+                    !( u.gallery || extractGalleryFromResultTemplate( wt ) ) ) {
+                return { action: null, why: 'featured by FPCBot, but its result names no gallery' };
+            }
+            return { action: 'confirm' };
+        }
+        if ( can.close ) {
+            if ( readyForAutoClose( entry ) ) {
+                if ( entry.verdict.result === FPC.SUCCESS_KEYWORD && !entry.gallery ) {
+                    return { action: null, why: 'featured, but the nomination names no gallery' };
+                }
+                return { action: 'close' };
+            }
+            if ( /^(withdrawn|FPXed|FPDed)$/.test( entry.verdict.result ) ) {
+                return { action: null, wait: true, why: entry.verdict.result + ', closed a day after its last edit' };
+            }
+            return { action: null, why: entry.isDelist ? 'a delisting, closed from its own panel' :
+                'alternatives, whose winner the closer chooses' };
+        }
+        if ( entry.isDelist && entry.alreadyClosed ) {
+            return { action: null, wait: true, why: 'a reviewed delisting, which FPCBot parks' };
+        }
+        if ( entry.isDelist && entry.cancelled ) {
+            return { action: null, wait: true, why: 'a delisting ' + entry.cancelled + ', which FPCBot logs' };
+        }
+        if ( entry.delistAndReplace && entry.ageDays !== null && entry.ageDays >= VOTING_DAYS ) {
+            return { action: null, why: 'delist and replace, counted by hand' };
+        }
+        return { action: null, wait: true, why: entry.verdict.reason };
+    }
+
+    /** Close one nomination as "Auto-close expired" does, with no panel. */
+    function sweepClose( entry, api, line ) {
+        return new Promise( function ( resolve, reject ) {
+            doClose( {
+                api: api,
+                entry: entry,
+                onProgress: line,
+                onDone: function ( err, msg ) {
+                    if ( err ) return reject( err );
+                    if ( msg === 'skipped' ) {
+                        return resolve( { left: 'votes from blocked or locked accounts, which the closer decides' } );
+                    }
+                    var result = detectClosedStatus( entry.wikitext || '' ) || entry.verdict.result;
+                    // The close is saved either way. A parking that failed
+                    // leaves the nomination listed, for FPCBot or a retry.
+                    resolve( entry.archived ? { result: result, note: 'closed and archived' } :
+                        { result: result, partial: true, note: 'closed; archiving had errors, FPCBot finishes it' } );
+                }
+            } );
+        } );
+    }
+
+    /**
+     * Confirm FPCBot's close when the votes that count agree with its count
+     * and no vote needs a decision, then park it, as the Confirm panel does.
+     * Anything else is left for the panel, where the closer sees why.
+     */
+    function sweepConfirm( entry, api, line, dryRun ) {
+        var wt = entry.wikitext,
+            words = resultWords( entry ),
+            u = entry.unreviewed.params || {},
+            status = ( u[ words.flag ] || '' ).toLowerCase() === 'yes' ? words.yes : words.no,
+            galleryLink = entry.isDelist ? '' : u.gallery || extractGalleryFromResultTemplate( wt ),
+            counts = botTally( entry );
+        return checkNominationVoters( entry, api ).then( function ( judged ) {
+            var mine = entry.filteredTally || { support: 0, oppose: 0, neutral: 0 },
+                c = confirmCheck( counts, mine, judged.invalid, entry.tally && entry.tally.repeatVoters,
+                    status, entry.isDelist );
+            if ( !c.same ) {
+                return { left: 'FPCBot counted ' + tallyText( entry, counts ) + ', the votes that count are ' +
+                    tallyText( entry, mine ) + ( c.flips ? ', which makes it ' + c.result : '' ) };
+            }
+            if ( c.problems.length ) {
+                return { left: c.problems.map( function ( p ) {
+                    return p.who + ': ' + p.reason;
+                } ).join( '; ' ) };
+            }
+            if ( dryRun ) {
+                return { result: status, note: 'would be confirmed' };
+            }
+            var newText = confirmedText( entry, wt, counts, status, galleryLink );
+            return saveConfirmedResult( entry, wt, newText, confirmSummary( entry, counts, status ), api ).then( function () {
+                entry.wikitext = newText;
+                entry.alreadyClosed = true;
+                entry.reviewed = findResultTemplate( newText, words.template + 'reviewed' );
+                entry.unreviewed = null;
+                if ( entry.isDelist ) {
+                    return { result: status, note: 'confirmed; FPCBot parks it at its next run' };
+                }
+                recordPendingClose( entry, status, galleryLink );
+                return postCloseActions( entry, status, galleryLink, counts, api, line ).then( function () {
+                    clearPending( entry.nomPage );
+                    entry.archived = true;
+                    return { result: status, note: 'confirmed and archived' };
+                }, function ( err ) {
+                    line( '✗ ' + ( ( err && err.message ) || err ) );
+                    return { result: status, partial: true, note: 'confirmed; archiving had errors, FPCBot finishes it' };
+                } );
+            }, function ( e ) {
+                // Refused before anything was written: the page changed,
+                // went, or was reviewed by somebody else since it was read.
+                if ( e && CONFIRM_REFUSALS[ e.code ] ) {
+                    return { left: e.message };
+                }
+                throw e;
+            } );
+        } );
+    }
+
+    /** Park a reviewed result, as the Archive panel does. */
+    function sweepArchive( entry, api, line ) {
+        var wt = entry.wikitext,
+            status = detectClosedStatus( wt ),
+            galleryLink = extractGalleryFromResultTemplate( wt ),
+            counts = extractCountsFromResultTemplate( wt ),
+            tpl = findResultTemplate( wt, 'FPC-results-reviewed' ),
+            alt = tpl && tpl.params && tpl.params.alternative;
+        // The promotion is of the file alternative= names (see renderArchiver).
+        if ( !entry.isSet && alt && /^File:/i.test( alt ) ) {
+            entry.fileTitle = alt.trim().replace( /_/g, ' ' );
+        }
+        recordPendingClose( entry, status, galleryLink );
+        return postCloseActions( entry, status, galleryLink, counts, api, line ).then( function () {
+            clearPending( entry.nomPage );
+            entry.archived = true;
+            return { result: status, note: 'archived' };
+        } );
+    }
+
+    /**
+     * Finish every nomination on the candidate list that is ready, one after
+     * the other, with the Close, Confirm or Archive its heading would offer:
+     * Close as "Auto-close expired" does it, Confirm when the votes that
+     * count agree with FPCBot's count and none of them needs a decision, and
+     * Archive where a reviewed result is waiting to be parked. What needs a
+     * person is left as it is and listed with the reason.
+     *
+     * Asked by commons-sweep, from any page. Nothing here draws: what happens
+     * reaches the caller as events, and no toast is shown.
+     *
+     * @param {Object} api
+     * @param {Object} [opts] { dryRun: write nothing, onProgress( event ),
+     *  shouldStop(): asked before each nomination }
+     * @return {Promise<Object>} { done: [ { nomPage, action, result, note,
+     *  partial } ], left: [ { nomPage, why } ], failed: [ { nomPage, action,
+     *  why } ], waiting, stopped }
+     */
+    function archiveReady( api, opts ) {
+        opts = opts || {};
+        var say = opts.onProgress || function () {},
+            stop = opts.shouldStop || function () { return false; },
+            report = { done: [], left: [], failed: [], waiting: 0, stopped: false };
+
+        function loadAll( entries ) {
+            var at = 0, loaded = 0;
+            function worker() {
+                if ( at >= entries.length ) return Promise.resolve();
+                var e = entries[ at++ ];
+                return Promise.resolve( loadNom( e, api ) ).then( function () {
+                    say( { kind: 'loaded', done: ++loaded, total: entries.length } );
+                    return worker();
+                } );
+            }
+            // Six at a time. The FPC page reads them all at once, which is
+            // more than a page that is about to write needs to ask.
+            var workers = [];
+            for ( var k = 0; k < Math.min( 6, entries.length ); k++ ) workers.push( worker() );
+            return Promise.all( workers );
+        }
+
+        function runOne( p, line ) {
+            if ( p.action === 'close' ) {
+                if ( !opts.dryRun ) return sweepClose( p.entry, api, line );
+                return checkNominationVoters( p.entry, api ).then( function ( judged ) {
+                    return judged.invalid.some( function ( v ) { return v.decision; } ) ?
+                        { left: 'votes from blocked or locked accounts, which the closer decides' } :
+                        { result: p.entry.verdict.result, note: 'would be closed' };
+                } );
+            }
+            if ( p.action === 'confirm' ) return sweepConfirm( p.entry, api, line, opts.dryRun );
+            if ( opts.dryRun ) {
+                return Promise.resolve( { result: detectClosedStatus( p.entry.wikitext ), note: 'would be archived' } );
+            }
+            return sweepArchive( p.entry, api, line );
+        }
+
+        return readWikitext( FPC.CANDIDATE_LIST_PAGE, api ).then( function ( page ) {
+            if ( !page.exists ) throw new Error( FPC.CANDIDATE_LIST_PAGE + ' could not be read' );
+            var entries = candidateEntries( page.text );
+            entries.forEach( function ( e ) { e.quiet = true; } );
+            say( { kind: 'list', total: entries.length } );
+            return loadAll( entries ).then( function () { return entries; } );
+        } ).then( function ( entries ) {
+            var plan = [];
+            entries.forEach( function ( e ) {
+                var a = sweepAction( e );
+                if ( a.action ) plan.push( { entry: e, action: a.action } );
+                else if ( a.wait ) report.waiting++;
+                else report.left.push( { nomPage: e.nomPage, why: a.why } );
+            } );
+            say( { kind: 'plan', count: plan.length, left: report.left.length, waiting: report.waiting,
+                plan: plan.map( function ( p ) { return { nomPage: p.entry.nomPage, action: p.action }; } ) } );
+            if ( !plan.length ) return report;
+            // Before any voter is checked (ensureWhitelist).
+            return ensureWhitelist( api ).then( function () {
+                var i = 0;
+                function next() {
+                    if ( i >= plan.length ) return Promise.resolve();
+                    if ( stop() ) {
+                        report.stopped = true;
+                        return Promise.resolve();
+                    }
+                    var p = plan[ i++ ];
+                    function line( l ) {
+                        say( { kind: 'step', nomPage: p.entry.nomPage, line: l } );
+                    }
+                    say( { kind: 'start', index: i, count: plan.length, nomPage: p.entry.nomPage, action: p.action } );
+                    return Promise.resolve().then( function () {
+                        return runOne( p, line );
+                    } ).then( function ( r ) {
+                        if ( r.left ) {
+                            report.left.push( { nomPage: p.entry.nomPage, why: r.left } );
+                        } else {
+                            report.done.push( { nomPage: p.entry.nomPage, action: p.action,
+                                result: r.result, note: r.note, partial: !!r.partial } );
+                        }
+                        say( { kind: 'end', index: i, count: plan.length, nomPage: p.entry.nomPage,
+                            action: p.action, outcome: r } );
+                    }, function ( err ) {
+                        var why = ( err && ( err.info || err.message ) ) || String( err );
+                        report.failed.push( { nomPage: p.entry.nomPage, action: p.action, why: why } );
+                        say( { kind: 'end', index: i, count: plan.length, nomPage: p.entry.nomPage,
+                            action: p.action, error: why } );
+                        // A session that has ended stops everything after it.
+                        if ( err && /^(assertuserfailed|assertnamedfailed|notloggedin)$/.test( String( err.code || '' ) ) ) {
+                            err.report = report;
+                            throw err;
+                        }
+                    } ).then( function () {
+                        return opts.dryRun || i >= plan.length ? null : fpcDelay( 800 );
+                    } ).then( next );
+                }
+                return next();
+            } ).then( function () {
+                if ( opts.dryRun ) return null;
+                return Promise.resolve( saveWhitelist( api ) ).then( null, function () {} );
+            } ).then( function () {
+                return report;
             } );
         } );
     }
@@ -6870,8 +7271,31 @@
                 updateAssessmentsTemplate: updateAssessmentsTemplate
             },
             margin: { voteMargin: voteMargin },
-            queue: { underReviewedNoms: underReviewedNoms, _setNoms: function ( n ) { noms = n; } }
+            queue: { underReviewedNoms: underReviewedNoms, _setNoms: function ( n ) { noms = n; } },
+            sweep: {
+                candidateEntries: candidateEntries,
+                sweepAction: sweepAction,
+                archiveReady: archiveReady,
+                confirmedText: confirmedText,
+                confirmSummary: confirmSummary,
+                ensureWhitelist: ensureWhitelist,
+                // The whitelist as a fresh page load finds it, read or not.
+                _whitelistState: function ( loaded, unread ) {
+                    whitelistLoaded = loaded;
+                    whitelistUnread = unread;
+                    whitelistRequested = loaded || unread;
+                    whitelistDirty = false;
+                }
+            }
         };
+    }
+
+    // What another script may ask of this one, on any page: commons-sweep
+    // finishes every nomination that is ready with it. Fired last, once every
+    // constant above has its value, and mw.hook remembers the firing, so a
+    // script that loads after this one still receives it.
+    if ( IS_BROWSER && mw.hook ) {
+        mw.hook( 'fpcArchiver.api' ).fire( { archiveReady: archiveReady } );
     }
 
 }() );

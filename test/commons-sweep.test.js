@@ -1,0 +1,856 @@
+/*
+ * Tests for commons-sweep.js: the pure helpers and, against a wiki kept in
+ * memory, what one press writes, where and in which order.
+ * Run: node test/commons-sweep.test.js
+ */
+'use strict';
+var assert = require( 'assert' );
+var fs = require( 'fs' );
+var path = require( 'path' );
+var SRC = path.join( __dirname, '..', 'src', 'commons-sweep.js' );
+var S = require( SRC );
+
+var pass = 0;
+function t( name, fn ) {
+	fn();
+	pass++;
+	console.log( '  ok  ' + name );
+}
+// The ones that wait on the wiki run after the others, one at a time.
+var queued = [];
+function tLater( name, fn ) {
+	queued.push( { name: name, fn: fn } );
+}
+
+var USER = 'Wilfredor';
+var TALK_TITLE = 'User talk:Wilfredor';
+var ARCHIVE_QI = 'User talk:Wilfredor/Archivo QI';
+var ARCHIVE_FP = 'User talk:Wilfredor/Archivo FP';
+var QUEUE = 'Category:Next QI Nominations by Wilfredor';
+var NOM = 'Commons:Featured picture candidates/';
+var VIA = ' (via [[User:Wilfredor/commons-sweep.js|commons-sweep]])';
+var SIG_QICBOT = '--[[User:QICbot|QICbot]] ([[User talk:QICbot|<span class="signature-talk">' +
+	'{{int:Talkpagelinktext}}</span>]])';
+var SIG_FPCBOT = '/[[User:FPCBot|FPCBot]] ([[User talk:FPCBot|<span class="signature-talk">' +
+	'{{int:Talkpagelinktext}}</span>]])';
+
+// The top of User talk:Wilfredor, December 2026: the archiving bot's
+// settings, which never move.
+var TOP = '{{busy|message=Away for a while.}}\n{{archive box|auto=no}}\n' +
+	'{{User:MiszaBot/config\n|archive = User talk:Wilfredor/Archive %(counter)d\n' +
+	'|algo = old(7d)\n|counter = 17\n|maxarchivesize = 50K\n|minthreadsleft = 0\n' +
+	'|minthreadstoarchive = 1\n|archiveheader = {{Talkarchive}}\n}}\n\n';
+
+// QICbot as it writes in December 2026: the date in the heading and no
+// spaces around it, the review after <br /> with {{s}} in it, one line per
+// file, its signature after a blank line.
+var QI_NEW = '==Quality Image Promotion (08 December 2026)==\n' +
+	'{{QICpromoted|File:Palácio_Quitandinha,_Petropolis.jpg|Palácio Quitandinha, Petropolis. ' +
+	'--[[User:Wilfredor|Wilfredor]] 11:32, 24 November 2026 (UTC) |<br />{{s}} Good quality. ' +
+	'--[[User:Reviewer|Reviewer]] 12:32, 30 November 2026 (UTC)}}\n' +
+	'{{QICpromoted|File:Person_in_winter_clothing_in_Quebec_City.jpg|A person. ' +
+	'--[[User:Wilfredor|Wilfredor]] 11:32, 24 November 2026 (UTC) |}}\n\n' +
+	SIG_QICBOT + ' 05:37, 8 December 2026 (UTC)\n';
+
+// QICbot in 2018, as User talk:Wilfredor/Archive 54 has it.
+var QI_OLD = '== Quality Image Promotion ==\n\n' +
+	'{{QICpromoted|File:Metro_(supermarket)_08.jpg|Metro (supermarket) --[[User:Wilfredor|Wilfredor]] ' +
+	'22:13, 16 June 2018 (UTC)|Good quality. -- [[User:Reviewer|Reviewer]] 07:42, 23 June 2018 (UTC)}}\n\n' +
+	SIG_QICBOT + ' 05:18, 26 June 2018 (UTC)\n';
+
+// A notice somebody answered, with a subsection: the section goes whole.
+var QI_ANSWERED = '==Quality Image Promotion (01 December 2026)==\n' +
+	'{{QICpromoted|File:Answered.jpg|Answered. --[[User:Wilfredor|Wilfredor]] 10:00, 25 November 2026 (UTC) |}}\n\n' +
+	SIG_QICBOT + ' 05:30, 1 December 2026 (UTC)\n' +
+	':Thank you! --[[User:Wilfredor|Wilfredor]] 10:00, 2 December 2026 (UTC)\n' +
+	'=== More ===\nA word. --[[User:Friend|Friend]] 10:01, 2 December 2026 (UTC)\n';
+
+// FPCBot in December 2026, with the tally and the gallery.
+var FP_BOT = '== FP Promotion ==\n' +
+	'{{FPpromotion|File:IBM Model M Spanish Keyboard.jpg|subpage=File:IBM Model M Spanish Keyboard.jpg|' +
+	'support=10|oppose=0|neutral=0|gallerypage=Objects|gallerysection=Electronics}} ' +
+	SIG_FPCBOT + ' 13:01, 25 November 2026 (UTC)\n';
+
+// FPCBot in 2017, as User talk:Wilfredor/Archive 52 has it.
+var FP_OLD = '== FP Promotion ==\n\n' +
+	'{{FPpromotion|File:Caboclo by Jean-Baptiste Debret 1834.jpg}} ' + SIG_FPCBOT + ' 13:01, 3 June 2017 (UTC)\n';
+
+// A set, as fpc-archiver.js writes it: the gallery first, then the notice.
+var FP_SET = '== Set Promoted to FP: Cypraeidae shells ==\n' +
+	'<gallery mode="packed-hover" heights="120px">\n' +
+	'  File:Cypraea tigris 01.jpg|Cypraea tigris 01.jpg\n' +
+	'  File:Cypraea tigris 02.jpg|Cypraea tigris 02.jpg\n' +
+	'</gallery>\n' +
+	'{{FPpromotionSet2|Cypraeidae shells|subpage=Set/Cypraeidae shells|support=8|oppose=0|neutral=0|' +
+	'gallerypage=Animals/Shells|gallerysection=Cypraeidae}} /[[User:Closer|Closer]] 21:04, 1 December 2026 (UTC)\n';
+
+// The notice to the creator, which FPCBot opens a section with as well.
+var FP_CREATOR = '== FP Promotion ==\n' +
+	'{{FPpromotedCreator|File:Mapo doufu.jpg|subpage=File:Mapo doufu.jpg}} ' +
+	SIG_FPCBOT + ' 13:02, 3 December 2026 (UTC)\n';
+
+// What stays: a conversation opened by a template that is not a notice, one
+// with a notice pasted into it, and a Valued Image notice, which nobody
+// asked to archive.
+var CHAT = '== [[:File:Egg plant.jpg]] ==\n' +
+	'{{#invoke:Autotranslate|autotranslate|1=File:Egg plant.jpg|2=Category:Food|3=|base=Idw}}\n' +
+	'A question. --[[User:Someone|Someone]] 10:00, 1 December 2026 (UTC)\n';
+var CHAT_PASTED = '== Congratulations ==\n' +
+	'Well done! Look:\n{{FPpromotion|File:Pasted.jpg}}\n' +
+	'--[[User:Friend|Friend]] 10:00, 2 December 2026 (UTC)\n';
+var VI = '== Valued Image Promotion ==\n' +
+	'{{VIpromoted|File:Shell.jpg|subpage=Shell.jpg}}\n--[[User:VICBot2|VICBot2]] 00:20, 8 December 2026 (UTC)\n';
+
+// The page, each section followed by the blank line a bot or a reply leaves.
+var TALK = TOP + [ QI_NEW, CHAT, FP_BOT, QI_OLD, CHAT_PASTED, FP_SET, VI, QI_ANSWERED, FP_CREATOR, FP_OLD ].join( '\n' );
+var KEPT = TOP + CHAT + '\n' + CHAT_PASTED + '\n' + VI + '\n';
+
+function trimEnd( s ) {
+	return s.replace( /\s+$/, '' );
+}
+var MOVED_QI = [ QI_NEW, QI_OLD, QI_ANSWERED ].map( trimEnd );
+var MOVED_FP = [ FP_BOT, FP_SET, FP_CREATOR, FP_OLD ].map( trimEnd );
+
+var FILE_PAGE = '=={{int:filedesc}}==\n{{Information\n|description={{en|1=A goat.}}\n|source={{own}}\n' +
+	'|author=[[User:Wilfredor|Wilfredor]]\n}}\n\n=={{int:license-header}}==\n{{self|cc-by-sa-4.0}}\n\n' +
+	'[[Category:Goats]]\n[[Category:Next QI Nominations by Wilfredor]]\n[[Category:Animal faces]]\n';
+
+/* ---------------------------------------------------------------- notices */
+
+t( 'the promotion sections leave the talk page whole, each kind to its archive, and nothing else moves', function () {
+	var cut = S.noticeSections( TALK );
+	assert.strictEqual( cut.text, KEPT );
+	assert.deepStrictEqual( cut.moved.qi, MOVED_QI );
+	assert.deepStrictEqual( cut.moved.fp, MOVED_FP );
+} );
+
+t( 'every notice is counted with the file or set it names, underscores read as spaces', function () {
+	var cut = S.noticeSections( TALK );
+	assert.deepStrictEqual( cut.notices.qi.map( function ( n ) {
+		return n.name;
+	} ), [
+		'File:Palácio Quitandinha, Petropolis.jpg',
+		'File:Person in winter clothing in Quebec City.jpg',
+		'File:Metro (supermarket) 08.jpg',
+		'File:Answered.jpg'
+	] );
+	assert.deepStrictEqual( cut.notices.fp.map( function ( n ) {
+		return n.template + ' ' + n.name;
+	} ), [
+		'FPpromotion File:IBM Model M Spanish Keyboard.jpg',
+		'FPpromotionSet2 Cypraeidae shells',
+		'FPpromotedCreator File:Mapo doufu.jpg',
+		'FPpromotion File:Caboclo by Jean-Baptiste Debret 1834.jpg'
+	] );
+} );
+
+t( 'a notice pasted into a conversation stays, and is reported', function () {
+	var cut = S.noticeSections( TALK );
+	assert.deepStrictEqual( cut.left, [ { kind: 'fp', template: 'FPpromotion', name: 'File:Pasted.jpg' } ] );
+	assert.ok( cut.text.indexOf( CHAT_PASTED ) !== -1 );
+} );
+
+t( 'a page with nothing to archive comes back as it was', function () {
+	var page = TOP + CHAT + '\n' + VI;
+	var cut = S.noticeSections( page );
+	assert.strictEqual( cut.text, page );
+	assert.strictEqual( cut.moved.qi.length + cut.moved.fp.length, 0 );
+	assert.strictEqual( S.noticeSections( '' ).text, '' );
+} );
+
+t( 'a page that opens with a notice has no top to keep', function () {
+	var cut = S.noticeSections( FP_BOT + '\n' + CHAT );
+	assert.strictEqual( cut.text, CHAT );
+	assert.deepStrictEqual( cut.moved.fp, [ trimEnd( FP_BOT ) ] );
+} );
+
+t( 'what a section opens with decides', function () {
+	assert.strictEqual( S.openingNotice( '== A ==\n<!-- moved here -->\n{{QICpromoted|File:A.jpg|n|r}}' ), 'qi' );
+	assert.strictEqual( S.openingNotice( '== A ==\n{{Template:QICpromoted|File:A.jpg|n|r}}' ), 'qi' );
+	assert.strictEqual( S.openingNotice( '== A ==\n{{qICpromoted|File:A.jpg|n|r}}' ), 'qi' );
+	assert.strictEqual( S.openingNotice( '== A ==\n{{ FPpromotedUploader | File:A.jpg }}' ), 'fp' );
+	assert.strictEqual( S.openingNotice( '== A ==\nHello {{QICpromoted|File:A.jpg|n|r}}' ), null );
+	assert.strictEqual( S.openingNotice( '== A ==\n<gallery>\nFile:A.jpg\n</gallery>\n{{FPpromotion|File:A.jpg}}' ),
+		null, 'only a set notice comes after a gallery' );
+	assert.strictEqual( S.openingNotice( '== A ==\n{{VIpromoted|File:A.jpg}}' ), null );
+	assert.strictEqual( S.openingNotice( '== FP Promotion ==' ), null );
+} );
+
+t( 'a talk page that changed meanwhile loses only the sections archived, as they were', function () {
+	var cut = S.noticeSections( TALK ),
+		moved = cut.moved.qi.concat( cut.moved.fp ),
+		reply = ':Congratulations! --[[User:Friend|Friend]] 14:00, 9 December 2026 (UTC)\n',
+		arrived = '\n==Quality Image Promotion (09 December 2026)==\n{{QICpromoted|File:New.jpg|n|r}}\n',
+		again = S.withoutSections( TALK.replace( FP_BOT, FP_BOT + reply ) + arrived, moved );
+	assert.strictEqual( again.missing, 1 );
+	assert.strictEqual( again.text, TOP + CHAT + '\n' + FP_BOT + reply + '\n' + CHAT_PASTED + '\n' + VI + '\n' +
+		arrived.slice( 1 ) );
+	assert.deepStrictEqual( S.withoutSections( TALK, moved ), { text: KEPT, missing: 0 },
+		'on a page that did not change, the same as the first cut' );
+} );
+
+t( 'the summary of the talk page says how many notices went where', function () {
+	assert.strictEqual( S.talkSummary( S.noticeSections( TALK ), { qi: ARCHIVE_QI, fp: ARCHIVE_FP + ' 2' } ),
+		'Archiving 4 QI promotion notices to [[User talk:Wilfredor/Archivo QI]] and 4 FP promotion notices to ' +
+		'[[User talk:Wilfredor/Archivo FP 2]]' + VIA );
+	assert.strictEqual( S.talkSummary( S.noticeSections( TOP + FP_OLD ), { fp: ARCHIVE_FP } ),
+		'Archiving 1 FP promotion notice to [[User talk:Wilfredor/Archivo FP]]' + VIA );
+} );
+
+/* --------------------------------------------------------------- archives */
+
+t( 'the archive pages and the queue are the account\'s own', function () {
+	assert.deepStrictEqual( S.archivePages( USER ), { qi: ARCHIVE_QI, fp: ARCHIVE_FP } );
+	assert.strictEqual( S.queueCategory( USER ), QUEUE );
+} );
+
+t( 'a full archive is followed by the next of its series', function () {
+	var none = [ { title: ARCHIVE_QI, missing: true }, { title: ARCHIVE_QI + ' 2', missing: true } ];
+	assert.deepStrictEqual( S.pickArchive( none, ARCHIVE_QI, 500 ), { title: ARCHIVE_QI, exists: false } );
+	assert.deepStrictEqual( S.pickArchive( [ { title: ARCHIVE_QI, length: 1000 } ], ARCHIVE_QI, 500 ),
+		{ title: ARCHIVE_QI, exists: true } );
+	assert.deepStrictEqual( S.pickArchive( [ { title: ARCHIVE_QI, length: 149800 } ], ARCHIVE_QI, 500 ),
+		{ title: ARCHIVE_QI + ' 2', exists: false } );
+	assert.deepStrictEqual( S.pickArchive( [ { title: ARCHIVE_QI, length: 149800 },
+		{ title: ARCHIVE_QI + ' 2', length: 3000 } ], ARCHIVE_QI, 500 ), { title: ARCHIVE_QI + ' 2', exists: true } );
+	assert.deepStrictEqual( S.pickArchive( [], ARCHIVE_QI, 900000 ), { title: ARCHIVE_QI, exists: false },
+		'a new page takes it all' );
+} );
+
+t( 'lengths are bytes, as MediaWiki counts them', function () {
+	assert.strictEqual( S.byteLength( 'abc' ), 3 );
+	assert.strictEqual( S.byteLength( 'Palácio' ), 8 );
+	assert.strictEqual( S.byteLength( '🧹' ), 4 );
+} );
+
+t( 'the error code, from an Error or as mw.Api rejects', function () {
+	var e = new Error( 'Edit conflict.' );
+	e.code = 'editconflict';
+	assert.strictEqual( S.errorCode( 'assertuserfailed' ), 'assertuserfailed' );
+	assert.strictEqual( S.errorCode( e ), 'editconflict' );
+	assert.strictEqual( S.errorCode( { error: { code: 'ratelimited' } } ), 'ratelimited' );
+	assert.strictEqual( S.errorCode( undefined ), '' );
+} );
+
+/* ------------------------------------------------------------------ queue */
+
+t( 'the queue category leaves the file page with its line, and nothing else changes', function () {
+	assert.strictEqual( S.withoutCategory( FILE_PAGE, QUEUE ),
+		FILE_PAGE.replace( '[[Category:Next QI Nominations by Wilfredor]]\n', '' ) );
+} );
+
+t( 'the category is found however MediaWiki would read it', function () {
+	[
+		'[[category:Next_QI_Nominations_by_Wilfredor]]',
+		'[[Category: next QI  Nominations by Wilfredor |Goat]]',
+		'[[ CATEGORY : Next QI Nominations by Wilfredor]]'
+	].forEach( function ( link ) {
+		var page = '[[Category:Goats]]\n' + link + '\n[[Category:Animal faces]]';
+		assert.strictEqual( S.withoutCategory( page, 'Next QI Nominations by Wilfredor' ),
+			'[[Category:Goats]]\n[[Category:Animal faces]]', link );
+	} );
+} );
+
+t( 'a link among others on its line goes with the space before it', function () {
+	assert.strictEqual( S.withoutCategory( '[[Category:Goats]] [[Category:Next QI Nominations by Wilfredor]] ' +
+		'[[Category:Faces]]', QUEUE ), '[[Category:Goats]] [[Category:Faces]]' );
+	assert.strictEqual( S.withoutCategory( '[[Category:Goats]]\n[[Category:Next QI Nominations by Wilfredor]]', QUEUE ),
+		'[[Category:Goats]]\n', 'the last line, with no newline after it' );
+} );
+
+t( 'nothing to take out: another account\'s queue, a link to the category, a template', function () {
+	assert.strictEqual( S.withoutCategory( '[[Category:Next QI Nominations by Wilfredor2]]', QUEUE ), null );
+	assert.strictEqual( S.withoutCategory( 'See [[:Category:Next QI Nominations by Wilfredor]].', QUEUE ), null );
+	assert.strictEqual( S.withoutCategory( '{{Next QI|Wilfredor}}', QUEUE ), null );
+	assert.strictEqual( S.withoutCategory( FILE_PAGE, '' ), null );
+} );
+
+/* ----------------------------------------------------------------- source */
+
+t( 'the page goes up as written: one nowiki from the first line to the last', function () {
+	var lines = fs.readFileSync( SRC, 'utf8' ).replace( /\n$/, '' ).split( '\n' );
+	assert.ok( /^\/\/ \[\[Category:User scripts by Wilfredor\|commons-sweep\]\] <nowiki>$/.test( lines[ 0 ] ) );
+	assert.strictEqual( lines[ lines.length - 1 ], '// </nowiki>' );
+	assert.ok( !/<\/nowiki\s*>/i.test( lines.slice( 1, -1 ).join( '\n' ) ) );
+} );
+
+t( 'every edit asserts the session and none is a bot edit', function () {
+	var source = fs.readFileSync( SRC, 'utf8' );
+	assert.ok( /var p = \{ action: 'edit', assert: 'user', formatversion: 2 \};/.test( source ) );
+	assert.ok( !/\bbot\s*:/.test( source ) );
+	assert.ok( !/setInterval|setTimeout\(\s*start/.test( source ), 'nothing runs by itself' );
+} );
+
+/* ------------------------------------------------------- a wiki in memory */
+
+/**
+ * A wiki that answers as mw.Api does: later, and refusing with two
+ * arguments, the code and then the data. It refuses as MediaWiki would an
+ * edit that asks to create a page that is there, to edit one that is not or
+ * to replace a revision that is no longer the last one.
+ *
+ * opts.before( edit, wiki ) runs before each edit, to change the wiki under
+ * it or to refuse it with a code.
+ */
+function wikiWith( pages, opts ) {
+	opts = opts || {};
+	var revid = 1000,
+		w = { pages: {}, edits: [], reads: [], members: opts.members || [] };
+	function ok( value ) {
+		return { then: function ( done ) {
+			setTimeout( function () {
+				done( value );
+			} );
+		} };
+	}
+	function no( code ) {
+		return { then: function ( done, fail ) {
+			setTimeout( function () {
+				fail( code, { error: { code: code, info: 'The API refused: ' + code } } );
+			} );
+		} };
+	}
+	w.set = function ( title, text ) {
+		w.pages[ title ] = { text: text, revid: ++revid };
+	};
+	Object.keys( pages ).forEach( function ( title ) {
+		w.set( title, pages[ title ] );
+	} );
+	w.api = {
+		get: function ( q ) {
+			if ( q.list === 'categorymembers' ) {
+				assert.strictEqual( q.cmtitle, QUEUE );
+				assert.strictEqual( q.cmtype, 'file' );
+				assert.strictEqual( q.cmsort, 'timestamp' );
+				assert.strictEqual( q.cmdir, 'asc', 'oldest first' );
+				var size = opts.queuePage || q.cmlimit,
+					from = Number( q.cmcontinue || 0 ),
+					res = { query: { categorymembers: w.members.slice( from, from + size ).map( function ( title ) {
+						return { ns: 6, title: title };
+					} ) } };
+				if ( from + size < w.members.length ) {
+					res[ 'continue' ] = { cmcontinue: String( from + size ), 'continue': '-||' };
+				}
+				return ok( res );
+			}
+			if ( q.prop === 'info' ) {
+				return ok( { query: { pages: q.titles.split( '|' ).map( function ( title ) {
+					var p = w.pages[ title ];
+					return p ? { title: title, length: Buffer.byteLength( p.text ) } : { title: title, missing: true };
+				} ) } } );
+			}
+			assert.strictEqual( q.prop, 'revisions' );
+			w.reads.push( q.titles );
+			var page = w.pages[ q.titles ];
+			return ok( { query: { pages: [ page ? { title: q.titles, revisions: [ { revid: page.revid,
+				slots: { main: { content: page.text } } } ] } : { title: q.titles, missing: true } ] } } );
+		},
+		postWithToken: function ( token, q ) {
+			assert.strictEqual( token, 'csrf' );
+			assert.strictEqual( q.action, 'edit' );
+			assert.strictEqual( q.assert, 'user', 'every edit asserts the session' );
+			var refusal = opts.before && opts.before( q, w );
+			if ( refusal ) {
+				return no( refusal );
+			}
+			var p = w.pages[ q.title ];
+			if ( q.createonly && p ) {
+				return no( 'articleexists' );
+			}
+			if ( q.nocreate && !p ) {
+				return no( 'missingtitle' );
+			}
+			if ( q.baserevid && p && q.baserevid !== p.revid ) {
+				return no( 'editconflict' );
+			}
+			w.edits.push( q );
+			w.set( q.title, q.appendtext !== undefined ? ( p ? p.text : '' ) + q.appendtext : q.text );
+			return ok( { edit: { result: 'Success', title: q.title, newrevid: w.pages[ q.title ].revid } } );
+		}
+	};
+	return w;
+}
+
+function titlesEdited( w ) {
+	return w.edits.map( function ( e ) {
+		return e.title;
+	} );
+}
+
+/* ------------------------------------------------------- the talk archive */
+
+tLater( 'archives first, each kind to its own page, then the talk page as it is now', function () {
+	var w = wikiWith( { 'User talk:Wilfredor': TALK } ),
+		read = w.pages[ TALK_TITLE ].revid,
+		events = [];
+	return S.archiveNotices( w.api, { user: USER, onProgress: function ( ev ) {
+		events.push( ev.kind );
+	} } ).then( function ( r ) {
+		assert.deepStrictEqual( titlesEdited( w ), [ ARCHIVE_QI, ARCHIVE_FP, TALK_TITLE ] );
+		assert.strictEqual( w.pages[ ARCHIVE_QI ].text, '{{Talkarchive}}\n\n' + MOVED_QI.join( '\n\n' ) );
+		assert.strictEqual( w.pages[ ARCHIVE_FP ].text, '{{Talkarchive}}\n\n' + MOVED_FP.join( '\n\n' ) );
+		assert.strictEqual( w.pages[ TALK_TITLE ].text, KEPT );
+		assert.ok( w.edits[ 0 ].createonly && w.edits[ 1 ].createonly, 'a new archive is made, never written over' );
+		assert.strictEqual( w.edits[ 0 ].summary, 'Archiving 4 promotion notices from [[User talk:Wilfredor]]' + VIA );
+		assert.strictEqual( w.edits[ 2 ].baserevid, read );
+		assert.ok( w.edits[ 2 ].nocreate );
+		assert.deepStrictEqual( w.reads, [ TALK_TITLE, TALK_TITLE ], 'read again before it is saved' );
+		assert.deepStrictEqual( r.sections, { qi: 3, fp: 4 } );
+		assert.deepStrictEqual( r.written, { qi: ARCHIVE_QI, fp: ARCHIVE_FP } );
+		assert.strictEqual( r.missing, 0 );
+		assert.deepStrictEqual( events, [ 'read', 'archived', 'archived', 'saved' ] );
+	} );
+} );
+
+tLater( 'an archive that is there is added to, never written over', function () {
+	var old = '{{Talkarchive}}\n\n== Quality Image Promotion ==\n{{QICpromoted|File:Older.jpg|n|r}}',
+		w = wikiWith( { 'User talk:Wilfredor': TOP + QI_NEW, 'User talk:Wilfredor/Archivo QI': old } );
+	return S.archiveNotices( w.api, { user: USER } ).then( function () {
+		assert.strictEqual( w.pages[ ARCHIVE_QI ].text, old + '\n\n' + trimEnd( QI_NEW ) );
+		assert.strictEqual( w.edits[ 0 ].appendtext, '\n\n' + trimEnd( QI_NEW ) );
+		assert.ok( w.edits[ 0 ].nocreate && w.edits[ 0 ].text === undefined );
+		assert.strictEqual( w.pages[ TALK_TITLE ].text, TOP );
+		assert.deepStrictEqual( titlesEdited( w ), [ ARCHIVE_QI, TALK_TITLE ], 'no FP archive with no FP notice' );
+	} );
+} );
+
+tLater( 'a press after one that stopped halfway does not archive the same section twice', function () {
+	// The last press wrote the QI archive and stopped before the talk page.
+	var before = '{{Talkarchive}}\n\n' + trimEnd( QI_NEW ),
+		w = wikiWith( { 'User talk:Wilfredor': TALK, 'User talk:Wilfredor/Archivo QI': before } );
+	return S.archiveNotices( w.api, { user: USER } ).then( function ( r ) {
+		assert.strictEqual( w.pages[ ARCHIVE_QI ].text, before + '\n\n' + MOVED_QI.slice( 1 ).join( '\n\n' ) );
+		assert.strictEqual( w.edits[ 0 ].summary, 'Archiving 2 promotion notices from [[User talk:Wilfredor]]' + VIA,
+			'the summary counts what was written' );
+		assert.strictEqual( w.pages[ TALK_TITLE ].text, KEPT, 'and the talk page loses all three' );
+		assert.strictEqual( r.sections.qi, 3 );
+	} );
+} );
+
+tLater( 'an archive that has them all is not written to', function () {
+	var before = '{{Talkarchive}}\n\n' + trimEnd( QI_NEW ),
+		w = wikiWith( { 'User talk:Wilfredor': TOP + QI_NEW, 'User talk:Wilfredor/Archivo QI': before } );
+	return S.archiveNotices( w.api, { user: USER } ).then( function () {
+		assert.deepStrictEqual( titlesEdited( w ), [ TALK_TITLE ] );
+		assert.strictEqual( w.pages[ ARCHIVE_QI ].text, before );
+		assert.strictEqual( w.pages[ TALK_TITLE ].text, TOP );
+	} );
+} );
+
+tLater( 'a full archive is followed by the next of its series, made with the header', function () {
+	var full = '{{Talkarchive}}\n\n' + new Array( 150001 ).join( 'x' ),
+		w = wikiWith( { 'User talk:Wilfredor': TOP + QI_NEW, 'User talk:Wilfredor/Archivo QI': full } );
+	return S.archiveNotices( w.api, { user: USER } ).then( function ( r ) {
+		assert.strictEqual( w.pages[ ARCHIVE_QI ].text, full, 'the full one is left alone' );
+		assert.strictEqual( w.pages[ ARCHIVE_QI + ' 2' ].text, '{{Talkarchive}}\n\n' + trimEnd( QI_NEW ) );
+		assert.strictEqual( r.written.qi, ARCHIVE_QI + ' 2' );
+		assert.ok( /to \[\[User talk:Wilfredor\/Archivo QI 2\]\]/.test( w.edits[ 1 ].summary ) );
+	} );
+} );
+
+tLater( 'an archive another tab made a moment ago is added to', function () {
+	var w = wikiWith( { 'User talk:Wilfredor': TOP + QI_NEW }, {
+		before: function ( q, wiki ) {
+			if ( q.title === ARCHIVE_QI && q.createonly && !wiki.pages[ ARCHIVE_QI ] ) {
+				wiki.set( ARCHIVE_QI, '{{Talkarchive}}\n\nFrom the other tab.' );
+			}
+		}
+	} );
+	return S.archiveNotices( w.api, { user: USER } ).then( function () {
+		assert.strictEqual( w.pages[ ARCHIVE_QI ].text,
+			'{{Talkarchive}}\n\nFrom the other tab.\n\n' + trimEnd( QI_NEW ) );
+		assert.strictEqual( w.pages[ TALK_TITLE ].text, TOP );
+	} );
+} );
+
+tLater( 'a notice QICbot posts while the archives are written stays on the talk page', function () {
+	var arrived = '\n==Quality Image Promotion (09 December 2026)==\n{{QICpromoted|File:New.jpg|n|r}}\n',
+		w = wikiWith( { 'User talk:Wilfredor': TALK }, {
+			before: function ( q, wiki ) {
+				if ( q.title === ARCHIVE_QI ) {
+					wiki.set( TALK_TITLE, wiki.pages[ TALK_TITLE ].text + arrived );
+				}
+			}
+		} );
+	return S.archiveNotices( w.api, { user: USER } ).then( function ( r ) {
+		assert.strictEqual( w.pages[ TALK_TITLE ].text, KEPT + arrived.slice( 1 ) );
+		assert.strictEqual( r.missing, 0 );
+	} );
+} );
+
+tLater( 'a section answered while it was archived stays, and is reported', function () {
+	var reply = ':Thanks! --[[User:Wilfredor|Wilfredor]] 14:00, 9 December 2026 (UTC)\n',
+		w = wikiWith( { 'User talk:Wilfredor': TALK }, {
+			before: function ( q, wiki ) {
+				if ( q.title === ARCHIVE_FP ) {
+					wiki.set( TALK_TITLE, wiki.pages[ TALK_TITLE ].text.replace( FP_BOT, FP_BOT + reply ) );
+				}
+			}
+		} );
+	return S.archiveNotices( w.api, { user: USER } ).then( function ( r ) {
+		assert.strictEqual( r.missing, 1 );
+		assert.ok( w.pages[ TALK_TITLE ].text.indexOf( FP_BOT + reply ) !== -1 );
+		assert.ok( w.pages[ ARCHIVE_FP ].text.indexOf( trimEnd( FP_BOT ) ) !== -1, 'the archive has it as it was' );
+	} );
+} );
+
+tLater( 'an edit conflict on the talk page is met by reading it again', function () {
+	var tries = 0,
+		w = wikiWith( { 'User talk:Wilfredor': TALK }, {
+			before: function ( q, wiki ) {
+				if ( q.title === TALK_TITLE && !tries++ ) {
+					wiki.set( TALK_TITLE, wiki.pages[ TALK_TITLE ].text + '\n== Hello ==\nHi.\n' );
+				}
+			}
+		} );
+	return S.archiveNotices( w.api, { user: USER } ).then( function () {
+		assert.strictEqual( tries, 2 );
+		assert.strictEqual( w.pages[ TALK_TITLE ].text, KEPT + '== Hello ==\nHi.\n' );
+	} );
+} );
+
+tLater( 'a dry run writes nothing and says where each kind would go', function () {
+	var full = '{{Talkarchive}}\n\n' + new Array( 150001 ).join( 'x' ),
+		w = wikiWith( { 'User talk:Wilfredor': TALK, 'User talk:Wilfredor/Archivo FP': full } );
+	return S.archiveNotices( w.api, { user: USER, dryRun: true } ).then( function ( r ) {
+		assert.strictEqual( w.edits.length, 0 );
+		assert.deepStrictEqual( r.written, { qi: ARCHIVE_QI, fp: ARCHIVE_FP + ' 2' } );
+		assert.deepStrictEqual( r.sections, { qi: 3, fp: 4 } );
+	} );
+} );
+
+tLater( 'nothing to archive: one read and no edit', function () {
+	var w = wikiWith( { 'User talk:Wilfredor': TOP + CHAT } );
+	return S.archiveNotices( w.api, { user: USER } ).then( function ( r ) {
+		assert.strictEqual( w.edits.length, 0 );
+		assert.deepStrictEqual( w.reads, [ TALK_TITLE ] );
+		assert.deepStrictEqual( r.sections, { qi: 0, fp: 0 } );
+	} );
+} );
+
+tLater( 'a session that has ended stops before the talk page is touched', function () {
+	var w = wikiWith( { 'User talk:Wilfredor': TALK }, {
+		before: function () {
+			return 'assertuserfailed';
+		}
+	} );
+	return S.archiveNotices( w.api, { user: USER } ).then( function () {
+		assert.fail( 'it should have stopped' );
+	}, function ( err ) {
+		assert.strictEqual( S.errorCode( err ), 'assertuserfailed' );
+		assert.strictEqual( w.pages[ TALK_TITLE ].text, TALK );
+	} );
+} );
+
+/* ------------------------------------------------------------- the queue */
+
+tLater( 'a file leaves the queue in one edit, pinned to the revision read', function () {
+	var w = wikiWith( { 'File:Goat.jpg': FILE_PAGE } ),
+		read = w.pages[ 'File:Goat.jpg' ].revid;
+	return S.takeOutOfQueue( w.api, 'File:Goat.jpg', QUEUE, 'Nominated for QI' ).then( function ( r ) {
+		assert.deepStrictEqual( r, { done: true } );
+		var e = w.edits[ 0 ];
+		assert.strictEqual( e.baserevid, read );
+		assert.ok( e.nocreate && e.minor );
+		assert.strictEqual( e.summary, 'Nominated for QI, out of [[:' + QUEUE + ']]' + VIA );
+		assert.strictEqual( w.pages[ 'File:Goat.jpg' ].text,
+			FILE_PAGE.replace( '[[Category:Next QI Nominations by Wilfredor]]\n', '' ) );
+	} );
+} );
+
+tLater( 'a file a template puts in the queue is left, with the reason', function () {
+	var w = wikiWith( { 'File:Goat.jpg': '{{Next QI|Wilfredor}}' } );
+	return S.takeOutOfQueue( w.api, 'File:Goat.jpg', QUEUE, 'Nominated for QI' ).then( function ( r ) {
+		assert.ok( /plantilla/.test( r.skipped ) );
+		assert.strictEqual( w.edits.length, 0 );
+	} );
+} );
+
+tLater( 'the queue is read oldest first, a part at a time', function () {
+	var w = wikiWith( {}, { members: [ 'File:A.jpg', 'File:B.jpg', 'File:C.jpg' ], queuePage: 2 } );
+	return S.listQueue( w.api, QUEUE ).then( function ( one ) {
+		assert.deepStrictEqual( one, { titles: [ 'File:A.jpg', 'File:B.jpg' ], cont: '2' } );
+		return S.listQueue( w.api, QUEUE, one.cont );
+	} ).then( function ( two ) {
+		assert.deepStrictEqual( two, { titles: [ 'File:C.jpg' ], cont: null } );
+	} );
+} );
+
+/* --------------------------------------------------------- one press, all */
+
+function fakeUi() {
+	var ui = { lines: [], parts: [], statuses: [] };
+	ui.log = function ( icon, text, title ) {
+		ui.lines.push( icon + ' ' + ( title ? title + ': ' : '' ) + text );
+	};
+	ui.progress = function ( part, frac, status ) {
+		assert.ok( frac >= 0 && frac <= 1, part + ' at ' + frac );
+		if ( ui.parts[ ui.parts.length - 1 ] !== part ) {
+			ui.parts.push( part );
+		}
+		if ( status ) {
+			ui.statuses.push( status );
+		}
+	};
+	return ui;
+}
+
+function inQueue( name ) {
+	return '{{Information|description=' + name + '}}\n[[Category:Goats]]\n' +
+		'[[Category:Next QI Nominations by Wilfredor]]\n';
+}
+
+var NOTHING_READY = { done: [], left: [], failed: [], waiting: 0, stopped: false };
+
+// fpc-archiver.js, telling what it did as archiveReady does.
+function archiverDoing( report, seen ) {
+	return {
+		archiveReady: function ( api, opts ) {
+			seen.fpc = opts;
+			opts.onProgress( { kind: 'list', total: 3 } );
+			opts.onProgress( { kind: 'loaded', done: 3, total: 3 } );
+			opts.onProgress( { kind: 'plan', count: report.done.length, left: report.left.length,
+				waiting: report.waiting, plan: [] } );
+			report.done.forEach( function ( x, i ) {
+				opts.onProgress( { kind: 'start', index: i + 1, count: report.done.length, nomPage: x.nomPage,
+					action: x.action } );
+				opts.onProgress( { kind: 'step', nomPage: x.nomPage, line: 'Gallery updated' } );
+				opts.onProgress( { kind: 'end', index: i + 1, count: report.done.length, nomPage: x.nomPage,
+					action: x.action, outcome: x } );
+			} );
+			return Promise.resolve( report );
+		}
+	};
+}
+
+// commons-nominator.js, answering one round of the queue at a time.
+function nominatorDoing( rounds, seen ) {
+	seen.queue = [];
+	return {
+		dailyCap: 5,
+		nominateQueue: function ( titles, api, opts ) {
+			var r = rounds.shift();
+			seen.queue.push( { titles: titles.join( ',' ), max: opts.max, dryRun: opts.dryRun } );
+			opts.onProgress( { kind: 'cap', used: r.used, left: r.left } );
+			r.picked.forEach( function ( title, i ) {
+				opts.onProgress( { kind: 'picked', title: title, count: i + 1, left: r.left } );
+			} );
+			return Promise.resolve( { done: opts.dryRun ? [] : r.picked, picked: r.picked,
+				refused: r.refused || [], used: r.used, left: r.left, lines: {} } );
+		}
+	};
+}
+
+function sweep( w, archiver, nominator, extra ) {
+	var ui = fakeUi(),
+		d = {
+			api: w.api, user: USER, ui: ui, pauseMs: 0, dryRun: false,
+			shouldStop: function () {
+				return false;
+			},
+			archiver: function () {
+				return archiver instanceof Error ? Promise.reject( archiver ) : Promise.resolve( archiver );
+			},
+			nominator: function () {
+				return Promise.resolve( nominator );
+			}
+		};
+	Object.keys( extra || {} ).forEach( function ( k ) {
+		d[ k ] = extra[ k ];
+	} );
+	return S.runSweep( d ).then( function ( lines ) {
+		return { lines: lines, ui: ui };
+	} );
+}
+
+tLater( 'one press: the FPC that are ready, then the queue, then the talk page', function () {
+	var pages = { 'User talk:Wilfredor': TALK },
+		members = [],
+		seen = {};
+	[ 'Q1', 'Q2', 'Q3', 'Q4', 'Q5', 'Q6' ].forEach( function ( n ) {
+		pages[ 'File:' + n + '.jpg' ] = inQueue( n );
+		members.push( 'File:' + n + '.jpg' );
+	} );
+	var w = wikiWith( pages, { members: members } ),
+		report = {
+			done: [ { nomPage: NOM + 'File:A.jpg', action: 'close', result: 'featured', note: 'closed and archived',
+				partial: false } ],
+			left: [ { nomPage: NOM + 'File:B.jpg', why: 'alternatives, which the closer picks from' } ],
+			failed: [], waiting: 4, stopped: false
+		};
+	return sweep( w, archiverDoing( report, seen ), nominatorDoing( [ {
+		used: 1, left: 4, picked: [ 'File:Q1.jpg', 'File:Q2.jpg' ],
+		refused: [
+			{ title: 'File:Q3.jpg', code: 'qi', why: 'Already a Quality Image' },
+			{ title: 'File:Q4.jpg', code: 'small', why: 'Under 2 megapixels' },
+			{ title: 'File:Q5.jpg', code: 'listed', why: 'Already nominated' }
+		]
+	} ], seen ) ).then( function ( out ) {
+		assert.deepStrictEqual( out.ui.parts, [ 'fpc', 'qi', 'talk' ] );
+		assert.strictEqual( seen.fpc.dryRun, false );
+		assert.deepStrictEqual( seen.queue, [ { titles: members.join( ',' ), max: undefined, dryRun: false } ] );
+		// Only the files done with leave the queue, nominated first.
+		assert.deepStrictEqual( titlesEdited( w ), [ 'File:Q1.jpg', 'File:Q2.jpg', 'File:Q3.jpg', 'File:Q5.jpg',
+			ARCHIVE_QI, ARCHIVE_FP, TALK_TITLE ] );
+		assert.strictEqual( w.edits[ 0 ].summary, 'Nominated for QI, out of [[:' + QUEUE + ']]' + VIA );
+		assert.strictEqual( w.edits[ 2 ].summary, 'Already a Quality Image, out of [[:' + QUEUE + ']]' + VIA );
+		assert.strictEqual( w.edits[ 3 ].summary, 'Already nominated for QI, out of [[:' + QUEUE + ']]' + VIA );
+		assert.strictEqual( w.pages[ 'File:Q4.jpg' ].text, inQueue( 'Q4' ), 'a file refused for another reason stays' );
+		assert.strictEqual( w.pages[ 'File:Q6.jpg' ].text, inQueue( 'Q6' ) );
+		assert.deepStrictEqual( out.lines, [
+			'FPC: 1 cerrada, 0 confirmadas, 0 archivadas, 1 para revisar.',
+			'QI: 2 nominadas, 4 archivos salieron de la cola.',
+			'Discusión: 4 avisos QI y 4 avisos FP archivados.'
+		] );
+		[
+			'ℹ FPC: 1 lista para cerrar o archivar, 4 siguen en votación o esperando a FPCBot, 1 necesita revisión a mano.',
+			'✓ ' + NOM + 'File:A.jpg: Cerrada, destacada',
+			'⚠ ' + NOM + 'File:B.jpg: Para revisar a mano: alternatives, which the closer picks from',
+			'ℹ QI: hoy llevas 1 de 5 nominaciones; quedan 4.',
+			'✓ File:Q1.jpg: Nominada a QI',
+			'→ File:Q3.jpg: Ya es QI: sale de la cola',
+			'⚠ File:Q4.jpg: Se queda en la cola: Under 2 megapixels',
+			'→ File:Q5.jpg: Ya está en la lista de candidatas: sale de la cola',
+			'✓ ' + ARCHIVE_QI + ': Archivados 4 avisos QI en 3 secciones',
+			'✓ ' + ARCHIVE_FP + ': Archivados 4 avisos FP en 4 secciones',
+			'⚠ 1 aviso se queda en tu discusión: están dentro de una conversación, no en una sección propia.'
+		].forEach( function ( line ) {
+			assert.ok( out.ui.lines.indexOf( line ) !== -1, 'the panel says: ' + line + '\n' + out.ui.lines.join( '\n' ) );
+		} );
+	} );
+} );
+
+tLater( 'when the first part of the queue runs out, the next is read for what is left of the day', function () {
+	var pages = { 'User talk:Wilfredor': TOP },
+		members = [],
+		seen = {};
+	[ 'A', 'B', 'C', 'D', 'E' ].forEach( function ( n ) {
+		pages[ 'File:' + n + '.jpg' ] = inQueue( n );
+		members.push( 'File:' + n + '.jpg' );
+	} );
+	var w = wikiWith( pages, { members: members, queuePage: 2 } );
+	return sweep( w, archiverDoing( NOTHING_READY, seen ), nominatorDoing( [
+		{ used: 2, left: 3, picked: [ 'File:A.jpg' ],
+			refused: [ { title: 'File:B.jpg', code: 'notOwn', why: 'not your own work' } ] },
+		{ used: 3, left: 2, picked: [ 'File:C.jpg', 'File:D.jpg' ] }
+	], seen ) ).then( function ( out ) {
+		assert.deepStrictEqual( seen.queue.map( function ( q ) {
+			return [ q.titles, q.max ];
+		} ), [ [ 'File:A.jpg,File:B.jpg', undefined ], [ 'File:C.jpg,File:D.jpg', 2 ] ] );
+		assert.deepStrictEqual( titlesEdited( w ), [ 'File:A.jpg', 'File:C.jpg', 'File:D.jpg' ] );
+		assert.strictEqual( out.lines[ 1 ], 'QI: 3 nominadas, 3 archivos salieron de la cola.' );
+	} );
+} );
+
+tLater( 'with the day\'s five already nominated, nothing is', function () {
+	var w = wikiWith( { 'User talk:Wilfredor': TOP, 'File:A.jpg': inQueue( 'A' ) }, { members: [ 'File:A.jpg' ] } );
+	return sweep( w, archiverDoing( NOTHING_READY, {} ), nominatorDoing( [
+		{ used: 5, left: 0, picked: [] }
+	], {} ) ).then( function ( out ) {
+		assert.strictEqual( w.edits.length, 0 );
+		assert.ok( out.ui.lines.indexOf( 'ℹ QI: hoy llevas 5 de 5 nominaciones; no queda ninguna.' ) !== -1 );
+		assert.strictEqual( out.lines[ 1 ], 'QI: 0 nominadas, 0 archivos salieron de la cola.' );
+	} );
+} );
+
+tLater( 'a part that fails is reported and the next one still runs', function () {
+	var w = wikiWith( { 'User talk:Wilfredor': TOP + QI_NEW } );
+	return sweep( w, new Error( 'fpc-archiver.js no respondió.' ), nominatorDoing( [], {} ) ).then( function ( out ) {
+		assert.strictEqual( out.ui.lines[ 0 ], '✗ FPC: fpc-archiver.js no respondió.' );
+		assert.ok( out.ui.lines.indexOf( 'ℹ QI: la cola ' + QUEUE + ' está vacía.' ) !== -1 );
+		assert.deepStrictEqual( titlesEdited( w ), [ ARCHIVE_QI, TALK_TITLE ] );
+		assert.strictEqual( out.lines.length, 2 );
+	} );
+} );
+
+tLater( 'a session that has ended stops all that comes after, however it is reported', function () {
+	var w = wikiWith( { 'User talk:Wilfredor': TALK, 'File:A.jpg': inQueue( 'A' ) }, { members: [ 'File:A.jpg' ] }),
+		nominator = { dailyCap: 5, nominateQueue: function () {
+			// commons-nominator.js passes on the bare code mw.Api rejects with.
+			return Promise.reject( 'assertuserfailed' );
+		} };
+	return sweep( w, archiverDoing( NOTHING_READY, {} ), nominator ).then( function () {
+		assert.fail( 'it should have stopped' );
+	}, function ( err ) {
+		assert.strictEqual( err, 'assertuserfailed' );
+		assert.strictEqual( w.edits.length, 0, 'the talk page was not touched' );
+	} );
+} );
+
+tLater( 'Commons asking for a slower pace leaves the rest of the queue for the next press', function () {
+	var pages = { 'User talk:Wilfredor': TOP },
+		members = [];
+	[ 'A', 'B', 'C' ].forEach( function ( n ) {
+		pages[ 'File:' + n + '.jpg' ] = inQueue( n );
+		members.push( 'File:' + n + '.jpg' );
+	} );
+	var w = wikiWith( pages, { members: members, before: function ( q ) {
+		return q.title === 'File:B.jpg' ? 'ratelimited' : null;
+	} } );
+	return sweep( w, archiverDoing( NOTHING_READY, {} ), nominatorDoing( [
+		{ used: 0, left: 5, picked: [ 'File:A.jpg', 'File:B.jpg', 'File:C.jpg' ] }
+	], {} ) ).then( function ( out ) {
+		assert.deepStrictEqual( titlesEdited( w ), [ 'File:A.jpg' ] );
+		assert.ok( out.ui.lines.some( function ( l ) {
+			return /^⚠ 2 archivos siguen en la cola: Commons pidió más calma/.test( l );
+		} ), out.ui.lines.join( '\n' ) );
+		assert.strictEqual( out.lines[ 1 ], 'QI: 3 nominadas, 1 archivo salió de la cola.' );
+	} );
+} );
+
+tLater( 'Detener: nothing more starts once it is pressed', function () {
+	var w = wikiWith( { 'User talk:Wilfredor': TALK } ),
+		stop = false,
+		archiver = { archiveReady: function () {
+			stop = true;
+			return Promise.resolve( NOTHING_READY );
+		} };
+	return sweep( w, archiver, nominatorDoing( [], {} ), { shouldStop: function () {
+		return stop;
+	} } ).then( function ( out ) {
+		assert.strictEqual( out.lines.length, 1 );
+		assert.strictEqual( w.edits.length, 0 );
+	} );
+} );
+
+tLater( 'a dry run writes nothing anywhere and still says what it would do', function () {
+	var w = wikiWith( { 'User talk:Wilfredor': TALK, 'File:Q1.jpg': inQueue( 'Q1' ), 'File:Q2.jpg': inQueue( 'Q2' ) },
+			{ members: [ 'File:Q1.jpg', 'File:Q2.jpg' ] } ),
+		seen = {};
+	return sweep( w, archiverDoing( NOTHING_READY, seen ), nominatorDoing( [
+		{ used: 0, left: 5, picked: [ 'File:Q1.jpg' ], refused: [ { title: 'File:Q2.jpg', code: 'qi', why: 'QI' } ] }
+	], seen ), { dryRun: true } ).then( function ( out ) {
+		assert.strictEqual( w.edits.length, 0 );
+		assert.strictEqual( seen.fpc.dryRun, true );
+		assert.strictEqual( seen.queue[ 0 ].dryRun, true );
+		assert.deepStrictEqual( out.lines, [
+			'FPC: 0 cerradas, 0 confirmadas, 0 archivadas (ensayo).',
+			'QI: 1 nominada (ensayo).',
+			'Discusión: 4 avisos QI y 4 avisos FP por archivar (ensayo).'
+		] );
+		assert.ok( out.ui.lines.indexOf( '✓ File:Q1.jpg: Se nominaría a QI (ensayo)' ) !== -1 );
+		assert.ok( out.ui.lines.indexOf( '✓ ' + ARCHIVE_QI + ': Se archivarían 4 avisos QI en 3 secciones (ensayo)' ) !== -1 );
+		// Nothing leaves the queue in a dry run, and the panel does not say it does.
+		assert.ok( out.ui.lines.indexOf( '→ File:Q2.jpg: Ya es QI: saldría de la cola (ensayo)' ) !== -1,
+			out.ui.lines.join( '\n' ) );
+		assert.ok( !out.ui.statuses.some( function ( s ) {
+			return s.indexOf( 'Sacando de la cola' ) === 0;
+		} ), out.ui.statuses.join( '\n' ) );
+	} );
+} );
+
+/* ---------------------------------------------------------------- summary */
+
+queued.reduce( function ( chain, test ) {
+	return chain.then( function () {
+		return test.fn();
+	} ).then( function () {
+		pass++;
+		console.log( '  ok  ' + test.name );
+	} );
+}, Promise.resolve() ).then( function () {
+	console.log( '\n✅ ALL PASS (' + pass + ')' );
+}, function ( err ) {
+	console.error( err );
+	process.exit( 1 );
+} );

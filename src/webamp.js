@@ -506,9 +506,9 @@
 
 	function appendToPlaylist( tracks ) {
 		if ( !tracks || !tracks.length ) { return 0; }
-		// No deduplicamos: Webamp no expone eventos de cambio de playlist,
-		// así que no podemos saber si el usuario quitó pistas con REM. Es
-		// preferible permitir duplicados a bloquear adiciones legítimas.
+		// No deduplication: Webamp exposes no playlist-change events, so there
+		// is no telling whether the user removed tracks with REM. Allowing
+		// duplicates is better than blocking legitimate additions.
 		currentTracks = ( currentTracks || [] ).concat( tracks );
 		saveState();
 		if ( webampInstance && typeof webampInstance.appendTracks === 'function' ) {
@@ -595,8 +595,9 @@
 		var seen = new WeakSet();
 
 		function patch() {
-			// Buscar en TODO el documento. El menú se renderiza/destruye al
-			// abrir y cerrar (PlaylistMenu monta los hijos solo si selected).
+			// Search the WHOLE document. The menu is rendered and destroyed as
+			// it opens and closes (PlaylistMenu mounts its children only when
+			// selected).
 			var addFile = document.querySelector( '.add-file' );
 			if ( addFile && !seen.has( addFile ) ) {
 				seen.add( addFile );
@@ -763,7 +764,7 @@
 			config = config || {};
 			config.namespace = 6;
 			mw.widgets.TitlesMultiselectWidget.call( this, config );
-			// 1) Parchea cualquier método de lookup que encontremos.
+			// 1) Patch every lookup method that can be found.
 			var candidates = [ this, this.input, this.searchWidget ];
 			for ( var k in this ) {
 				if ( this[ k ] && typeof this[ k ] === 'object' &&
@@ -772,9 +773,8 @@
 				}
 			}
 			candidates.forEach( patchLookupForAudio );
-			// 2) Red de seguridad: intercepta `menu.addItems()` para filtrar
-			// cualquier opción que llegue al desplegable, sin importar la
-			// ruta interna que la haya generado.
+			// 2) Safety net: intercept `menu.addItems()` to filter any option
+			// that reaches the dropdown, whatever internal path produced it.
 			var menu = this.menu;
 			if ( menu && typeof menu.addItems === 'function' && !menu.__webampPatched ) {
 				var orig = menu.addItems.bind( menu );
@@ -866,9 +866,9 @@
 					subcatsCheckbox.on( 'change', updateSubcatFields );
 					updateSubcatFields();
 
-					// Mostrar el bloque de subcategorías solo si la categoría
-					// elegida tiene alguna. Comprobamos cada vez que cambia el
-					// valor (con un pequeño debounce).
+					// Show the subcategory block only when the chosen category has
+					// some. Checked each time the value changes (with a short
+					// debounce).
 					var subcatTimer = null;
 					function checkCategoryHasSubcats() {
 						clearTimeout( subcatTimer );
@@ -949,8 +949,8 @@
 						} else if ( e.which === 13 && !opts.multiSelect ) {
 							close( getResult() );
 						}
-						// En multi-select, Enter añade la sugerencia
-						// destacada como tag, no debemos interceptarlo.
+						// In multi-select, Enter adds the highlighted suggestion
+						// as a tag, so it is not intercepted.
 					} );
 				}
 				overlay.addEventListener( 'click', function ( e ) {
@@ -1171,9 +1171,9 @@
 
 			// Webamp positions its windows at (0,0) absolute by default,
 			// which would cover the Commons header. Move them to the
-			// top-right so Commons stays visible underneath. Si hay
-			// posiciones guardadas (el usuario movió las ventanas), las
-			// usamos en su lugar.
+			// top-right so Commons stays visible underneath. When positions
+			// were saved (the user moved the windows), those are used
+			// instead.
 			var rightX = Math.max( 0, ( window.innerWidth || 1280 ) - 290 );
 			var savedPos = loadWindowPositions() || {};
 			var initialLayout = {
@@ -1352,9 +1352,9 @@
 	function addCategoryPlayButton() {
 		if ( mw.config.get( 'wgNamespaceNumber' ) !== 14 ) { return; }
 		var pageName = mw.config.get( 'wgPageName' ).replace( /_/g, ' ' );
-		// Solo añadimos las acciones que tienen sentido para esta categoría:
-		// si no hay archivos no mostramos Play/Add; si no hay subcategorías
-		// no mostramos Play recursively.
+		// Only the actions that make sense for this category are added: no
+		// Play/Add when it holds no files, no Play recursively when it has no
+		// subcategories.
 		getCategoryInfo( pageName ).then( function ( info ) {
 			if ( info.files > 0 ) {
 				addWebampPortletLink( '🎵 ' + _t( 'play-cat' ), _t( 'play-cat-tt' ),
@@ -1364,8 +1364,8 @@
 					'pt-webamp-add-cat',
 					function () { appendCategoryFromUI( pageName ); } );
 			}
-			// Los mensajes y la lectura recursiva existían, pero ningún enlace
-			// la ofrecía (visto el 5 de diciembre de 2026).
+			// The messages and the recursive read existed, but no link offered
+			// it (seen on 5 December 2026).
 			if ( info.subcats > 0 ) {
 				addWebampPortletLink( '🎵 ' + _t( 'play-cat-rec' ), _t( 'play-cat-rec-tt' ),
 					'pt-webamp-play-cat-rec',
@@ -1375,7 +1375,7 @@
 	}
 
 	function addEntryPoints() {
-		// Entrada principal en el menú More.
+		// The main entry, in the More menu.
 		addWebampPortletLink( '🎵 ' + _t( 'open-webamp' ), _t( 'open-webamp-tt' ),
 			'pt-webamp', function () { ensureWebamp(); } );
 

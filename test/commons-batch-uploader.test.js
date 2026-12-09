@@ -1010,8 +1010,8 @@ ta( 'a media server having a bad minute is not taken for bytes that never arrive
 	} );
 
 t( 'a copy button only beside a file with something to copy and somewhere to copy it', function () {
-	// Reported 28 September 2026: "mismo con una sola imagen en la lista, el
-	// boton de copiar hacia abajo esta habilitado". The arrow came off then
+	// Reported 28 September 2026: even with a single image in the list, the
+	// copy-down button was enabled. The arrow came off then
 	// and the button stayed, for the panel's other source, a file already on
 	// Commons. Asked again on 2026-10-23: the button was still there beside
 	// the only file, and the panel's "Copy from" has gone with that source,
@@ -1169,8 +1169,8 @@ t( 'the same failure wrapped in a stash exception is sent again too', function (
 	// a file with no licence does, but this one is waiting for nothing a
 	// person can do: with two of them in the queue, Publish found nothing
 	// eligible, explained why nothing goes and took him to a row whose problem
-	// was not his. Reported 28 September 2026: "me envia a corregir algo que
-	// no puedo".
+	// was not his. Reported 28 September 2026: it sent the user to fix
+	// something they could not.
 	assert.ok( lib.serverStopped( { state: lib.STATES.ERROR,
 		errorCode: 'uploadstash-exception', errorInfo: swift } ) );
 	assert.ok( !lib.serverStopped( { state: lib.STATES.ERROR,
@@ -9370,7 +9370,7 @@ t( 'an unverifiable code is accepted rather than invented', function () {
 } );
 
 t( 'half a language code is not yet a wrong one', function () {
-	// Wilfredor, 2026-09-16: "deja meter caracteres de idiomas que no existen".
+	// Wilfredor, 2026-09-16: it let in language codes that do not exist.
 	// Clicking the box put the caret inside "es", so the next keystroke made
 	// "ens" or "esn", and the red box that was meant to catch exactly that had
 	// been flashing on every first letter of every code, so it had stopped
@@ -22703,8 +22703,8 @@ t( 'the queue is not pushed back to waiting for the wrong reasons', function () 
 
 t( 'a batch that came back stopped says so, instead of saying it is ready',
 	function () {
-		// Wilfredor, 2026-09-16: "aparece el boton de publish activo pero
-		// cuando clico dice Everything is ready to upload pero nada es subido".
+		// Wilfredor, 2026-09-16: the Publish button showed as active, but a click
+		// said "Everything is ready to upload" and nothing was uploaded.
 		// Files left in error by a batch that failed come back in error after a
 		// reload. validateBatch() looked at no state at all, so Check batch
 		// reported a flawless queue, and Publish, which falls back to that very

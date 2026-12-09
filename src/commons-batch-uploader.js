@@ -9267,8 +9267,8 @@
 	/**
 	 * Pause these files, or let them go again.
 	 *
-	 * Asked for on 28 November 2026, to stop "un archivo o varios de la lista,
-	 * como si fuera un botón de pausa". A paused file is left for later. It is
+	 * Asked for on 28 November 2026: a way to stop one file or several from
+	 * the list, like a pause button. A paused file is left for later. It is
 	 * not published, the queue goes on past it whatever the order setting
 	 * says, see waitsHere(), and its bytes still go ahead of time, so letting
 	 * it go again costs only its publish. Nothing asks first, because Resume
@@ -20661,7 +20661,7 @@
 			// Ticked files are what Publish means while there are any. It used
 			// to be an entry in a menu called "With 3 selected" saying the same
 			// word as the button beside it, which is two controls for one idea:
-			// "ya para eso existe el boton publish" (2026-09-25). The button
+			// that is what the Publish button is for (2026-09-25). The button
 			// says which of the two it will do, and the bin beside the list
 			// reads the ticks the same way. The files it is handed are the ones
 			// read at the press, see above.
@@ -22432,8 +22432,8 @@
 		);
 		// "Add a folder" used to sit here as a third way of doing what the
 		// picker and a drop already do, and it was the one that made the panel
-		// read as a choice to be made: "creo que agrega un nivel de complejidad
-		// y confusion" (2026-09-25). A folder still comes in whole by being
+		// read as a choice to be made: it added a layer of complexity and
+		// confusion (2026-09-25). A folder still comes in whole by being
 		// dragged onto this panel, which asks nothing and takes several at
 		// once, so that is what the line under the button says.
 		//

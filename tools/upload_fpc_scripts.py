@@ -224,8 +224,8 @@ USAGE = """Deploy the Commons user scripts.
 
     python3 tools/upload_fpc_scripts.py "<edit summary>" <target> [<target> ...]
 
-Targets: voter, nominator, archiver, batch, exif, loader, listfiles, subcat,
-coords, social, webamp, filer, licence, review
+Targets: voter, nominator, archiver, sweep, batch, exif, loader, listfiles,
+subcat, coords, social, webamp, filer, licence, review
 
 The first argument becomes the EDIT SUMMARY on Commons, so a flag typed there
 ends up in the page history. Passing something that looks like a flag stops the
@@ -255,6 +255,10 @@ def main():
         print(upload(c, "commons-nominator.js", "User:Wilfredor/commons-nominator.js", summary))
     if "archiver" in targets:
         print(upload(c, "fpc-archiver.js", "User:Wilfredor/fpc-archiver.js", summary))
+    # The one button that asks both of them for their work, through mw.hook:
+    # after them, so that it never goes live before what it calls.
+    if "sweep" in targets:
+        print(upload(c, "commons-sweep.js", "User:Wilfredor/commons-sweep.js", summary))
     if "batch" in targets:
         print(upload(c, "commons-batch-uploader.js",
                      "User:Wilfredor/commons-batch-uploader.js", summary))
