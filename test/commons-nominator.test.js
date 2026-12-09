@@ -24,15 +24,18 @@ global.document = {
     body: { appendChild() {}, contains: () => false },
     addEventListener() {}
 };
+// What the script hands other scripts through mw.hook, by hook name.
+const fired = {};
 global.mw = {
     config: { get: ( k ) => k === 'wgNamespaceNumber' ? 6 : k === 'wgPageName' ? 'File:Test.jpg' : k === 'wgUserName' ? 'Tester' : '' },
     loader: { using: () => ( { done: function () { return this; } } ) },
     util: { addPortletLink: () => null },
+    hook: ( name ) => ( { fire: ( x ) => { fired[ name ] = x; }, add() {} } ),
     Api: function () {}
 };
 
 let src = fs.readFileSync( path.join( SRC, 'commons-nominator.js' ), 'utf8' );
-const exportLine = '\nif (typeof module !== "undefined" && module.exports) { module.exports = { buildQicLine, buildVicSubpage, qicTodayHeadingText, qicTodayHeadingRe, firstTemplateParam1, fragmentHasUser, countQicNomsToday, qicAlreadyNominated, vicAlreadyNominated, canonUser, sanitizeWikiField, computeOwnWork, refuseBeforeWriting, parseAuthorField, QIC_DAILY_CAP, QI_MIN_PIXELS, QIC_DESC_MAX, truncateDescription, qicWithLine, qicPickWithinCap, qicTickState, assessmentsInWikitext, findNextFreePotdDate, potdDateStr }; }\n';
+const exportLine = '\nif (typeof module !== "undefined" && module.exports) { module.exports = { buildQicLine, buildVicSubpage, qicTodayHeadingText, qicTodayHeadingRe, firstTemplateParam1, fragmentHasUser, countQicNomsToday, qicAlreadyNominated, vicAlreadyNominated, canonUser, sanitizeWikiField, computeOwnWork, refuseBeforeWriting, parseAuthorField, QIC_DAILY_CAP, QI_MIN_PIXELS, QIC_DESC_MAX, truncateDescription, qicWithLine, qicPickWithinCap, qicTickState, assessmentsInWikitext, findNextFreePotdDate, potdDateStr, qiFactsQuery, qiFactsFromPages, queueRefusal, refusalCode, nominateQueue, QIC_LIST }; }\n';
 src = src.replace( /\n\}\(\) \);\s*$/, exportLine + '\n}() );\n' );
 const tmp = path.join( require( 'os' ).tmpdir(), 'cn_export_' + process.pid + '.js' );
 fs.writeFileSync( tmp, src );
@@ -529,6 +532,151 @@ function dayFromToday( n ) {
         ok( 'a booked day is not offered twice', next === dayFromToday( 815 ) );
         ok( 'still one request, from where it left off', log.length === 1 );
         delete global.localStorage;
+    }
+    // ─── Nominating from a queue (asked by commons-sweep) ───────────────────
+    console.log( 'QIC from a queue (commons-sweep)' );
+    {
+        ok( 'the queue is offered to other scripts through mw.hook',
+            fired[ 'commonsNominator.api' ] && fired[ 'commonsNominator.api' ].nominateQueue === M.nominateQueue &&
+            fired[ 'commonsNominator.api' ].dailyCap === 5 );
+        const src = fs.readFileSync( path.join( SRC, 'commons-nominator.js' ), 'utf8' );
+        const cat = src.slice( src.indexOf( '    function setupCategoryActions( api ) {' ),
+            src.indexOf( '\n    function ', src.indexOf( '    function setupCategoryActions( api ) {' ) + 10 ) );
+        ok( 'the category page and the queue ask the same questions with the same code',
+            /api\.get\( qiFactsQuery\( batch \) \)/.test( cat ) && /qiFactsFromPages\(/.test( cat ) );
+        const facts = M.qiFactsFromPages( [
+            { title: 'File:Promoted.jpg', imageinfo: [ { mediatype: 'BITMAP', width: 6000, height: 4000,
+                extmetadata: { Assessments: { value: 'quality' } } } ] },
+            { title: 'File:Cached.jpg', categories: [ { title: 'Category:Quality images' } ],
+                imageinfo: [ { mediatype: 'BITMAP', width: 6000, height: 4000 } ] },
+            { title: 'File:Small.jpg', imageinfo: [ { mediatype: 'BITMAP', width: 1000, height: 1000 } ] },
+            { title: 'File:Drawing.svg', imageinfo: [ { mediatype: 'DRAWING', width: 10, height: 10 } ] },
+            { title: 'File:Unsized.jpg', imageinfo: [ { mediatype: 'BITMAP' } ] },
+            { title: 'File:Video.webm', imageinfo: [ { mediatype: 'VIDEO', width: 4000, height: 3000 } ] }
+        ] );
+        ok( 'a Quality Image is known by its Assessments or by its category',
+            facts.isQi[ 'File:Promoted.jpg' ] === true && facts.isQi[ 'File:Cached.jpg' ] === true );
+        ok( 'a bitmap under two megapixels is not taken, an SVG and an unmeasured bitmap are',
+            !facts.isPicture[ 'File:Small.jpg' ] && facts.isPicture[ 'File:Drawing.svg' ] &&
+            facts.isPicture[ 'File:Unsized.jpg' ] && !facts.isPicture[ 'File:Video.webm' ] );
+        ok( 'refusals say what the sweep may do with the file',
+            M.queueRefusal( 'File:Promoted.jpg', facts, '' ).code === 'qi' &&
+            M.queueRefusal( 'File:Small.jpg', facts, '' ).code === 'small' &&
+            M.queueRefusal( 'File:Drawing.svg', facts, '\nDrawing.svg|{{/Nomination|x --[[User:A|A]] |}}' ).code === 'listed' &&
+            M.queueRefusal( 'File:Drawing.svg', facts, '' ) === null );
+        ok( 'the writer\'s own refusals get the same codes',
+            M.refusalCode( 'already a Quality Image' ) === 'qi' && M.refusalCode( 'already nominated' ) === 'listed' &&
+            M.refusalCode( 'daily cap' ) === 'cap' && M.refusalCode( 'not your own work, it credits X' ) === 'notOwn' &&
+            M.refusalCode( 'its page could not be read to see whose work it is' ) === 'unreadable' );
+    }
+    {
+        // A wiki with today's section holding three of Tester's nominations,
+        // and a queue whose first four files are each refused for a reason
+        // of their own.
+        const sig = '--[[User:Tester|Tester]] 01:00, 1 January 2026 (UTC)';
+        const list = '=Nominations=\n<!-- Add new nominations at the top of today\'s gallery. new nominations -->\n\n' +
+            '== ' + M.qicTodayHeadingText() + ' ==\n<gallery>\n' +
+            'File:Listed.jpg|{{/Nomination|Listed ' + sig + '|}}\n' +
+            'File:N1.jpg|{{/Nomination|One ' + sig + '|}}\n' +
+            'File:N2.jpg|{{/Nomination|Two ' + sig + '|}}\n' +
+            'File:Other.jpg|{{/Nomination|Other --[[User:Someone|Someone]] 02:00, 1 January 2026 (UTC)|}}\n' +
+            '</gallery>\n\n= Consensual review =\n';
+        function queueWiki( listText, ownWorkFor ) {
+            const w = { reads: [], owns: [], posts: [] };
+            const big = { mediatype: 'BITMAP', width: 6000, height: 4000 };
+            w.get = function ( q ) {
+                const titles = String( q.titles ).split( '|' );
+                if ( q.titles === M.QIC_LIST ) {
+                    w.reads.push( 'list' );
+                    return Promise.resolve( { query: { pages: [ { title: q.titles, revisions: [ { revid: 77,
+                        timestamp: '2026-12-09T10:00:00Z', slots: { main: { content: listText } } } ] } ] } } );
+                }
+                if ( q.prop === 'imageinfo|categories' ) {
+                    w.reads.push( 'facts:' + titles.length );
+                    return Promise.resolve( { query: { pages: titles.map( ( t ) => ( {
+                        title: t,
+                        categories: /Already QI/.test( t ) ? [ { title: 'Category:Quality images' } ] : undefined,
+                        imageinfo: [ /Small/.test( t ) ? { mediatype: 'BITMAP', width: 900, height: 900 } : big ]
+                    } ) ) } } );
+                }
+                if ( q.prop === 'revisions|imageinfo' ) {
+                    w.owns.push( q.titles );
+                    const theirs = /Theirs/.test( q.titles ) || ( ownWorkFor && !ownWorkFor( q.titles ) );
+                    return Promise.resolve( { query: { pages: [ { title: q.titles,
+                        revisions: [ { slots: { main: { content: theirs ?
+                            '{{Information|Author=[[User:Poco a poco|Poco]]|Source={{own}}}}' :
+                            '{{Information|Author=[[User:Tester|Tester]]|Source={{own}}}}' } } } ],
+                        imageinfo: [ { user: theirs ? 'Poco a poco' : 'Tester' } ] } ] } } );
+                }
+                if ( q.prop === 'categories' ) {
+                    return Promise.resolve( { query: { pages: titles.map( ( t ) => ( { title: t } ) ) } } );
+                }
+                // The description: none, so the line falls back to the name.
+                return Promise.resolve( { query: { pages: [ { title: q.titles, imageinfo: [ { extmetadata: {} } ] } ] } } );
+            };
+            w.postWithToken = function ( type, p ) {
+                w.posts.push( p );
+                return Promise.resolve( { edit: { result: 'Success' } } );
+            };
+            return w;
+        }
+        const queue = [ 'File:Already QI.jpg', 'File:Listed.jpg', 'File:Small.jpg', 'File:Theirs.jpg',
+            'File:Good one.jpg', 'File:Good two.jpg', 'File:Good three.jpg' ];
+
+        const w = queueWiki( list );
+        const r = await M.nominateQueue( queue, w );
+        ok( 'two are left of today\'s five, and the first two good files take them',
+            r.left === 2 && r.done.join( '|' ) === 'File:Good one.jpg|File:Good two.jpg', JSON.stringify( r.done ) );
+        ok( 'in one edit of the candidate list', w.posts.length === 1 && w.posts[ 0 ].title === M.QIC_LIST );
+        const text = w.posts[ 0 ].text;
+        const at1 = text.indexOf( 'Good one.jpg|{{/Nomination|Good one --[[User:Tester|Tester]] ' ),
+            at2 = text.indexOf( 'Good two.jpg|{{/Nomination|Good two --[[User:Tester|Tester]] ' );
+        ok( 'both lines go into today\'s gallery, in the order of the queue',
+            at1 > text.indexOf( '<gallery>' ) && at2 > at1 && at2 < text.indexOf( 'File:Listed.jpg' ), text.slice( 0, 400 ) );
+        ok( 'the edit is pinned to the list it read, and asserts the user',
+            w.posts[ 0 ].baserevid === 77 && w.posts[ 0 ].basetimestamp === '2026-12-09T10:00:00Z' &&
+            w.posts[ 0 ].nocreate === 1 && w.posts[ 0 ].assert === 'user' );
+        ok( 'today\'s count comes back as five', r.used === 5, String( r.used ) );
+        const codes = {};
+        r.refused.forEach( ( x ) => { codes[ x.title ] = x.code; } );
+        ok( 'each refused file says why, in a way the sweep can act on',
+            codes[ 'File:Already QI.jpg' ] === 'qi' && codes[ 'File:Listed.jpg' ] === 'listed' &&
+            codes[ 'File:Small.jpg' ] === 'small' && codes[ 'File:Theirs.jpg' ] === 'notOwn', JSON.stringify( codes ) );
+        ok( 'the third good file is not even read: two were enough',
+            w.owns.indexOf( 'File:Good three.jpg' ) === -1 && !codes[ 'File:Good three.jpg' ], w.owns.join( ', ' ) );
+        ok( 'nothing already refused is asked whose work it is',
+            w.owns.indexOf( 'File:Already QI.jpg' ) === -1 && w.owns.indexOf( 'File:Small.jpg' ) === -1 );
+
+        const dry = queueWiki( list );
+        const d = await M.nominateQueue( queue, dry, { dryRun: true } );
+        ok( 'a dry run writes nothing and shows the lines it would write',
+            dry.posts.length === 0 && d.done.length === 0 && d.picked.length === 2 &&
+            /^File:Good one\.jpg\|\{\{\/Nomination\|Good one --\[\[User:Tester\|Tester\]\] /.test( d.lines[ 'File:Good one.jpg' ] ),
+            d.lines[ 'File:Good one.jpg' ] );
+
+        const full = queueWiki( list.replace( '</gallery>',
+            'File:N3.jpg|{{/Nomination|Three ' + sig + '|}}\nFile:N4.jpg|{{/Nomination|Four ' + sig + '|}}\n</gallery>' ) );
+        const f = await M.nominateQueue( queue, full );
+        ok( 'with five already today, nothing is read but the list', f.left === 0 && f.done.length === 0 &&
+            full.reads.join() === 'list' && full.posts.length === 0, full.reads.join() );
+
+        // Fifty files in a row that are not the user's own: the next fifty
+        // are read, and only as far as needed.
+        const many = [];
+        for ( let i = 0; i < 120; i++ ) many.push( 'File:Q' + i + '.jpg' );
+        const deep = queueWiki( list, ( t ) => Number( t.replace( /\D/g, '' ) ) >= 50 );
+        const g = await M.nominateQueue( many, deep );
+        ok( 'a queue is read fifty at a time until enough files pass',
+            deep.reads.join() === 'list,facts:50,facts:50,list' && g.done.join( '|' ) === 'File:Q50.jpg|File:Q51.jpg',
+            deep.reads.join() + ' / ' + g.done.join( '|' ) );
+
+        // commons-sweep reads its queue five hundred at a time and asks the
+        // second part only for what the first could not fill.
+        const capped = queueWiki( list );
+        const h = await M.nominateQueue( queue, capped, { max: 1 } );
+        ok( 'a caller may ask for fewer than the day allows',
+            h.left === 1 && h.done.join( '|' ) === 'File:Good one.jpg' &&
+            capped.owns.indexOf( 'File:Good two.jpg' ) === -1, JSON.stringify( h ) );
     }
     console.log( '\n' + ( fail === 0 ? '✅ ALL PASS' : '❌ FAIL' ) + ', ' + pass + ' passed, ' + fail + ' failed' );
     process.exit( fail ? 1 : 0 );

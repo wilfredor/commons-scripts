@@ -37,7 +37,12 @@
     var isFpcNomPage = /^Commons:Featured[ _]picture[ _]candidates\/File:/.test( page );
     var isFpcPage = /^Commons:Featured[ _]picture[ _]candidates(?:\/|$)/.test( page );
     var isCategoryPage = ns === 14;
-    if ( !isFilePage && !isFpcPage && !isCategoryPage ) return;
+    // The links belong on these pages only. The guard used to return here,
+    // before any of the constants below were set, which left nothing that
+    // another script could ask of this one anywhere else. commons-sweep asks
+    // it to nominate from the user's queue on whatever page its button is
+    // pressed, so the constants are always set and only the links wait.
+    var onItsPages = isFilePage || isFpcPage || isCategoryPage;
 
     // Canonical page titles used across the three processes.
     var QIC_LIST = 'Commons:Quality images candidates/candidate list';
@@ -61,19 +66,21 @@
     // leaf gallery name). Populated lazily on the first FP-nominate dialog open.
     var fpgIconMapPromise = null;
 
-    mw.loader.using( [ 'mediawiki.api', 'mediawiki.notification', 'mediawiki.util', 'mediawiki.ForeignApi' ] ).done( function () {
-        injectStyles();
-        var api = new mw.Api();
-        if ( isFilePage ) {
-            setupNominateButtons( api );
-        } else if ( isFpcPage && mw.config.get( 'wgAction' ) === 'view' ) {
-            setupFpcRenameButtons( api );
-        } else if ( isFpcEditPage ) {
-            checkActiveNomLimitOnEdit( api );
-        } else if ( isCategoryPage ) {
-            setupCategoryActions( api );
-        }
-    } );
+    if ( onItsPages ) {
+        mw.loader.using( [ 'mediawiki.api', 'mediawiki.notification', 'mediawiki.util', 'mediawiki.ForeignApi' ] ).done( function () {
+            injectStyles();
+            var api = new mw.Api();
+            if ( isFilePage ) {
+                setupNominateButtons( api );
+            } else if ( isFpcPage && mw.config.get( 'wgAction' ) === 'view' ) {
+                setupFpcRenameButtons( api );
+            } else if ( isFpcEditPage ) {
+                checkActiveNomLimitOnEdit( api );
+            } else if ( isCategoryPage ) {
+                setupCategoryActions( api );
+            }
+        } );
+    }
 
     // Dispatcher: insert all three nominate links on a File: page. Each link
     // runs its own precheck + dialog; they share helpers but never auto-fire.
@@ -3387,48 +3394,13 @@
         var fpFiles = [];
         var isQi = {};
         var isPicture = {};
+        var facts = { isQi: isQi, isPicture: isPicture, fp: fpFiles };
         var chain = Promise.resolve();
         for ( var i = 0; i < titles.length; i += 50 ) {
             ( function ( batch ) {
                 chain = chain.then( function () {
-                    return api.get( { action: 'query', prop: 'imageinfo|categories', iiprop: 'extmetadata|mediatype|size', iiextmetadatafilter: 'Assessments', clcategories: QI_CATEGORY, cllimit: 'max', titles: batch.join( '|' ), format: 'json', formatversion: 2 } ).then( function ( r ) {
-                        ( ( r.query && r.query.pages ) || [] ).forEach( function ( p ) {
-                            var ii = p.imageinfo && p.imageinfo[ 0 ];
-                            var ass = ii && ii.extmetadata && ii.extmetadata.Assessments && ii.extmetadata.Assessments.value;
-                            // The field is a pipe separated list, "quality|featured|potd",
-                            // so one request already answers both questions for every file
-                            // on the page. Nothing extra is fetched for the QI button.
-                            if ( ass && /quality/i.test( ass ) ) isQi[ p.title ] = true;
-                            // And the categories themselves, in the same
-                            // request, because that field is computed from them
-                            // at parse time and then cached: it came back empty
-                            // for a file that had been a Quality Image for
-                            // years, the button was drawn, and a reviewer
-                            // declined the nomination with "Already a QI". See
-                            // fetchAlreadyQi for the measurement.
-                            if ( ( p.categories || [] ).length ) isQi[ p.title ] = true;
-                            // Quality Image is a picture assessment with a size
-                            // floor, and a category holds neither only pictures
-                            // nor only large ones. Offering to nominate a two
-                            // hour webm was the first thing this did on a real
-                            // page.
-                            //
-                            // COM:IG: "Images should have at least 2 real
-                            // megapixels of information (with the exception of
-                            // animations, videos, and SVGs)". So a bitmap under
-                            // two megapixels is a near certain fail and gets no
-                            // button; an SVG is exempt from the floor and keeps
-                            // one. A file whose dimensions did not come back is
-                            // given the benefit of the doubt, because refusing
-                            // on missing data would hide good pictures.
-                            if ( ii && ii.mediatype === 'DRAWING' ) {
-                                isPicture[ p.title ] = true;
-                            } else if ( ii && ii.mediatype === 'BITMAP' ) {
-                                isPicture[ p.title ] = !ii.width || !ii.height ||
-                                    ( ii.width * ii.height ) >= QI_MIN_PIXELS;
-                            }
-                            if ( ass && /featured/i.test( ass ) ) fpFiles.push( p.title );
-                        } );
+                    return api.get( qiFactsQuery( batch ) ).then( function ( r ) {
+                        qiFactsFromPages( ( r.query && r.query.pages ) || [], facts );
                     }, function () {} );
                 } );
             } )( titles.slice( i, i + 50 ) );
@@ -4653,6 +4625,242 @@
         return wt.slice( 0, nl + 1 ) + block + wt.slice( nl + 1 );
     }
 
+    // ─── Nominating from a queue (asked by commons-sweep) ───────────────────
+
+    /**
+     * The request that tells, for up to fifty files at once, whether each is
+     * a Quality Image, a picture and big enough. qiFactsFromPages reads it.
+     *
+     * @param {string[]} titles At most fifty
+     * @return {Object} The query, for api.get
+     */
+    function qiFactsQuery( titles ) {
+        return {
+            action: 'query', prop: 'imageinfo|categories', iiprop: 'extmetadata|mediatype|size',
+            iiextmetadatafilter: 'Assessments', clcategories: QI_CATEGORY, cllimit: 'max',
+            titles: titles.join( '|' ), format: 'json', formatversion: 2
+        };
+    }
+
+    /**
+     * What a category page asks before it draws a QI tick box, and what the
+     * queue asks before it takes a file: is it a Quality Image, is it a
+     * picture of at least two megapixels, is it a featured picture.
+     *
+     * One function for both, so the queue is held to exactly the rules the
+     * tick boxes are, and pure so the tests can hold them.
+     *
+     * @param {Object[]} pages query.pages of the answer to qiFactsQuery
+     * @param {Object} [facts] { isQi: {}, isPicture: {}, fp: [] } to add to
+     * @return {Object} facts, keyed by page title
+     */
+    function qiFactsFromPages( pages, facts ) {
+        facts = facts || { isQi: {}, isPicture: {}, fp: [] };
+        ( pages || [] ).forEach( function ( p ) {
+            var ii = p.imageinfo && p.imageinfo[ 0 ];
+            var ass = ii && ii.extmetadata && ii.extmetadata.Assessments && ii.extmetadata.Assessments.value;
+            // The field is a pipe separated list, "quality|featured|potd",
+            // so one request already answers both questions for every file
+            // on the page. Nothing extra is fetched for the QI button.
+            if ( ass && /quality/i.test( ass ) ) facts.isQi[ p.title ] = true;
+            // And the categories themselves, in the same
+            // request, because that field is computed from them
+            // at parse time and then cached: it came back empty
+            // for a file that had been a Quality Image for
+            // years, the button was drawn, and a reviewer
+            // declined the nomination with "Already a QI". See
+            // fetchAlreadyQi for the measurement.
+            if ( ( p.categories || [] ).length ) facts.isQi[ p.title ] = true;
+            // Quality Image is a picture assessment with a size
+            // floor, and a category holds neither only pictures
+            // nor only large ones. Offering to nominate a two
+            // hour webm was the first thing this did on a real
+            // page.
+            //
+            // COM:IG: "Images should have at least 2 real
+            // megapixels of information (with the exception of
+            // animations, videos, and SVGs)". So a bitmap under
+            // two megapixels is a near certain fail and gets no
+            // button; an SVG is exempt from the floor and keeps
+            // one. A file whose dimensions did not come back is
+            // given the benefit of the doubt, because refusing
+            // on missing data would hide good pictures.
+            if ( ii && ii.mediatype === 'DRAWING' ) {
+                facts.isPicture[ p.title ] = true;
+            } else if ( ii && ii.mediatype === 'BITMAP' ) {
+                facts.isPicture[ p.title ] = !ii.width || !ii.height ||
+                    ( ii.width * ii.height ) >= QI_MIN_PIXELS;
+            }
+            if ( ass && /featured/i.test( ass ) ) facts.fp.push( p.title );
+        } );
+        return facts;
+    }
+
+    /**
+     * Why a file of the queue is not nominated, before anything else is
+     * asked of it, or null when it may go on.
+     *
+     * The code says what the caller can do about it. 'qi' and 'listed' are
+     * done with: the file is a Quality Image already, or it is waiting on the
+     * candidate list, so the sweep takes it out of the queue as it does the
+     * ones it nominates. 'small' stays in the queue for its owner to look at.
+     *
+     * @param {string} title
+     * @param {Object} facts What qiFactsFromPages found
+     * @param {string} listWt The QIC candidate list as read
+     * @return {Object|null} { title, code, why }
+     */
+    function queueRefusal( title, facts, listWt ) {
+        if ( facts.isQi[ title ] ) {
+            return { title: title, code: 'qi', why: 'already a Quality Image' };
+        }
+        if ( qicAlreadyNominated( listWt, title ) ) {
+            return { title: title, code: 'listed', why: 'already nominated' };
+        }
+        if ( !facts.isPicture[ title ] ) {
+            return { title: title, code: 'small', why: 'not a picture of at least two megapixels' };
+        }
+        return null;
+    }
+
+    /**
+     * The code of one of insertQicLines' refusals, which only say why in
+     * words. That writer asks again at the moment of writing, so a file can
+     * be refused there that passed here a second earlier.
+     *
+     * @param {string} why
+     * @return {string}
+     */
+    function refusalCode( why ) {
+        var w = String( why || '' );
+        if ( /Quality Image/.test( w ) ) return 'qi';
+        if ( /already nominated/.test( w ) ) return 'listed';
+        if ( /daily cap/.test( w ) ) return 'cap';
+        if ( /not your own work/.test( w ) ) return 'notOwn';
+        return 'unreadable';
+    }
+
+    /**
+     * Nominate the first files of a queue that QIC will take, as many as
+     * are left of today's five, in one edit.
+     *
+     * Asked by commons-sweep, the one button that also files the finished
+     * FPC nominations and the promotion notices. The queue is the user's
+     * own category, read oldest first by the caller; here each file is asked
+     * what a category page asks before it draws a tick box, then whether it
+     * is on the candidate list, then whose work it is, and the first ones
+     * that pass are written by insertQicLines, which asks again at the
+     * moment of writing. Files are read fifty at a time and only until
+     * enough have passed, so a queue of three thousand costs one request
+     * when its first five are good.
+     *
+     * @param {string[]} titles File titles, in the order to try them
+     * @param {Object} api
+     * @param {Object} [opts] { dryRun: nothing is written, onProgress( event ),
+     *  max: at most this many, for a caller that reads its queue in parts }
+     * @return {Promise<Object>} { done, picked, refused: [ { title, code, why } ],
+     *  used, left, lines: { title: line } }
+     */
+    function nominateQueue( titles, api, opts ) {
+        opts = opts || {};
+        var say = opts.onProgress || function () {};
+        var user = mw.config.get( 'wgUserName' );
+        if ( !user ) {
+            return Promise.reject( new Error( 'Not logged in.' ) );
+        }
+        return fetchPage( QIC_LIST, api ).then( function ( list ) {
+            if ( list.missing || !list.wt ) {
+                throw new Error( 'The candidate list could not be read.' );
+            }
+            var used = countQicNomsToday( list.wt, user ),
+                left = Math.max( 0, Math.min( QIC_DAILY_CAP - used,
+                    typeof opts.max === 'number' ? opts.max : QIC_DAILY_CAP ) ),
+                picked = [],
+                refused = [],
+                at = 0;
+            say( { kind: 'cap', used: used, left: left } );
+            if ( !left ) {
+                return { done: [], picked: [], refused: [], used: used, left: 0, lines: {} };
+            }
+
+            function nextBatch() {
+                if ( picked.length >= left || at >= titles.length ) {
+                    return Promise.resolve();
+                }
+                var batch = titles.slice( at, at + 50 );
+                at += 50;
+                return api.get( qiFactsQuery( batch ) ).then( function ( r ) {
+                    var facts = qiFactsFromPages( ( r.query && r.query.pages ) || [] ),
+                        maybe = [];
+                    batch.forEach( function ( t ) {
+                        var no = queueRefusal( t, facts, list.wt );
+                        if ( no ) {
+                            refused.push( no );
+                            say( { kind: 'refused', title: t, code: no.code, why: no.why } );
+                        } else {
+                            maybe.push( t );
+                        }
+                    } );
+                    return ownOnes( maybe, 0 );
+                } ).then( nextBatch );
+            }
+
+            // One read per file, in order, and no more than needed.
+            function ownOnes( maybe, k ) {
+                if ( picked.length >= left || k >= maybe.length ) {
+                    return Promise.resolve();
+                }
+                var t = maybe[ k ];
+                return checkFileOwnWork( t, user, api ).then( function ( ow ) {
+                    var no = refuseBeforeWriting( [ { title: t } ], {}, [ ow ] ).refused[ 0 ];
+                    if ( no ) {
+                        no.code = ow && !ow.unknown ? 'notOwn' : 'unreadable';
+                        refused.push( no );
+                        say( { kind: 'refused', title: t, code: no.code, why: no.why } );
+                    } else {
+                        picked.push( t );
+                        say( { kind: 'picked', title: t, count: picked.length, left: left } );
+                    }
+                    return ownOnes( maybe, k + 1 );
+                } );
+            }
+
+            return nextBatch().then( function () {
+                // The description each nomination carries is the file's own,
+                // shortened, as the category page writes it.
+                return Promise.all( picked.map( function ( t ) {
+                    return fetchEnglishDescription( t, api ).then( function ( d ) {
+                        var clean = sanitizeWikiField( truncateDescription( d || '', QIC_DESC_MAX ) );
+                        return { title: t, line: buildQicLine( t, clean.ok ? clean.value : '', user ) };
+                    }, function () {
+                        return { title: t, line: buildQicLine( t, '', user ) };
+                    } );
+                } ) );
+            } ).then( function ( items ) {
+                var lines = {};
+                items.forEach( function ( it ) {
+                    lines[ it.title ] = it.line;
+                } );
+                if ( opts.dryRun || !items.length ) {
+                    return { done: [], picked: picked, refused: refused, used: used, left: left, lines: lines };
+                }
+                say( { kind: 'writing', count: items.length } );
+                return insertQicLines( items, user, api ).then( function ( r ) {
+                    return {
+                        done: r.done,
+                        picked: picked,
+                        refused: refused.concat( r.refused.map( function ( x ) {
+                            return { title: x.title, code: refusalCode( x.why ), why: x.why };
+                        } ) ),
+                        used: r.used,
+                        left: left,
+                        lines: lines
+                    };
+                } );
+            } );
+        } );
+    }
+
     // ─── Valued Image Candidates (VIC) ──────────────────────────────────────
     // VIC nomination = create a per-file subpage with {{VIC}} (scope required),
     // then append the bare filename to the {{VICs}} list. No daily/open cap.
@@ -5168,5 +5376,14 @@
         s.textContent = css;
         document.head.appendChild( s );
     }
+
+    // What another script may ask of this one: commons-sweep nominates from
+    // the user's queue with it, on whatever page its button is pressed. Fired
+    // last, once every constant above has its value, and mw.hook remembers
+    // the firing, so a script that loads after this one still receives it.
+    mw.hook( 'commonsNominator.api' ).fire( {
+        nominateQueue: nominateQueue,
+        dailyCap: QIC_DAILY_CAP
+    } );
 
 }() );
