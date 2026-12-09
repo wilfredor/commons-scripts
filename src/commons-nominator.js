@@ -53,6 +53,14 @@
     var VIC_LIST = 'Commons:Valued image candidates/candidate list';
     // QIC: "No more than five images per day can be added by a single nominator."
     var QIC_DAILY_CAP = 5;
+    // FPC general rules 1 and 11: "The voting period is 9 complete days
+    // counted from the nomination", and "Only two active nominations by the
+    // same user (that is, nominations under review and not yet closed) are
+    // allowed". Delistings have two more of their own: "Only two active
+    // delisting nominations per user, which is in addition to the limit of
+    // two active regular nominations".
+    var FPC_VOTING_DAYS = 9;
+    var FPC_ACTIVE_CAP = 2;
     // COM:IG, the two megapixel floor for bitmapped images.
     var QI_MIN_PIXELS = 2000000;
     var TICK_PICK = 'Pick this one, then use the button at the bottom right';
@@ -672,8 +680,9 @@
     // ─── 2-active-nomination limit enforcement on subpage creation ───────────
     // Per FPC rule 11: a nominator may not have more than 2 open nominations
     // at once. When the user starts creating a new FPC subpage and already has
-    // ≥2 active noms not near closure, show a warning and disable the save
-    // button (with explicit override).
+    // two that are still being voted on, saving is disabled and the banner
+    // says which they are. There is no way past it: asked on 2026-12-09 that a
+    // third nomination be refused, not warned about.
     function checkActiveNomLimitOnEdit( api ) {
         var pageName = ( mw.config.get( 'wgPageName' ) || '' ).replace( /_/g, ' ' );
         var action = mw.config.get( 'wgAction' );
@@ -686,21 +695,76 @@
         // Only when creating a NEW page (articleId 0 = page doesn't exist yet)
         if ( articleId !== 0 ) return;
         fetchActiveNomsByUser( user, api ).then( function ( noms ) {
-            // Consider only nominations < 7 days old as "not close to closing"
-            // (last 2 days of the 9-day window count as near closure).
-            var stillFar = noms.filter( function ( n ) { return n.daysOld < 7; } );
-            if ( stillFar.length < 2 ) return;
-            renderActiveNomLimitBanner( user, stillFar );
+            var counting = nomsCountingAgainstCap( noms, pageName );
+            if ( counting.length < FPC_ACTIVE_CAP ) return;
+            lockNominationSave( activeNomLimitHtml( counting, pageName ),
+                'Save blocked. ' + activeNomLimitText( counting, pageName ) );
         } ).catch( function ( err ) {
-            // Do NOT silently swallow a read failure. That would look like
-            // "0 active nominations" and let the user save a 3rd concurrent
-            // nomination past rule 11. Make the failure visible so they can
-            // re-check manually before saving.
+            // A read failure is not "0 active nominations": read that way, it
+            // is how a third one gets saved. Saving waits until the count can
+            // be read, which a reload tries again.
             try { console.warn( '[commons-nominator] rule-11 precheck read failed:', err ); } catch ( e ) {}
-            mw.notify( 'Could not verify your active FPC nominations (read error). ' +
-                'Please re-check rule 11 (max 2 active nominations) before saving.',
-                { type: 'warn', autoHide: false } );
+            lockNominationSave(
+                '<div class="fpc-archiver-2nom-head">⚠ Your active FPC nominations could not be counted</div>' +
+                '<div>The candidate list could not be read, so it is not known whether this would be one ' +
+                'nomination too many (' + activeNomRule( isDelistNomination( pageName ) ) + '). ' +
+                'Saving is disabled; reload the page to check again.</div>',
+                'Save blocked: your active FPC nominations could not be counted. Reload the page to check again.' );
         } );
+    }
+
+    function isDelistNomination( nomPage ) {
+        return /^Commons:Featured picture candidates\/removal\//i.test( String( nomPage || '' ).replace( /_/g, ' ' ) );
+    }
+
+    // The limit as the rules page numbers it. Each of its sections numbers
+    // its own list, so the delisting limit is the fifth featuring and
+    // delisting rule, not a sixteenth rule.
+    function activeNomRule( delist ) {
+        return delist ? 'featuring and delisting rule 5' : 'rule 11';
+    }
+
+    /**
+     * The user's nominations that count against the limit for a new one.
+     *
+     * Pure, so the rule can be tested. fetchActiveNomsByUser has already left
+     * out the closed, withdrawn and denied ones; what is left counts while it
+     * is being voted on, to the end of its nine days. Regular nominations
+     * count against a regular one and delistings against a delisting, as
+     * the rules keep them apart.
+     *
+     * Until 2026-12-09 a nomination stopped counting two days before its vote
+     * ended, which let a third one be filed while both others were still open.
+     *
+     * @param {Array} noms [ { title, daysOld } ]
+     * @param {string} newNomPage The nomination page about to be created
+     * @return {Array} The ones that count, the one closest to its end first
+     */
+    function nomsCountingAgainstCap( noms, newNomPage ) {
+        var delist = isDelistNomination( newNomPage );
+        return ( noms || [] ).filter( function ( n ) {
+            return n.daysOld < FPC_VOTING_DAYS && isDelistNomination( n.title ) === delist;
+        } ).sort( function ( a, b ) {
+            return b.daysOld - a.daysOld;
+        } );
+    }
+
+    /**
+     * Why a new nomination is refused, in one paragraph for a dialog or an error.
+     *
+     * @param {Array} counting From nomsCountingAgainstCap
+     * @param {string} newNomPage
+     * @return {string}
+     */
+    function activeNomLimitText( counting, newNomPage ) {
+        var delist = isDelistNomination( newNomPage );
+        return 'You already have ' + counting.length + ' ' +
+            ( delist ? 'delisting nominations' : 'FPC nominations' ) + ' still being voted on: ' +
+            counting.map( function ( n ) {
+                return n.title.replace( /^Commons:Featured picture candidates\//, '' ) + ' (' +
+                    Math.max( 0, FPC_VOTING_DAYS - n.daysOld ).toFixed( 1 ) + ' days of voting left)';
+            } ).join( ', ' ) + '. FPC ' + activeNomRule( delist ) + ' allows ' + FPC_ACTIVE_CAP +
+            ' at a time, so a new one can be nominated once one of them closes.';
     }
 
     function fetchActiveNomsByUser( username, api ) {
@@ -745,11 +809,14 @@
                         // there is always a window where closed noms sit here).
                         // Any of the following means the slot is no longer
                         // "spent" against the nominator's rule-11 budget:
-                        //   - {{FPC-results-reviewed}}  closer wrote a verdict
-                        //   - {{Withdraw}}              nominator pulled out
-                        //   - {{FPX|...}}               5th-day-rule fast-fail
-                        //   - {{FPD|...}}               disqualified (rule 11 etc.)
-                        if ( /\{\{\s*FPC-results-reviewed\b/i.test( wt ) ) return;
+                        //   - {{FPC-results-reviewed}}    closer wrote a verdict
+                        //   - {{FPC-results-unreviewed}}  FPCBot counted the votes:
+                        //                                 the vote is over
+                        //     (and FPC-delist-results-… for a delisting)
+                        //   - {{Withdraw}}                nominator pulled out
+                        //   - {{FPX|...}}                 5th-day-rule fast-fail
+                        //   - {{FPD|...}}                 disqualified (rule 11 etc.)
+                        if ( /\{\{\s*FPC-(?:delist-)?results-(?:un)?reviewed\b/i.test( wt ) ) return;
                         if ( /\{\{\s*Withdraw\s*[}|]/i.test( wt ) ) return;
                         if ( /\{\{\s*FPX\s*[}|]/i.test( wt ) ) return;
                         if ( /\{\{\s*FPD\s*[}|]/i.test( wt ) ) return;
@@ -778,62 +845,65 @@
             parseInt( m[ 1 ], 10 ), parseInt( m[ 2 ], 10 ) ) );
     }
 
-    function renderActiveNomLimitBanner( user, activeNoms ) {
-        var banner = document.createElement( 'div' );
-        banner.className = 'fpc-archiver-2nom-banner';
-        var listHtml = activeNoms.map( function ( n ) {
-            var rem = ( 9 - n.daysOld ).toFixed( 1 );
+    /** The banner's words when a new nomination would be one too many. */
+    function activeNomLimitHtml( counting, newNomPage ) {
+        var delist = isDelistNomination( newNomPage );
+        var listHtml = counting.map( function ( n ) {
+            var rem = Math.max( 0, FPC_VOTING_DAYS - n.daysOld ).toFixed( 1 );
             var name = n.title.replace( /^Commons:Featured picture candidates\//, '' );
             return '<li><a href="/wiki/' + encodeURIComponent( n.title ) + '" target="_blank">' +
-                escapeAttr( name ) + '</a> with <b>' + rem + ' days remaining</b></li>';
+                escapeAttr( name ) + '</a>, <b>' + rem + ' days</b> of voting left</li>';
         } ).join( '' );
-        banner.innerHTML =
-            '<div class="fpc-archiver-2nom-head">⚠ FPC two-active-nomination limit (rule 11)</div>' +
-            '<div>You already have <b>' + activeNoms.length + '</b> active nominations not yet near closure:</div>' +
+        return '<div class="fpc-archiver-2nom-head">⚠ FPC two-active-' +
+                ( delist ? 'delisting' : 'nomination' ) + ' limit (' + activeNomRule( delist ) + ')</div>' +
+            '<div>You already have <b>' + counting.length + '</b> active ' +
+                ( delist ? 'delisting nominations' : 'nominations' ) + ', still being voted on:</div>' +
             '<ul>' + listHtml + '</ul>' +
-            '<div>Per <a href="https://commons.wikimedia.org/wiki/Commons:Featured_picture_candidates/rules#General_rules" target="_blank">rule 11</a>, ' +
-            'please wait until one closes before publishing another. ' +
-            'Saving has been disabled. <button type="button" class="fpc-archiver-2nom-override">I understand, let me save anyway</button></div>';
+            '<div>Per <a href="https://commons.wikimedia.org/wiki/Commons:Featured_picture_candidates/rules#' +
+                ( delist ? 'Featuring_and_delisting_rules' : 'General_rules' ) + '" target="_blank">' +
+                activeNomRule( delist ) + '</a>, a new one can be published once one of them closes. ' +
+            'Saving is disabled.</div>';
+    }
+
+    /**
+     * Disable saving on the edit form, with a banner on top saying why.
+     *
+     * Nothing turns it back on. It used to offer "I understand, let me save
+     * anyway", which made the limit a warning; on 2026-12-09 the user asked
+     * that a third nomination not be allowed at all.
+     *
+     * @param {string} bannerHtml
+     * @param {string} notice What a blocked save says
+     */
+    function lockNominationSave( bannerHtml, notice ) {
+        var banner = document.createElement( 'div' );
+        banner.className = 'fpc-archiver-2nom-banner';
+        banner.innerHTML = bannerHtml;
 
         // Insert at the top of the editor area
         var host = document.getElementById( 'mw-content-text' ) || document.body;
         host.insertBefore( banner, host.firstChild );
 
         // Disable save buttons (both old-skin and 2010+ wikieditor variants)
-        var saveBtns = [];
         [ '#wpSave', 'button[name="wpSave"]', '#wpSaveWidget button', '.ve-ui-toolbar-saveButton button' ]
             .forEach( function ( sel ) {
-                document.querySelectorAll( sel ).forEach( function ( b ) { saveBtns.push( b ); } );
+                document.querySelectorAll( sel ).forEach( function ( b ) {
+                    b.disabled = true;
+                    b.dataset.fpcLockedReason = 'commons-nominator: 2-active-nomination limit';
+                    b.title = 'Disabled by commons-nominator. See the banner above.';
+                } );
             } );
-        saveBtns.forEach( function ( b ) {
-            b.disabled = true;
-            b.dataset.fpcLockedReason = 'fpc-archiver: 2-active-nomination limit';
-            b.title = 'Disabled by fpc-archiver. See the banner above.';
-        } );
 
         // Intercept form submit at the capture phase as a hard block
         var form = document.getElementById( 'editform' );
-        function blocker( e ) {
-            if ( banner._unlocked ) return;
-            e.preventDefault();
-            e.stopImmediatePropagation();
-            window.scrollTo( { top: 0, behavior: 'smooth' } );
-            mw.notify( 'Save blocked: you already have 2 active FPC nominations (rule 11). Use the override button if you really want to proceed.', { type: 'error', autoHide: false } );
+        if ( form ) {
+            form.addEventListener( 'submit', function ( e ) {
+                e.preventDefault();
+                e.stopImmediatePropagation();
+                window.scrollTo( { top: 0, behavior: 'smooth' } );
+                mw.notify( notice, { type: 'error', autoHide: false } );
+            }, true );
         }
-        if ( form ) form.addEventListener( 'submit', blocker, true );
-
-        banner.querySelector( '.fpc-archiver-2nom-override' ).addEventListener( 'click', function () {
-            banner._unlocked = true;
-            saveBtns.forEach( function ( b ) {
-                b.disabled = false;
-                b.title = '';
-                delete b.dataset.fpcLockedReason;
-            } );
-            if ( form ) form.removeEventListener( 'submit', blocker, true );
-            banner.style.opacity = '0.6';
-            banner.querySelector( '.fpc-archiver-2nom-override' ).disabled = true;
-            banner.querySelector( '.fpc-archiver-2nom-override' ).textContent = 'Override active, save now allowed';
-        } );
     }
 
     // ─── Nominate-for-FP button on File: pages ──────────────────────────────
@@ -978,7 +1048,7 @@
             //   (1) File is not already a Featured Picture
             //   (2) File is not currently nominated (subpage transcluded in
             //       candidate list)
-            //   (3) User has <2 active nominations near closure (rule 11)
+            //   (3) User has fewer than 2 nominations still being voted on (rule 11)
             Promise.all( [
                 assessmentsPromise,
                 checkFileAlreadyNominated( pageName, api ),
@@ -1002,15 +1072,10 @@
                     }
                     return;
                 }
-                var stillFar = activeNoms.filter( function ( n ) { return n.daysOld < 7; } );
-                if ( stillFar.length >= 2 ) {
-                    var list = stillFar.map( function ( n ) {
-                        return '• ' + n.title.replace( /^Commons:Featured picture candidates\//, '' ) +
-                            ' (' + ( 9 - n.daysOld ).toFixed( 1 ) + ' days remaining)';
-                    } ).join( '\n' );
-                    alert( 'Cannot nominate. FPC rule 11 caps active nominations.\n\n' +
-                        'You already have ' + stillFar.length + ' active FPC nominations:\n\n' +
-                        list + '\n\nPlease wait until one closes (or is within 2 days of closing) before nominating another.' );
+                var newNomPage = 'Commons:Featured picture candidates/' + pageName;
+                var counting = nomsCountingAgainstCap( activeNoms, newNomPage );
+                if ( counting.length >= FPC_ACTIVE_CAP ) {
+                    alert( 'Cannot nominate. ' + activeNomLimitText( counting, newNomPage ) );
                     return;
                 }
                 showNominationDialog( pageName, user, api );
@@ -2626,10 +2691,9 @@
         // at submit; FP was the exception. A failed read rejects rather than
         // reading as "0 active nominations".
         return fetchActiveNomsByUser( user, api ).then( function ( activeNoms ) {
-            var stillFar = activeNoms.filter( function ( n ) { return n.daysOld < 7; } );
-            if ( stillFar.length >= 2 ) {
-                throw new Error( 'FPC rule 11 caps active nominations: you already have ' +
-                    stillFar.length + '. Wait until one closes (or is within 2 days of closing).' );
+            var counting = nomsCountingAgainstCap( activeNoms, subpageTitle );
+            if ( counting.length >= FPC_ACTIVE_CAP ) {
+                throw new Error( activeNomLimitText( counting, subpageTitle ) );
             }
             return api.postWithToken( 'csrf', {
                 action: 'edit',
@@ -5270,8 +5334,6 @@
             '.fpc-archiver-2nom-banner { background:#fef3c7; border:2px solid #d97706; color:#7c2d12; padding:14px 18px; margin:12px 0 18px; border-radius:6px; line-height:1.5; }',
             '.fpc-archiver-2nom-banner .fpc-archiver-2nom-head { font-size:1.05em; font-weight:bold; margin-bottom:6px; }',
             '.fpc-archiver-2nom-banner ul { margin:6px 0 8px 24px; }',
-            '.fpc-archiver-2nom-banner .fpc-archiver-2nom-override { margin-left:8px; padding:4px 10px; background:#fff; border:1px solid #92400e; color:#7c2d12; border-radius:3px; cursor:pointer; }',
-            '.fpc-archiver-2nom-banner .fpc-archiver-2nom-override:disabled { background:#f3f4f6; cursor:default; }',
             // commons-nominator: QIC/VIC portlet hints + compact dialog.
             '#pt-qic-nominate.cn-already a, #pt-vic-nominate.cn-already a, #pt-qic-nominate.cn-notown a { color:#9ca3af !important; }',
             '.cn-disabled a { cursor:default !important; opacity:0.6; text-decoration:none !important; }',
