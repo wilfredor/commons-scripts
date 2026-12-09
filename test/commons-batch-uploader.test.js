@@ -20400,8 +20400,11 @@ t( 'one Remove, for the selected files, and the whole list only when every file 
 		'the published rows are receipts, in both branches' );
 	var sum = source.slice( source.indexOf( 'dialog.headRemoveAll.toggle( removable > 0 );' ),
 		source.indexOf( 'dialog.headRemoveAll.setFlags' ) );
+	// The tooltip begins with the button's word, which since 9 December 2026
+	// is the only place a pointer reads it. See the test on the icons above
+	// the list.
 	assert.ok( sum.length > 100 && /Press again to take all ' \+ inList/.test( sum ) &&
-		/'Take ' \+ plural\( removable, 'selected file' \)/.test( sum ),
+		/'Remove ' \+ plural\( removable, 'selected file' \) \+ ' from the list\. '/.test( sum ),
 	'two states, two sentences' );
 } );
 
@@ -31155,6 +31158,211 @@ t( 'the buttons above the list say what they do', function () {
 		'one word for the boxes, the word of the Publish button' );
 } );
 
+/*
+ * The buttons above the list as updateSummary() leaves them, from the part
+ * of it that sets them, cut out of the source and run on stand-in widgets.
+ * `state.ticked` are the selected files, and `state.confirming` says the bin
+ * is asking before it takes the whole list.
+ */
+function listHeadButtons( state ) {
+	var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+		a = source.indexOf( '\t\tif ( dialog.headCount ) {' ),
+		b = source.indexOf( '\t\t// ONE notice, showing the most urgent thing', a );
+	assert.ok( a !== -1 && b > a, 'could not cut the buttons above the list' );
+	function widget() {
+		var w = { shown: true, labelHidden: false };
+		w.toggle = function ( on ) {
+			w.shown = !!on;
+			return w;
+		};
+		[ 'Label', 'Title', 'Icon', 'Flags', 'Selected', 'Indeterminate' ].forEach( function ( name ) {
+			w[ 'set' + name ] = function ( value ) {
+				w[ name.toLowerCase() ] = value;
+				return w;
+			};
+		} );
+		w.setInvisibleLabel = function ( hidden ) {
+			w.labelHidden = !!hidden;
+			return w;
+		};
+		return w;
+	}
+	var dialog = { headCount: widget(), headSelectAll: widget(), headHold: widget(),
+		headRemoveAll: widget(), $listHead: { toggle: function () {} },
+		$setup: { is: function () {
+			return false;
+		} } };
+	dialog.headRemoveAll.confirming = !!state.confirming;
+	new Function( 'dialog', 'state', 'lib', [
+		'var STATES = lib.STATES, plural = lib.plural, jobs = state.jobs, rows = {},',
+		'    selected = state.ticked.length;',
+		'jobs.forEach( function ( j ) { rows[ j.id ] = { isSelected: function () {',
+		'    return state.ticked.indexOf( j ) !== -1; } }; } );',
+		'function selectedJobs() { return state.ticked; }',
+		'function shownByFilter() { return true; }',
+		'function beyondRecall() { return false; }',
+		'function logGoesWithList() { return false; }',
+		'function clearTimeout() {}',
+		source.slice( a, b )
+	].join( '\n' ) )( dialog, state, lib );
+	return dialog;
+}
+
+t( 'Pause and Remove above the list are icons, with their words in the tooltip', function () {
+	// Asked for on 9 December 2026. Beside "2 selected", a pause sign and a
+	// bin say enough, and their words were a second label for each. The
+	// word stays on the button, hidden, for screen readers, and the tooltip
+	// begins with it, which is where a pointer reads it.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.ok( /dlg\.headRemoveAll = new OO\.ui\.ButtonWidget\( \{\s*icon: 'trash', label: 'Remove', invisibleLabel: true,/
+		.test( source ), 'the bin is an icon from the first paint' );
+	assert.ok( /dlg\.headHold = new OO\.ui\.ButtonWidget\( \{\s*icon: 'pause', label: 'Pause', invisibleLabel: true,/
+		.test( source ), 'and so is the pause sign' );
+
+	var list = [ 1, 2, 3, 4, 5 ].map( function ( n ) {
+		return { id: 'f' + n, state: 'new' };
+	} );
+	var two = listHeadButtons( { jobs: list, ticked: list.slice( 0, 2 ) } );
+	assert.deepStrictEqual( [ two.headCount.label, two.headHold.shown, two.headHold.icon,
+		two.headHold.label ], [ '2 selected', true, 'pause', 'Pause' ],
+	'a selection brings the pause sign, still named Pause' );
+	assert.ok( two.headHold.title.indexOf( 'Pause 2 selected files. ' ) === 0, two.headHold.title );
+	assert.deepStrictEqual( [ two.headRemoveAll.shown, two.headRemoveAll.labelHidden,
+		two.headRemoveAll.label ], [ true, true, 'Remove' ], 'and the bin, with no word showing' );
+	assert.strictEqual( two.headRemoveAll.title,
+		'Remove 2 selected files from the list. Nothing is deleted on Commons.' );
+
+	list[ 0 ].onHold = list[ 1 ].onHold = true;
+	var held = listHeadButtons( { jobs: list, ticked: list.slice( 0, 2 ) } );
+	assert.deepStrictEqual( [ held.headHold.icon, held.headHold.label ], [ 'play', 'Resume' ],
+		'paused files are offered Resume' );
+	assert.ok( held.headHold.title.indexOf( 'Resume 2 selected files. ' ) === 0, held.headHold.title );
+	delete list[ 0 ].onHold;
+	delete list[ 1 ].onHold;
+
+	// The question the bin asks before it takes the whole list is read, so
+	// it shows, and the icon is back once it has been answered or withdrawn.
+	var asking = listHeadButtons( { jobs: list, ticked: list.slice(), confirming: true } );
+	assert.deepStrictEqual( [ asking.headRemoveAll.labelHidden, asking.headRemoveAll.label,
+		asking.headRemoveAll.title ], [ false, 'Remove all 5?',
+		'Press again to take all 5 out of the list' ], 'the question in words' );
+	var withdrawn = listHeadButtons( { jobs: list, ticked: list.slice( 1 ), confirming: true } );
+	assert.deepStrictEqual( [ withdrawn.headRemoveAll.confirming,
+		withdrawn.headRemoveAll.labelHidden, withdrawn.headRemoveAll.label ],
+	[ false, true, 'Remove' ], 'a file unticked takes the question back, and the word' );
+
+	var none = listHeadButtons( { jobs: list, ticked: [] } );
+	assert.deepStrictEqual( [ none.headHold.shown, none.headRemoveAll.shown ], [ false, false ],
+		'nothing selected, nothing to pause or remove' );
+} );
+
+t( 'the header of the list stays under the bar wherever the list is scrolled', function () {
+	// Found on 9 December 2026. Pause and Remove act on the selected files
+	// and live in the header of the list, which scrolled away with the top
+	// of the list. A file ticked far down had them out of sight, a long way
+	// up. The header is pinned at the foot of the bar now, as Gmail keeps
+	// the actions of a selection on a bar that does not scroll.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	// The stylesheet the page gets, built as the page builds it.
+	var a = source.indexOf( '\tfunction darkRules( pairs ) {' ),
+		b = source.indexOf( '].join( \'\\n\' );', source.indexOf( '\tvar CSS = [' ) );
+	assert.ok( a !== -1 && b > a, 'could not cut the stylesheet' );
+	var css = new Function( source.slice( a, b ) + '].join( \'\\n\' ); return CSS;' )();
+	function rule( selector ) {
+		var found = css.split( '\n' ).filter( function ( line ) {
+			return line.indexOf( selector + '{' ) === 0;
+		} );
+		assert.strictEqual( found.length, 1, 'one rule for ' + selector );
+		return found[ 0 ].slice( selector.length + 1, -1 );
+	}
+	var head = rule( '.cbu-list-head' ),
+		bar = rule( '.cbu-sticky' );
+	assert.ok( /position:sticky;top:var\(--cbu-bar-height,0\)/.test( head ),
+		'pinned at the height of the bar: ' + head );
+	assert.ok( /background:var\(--background-color-base,#fff\)/.test( head ) &&
+		/background:var\(--background-color-base,#fff\)/.test( bar ),
+	'opaque, as the bar is, since the rows go under it' );
+	var zHead = Number( /z-index:(\d+)/.exec( head )[ 1 ] ),
+		zBar = Number( /z-index:(\d+)/.exec( bar )[ 1 ] );
+	assert.ok( zHead < zBar, 'under the bar, so what opens from the bar is drawn over it' );
+	// The same background as the bar in each theme, since they meet.
+	assert.strictEqual( rule( '.skin-theme-clientpref-night .cbu-list-head' ),
+		'background:#101418' );
+	assert.ok( /^background:#101418;/.test( rule( '.skin-theme-clientpref-night .cbu-sticky' ) ) );
+	assert.ok( /^background:#101418 !important;/.test( rule( 'html.cbu-dark .cbu-list-head' ) ) &&
+		/^background:#101418 !important;/.test( rule( 'html.cbu-dark .cbu-sticky' ) ),
+	'the dark theme of the tool' );
+	assert.ok( /^background:#fff;/.test( rule( '.cbu-light .cbu-sticky,.cbu-light .cbu-list-head' ) ),
+		'and its light one' );
+
+	// The height of the bar, followed as it changes, for the rule above.
+	var from = source.indexOf( '\t\tfunction pinListHead() {' ),
+		to = source.indexOf( '\t\tpinListHead();\n', from );
+	assert.ok( from !== -1 && to > from, 'could not cut pinListHead()' );
+	function run( withObserver ) {
+		var height = 87,
+			headShown = true,
+			set = [],
+			padding = [],
+			seen = { resize: null, observed: [], callback: null },
+			sticky = [ { id: 'bar' } ],
+			listHead = [ { id: 'head' } ];
+		sticky.outerHeight = function () {
+			return height;
+		};
+		listHead.is = function ( what ) {
+			assert.strictEqual( what, ':visible' );
+			return headShown;
+		};
+		// What jQuery says of a hidden header too, which is why it is asked
+		// whether it is shown.
+		listHead.outerHeight = function () {
+			return 42;
+		};
+		var dlg = { $listHead: listHead, $queue: [ { style: { setProperty: function ( name, value ) {
+				set.push( name + ' ' + value );
+			} } } ] },
+			doc = { documentElement: { style: {} } },
+			win = withObserver ? { ResizeObserver: function ( fn ) {
+				seen.callback = fn;
+				this.observe = function ( node ) {
+					seen.observed.push( node );
+				};
+			} } : {},
+			$ = function () {
+				return { on: function ( name, fn ) {
+					seen.resize = name;
+					seen.callback = fn;
+				} };
+			};
+		new Function( 'dlg', '$sticky', '$', 'window', 'document',
+			source.slice( from, to ) + 'pinListHead();' )( dlg, sticky, $, win, doc );
+		padding.push( doc.documentElement.style.scrollPaddingTop );
+		height = 140;
+		headShown = false;
+		seen.callback();
+		padding.push( doc.documentElement.style.scrollPaddingTop );
+		return { set: set, padding: padding, seen: seen, bar: sticky[ 0 ], head: listHead[ 0 ] };
+	}
+	var watched = run( true );
+	assert.deepStrictEqual( watched.set, [ '--cbu-bar-height 87px', '--cbu-bar-height 140px' ],
+		'set at once, and again when the bar grows' );
+	assert.deepStrictEqual( watched.seen.observed, [ watched.bar, watched.head ],
+		'by watching the bar itself, and the header' );
+	// What the browser scrolls into view, keyboard focus included, is kept
+	// out from under the two. Seen in the browser on 9 December 2026: a box
+	// reached with Shift+Tab under the header stayed hidden behind it.
+	assert.deepStrictEqual( watched.padding, [ '137px', '148px' ],
+		'the bar and the header, and the bar alone once the header is hidden' );
+	var old = run( false );
+	assert.deepStrictEqual( [ old.seen.resize, old.set ],
+		[ 'resize', [ '--cbu-bar-height 87px', '--cbu-bar-height 140px' ] ],
+		'a browser without ResizeObserver follows the window' );
+} );
+
 t( 'the settings are one column of short sections, and the rarely changed are under Advanced', function () {
 	// Found in a usability review on 29 November 2026. Four cards in a grid,
 	// titled with clauses, checkboxes for settings that act at once, and help
@@ -31546,8 +31754,10 @@ t( 'the review of 29 November: the bar, the summary and the notices', function (
 	// And the top of the form it opens is under the bar, not behind it. Found
 	// in the browser on 29 November 2026: the row centred put File name under
 	// the bar that stays at the top.
+	// Under the header of the list too, pinned under the bar since 9
+	// December 2026.
 	assert.ok( /setExpanded\( true \);\s*\}\s*showRowTop\( at \);/.test( source ) &&
-		/function showRowTop\( job \) \{[\s\S]{0,200}\$\( '\.cbu-sticky' \)\.outerHeight\(\)[\s\S]{0,120}offset\(\)\.top - bar - 8/
+		/function showRowTop\( job \) \{[\s\S]{0,300}\$\( '\.cbu-sticky' \)\.outerHeight\(\) \|\| 0 \) \+\s*\( \$\( '\.cbu-list-head:visible' \)\.outerHeight\(\) \|\| 0 \);[\s\S]{0,120}offset\(\)\.top - bar - 8/
 			.test( source ), 'the opened form starts under the bar' );
 	// The filter keeps its words, with an icon.
 	assert.ok( /new OO\.ui\.ToggleButtonWidget\( \{ label: '', icon: 'funnel' \} \)/.test( source ) &&

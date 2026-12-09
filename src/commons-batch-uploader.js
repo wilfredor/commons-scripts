@@ -19445,7 +19445,9 @@
 		if ( !row ) {
 			return;
 		}
-		var bar = $( '.cbu-sticky' ).outerHeight() || 0;
+		// The header of the list is pinned under the bar, see pinListHead().
+		var bar = ( $( '.cbu-sticky' ).outerHeight() || 0 ) +
+			( $( '.cbu-list-head:visible' ).outerHeight() || 0 );
 		window.scrollTo( 0, Math.max( 0, row.panel.$element.offset().top - bar - 8 ) );
 		row.panel.$element.addClass( 'cbu-just-focused' );
 		setTimeout( function () {
@@ -19799,8 +19801,11 @@
 				dialog.headHold.toggle( holdable.length > 0 );
 				dialog.headHold.setIcon( allHeld ? 'play' : 'pause' );
 				dialog.headHold.setLabel( allHeld ? 'Resume' : 'Pause' );
+				// The tooltip is where a pointer reads the word the icon stands
+				// for, so it begins with it. Since 9 December 2026.
 				dialog.headHold.setTitle( allHeld ?
-					'Let ' + plural( holdable.length, 'selected file' ) + ' go again' :
+					'Resume ' + plural( holdable.length, 'selected file' ) + '. They go ' +
+						'with the rest of the queue again' :
 					'Pause ' + plural( holdable.length, 'selected file' ) + '. They are ' +
 						'not published until you resume them, and the rest of the ' +
 						'queue goes on without them' );
@@ -19829,7 +19834,7 @@
 			dialog.headRemoveAll.setTitle( dialog.headRemoveAll.confirming ?
 				'Press again to take all ' + inList + ' out of the list' +
 					( logGoesWithList() ? ' and clear the log' : '' ) :
-				'Take ' + plural( removable, 'selected file' ) + ' out of the list. ' +
+				'Remove ' + plural( removable, 'selected file' ) + ' from the list. ' +
 					'Nothing is deleted on Commons.' );
 			dialog.headRemoveAll.setFlags( {
 				destructive: true, primary: !!dialog.headRemoveAll.confirming
@@ -19838,6 +19843,8 @@
 			// in a usability review on 28 November 2026.
 			dialog.headRemoveAll.setLabel( dialog.headRemoveAll.confirming ?
 				'Remove all ' + inList + '?' : 'Remove' );
+			// The icon alone, but a question has to be read.
+			dialog.headRemoveAll.setInvisibleLabel( !dialog.headRemoveAll.confirming );
 		}
 		// ONE notice, showing the most urgent thing there is to say. Three
 		// stacked message boxes, each repeating a clause the summary line
@@ -23175,8 +23182,13 @@
 		// reading that makes its position mean anything. Emptying the whole
 		// list is the same gesture as anywhere else: select every file with
 		// the box, then press Remove, which asks first.
+		// An icon, with its word kept for screen readers and said by the
+		// tooltip, which updateSummary() writes. The word shows only while the
+		// button asks before taking the whole list. Asked for on 9 December
+		// 2026: a bin and a pause sign say enough beside a selection.
 		dlg.headRemoveAll = new OO.ui.ButtonWidget( {
-			icon: 'trash', label: 'Remove', framed: false, flags: [ 'destructive' ]
+			icon: 'trash', label: 'Remove', invisibleLabel: true, framed: false,
+			flags: [ 'destructive' ]
 		} );
 		dlg.headRemoveAll.toggle( false );
 		dlg.headRemoveAll.confirming = false;
@@ -23440,7 +23452,10 @@
 		// the same way. Only while some are ticked, since the whole queue has
 		// its own Pause on the toolbar. It lets them go again once every one
 		// of them is paused. See holdFiles() and updateSummary().
-		dlg.headHold = new OO.ui.ButtonWidget( { icon: 'pause', label: 'Pause', framed: false } );
+		// An icon, as the bin beside it, with its word in the tooltip.
+		dlg.headHold = new OO.ui.ButtonWidget( {
+			icon: 'pause', label: 'Pause', invisibleLabel: true, framed: false
+		} );
 		dlg.headHold.toggle( false );
 		dlg.headHold.on( 'click', function () {
 			// The files the press can reach, those holdFiles() would change.
@@ -23571,6 +23586,35 @@
 			dlg.$list,
 			dlg.$log
 		);
+		// The header of the list stays in sight under the bar, at the bar's
+		// foot. Pause and Remove act on the selected files, and they are in
+		// this header, at the top of the list, so a file ticked at row two
+		// hundred had them two hundred rows up, out of sight. Found on 9
+		// December 2026. Gmail keeps the actions of a selection on a bar that
+		// stays put while the list scrolls, for the same reason. The bar
+		// grows and shrinks with what opens in it, so its height is followed
+		// and kept where the stylesheet reads it, --cbu-bar-height.
+		function pinListHead() {
+			var bar = $sticky.outerHeight() || 0,
+				// Asked whether it is shown first: jQuery measures a hidden
+				// element as if it were shown.
+				head = dlg.$listHead.is( ':visible' ) ? dlg.$listHead.outerHeight() || 0 : 0;
+			dlg.$queue[ 0 ].style.setProperty( '--cbu-bar-height', bar + 'px' );
+			// And what the browser scrolls into view stops short of the two,
+			// keyboard focus included. Seen in the browser on 9 December 2026:
+			// a box reached with Shift+Tab just under the header was left
+			// hidden behind it, as one under the bar always had been.
+			document.documentElement.style.scrollPaddingTop = ( bar + head + 8 ) + 'px';
+		}
+		if ( window.ResizeObserver ) {
+			var pinWatch = new window.ResizeObserver( pinListHead );
+			pinWatch.observe( $sticky[ 0 ] );
+			// The header too, which is hidden with an empty list and can wrap.
+			pinWatch.observe( dlg.$listHead[ 0 ] );
+		} else {
+			$( window ).on( 'resize', pinListHead );
+		}
+		pinListHead();
 
 		dlg.content.$element[ 0 ].addEventListener( 'drop', onFolderDrop, true );
 		// A drop only fires where a dragover was prevented, so the whole panel
@@ -23916,7 +23960,7 @@
 			[ '.cbu-row:hover',
 				'background:#22262b' ],
 			[ '.cbu-list-head',
-				'border-bottom-color:#54595d;color:#c8ccd1' ],
+				'background:#101418;border-bottom-color:#54595d;color:#c8ccd1' ],
 			[ '.cbu-state',
 				'background:#2c3136;color:#c8ccd1' ],
 			[ '.cbu-notes',
@@ -23994,7 +24038,8 @@
 				'filter:invert(1) hue-rotate(180deg)' ]
 		] ),
 		'.cbu-light body,.cbu-light #content{background:#fff;color:#202122}',
-		'.cbu-light .cbu-sticky{background:#fff;border-bottom-color:#c8ccd1}',
+		'.cbu-light .cbu-sticky,.cbu-light .cbu-list-head{background:#fff;' +
+			'border-bottom-color:#c8ccd1}',
 		'.cbu-light .cbu-row{background:#fff;color:#202122}',
 		// A check that says "see the rows" has to make the rows findable.
 		'.cbu-row.cbu-flagged{border-left:4px solid #b45900;background:#fef6e7}',
@@ -24100,10 +24145,16 @@
 		'.cbu-notes{color:#8a4600;font-size:.9em;margin:.2em 0 0 3.6em}',
 		'.cbu-notes-open>div{margin:.1em 0}',
 		'.cbu-sessions{margin:.4em 0 .8em;max-width:44em}',
-		// The list header, on the same grid as a row.
+		// The list header, on the same grid as a row, pinned at the foot of the
+		// bar, whose height pinListHead() keeps in --cbu-bar-height. Under the
+		// bar's own layer, so what opens from the bar is drawn over it, and
+		// with a background, since the rows go under it.
 		'.cbu-list-head{display:flex;align-items:center;gap:.5em;padding:.3em .6em;' +
 			'border-bottom:1px solid var(--border-color-base,#c8ccd1);' +
-			'margin-bottom:.4em;color:var(--color-subtle,#54595d)}',
+			'margin-bottom:.4em;color:var(--color-subtle,#54595d);' +
+			'position:sticky;top:var(--cbu-bar-height,0);z-index:1;' +
+			'background:var(--background-color-base,#fff)}',
+		'.skin-theme-clientpref-night .cbu-list-head{background:#101418}',
 		// Settings: its own place, with sections that read as sections.
 		'.cbu-settings{max-width:none;margin:0 0 1.5em}',
 		// The way back is an arrow on the left, where a way back belongs, and it
