@@ -740,7 +740,7 @@
 				if ( why ) {
 					out.push( { title: r.title, why: why } );
 					ui.log( '→', ( r.code === 'qi' ? 'Ya es QI' : 'Ya está en la lista de candidatas' ) +
-						': sale de la cola', r.title );
+						( d.dryRun ? ': saldría de la cola (ensayo)' : ': sale de la cola' ), r.title );
 				} else {
 					ui.log( '⚠', 'Se queda en la cola: ' + r.why, r.title );
 				}
@@ -760,7 +760,8 @@
 					return Promise.resolve();
 				}
 				var item = out[ i++ ];
-				at( 0.7 + 0.3 * ( i - 1 ) / out.length, 'Sacando de la cola: ' + item.title );
+				at( 0.7 + 0.3 * ( i - 1 ) / out.length,
+					( d.dryRun ? 'Saldría de la cola: ' : 'Sacando de la cola: ' ) + item.title );
 				if ( d.dryRun ) {
 					return next();
 				}

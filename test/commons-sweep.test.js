@@ -579,14 +579,17 @@ tLater( 'the queue is read oldest first, a part at a time', function () {
 /* --------------------------------------------------------- one press, all */
 
 function fakeUi() {
-	var ui = { lines: [], parts: [] };
+	var ui = { lines: [], parts: [], statuses: [] };
 	ui.log = function ( icon, text, title ) {
 		ui.lines.push( icon + ' ' + ( title ? title + ': ' : '' ) + text );
 	};
-	ui.progress = function ( part, frac ) {
+	ui.progress = function ( part, frac, status ) {
 		assert.ok( frac >= 0 && frac <= 1, part + ' at ' + frac );
 		if ( ui.parts[ ui.parts.length - 1 ] !== part ) {
 			ui.parts.push( part );
+		}
+		if ( status ) {
+			ui.statuses.push( status );
 		}
 	};
 	return ui;
@@ -827,6 +830,12 @@ tLater( 'a dry run writes nothing anywhere and still says what it would do', fun
 		] );
 		assert.ok( out.ui.lines.indexOf( '✓ File:Q1.jpg: Se nominaría a QI (ensayo)' ) !== -1 );
 		assert.ok( out.ui.lines.indexOf( '✓ ' + ARCHIVE_QI + ': Se archivarían 4 avisos QI en 3 secciones (ensayo)' ) !== -1 );
+		// Nothing leaves the queue in a dry run, and the panel does not say it does.
+		assert.ok( out.ui.lines.indexOf( '→ File:Q2.jpg: Ya es QI: saldría de la cola (ensayo)' ) !== -1,
+			out.ui.lines.join( '\n' ) );
+		assert.ok( !out.ui.statuses.some( function ( s ) {
+			return s.indexOf( 'Sacando de la cola' ) === 0;
+		} ), out.ui.statuses.join( '\n' ) );
 	} );
 } );
 
