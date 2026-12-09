@@ -35,11 +35,18 @@ global.mw = {
 };
 
 let src = fs.readFileSync( path.join( SRC, 'commons-nominator.js' ), 'utf8' );
-const exportLine = '\nif (typeof module !== "undefined" && module.exports) { module.exports = { buildQicLine, buildVicSubpage, qicTodayHeadingText, qicTodayHeadingRe, firstTemplateParam1, fragmentHasUser, countQicNomsToday, qicAlreadyNominated, vicAlreadyNominated, canonUser, sanitizeWikiField, computeOwnWork, refuseBeforeWriting, parseAuthorField, QIC_DAILY_CAP, QI_MIN_PIXELS, QIC_DESC_MAX, truncateDescription, qicWithLine, qicPickWithinCap, qicTickState, assessmentsInWikitext, findNextFreePotdDate, potdDateStr, qiFactsQuery, qiFactsFromPages, queueRefusal, refusalCode, nominateQueue, QIC_LIST, fetchActiveNomsByUser, nomsCountingAgainstCap, activeNomLimitText, activeNomLimitHtml, lockNominationSave, submitNomination, FPC_VOTING_DAYS, FPC_ACTIVE_CAP }; }\n';
+const exportLine = '\nif (typeof module !== "undefined" && module.exports) { module.exports = { buildQicLine, buildVicSubpage, qicTodayHeadingText, qicTodayHeadingRe, firstTemplateParam1, fragmentHasUser, countQicNomsToday, qicAlreadyNominated, vicAlreadyNominated, canonUser, sanitizeWikiField, computeOwnWork, refuseBeforeWriting, parseAuthorField, QIC_DAILY_CAP, QI_MIN_PIXELS, QIC_DESC_MAX, truncateDescription, qicWithLine, qicPickWithinCap, qicTickState, assessmentsInWikitext, findNextFreePotdDate, potdDateStr, qiFactsQuery, qiFactsFromPages, queueRefusal, refusalCode, nominateQueue, QIC_LIST, fetchActiveNomsByUser, nomsCountingAgainstCap, activeNomLimitText, activeNomLimitHtml, lockNominationSave, submitNomination, FPC_VOTING_DAYS, FPC_ACTIVE_CAP, fetchGalleryLevel, fpgSubject, fpgCategoryHit, fpgEvidence, fpgRoute, fpgIndex, pickFpGallery, suggestFpGallery, matchGalleryPaths, setupGalleryAutocomplete }; }\n';
 src = src.replace( /\n\}\(\) \);\s*$/, exportLine + '\n}() );\n' );
 const tmp = path.join( require( 'os' ).tmpdir(), 'cn_export_' + process.pid + '.js' );
 fs.writeFileSync( tmp, src );
 const M = require( tmp );
+const fresh = [];
+function freshModule() {
+    const f = path.join( require( 'os' ).tmpdir(), 'cn_export_' + process.pid + '_' + fresh.length + '.js' );
+    fs.writeFileSync( f, src );
+    fresh.push( f );
+    return require( f );
+}
 
 const qicList = fs.readFileSync( path.join( DIR, 'commons-nominator-qic-sample.txt' ), 'utf8' );
 const vicList = fs.readFileSync( path.join( DIR, 'commons-nominator-vic-sample.txt' ), 'utf8' );
@@ -169,6 +176,7 @@ ok( 'detects existing VIC list entry', M.vicAlreadyNominated( vicList, "File:Lé
 ok( 'false for a not-listed VIC file', M.vicAlreadyNominated( vicList, 'File:Totally Absent 98765.jpg' ) === false );
 
 try { fs.unlinkSync( tmp ); } catch ( e ) {}
+process.on( 'exit', () => fresh.forEach( ( f ) => { try { fs.unlinkSync( f ); } catch ( e ) {} } ) );
 
 console.log( 'QIC already-nominated, gallery syntax' );
 // Five of the 644 nomination lines on the live list on 2026-08-27 are written
@@ -791,6 +799,350 @@ function dayFromToday( n ) {
             button.disabled === true && prevented && notified === 'Save blocked. ' + text &&
             !/<button/i.test( banner.innerHTML ) && /rule 11/.test( banner.innerHTML ) &&
             /Eight days\.jpg<\/a>, <b>1\.0 days<\/b> of voting left/.test( banner.innerHTML ), banner && banner.innerHTML );
+    }
+    {
+        // The gallery tree of the FP dialog. On 2026-12-09 the user reported
+        // rows shown twice: nine of the pages under Commons:Featured
+        // pictures/ were redirects, listed as galleries of their own beside
+        // the gallery they lead to.
+        console.log( 'FP gallery tree: one row per gallery' );
+        const FPP = 'Commons:Featured pictures/';
+        const titles = [ 'Animals', 'Animals/Birds', 'Objects', 'objects', 'Places', 'Places/Architecture',
+            'Places/Architecute', 'Places/Architecture/Exteriors', 'Places/Satellite images', 'Places/satelite images',
+            'Objects/Rocks and Minerals', 'Objects/Rocks and minerals', 'Objects/Sculptures', 'de', 'de/Pflanzen' ].map( ( t ) => FPP + t );
+        const redirects = [ 'objects', 'Places/Architecute', 'Places/satelite images', 'Objects/Rocks and Minerals',
+            'Objects/Rocks and minerals' ].map( ( t ) => FPP + t );
+        const asked = [];
+        // Answers as Commons does: redirects are left out only when asked.
+        const treeApi = {
+            get: ( q ) => {
+                asked.push( q );
+                if ( q.list === 'allpages' ) {
+                    const pre = 'Commons:' + q.apprefix;
+                    return Promise.resolve( { query: { allpages: titles.filter( ( t ) => t.indexOf( pre ) === 0 &&
+                        !( q.apfilterredir === 'nonredirects' && redirects.indexOf( t ) >= 0 ) ).map( ( t ) => ( { title: t } ) ) } } );
+                }
+                if ( q.action === 'parse' ) {
+                    return Promise.resolve( { parse: { sections: [
+                        { level: '2', line: 'Gallery of Exteriors' },
+                        { level: '2', line: 'France' },
+                        { level: '3', line: '<i>Churches</i>' },
+                        { level: '2', line: 'Italy' },
+                        { level: '3', line: 'Churches' },
+                        { level: '3', line: 'Subfamily : Foo' },
+                        { level: '4', line: 'Image counts' }
+                    ] } } );
+                }
+                return Promise.reject( new Error( 'unexpected request' ) );
+            }
+        };
+        const root = await M.fetchGalleryLevel( '', treeApi );
+        ok( 'the top level lists each gallery once: no redirect, no language index',
+            root.children.join( '|' ) === 'Animals|Objects|Places' && root.sections.length === 0, JSON.stringify( root ) );
+        const places = await M.fetchGalleryLevel( 'Places', treeApi );
+        ok( 'a misspelt redirect is not listed beside the gallery it leads to',
+            places.children.join( '|' ) === 'Places/Architecture|Places/Satellite images', places.children.join( '|' ) );
+        const objects = await M.fetchGalleryLevel( 'Objects', treeApi );
+        ok( 'two redirects that differ only in case are not listed at all',
+            objects.children.join( '|' ) === 'Objects/Sculptures', objects.children.join( '|' ) );
+        ok( 'the page list is asked without redirects',
+            asked.filter( ( q ) => q.list === 'allpages' ).every( ( q ) => q.apfilterredir === 'nonredirects' ) );
+        const ext = await M.fetchGalleryLevel( 'Places/Architecture/Exteriors', treeApi );
+        ok( 'a heading that comes twice on the page is listed once, the page-name heading and level 4 not at all',
+            ext.sections.join( '|' ) === 'France|Churches|Italy|Subfamily : Foo', ext.sections.join( '|' ) );
+    }
+    {
+        // The gallery the FP dialog fills in. On 2026-12-09 the user reported
+        // wrong ones; the cases below are pictures promoted in 2026 that the
+        // old suggestion got wrong, most of them the user's own.
+        console.log( 'FP gallery suggestion' );
+        const icons = {};
+        [ 'Animals', 'Animals/Birds', 'Animals/Mammals', 'Animals/Mammals/Carnivora', 'Animals/Reptiles', 'Animals/Amphibians',
+            'Plants', 'Plants/Asterales', 'Plants/Rosales', 'Places', 'Places/Natural', 'Places/Gardens', 'Places/Cemeteries',
+            'Places/Architecture', 'Places/Architecture/Religious buildings', 'Places/Architecture/Exteriors',
+            'Places/Architecture/Cityscapes', 'Places/Interiors', 'Places/Interiors/Religious buildings',
+            'Places/Interiors/Religious buildings/Ceilings', 'Objects', 'Objects/Architectural elements', 'Objects/Sculptures',
+            'Objects/Vehicles/Rail vehicles', 'Objects/Vehicles/Air transport', 'People', 'Sports', 'Historical',
+            'Historical/1900s', 'Historical/People', 'Photo techniques/Black and White', 'Non-photographic media/People',
+            'Non-photographic media/Religion', 'Non-photographic media/Others' ].forEach( ( p ) => { icons[ p ] = 'Icon.jpg'; } );
+        const pages = Object.keys( icons ).concat( [ 'Places/Natural/Norway', 'Animals/Mammals/sandbox',
+            'Places/Panoramas/File:Tillenberg.jpg', 'de', 'chronological/2026' ] );
+        const index = M.fpgIndex( icons, pages );
+        ok( 'the galleries are the gallery pages: no sandbox, file-named page, translation or list',
+            Object.keys( index.pages ).length === Object.keys( icons ).length + 1 && index.pages[ 'Places/Natural/Norway' ] &&
+            !index.pages[ 'Animals/Mammals/sandbox' ] && !index.pages.de && !index.pages[ 'chronological/2026' ] );
+        ok( 'a living gallery is known by its name', index.living.carnivora === 'Animals/Mammals/Carnivora' );
+
+        const sub = M.fpgSubject( 'Aircraft formation flight of the Red Arrows (BAE Hawk) in the sky' );
+        ok( 'a category is about its first words, brackets after them set aside',
+            sub.text === ' aircraft formation flight ' && sub.paren.trim() === '', JSON.stringify( sub ) );
+        const ship = M.fpgSubject( 'Aurora (ship, 1900) in Saint Petersburg' );
+        ok( 'brackets right after the subject are kept', ship.text === ' aurora ' && ship.paren === ' ship 1900 ', JSON.stringify( ship ) );
+        ok( 'a frame around the subject is taken off', M.fpgSubject( 'Front views of the Nike of Samothrace' ).text === ' nike ' );
+        const hit = ( c ) => {
+            const h = M.fpgCategoryHit( c, index, false );
+            return h ? h.path + ( h.generic ? ' (general)' : '' ) : null;
+        };
+        ok( '"Van" in a name is not a van', hit( 'Jardin botanique Roger-Van den Hende' ) === 'Places/Gardens', hit( 'Jardin botanique Roger-Van den Hende' ) );
+        ok( 'an animal\'s name followed by a number is a product\'s', hit( 'Dassault Falcon 2000 in 2026' ) === null, hit( 'Dassault Falcon 2000 in 2026' ) );
+        ok( 'a train\'s class wins over what the train is named after',
+            hit( 'GWR 4073 Class 4079 Pendennis Castle at Didcot Railway Centre' ) === 'Objects/Vehicles/Rail vehicles' );
+        ok( 'a trade in brackets says who the person is', hit( 'Aidan (singer)' ) === 'People', hit( 'Aidan (singer)' ) );
+        ok( 'a ship\'s brackets win over its name', hit( 'Aurora (ship, 1900) in Saint Petersburg' ) === 'Objects/Vehicles/Water transport',
+            hit( 'Aurora (ship, 1900) in Saint Petersburg' ) );
+        ok( 'a church named after a saint is a church, not a painting',
+            hit( 'Interior of Église Saint-Thomas-d\'Aquin (Québec)' ) === 'Places/Architecture/Religious buildings' );
+        ok( 'a Roman temple is a building, not a religious one', hit( 'Capitoline temple in Dougga' ) === 'Places/Architecture/Exteriors' );
+        ok( 'a view from a mountain is a landscape, from elsewhere a cityscape',
+            hit( 'Views from Alpkopf (Lechtal Alps)' ) === 'Places/Natural (general)' &&
+            hit( 'Views from Riegrovy sady' ) === 'Places/Architecture/Cityscapes (general)' );
+        ok( 'dates, prey, art and quality marks say nothing',
+            [ 'September 2026 in Paris', 'Bufo bufo as prey', 'Roosters in art', 'Quality images of churches' ].every( ( c ) => hit( c ) === null ) );
+        ok( 'a month that names a phenomenon is read', hit( 'October 2024 solar storms in Poland' ) === 'Natural phenomena' );
+        ok( 'a taxon found up the tree is its gallery', hit( 'Carnivora' ) === 'Animals/Mammals/Carnivora' );
+        // Found wrong in the pictures promoted from March to May 2026.
+        ok( 'Münster the city is not a minster; Freiburger Münster is',
+            hit( 'Fernmeldeturm Münster (remote view)' ) === 'Places/Architecture/Towers' && hit( 'Hafen Münster' ) === null &&
+            hit( 'Freiburger Münster' ) === 'Places/Architecture/Religious buildings', hit( 'Hafen Münster' ) );
+        ok( 'chess sets, monstrances and organs are objects',
+            [ 'Chess games', 'Staunton Chess Set', 'Monstrances in North Rhine-Westphalia', 'Stift Herzogenburg pipe organ' ]
+                .every( ( c ) => hit( c ) === 'Objects' ), [ 'Chess games', 'Monstrances in North Rhine-Westphalia' ].map( hit ).join( ', ' ) );
+        ok( 'a favela is a cityscape, an Italian portal an architectural element',
+            hit( 'Slums in Rio de Janeiro' ) === 'Places/Architecture/Cityscapes' && hit( 'Portale di San Giorgio' ) === 'Objects/Architectural elements' );
+        ok( 'Hindu gods are religious art', hit( 'Shiva with tiger skin' ) === 'Non-photographic media/Religion' &&
+            hit( 'Hindu paintings in the Metropolitan Museum of Art' ) === 'Non-photographic media/Religion' );
+        ok( 'the Library of Congress is not a library interior: its cartoons are cartoons',
+            hit( 'French Political Cartoon Collection (Library of Congress)' ) === 'Non-photographic media/People' );
+
+        const ev = ( cats ) => M.fpgEvidence( 'Picture', cats, false );
+        ok( 'inside and looking up', ev( [ 'Interior of Berlin Cathedral', 'Dome of Berlin Cathedral' ] ).ceiling === true &&
+            ev( [ 'Exterior of Berlin Cathedral', 'Berlin Cathedral at night' ] ).inside === false );
+        ok( 'a German altar is inside, Gibraltar is not', ev( [ 'Pfarrkirche Eggenburg - Elisabethaltar' ] ).inside === true &&
+            ev( [ 'Rock of Gibraltar' ] ).inside === false );
+        ok( 'a painting is not a photograph', ev( [ 'Paintings by Edouard Toudouze' ] ).nonPhoto === true );
+        ok( 'a work named after Christ and its maker is a painting, unless sculpture is said',
+            ev( [ 'Christ at the Column by Antonello da Messina (Louvre RF 1992-10)' ] ).nonPhoto === true &&
+            ev( [ 'Saint Longinus by Bernini', 'Marble sculptures in Rome' ] ).nonPhoto === false &&
+            ev( [ 'Christ Church by Christopher Wren' ] ).nonPhoto === false );
+        ok( 'a political cartoon is not a photograph', ev( [ 'French Political Cartoon Collection (Library of Congress)' ] ).nonPhoto === true );
+        const oldOf = ( title, cats ) => M.fpgEvidence( title, cats, false ).old;
+        ok( 'Nadar, Gallica, the Library of Congress, retouching and a decade of the 1800s say old',
+            oldOf( 'Guzman Blanco, Antonio, Gallica, Nadar', [] ) && oldOf( 'Portrait', [ 'Portrait photographs of men by Nadar' ] ) &&
+            oldOf( 'A sure horse LCCN2002695764-restored', [] ) && oldOf( 'Portrait', [ 'Retouched photographs' ] ) &&
+            oldOf( 'Scherzo di Follia - Pierson Castiglione - 1860s', [] ) );
+        ok( 'a building restored, a 1925 car shown in 2024 and 1860s architecture do not',
+            !oldOf( 'Window', [ 'Wooden palace of tsar Alexey (restored)' ] ) && !oldOf( 'Ford Model T 1925 at a 2024 show', [] ) &&
+            !oldOf( 'Town hall', [ '1860s architecture in Germany' ] ) );
+        ok( 'a photograph dated before 1980 is old; a 1950s building is not',
+            ev( [ 'June 1944 in the Battle of Normandy' ] ).old === true && ev( [ 'June 1944 in the Battle of Normandy' ] ).century === '1900s' &&
+            ev( [ '1950s buildings in Kyiv' ] ).old === false );
+        const route = ( p, e ) => M.fpgRoute( p, Object.assign( { inside: false, ceiling: false, nonPhoto: false, old: false, century: '' }, e ) );
+        ok( 'a church seen from inside, and its ceiling',
+            route( 'Places/Architecture/Religious buildings', { inside: true } ) === 'Places/Interiors/Religious buildings' &&
+            route( 'Places/Architecture/Religious buildings', { inside: true, ceiling: true } ) === 'Places/Interiors/Religious buildings/Ceilings' );
+        ok( 'a palace\'s ceiling is an architectural element, its hall an interior',
+            route( 'Places/Architecture/Palaces', { inside: true, ceiling: true } ) === 'Objects/Architectural elements' &&
+            route( 'Places/Architecture/Palaces', { inside: true } ) === 'Places/Interiors' );
+        ok( 'a painting of people or sport goes to people, of a church to religion, of a place to exteriors',
+            route( 'People/Portrait', { nonPhoto: true } ) === 'Non-photographic media/People' &&
+            route( 'Sports', { nonPhoto: true } ) === 'Non-photographic media/People' &&
+            route( 'Places/Architecture/Religious buildings', { nonPhoto: true } ) === 'Non-photographic media/Religion' &&
+            route( 'Places/Natural', { nonPhoto: true } ) === 'Non-photographic media/Exteriors' );
+        ok( 'an old photograph goes to its century, of people to historical people',
+            route( 'Places/Natural', { old: true, century: '1900s' } ) === 'Historical/1900s' &&
+            route( 'People', { old: true, century: '1900s' } ) === 'Historical/People' );
+
+        // Commons as the walk sees it: each category's visible parents.
+        const parents = {
+            "Rosa 'Graham Thomas'": [ 'Rosa cultivars' ],
+            "Cosmos bipinnatus 'Double Click'": [ 'Cosmos bipinnatus' ],
+            'Cosmos bipinnatus': [ 'Cosmos (plant)' ],
+            'Cosmos (plant)': [ 'Asteraceae' ],
+            Asteraceae: [ 'Asterales' ],
+            'Tremarctos ornatus': [ 'Tremarctos' ],
+            Tremarctos: [ 'Ursidae' ],
+            Ursidae: [ 'Carnivora' ],
+            'Front views of the Nike of Samothrace': [ 'Nike of Samothrace' ],
+            // As on Commons: eleven parents above it say sculpture.
+            'Nike of Samothrace': [ 'Hellenistic sculptures', 'Marble sculptures in the Louvre', 'Sculptures of Nike',
+                'Ancient Greek sculptures in the Louvre', 'Sculptures of women in France', 'Winged sculptures',
+                'Sculptures in the Denon Wing', 'Statues of goddesses', 'Sculptures in Paris', 'Ancient Greek sculptures by name',
+                'Sculptures with missing heads' ],
+            'Landing of Nike of Samothrace - Louvre museum (room 703)': [ 'Stair landings', 'Escalier Daru (Louvre)' ],
+            '2026 in Nordland': [ '2026 in Norway', 'Nordland' ],
+            Himmeltindan: [ 'Mountains of Nordland', 'Mountains of Norway' ]
+        };
+        const asked = [];
+        const walkApi = { get: ( q ) => {
+            asked.push( q );
+            if ( q.list === 'allpages' ) {
+                return Promise.resolve( { query: { allpages: pages.map( ( p ) => ( { title: 'Commons:Featured pictures/' + p } ) ) } } );
+            }
+            if ( q.prop === 'categories' ) {
+                return Promise.resolve( { query: { pages: String( q.titles ).split( '|' ).map( ( t ) => {
+                    const name = t.replace( /^Category:/, '' );
+                    return parents[ name ] ? { title: t, categories: parents[ name ].map( ( c ) => ( { title: 'Category:' + c } ) ) } :
+                        { title: t, missing: true };
+                } ) } } );
+            }
+            return Promise.reject( new Error( 'unexpected request' ) );
+        } };
+        const down = { get: () => Promise.reject( new Error( 'offline' ) ) };
+        const offline = await M.suggestFpGallery( 'File:Notre-Dame.jpg', [ 'Churches in Paris' ], icons, down );
+        ok( 'Commons unreadable: the file\'s own categories still say it, and nothing throws',
+            offline === 'Places/Architecture/Religious buildings', offline );
+        const cases = [
+            [ 'a rose in a botanical garden is a rose', "File:Rosa hybrida 'Graham Thomas' in Jardin universitaire Roger-Van den Hende, Quebec.jpg",
+                [ '2022 in Quebec', 'Jardin botanique Roger-Van den Hende', "Rosa 'Graham Thomas'" ], 'Plants/Rosales' ],
+            [ 'a flower found up its taxonomy beats the garden it grows in', 'File:Cosmos bipinnatus in Jardin universitaire Roger-Van den Hende, Quebec.jpg',
+                [ "Cosmos bipinnatus 'Double Click'", 'Flowers of Quebec', 'Jardin botanique Roger-Van den Hende' ], 'Plants/Asterales' ],
+            [ 'a bear in a zoo is a carnivore', 'File:Tremarctos ornatus in Jardim Zoológico de Curitiba.jpg',
+                [ 'Jardim Zoológico de Curitiba', 'Tremarctos ornatus' ], 'Animals/Mammals/Carnivora' ],
+            [ 'a statue on a stair landing is a sculpture when its parents agree', 'File:Nike of Samothrace, Paris, Louvre.jpg',
+                [ 'Front views of the Nike of Samothrace', 'Landing of Nike of Samothrace - Louvre museum (room 703)' ], 'Objects/Sculptures' ],
+            [ 'a church interior is one', 'File:Photographs of Église Saint-Thomas-d\'Aquin, Québec, Canada 08.jpg',
+                [ 'February 2021 in Quebec City', 'Interior of Église Saint-Thomas-d\'Aquin (Québec)' ], 'Places/Interiors/Religious buildings' ],
+            [ 'a cathedral\'s dome from inside is a ceiling', 'File:Catedral, Berlín, Alemania, 2026-05-02, DD 16-18 HDR.jpg',
+                [ 'Dome of Berlin Cathedral', 'Interior of Berlin Cathedral' ], 'Places/Interiors/Religious buildings/Ceilings' ],
+            [ 'a mountain goes to its country\'s page', 'File:Himmeltindan from Smoerdalskammen (3).jpg',
+                [ '2026 in Nordland', 'Himmeltindan' ], 'Places/Natural/Norway' ],
+            [ 'a telephone in a garden is an object: the file name says so', 'File:Telephone_in_the_Botanical_Garden_of_Sao_Paulo.jpg',
+                [ 'Jardim Botânico de São Paulo', 'Orelhões in São Paulo (city)' ], 'Objects' ],
+            [ 'trees named six times do not outvote the cemetery', 'File:Dülmen, Mühlenwegfriedhof -- 2012 -- 8083.jpg',
+                [ 'Cemeteries in Germany photographed in 2012', 'Mühlenweg-Friedhof (Dülmen)', 'Trees in Dülmen-Mitte', 'Trees in cemeteries',
+                    'Trees in summer in Dülmen', 'Trees with blue sky background', 'Trees in North Rhine-Westphalia in September 2012',
+                    'Trees in summer 2012 in North Rhine-Westphalia' ], 'Places/Cemeteries' ],
+            [ 'black and white photographs go to their gallery', 'File:Zeedijk bij Koehool. 27-07-2026. (d.j.b.) 04.jpg',
+                [ 'Black and white photographs of Friesland', 'Black and white photographs of clouds',
+                    'Black and white photographs of landscapes in the Netherlands', 'Wadden Sea' ], 'Photo techniques/Black and White' ],
+            [ 'a painting of women is a painting of people', 'File:Fleurs d\'automne - Edouard Toudouze.jpg',
+                [ 'Paintings by Edouard Toudouze', 'Portrait paintings of women' ], 'Non-photographic media/People' ],
+            [ 'an old photograph is historical', 'File:2nd Infantry Division, Omaha Beach, June 1944.jpg',
+                [ 'June 1944 in the Battle of Normandy', 'Beaches of Normandy' ], 'Historical/1900s' ],
+            [ 'a locomotive named Pendennis Castle is a rail vehicle', 'File:At Didcot Railway Centre 2024 060 - Pendennis Castle.jpg',
+                [ 'GWR 4073 Class 4079 Pendennis Castle at Didcot Railway Centre' ], 'Objects/Vehicles/Rail vehicles' ],
+            [ 'a Dassault Falcon is an aircraft', 'File:Dassault Falcon 2000S EASY II.jpg',
+                [ 'Dassault Falcon 2000 in 2026', 'OY-SWO (aircraft)' ], 'Objects/Vehicles/Air transport' ],
+            [ 'nothing said, nothing filled in', 'File:IMG_0001.jpg', [ 'Kenzhekol2' ], null ],
+            // The user's own pictures promoted from March to May 2026.
+            [ 'a painting of Christ at the column is religious art, not a column', 'File:Christ at the Column by Antonello da Messina (Louvre RF 1992-10).jpg',
+                [ 'Christ at the Column by Antonello da Messina (Louvre RF 1992-10)' ], 'Non-photographic media/Religion' ],
+            [ 'chess pieces are objects, not sport', 'File:Chess game Staunton No. 6 perfil view 8.jpg',
+                [ 'Chess games', 'Chess pieces', 'Chess sets', 'Chess starting position', 'Chessboards', 'Focus stacked image', 'Staunton Chess Set' ], 'Objects' ],
+            [ 'a woman praying in a church is a person', 'File:Praying woman in Evangel Pentecostal Church Quebec City, Canada.jpg', [], 'People' ],
+            [ 'a favela is a cityscape', 'File:Rocinha, Rio de Janeiro Project.jpg', [ '2024 in Rio de Janeiro', 'Rocinha', 'Slums in Rio de Janeiro' ],
+                'Places/Architecture/Cityscapes' ],
+            [ 'a painting of Krishna is religious art', 'File:Anonymous - Krishna and the Gopis Take Shelter from the Rain - 1991.94 - Metropolitan Museum of Art.jpg',
+                [ 'Hindu paintings in the Metropolitan Museum of Art', 'Paintings of Krishna and the Gopis', 'Rajput paintings in the Metropolitan Museum of Art' ],
+                'Non-photographic media/Religion' ],
+            [ 'a portrait by Nadar is historical', 'File:Guzman Blanco, Antonio, Gallica, Nadar.jpg',
+                [ 'Antonio Guzmán Blanco', 'Portrait photographs of men by Nadar', 'Retouched photographs' ], 'Historical/People' ]
+        ];
+        for ( const c of cases ) {
+            const got = await M.suggestFpGallery( c[ 1 ], c[ 2 ], icons, walkApi );
+            ok( c[ 0 ], got === c[ 3 ], got + ' != ' + c[ 3 ] );
+        }
+        ok( 'it only reads: the gallery list and categories\' parents',
+            asked.every( ( q ) => q.action === 'query' && ( q.list === 'allpages' || q.prop === 'categories' ) ) &&
+            asked.filter( ( q ) => q.list === 'allpages' ).every( ( q ) => q.apfilterredir === 'nonredirects' ) );
+        ok( 'the gallery list is read once a session', asked.filter( ( q ) => q.list === 'allpages' ).length === 1,
+            asked.filter( ( q ) => q.list === 'allpages' ).length );
+
+        const known = Object.keys( index.pages );
+        ok( 'the autocomplete offers galleries that start with what was typed, then those with a part that does',
+            M.matchGalleryPaths( known, 'places/a' ).join( '|' ) === 'Places/Architecture|Places/Architecture/Cityscapes|' +
+            'Places/Architecture/Exteriors|Places/Architecture/Religious buildings' &&
+            M.matchGalleryPaths( known, 'Rosales' ).join( '|' ) === 'Plants/Rosales' &&
+            M.matchGalleryPaths( known, 'buildings' ).length === 3 &&
+            M.matchGalleryPaths( known, 'buildings' ).every( ( p ) => / buildings/.test( p ) ),
+            M.matchGalleryPaths( known, 'places/a' ).join( '|' ) );
+        ok( 'ten at most, and nothing for nothing typed', M.matchGalleryPaths( known, 'p' ).length === 10 &&
+            M.matchGalleryPaths( known, '  ' ).length === 0 );
+
+        // The weights, on categories as fpgWalk gives them.
+        const pick = ( title, origins ) => M.pickFpGallery( title, [], { origins: origins, names: {} }, index );
+        const gardenAbove = { hits: [ { path: 'Places/Gardens', generic: false } ], depth: 3, key: 'gardens' };
+        ok( 'the file name\'s subject counts twice what comes after it',
+            pick( 'File:Sculpture in a park.jpg', [ gardenAbove ] ) === 'Objects/Sculptures',
+            pick( 'File:Sculpture in a park.jpg', [ gardenAbove ] ) );
+        const rose = { hits: [ { path: 'Plants/Rosales', generic: false, living: true, taxon: true } ], depth: 2, key: 'rosa' };
+        const garden = { hits: [ { path: 'Places/Gardens', generic: false } ], depth: 0, key: 'jardin botanique' };
+        const parkAbove = { hits: [ { path: 'Places/Gardens', generic: true } ], depth: 1, key: 'parks' };
+        ok( 'a plant in a garden is the plant, though the garden is named more',
+            pick( 'File:IMG 1.jpg', [ rose, garden, parkAbove ] ) === 'Plants/Rosales', pick( 'File:IMG 1.jpg', [ rose, garden, parkAbove ] ) );
+        ok( 'and the garden is the garden when no plant is named',
+            pick( 'File:IMG 1.jpg', [ garden, parkAbove ] ) === 'Places/Gardens' );
+    }
+    {
+        // The gallery field's suggestions, as the user types. Commons' own
+        // prefix search offers the redirects too ("Objects/Rocks and
+        // Minerals" beside "Objects/Rocks and minerals"); the field offers
+        // the gallery pages.
+        console.log( 'FP gallery field: suggestions as the user types' );
+        const galleries = [ 'Objects', 'Objects/Rocks and minerals', 'Objects/Sculptures', 'Plants', 'Plants/Rosales', 'Places',
+            'Places/Gardens', 'Places/Architecture', 'Places/Architecture/Religious buildings' ];
+        const template = galleries.map( ( p ) => '* [[File:Icon.jpg|20px]] [[Commons:Featured pictures/' + p + '|' + p + ']]' ).join( '\n' );
+        const redirect = 'Commons:Featured pictures/Objects/Rocks and Minerals';
+        function fieldApi( asked, templateReadable ) {
+            return { get: ( q ) => {
+                asked.push( q );
+                if ( q.titles === 'Template:Commons FP galleries' ) {
+                    return templateReadable ? Promise.resolve( { query: { pages: [ { revisions: [ { slots: { main: { content: template } } } ] } ] } } ) :
+                        Promise.reject( new Error( 'offline' ) );
+                }
+                if ( q.list === 'allpages' ) {
+                    const all = galleries.map( ( p ) => 'Commons:Featured pictures/' + p ).concat( q.apfilterredir === 'nonredirects' ? [] : [ redirect ] );
+                    return Promise.resolve( { query: { allpages: all.map( ( t ) => ( { title: t } ) ) } } );
+                }
+                if ( q.list === 'prefixsearch' ) {
+                    // As Commons answers it: a jQuery promise, redirects in.
+                    const typed = q.pssearch.toLowerCase();
+                    const res = { query: { prefixsearch: galleries.map( ( p ) => 'Commons:Featured pictures/' + p ).concat( [ redirect,
+                        'Commons:Featured pictures/Places/Panoramas/File:Tillenberg.jpg' ] ).filter( ( t ) => t.toLowerCase().indexOf( typed ) === 0 )
+                        .map( ( t ) => ( { title: t } ) ) } };
+                    const jq = { done: ( f ) => { f( res ); return jq; }, fail: () => jq };
+                    return jq;
+                }
+                return Promise.reject( new Error( 'unexpected request' ) );
+            } };
+        }
+        function field() {
+            const on = {};
+            const input = { value: '', addEventListener: ( t, f ) => { on[ t ] = f; }, focus() {}, dispatchEvent() {} };
+            const list = { hidden: true, items: [], appendChild: ( c ) => { list.items.push( c ); } };
+            Object.defineProperty( list, 'innerHTML', { get: () => '', set: () => { list.items = []; } } );
+            return {
+                input, list,
+                type: async ( text ) => {
+                    input.value = text;
+                    on.input();
+                    await new Promise( ( r ) => setTimeout( r, 260 ) );
+                    return list.hidden ? [] : list.items.map( ( i ) => String( i.innerHTML ).replace( /<[^>]+>/g, '' ) );
+                }
+            };
+        }
+        const asked = [];
+        const A = freshModule();
+        const f = field();
+        A.setupGalleryAutocomplete( f.input, f.list, fieldApi( asked, true ) );
+        const rocks = await f.type( 'Objects/Rocks' );
+        ok( 'a gallery is offered once, never its redirect', rocks.join( '|' ) === 'Objects/Rocks and minerals', rocks.join( '|' ) );
+        const rosales = await f.type( 'Rosales' );
+        ok( 'a gallery is found by its last part', rosales.join( '|' ) === 'Plants/Rosales', rosales.join( '|' ) );
+        const pl = await f.type( 'Places/' );
+        ok( 'the galleries below what was typed, in order', pl.join( '|' ) === 'Places/Architecture|Places/Architecture/Religious buildings|Places/Gardens',
+            pl.join( '|' ) );
+        ok( 'the galleries are read once, and Commons\' prefix search is not asked',
+            asked.filter( ( q ) => q.titles === 'Template:Commons FP galleries' ).length === 1 &&
+            asked.filter( ( q ) => q.list === 'allpages' ).length === 1 && !asked.some( ( q ) => q.list === 'prefixsearch' ) );
+        const asked2 = [];
+        const B = freshModule();
+        const g = field();
+        B.setupGalleryAutocomplete( g.input, g.list, fieldApi( asked2, false ) );
+        const fallback = await g.type( 'Places/' );
+        ok( 'galleries unreadable: Commons\' prefix search still suggests, file-named pages left out',
+            asked2.some( ( q ) => q.list === 'prefixsearch' ) &&
+            fallback.join( '|' ) === 'Places/Gardens|Places/Architecture|Places/Architecture/Religious buildings', fallback.join( '|' ) );
     }
     console.log( '\n' + ( fail === 0 ? '✅ ALL PASS' : '❌ FAIL' ) + ', ' + pass + ' passed, ' + fail + ' failed' );
     process.exit( fail ? 1 : 0 );

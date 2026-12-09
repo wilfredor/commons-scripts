@@ -412,69 +412,6 @@
         return lastUser || '';
     }
 
-    var FP_GALLERY_RULES = [
-        // ── Animalia (most specific subcategories first) ────────────────
-        { re: /\b(birds?|aves|owls?|raptors?|eagles?|hawks?|parrots?|songbirds?|hummingbirds?|finches?|waterfowl|seabirds?)\b/i, gallery: 'Animals/Birds' },
-        { re: /\b(mammals?|cetaceans?|whales?|dolphins?|seals?|primates?|cats?|dogs?|wolves|bears?|rodents?|bats?|deer|elephants?|horses?)\b/i, gallery: 'Animals/Mammals' },
-        { re: /\b(reptiles?|snakes?|lizards?|turtles?|tortoises?|crocodiles?|alligators?)\b/i, gallery: 'Animals/Reptiles' },
-        { re: /\b(amphibians?|frogs?|toads?|salamanders?|newts?)\b/i, gallery: 'Animals/Amphibians' },
-        { re: /\b(fish(?:es)?|sharks?|rays|seahorses?|eels?|cichlids?)\b/i, gallery: 'Animals/Fish' },
-        { re: /\b(insects?|butterflies|moths?|beetles?|bees?|wasps?|ants?|dragonflies|spiders?|arachnids?|crustaceans?|crabs?|lobsters?|shrimps?)\b/i, gallery: 'Animals/Arthropods' },
-        { re: /\b(molluscs?|mollusks?|cephalopods?|octopu(?:s|ses)|squids?|cuttlefish|snails?|nudibranchs?|jellyfish|cnidarians?|corals?|sea anemones?)\b/i, gallery: 'Animals' },
-        { re: /\b(animals?|fauna|wildlife|zoo|aquarium)\b/i, gallery: 'Animals' },
-        // ── Plants / Mycology ───────────────────────────────────────────
-        { re: /\b(fungi|mushrooms?|lichens?|slime molds?)\b/i, gallery: 'Fungi' },
-        { re: /\b(plants?|flowers?|trees?|shrubs?|herbs?|grasses|ferns?|mosses?|botanic|botanical|orchids?|cacti|cactus|rosaceae|asteraceae|orchidaceae|fabaceae|family\s*:?\s*[A-Z][a-z]+aceae)\b/i, gallery: 'Plants' },
-        // ── Places: split by sub-type, then country fall-back ───────────
-        { re: /\b(aerial photographs?|aerial views?|aerial photography|from (?:above|the air)|drone (?:photos?|shots?|views?))\b/i, gallery: 'Places/Satellite images' },
-        { re: /\b(astronomy|astrophotography|nebulae|galaxies|star fields?|milky way|aurorae?|aurora borealis|aurora australis|moon|lunar|solar eclipses?|planets?)\b/i, gallery: 'Astronomy' },
-        { re: /\b(churches?|cathedrals?|basilicas?|mosques?|synagogues?|temples?|monasteries|abbeys|chapels?)\b/i, gallery: 'Places/Architecture/Religious buildings' },
-        { re: /\b(castles?|chateaux?|fortresses?|palaces?|fortifications?)\b/i, gallery: 'Places/Architecture/Castles and fortifications' },
-        { re: /\b(bridges?|viaducts?|aqueducts?)\b/i, gallery: 'Places/Architecture/Bridges' },
-        { re: /\b(skylines?|cityscapes?|urban (?:landscapes?|scenes?))\b/i, gallery: 'Places/Architecture/Cityscapes' },
-        { re: /\b(interiors?|inside (?:of |the )?(?:church|cathedral|building|hall|museum)|ceiling|nave|halls?|libraries?)\b/i, gallery: 'Places/Interiors' },
-        { re: /\b(buildings?|architecture|towers?|skyscrapers?|stadiums?|villas?|houses?|monuments?|memorials?)\b/i, gallery: 'Places/Architecture/Exteriors' },
-        { re: /\b(mountains?|peaks?|valleys?|canyons?|cliffs?|gorges?|fjords?|glaciers?|volcanoes?|caves?|deserts?|dunes?|geological|geology)\b/i, gallery: 'Places/Natural' },
-        { re: /\b(forests?|jungles?|woodlands?|meadows?|prairies?|wetlands?|swamps?|tundras?|rainforests?)\b/i, gallery: 'Places/Natural' },
-        { re: /\b(beaches?|coast(?:s|al|line)?|seas?|oceans?|lakes?|rivers?|waterfalls?|estuaries|islands?|atolls?)\b/i, gallery: 'Places/Natural' },
-        { re: /\b(parks?|gardens?|national parks?|protected areas?|landscape photography|landscapes?|scenery)\b/i, gallery: 'Places/Natural' },
-        // ── People / Activities ─────────────────────────────────────────
-        { re: /\b(portraits?|headshots?|self[- ]?portraits?|selfies?)\b/i, gallery: 'People/Portrait' },
-        { re: /\b(sports?|athletes?|football|soccer|basketball|tennis|cycling|skiing|surfing|swimming|olympic|olympics?|marathon|races?)\b/i, gallery: 'Sports' },
-        { re: /\b(dancers?|dancing|ballet|theatre|theater|opera|performers?|performance|musicians?|orchestras?|concerts?|festivals?|carnivals?|parades?)\b/i, gallery: 'People/Work' },
-        { re: /\b(weddings?|ceremonies|religious ceremonies|funerals?|rites?|protests?|demonstrations?|crowds?)\b/i, gallery: 'People/Work' },
-        { re: /\b(people|persons?|human(?:s|ity)?|crowds?|workers?|professions?|activities)\b/i, gallery: 'People' },
-        // ── Objects ──────────────────────────────────────────────────────
-        { re: /\b(aircraft|airplanes?|helicopters?|gliders?|jets?|airliners?|warplanes?)\b/i, gallery: 'Objects/Vehicles/Air transport' },
-        { re: /\b(cars?|automobiles?|trucks?|buses|motorcycles|vehicles?|locomotives?|trains?|railways?|trams|metros?)\b/i, gallery: 'Objects/Vehicles/Land vehicles' },
-        { re: /\b(ships?|boats?|vessels?|sailing|yachts?|submarines?|maritime)\b/i, gallery: 'Objects/Vehicles/Water transport' },
-        { re: /\b(food|foods?|cuisine|dishes|meals?|beverages?|fruits?|vegetables?|baking|cooking)\b/i, gallery: 'Food and drink' },
-        { re: /\b(weapons?|firearms?|guns?|rifles?|swords?|knives|cannons?|missiles?)\b/i, gallery: 'Objects' },
-        { re: /\b(coins?|stamps?|currencies|banknotes?|medals?|jewell?ery|watches?)\b/i, gallery: 'Objects/Monetary items' },
-        { re: /\b(tools?|machinery|instruments?|electronics|computers?|cameras?|telescopes?)\b/i, gallery: 'Objects' },
-        { re: /\b(toys?|dolls?|games?|board games?|musical instruments?)\b/i, gallery: 'Objects' },
-        { re: /\b(textiles?|clothing|costumes?|fashion|jewell?ery|crafts?)\b/i, gallery: 'Objects' },
-        // ── Historical / Non-photographic ───────────────────────────────
-        { re: /\b(paintings?|portraits|frescoes?|murals?)\b/i, gallery: 'Non-photographic media/Others' },
-        { re: /\b(drawings?|sketches|illustrations?|engravings?|lithographs?|etchings?|prints?|woodcuts?)\b/i, gallery: 'Non-photographic media/Printed' },
-        { re: /\b(sculptures?|statues?|reliefs?)\b/i, gallery: 'Objects/Sculptures' },
-        { re: /\b(maps?|cartography|atlas(?:es)?|charts?)\b/i, gallery: 'Non-photographic media/Maps' },
-        { re: /\b(diagrams?|schematics?|charts?|graphs?|flowcharts?)\b/i, gallery: 'Non-photographic media/Science' },
-        { re: /\b(coats? of arms|heraldry|flags?|emblems?|logos?)\b/i, gallery: 'Non-photographic media/Others' },
-        { re: /\b(historical (?:photos?|images?)|19th[- ]century|18th[- ]century|17th[- ]century|daguerreotypes?|pre[- ]?1900)\b/i, gallery: 'Historical' },
-        // ── Microscopy ──────────────────────────────────────────────────
-        { re: /\b(microscopy|microscope|micrograph|electron microscopy|sem image|tem image|x[- ]ray|crystallography|histology)\b/i, gallery: 'Non-photographic media/Science' }
-    ];
-
-    function suggestGallery( cats, wt ) {
-        if ( !cats || !cats.length ) return null;
-        var joined = cats.join( ' · ' );
-        for ( var i = 0; i < FP_GALLERY_RULES.length; i++ ) {
-            if ( FP_GALLERY_RULES[ i ].re.test( joined ) ) return FP_GALLERY_RULES[ i ].gallery;
-        }
-        return null;
-    }
-
     // ─── Shared infrastructure (QIC/VIC + light readiness) ──────────────────
 
     // Lightweight, self-contained readiness checks for the FP nominate dialog.
@@ -1274,12 +1211,9 @@
             authorParsed = results[ 2 ];
             var iconMap = results[ 3 ];
             var needsNotify = originalUploader && originalUploader !== user;
-            // Smart suggestion: walks category tree up to 2 hops looking for
-            // any path leaf name that matches a known FP gallery. Falls back
-            // to the rule-based suggestGallery() heuristic when no taxonomy
-            // match lands.
-            return smartSuggestGallery( cats, iconMap, api ).then( function ( smart ) {
-                var suggested = smart || suggestGallery( cats, '' );
+            // The gallery the categories and the file name point to
+            // (suggestFpGallery), or none.
+            return suggestFpGallery( filePageName, cats, iconMap, api ).then( function ( suggested ) {
                 // Only pre-fill when the suggested gallery actually exists on
                 // Commons, avoids the embarrassment of pre-filling a
                 // redlinked path that the user would then have to debug.
@@ -1537,7 +1471,7 @@
     }
 
     // Topical categories of the file (excluding hidden meta cats). Used by
-    // the nomination dialog to pre-suggest a gallery via suggestGallery().
+    // the nomination dialog to pre-suggest a gallery via suggestFpGallery().
     function fetchTopicalCategories( filePageName, api ) {
         return api.get( {
             action: 'query', titles: filePageName,
@@ -1887,15 +1821,35 @@
         }
     }
 
-    // Live prefix-search against Commons:Featured pictures/* subpages so the
-    // Gallery field autocompletes to a real, existing target instead of a
-    // redlinked guess. Strips the "Commons:Featured pictures/" prefix when
-    // inserting the result (the script always adds it back at submit time).
+    // The galleries offered for what was typed: those whose path starts with
+    // it, then those with a part or word that does ("Rosales" finds
+    // Plants/Rosales), case aside; ten at most.
+    function matchGalleryPaths( paths, typed ) {
+        var q = String( typed || '' ).trim().toLowerCase();
+        if ( !q ) return [];
+        var first = [], then = [];
+        ( paths || [] ).slice().sort().forEach( function ( p ) {
+            var lower = p.toLowerCase();
+            if ( lower.indexOf( q ) === 0 ) {
+                first.push( p );
+            } else if ( lower.indexOf( '/' + q ) >= 0 || lower.indexOf( ' ' + q ) >= 0 ) {
+                then.push( p );
+            }
+        } );
+        return first.concat( then ).slice( 0, 10 );
+    }
+
+    // Suggestions for the Gallery field, so that it autocompletes to a real,
+    // existing gallery instead of a redlinked guess: the gallery pages
+    // (matchGalleryPaths), or Commons' prefix search when they cannot be
+    // read. Strips the "Commons:Featured pictures/" prefix when inserting
+    // the result (the script always adds it back at submit time).
     function setupGalleryAutocomplete( input, dropdown, api ) {
         var debounceTimer = null;
         var lastQuery = '';
         var activeIdx = -1;
         var currentResults = [];
+        var galleryPaths = null;
 
         function GALLERY_PREFIX() { return 'Commons:Featured pictures/'; }
 
@@ -1956,6 +1910,28 @@
             if ( !q ) { close(); return; }
             if ( q === lastQuery ) return;
             lastQuery = q;
+            // The galleries themselves, read once a session without their
+            // redirects (fpgIndex): Commons' prefix search offers a
+            // redirect's name ("Objects/Rocks and Minerals") in place of the
+            // gallery it leads to. Its search is still there if they cannot
+            // be read.
+            if ( !galleryPaths ) {
+                galleryPaths = Promise.all( [ loadFpgIconMap( api ), loadFpgPages( api ) ] ).then( function ( r ) {
+                    return Object.keys( fpgIndex( r[ 0 ], r[ 1 ] ).pages );
+                } ).catch( function () { return []; } );
+            }
+            galleryPaths.then( function ( known ) {
+                if ( q !== lastQuery ) return; // a newer query has been issued
+                if ( known.length ) {
+                    render( matchGalleryPaths( known, q ), q );
+                } else {
+                    galleryPaths = null;
+                    prefixSearch( q );
+                }
+            } );
+        }
+
+        function prefixSearch( q ) {
             api.get( {
                 action: 'query',
                 list: 'prefixsearch',
@@ -2257,145 +2233,796 @@
         } );
     }
 
-    // Smart pre-selection of the FP gallery that best matches the file. Walks
-    // the file\'s topical categories up to two hops looking for any segment
-    // that matches a known FP gallery leaf name (e.g., file in [[Category:
-    // Felis catus]] → parent has "Felidae" → grandparent has "Carnivora",
-    // which matches the gallery "Animals/Mammals/Carnivora"). Falls back to
-    // null when nothing in two hops matches, caller can then drop to the
-    // rule-based suggestGallery() heuristic.
-    function smartSuggestGallery( catNames, iconMap, api ) {
-        if ( !iconMap || !catNames || !catNames.length ) return Promise.resolve( null );
-        // Build leaf-name → full path index. Each iconMap key is a real FP
-        // gallery path (e.g. "Animals/Mammals/Carnivora"); we key by the last
-        // segment. When a leaf name exists under several tops (e.g. "People" is
-        // both the top-level "People" gallery AND "Non-photographic
-        // media/People") prefer the SHALLOWEST, most general path, the safe
-        // guess. Preferring the deepest path used to send a portrait photo to
-        // "Non-photographic media/People". Unique leaves (Carnivora,
-        // Passeriformes, Cityscapes…) resolve the same either way.
-        var leafIndex = {};
-        var pathSet = {};
-        var pathDepth = function ( p ) { return p.split( '/' ).length; };
-        Object.keys( iconMap ).forEach( function ( path ) {
-            pathSet[ path ] = true;
-            var leaf = path.split( '/' ).pop();
-            var prev = leafIndex[ leaf ];
-            if ( !prev || pathDepth( path ) < pathDepth( prev ) ||
-                ( pathDepth( path ) === pathDepth( prev ) && path.length < prev.length ) ) {
-                leafIndex[ leaf ] = path;
-            }
-        } );
-        // Pre-build a normalised-leaf index so contains-match doesn\'t cost a
-        // full scan per category.
-        var leafLowerIndex = {};
-        Object.keys( leafIndex ).forEach( function ( leaf ) {
-            leafLowerIndex[ leaf.toLowerCase() ] = leafIndex[ leaf ];
-        } );
-        // Candidate name variants generated from a category title. Includes
-        // common Commons category patterns:
-        //   "Paintings by Leonardo da Vinci"  → "Paintings"
-        //   "Mammals of Africa"               → "Mammals"
-        //   "Birds in flight"                 → "Birds"
-        //   "Plants from Spain"               → "Plants"
-        //   "Featured photographs of Carnivora" → "Carnivora"
-        function variantsOf( name ) {
-            var out = [];
-            function push( s ) { s = ( s || '' ).trim(); if ( s ) out.push( s ); }
-            push( name );
-            push( name.toLowerCase() );
-            push( name.replace( /s$/, '' ) );
-            push( name.replace( /\s+(?:photographs|pictures|photos|images)$/i, '' ) );
-            // Strip common trailing phrases that wrap a leaf with provenance.
-            var stripped = name.replace( /\s+(?:by|of|from|in|on|at)\s+.+$/i, '' );
-            if ( stripped !== name ) push( stripped );
-            // Strip common leading qualifiers.
-            var unprefixed = name.replace( /^(?:Featured |Quality |Valued |Historical |Modern )/i, '' );
-            if ( unprefixed !== name ) push( unprefixed );
-            // Combine both prefixes / suffixes.
-            var both = unprefixed.replace( /\s+(?:by|of|from|in|on|at)\s+.+$/i, '' );
-            if ( both !== unprefixed && both !== name ) push( both );
-            return out;
-        }
-        function tryMatch( cats ) {
-            // Pass 1: exact leaf match using any variant.
-            for ( var i = 0; i < cats.length; i++ ) {
-                var c = cats[ i ];
-                var vs = variantsOf( c );
-                for ( var j = 0; j < vs.length; j++ ) {
-                    var hit = leafIndex[ vs[ j ] ] || leafLowerIndex[ vs[ j ].toLowerCase() ];
-                    if ( hit ) return hit;
-                }
-            }
-            // Pass 2: substring match, pick the longest leaf name that
-            // appears as a word inside the category. Bounded to leaves ≥ 5
-            // chars so short noun matches ("Art", "Sea") don\'t fire on
-            // unrelated cats. Picks the longest match if many fit.
-            var bestHit = null;
-            var bestLen = 0;
-            for ( var k = 0; k < cats.length; k++ ) {
-                var lcCat = ( ' ' + cats[ k ].toLowerCase() + ' ' );
-                Object.keys( leafLowerIndex ).forEach( function ( leaf ) {
-                    if ( leaf.length < 5 ) return;
-                    var re = new RegExp( '\\b' + leaf.replace( /[.*+?^${}()|[\]\\]/g, '\\$&' ) + '\\b' );
-                    if ( re.test( lcCat ) && leaf.length > bestLen ) {
-                        bestHit = leafLowerIndex[ leaf ];
-                        bestLen = leaf.length;
+    // ─── The gallery the nomination dialog offers ───────────────────────────
+    //
+    // Measured on 2026-12-09 against the 524 pictures promoted from September
+    // to November 2026: the gallery the dialog used to fill in was the right
+    // one, or one above it, for half of them and a wrong one for 45%. Two
+    // causes made most of the wrong ones. When the file's own categories
+    // named no gallery, it climbed up to three levels of parent categories
+    // and took the first gallery name found anywhere in them, where general
+    // words wait ("Objects" in "Deep-sky objects", "People", "Transport").
+    // And of two galleries with one name it took the shorter path, so every
+    // church went to Places/Interiors/Religious buildings and a façade to
+    // Non-photographic media/Exteriors.
+    //
+    // Now each of the file's categories says what it is about (its subject:
+    // "Churches in Paris" is about churches), and so does the file name; a
+    // category that names nothing is followed up to its parents, whose word
+    // counts for less the higher it is found. The picture's own clues then
+    // settle inside or outside, photograph or painting, and the area with
+    // the most said for it wins. A living thing's line is followed up to its
+    // order, as the old walk did, and a gallery with a page for the country
+    // or family the categories name is given as that page.
+    //
+    // The right gallery or one above it, then and now: for those 524, 49%
+    // then and 78% now, a wrong one 45% then and 19% now. For the 499
+    // promoted from June to August 2026, 54% and 78%, wrong 37% and 18%;
+    // their failures were looked at for the last rules. For the 448 promoted
+    // from March to May 2026, which no rule had been written against, 52%
+    // and 69%, wrong 42% and 28%. The few rules then added for what those
+    // showed wrong (Münster the city, chess sets, the Library of Congress's
+    // cartoons, a painting named with its maker) made it 73% and 24%.
+
+    // Text as the word lists below read it: lower case, without accents,
+    // every run of other characters made one space, and a space at each end,
+    // so that " word " is a whole word.
+    var FPG_LETTERS = { 'ß': 'ss', 'ø': 'o', 'æ': 'ae', 'œ': 'oe', 'ł': 'l', 'đ': 'd', 'ı': 'i', 'þ': 'th', 'ð': 'd' };
+    function fpgFold( s ) {
+        s = String( s || '' ).toLowerCase().replace( /[ßøæœłđıþð]/g, function ( c ) { return FPG_LETTERS[ c ]; } );
+        if ( s.normalize ) s = s.normalize( 'NFD' ).replace( /[\u0300-\u036f]/g, '' );
+        return ' ' + s.replace( /[^a-z0-9\u0400-\u04ff]+/g, ' ' ).trim() + ' ';
+    }
+
+    // Which words name which gallery. A category's subject is read against
+    // them, the word nearest its end deciding, as English names the thing
+    // last ("Granite sculptures" are sculptures, a "Capitoline temple" a
+    // temple); the file name is read for all of them. The words of other
+    // languages are there mostly for file names. Flags:
+    //   g  a general word, worth half: "buildings" or "landscapes" beside a
+    //      word naming the kind of building or landscape;
+    //   n  paintings, drawings, maps and the like: counted only when the
+    //      picture is one;
+    //   o  old photographs.
+    var FPG_LIVING_RE = /^(?:Animals|Plants|Fungi|Other lifeforms)(?:\/|$)/;
+    var FPG_RULES = [
+        // Places
+        [ 'Places/Architecture/Religious buildings', 'churche?s?|chapels?|cathedrals?|basilicas?|mosques?|masjids?|synagogues?|temples?|monaster(?:y|ies)|abbeys?|prior(?:y|ies)|convents?|minsters?|shrines?|pagodas?|stupas?|gompas?|gurdwaras?|mandirs?|mausole(?:um|ums|a)|imamzadehs?|zaouias?|zawiyas?|kirk|kerke?n?|kirke|kyrka|[a-z]*kirchen?|[a-z]*kapellen?|dom|duomo|[a-z]+er munster|munster (?:st|sankt|unserer)|eglises?|chapelles?|cathedrales?|basiliques?|abbayes?|mosquees?|iglesias?|capillas?|catedral(?:es)?|mezquitas?|monasterios?|chiesa|chiese|cappell[ae]|cattedrale|abbazia|monastero|moschea|igrejas?|capelas?|mosteiros?|kosciol|kostel|klasztor|klooster|kloster|crkva|црква|цркви|церковь|церкви|храм|собор|манастир|монастырь|мечеть|джамия|camii|houses? of worship|places? of worship|bell towers?|belfr(?:y|ies)|campaniles?|minarets?|cloisters?' ],
+        [ 'Places/Architecture/Castles and fortifications', 'manege militaire|armou?r(?:y|ies)|arsenals?|barracks|kasernen?|casernes?|castles?|fortress(?:es)?|forts?|fortifications?|citadels?|city walls?|town walls?|defensive walls?|ramparts?|bastions?|strongholds?|kasbahs?|alcazabas?|alcazars?|ksars?|burg|burgen|burgruinen?|festungs?|festungen|kastells?|zitadellen?|chateau|chateaux|castillos?|castell|castello|castelli|castelo|fortalezas?|zamek|zamki|hrad|hrady|kremlin|крепость|крепост|замок|hadrian s wall|great wall' ],
+        [ 'Places/Architecture/Palaces', 'palaces?|palais|palacios?|palazz[oi]|palast|palaste|residenz|residencia|дворец|дворцы|sarays?|sarayi' ],
+        [ 'Places/Architecture/Palaces', 'schloss|schlosser', 'g' ],
+        [ 'Places/Architecture/Bridges', 'bridges?|viaducts?|aqueducts?|footbridges?|[a-z]*brucken?|ponts?|puentes?|ponti|ponte|мост|мосты|kopru|koprusu' ],
+        [ 'Places/Architecture/Towers', 'towers?|[a-z]*turme?|torres?|lighthouses?|leuchtturme?|phares?|faros?|vuurtorens?|башня|башни|kulesi' ],
+        [ 'Places/Architecture/Cityscapes', 'cityscapes?|skylines?|townscapes?|old towns?|old city|historic (?:centre|center|district|quarter)s?|city (?:centre|center)s?|downtown|streets?|strassen?|gassen?|rues?|calles?|ruas?|alleys?|alleyways?|squares?|plazas?|piazzas?|rooftops?|roofscapes?|urban landscapes?|street scenes?|slums?|favelas?|shanty ?towns?|informal settlements?' ],
+        [ 'Places/Architecture/Exteriors', 'houses?|villas?|mansions?|manors?|manor houses?|city halls?|town halls?|[a-z]*haus|[a-z]*hauser|pavilions?|cenotaphs?|obelisks?|maisons?|casas?|cottages?|farmhouses?|barns?|windmills?|watermills?|skyscrapers?|high rises?|highrises?|tower blocks?|apartment buildings?|residential buildings?|office buildings?|куќа|куќи|кућа|capitoline temples?|capitol temples?|roman temples?|greek temples?|ancient temples?|temple ruins?|forums?|roman basilicas?|amphitheat(?:re|er)s?|archaeological sites?|archeological sites?|sites? archeologiques?|ruins|ruines|ruinen' ],
+        [ 'Places/Architecture/Exteriors', 'buildings?|architecture|structures?|monuments?|memorials?|exteriors?|halls?|gebaude|edificios?|здание|hotels?|theat(?:re|er)s?|opera houses?|schools?|universit(?:y|ies)|hospitals?', 'g' ],
+        [ 'Places/Interiors', 'interiors?|dining rooms?|living rooms?|drawing rooms?|bedrooms?|kitchens?|bathrooms?|throne rooms?|music rooms?|banquet halls?|reception rooms?|ballrooms?|corridors?|lobb(?:y|ies)|cisterns?|salons?|reading rooms?|librar(?:y|ies)(?! of congress)|bibliotheks?|bibliotheque|biblioteca|galerie|galleria|galerias|passages?' ],
+        [ 'Places/Architecture/Transport', '(?:train|railway|rail|bus|metro|subway|underground|tram) stations?|stations?|bahnhofe?|hauptbahnhofe?|bahnhofsgebaude|gares?|estaciones?|estacion|stazioni|stazione|estacao|airports?|flughafen|aeroports?|aeropuertos?|terminals?|harbou?rs?|ports?|marinas?|piers?|jett(?:y|ies)|docks?|quays?|wharfs?|wharves|canals?|locks?|railway lines?|railway tracks?|level crossings?|signal boxes?|anlegers?|ostanleger' ],
+        [ 'Places/Architecture/Transport', 'railways?|railroads?|eisenbahnstrecken?|bahnstrecken?', 'g' ],
+        [ 'Places/Roads', 'roads?|highways?|motorways?|freeways?|autobahns?|expressways?|trails?|paths?|footpaths?|hiking trails?|avenues?|alleen?|allees?|serpentines?|hairpin bends?|carreteras?|estradas?|strade|tunnels?|roadways?|lanes?' ],
+        [ 'Places/Industry', 'industr(?:y|ies|ial)|factor(?:y|ies)|power (?:plants?|stations?)|nuclear power|wind turbines?|wind farms?|wind parks?|windparks?|windpark|solar (?:parks?|farms?|panels?)|dams?|mines?|mining|quarr(?:y|ies)|steinbruche?|blast furnaces?|hochofen|ironworks|steelworks|steel mills?|refiner(?:y|ies)|oil rigs?|oil platforms?|factory chimneys?|freestanding chimneys?|cooling towers?|gasometers?|cranes?|shipyards?|warehouses?|kraftwerke?|zechen?|bergwerke?|рудник|рудници|fabriken?|usines?|fabricas?|fabbrica|sinter plants?|pylons?|power lines?|transmission towers?' ],
+        [ 'Places/Natural', 'landscapes?|scenery|nature|mountains?|mountain ranges?|peaks?|summits?|hills?|valleys?|canyons?|gorges?|cliffs?|crags?|rock formations?|fjords?|glaciers?|volcano(?:es|s)?|craters?|calderas?|lava|lava fields?|volcanic fields?|ice ?fields?|snow ?fields?|boulder fields?|mount|mt|mont|monte|caves?|caverns?|deserts?|dunes?|forests?|woods|woodlands?|jungles?|rainforests?|meadows?|grasslands?|prairies?|steppes?|wetlands?|marsh(?:es)?|swamps?|bogs?|moors?|heaths?|heathlands?|tundras?|beaches?|coasts?|coastlines?|shores?|seashores?|seascapes?|bays?|capes?|headlands?|peninsulas?|islands?|isles?|islets?|archipelagos?|atolls?|reefs?|lagoons?|seas?|oceans?|lakes?|ponds?|lochs?|rivers?|streams?|creeks?|brooks?|waterfalls?|falls|cascades?|rapids?|springs?|estuar(?:y|ies)|deltas?|wilderness|waterbodies|water bodies|plains?|plateaus?|massifs?|ridges?|mountain passes?|alps|berge?|gebirge|lacs?|lagos?|lago|playas?|plages?|spiaggia|praias?|prainhas?|strand|озеро|горы|гора|река', 'g' ],
+        [ 'Places/Natural', 'national parks?|nationalparks?|nationalpark|provincial parks?|state parks?|regional parks?|nature reserves?|nature parks?|naturparks?|naturschutzgebiete?|biosphere reserves?|biospharenreservats?|protected areas?|geoparks?|wildlife reserves?|tiger reserves?|game reserves?|wildlife sanctuar(?:y|ies)' ],
+        [ 'Places/Gardens', 'gardens?|garten|jardins?|jardines|jardin|giardin[oi]|jardim|botanical gardens?|botanic gardens?|arboret(?:um|ums|a)|parks?|park benches?|parkland|schlossgarten|schlosspark|hofgarten|kurpark|stadtpark|flower beds?|topiar(?:y|ies)|greenhouses?|glasshouses?|orangeries?|garden ponds?' ],
+        [ 'Places/Agriculture', 'agricultur(?:e|al)|agricultural (?:fields?|land|landscapes?)|farms?|farmland|farmyards?|(?:carrot|wheat|rice|tea|rapeseed|canola|lavender|sunflower|corn|maize|barley|rye|oat|potato|cabbage|tulip|poppy|cotton|hop|sugarcane|flax) (?:fields?|plantations?)|plantations?|vineyards?|orchards?|crops?|harvests?|harvesting|haystacks?|hay bales?|straw bales?|terraced fields?|rice terraces?|paddy fields?|paddies|tea gardens?|pastures?|grazing|beekeeping|apiar(?:y|ies)|beehives?' ],
+        [ 'Places/Agriculture', 'fields?|champs?|campos?|felder|feld', 'g' ],
+        [ 'Places/Cemeteries', 'cemeter(?:y|ies)|graveyards?|churchyards?|necropol(?:is|es|ises)|necropoles?|tombs?|graves?|gravestones?|tombstones?|headstones?|burial grounds?|friedhofe?|cimetieres?|cementerios?|cimiteri|cimitero|кладбище|гробишта' ],
+        [ 'Places/Satellite images', 'satellite (?:images?|imagery|photos?|photographs?|views?|pictures?)|from space|earth from space|full disk earth|full earth|photos? of earth|images? of earth|meteosat|landsat|sentinel 2|himawari' ],
+        // Objects
+        [ 'Objects/Architectural elements', 'doors?|doorways?|windows?|portals?|gates?|gateways?|columns?|capitals?|pillars?|arches|arch|archways?|balcon(?:y|ies)|balustrades?|railings?|stairs?|staircases?|stairways?|facades?|fassaden?|walls?|tiles?|tile panels?|azulejos?|fretwork|stucco|mouldings?|moldings?|cornices?|friezes?|gargoyles?|spires?|pinnacles?|roofs?|floors?|pavements?|tympan(?:a|ums?)|rose windows?|trifora|bifora|niches?|architectural elements?|architectural details?|ornaments?|ornamentation|tracery|keystones?|corbels?|chimneys?|porches?|porticos?|porticoes|loggias?|shutters?|door knockers?|house numbers?|[a-z]*fenster|portale|portali|portails?|portadas?' ],
+        [ 'Objects/Sculptures', 'sculptures?|statues?|statuettes?|reliefs?|high reliefs?|bas reliefs?|busts?|figurines?|carvings?|skulpturen?|statuen|esculturas?|sculture|estatuas?|statua|скульптуры?|статуя|статуи|gable stones?' ],
+        [ 'Objects/Vehicles/Rail vehicles', 'trains?|locomotives?|railcars?|rail vehicles?|rolling stock|multiple units?|trams?|tramcars?|streetcars?|trolleys?|railway (?:coaches|carriages|cars|wagons)|passenger cars?|wagons?|steam locomotives?|dampflok[a-z]*|lokomotiven?|zuge|triebwagen|shinkansen|heritage railways?|museum railways?|museumsbahnen?|museumseisenbahnen?|steam railways?|dampfbahnen?|dampfeisenbahnen?' ],
+        [ 'Objects/Vehicles/Rail vehicles', 'rail transport', 'g' ],
+        [ 'Objects/Vehicles/Water transport', 'ships?|boats?|sailboats?|sailing ships?|yachts?|ferr(?:y|ies)|ferryboats?|steamships?|steamboats?|steamers?|vessels?|watercraft|gondolas?|tugboats?|barges?|submarines?|cruisers?|warships?|frigates?|schiffe?|bateaux?|barcos?|dragon boats?|junks?|dhows?|feluccas?' ],
+        [ 'Objects/Vehicles/Water transport', 'canoes?|kayaks?', 'g' ],
+        [ 'Objects/Vehicles/Air transport', 'smoke trails?|contrails?|vapou?r trails?|aircraft|aircrafts|airplanes?|aeroplanes?|airliners?|jets?|helicopters?|gliders?|airships?|hot air balloons?|flugzeuge?|avions?|aviones?|aerei' ],
+        [ 'Objects/Vehicles/Land vehicles', 'cars?|automobiles?|trucks?|lorr(?:y|ies)|buses|bus|motorcycles?|motorbikes?|bicycles?|tractors?|minivans?|campervans?|camper vans?|jeeps?|taxis?|autos?|carriages?|vehicles?' ],
+        [ 'Objects/Geology and chemistry', 'minerals?|mineral specimens?|crystals?|gemstones?|gems?|geology|geological|chemistry|chemicals?|chemical (?:elements?|compounds?|reactions?)|rock samples?|outcrops?|meteorites?|sulfates?|sulphates?|sulfides?|oxides?|cathodes?|anodes?|electrodes?|precipitates?|nucleation|birefringence|thin sections?' ],
+        [ 'Objects/Geology and chemistry', 'slates?|schists?|basalts?|quartz|calcite|pyrite|fluorite|amethysts?|agates?|geodes?', 'g' ],
+        [ 'Objects/Monetary items', 'coins?|banknotes?|bank notes?|currenc(?:y|ies)|money|medals?|medallions?|postage stamps?' ],
+        [ 'Objects', 'knives|knife|kitchen knives|swords?|daggers?|clocks?|jewel(?:le)?ry|vases?|pottery|porcelain|helmets?|armou?rs?|goldhut|golden hats?|crowns?|chalices?|reliquar(?:y|ies)|incense|incense sticks?|telephones?|payphones?|phone booths?|telephone booths?|telephone boxes?|orelhoes|orelhao|miniaturenpark|miniature parks?|model railways?|scale models?|chess|chess pieces?|chess sets?|chessboards?|chess boards?|board games?|playing cards|dice|dominoes|mahjong|monstrances?|ciboria|ciborium|thuribles?|censers?|crosiers?|pipe organs?|church organs?|organs?|orgeln?|harmoniums?' ],
+        [ 'Objects', 'objects?|artefacts?|artifacts?|tools?|instruments?|clocks?|watches?|jewel(?:le)?ry|jewels?|weapons?|swords?|guns?|firearms?|armou?rs?|helmets?|shields?|toys?|dolls?|vases?|pottery|ceramics?|porcelain|jugs?|bowls?|cups?|glassware|lamps?|candles?|matches|lanterns?|bells?|textiles?|carpets?|rugs?|clothing|costumes?|dresses?|hats?|shoes?|masks?|books?|furniture|chairs?|padlocks?|keys?|machines?|machinery|engines?|telescopes?|cameras?|bottles?|flags?|crowns?|miniatures?|miniature parks?|luggage|bags?|suitcases?|bag tags?|armbands?', 'g' ],
+        // Living things. Their orders and families are found by name too,
+        // from the galleries themselves (fpgIndex).
+        [ 'Animals/Birds', 'birds?|aves|owls?|raptors?|eagles?|hawks?|falcons?|kites?|vultures?|parrots?|songbirds?|hummingbirds?|finches?|waterfowl|ducks?|geese|swans?|gulls?|herons?|egrets?|storks?|seabirds?|shorebirds?|waders?|pigeons?|doves?|woodpeckers?|kingfishers?|penguins?|vogel|oiseaux|accipitriformes|anseriformes|apodiformes|bucerotiformes|caprimulgiformes|charadriiformes|ciconiiformes|columbiformes|coraciiformes|cuculiformes|falconiformes|galliformes|gaviiformes|gruiformes|passeriformes|pelecaniformes|phoenicopteriformes|piciformes|podicipediformes|procellariiformes|psittaciformes|sphenisciformes|strigiformes|suliformes|trogoniformes|otidiformes|struthioniformes' ],
+        [ 'Animals/Mammals/Carnivora', 'carnivora|cats?|kittens?|dogs?|puppies|wolves|wolf|foxes|fox|bears?|lions?|tigers?|leopards?|jaguars?|cheetahs?|lynx(?:es)?|otters?|badgers?|seals?|sea lions?|weasels?|martens?|raccoons?|hyenas?|mongooses?|felidae|canidae|ursidae|mustelidae|pinnipedia' ],
+        [ 'Animals/Mammals/Artiodactyla', 'artiodactyla|deer|elk|moose|cattle|cows?|bulls?|oxen|sheep|goats?|pigs?|boars?|camels?|giraffes?|hippopotamus(?:es)?|antelopes?|gazelles?|bison|buffalo(?:es)?|yaks?|ibex(?:es)?|chamois|reindeer|alpacas?|llamas?|cervidae|bovidae|suidae|camelidae' ],
+        [ 'Animals/Mammals/Primates', 'primates?|monkeys?|apes?|macaques?|lemurs?|gorillas?|chimpanzees?|orangutans?|baboons?' ],
+        [ 'Animals/Mammals', 'mammals?|mammalia|cetaceans?|whales?|dolphins?|rodents?|squirrels?|mice|rats?|bats?|elephants?|horses?|ponies|donkeys?|rhinos?|rhinoceros(?:es)?|zebras?|kangaroos?|wallabies|wombats?|koalas?|hedgehogs?|rabbits?|hares?|perissodactyla|rodentia|chiroptera|lagomorpha|eulipotyphla|cetacea|proboscidea|diprotodontia|marsupials?' ],
+        [ 'Animals/Reptiles', 'reptiles?|reptilia|snakes?|lizards?|turtles?|tortoises?|crocodiles?|alligators?|geckos?|iguanas?|chameleons?|vipers?|monitors?|monitor lizards?|varanus|squamata|serpentes|testudines|crocodilia' ],
+        [ 'Animals/Amphibians', 'amphibians?|amphibia|frogs?|toads?|salamanders?|newts?|anura|caudata|urodela' ],
+        [ 'Animals/Fish', 'fish|fishes|sharks?|seahorses?|eels?|cichlids?|trout|salmon|carps?|actinopterygii|chondrichthyes|teleostei' ],
+        [ 'Animals/Arthropods/Lepidoptera', 'lepidoptera|butterfl(?:y|ies)|moths?|caterpillars?' ],
+        [ 'Animals/Arthropods/Odonata', 'odonata|dragonfl(?:y|ies)|damselfl(?:y|ies)' ],
+        [ 'Animals/Birds/Coraciiformes', 'bee eaters?|beeeaters?|hoopoes?|motmots?' ],
+        [ 'Animals/Arthropods/Hymenoptera', 'hymenoptera|bees?|bumblebees?|wasps?|ants?|hornets?' ],
+        [ 'Animals/Arthropods/Diptera', 'diptera|flies|hoverfl(?:y|ies)|mosquito(?:es)?' ],
+        [ 'Animals/Arthropods/Arachnida', 'arachnida|arachnids?|spiders?|scorpions?|ticks?|mites?|araneae|opiliones' ],
+        [ 'Animals/Arthropods', 'arthropods?|arthropoda|insects?|insecta|beetles?|longhorns?|ladybirds?|ladybugs?|grasshoppers?|crickets?|cicadas?|crustaceans?|crustacea|crabs?|lobsters?|shrimps?|prawns?|millipedes?|centipedes?|coleoptera|hemiptera|orthoptera|mantodea|neuroptera|trichoptera|ephemeroptera|decapoda|isopoda|myriapoda' ],
+        [ 'Animals/Shells', 'shells|seashells?' ],
+        [ 'Animals/Bones and fossils', 'fossils?|bones|skeletons?|skulls?' ],
+        [ 'Animals', 'animals?|animalia|fauna|wildlife|molluscs?|mollusks?|mollusca|snails?|slugs?|octopus(?:es)?|squids?|cuttlefish|nudibranchs?|jellyfish|medusae?|cnidarians?|cnidaria|corals?|sea anemones?|starfish|sea stars?|echinoderms?|sea urchins?|worms?|[a-z]+idae|[a-z]+inae', 'g' ],
+        [ 'Animals', 'zoos?|zoologico|zoological gardens?|zoological parks?|zoologischer garten|tierpark|safari parks?|wildlife parks?|aquariums?' ],
+        [ 'Plants/Rosales', 'rosales|rosaceae|roses?|rosa|apples?|cherr(?:y|ies)|cotoneasters?|hawthorns?|strawberr(?:y|ies)|rowans?|elms?|ulmaceae|nettles?|urticaceae|figs?|moraceae' ],
+        [ 'Plants/Asterales', 'asterales|asteraceae|asters?|daisies|daisy|sunflowers?|dandelions?|thistles?|chamomile|campanulaceae|bellflowers?' ],
+        [ 'Plants/Asparagales', 'asparagales|orchids?|orchidaceae|iris(?:es)?|iridaceae|asparagaceae|amaryllidaceae|agaves?|daffodils?|narcissus|hyacinths?|alliums?' ],
+        [ 'Plants/Fagales', 'fagales|fagaceae|betulaceae|juglandaceae|oaks?|quercus|beech(?:es)?|fagus|birch(?:es)?|betula|alders?|alnus|hazels?|corylus|hornbeams?|carpinus|walnuts?|juglans|chestnuts?|castanea' ],
+        [ 'Plants/Ranunculales', 'ranunculales|ranunculaceae|papaveraceae|berberidaceae|buttercups?|ranunculus|popp(?:y|ies)|papaver|anemones?|clematis|aquilegia|columbines?|hellebores?|berberis|barberr(?:y|ies)' ],
+        [ 'Plants', 'plants?|plantae|flora|flowers?|blossoms?|trees?|shrubs?|bushes|herbs?|grass|grasses|ferns?|mosses?|cacti|cactus|succulents?|leaves|leaf|foliage|fruits?|berries|seeds?|bark|botanic|botanical|[a-z]+aceae|pinales|lamiales|gentianales|ericales|caryophyllales|malvales|sapindales|fabales|myrtales|poales|liliales|alismatales|saxifragales|apiales|dipsacales|solanales|boraginales|brassicales|malpighiales|cornales|vitales|arecales', 'g' ],
+        [ 'Fungi', 'fungi|fungus|mushrooms?|toadstools?|agaricales|boletales|russulales|polyporales|pezizales|helotiales|hymenochaetales|cantharellales|basidiomycota|ascomycota|agaricomycetes|lecanorales|lichens?|slime moulds?|slime molds?|myxomycetes|myxogastria|pilze|champignons|hongos|funghi|grzyby|грибы' ],
+        // Sky, weather, people and the rest
+        [ 'Astronomy', 'astronom(?:y|ical)|astrophotograph(?:y|s)|deep sky(?: objects?)?|nebula[es]?|galax(?:y|ies)|star clusters?|globular clusters?|open clusters?|star fields?|stars|star trails?|milky way|messier(?: [0-9]+)?|ngc [0-9]+|ic [0-9]+|sh2 [0-9]+|sharpless [0-9]+|andromeda(?: galaxy)?|pleiades|comets?|planets?|jupiter|saturn|eclipses?|solar eclipses?|lunar eclipses?|sunspots?|solar prominences?|meteors?|meteor showers?|night sk(?:y|ies)|zodiacal light|cometary globules?' ],
+        [ 'Astronomy', 'moons?|lunar|full moon', 'g' ],
+        [ 'Space exploration', 'space exploration|spacecraft|space shuttles?|sts [0-9]+|iss|international space station|astronauts?|cosmonauts?|spacewalks?|rockets?|rocket launches?|space probes?|soyuz|space stations?|astronaut photography|spacehab' ],
+        [ 'Natural phenomena', 'natural phenomena|solar storms?|geomagnetic storms?|lightning|lightnings|rainbows?|halos?|sun dogs?|auroras?|aurora borealis|aurora australis|northern lights|polar lights|zorza polarna|polarlicht|nordlicht|eruptions?|volcanic eruptions?|lava flows?|lava fountains?|lava lakes?|geysers?|snowflakes?|snow crystals?|ice crystals?|hoarfrost|icicles?|crepuscular rays|sunbeams?|light rays|mirages?|fata morgana|sea foam|whirlpools?|tornado(?:es)?|waterspouts?|frost flowers?|bioluminescence|noctilucent clouds|fogbows?|light pillars?' ],
+        [ 'Natural phenomena/Weather', 'weather|fog|foggy|mist|misty|cloudscapes?|storms?|storm clouds?|thunderstorms?|rain|snowfall|snowstorms?|blizzards?|hail|sea of clouds|inversions?|nebel|nebelfall|brouillard|niebla|nebbia|туман|clouds', 'g' ],
+        [ 'People/Work', 'workers?|at work|occupations?|professions?|fishermen|fishers|farmers|craftsm[ae]n|artisans?|blacksmiths?|potters?|weavers?|vendors?|sellers?|merchants?|police officers?|policemen|police|firefighters?|soldiers?|military personnel|guards?|musicians?|singers?|vocalists?|performers?|dancers?|actors?|actresses?|concerts?|live performances?|porters?|miners|construction workers?|labou?rers?|nurses?|doctors?|chefs?|cooks?' ],
+        [ 'People/Portrait', 'portraits?|portrait photographs?|headshots?|self portraits?|selfies?' ],
+        [ 'People', 'people|persons?|men|women|woman|children|child|kids|boys?|girls?|bab(?:y|ies)|crowds?|pilgrims?|tourists?|human behaviou?r|humans?|faces?|families|elderly|teenagers?|couples?|child behaviou?r|[0-9]+ (?:men|women|people|persons|children)', 'g' ],
+        [ 'People', 'carnivals?|festivals?|parades?|processions?|celebrations?|ceremon(?:y|ies)|weddings?|rituals?|pilgrimages?|protests?|demonstrations?|hajj|umrah|red carpets?|turquoise carpets?' ],
+        [ 'People', 'births|deaths' ],
+        [ 'Sports', 'sports?|athletes?|athletics|football|soccer|basketball|tennis|skiers?|ski jumping|snowboard(?:ing|ers?)|surfers?|swimmers?|olympics?|olympic games|marathons?|motorsports?|motocross|enduro|enduro riders?|rall(?:y|ies)|equestrian(?:ism)?|horse racing|climbers?|regattas?|golf|rugby|hockey|ice hockey|volleyball|handball|boxing|wrestling|judo|karate|fencing|gymnastics|figure skating|skateboarding|grand prix|grand national' ],
+        [ 'Sports', 'cycling|skiing|surfing|swimming|races?|racing|climbing|rowing|skating', 'g' ],
+        [ 'Food and drink', 'food|foods|dishes|cuisine|meals?|desserts?|cakes?|pastr(?:y|ies)|breads?|cheeses?|sweets|candies|chocolates?|beverages?|drinks?|beers?|coffee|honey|comb honey|honeycombs?|spices?|sushi|soups?|salads?|sandwiches?|cocktails?|wines?' ],
+        [ 'Historical', 'historical (?:photographs?|images?|photos?)|historic photographs?|old photographs?|vintage photographs?|archival photographs?|daguerreotypes?|ambrotypes?|tintypes?|albumen prints?|glass plate negatives?|lantern slides?|restorations|restored photographs?', 'o' ],
+        // Pictures that are not photographs
+        [ 'Non-photographic media/Computer-generated', 'fractals?|fractal art|mandelbrot(?: sets?)?|mandelbulb(?:er)?|julia sets?|menger sponges?|renders?|renderings?|computer generated|cgi|3d (?:renders?|models?|graphics)|ray tracing|povray|orbit traps?', 'n' ],
+        [ 'Non-photographic media/Maps', 'maps|map of|maps of|atlas(?:es)?|cartograph(?:y|ic)|globes?', 'n' ],
+        [ 'Non-photographic media/Science', 'diagrams?|charts?|graphs?|schematics?|scientific illustrations?|anatomical (?:drawings?|illustrations?)|botanical illustrations?|infographics?', 'n' ],
+        [ 'Non-photographic media/Printed', 'prints?|engravings?|etchings?|lithographs?|chromolithographs?|woodcuts?|posters?|aquatints?|mezzotints?|book illustrations?|illustrations?', 'n' ],
+        [ 'Non-photographic media/Religion', 'icons|iconography|saints?|madonnas?|virgin mary|annunciation|nativity|crucifixion|christ|jesus|biblical|hodegetria|theotokos|religious (?:paintings?|art)|altarpieces?|christian art|(?:hindu|buddhist|jain) (?:paintings?|art)|krishna|radha|shiva|parvati|vishnu|ganesh(?:a)?|hanuman|durga|lakshmi|buddhas?|bodhisattvas?|deit(?:y|ies)|gods|goddess(?:es)?|last supper|apostles?|angels?|prophets?|muhammad', 'n' ],
+        [ 'Non-photographic media/People', 'portrait paintings?|figure paintings?|odalisques?|nudes?|genre paintings?|cartoons?|caricatures?', 'n' ],
+        [ 'Non-photographic media/Exteriors', 'landscape paintings?|cityscape paintings?|seascape paintings?|paysages?|vedut[ae]', 'n' ],
+        [ 'Non-photographic media/Others', 'paintings?|oil paintings?|watercolou?rs?|gouaches?|drawings?|sketch(?:es)?|pastels?|tempera|coats? of arms|heraldry|manuscripts?', 'gn' ]
+    ].map( function ( r ) {
+        var flags = r[ 2 ] || '';
+        return { path: r[ 0 ], re: new RegExp( ' (?:' + r[ 1 ] + ')(?= )' + ( FPG_LIVING_RE.test( r[ 0 ] ) ? '(?! [0-9])' : '' ), 'g' ),
+            generic: flags.indexOf( 'g' ) >= 0, npm: flags.indexOf( 'n' ) >= 0, old: flags.indexOf( 'o' ) >= 0 };
+    } );
+
+    // The rule a subject (folded) is read by, and its words in brackets:
+    // a word of photographs before one of paintings, which may name a saint
+    // a church is named after; a word naming a kind of thing before a
+    // general one ("Rosa canina fruit" is a rose); the words in brackets
+    // before the name they explain ("Aurora (ship, 1900)" is a ship); then
+    // the word nearest the end, and the longer. null when there is none.
+    function fpgRuleAt( text, paren ) {
+        var best = null, bestKey = null;
+        [ text, paren || '' ].forEach( function ( t, inParen ) {
+            FPG_RULES.forEach( function ( r ) {
+                var m;
+                r.re.lastIndex = 0;
+                while ( ( m = r.re.exec( t ) ) ) {
+                    var key = [ r.npm ? 0 : 1, r.generic ? 0 : 1, inParen, m.index + m[ 0 ].length, m[ 0 ].length ];
+                    var better = !bestKey;
+                    for ( var i = 0; !better && i < key.length && key[ i ] >= bestKey[ i ]; i++ ) {
+                        better = key[ i ] > bestKey[ i ];
                     }
+                    if ( better ) {
+                        best = r;
+                        bestKey = key;
+                    }
+                }
+            } );
+        } );
+        return best;
+    }
+
+    // Categories that say nothing about what the picture shows: who took it
+    // and with what, when, how the light was, and the registers of listed
+    // buildings, which take in every kind of building. They are still read
+    // for clues of inside or outside (fpgEvidence).
+    var FPG_SKIP_RE = /^(?:Quality images|Valued images|Featured pictures|Pictures of the day|Media |Photographs (?:taken|by)|Photographs of .+ by |Photos (?:by|from)|Pictures by|Images (?:by|with|from)|Files (?:by|from|with)|Taken with|Created with|Uploaded|Self-published|Supported by|CC[- ]|GFDL|User |Wiki Loves|Wikiexpedition|Image sources|Location |Lens |Time [0-9]|Focus[- ]stacked|Stitched|HDR images|High dynamic range|Long exposure photography|Minimalist photographs|Symmetry|Hot and cold colou?rs|Meme templates|(?:Blue|Clear|Cloudy) sky|Clouds (?:and blue sky|at sunset|at sunrise|in|of|over) |(?:Golden|Blue) hour|(?:Sunsets?|Sunrises?|Afterglow|Dusk|Dawn|Twilight|Nights?|Mornings?|Evenings?)(?: (?:in|of|at|over)\b|$)|Cultural heritage monuments|Monuments historiques|Listed buildings|Rijksmonument|Baudenkm|Kulturdenkm|National Register of Historic Places|Heritage sites|World Heritage|(?:January|February|March|April|May|June|July|August|September|October|November|December) [0-9]{4}\b(?!.*\b(?:solar|lunar|geomagnetic|eclipses?|storms?|auroras?|floods?|eruptions?|earthquakes?|tornado(?:es)?|hurricanes?|meteors?|comets?)\b)|.+ as prey$|.+ in (?:art|heraldry)$|[0-9]{4} in |[0-9]{4}s? (?:aerial )?(?:photographs|photos|images)\b)/i;
+
+    // How a category frames what it is about. "Views from X" are views of
+    // what lies around X; "views of X", or "Black and white photographs of
+    // X", are about X; "Interior of X" is about X seen from inside.
+    var FPG_VIEW_FROM_RE = /^(?:panoramic\s+)?(?:views?|panoramas?|vistas?)\s+from\s+/i;
+    var FPG_VIEW_RE = /^(?:general\s+|panoramic\s+|aerial\s+|annotated\s+)?(?:(?:views?|panoramas?|vistas?|aerial\s+photographs?)\s+of|panoramics?\s+(?:of|in))\s+/i;
+    var FPG_FRAME_RE = /^(?:(?:black[- ]and[- ]white|colou?r|night|aerial|front|frontal|rear|back|side|lateral|left|right|top|bottom|three[- ]quarter|contre[- ]jour|backlit|silhouetted|snowy|misty|foggy|water|photographic|annotated|underwater|infrared|panoramic|monochrome|historical|historic|old|vintage|close-up|macro|bokeh|long[- ]exposure|minimalist|high[- ]speed|amateur|general|winter|summer|autumn|spring|microscopic|microscope|electron\s+microscope|scanning\s+electron\s+microscope|dark[- ]field|bright[- ]field|polari[sz]ed\s+light|ultraviolet|uv)\s+)*(?:(?:photographs?|photos?|pictures?|images?|views?|scans?|details?|close-ups?|panoramas?|vistas?|silhouettes?|reflections?|shadows?|focus[- ]stacking\s+images?)\s+(?:of|showing|taken\s+(?:in|at))|panoramics?\s+(?:of|in))\s+(?:the\s+)?/i;
+    var FPG_SIDE_RE = /^(?:interiors?|exteriors?|insides?|inside\s+views?|facades?|façades?|details?)\s*(?:of|in|,)\s+(?:the\s+)?/i;
+    var FPG_TAIL_RE = /\s+(?:in|of|by|at|from|on|near|with|for|during|photographed|taken|seen|viewed|under|over|along|between|around|across|to|after|before|since|as)\s+.*$|\s+(?:eating|feeding|hunting|catching|carrying|attacking|swimming|flying|mating|sleeping|resting|perching|sitting|standing|walking|running|nesting|singing|calling|preening|grooming|drinking|bathing|foraging|grazing|landing|descending|ascending|climbing|wearing|holding|playing)\b.*$|\s+[-–—]\s+.*$|\s*[,:;/].*$/i;
+
+    /**
+     * What a category is about: its subject, folded (fpgFold), with any words
+     * in brackets apart ("Italie (ship, 1908)" is a ship).
+     *
+     * @param {string} cat Without "Category:"
+     * @return {Object} { text, paren, view, from }
+     */
+    function fpgSubject( cat ) {
+        // A few phrases whose "of" is not where the subject ends.
+        var s = String( cat || '' ).trim().replace( /\bat work\b/i, 'workers' )
+            .replace( /\b(?:house|place)s? of worship\b/ig, 'temples' ).replace( /\bbod(?:y|ies) of water\b/ig, 'waterbodies' )
+            .replace( /\bred bull\b/ig, 'Redbull' );
+        // Brackets are set aside and kept only if they follow the subject
+        // itself: in "Flight of the Red Arrows (BAE Hawk)" they do not.
+        var parens = [];
+        s = s.replace( /\s*\(([^()]*)\)/g, function ( m, inner ) {
+            parens.push( inner );
+            return ' \u0001' + ( parens.length - 1 ) + '\u0001 ';
+        } ).replace( /\s+/g, ' ' ).trim();
+        var from = FPG_VIEW_FROM_RE.test( s );
+        var view = FPG_VIEW_RE.test( s );
+        s = s.replace( FPG_VIEW_FROM_RE, '' ).replace( FPG_FRAME_RE, '' ).replace( FPG_SIDE_RE, '' ).replace( FPG_TAIL_RE, '' ).trim();
+        var paren = '';
+        s = s.replace( /\s*\u0001([0-9]+)\u0001/g, function ( m, i ) {
+            paren += ' ' + parens[ +i ];
+            return '';
+        } );
+        return { text: fpgFold( s ), paren: fpgFold( paren ), view: view, from: from };
+    }
+
+    // The gallery a category names, or null. viewOf: the category was a
+    // place's view ("Views of Martigny") and this is one of its parents, so a
+    // town or city in it makes the picture a cityscape.
+    var FPG_RAIL_CLASS_RE = /\b(?:class|baureihe|reeks|řada)\s+(?:[a-z]{1,3}\s?)?[0-9]{2,}|\b[0-9]{2,}\s+class\b/i;
+    var FPG_SETTLEMENT_RE = / (?:cities|city|towns?|villages?|municipalit(?:y|ies)|communes?|populated places|settlements?|neighbou?rhoods?|boroughs?|suburbs?|old towns?)(?= )/;
+    function fpgCategoryHit( cat, index, viewOf ) {
+        if ( FPG_SKIP_RE.test( cat ) ) return null;
+        // A locomotive's or a train's class, whatever it is named after
+        // ("GWR 4073 Class 4079 Pendennis Castle").
+        if ( FPG_RAIL_CLASS_RE.test( cat ) ) return { path: 'Objects/Vehicles/Rail vehicles', generic: false };
+        var sub = fpgSubject( cat );
+        if ( sub.from ) {
+            // A view from a place: a landscape if the place is a natural one.
+            var fromRule = fpgRuleAt( sub.text, sub.paren );
+            return { path: fromRule && /^Places\/Natural/.test( fromRule.path ) ? 'Places/Natural' : 'Places/Architecture/Cityscapes', generic: true };
+        }
+        var living = index.living[ sub.text.trim() ];
+        if ( living ) return { path: living, generic: /^(?:Animals|Plants)$/.test( living ), living: true, taxon: true };
+        var r = fpgRuleAt( sub.text, sub.paren );
+        // A person's trade in brackets says who, not what the picture shows:
+        // "Aidan (singer)".
+        if ( r && r.path === 'People/Work' && !fpgRuleAt( sub.text, '' ) ) return { path: 'People', generic: false };
+        if ( !r && viewOf && FPG_SETTLEMENT_RE.test( fpgFold( cat ) ) ) {
+            return { path: 'Places/Architecture/Cityscapes', generic: false };
+        }
+        if ( !r ) return null;
+        return { path: r.path, generic: r.generic, npm: r.npm, old: r.old, living: FPG_LIVING_RE.test( r.path ) };
+    }
+
+    // What the file name and every category of the file, the skipped ones
+    // too, say about the picture itself rather than its subject.
+    var FPG_INSIDE_RE = / (?:(?!gibraltar)[a-z]*altar(?:s|e|es)?|[a-z]*kanzel|[a-z]*orgel|interiors?|inside|indoors?|interieurs?|interno|interni|innen[a-z]*|naves?|aisles?|chancels?|choirs?|choeurs?|chor|presbyter(?:y|ies)|altars?|altare|autels?|hochaltar|altarpieces?|retables?|reredos|crypts?|cryptes?|krypta|cripta|pulpits?|kanzel|pews?|organs?|orgel|orgues?|organo|iconostas[ie]s|иконостас|mihrabs?|minbars?|chandeliers?|stoups?|ceilings?|vaults?|vaulting|vaulted|gewolbe|voutes?|bovedas?|volta|volte|decke|decken[a-z]*|plafonds?|soffitt[oi]|techos?|cupolas?|cupulas?|coupoles?|kuppel[a-z]*|dachstuhl|trusses|frescoe?s?|fresken|mosaics?|mosaik[a-z]*|mosaiques?|stained glass|vitraux|vitrail|vidrieras?|vetrat[ae]|kirchenschiff|langhaus|saal|[a-z]+saal|salles?|rooms?|corridors?|staircases?|cellarium|cisterns?|pavimentos?|floors?|fussboden)(?= )/g;
+    var FPG_CEILING_RE = / (?:ceilings?|vaults?|vaulting|vaulted|gewolbe|voutes?|bovedas?|volta|volte|decke|decken[a-z]*|plafonds?|soffitt[oi]|techos?|cupolas?|cupulas?|coupoles?|kuppel[a-z]*|domes?|dachstuhl|trusses)(?= )/g;
+    var FPG_OUTSIDE_RE = / (?:exteriors?|exterieurs?|aussen[a-z]*|facades?|fassaden?|fachadas?|facciat[ae]|gevels?|blue sky|clouds?|sunsets?|sunrises?|dusk|dawn|blue hour|golden hour|night|nights|illuminated|aerial|panoramas?|skylines?|views of|general views?|bell towers?|towers?|spires?|roofs?|brick buildings?|snow|trees?|gardens?|(?:west|east|north|south|front|side|rear) (?:views?|sides?|facades?)|seen from)(?= )/g;
+    var FPG_NONPHOTO_RE = / (?:(?:paintings?|drawings?|engravings?|etchings?|lithographs?|woodcuts?|watercolou?rs?|gouaches?|prints|illustrations?|sketches|pastels) (?:by|from|in the|in)|[0-9]{4} (?:paintings|drawings|engravings|prints)|(?:portrait|landscape|figure|genre|oil|history|religious|marine|still life|pointillistic|impressionist|post impressionist|expressionist|baroque|renaissance) paintings?|oil on (?:canvas|panel|wood)|fractal art|fractals?|mandelbrot|mandelbulb[a-z]*|julia sets?|computer generated|3d renders?|renderings? of|maps of|cartography|diagrams? of|google art project|cartoons?|caricatures?)(?= )/;
+    var FPG_OLD_RE = / (?:historical (?:photographs?|images?|photos?)|historic photographs?|old photographs?|vintage photographs?|archival photographs?|daguerreotypes?|ambrotypes?|tintypes?|albumen prints?|glass plate negatives?|lantern slides?|restorations|restored photographs?|retouched photographs?|colori[sz]ed (?:photographs?|portraits?|portrait photographs?)|sepia photographs?|photographs distributed by|associated press|1[89][0-9]{2}s? photographs?|in the 19th century|19th century photographs?|lccn[0-9]*|gallica|btv1b[0-9a-z]*|dpla|nadar|mathew brady|farm security administration)(?= )/;
+
+    // A category dating the picture before 1980: "June 1944 in Normandy".
+    var FPG_OLD_DATE_RE = /^(?:(?:January|February|March|April|May|June|July|August|September|October|November|December) )?(?:18[0-9]{2}|19[0-7][0-9])s?(?:\s+in\s|:|\s.*\bphotographs?\b|\s.*\bphotos?\b)/;
+    function fpgCount( re, text ) {
+        return ( text.match( re ) || [] ).length;
+    }
+
+    /**
+     * The picture's own clues: seen from inside, looking up at a ceiling, a
+     * painting or other picture that is not a photograph, an old photograph.
+     *
+     * @param {string} titleCore The file name without namespace or extension
+     * @param {string[]} cats
+     * @param {boolean} vector An SVG
+     * @return {Object} { inside, ceiling, nonPhoto, old, century }
+     */
+    var FPG_BY_MAKER_RE = / by [A-Z\u00C0-\u024F]/;
+    var FPG_SCULPTURE_RE = / (?:sculptures?|statues?|statuettes?|reliefs?|busts?|figurines?|carvings?|skulpturen?|marble|bronze)(?= )/;
+    function fpgEvidence( titleCore, cats, vector ) {
+        var text = fpgFold( titleCore + ' | ' + ( cats || [] ).join( ' | ' ) );
+        var inside = fpgCount( FPG_INSIDE_RE, text ) > fpgCount( FPG_OUTSIDE_RE, text );
+        var old = FPG_OLD_RE.test( text ) || /(?:^|[^0-9])18[0-9]0s(?![0-9])/.test( titleCore ) ||
+            ( cats || [] ).some( function ( c ) { return FPG_OLD_DATE_RE.test( c ); } );
+        var artwork = !FPG_SCULPTURE_RE.test( text ) && ( cats || [] ).some( function ( c ) {
+            if ( !FPG_BY_MAKER_RE.test( c ) ) return false;
+            var sub = fpgSubject( c ), r = fpgRuleAt( sub.text, sub.paren );
+            return !!( r && r.npm );
+        } );
+        var year = old && /(?:^|[^0-9])(1[89])[0-9]{2}(?![0-9])/.exec( titleCore + ' ' + ( cats || [] ).join( ' ' ) );
+        return {
+            inside: inside,
+            ceiling: inside && fpgCount( FPG_CEILING_RE, text ) > 0,
+            nonPhoto: !!vector || artwork || FPG_NONPHOTO_RE.test( text ),
+            old: old,
+            century: year ? year[ 1 ] + '00s' : ''
+        };
+    }
+
+    // The gallery a vote goes to once the clues are known; null when the
+    // picture cannot be in it.
+    function fpgRoute( path, ev ) {
+        var religious = /^Places\/(?:Architecture|Interiors)\/Religious buildings(?:\/|$)/.test( path );
+        if ( ev.nonPhoto ) {
+            if ( /^Non-photographic media(?:\/|$)/.test( path ) ) return path;
+            if ( /^(?:People|Sports)(?:\/|$)/.test( path ) ) return 'Non-photographic media/People';
+            if ( religious ) return 'Non-photographic media/Religion';
+            if ( /^Places(?:\/|$)/.test( path ) ) return 'Non-photographic media/Exteriors';
+            return 'Non-photographic media/Others';
+        }
+        if ( ev.old ) {
+            return /^People(?:\/|$)/.test( path ) ? 'Historical/People' : 'Historical' + ( ev.century ? '/' + ev.century : '' );
+        }
+        if ( religious ) {
+            if ( !ev.inside ) return 'Places/Architecture/Religious buildings';
+            return ev.ceiling ? 'Places/Interiors/Religious buildings/Ceilings' : 'Places/Interiors/Religious buildings';
+        }
+        if ( ev.inside && /^Places\/Architecture\/(?:Exteriors|Palaces|Castles and fortifications)$/.test( path ) ) {
+            // A hall's painted ceiling is an architectural element; the
+            // Ceilings gallery is a church's.
+            return ev.ceiling ? 'Objects/Architectural elements' : 'Places/Interiors';
+        }
+        return path;
+    }
+
+    var FPG_BW_RE = /^(?:Black[- ]and[- ]white|Monochrome|B&W) (?:photographs|photos|images|photography)\b/i;
+    var FPG_DEPTH_WEIGHT = [ 1, 0.5, 0.3, 0.2 ];
+    var FPG_MIN_SCORE = 0.25;
+
+    /**
+     * The gallery for a picture, from what its categories were found to say.
+     *
+     * Pure, so it can be tested. Each category gave the galleries it names
+     * (fpgWalk): one of the file's own counts 1, one found above it 0.5, 0.3
+     * or 0.2 by how far above, a general word half that, and a living
+     * thing's order or family 1 wherever it was found, taxonomy being
+     * reliable that far; shared among the galleries the categories found
+     * name, by how many name each, and up to twice as much when many agree.
+     * The file name's words share 0.6, or 0.3
+     * when they come after its subject ("in …"). The clues move or
+     * drop the votes (fpgRoute); the area with most wins, animals counting
+     * half again when a category names one, and plants in a garden; within
+     * it, the gallery whose line gathered most; and if that gallery has a
+     * page for a country or family named in the categories or the file
+     * name, that page.
+     *
+     * @param {string} fileTitle
+     * @param {string[]} cats The file's categories, without "Category:"
+     * @param {Object} walk From fpgWalk: { origins: [ { hits, depth } ], names }
+     * @param {Object} index From fpgIndex
+     * @return {string|null}
+     */
+    function pickFpGallery( fileTitle, cats, walk, index ) {
+        var core = String( fileTitle || '' ).replace( /_/g, ' ' ).replace( /^(?:File|Image):/i, '' ).replace( /\.[a-z0-9]{2,5}$/i, '' );
+        var ev = fpgEvidence( core, cats, /\.svg$/i.test( fileTitle || '' ) );
+        var score = {}, order = [], animal = false, plant = false;
+        function vote( hit, w ) {
+            if ( hit.npm && !ev.nonPhoto ) return;
+            var path = fpgRoute( hit.path, ev );
+            if ( !path ) return;
+            if ( !Object.prototype.hasOwnProperty.call( score, path ) ) {
+                score[ path ] = 0;
+                order.push( path );
+            }
+            score[ path ] += w * ( hit.generic ? 0.5 : 1 );
+            if ( hit.taxon && !hit.generic && /^Animals\//.test( path ) ) animal = true;
+            if ( hit.living && !hit.generic && /^Plants\//.test( path ) ) plant = true;
+        }
+        // Categories with the same general subject ("Trees in Dülmen",
+        // "Trees in cemeteries") count less each time it is repeated.
+        var generic = {};
+        ( walk.origins || [] ).forEach( function ( o ) {
+            if ( !o.hits || !o.hits.length ) return;
+            // Shared by how many of the categories found say each gallery,
+            // and up to twice as much when many agree.
+            var count = {}, distinct = [];
+            o.hits.forEach( function ( h ) {
+                if ( !count[ h.path ] ) {
+                    count[ h.path ] = 0;
+                    distinct.push( h );
+                }
+                count[ h.path ]++;
+            } );
+            distinct.forEach( function ( h ) {
+                var n = count[ h.path ];
+                var w = ( h.living ? 1 : FPG_DEPTH_WEIGHT[ o.depth ] || 0.1 ) * n / o.hits.length * Math.min( 2, 1 + 0.1 * ( n - 1 ) );
+                if ( h.generic && o.key ) {
+                    var k = h.path + '|' + o.key;
+                    generic[ k ] = ( generic[ k ] || 0 ) + 1;
+                    w /= generic[ k ];
+                }
+                vote( h, w );
+            } );
+        } );
+        // Black and white photographs often go to their own gallery.
+        var bw = ( cats || [] ).filter( function ( c ) { return FPG_BW_RE.test( c ); } ).length;
+        if ( bw ) vote( { path: 'Photo techniques/Black and White', generic: false }, 0.8 * bw );
+        // The file name's words: those of its subject share 0.6, the others
+        // ("… in Jardin botanique Roger-Van den Hende") 0.3.
+        var titleText = fpgFold( core );
+        var framed = core.replace( FPG_FRAME_RE, '' ).replace( FPG_SIDE_RE, '' );
+        var subjectPart = framed.replace( FPG_TAIL_RE, '' );
+        var parts = [ fpgFold( subjectPart ), fpgFold( framed.slice( subjectPart.length ) ) ], named = [ [], [] ];
+        parts.forEach( function ( text, i ) {
+            FPG_RULES.forEach( function ( r ) {
+                r.re.lastIndex = 0;
+                if ( r.re.test( text ) && named[ 0 ].indexOf( r ) < 0 && named[ i ].indexOf( r ) < 0 ) named[ i ].push( r );
+            } );
+        } );
+        named.forEach( function ( list, i ) {
+            list.forEach( function ( r ) {
+                vote( { path: r.path, generic: r.generic, npm: r.npm }, ( i ? 0.3 : 0.6 ) / list.length );
+            } );
+        } );
+        var area = {}, top = null;
+        order.forEach( function ( p ) {
+            var t = p.split( '/' )[ 0 ];
+            area[ t ] = ( area[ t ] || 0 ) + score[ p ];
+        } );
+        // An animal a category names is the picture's subject more often
+        // than the plant, park or lake it was photographed in.
+        if ( animal ) area.Animals *= 1.5;
+        // So is a plant photographed in a garden.
+        if ( plant && score[ 'Places/Gardens' ] ) area.Plants *= 1.5;
+        Object.keys( area ).forEach( function ( t ) {
+            if ( !top || area[ t ] > area[ top ] ) top = t;
+        } );
+        if ( !top || area[ top ] < FPG_MIN_SCORE ) return null;
+        var best = null, bestSupport = -1;
+        order.forEach( function ( p ) {
+            if ( p.split( '/' )[ 0 ] !== top ) return;
+            var support = 0;
+            order.forEach( function ( q ) {
+                if ( p === q || p.indexOf( q + '/' ) === 0 ) support += score[ q ];
+            } );
+            if ( support > bestSupport + 1e-9 ||
+                Math.abs( support - bestSupport ) < 1e-9 && p.split( '/' ).length > best.split( '/' ).length ) {
+                best = p;
+                bestSupport = support;
+            }
+        } );
+        return fpgDescend( best, walk.names || {}, titleText, index );
+    }
+
+    // <path>, or the page below it for the country or family the categories
+    // and file name name most, when they name one more than any other.
+    function fpgDescend( path, names, titleText, index ) {
+        var kids = index.children[ path ] || [];
+        if ( kids.length ) {
+            var texts = [ { t: titleText, w: 1 } ];
+            Object.keys( names ).forEach( function ( n ) {
+                if ( names[ n ] <= 1 ) texts.push( { t: fpgFold( n ), w: names[ n ] === 0 ? 1 : 0.5 } );
+            } );
+            var bestKid = null, bestScore = 0, second = 0;
+            kids.forEach( function ( k ) {
+                var key = fpgFold( k.split( '/' ).pop() ), s = 0;
+                texts.forEach( function ( x ) {
+                    if ( x.t.indexOf( key ) >= 0 ) s += x.w;
+                } );
+                if ( s > bestScore ) {
+                    second = bestScore;
+                    bestScore = s;
+                    bestKid = k;
+                } else if ( s > second ) {
+                    second = s;
+                }
+            } );
+            if ( bestKid && bestScore >= 1 && bestScore > second ) path = bestKid;
+        }
+        // Only a gallery page that is there: an icon map path may have none.
+        while ( path && index.hasPages && !index.pages[ path ] ) {
+            path = path.indexOf( '/' ) > 0 ? path.replace( /\/[^/]*$/, '' ) : null;
+        }
+        return path;
+    }
+
+    /**
+     * What the galleries are: the icon map's paths and the gallery pages,
+     * the living ones by name (fpgCategoryHit), and each one's pages below.
+     *
+     * @param {Object} iconMap From loadFpgIconMap
+     * @param {string[]} pages From loadFpgPages, paths below Commons:Featured pictures/
+     * @return {Object} { living, children, pages, hasPages }
+     */
+    function fpgIndex( iconMap, pages ) {
+        var tops = {}, known = {}, index = { living: {}, children: {}, pages: {}, hasPages: false };
+        Object.keys( iconMap || {} ).forEach( function ( p ) {
+            tops[ p.split( '/' )[ 0 ] ] = true;
+            known[ p ] = true;
+        } );
+        ( pages || [] ).forEach( function ( p ) {
+            // Galleries only: not the chronological lists, translations,
+            // statistics or the odd file-named page.
+            if ( !tops[ p.split( '/' )[ 0 ] ] || /[:.]|sandbox/i.test( p ) ) return;
+            known[ p ] = true;
+            index.pages[ p ] = true;
+            index.hasPages = true;
+        } );
+        Object.keys( known ).forEach( function ( p ) {
+            var leaf = p.split( '/' ).pop();
+            if ( FPG_LIVING_RE.test( p ) && !/^In their habitats$/i.test( leaf ) ) {
+                var key = fpgFold( leaf ).trim();
+                if ( !index.living[ key ] || index.living[ key ].length > p.length ) index.living[ key ] = p;
+            }
+            var parent = p.replace( /\/[^/]*$/, '' );
+            if ( parent !== p && index.pages[ p ] ) ( index.children[ parent ] = index.children[ parent ] || [] ).push( p );
+        } );
+        return index;
+    }
+
+    // Every gallery page below Commons:Featured pictures/, as paths below it;
+    // redirects left out. Asked once a session.
+    var fpgPagesPromise = null;
+    function loadFpgPages( api ) {
+        if ( fpgPagesPromise ) return fpgPagesPromise;
+        var out = [];
+        function step( cont, round ) {
+            var params = { action: 'query', list: 'allpages', apprefix: 'Featured pictures/', apnamespace: 4,
+                apfilterredir: 'nonredirects', aplimit: 500, format: 'json', formatversion: 2 };
+            if ( cont ) params.apcontinue = cont;
+            return api.get( params ).then( function ( res ) {
+                ( ( res && res.query && res.query.allpages ) || [] ).forEach( function ( p ) {
+                    out.push( String( p.title || '' ).replace( /^Commons:Featured pictures\//, '' ) );
+                } );
+                var next = res && res.continue && res.continue.apcontinue;
+                return next && round < 4 ? step( next, round + 1 ) : out;
+            } );
+        }
+        fpgPagesPromise = step( '', 0 ).catch( function () {
+            fpgPagesPromise = null;
+            return [];
+        } );
+        return fpgPagesPromise;
+    }
+
+    // The visible parents of each of <titles> (category names without
+    // "Category:"), fifty names to a request, each request read to its end.
+    function fetchParentMap( titles, api ) {
+        var out = {}, batches = [];
+        titles.forEach( function ( t ) { out[ t ] = []; } );
+        for ( var i = 0; i < titles.length; i += 50 ) batches.push( titles.slice( i, i + 50 ) );
+        return Promise.all( batches.map( function ( batch ) {
+            var byTitle = {};
+            batch.forEach( function ( t ) { byTitle[ 'Category:' + t ] = t; } );
+            function step( cont, round ) {
+                var params = { action: 'query', titles: Object.keys( byTitle ).join( '|' ), prop: 'categories',
+                    cllimit: 'max', clshow: '!hidden', format: 'json', formatversion: 2 };
+                if ( cont ) params.clcontinue = cont;
+                return api.get( params ).then( function ( res ) {
+                    var norm = {};
+                    ( ( res && res.query && res.query.normalized ) || [] ).forEach( function ( n ) { norm[ n.to ] = n.from; } );
+                    ( ( res && res.query && res.query.pages ) || [] ).forEach( function ( p ) {
+                        var t = byTitle[ norm[ p.title ] || p.title ];
+                        if ( !t ) return;
+                        ( p.categories || [] ).forEach( function ( c ) {
+                            out[ t ].push( String( c.title || '' ).replace( /^Category:/, '' ) );
+                        } );
+                    } );
+                    var next = res && res.continue && res.continue.clcontinue;
+                    return next && round < 4 ? step( next, round + 1 ) : null;
                 } );
             }
-            return bestHit;
-        }
-        // Level 0: file\'s own categories.
-        var direct = tryMatch( catNames );
-        if ( direct ) return Promise.resolve( direct );
-        // Level 1: parent categories.
-        return fetchParentCategories( catNames, api ).then( function ( parents ) {
-            var lvl1 = tryMatch( parents );
-            if ( lvl1 ) return lvl1;
-            // Level 2: grandparent categories.
-            return fetchParentCategories( parents, api ).then( function ( grandparents ) {
-                var lvl2 = tryMatch( grandparents );
-                if ( lvl2 ) return lvl2;
-                // Level 3: great-grandparents (last resort). Most real-world
-                // category trees on Commons are 4–5 levels above the leaf for
-                // a species, so this final hop catches them.
-                return fetchParentCategories( grandparents, api ).then( function ( ggp ) {
-                    return tryMatch( ggp ) || null;
+            return step( '', 0 ).catch( function () {} );
+        } ) ).then( function () { return out; } );
+    }
+
+    var FPG_SEARCH_DEPTH = 3; // how far up a category that names nothing is followed
+    var FPG_TAXON_DEPTH = 5; // how far up a species is followed to its order
+    var FPG_LEVEL_TITLES = 150; // categories asked about at each level, three requests
+    // A taxon's category: "Mareca strepera", "Anatidae", "Arenaria (bird)".
+    var FPG_TAXON_RE = /^[A-Z][a-z]+(?: [a-z]+){0,2}(?: \([^()]+\))?$/;
+
+    /**
+     * What each of the file's categories names, found by following it up.
+     *
+     * A category that names a gallery is done with, unless it is a living
+     * thing's, which is followed up through the taxa above it to the order
+     * or family that has a gallery of its own. One that names nothing is
+     * followed up to three levels. All of the file's categories' parents
+     * are read, for the countries in them (fpgDescend).
+     *
+     * @param {string[]} cats
+     * @param {Object} index From fpgIndex
+     * @param {Object} api
+     * @return {Promise<Object>} { origins: [ { cat, hits, depth } ], names: { name: depth } }
+     */
+    function fpgWalk( cats, index, api ) {
+        var names = {};
+        var origins = ( cats || [] ).filter( function ( c ) {
+            names[ c ] = 0;
+            return !FPG_SKIP_RE.test( c );
+        } ).map( function ( c ) {
+            var sub = fpgSubject( c );
+            return { cat: c, key: sub.text.trim(), open: [ c ], seen: {}, hits: null, depth: 0, view: sub.view };
+        } );
+        function level( depth ) {
+            var grow = [];
+            origins.forEach( function ( o ) {
+                var found = [];
+                o.open.forEach( function ( t ) {
+                    if ( o.seen[ t ] ) return;
+                    o.seen[ t ] = true;
+                    var hit = fpgCategoryHit( t, index, depth > 0 && o.view );
+                    if ( hit ) found.push( hit );
+                } );
+                if ( !o.hits ) {
+                    if ( found.length ) {
+                        o.hits = found;
+                        o.depth = depth;
+                    }
+                } else if ( o.hits.length === 1 && o.hits[ 0 ].living ) {
+                    found.forEach( function ( h ) {
+                        if ( h.path.indexOf( o.hits[ 0 ].path + '/' ) === 0 ) o.hits = [ h ];
+                    } );
+                }
+                var h0 = o.hits && o.hits.length === 1 && o.hits[ 0 ];
+                if ( !o.hits ) {
+                    o.expand = depth < FPG_SEARCH_DEPTH ? o.open : [];
+                } else if ( h0 && h0.living && index.children[ h0.path ] && depth < FPG_TAXON_DEPTH ) {
+                    o.expand = o.open.filter( function ( t ) { return FPG_TAXON_RE.test( t ); } );
+                } else {
+                    o.expand = [];
+                }
+                o.expand.forEach( function ( t ) {
+                    if ( grow.indexOf( t ) < 0 ) grow.push( t );
                 } );
             } );
+            if ( depth === 0 ) {
+                Object.keys( names ).forEach( function ( c ) {
+                    if ( grow.indexOf( c ) < 0 ) grow.push( c );
+                } );
+            }
+            grow = grow.slice( 0, FPG_LEVEL_TITLES );
+            if ( !grow.length ) return Promise.resolve();
+            return fetchParentMap( grow, api ).then( function ( parentsOf ) {
+                var more = false;
+                Object.keys( parentsOf ).forEach( function ( t ) {
+                    parentsOf[ t ].forEach( function ( p ) {
+                        if ( !( p in names ) ) names[ p ] = depth + 1;
+                    } );
+                } );
+                origins.forEach( function ( o ) {
+                    var next = [];
+                    o.expand.forEach( function ( t ) {
+                        ( parentsOf[ t ] || [] ).forEach( function ( p ) {
+                            if ( !o.seen[ p ] && next.indexOf( p ) < 0 ) next.push( p );
+                        } );
+                    } );
+                    o.open = next;
+                    if ( next.length ) more = true;
+                } );
+                return more ? level( depth + 1 ) : null;
+            } );
+        }
+        return level( 0 ).then( function () {
+            return { origins: origins, names: names };
         } );
     }
 
-    // Returns the (deduplicated) set of parent categories of the given list of
-    // category names. One API call regardless of input size, capped at 50
-    // titles per request (the MW limit) so we slice if a Wikidata-rich file
-    // has more than that many topical cats.
-    function fetchParentCategories( catNames, api ) {
-        if ( !catNames || !catNames.length ) return Promise.resolve( [] );
-        var slice = catNames.slice( 0, 50 ).map( function ( c ) { return 'Category:' + c; } );
-        return api.get( {
+    /**
+     * The gallery to fill in for a picture, or null to leave the field empty.
+     *
+     * @param {string} fileTitle
+     * @param {string[]} cats The file's visible categories, without "Category:"
+     * @param {Object} iconMap From loadFpgIconMap
+     * @param {Object} api
+     * @return {Promise<string|null>}
+     */
+    function suggestFpGallery( fileTitle, cats, iconMap, api ) {
+        return loadFpgPages( api ).then( function ( pages ) {
+            var index = fpgIndex( iconMap, pages );
+            return fpgWalk( cats || [], index, api ).then( function ( walk ) {
+                return pickFpGallery( fileTitle, cats || [], walk, index );
+            } );
+        } ).catch( function ( err ) {
+            try { console.warn( '[commons-nominator] gallery suggestion failed:', err ); } catch ( e ) {}
+            return null;
+        } );
+    }
+
+    // The Featured pictures galleries one level below <prefix> (empty for the
+    // top) and the sections of the gallery page at <prefix>, for the tree
+    // browser below.
+    //
+    // Redirects are left out: they are other names for a gallery, not
+    // galleries. Listed, they showed as rows of their own beside the gallery
+    // they lead to: "Architecute" beside "Architecture", "satelite images"
+    // beside "Satellite images", "objects" beside "Objects", and "Rocks and
+    // Minerals" with "Rocks and minerals". On 2026-12-09 nine of the 358 pages
+    // under Commons:Featured pictures/ were redirects, and the user reported
+    // the dialog's list showing rows twice.
+    function fetchGalleryLevel( prefix, api ) {
+        var PREFIX = 'Featured pictures/';
+        var FULL_PREFIX = 'Commons:' + PREFIX;
+        // Two concurrent calls: (1) child pages under this prefix via
+        // allpages, (2) sections of the page AT this prefix (if it exists)
+        // via parse, only meaningful when prefix is non-empty.
+        var fullPrefix = FULL_PREFIX + ( prefix ? prefix + '/' : '' );
+        var childrenP = api.get( {
             action: 'query',
-            titles: slice.join( '|' ),
-            prop: 'categories',
-            cllimit: 'max',
-            clshow: '!hidden',
+            list: 'allpages',
+            apprefix: PREFIX + ( prefix ? prefix + '/' : '' ),
+            apnamespace: 4,
+            apfilterredir: 'nonredirects',
+            aplimit: 500,
             format: 'json', formatversion: 2
         } ).then( function ( res ) {
-            var pages = ( res && res.query && res.query.pages ) || [];
+            var pages = ( res && res.query && res.query.allpages ) || [];
+            // Reduce to immediate-child segments only (Plants/Asterales,
+            // not Plants/Asterales/Subfamily/etc.). Strip the FULL_PREFIX
+            // and our current sub-prefix, then keep what comes before the
+            // next "/".
             var seen = {};
-            var out = [];
+            var children = [];
+            // 2-3 letter all-lowercase segments are ISO-639 language codes
+            // (de, es, fr, ja, ru, zh-…) for translated gallery indexes
+            // maintained by each language community, NOT nomination
+            // targets. Filter them out at the root level so the user
+            // sees content galleries (Plants, Animals, …) only. Deeper
+            // levels keep all children, they're already content paths.
+            var isRoot = !prefix;
+            var LANG_CODE_RE = /^[a-z]{2,3}(?:-[a-z0-9]+)?$/;
+            // Skip subpages that aren\'t real gallery destinations:
+            //   • File:<name>.<ext>  → someone created a subpage shaped
+            //     like a file ref under Commons:Featured pictures/;
+            //     selecting one as a gallery would write a broken link.
+            //   • Image:<name>       → legacy alias for File:.
+            //   • <name>.<ext>       → filename-shaped leaf with a media
+            //     extension (jpg, png, …) but no namespace.
+            //   • Talk pages / candidate-list maintenance subpages.
+            var NON_GALLERY_RE = /^(?:File|Image|Talk|Special|Category|User|Media|MediaWiki):/i;
+            var MEDIA_LIKE_RE = /\.(?:jpg|jpeg|png|gif|svg|tif|tiff|webp|ogv|webm|pdf|djvu)$/i;
             pages.forEach( function ( p ) {
-                ( p.categories || [] ).forEach( function ( c ) {
-                    var name = ( c.title || '' ).replace( /^Category:/, '' );
-                    if ( name && !seen[ name ] ) {
-                        seen[ name ] = true;
-                        out.push( name );
-                    }
-                } );
+                var rest = ( p.title || '' ).slice( fullPrefix.length );
+                if ( !rest ) return;
+                var nextSeg = rest.split( '/' )[ 0 ];
+                if ( !nextSeg || seen[ nextSeg ] ) return;
+                if ( isRoot && LANG_CODE_RE.test( nextSeg ) ) return;
+                if ( NON_GALLERY_RE.test( nextSeg ) ) return;
+                if ( MEDIA_LIKE_RE.test( nextSeg ) ) return;
+                seen[ nextSeg ] = true;
+                children.push( ( prefix ? prefix + '/' : '' ) + nextSeg );
             } );
-            return out;
-        } ).catch( function () { return []; } );
+            children.sort();
+            return children;
+        } );
+        var sectionsP = prefix ? api.get( {
+            action: 'parse',
+            page: FULL_PREFIX + prefix,
+            prop: 'sections',
+            format: 'json', formatversion: 2
+        } ).then( function ( res ) {
+            var secs = ( res && res.parse && res.parse.sections ) || [];
+            // sec.line may contain HTML (bold, italics, links). Strip tags
+            // for display. Filter out "Gallery of <page>", that's the
+            // page-level boilerplate heading, not a useful subsection
+            // anchor (selecting it is equivalent to picking the page
+            // without an anchor at all).
+            var pageName = prefix.split( '/' ).pop();
+            var redundantRe = new RegExp( '^\\s*Gallery of\\s+' + pageName.replace( /[.*+?^${}()|[\]\\]/g, '\\$&' ) + '\\s*$', 'i' );
+            // A heading can come more than once on a page. A gallery link
+            // reaches only the first of them, as its anchor is the heading's
+            // text, and that is what FPCBot looks for too: each is listed
+            // once.
+            var seenSection = {};
+            // Include headings up to level 3 (=== Subfamily : … ===) so
+            // taxonomically-deeper FP galleries (Plants/Asterales has
+            // Order > Family > Subfamily) are reachable. Level 4+ tends
+            // to be noise (image counts, etc.) and is left out.
+            return secs.filter( function ( s ) {
+                var lvl = parseInt( s.level, 10 );
+                return ( lvl >= 1 && lvl <= 3 );
+            } )
+                .map( function ( s ) {
+                    // Many FP gallery section headings render with a U+00A0
+                    // non-breaking space (e.g. \"Subfamily : Foo\") which
+                    // looks identical to a regular space on screen but
+                    // would never match if the user typed a normal space
+                    // into the gallery input. Normalize to plain spaces so
+                    // both display and the committed anchor are consistent.
+                    var raw = String( s.line || s.anchor || '' )
+                        .replace( /<[^>]+>/g, '' )
+                        .replace( / /g, ' ' )
+                        .trim();
+                    return raw;
+                } )
+                .filter( function ( t ) {
+                    if ( !t || redundantRe.test( t ) || seenSection[ t ] ) return false;
+                    seenSection[ t ] = true;
+                    return true;
+                } );
+        } ).catch( function () { return []; } ) : Promise.resolve( [] );
+        return Promise.all( [ childrenP, sectionsP ] ).then( function ( r ) {
+            return { children: r[ 0 ], sections: r[ 1 ] };
+        } );
     }
 
     // Tree browser for the Featured pictures gallery hierarchy. Drills into
@@ -2406,8 +3033,6 @@
     function setupGalleryTreeBrowser( tree, suggest, input, api, onNavigate ) {
         var cache = {}; // prefix -> { children: [paths], sections: [titles] }
         var current = ''; // empty = root (under Commons:Featured pictures/)
-        var PREFIX = 'Featured pictures/';
-        var FULL_PREFIX = 'Commons:' + PREFIX;
         var iconMap = null;
         var iconMapResolving = false;
 
@@ -2446,97 +3071,9 @@
 
         function fetchLevel( prefix ) {
             if ( cache[ prefix ] ) return Promise.resolve( cache[ prefix ] );
-            // Two concurrent calls: (1) child pages under this prefix via
-            // allpages, (2) sections of the page AT this prefix (if it exists)
-            // via parse, only meaningful when prefix is non-empty.
-            var fullPrefix = FULL_PREFIX + ( prefix ? prefix + '/' : '' );
-            var childrenP = api.get( {
-                action: 'query',
-                list: 'allpages',
-                apprefix: PREFIX + ( prefix ? prefix + '/' : '' ),
-                apnamespace: 4,
-                aplimit: 500,
-                format: 'json', formatversion: 2
-            } ).then( function ( res ) {
-                var pages = ( res && res.query && res.query.allpages ) || [];
-                // Reduce to immediate-child segments only (Plants/Asterales,
-                // not Plants/Asterales/Subfamily/etc.). Strip the FULL_PREFIX
-                // and our current sub-prefix, then keep what comes before the
-                // next "/".
-                var seen = {};
-                var children = [];
-                // 2-3 letter all-lowercase segments are ISO-639 language codes
-                // (de, es, fr, ja, ru, zh-…) for translated gallery indexes
-                // maintained by each language community, NOT nomination
-                // targets. Filter them out at the root level so the user
-                // sees content galleries (Plants, Animals, …) only. Deeper
-                // levels keep all children, they're already content paths.
-                var isRoot = !prefix;
-                var LANG_CODE_RE = /^[a-z]{2,3}(?:-[a-z0-9]+)?$/;
-                // Skip subpages that aren\'t real gallery destinations:
-                //   • File:<name>.<ext>  → someone created a subpage shaped
-                //     like a file ref under Commons:Featured pictures/;
-                //     selecting one as a gallery would write a broken link.
-                //   • Image:<name>       → legacy alias for File:.
-                //   • <name>.<ext>       → filename-shaped leaf with a media
-                //     extension (jpg, png, …) but no namespace.
-                //   • Talk pages / candidate-list maintenance subpages.
-                var NON_GALLERY_RE = /^(?:File|Image|Talk|Special|Category|User|Media|MediaWiki):/i;
-                var MEDIA_LIKE_RE = /\.(?:jpg|jpeg|png|gif|svg|tif|tiff|webp|ogv|webm|pdf|djvu)$/i;
-                pages.forEach( function ( p ) {
-                    var rest = ( p.title || '' ).slice( fullPrefix.length );
-                    if ( !rest ) return;
-                    var nextSeg = rest.split( '/' )[ 0 ];
-                    if ( !nextSeg || seen[ nextSeg ] ) return;
-                    if ( isRoot && LANG_CODE_RE.test( nextSeg ) ) return;
-                    if ( NON_GALLERY_RE.test( nextSeg ) ) return;
-                    if ( MEDIA_LIKE_RE.test( nextSeg ) ) return;
-                    seen[ nextSeg ] = true;
-                    children.push( ( prefix ? prefix + '/' : '' ) + nextSeg );
-                } );
-                children.sort();
-                return children;
-            } );
-            var sectionsP = prefix ? api.get( {
-                action: 'parse',
-                page: FULL_PREFIX + prefix,
-                prop: 'sections',
-                format: 'json', formatversion: 2
-            } ).then( function ( res ) {
-                var secs = ( res && res.parse && res.parse.sections ) || [];
-                // sec.line may contain HTML (bold, italics, links). Strip tags
-                // for display. Filter out "Gallery of <page>", that's the
-                // page-level boilerplate heading, not a useful subsection
-                // anchor (selecting it is equivalent to picking the page
-                // without an anchor at all).
-                var pageName = prefix.split( '/' ).pop();
-                var redundantRe = new RegExp( '^\\s*Gallery of\\s+' + pageName.replace( /[.*+?^${}()|[\]\\]/g, '\\$&' ) + '\\s*$', 'i' );
-                // Include headings up to level 3 (=== Subfamily : … ===) so
-                // taxonomically-deeper FP galleries (Plants/Asterales has
-                // Order > Family > Subfamily) are reachable. Level 4+ tends
-                // to be noise (image counts, etc.) and is left out.
-                return secs.filter( function ( s ) {
-                    var lvl = parseInt( s.level, 10 );
-                    return ( lvl >= 1 && lvl <= 3 );
-                } )
-                    .map( function ( s ) {
-                        // Many FP gallery section headings render with a U+00A0
-                        // non-breaking space (e.g. \"Subfamily : Foo\") which
-                        // looks identical to a regular space on screen but
-                        // would never match if the user typed a normal space
-                        // into the gallery input. Normalize to plain spaces so
-                        // both display and the committed anchor are consistent.
-                        var raw = String( s.line || s.anchor || '' )
-                            .replace( /<[^>]+>/g, '' )
-                            .replace( / /g, ' ' )
-                            .trim();
-                        return raw;
-                    } )
-                    .filter( function ( t ) { return t && !redundantRe.test( t ); } );
-            } ).catch( function () { return []; } ) : Promise.resolve( [] );
-            return Promise.all( [ childrenP, sectionsP ] ).then( function ( r ) {
-                cache[ prefix ] = { children: r[ 0 ], sections: r[ 1 ] };
-                return cache[ prefix ];
+            return fetchGalleryLevel( prefix, api ).then( function ( data ) {
+                cache[ prefix ] = data;
+                return data;
             } );
         }
 
