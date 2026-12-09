@@ -732,7 +732,23 @@
     // and fpc-archiver.test.js runs both files over real nominations and
     // fails if they ever count differently. Fix a reading in both files.
     var Count = ( function () {
-        var KEEP_TEMPLATE_RE = /^(keep|k|vote keep|vkeep|vk|strong keep|weak keep|wk|vwk|behalten|behold|conserver|garder|mantenere?|manter|savi)$/;
+        // The vote templates FPCBot counts, as fpc.py lists them in
+        // SUPPORT_TEMPLATES, OPPOSE_TEMPLATES, NEUTRAL_TEMPLATES, DELIST_TEMPLATES
+        // and KEEP_TEMPLATES (Zitrax/FPCBot, 7 November 2026). A name counts as it
+        // is written there: either case for the first letter, a space or an
+        // underscore between words, nothing else. Reading the bot's own list is
+        // what keeps the two counts from parting over a template. This file had a
+        // list of its own, with {{ws}} and {{wo}} for weak votes, which on Commons
+        // are WikispeciesCompact and the Wolof description, and {{Strong s}},
+        // {{Strong o}}, {{Weak n}}, {{Weak neutral}} and {{Vote oppose}}, which do
+        // not exist; FPCBot counted none of them.
+        var VOTE_NAME_RE = {
+            support: /^(?:[Ss]upport|[Ss]upp?|[Ss]|[Vv]ote[ _]support|[Ss]trong[ _]support|[Ss]Support|[Ww]eak[ _]support|[Ww]eak[ _][Ss]|[Ww]Support|[Aa][ _]favore?|[Aa][ _]favuri|[Aa]poio|[AaÁá][ _]fabor|[Dd]estek|[Kk]yllä|[Oo]ui|[Pp]our|[Pp]ro|[Pp]RO|[Ss][Ff]or|[Ss]amþykkt|[Ss]im|[Ss]tödjer|[Ss]ubteno|[Ss]up|[Ss]í|[Tt]acaíocht|[Tt]ak|[Tt]aurä|[Vv]oor|[Yy]es|[Υυ]πέρ|[Зз]а|[Пп]адтрымліваю|דעב|เห็นด้วย|ჰო|支持|賛成|찬성)$/,
+            oppose: /^(?:[Oo]ppose|[Oo]pp|[Oo]|[Ss]trong[ _]oppose|[Ss]Oppose|[Ww]eak[ _]oppose|[Ww]eak[ _][Oo]|[Ww]eako|FPX[ _]contested|[Cc]ontr[aeo]|[Cc]ontrario|[Cc]untrariu|[Dd]iscordo|[Dd]íliostaigh|[Ee]i|[Ee]n[ _]contra|[Ii][ _]gcoinne|[Kk]ar[sş]i|[Kk]ontra|[Kk]ontraŭi|[Ll]ivari|[Mm]autohe|[Mm]ot|[Nn]ein|[Nn]ie|[Nn]o|[Nn]ão|[Oo]pponera|[Ss]tödjer[ _]ej|[Tt]egen|[Áá][ _]móti|[Пп]ротив|[Сс]упраць|נגד|ไม่เห็นด้วย|反対|除外|반대)$/,
+            neutral: /^(?:[Nn]eutral|[Nn]eu|[Nn]|[Vv]n|[Hh]lutlaus|[Nn]eodrach|[Nn]eutr[aeo]|[Nn]eutrale|[Nn]eŭtrala|[Nn]iutrali|[Nn]øytral|[Oo]partisk|[Tt]arafs[iı]z|[Вв]оздерживаюсь|[Вв]оздржан|[Нн]эўтральна|נמנע|เป็นกลาง|中立|중립)$/,
+            delist: /^(?:[Dd]elist)$/,
+            keep: /^(?:[Kk]eep|[Kk]|[Vv]ote[ _]keep|[Vv]keep|[Vv]k|[Ss]trong[ _]keep|[Ww]eak[ _]keep|[Ww]k|[Vv]wk|[Bb]ehalten|[Bb]ehold|[Bb]ehåll|[Cc]onserver|[Gg]arder|[Mm]antenere?|[Mm]anter|[Ss]avi|[Зз]адржи|เก็บ|保留|維持)$/
+        };
 
         var SIG_STAMP_SRC = '(\\d{1,2}):(\\d{2}),\\s+(\\d{1,2})\\s+(January|February|March|April|' +
             'May|June|July|August|September|October|November|December)\\s+(\\d{4})\\s*\\(UTC\\)';
@@ -762,25 +778,28 @@
         }
 
         function classifyTemplate( name, delist ) {
-            // Aliases (case-folded, single-space normalised in caller):
-            //   support / s / sup / vote support / strong support / weak support / ws / weak s / strong s
-            //   oppose  / o / opp / vote oppose  / strong oppose  / weak oppose  / wo / weak o / strong o
-            //   neutral / n
+            // `name` as it is written between the braces, trimmed (see
+            // VOTE_NAME_RE).
             // A delisting is voted with {{Delist}} and {{Keep}}, and FPCBot counts
             // nothing else there for or against, so a {{Support}} on one is not a
             // vote. Delist is the side that passes, so it takes the place of
             // support and keep that of oppose, and the counting, the eligibility
             // check and the rules work on a delisting unchanged. kindWord() gives
             // them their own names on screen.
+            // A comment is one of the templates people comment with. {{c}}, {{i}},
+            // {{q}} and {{r}} were read as comments too, and a vote after them on
+            // the same line did not count, but on Commons they link a category,
+            // indent, show a Wikidata label and ping a user.
+            name = String( name || '' ).trim();
             if ( delist ) {
-                if ( name === 'delist' ) return 'support';
-                if ( KEEP_TEMPLATE_RE.test( name.replace( /_/g, ' ' ) ) ) return 'oppose';
+                if ( VOTE_NAME_RE.delist.test( name ) ) return 'support';
+                if ( VOTE_NAME_RE.keep.test( name ) ) return 'oppose';
             } else {
-                if ( /^(s|sup|support|vote support|strong support|ws|weak support|weak s|strong s)$/.test( name ) ) return 'support';
-                if ( /^(o|opp|oppose|vote oppose|strong oppose|wo|weak oppose|weak o|strong o)$/.test( name ) ) return 'oppose';
+                if ( VOTE_NAME_RE.support.test( name ) ) return 'support';
+                if ( VOTE_NAME_RE.oppose.test( name ) ) return 'oppose';
             }
-            if ( /^(n|neutral|weak neutral|weak n)$/.test( name ) ) return 'neutral';
-            if ( /^(c|cmt|comment|info|i|question|q|request|r)$/.test( name ) ) return 'comment';
+            if ( VOTE_NAME_RE.neutral.test( name ) ) return 'neutral';
+            if ( /^(?:[Cc]omment|[Cc]mt|[Ii]nfo|[Qq]uestion|[Rr]equest)$/.test( name ) ) return 'comment';
             return '';
         }
 
@@ -800,6 +819,47 @@
             return s.length <= 2;
         }
 
+        /**
+         * The {{Unsigned}} templates of a line: somebody else's note of who wrote
+         * a comment left without a signature, and when. Commons has them with the
+         * user first, {{Unsigned}} and {{UnsignedIP}}, and with the date first,
+         * {{Unsigned2}}, {{Unsigned3}}, {{Unsigned4}}, {{UnsignedIP2}} and
+         * {{UnsignedIP4}}. A vote closed by one was read as unsigned and struck,
+         * though FPCBot counted it: Tuxyso's support on "Large skipper (Ochlodes
+         * sylvanus)" in November 2026, marked {{Unsigned|1= Tuxyso|2= 13:23,
+         * 8 November 2026}}.
+         *
+         * @param {string} line
+         * @return {Object[]} [{user, date, index, end}] in line order; date in ms,
+         *  or null when it gives none that can be read
+         */
+        function unsignedTemplates( line ) {
+            var months = { January: 0, February: 1, March: 2, April: 3, May: 4, June: 5, July: 6, August: 7,
+                September: 8, October: 9, November: 10, December: 11 };
+            var out = [], re = /\{\{\s*([Uu]nsigned(?:[ _-]?[Ii][Pp])?([234])?)\s*\|([^{}]*)\}\}/g, m;
+            while ( ( m = re.exec( line ) ) !== null ) {
+                var p = {}, n = 1;
+                m[ 3 ].split( '|' ).forEach( function ( part ) {
+                    var named = part.match( /^\s*(\d+)\s*=([\s\S]*)$/ );
+                    if ( named ) p[ named[ 1 ] ] = named[ 2 ].trim();
+                    else p[ n++ ] = part.trim();
+                } );
+                var dateFirst = !!m[ 2 ],
+                    user = String( p[ dateFirst ? 2 : 1 ] || '' )
+                        .replace( /^\[\[\s*:?\s*(?:User|Special[ _]?:?[ _]?Contributions)\s*[:/]\s*([^\]|]*)[\s\S]*$/i, '$1' )
+                        .replace( /^\s*User\s*:/i, '' ).trim(),
+                    d = String( p[ dateFirst ? 1 : 2 ] || '' ).match( /(\d{1,2}):(\d{2}),\s+(\d{1,2})\s+(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{4})/ );
+                if ( !user ) continue;
+                out.push( {
+                    user: canonUser( user ),
+                    date: d ? Date.UTC( +d[ 5 ], months[ d[ 4 ] ], +d[ 3 ], +d[ 1 ], +d[ 2 ] ) : null,
+                    index: m.index,
+                    end: m.index + m[ 0 ].length
+                } );
+            }
+            return out;
+        }
+
         function extractSignerFromLine( line ) {
             var links = [];
             var re = /\[\[\s*:?\s*(?:User(?:[ _]talk)?|Special[ _]?:?[ _]?Contributions)\s*[:/]\s*([^\]|]+?)\s*(?:\|[^\]]*)?\]\]/gi;
@@ -808,9 +868,17 @@
                 var target = m[ 1 ].trim();
                 var pgm = target.match( /^\{\{\s*(?:PAGENAME|ucfirst|lc|uc)\s*:\s*([^}]+?)\s*\}\}$/i );
                 if ( pgm ) target = pgm[ 1 ].trim();
-                target = target.replace( /[#/].*$/, '' ).trim();
+                // A colon is never part of a user name, and one left at the end of
+                // the link is a slip: Lmbuga signed [[User:Lmbuga:|Lmbuga]] on
+                // "Museum Ulugh Beg Observatory, Samarkand (Uzbekistan).jpg"
+                // (December 2026), and the vote went to a user that cannot exist.
+                target = target.replace( /[#/].*$/, '' ).replace( /:+\s*$/, '' ).trim();
                 if ( target ) links.push( { user: canonUser( target ), end: m.index + m[ 0 ].length } );
             }
+            unsignedTemplates( line ).forEach( function ( u ) {
+                links.push( { user: u.user, end: u.end } );
+            } );
+            links.sort( function ( a, b ) { return a.end - b.end; } );
             if ( !links.length ) return null;
             // The last link, when nothing but a signature follows it. This is the
             // usual case, and also a signature without a date after a date quoted
@@ -843,6 +911,12 @@
             var months = { January: 0, February: 1, March: 2, April: 3, May: 4, June: 5, July: 6, August: 7, September: 8, October: 9, November: 10, December: 11 };
             var m, last = null;
             while ( ( m = re.exec( line ) ) !== null ) last = m;
+            // An {{Unsigned}} after the last date stands for the signature, and
+            // its date is the vote's. Its date is written without "(UTC)".
+            var after = unsignedTemplates( line ).filter( function ( u ) {
+                return u.date !== null && ( !last || u.index > last.index );
+            } ).pop();
+            if ( after ) return after.date;
             if ( !last ) return null;
             return Date.UTC( +last[ 5 ], months[ last[ 4 ] ], +last[ 3 ], +last[ 1 ], +last[ 2 ] );
         }
@@ -884,12 +958,18 @@
             // {{u|Alice}}"). Stopping at the first LIVE template still prevents
             // a {{Support}} quoted further down a {{Comment}} line from
             // counting, which is why we don't simply scan for any vote template.
-            var voteRe = /\{\{\s*([A-Za-z][A-Za-z _-]*?)\s*[}|]/g;
+            // A name is read in any script, as FPCBot reads it: {{за}} is a
+            // support, and so is {{Pro}}. The scan read Latin letters only, and
+            // the support of PetarM written {{за}} on "Црква „Св. Богородица“ -
+            // Добромирово 4.jpg" (December 2026) was not counted. Like FPCBot, a
+            // template that does not close on its line is not a vote.
+            var voteRe = /\{\{\s*([^{}|\n]+?)\s*(?=\}\}|\|)/g;
             var m, name = null, kind = null, at = -1;
             while ( ( m = voteRe.exec( s ) ) !== null ) {
                 if ( isStruckAt( s, m.index ) ) continue;
                 if ( isVerbatimAt( s, m.index ) ) continue;
-                var nm = m[ 1 ].toLowerCase().replace( /\s+/g, ' ' ).trim();
+                if ( s.indexOf( '}}', m.index ) < 0 ) continue;
+                var nm = m[ 1 ];
                 var kd = classifyTemplate( nm, delist );
                 // Templates that are not votes are stepped over rather than
                 // ending the scan. "*Thanks {{u|Alice}}, {{s}} now" is a support;
@@ -936,8 +1016,12 @@
             // bound the vote's part of the line (see voteSegments) and tplStart is
             // where its template begins, so a close strikes that template and no
             // other.
+            // What FPCBot leaves out before it counts is read as blank text
+            // (blankIgnored), which keeps every offset, so `raw` is still the line
+            // as written and a strike lands where the record says.
             var deadline = startDate ? startDate.getTime() + VOTING_DAYS * 86400000 : null;
-            var lines = wikitext.split( /\n/ );
+            var written = String( wikitext || '' ).split( /\n/ );
+            var lines = blankIgnored( wikitext ).split( /\n/ );
             var records = [];
             lines.forEach( function ( line, idx ) {
                 voteSegments( line ).forEach( function ( seg, k ) {
@@ -946,7 +1030,7 @@
                     var record = readVoteSegment( segText.trim(), k === 0, delist );
                     if ( !record ) return;
                     record.lineIndex = idx;
-                    record.raw = line;
+                    record.raw = written[ idx ];
                     record.segStart = seg.start;
                     record.segEnd = seg.end;
                     record.tplStart = seg.start + lead + record.tplStart;
@@ -957,13 +1041,69 @@
             return { records: records, deadline: deadline };
         }
 
+        /**
+         * The text with what FPCBot does not count blanked out: every character
+         * but the line breaks becomes a space, so what is left keeps its line and
+         * its offset. FPCBot's filter_content() takes out comments, struck text,
+         * nowiki, {{Strikethrough}}, image notes and collapse boxes before it
+         * counts, and a vote in any of them used to count here.
+         *
+         * Struck text on one line is left as it is for isStruckAt, which follows
+         * nested tags as the page shows them. A strike or a nowiki that runs over
+         * several lines is blanked between its tags, which stay, so the lines it
+         * covers hold no vote and its first and last line still read as struck
+         * up to and from the tags.
+         *
+         * @param {string} wt
+         * @return {string} As long as `wt`, with the same line breaks
+         */
+        function blankIgnored( wt ) {
+            function blank( s ) {
+                return s.replace( /[^\n]/g, ' ' );
+            }
+            var s = String( wt || '' ).replace( /<!--[\s\S]*?-->/g, blank );
+            s = s.replace( /(<(s(?:trike)?|del|nowiki)(?:\s[^>]*)?>)([\s\S]*?)(<\/\2\s*>)/gi,
+                function ( all, open, tag, inner, close ) {
+                    return inner.indexOf( '\n' ) < 0 ? all : open + blank( inner ) + close;
+                } );
+            // {{Strikethrough|…}}, nested templates and all, found the way
+            // FPCBot's find_template_pos() finds it.
+            var re = /\{\{\s*[Ss]trikethrough\s*(?=[|{}])/g, m;
+            while ( ( m = re.exec( s ) ) !== null ) {
+                var lvl = 0, cp = m.index + m[ 0 ].length, end = -1;
+                while ( cp < s.length ) {
+                    var ns = s.indexOf( '{{', cp ), ne = s.indexOf( '}}', cp );
+                    if ( ne < 0 ) break;
+                    if ( ns < 0 || ne < ns ) {
+                        if ( !lvl ) {
+                            end = ne + 2;
+                            break;
+                        }
+                        lvl--;
+                        cp = ne + 2;
+                    } else {
+                        lvl++;
+                        cp = ns + 2;
+                    }
+                }
+                if ( end < 0 ) break;
+                s = s.slice( 0, m.index ) + blank( s.slice( m.index, end ) ) + s.slice( end );
+                re.lastIndex = end;
+            }
+            return s
+                .replace( /\{\{\s*[Ii]mageNote\s*\|[\s\S]*?\}\}[\s\S]*?\{\{\s*[iI]mageNoteEnd[\s\S]*?\}\}/g, blank )
+                .replace( /\{\{\s*[Cc](?:ollapse[ _]top|ot)\s*\|[\s\S]*?\}\}[\s\S]*?\{\{\s*[Cc](?:ollapse[ _]bottom|ob)\s*\}\}/g, blank );
+        }
+
         function countOnePerPerson( records ) {
             var out = { support: 0, oppose: 0, neutral: 0 },
                 seen = {};
             ( records || [] ).slice().reverse().forEach( function ( r ) {
                 if ( r.kind !== 'support' && r.kind !== 'oppose' && r.kind !== 'neutral' ) return;
                 if ( r.signer ) {
-                    var k = canonUser( r.signer );
+                    // The account, when the name signed has been renamed since
+                    // (see verifyEligibility): a person is one person under both.
+                    var k = canonUser( r.account || r.signer );
                     if ( seen[ k ] ) return;
                     seen[ k ] = true;
                 }

@@ -15,12 +15,18 @@
  *   - Cancellation:   {{Withdraw}} / {{FPX}} / {{FPD}}    -> withdrawn / FPXed / FPDed.
  *     (Bot waits 1 day since last edit before archiving.)
  *
+ * Votes are read as FPCBot reads them: its own lists of vote templates, the
+ * translated ones included, and nothing inside comments, struck text,
+ * nowiki, {{Strikethrough}}, image notes or collapse boxes.
+ *
  * Votes that do not count (struck with the reason when closing):
  *   - after day 9, or below the result template;
- *   - unsigned, or by an IP;
+ *   - unsigned, when the page history cannot say who added it, or by an IP;
  *   - by an account that did not yet have 10 days and 100 edits outside user
  *     and talk pages when the vote was cast (own nominations excepted);
  *   - a person's earlier votes, when they voted more than once.
+ * A vote signed with a name renamed since is judged as the account it is
+ * now, and an unsigned one as the vote of whoever added it to the page.
  * Votes of accounts blocked for sock puppetry or locked globally are listed
  * for the closer, who decides. Confirm checks FPCBot's count the same way.
  * fpc-voter.js stops the vote before it is cast in the same cases it can see.
@@ -849,7 +855,12 @@
      * settled, so they are shown and struck only on the closer's say.
      * Own nominations waive the age and edit rule, never the others.
      *
-     * @param {Object} r A vote record ({signer, sigTime, late})
+     * A reason about the voter says so when the voter is not the name the
+     * signature shows: a name renamed since is judged as the account it
+     * belongs to now, and an unsigned vote as whoever added it to the page
+     * (attributeUnsigned).
+     *
+     * @param {Object} r A vote record ({signer, sigTime, late, byHistory})
      * @param {Object|null} facts What verifyEligibility found for its signer
      * @param {Object} [opts] {isNominator, afterResult, now}
      * @return {Object|null} {reason, decision}
@@ -860,27 +871,36 @@
         if ( opts.afterResult ) return { reason: 'vote added after the result was posted' };
         if ( !r.signer ) return { reason: 'unsigned vote' };
         if ( !facts ) return { reason: 'unknown user', decision: true };
-        if ( facts.ip ) return { reason: 'IP voter (anonymous)' };
-        if ( facts.missing ) return { reason: 'user not found' };
-        if ( facts.sock ) {
-            return { decision: true, reason: 'account blocked for abusing multiple accounts' +
-                ( facts.sock.by ? ' by ' + facts.sock.by : '' ) +
-                ( facts.sock.at ? ' on ' + String( facts.sock.at ).slice( 0, 10 ) : '' ) };
+        var notes = [];
+        if ( r.byHistory ) notes.push( 'unsigned, added by ' + r.signer );
+        if ( facts.account && canonUser( facts.account ) !== canonUser( r.signer ) ) {
+            notes.push( 'the account is now ' + facts.account );
         }
-        if ( facts.locked ) return { decision: true, reason: 'account globally locked' };
+        function problem( reason, decision ) {
+            reason += notes.length ? '; ' + notes.join( '; ' ) : '';
+            return decision ? { reason: reason, decision: true } : { reason: reason };
+        }
+        if ( facts.ip ) return problem( 'IP voter (anonymous)' );
+        if ( facts.missing ) return problem( 'user not found' );
+        if ( facts.sock ) {
+            return problem( 'account blocked for abusing multiple accounts' +
+                ( facts.sock.by ? ' by ' + facts.sock.by : '' ) +
+                ( facts.sock.at ? ' on ' + String( facts.sock.at ).slice( 0, 10 ) : '' ), true );
+        }
+        if ( facts.locked ) return problem( 'account globally locked', true );
         if ( opts.isNominator ) return null;
         var at = typeof r.sigTime === 'number' ? r.sigTime : ( opts.now || Date.now() );
         if ( isLongStanding( facts.editcount, facts.registration, at ) ) return null;
         if ( facts.eligibleSince === null ) {
-            return { reason: 'needs ' + ELIGIBLE_EDITS + ' edits outside user and talk pages, has ' +
-                ( facts.qualifying || 0 ) };
+            return problem( 'needs ' + ELIGIBLE_EDITS + ' edits outside user and talk pages, has ' +
+                ( facts.qualifying || 0 ) );
         }
         if ( typeof facts.eligibleSince !== 'number' ) {
-            return { reason: 'eligibility could not be checked', decision: true };
+            return problem( 'eligibility could not be checked', true );
         }
         if ( at < facts.eligibleSince ) {
-            return { reason: 'not yet eligible when this vote was cast (eligible from ' +
-                utcStamp( facts.eligibleSince ) + ')' };
+            return problem( 'not yet eligible when this vote was cast (eligible from ' +
+                utcStamp( facts.eligibleSince ) + ')' );
         }
         return null;
     }
@@ -908,12 +928,15 @@
         return Promise.all( workers );
     }
 
+    // A name that was renamed is looked up, and kept in the whitelist, as the
+    // account it is now (resolveRenamed).
     function lookupEligibleSince( key, api ) {
         var f = voterFacts[ key ];
+        var account = f.account || key;
         return asPromise( api.get( {
             action: 'query',
             list: 'usercontribs',
-            ucuser: key,
+            ucuser: account,
             ucdir: 'newer',
             uclimit: ELIGIBLE_EDITS,
             ucnamespace: qualifyingNamespaces( formattedNamespaces() ).join( '|' ),
@@ -927,7 +950,7 @@
             f.qualifying = times.length;
             f.eligibleSince = eligibleSince( f.registration, times );
             if ( f.eligibleSince !== null ) {
-                whitelist[ key ] = {
+                whitelist[ account ] = {
                     eligible: true,
                     eligibleSince: new Date( f.eligibleSince ).toISOString(),
                     editcount: f.editcount,
@@ -942,7 +965,7 @@
         return asPromise( api.get( {
             action: 'query',
             meta: 'globaluserinfo',
-            guiuser: key,
+            guiuser: voterFacts[ key ].account || key,
             format: 'json',
             formatversion: 2
         } ) ).then( function ( res ) {
@@ -950,6 +973,97 @@
             voterFacts[ key ].locked = !!( g && g.locked );
             lockChecked[ key ] = true;
         } );
+    }
+
+    /**
+     * Where a renamed name went, from the rename log of Commons, which global
+     * renames write to too. Of several renames of one name, the first at or
+     * after `at`, the time of the vote, since the name was that account's when
+     * it signed; with none after it, the last one before, since a signature
+     * typed by hand can keep a name its account gave up. With no time, the
+     * last one.
+     *
+     * @param {string} name
+     * @param {number|undefined} at ms
+     * @param {Object} api
+     * @return {Promise<Object|null>} {name, at}
+     */
+    function renamedTo( name, at, api ) {
+        return asPromise( api.get( {
+            action: 'query',
+            list: 'logevents',
+            letype: 'renameuser',
+            letitle: 'User:' + name,
+            leprop: 'timestamp|details',
+            lelimit: 50,
+            format: 'json',
+            formatversion: 2
+        } ) ).then( function ( res ) {
+            var moves = ( res && res.query && res.query.logevents || [] ).map( function ( e ) {
+                var p = e.params || {};
+                return { name: canonUser( p.newuser || p[ '4::newuser' ] || p[ '0' ] || '' ), at: Date.parse( e.timestamp ) };
+            } ).filter( function ( e ) {
+                return !!e.name && !isNaN( e.at );
+            } ).sort( function ( a, b ) {
+                return a.at - b.at;
+            } );
+            if ( typeof at !== 'number' ) return moves[ moves.length - 1 ] || null;
+            return moves.filter( function ( e ) { return e.at >= at; } )[ 0 ] || moves[ moves.length - 1 ] || null;
+        } );
+    }
+
+    /**
+     * The account behind a name a vote was signed with, when no account has
+     * that name now, or the one that has it was registered after the vote and
+     * so did not cast it: the name was renamed since, and the vote is judged
+     * as that account's. FPCBot reads templates and never asks who signed
+     * them. B81161625 voted on four nominations from 29 November to
+     * 1 December 2026 and was renamed Wi9 that afternoon; its votes were
+     * struck as "user not found" while FPCBot counted them, its support of
+     * its own nomination "Lighthouse with Bad Weather" among them.
+     * Renames are followed one after the other, four at most.
+     *
+     * @param {string} key The name as signed, canonical
+     * @param {number|undefined} at When it first voted here, ms
+     * @param {Object} api
+     * @return {Promise} Never rejected; replaces voterFacts[ key ] when found
+     */
+    function resolveRenamed( key, at, api ) {
+        voterFacts[ key ].renameChecked = true;
+        var hops = 0;
+        function follow( name, since ) {
+            return renamedTo( name, since, api ).then( function ( move ) {
+                if ( !move ) return null;
+                return asPromise( api.get( {
+                    action: 'query',
+                    list: 'users',
+                    ususers: move.name,
+                    usprop: 'editcount|registration|blockinfo',
+                    format: 'json',
+                    formatversion: 2
+                } ) ).then( function ( res ) {
+                    var u = res && res.query && res.query.users && res.query.users[ 0 ];
+                    var gone = !u || !!u.missing || !!u.invalid,
+                        reg = u && u.registration ? Date.parse( u.registration ) : null;
+                    // Renamed again since, or the new name taken since by
+                    // another account.
+                    if ( gone || ( reg !== null && reg > move.at ) ) {
+                        return ++hops < 4 ? follow( move.name, move.at ) : null;
+                    }
+                    return u;
+                } );
+            } );
+        }
+        return follow( key, at ).then( function ( u ) {
+            if ( !u ) return;
+            voterFacts[ key ] = {
+                account: canonUser( u.name ),
+                registration: u.registration ? Date.parse( u.registration ) : null,
+                editcount: u.editcount || 0,
+                sock: sockBlockOf( u ),
+                renameChecked: true
+            };
+        } ).then( null, function () {} );
     }
 
     /**
@@ -961,6 +1075,10 @@
      *
      * `eligible` and `reason` say whether a vote cast now would count. A vote
      * cast earlier is judged at its own time by voteProblem().
+     *
+     * A name that no account has now, or that an account registered after the
+     * vote has, is followed through the rename log, and its facts are those of
+     * the account it is now, named in `account` (resolveRenamed).
      *
      * @param {string[]} usernames
      * @param {Object} api
@@ -1006,10 +1124,20 @@
                     };
                 } );
             } );
+            var renamed = Object.keys( out ).filter( function ( key ) {
+                var f = voterFacts[ key ], at = firstVote[ key ];
+                if ( out[ key ] || !f || f.account || f.renameChecked ) return false;
+                return !!f.missing ||
+                    ( typeof f.registration === 'number' && typeof at === 'number' && f.registration > at );
+            } );
+            return runLimited( renamed.map( function ( key ) {
+                return function () { return resolveRenamed( key, firstVote[ key ], api ); };
+            } ), 3 );
+        } ).then( function () {
             var lookups = Object.keys( out ).filter( function ( key ) {
                 var f = voterFacts[ key ];
                 if ( out[ key ] || !f || f.missing || f.eligibleSince !== undefined ) return false;
-                var cached = whitelist[ key ];
+                var cached = whitelist[ f.account || key ];
                 if ( cached && cached.eligibleSince && !isNaN( Date.parse( cached.eligibleSince ) ) ) {
                     f.eligibleSince = Date.parse( cached.eligibleSince );
                     return false;
@@ -1033,6 +1161,7 @@
                 var f = voterFacts[ key ] || { missing: true };
                 var problem = voteProblem( { signer: key, sigTime: now }, f, { now: now } );
                 out[ key ] = {
+                    account: f.account || null,
                     missing: !!f.missing,
                     registration: f.registration,
                     editcount: f.editcount,
@@ -1099,7 +1228,11 @@
         ( records || [] ).forEach( function ( r ) {
             if ( r.kind === 'comment' ) return;
             var key = r.signer ? canonUser( r.signer ) : '';
-            var problem = voteProblem( r, key ? ( facts && facts[ key ] ) || null : null, {
+            var f = key ? ( facts && facts[ key ] ) || null : null;
+            // The account a renamed name is now, so that one person's votes
+            // under two names are one vote (countOnePerPerson).
+            r.account = f && f.account ? f.account : null;
+            var problem = voteProblem( r, f, {
                 isNominator: !!( nominator && key && norm( key ) === norm( nominator ) ),
                 afterResult: resultLine !== null && r.lineIndex > resultLine,
                 now: now
@@ -1135,20 +1268,117 @@
     function checkNominationVoters( entry, api ) {
         if ( !entry.wikitext ) return Promise.reject( new Error( 'the nomination is not loaded' ) );
         var records = extractVoteRecords( entry.wikitext, entry.startDate, entry.isDelist ).records;
+        return attributeUnsigned( entry, records, api ).then( function () {
+            var voters = signersOf( records );
+            return verifyEligibility( voters, api, { firstVote: firstVoteTimes( records ), checkLocks: true } );
+        } ).then( function ( facts ) {
+            var judged = judgeRecords( entry, records, facts );
+            entry.voteRecords = records;
+            setCheckedTallies( entry, records, judged );
+            renderBadge( entry );
+            return judged;
+        } );
+    }
+
+    // Each name that signed a vote, once, in page order.
+    function signersOf( records ) {
         var voters = [], seen = {};
-        records.forEach( function ( r ) {
+        ( records || [] ).forEach( function ( r ) {
             if ( r.kind === 'comment' || !r.signer || seen[ r.signer ] ) return;
             seen[ r.signer ] = true;
             voters.push( r.signer );
         } );
-        return verifyEligibility( voters, api, { firstVote: firstVoteTimes( records ), checkLocks: true } )
-            .then( function ( facts ) {
-                var judged = judgeRecords( entry, records, facts );
-                entry.voteRecords = records;
-                setCheckedTallies( entry, records, judged );
-                renderBadge( entry );
-                return judged;
+        return voters;
+    }
+
+    /**
+     * Who cast each unsigned vote, read from the history of the nomination:
+     * the author of the edit that put it on the page, at the time of that
+     * edit. FPCBot counts a vote whether or not it is signed; here a vote
+     * counts when its voter may vote, and an unsigned one was struck without
+     * finding out who that was. On "Tuman Oko complex, Samarkand" (November
+     * 2026) IssamBarhoumi wrote {{S}} on one line and signed the next one,
+     * in the same edit, and FPCBot's 12 supports were 11 here.
+     *
+     * The vote is found in each revision by its line: by the line up to forty
+     * characters past the vote when more follows it, which a later change to
+     * the end of the line does not lose, else by the whole line. It is
+     * attributed only when no other line of the page reads the same, and
+     * when the history shows it coming in once and staying: a line that was
+     * on the page before, under another vote, or that was taken out and put
+     * back, cannot say whose it is, and its vote stays unsigned. So does
+     * every vote when the history cannot be read.
+     *
+     * @param {Object} entry {nomPage, wikitext, startDate}
+     * @param {Object[]} records From extractVoteRecords; changed in place:
+     *  signer, sigTime, late and byHistory
+     * @param {Object} api
+     * @return {Promise} Never rejected
+     */
+    function attributeUnsigned( entry, records, api ) {
+        var lines = String( entry && entry.wikitext || '' ).split( /\n/ ).map( trimEnd ),
+            unsigned = ( records || [] ).filter( function ( r ) {
+                return r.kind !== 'comment' && !r.signer;
             } );
+        if ( !unsigned.length || !entry.nomPage ) return Promise.resolve();
+        function trimEnd( l ) {
+            return String( l ).replace( /\s+$/, '' );
+        }
+        function startsWith( head ) {
+            return function ( l ) { return l.indexOf( head ) === 0; };
+        }
+        function equals( whole ) {
+            return function ( l ) { return trimEnd( l ) === whole; };
+        }
+        var wanted = unsigned.map( function ( r ) {
+            var line = lines[ r.lineIndex ] || '',
+                close = line.indexOf( '}}', r.tplStart ),
+                head = close < 0 ? line : trimEnd( line.slice( 0, close + 2 + 40 ) ),
+                test = head.length < line.length ? startsWith( head ) : equals( line );
+            return lines.filter( test ).length === 1 ? { r: r, test: test } : null;
+        } ).filter( Boolean );
+        if ( !wanted.length ) return Promise.resolve();
+        var deadline = entry.startDate ? entry.startDate.getTime() + VOTING_DAYS * DAY_MS : null;
+        return readHistory( entry.nomPage, api ).then( function ( revs ) {
+            wanted.forEach( function ( w ) {
+                var added = [], before = false;
+                revs.forEach( function ( v, i ) {
+                    var here = v.text.split( /\n/ ).some( w.test );
+                    if ( here && !before ) added.push( i );
+                    before = here;
+                } );
+                var v = added.length === 1 ? revs[ added[ 0 ] ] : null;
+                if ( !v || !before || !v.user || isNaN( v.at ) ) return;
+                w.r.signer = canonUser( v.user );
+                w.r.sigTime = v.at;
+                w.r.late = deadline !== null && w.r.sigTime > deadline;
+                w.r.byHistory = true;
+            } );
+        } ).then( null, function () {} );
+    }
+
+    // The revisions of a page, oldest first, with their text: five hundred
+    // at most, fifty a request, which is as many as the API gives with text.
+    function readHistory( title, api ) {
+        var revs = [];
+        function page( cont ) {
+            var q = { action: 'query', prop: 'revisions', titles: title, rvprop: 'user|timestamp|content',
+                rvslots: 'main', rvlimit: 50, rvdir: 'newer', format: 'json', formatversion: 2 };
+            if ( cont ) q.rvcontinue = cont;
+            return asPromise( api.get( q ) ).then( function ( res ) {
+                var p = res && res.query && res.query.pages && res.query.pages[ 0 ];
+                ( p && p.revisions || [] ).forEach( function ( v ) {
+                    revs.push( {
+                        user: v.userhidden ? '' : ( v.user || '' ),
+                        at: Date.parse( v.timestamp ),
+                        text: ( v.slots && v.slots.main && v.slots.main.content ) || ''
+                    } );
+                } );
+                var next = res && res[ 'continue' ] && res[ 'continue' ].rvcontinue;
+                return next && revs.length < 500 ? page( next ) : revs;
+            } );
+        }
+        return page( null );
     }
 
     // ─── Under-reviewed queue (read-only triage) ────────────────────────────
@@ -1697,13 +1927,30 @@
 
     function verifyAllVoters( api ) {
         // Collect unique voters across all open noms (skip already-closed).
+        var open = noms.filter( function ( entry ) {
+            return entry.status === 'loaded' && !entry.alreadyClosed;
+        } );
+        open.forEach( function ( entry ) {
+            entry.voteRecords = extractVoteRecords( entry.wikitext, entry.startDate, entry.isDelist ).records;
+        } );
+        // Who cast an unsigned vote is read first, so that it is checked
+        // with the others (attributeUnsigned). A history is read only for a
+        // nomination with an unsigned vote, three at a time like the edits.
+        runLimited( open.map( function ( entry ) {
+            return function () { return attributeUnsigned( entry, entry.voteRecords, api ); };
+        } ), 3 ).then( null, function ( e ) {
+            console.warn( '[fpc-archiver] reading who cast the unsigned votes failed:', e );
+        } ).then( function () {
+            checkAllVoters( api );
+        } );
+    }
+
+    function checkAllVoters( api ) {
         var voters = [];
         var seen = {};
         noms.forEach( function ( entry ) {
-            if ( entry.status !== 'loaded' || entry.alreadyClosed ) return;
-            var ext = extractVoteRecords( entry.wikitext, entry.startDate, entry.isDelist );
-            entry.voteRecords = ext.records;
-            ext.records.forEach( function ( r ) {
+            if ( !entry.voteRecords || entry.status !== 'loaded' || entry.alreadyClosed ) return;
+            entry.voteRecords.forEach( function ( r ) {
                 if ( r.kind === 'comment' ) return;
                 if ( !r.signer || seen[ r.signer ] ) return;
                 seen[ r.signer ] = true;
@@ -1966,8 +2213,12 @@
         // bound the vote's part of the line (see voteSegments) and tplStart is
         // where its template begins, so a close strikes that template and no
         // other.
+        // What FPCBot leaves out before it counts is read as blank text
+        // (blankIgnored), which keeps every offset, so `raw` is still the line
+        // as written and a strike lands where the record says.
         var deadline = startDate ? startDate.getTime() + VOTING_DAYS * 86400000 : null;
-        var lines = wikitext.split( /\n/ );
+        var written = String( wikitext || '' ).split( /\n/ );
+        var lines = blankIgnored( wikitext ).split( /\n/ );
         var records = [];
         lines.forEach( function ( line, idx ) {
             voteSegments( line ).forEach( function ( seg, k ) {
@@ -1976,7 +2227,7 @@
                 var record = readVoteSegment( segText.trim(), k === 0, delist );
                 if ( !record ) return;
                 record.lineIndex = idx;
-                record.raw = line;
+                record.raw = written[ idx ];
                 record.segStart = seg.start;
                 record.segEnd = seg.end;
                 record.tplStart = seg.start + lead + record.tplStart;
@@ -1985,6 +2236,60 @@
             } );
         } );
         return { records: records, deadline: deadline };
+    }
+
+    /**
+     * The text with what FPCBot does not count blanked out: every character
+     * but the line breaks becomes a space, so what is left keeps its line and
+     * its offset. FPCBot's filter_content() takes out comments, struck text,
+     * nowiki, {{Strikethrough}}, image notes and collapse boxes before it
+     * counts, and a vote in any of them used to count here.
+     *
+     * Struck text on one line is left as it is for isStruckAt, which follows
+     * nested tags as the page shows them. A strike or a nowiki that runs over
+     * several lines is blanked between its tags, which stay, so the lines it
+     * covers hold no vote and its first and last line still read as struck
+     * up to and from the tags.
+     *
+     * @param {string} wt
+     * @return {string} As long as `wt`, with the same line breaks
+     */
+    function blankIgnored( wt ) {
+        function blank( s ) {
+            return s.replace( /[^\n]/g, ' ' );
+        }
+        var s = String( wt || '' ).replace( /<!--[\s\S]*?-->/g, blank );
+        s = s.replace( /(<(s(?:trike)?|del|nowiki)(?:\s[^>]*)?>)([\s\S]*?)(<\/\2\s*>)/gi,
+            function ( all, open, tag, inner, close ) {
+                return inner.indexOf( '\n' ) < 0 ? all : open + blank( inner ) + close;
+            } );
+        // {{Strikethrough|…}}, nested templates and all, found the way
+        // FPCBot's find_template_pos() finds it.
+        var re = /\{\{\s*[Ss]trikethrough\s*(?=[|{}])/g, m;
+        while ( ( m = re.exec( s ) ) !== null ) {
+            var lvl = 0, cp = m.index + m[ 0 ].length, end = -1;
+            while ( cp < s.length ) {
+                var ns = s.indexOf( '{{', cp ), ne = s.indexOf( '}}', cp );
+                if ( ne < 0 ) break;
+                if ( ns < 0 || ne < ns ) {
+                    if ( !lvl ) {
+                        end = ne + 2;
+                        break;
+                    }
+                    lvl--;
+                    cp = ne + 2;
+                } else {
+                    lvl++;
+                    cp = ns + 2;
+                }
+            }
+            if ( end < 0 ) break;
+            s = s.slice( 0, m.index ) + blank( s.slice( m.index, end ) ) + s.slice( end );
+            re.lastIndex = end;
+        }
+        return s
+            .replace( /\{\{\s*[Ii]mageNote\s*\|[\s\S]*?\}\}[\s\S]*?\{\{\s*[iI]mageNoteEnd[\s\S]*?\}\}/g, blank )
+            .replace( /\{\{\s*[Cc](?:ollapse[ _]top|ot)\s*\|[\s\S]*?\}\}[\s\S]*?\{\{\s*[Cc](?:ollapse[ _]bottom|ob)\s*\}\}/g, blank );
     }
 
     /**
@@ -2040,12 +2345,18 @@
         // {{u|Alice}}"). Stopping at the first LIVE template still prevents
         // a {{Support}} quoted further down a {{Comment}} line from
         // counting, which is why we don't simply scan for any vote template.
-        var voteRe = /\{\{\s*([A-Za-z][A-Za-z _-]*?)\s*[}|]/g;
+        // A name is read in any script, as FPCBot reads it: {{за}} is a
+        // support, and so is {{Pro}}. The scan read Latin letters only, and
+        // the support of PetarM written {{за}} on "Црква „Св. Богородица“ -
+        // Добромирово 4.jpg" (December 2026) was not counted. Like FPCBot, a
+        // template that does not close on its line is not a vote.
+        var voteRe = /\{\{\s*([^{}|\n]+?)\s*(?=\}\}|\|)/g;
         var m, name = null, kind = null, at = -1;
         while ( ( m = voteRe.exec( s ) ) !== null ) {
             if ( isStruckAt( s, m.index ) ) continue;
             if ( isVerbatimAt( s, m.index ) ) continue;
-            var nm = m[ 1 ].toLowerCase().replace( /\s+/g, ' ' ).trim();
+            if ( s.indexOf( '}}', m.index ) < 0 ) continue;
+            var nm = m[ 1 ];
             var kd = classifyTemplate( nm, delist );
             // Templates that are not votes are stepped over rather than
             // ending the scan. "*Thanks {{u|Alice}}, {{s}} now" is a support;
@@ -2077,30 +2388,47 @@
         };
     }
 
-    // FPCBot's keep templates (KEEP_TEMPLATES in fpc.py), the ones written in
-    // Latin letters, which are the ones the template scan can read.
-    var KEEP_TEMPLATE_RE = /^(keep|k|vote keep|vkeep|vk|strong keep|weak keep|wk|vwk|behalten|behold|conserver|garder|mantenere?|manter|savi)$/;
+    // The vote templates FPCBot counts, as fpc.py lists them in
+    // SUPPORT_TEMPLATES, OPPOSE_TEMPLATES, NEUTRAL_TEMPLATES, DELIST_TEMPLATES
+    // and KEEP_TEMPLATES (Zitrax/FPCBot, 7 November 2026). A name counts as it
+    // is written there: either case for the first letter, a space or an
+    // underscore between words, nothing else. Reading the bot's own list is
+    // what keeps the two counts from parting over a template. This file had a
+    // list of its own, with {{ws}} and {{wo}} for weak votes, which on Commons
+    // are WikispeciesCompact and the Wolof description, and {{Strong s}},
+    // {{Strong o}}, {{Weak n}}, {{Weak neutral}} and {{Vote oppose}}, which do
+    // not exist; FPCBot counted none of them.
+    var VOTE_NAME_RE = {
+        support: /^(?:[Ss]upport|[Ss]upp?|[Ss]|[Vv]ote[ _]support|[Ss]trong[ _]support|[Ss]Support|[Ww]eak[ _]support|[Ww]eak[ _][Ss]|[Ww]Support|[Aa][ _]favore?|[Aa][ _]favuri|[Aa]poio|[AaÁá][ _]fabor|[Dd]estek|[Kk]yllä|[Oo]ui|[Pp]our|[Pp]ro|[Pp]RO|[Ss][Ff]or|[Ss]amþykkt|[Ss]im|[Ss]tödjer|[Ss]ubteno|[Ss]up|[Ss]í|[Tt]acaíocht|[Tt]ak|[Tt]aurä|[Vv]oor|[Yy]es|[Υυ]πέρ|[Зз]а|[Пп]адтрымліваю|דעב|เห็นด้วย|ჰო|支持|賛成|찬성)$/,
+        oppose: /^(?:[Oo]ppose|[Oo]pp|[Oo]|[Ss]trong[ _]oppose|[Ss]Oppose|[Ww]eak[ _]oppose|[Ww]eak[ _][Oo]|[Ww]eako|FPX[ _]contested|[Cc]ontr[aeo]|[Cc]ontrario|[Cc]untrariu|[Dd]iscordo|[Dd]íliostaigh|[Ee]i|[Ee]n[ _]contra|[Ii][ _]gcoinne|[Kk]ar[sş]i|[Kk]ontra|[Kk]ontraŭi|[Ll]ivari|[Mm]autohe|[Mm]ot|[Nn]ein|[Nn]ie|[Nn]o|[Nn]ão|[Oo]pponera|[Ss]tödjer[ _]ej|[Tt]egen|[Áá][ _]móti|[Пп]ротив|[Сс]упраць|נגד|ไม่เห็นด้วย|反対|除外|반대)$/,
+        neutral: /^(?:[Nn]eutral|[Nn]eu|[Nn]|[Vv]n|[Hh]lutlaus|[Nn]eodrach|[Nn]eutr[aeo]|[Nn]eutrale|[Nn]eŭtrala|[Nn]iutrali|[Nn]øytral|[Oo]partisk|[Tt]arafs[iı]z|[Вв]оздерживаюсь|[Вв]оздржан|[Нн]эўтральна|נמנע|เป็นกลาง|中立|중립)$/,
+        delist: /^(?:[Dd]elist)$/,
+        keep: /^(?:[Kk]eep|[Kk]|[Vv]ote[ _]keep|[Vv]keep|[Vv]k|[Ss]trong[ _]keep|[Ww]eak[ _]keep|[Ww]k|[Vv]wk|[Bb]ehalten|[Bb]ehold|[Bb]ehåll|[Cc]onserver|[Gg]arder|[Mm]antenere?|[Mm]anter|[Ss]avi|[Зз]адржи|เก็บ|保留|維持)$/
+    };
 
     function classifyTemplate( name, delist ) {
-        // Aliases (case-folded, single-space normalised in caller):
-        //   support / s / sup / vote support / strong support / weak support / ws / weak s / strong s
-        //   oppose  / o / opp / vote oppose  / strong oppose  / weak oppose  / wo / weak o / strong o
-        //   neutral / n
+        // `name` as it is written between the braces, trimmed (see
+        // VOTE_NAME_RE).
         // A delisting is voted with {{Delist}} and {{Keep}}, and FPCBot counts
         // nothing else there for or against, so a {{Support}} on one is not a
         // vote. Delist is the side that passes, so it takes the place of
         // support and keep that of oppose, and the counting, the eligibility
         // check and the rules work on a delisting unchanged. kindWord() gives
         // them their own names on screen.
+        // A comment is one of the templates people comment with. {{c}}, {{i}},
+        // {{q}} and {{r}} were read as comments too, and a vote after them on
+        // the same line did not count, but on Commons they link a category,
+        // indent, show a Wikidata label and ping a user.
+        name = String( name || '' ).trim();
         if ( delist ) {
-            if ( name === 'delist' ) return 'support';
-            if ( KEEP_TEMPLATE_RE.test( name.replace( /_/g, ' ' ) ) ) return 'oppose';
+            if ( VOTE_NAME_RE.delist.test( name ) ) return 'support';
+            if ( VOTE_NAME_RE.keep.test( name ) ) return 'oppose';
         } else {
-            if ( /^(s|sup|support|vote support|strong support|ws|weak support|weak s|strong s)$/.test( name ) ) return 'support';
-            if ( /^(o|opp|oppose|vote oppose|strong oppose|wo|weak oppose|weak o|strong o)$/.test( name ) ) return 'oppose';
+            if ( VOTE_NAME_RE.support.test( name ) ) return 'support';
+            if ( VOTE_NAME_RE.oppose.test( name ) ) return 'oppose';
         }
-        if ( /^(n|neutral|weak neutral|weak n)$/.test( name ) ) return 'neutral';
-        if ( /^(c|cmt|comment|info|i|question|q|request|r)$/.test( name ) ) return 'comment';
+        if ( VOTE_NAME_RE.neutral.test( name ) ) return 'neutral';
+        if ( /^(?:[Cc]omment|[Cc]mt|[Ii]nfo|[Qq]uestion|[Rr]equest)$/.test( name ) ) return 'comment';
         return '';
     }
 
@@ -2127,6 +2455,47 @@
         return s.length <= 2;
     }
 
+    /**
+     * The {{Unsigned}} templates of a line: somebody else's note of who wrote
+     * a comment left without a signature, and when. Commons has them with the
+     * user first, {{Unsigned}} and {{UnsignedIP}}, and with the date first,
+     * {{Unsigned2}}, {{Unsigned3}}, {{Unsigned4}}, {{UnsignedIP2}} and
+     * {{UnsignedIP4}}. A vote closed by one was read as unsigned and struck,
+     * though FPCBot counted it: Tuxyso's support on "Large skipper (Ochlodes
+     * sylvanus)" in November 2026, marked {{Unsigned|1= Tuxyso|2= 13:23,
+     * 8 November 2026}}.
+     *
+     * @param {string} line
+     * @return {Object[]} [{user, date, index, end}] in line order; date in ms,
+     *  or null when it gives none that can be read
+     */
+    function unsignedTemplates( line ) {
+        var months = { January: 0, February: 1, March: 2, April: 3, May: 4, June: 5, July: 6, August: 7,
+            September: 8, October: 9, November: 10, December: 11 };
+        var out = [], re = /\{\{\s*([Uu]nsigned(?:[ _-]?[Ii][Pp])?([234])?)\s*\|([^{}]*)\}\}/g, m;
+        while ( ( m = re.exec( line ) ) !== null ) {
+            var p = {}, n = 1;
+            m[ 3 ].split( '|' ).forEach( function ( part ) {
+                var named = part.match( /^\s*(\d+)\s*=([\s\S]*)$/ );
+                if ( named ) p[ named[ 1 ] ] = named[ 2 ].trim();
+                else p[ n++ ] = part.trim();
+            } );
+            var dateFirst = !!m[ 2 ],
+                user = String( p[ dateFirst ? 2 : 1 ] || '' )
+                    .replace( /^\[\[\s*:?\s*(?:User|Special[ _]?:?[ _]?Contributions)\s*[:/]\s*([^\]|]*)[\s\S]*$/i, '$1' )
+                    .replace( /^\s*User\s*:/i, '' ).trim(),
+                d = String( p[ dateFirst ? 1 : 2 ] || '' ).match( /(\d{1,2}):(\d{2}),\s+(\d{1,2})\s+(January|February|March|April|May|June|July|August|September|October|November|December)\s+(\d{4})/ );
+            if ( !user ) continue;
+            out.push( {
+                user: canonUser( user ),
+                date: d ? Date.UTC( +d[ 5 ], months[ d[ 4 ] ], +d[ 3 ], +d[ 1 ], +d[ 2 ] ) : null,
+                index: m.index,
+                end: m.index + m[ 0 ].length
+            } );
+        }
+        return out;
+    }
+
     // Who signed the line, or null when nobody did.
     //
     // It used to be whoever the last user link named, and an unsigned vote that
@@ -2137,7 +2506,8 @@
     // {{Delist}}. A signature ends the line or stands just before its date, so
     // a link followed by more of somebody's sentence is a mention, and a line
     // with no signature is unsigned, which the close already knows what to do
-    // with.
+    // with. An {{Unsigned}} template stands for a signature where it is
+    // (unsignedTemplates).
     function extractSignerFromLine( line ) {
         var links = [];
         var re = /\[\[\s*:?\s*(?:User(?:[ _]talk)?|Special[ _]?:?[ _]?Contributions)\s*[:/]\s*([^\]|]+?)\s*(?:\|[^\]]*)?\]\]/gi;
@@ -2146,9 +2516,17 @@
             var target = m[ 1 ].trim();
             var pgm = target.match( /^\{\{\s*(?:PAGENAME|ucfirst|lc|uc)\s*:\s*([^}]+?)\s*\}\}$/i );
             if ( pgm ) target = pgm[ 1 ].trim();
-            target = target.replace( /[#/].*$/, '' ).trim();
+            // A colon is never part of a user name, and one left at the end of
+            // the link is a slip: Lmbuga signed [[User:Lmbuga:|Lmbuga]] on
+            // "Museum Ulugh Beg Observatory, Samarkand (Uzbekistan).jpg"
+            // (December 2026), and the vote went to a user that cannot exist.
+            target = target.replace( /[#/].*$/, '' ).replace( /:+\s*$/, '' ).trim();
             if ( target ) links.push( { user: canonUser( target ), end: m.index + m[ 0 ].length } );
         }
+        unsignedTemplates( line ).forEach( function ( u ) {
+            links.push( { user: u.user, end: u.end } );
+        } );
+        links.sort( function ( a, b ) { return a.end - b.end; } );
         if ( !links.length ) return null;
         // The last link, when nothing but a signature follows it. This is the
         // usual case, and also a signature without a date after a date quoted
@@ -2208,10 +2586,10 @@
             if ( r.late ) { t.skippedLate++; return; }
             if ( r.kind === 'support' ) {
                 t.support++;
-                if ( /^(ws|weak support)$/.test( r.name ) ) t.weakSupport++;
+                if ( /^(?:[Ww]eak[ _](?:support|[Ss])|[Ww]Support)$/.test( r.name ) ) t.weakSupport++;
             } else if ( r.kind === 'oppose' ) {
                 t.oppose++;
-                if ( /^(wo|weak oppose)$/.test( r.name ) ) t.weakOppose++;
+                if ( /^(?:[Ww]eak[ _](?:oppose|[Oo])|[Ww]eako)$/.test( r.name ) ) t.weakOppose++;
             } else if ( r.kind === 'neutral' ) {
                 t.neutral++;
             }
@@ -2239,7 +2617,9 @@
         ( records || [] ).slice().reverse().forEach( function ( r ) {
             if ( r.kind !== 'support' && r.kind !== 'oppose' && r.kind !== 'neutral' ) return;
             if ( r.signer ) {
-                var k = canonUser( r.signer );
+                // The account, when the name signed has been renamed since
+                // (see verifyEligibility): a person is one person under both.
+                var k = canonUser( r.account || r.signer );
                 if ( seen[ k ] ) return;
                 seen[ k ] = true;
             }
@@ -2260,6 +2640,12 @@
         var months = { January: 0, February: 1, March: 2, April: 3, May: 4, June: 5, July: 6, August: 7, September: 8, October: 9, November: 10, December: 11 };
         var m, last = null;
         while ( ( m = re.exec( line ) ) !== null ) last = m;
+        // An {{Unsigned}} after the last date stands for the signature, and
+        // its date is the vote's. Its date is written without "(UTC)".
+        var after = unsignedTemplates( line ).filter( function ( u ) {
+            return u.date !== null && ( !last || u.index > last.index );
+        } ).pop();
+        if ( after ) return after.date;
         if ( !last ) return null;
         return Date.UTC( +last[ 5 ], months[ last[ 4 ] ], +last[ 3 ], +last[ 1 ], +last[ 2 ] );
     }
@@ -2910,6 +3296,13 @@
     function showConfirmCheck( panel, check, bar, submit, entry, api, counts, status, judged ) {
         var mine = entry.filteredTally || { support: 0, oppose: 0, neutral: 0 };
         var c = confirmCheck( counts, mine, judged.invalid, entry.tally && entry.tally.repeatVoters, status, entry.isDelist );
+        // An unsigned vote that counts as the vote of whoever added it
+        // (attributeUnsigned) is named too: the closer may want to see it.
+        c.problems = c.problems.concat( ( judged.valid || [] ).filter( function ( r ) {
+            return r.byHistory;
+        } ).map( function ( r ) {
+            return { who: r.signer, kind: r.kind, reason: 'unsigned; counted as the vote of who added it (page history)' };
+        } ) );
         var fmt = function ( t ) { return tallyText( entry, t ); };
         if ( c.same && !c.problems.length ) {
             check.innerHTML = '✓ Voters checked: the votes that count match FPCBot\'s count (' + fmt( mine ) + ').';
@@ -3400,6 +3793,27 @@
             '<br><b>Uploader detected:</b> ' + ( entry.uploader || '(unknown)' );
         panel.appendChild( info );
 
+        // Unsigned votes the check of the voters gave to whoever added them
+        // to the page (attributeUnsigned), named like the sub-thread votes
+        // above. Drawn again when the panel's own check comes back.
+        var tracedBox = document.createElement( 'div' );
+        tracedBox.className = 'fpc-archiver-info fpc-archiver-traced';
+        panel.appendChild( tracedBox );
+        function renderTraced() {
+            // Hidden with the rest of the info once the close has run.
+            if ( info.style.display === 'none' ) return;
+            var traced = ( entry.voteRecords || [] ).filter( function ( r ) {
+                return r.byHistory && r.kind !== 'comment' && !r.invalid;
+            } );
+            tracedBox.style.display = traced.length ? '' : 'none';
+            tracedBox.innerHTML = traced.length ?
+                '<b>Unsigned, counted as the votes of who added them (page history), please check:</b> ' +
+                traced.map( function ( r ) {
+                    return escapeAttr( r.signer + ' (' + kindWord( entry, r.kind ) + ', line ' + ( r.lineIndex + 1 ) + ')' );
+                } ).join( ', ' ) : '';
+        }
+        renderTraced();
+
         // The votes of accounts blocked for sock puppetry or locked globally,
         // listed before anything is written, with the closer's choice. The
         // list is redrawn when the panel's own check of the voters comes back
@@ -3638,6 +4052,7 @@
         // decide on, locks included.
         checkNominationVoters( entry, api ).then( function () {
             if ( !document.body.contains( panel ) ) return;
+            renderTraced();
             renderFlagged();
             syncResult();
             renderPreview();
@@ -3783,16 +4198,14 @@
         // 1. Extract every vote record.
         var ext = extractVoteRecords( entry.wikitext, entry.startDate, entry.isDelist );
         var voteRecords = ext.records.filter( function ( r ) { return r.kind !== 'comment'; } );
-        // 2. Collect unique voters and verify eligibility (skip if signer unknown).
-        var voters = [];
-        var seen = {};
-        voteRecords.forEach( function ( r ) {
-            if ( r.signer && !seen[ r.signer ] ) { seen[ r.signer ] = true; voters.push( r.signer ); }
-        } );
-
+        // 2. Find who cast the unsigned votes (attributeUnsigned), collect
+        // unique voters and verify eligibility (skip if signer unknown).
         // Locks are read here, for this nomination's voters only. The Close
         // panel has read them already when it was opened from one.
-        verifyEligibility( voters, opts.api, { firstVote: firstVoteTimes( voteRecords ), checkLocks: true } ).then( function ( facts ) {
+        attributeUnsigned( entry, voteRecords, opts.api ).then( function () {
+            return verifyEligibility( signersOf( voteRecords ), opts.api,
+                { firstVote: firstVoteTimes( voteRecords ), checkLocks: true } );
+        } ).then( function ( facts ) {
             // 3. Build strike rewrites and recount.
             var judged = judgeRecords( entry, voteRecords, facts, { keepFlagged: !!opts.keepFlagged } );
             var flagged = judged.invalid.filter( function ( v ) { return v.decision; } );
@@ -4259,7 +4672,8 @@
             var target = m[ 1 ].trim();
             var pgm = target.match( /^\{\{\s*(?:PAGENAME|ucfirst|lc|uc)\s*:\s*([^}]+?)\s*\}\}$/i );
             if ( pgm ) target = pgm[ 1 ].trim();
-            target = target.replace( /[#/].*$/, '' ).trim();
+            // A colon left at the end of the link, as in extractSignerFromLine.
+            target = target.replace( /[#/].*$/, '' ).replace( /:+\s*$/, '' ).trim();
             if ( target ) lastUser = canonUser( target );
         }
         return lastUser || '';
@@ -7182,6 +7596,8 @@
                 resultLineIndex: resultLineIndex,
                 judgeRecords: judgeRecords,
                 confirmCheck: confirmCheck,
+                renamedTo: renamedTo,
+                attributeUnsigned: attributeUnsigned,
                 // A fresh page load: nothing learnt about any voter yet.
                 _reset: function ( list ) {
                     voterFacts = {};
@@ -7198,6 +7614,8 @@
                 classifyTemplate: classifyTemplate,
                 extractSignerFromLine: extractSignerFromLine,
                 lineSignatureTime: lineSignatureTime,
+                unsignedTemplates: unsignedTemplates,
+                blankIgnored: blankIgnored,
                 extractVoteRecords: extractVoteRecords,
                 tallyVotes: tallyVotes,
                 countOnePerPerson: countOnePerPerson,

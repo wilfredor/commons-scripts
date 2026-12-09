@@ -131,7 +131,7 @@ test( 'a vote that ends a long reply is counted, and flagged informal', function
     var recs = V.extractVoteRecords( line, START ).records;
     assert.strictEqual( recs.length, 1 );
     assert.strictEqual( recs[ 0 ].kind, 'support' );
-    assert.strictEqual( recs[ 0 ].name, 'weak support' );
+    assert.strictEqual( recs[ 0 ].name, 'Weak support' );
     assert.strictEqual( recs[ 0 ].informal, true );
     assert.strictEqual( recs[ 0 ].signer, 'Poco a poco' );
 } );
@@ -2518,9 +2518,15 @@ test( 'the badge, both panels and the close sort the votes with one function', f
         var start = src.indexOf( 'function ' + name + '(' );
         return src.slice( start, src.indexOf( '\n    function ', start + 1 ) );
     }
-    assert.ok( /judgeRecords\(/.test( body( 'verifyAllVoters' ) ), 'verifyAllVoters' );
+    assert.ok( /checkAllVoters\(/.test( body( 'verifyAllVoters' ) ), 'verifyAllVoters' );
+    assert.ok( /judgeRecords\(/.test( body( 'checkAllVoters' ) ), 'checkAllVoters' );
     assert.ok( /judgeRecords\(/.test( body( 'checkNominationVoters' ) ), 'checkNominationVoters' );
     assert.ok( /judgeRecords\(/.test( body( 'doClose' ) ), 'doClose' );
+    // And all three find out first who cast the unsigned votes, or the badge
+    // would strike a vote the close counts.
+    [ 'verifyAllVoters', 'checkNominationVoters', 'doClose' ].forEach( function ( name ) {
+        assert.ok( /attributeUnsigned\(/.test( body( name ) ), name + ' reads who cast the unsigned votes' );
+    } );
     assert.ok( /checkNominationVoters\(/.test( body( 'renderConfirmer' ) ), 'renderConfirmer checks the voters' );
     assert.ok( /checkNominationVoters\(/.test( body( 'renderCloser' ) ), 'renderCloser checks the voters' );
     assert.ok( /usprop: 'editcount\|registration\|blockinfo'/.test( body( 'verifyEligibility' ) ), 'blocks are read with the users' );
@@ -2700,13 +2706,14 @@ test( 'the voter\'s copy of the vote reading is this file\'s, function by functi
         return src.slice( at, end ).split( '\n' ).map( function ( l ) { return l.trim(); } ).join( '\n' );
     }
     [ 'isStruckAt', 'isVerbatimAt', 'classifyTemplate', 'signatureTail', 'extractSignerFromLine', 'canonUser',
+      'unsignedTemplates', 'blankIgnored',
       'lineSignatureTime', 'voteSegments', 'readVoteSegment', 'extractVoteRecords', 'countOnePerPerson',
       'resultLineIndex', 'sockBlockOf', 'charFromCode', 'titleFromWikitext', 'alternativeImageLines',
       'firstSignedLineOf', 'estimateImageCount', 'hasDelistAndReplaceVote' ].forEach( function ( name ) {
         var head = 'function ' + name + '(';
         assert.strictEqual( body( theirs, head ), body( mine, head ), name + ' differs between the two files' );
     } );
-    [ 'KEEP_TEMPLATE_RE', 'SIG_STAMP_SRC', 'SOCK_BLOCK_RE' ].forEach( function ( name ) {
+    [ 'VOTE_NAME_RE', 'SIG_STAMP_SRC', 'SOCK_BLOCK_RE' ].forEach( function ( name ) {
         var head = 'var ' + name + ' = ';
         assert.strictEqual( body( theirs, head ), body( mine, head ), name + ' differs between the two files' );
     } );
@@ -2977,6 +2984,334 @@ testAsync( 'no voter is checked before the whitelist page is read', function () 
         throw new Error( 'went on with an unread whitelist' );
     }, function ( e ) {
         assert.ok( /could not be read/.test( e.message ), e.message );
+    } );
+} );
+
+/* ---------------- read as FPCBot reads ---------------- */
+group( 'Votes read as FPCBot reads them' );
+
+test( 'a vote template in another language counts, as FPCBot counts it', function () {
+    // PetarM's {{за}} on "Црква „Св. Богородица“ - Добромирово 4.jpg"
+    // (December 2026) was not read at all.
+    assert.strictEqual( kindOf( '*{{за}}' + SIG ), 'support' );
+    assert.strictEqual( kindOf( '*{{Pro}}' + SIG ), 'support' );
+    assert.strictEqual( kindOf( '*{{Против}}' + SIG ), 'oppose' );
+    assert.strictEqual( kindOf( '*{{中立}}' + SIG ), 'neutral' );
+    assert.strictEqual( kindOf( '*{{Weak_support}}' + SIG ), 'support' );
+    assert.strictEqual( V.classifyTemplate( 'Delist', true ), 'support' );
+    assert.strictEqual( V.classifyTemplate( 'Behalten', true ), 'oppose' );
+    assert.strictEqual( V.classifyTemplate( 'Support', true ), '', 'on a delisting a support is no vote' );
+} );
+
+test( 'a template FPCBot does not count is not a vote', function () {
+    // {{ws}} and {{wo}} are WikispeciesCompact and the Wolof description on
+    // Commons; the others do not exist, or differ from FPCBot's names.
+    [ 'ws', 'wo', 'Strong s', 'Strong o', 'Weak n', 'Weak neutral', 'Vote oppose', 'SUPPORT', 'OPPOSE' ]
+        .forEach( function ( name ) {
+            assert.strictEqual( kindOf( '*{{' + name + '}}' + SIG ), null, name );
+        } );
+} );
+
+test( '{{r}}, {{c}}, {{i}} and {{q}} are not comments, and a vote after them counts', function () {
+    assert.strictEqual( kindOf( '*{{r|Alice}} {{s}}' + SIG ), 'support' );
+    assert.strictEqual( kindOf( '*{{c|Sunsets}} {{o}}' + SIG ), 'oppose' );
+    assert.strictEqual( kindOf( '*{{q|Q42}} {{n}}' + SIG ), 'neutral' );
+    // A vote quoted on a comment line still stays a comment.
+    assert.strictEqual( kindOf( '*{{Comment}} I would have said {{s}}' + SIG ), 'comment' );
+} );
+
+test( 'a template that does not close on its line is not a vote', function () {
+    assert.strictEqual( kindOf( '*{{s|' + SIG ), null );
+    assert.strictEqual( kindOf( '*{{s}}' + SIG ), 'support' );
+} );
+
+test( 'votes in comments, collapse boxes, {{Strikethrough}}, long strikes and image notes do not count', function () {
+    var wt = [
+        '*{{s}} --[[User:A|A]] 09:00, 2 January 2026 (UTC)',
+        '<!--*{{o}} --[[User:B|B]] 09:00, 2 January 2026 (UTC)-->',
+        '{{Collapse top|Earlier votes}}',
+        '*{{o}} --[[User:C|C]] 09:00, 2 January 2026 (UTC)',
+        '{{Collapse bottom}}',
+        '*{{Strikethrough|{{o}} --[[User:D|D]] 09:00, 2 January 2026 (UTC)}}',
+        '<s>',
+        '*{{o}} --[[User:E|E]] 09:00, 2 January 2026 (UTC)',
+        '</s>',
+        '{{ImageNote|id=1|x=1|y=1|w=1|h=1|dimx=10|dimy=10|style=2}}',
+        '*{{o}} in a note --[[User:G|G]] 09:00, 2 January 2026 (UTC)',
+        '{{ImageNoteEnd|id=1}}',
+        '*<!-- moved here --> {{s}} --[[User:F|F]] 09:00, 2 January 2026 (UTC)'
+    ];
+    var recs = V.extractVoteRecords( wt.join( '\n' ), START ).records;
+    assert.deepStrictEqual( recs.map( function ( r ) { return r.signer + ':' + r.kind; } ), [ 'A:support', 'F:support' ] );
+    // The blanked text keeps every offset: the line is the one written, and a
+    // strike lands on the template.
+    var f = recs[ 1 ];
+    assert.strictEqual( f.raw, wt[ 12 ] );
+    assert.strictEqual( f.tplStart, wt[ 12 ].indexOf( '{{s}}' ) );
+    assert.strictEqual( V.blankIgnored( wt.join( '\n' ) ).length, wt.join( '\n' ).length );
+} );
+
+test( 'an {{Unsigned}} note is the signature, with its date', function () {
+    // Tuxyso's support on "Large skipper (Ochlodes sylvanus)", November 2026.
+    var rec = V.extractVoteRecords( '*{{s}} {{Unsigned|1= Tuxyso|2= 13:23, 8 November 2026}}',
+        new Date( '2026-11-01T00:00:00Z' ) ).records[ 0 ];
+    assert.strictEqual( rec.signer, 'Tuxyso' );
+    assert.strictEqual( rec.sigTime, T( '2026-11-08T13:23:00Z' ) );
+    // The date first in Unsigned2, and a user link in the note.
+    rec = V.extractVoteRecords( '*{{o}} {{Unsigned2|13:23, 8 November 2026|[[User:Alice|Alice]]}}', START ).records[ 0 ];
+    assert.strictEqual( rec.signer, 'Alice' );
+    assert.strictEqual( rec.sigTime, T( '2026-11-08T13:23:00Z' ) );
+    // An IP's note, and a mention before the note.
+    assert.strictEqual( V.extractVoteRecords( '*{{s}} {{UnsignedIP|192.0.2.1}}', START ).records[ 0 ].signer, '192.0.2.1' );
+    assert.strictEqual( V.extractVoteRecords( '*{{s}} per [[User:Bob|Bob]] {{unsigned|Carol}}', START ).records[ 0 ].signer, 'Carol' );
+    // Unsigned-unk names nobody.
+    assert.strictEqual( V.extractVoteRecords( '*{{s}} {{Unsigned-unk|13:23, 8 November 2026}}', START ).records[ 0 ].signer, null );
+} );
+
+test( 'a colon left at the end of a signature\'s link is not part of the name', function () {
+    // Lmbuga on "Museum Ulugh Beg Observatory, Samarkand (Uzbekistan).jpg",
+    // 9 December 2026, read as "Lmbuga:", a user that cannot exist.
+    var line = '* {{s}} --[[User:Lmbuga:|Lmbuga]]</span></small></sup></b> 06:30, 9 December 2026 (UTC)';
+    assert.strictEqual( V.extractSignerFromLine( line ), 'Lmbuga' );
+} );
+
+test( 'a weak vote is told by FPCBot\'s names', function () {
+    var t = V.tallyVotes( [
+        '*{{Weak support}} --[[User:A|A]] 09:00, 2 January 2026 (UTC)',
+        '*{{Weak oppose}} --[[User:B|B]] 09:00, 2 January 2026 (UTC)',
+        '*{{Weak o}} --[[User:C|C]] 09:00, 2 January 2026 (UTC)',
+        '*{{wo}} --[[User:D|D]] 09:00, 2 January 2026 (UTC)'
+    ].join( '\n' ), START );
+    assert.strictEqual( t.weakSupport, 1 );
+    assert.strictEqual( t.weakOppose, 2 );
+    assert.strictEqual( t.oppose, 2 );
+} );
+
+test( 'a person who voted under a name renamed since votes once', function () {
+    assert.deepStrictEqual( V.countOnePerPerson( [
+        { kind: 'support', signer: 'B81161625', account: 'Wi9' },
+        { kind: 'oppose', signer: 'Wi9', account: null }
+    ] ), { support: 0, oppose: 1, neutral: 0 } );
+} );
+
+// eligibilityWiki, with the rename log and page histories.
+function renameWiki( users, contribs, renames, histories ) {
+    var wiki = eligibilityWiki( users, contribs );
+    var get = wiki.get;
+    wiki.calls.logevents = [];
+    wiki.calls.revisions = [];
+    wiki.get = function ( q ) {
+        if ( q.list === 'logevents' ) {
+            wiki.calls.logevents.push( q.letitle );
+            var name = q.letitle.replace( /^User:/, '' );
+            return Promise.resolve( { query: { logevents: ( renames[ name ] || [] ).map( function ( e ) {
+                return { timestamp: e[ 1 ], params: { olduser: name, newuser: e[ 0 ] } };
+            } ) } } );
+        }
+        if ( q.prop === 'revisions' ) {
+            wiki.calls.revisions.push( q.titles );
+            var h = ( histories || {} )[ q.titles ];
+            if ( !h ) return Promise.reject( new Error( 'no history' ) );
+            return Promise.resolve( { query: { pages: [ { revisions: h.map( function ( v ) {
+                return { user: v[ 0 ], timestamp: v[ 1 ], slots: { main: { content: v[ 2 ] } } };
+            } ) } ] } } );
+        }
+        return get( q );
+    };
+    return wiki;
+}
+
+// The votes of Kansetsu Hashimoto's "Old Monkey with Cherry in Autumn" as
+// FPCBot found them on 9 December 2026: nine supports, one of them signed
+// B81161625, a name renamed Wi9 on 1 December 2026 at 17:55 UTC.
+var KANSETSU = [
+    '*{{Info}} created by Hashimoto Kansetsu – uploaded by DcoetzeeBot – nominated by [[User:向史公哲曰|向史公哲曰]] -- [[User:向史公哲曰|向史公哲曰]] ([[User talk:向史公哲曰|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 10:00, 30 November 2026 (UTC)',
+    '*{{Support}} A featured picture on both the Japanese and English Wikipedias: a lively portrait of a macaque that blends Eastern freehand brushwork with Western realism.-- [[User:向史公哲曰|向史公哲曰]] ([[User talk:向史公哲曰|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 10:00, 30 November 2026 (UTC)',
+    '*{{s}} - [[User:B81161625|B81161625]] ([[User talk:B81161625|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 21:51, 30 November 2026 (UTC)',
+    '* {{s}} --[[User:Petro Stelte|Petro Stelte]] ([[User talk:Petro Stelte|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 15:05, 1 December 2026 (UTC)',
+    '*{{s}} per nomination. – [[User:Aristeas|Aristeas]] <small>([[User talk:Aristeas|talk]])</small> 21:28, 2 December 2026 (UTC)',
+    '* {{Support}} -- [[User:Tisha Mukherjee|Tisha Mukherjee]] ([[User talk:Tisha Mukherjee|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 06:43, 3 December 2026 (UTC)',
+    '*{{Support}} -- [[User:Radomianin|Radomianin]] <small>([[User talk:Radomianin|talk]])</small> 19:30, 4 December 2026 (UTC)',
+    '*{{s}} --[[User:MZaplotnik|<span style="color:#9370DB;"><strong>MZa</strong></span><span style="color:#8B008B;">plot</span><span style="color:#191970;"><strong>nik</strong></span>]]<sup><small>([[User talk:MZaplotnik|talk]])</small></sup> 17:45, 5 December 2026 (UTC)',
+    '* {{Support}} [[User:Zquid|Zquid]] ([[User talk:Zquid|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 21:16, 7 December 2026 (UTC)',
+    '*{{s}} -- [[User:Giles Laurent|Giles Laurent]] ([[User talk:Giles Laurent|<span class="signature-talk">{{int:Talkpagelinktext}}</span>]]) 10:18, 8 December 2026 (UTC)'
+].join( '\n' );
+
+// Wi9's qualifying edits: 81 before the vote, the hundredth on 2 December
+// 2026 at 18:37 UTC.
+function wi9Edits() {
+    var out = [], i;
+    for ( i = 0; i < 81; i++ ) out.push( T( '2026-11-08T00:00:00Z' ) + i * 3600000 );
+    for ( i = 81; i < 99; i++ ) out.push( T( '2026-12-01T00:00:00Z' ) + ( i - 81 ) * 3600000 );
+    out.push( T( '2026-12-02T18:37:00Z' ) );
+    return out;
+}
+
+testAsync( 'a name renamed since is judged as the account it is now (B81161625, now Wi9)', function () {
+    E._reset( {} );
+    var start = new Date( '2026-11-30T10:00:00Z' );
+    var records = V.extractVoteRecords( KANSETSU, start ).records.filter( function ( r ) { return r.kind !== 'comment'; } );
+    assert.strictEqual( records.length, 9, 'FPCBot\'s nine supports are all read' );
+    var wiki = renameWiki( { Wi9: { registration: '2026-11-07T21:47:07Z', editcount: 112 } },
+        { Wi9: wi9Edits() }, { B81161625: [ [ 'Wi9', '2026-12-01T17:55:55Z' ] ] } );
+    return E.verifyEligibility( [ 'B81161625' ], wiki, { firstVote: E.firstVoteTimes( records ) } ).then( function ( facts ) {
+        var f = facts.B81161625;
+        assert.strictEqual( f.missing, false );
+        assert.strictEqual( f.account, 'Wi9' );
+        assert.strictEqual( f.eligibleSince, T( '2026-12-02T18:37:00Z' ) );
+        assert.deepStrictEqual( wiki.calls.usercontribs.map( function ( q ) { return q.ucuser; } ), [ 'Wi9' ] );
+        assert.ok( E._whitelist().Wi9, 'kept under the account\'s name' );
+        var judged = E.judgeRecords( { wikitext: KANSETSU, uploader: '向史公哲曰' }, records, facts );
+        var bad = judged.invalid.filter( function ( x ) { return x.signer === 'B81161625'; } )[ 0 ];
+        assert.strictEqual( bad.reason, 'not yet eligible when this vote was cast (eligible from ' +
+            '2026-12-02 18:37 UTC); the account is now Wi9' );
+        assert.strictEqual( bad.decision, false );
+        // Asked once a page load.
+        return E.verifyEligibility( [ 'B81161625' ], wiki );
+    } ).then( function () {
+        assert.strictEqual( wiki.calls.logevents.length, 1 );
+    } );
+} );
+
+testAsync( 'the support of one\'s own nomination counts under a name renamed since', function () {
+    // "Lighthouse with Bad Weather", nominated by B81161625 on 29 November
+    // 2026: its support was struck as "user not found" when it was closed.
+    E._reset( {} );
+    var wt = [
+        '*{{Info}} created by [[User:Jeroen Lucas|Jeroen Lucas]] – uploaded by [[User:Jeroen Lucas|Jeroen Lucas]] – nominated by [[User:B81161625|B81161625]] -- [[User:B81161625|B81161625]] 19:19, 29 November 2026 (UTC)',
+        '*{{Support}} -- [[User:B81161625|B81161625]] 19:19, 29 November 2026 (UTC)'
+    ].join( '\n' );
+    var records = V.extractVoteRecords( wt, new Date( '2026-11-29T19:19:00Z' ) ).records.filter( function ( r ) {
+        return r.kind !== 'comment';
+    } );
+    var wiki = renameWiki( { Wi9: { registration: '2026-11-07T21:47:07Z', editcount: 112 } },
+        { Wi9: wi9Edits() }, { B81161625: [ [ 'Wi9', '2026-12-01T17:55:55Z' ] ] } );
+    return E.verifyEligibility( [ 'B81161625' ], wiki, { firstVote: E.firstVoteTimes( records ) } ).then( function ( facts ) {
+        var judged = E.judgeRecords( { wikitext: wt, uploader: 'B81161625' }, records, facts );
+        assert.strictEqual( judged.invalid.length, 0 );
+        assert.strictEqual( judged.valid.length, 1 );
+        assert.strictEqual( judged.valid[ 0 ].account, 'Wi9' );
+    } );
+} );
+
+testAsync( 'renames are followed in order, and a name taken again since is not its new owner\'s', function () {
+    E._reset( {} );
+    var users = {
+        // Taken voted on 10 January 2026, was renamed Middle on 1 February and
+        // Final on 15 February, and another account registered Taken in March.
+        Taken: { registration: '2026-03-01T00:00:00Z', editcount: 5 },
+        Final: { registration: '2015-01-01T00:00:00Z', editcount: 40000 }
+    };
+    var wiki = renameWiki( users, {}, {
+        Taken: [ [ 'Middle', '2026-02-01T00:00:00Z' ] ],
+        Middle: [ [ 'Final', '2026-02-15T00:00:00Z' ] ],
+        Gone: []
+    } );
+    return E.verifyEligibility( [ 'Taken', 'Gone' ], wiki, { firstVote: {
+        Taken: T( '2026-01-10T00:00:00Z' ), Gone: T( '2026-01-10T00:00:00Z' ) } } ).then( function ( facts ) {
+        assert.strictEqual( facts.Taken.account, 'Final' );
+        assert.strictEqual( facts.Taken.eligible, true, 'a long-standing account' );
+        assert.strictEqual( facts.Gone.missing, true );
+        assert.strictEqual( facts.Gone.reason, 'user not found' );
+        assert.deepStrictEqual( wiki.calls.logevents.sort(), [ 'User:Gone', 'User:Middle', 'User:Taken' ] );
+    } );
+} );
+
+testAsync( 'of two renames of one name, the one after the vote says whose it was', function () {
+    E._reset( {} );
+    var wiki = renameWiki( { Second: { registration: '2020-01-01T00:00:00Z', editcount: 30000 } }, {}, {
+        // The name was renamed away in 2024, taken again, and renamed away in
+        // 2026 by its second owner, who voted with it in 2025.
+        Name: [ [ 'First', '2024-05-01T00:00:00Z' ], [ 'Second', '2026-04-01T00:00:00Z' ] ]
+    } );
+    return E.verifyEligibility( [ 'Name' ], wiki, { firstVote: { Name: T( '2025-06-01T00:00:00Z' ) } } )
+        .then( function ( facts ) {
+            assert.strictEqual( facts.Name.account, 'Second' );
+        } );
+} );
+
+// Tuman Oko complex, Samarkand (November 2026): IssamBarhoumi's {{S}} and
+// the reply signed under it came in one edit.
+var TUMAN = 'Commons:Featured picture candidates/File:Tuman Oko complex, Samarkand (комплекс Туман Око, Самарканд, 2025).jpg';
+var TUMAN_LINES = [
+    '*{{Info}} Carvings and ornaments, Tuman Oko complex, Samarkand, 🇺🇿. My shot. -- [[User:PetarM|Mile]] 07:36, 11 November 2026 (UTC)',
+    '*{{Support}} -- [[User:PetarM|Mile]] 07:36, 11 November 2026 (UTC)',
+    '*{{S}} I like the tiles style and forms not commons as tiles in the west ...',
+    '*:Have you a photo of the frame surrounded by arabic calligraphy I want to see the style too If possbile. --[[User:IssamBarhoumi|IssamBarhoumi]] 08:33, 11 November 2026 (UTC)',
+    '*{{s}} Original composition, works for me --[[User:Benjism89|Benji]] 10:08, 11 November 2026 (UTC)'
+];
+function tumanHistory( lines ) {
+    var h = {};
+    h[ TUMAN ] = [
+        [ 'PetarM', '2026-11-11T07:36:12Z', lines.slice( 0, 2 ).join( '\n' ) ],
+        [ 'IssamBarhoumi', '2026-11-11T08:33:06Z', lines.slice( 0, 4 ).join( '\n' ) ],
+        [ 'Benjism89', '2026-11-11T10:08:40Z', lines.join( '\n' ) ]
+    ];
+    return h;
+}
+
+testAsync( 'an unsigned vote is the vote of whoever added it to the page', function () {
+    var wt = TUMAN_LINES.join( '\n' );
+    var entry = { nomPage: TUMAN, wikitext: wt, startDate: new Date( '2026-11-11T07:36:00Z' ) };
+    var records = V.extractVoteRecords( wt, entry.startDate ).records;
+    var vote = records.filter( function ( r ) { return r.lineIndex === 2; } )[ 0 ];
+    assert.strictEqual( vote.signer, null );
+    var wiki = renameWiki( {}, {}, {}, tumanHistory( TUMAN_LINES ) );
+    return E.attributeUnsigned( entry, records, wiki ).then( function () {
+        assert.strictEqual( vote.signer, 'IssamBarhoumi' );
+        assert.strictEqual( vote.sigTime, T( '2026-11-11T08:33:06Z' ) );
+        assert.strictEqual( vote.byHistory, true );
+        assert.strictEqual( vote.late, false );
+        assert.strictEqual( wiki.calls.revisions.length, 1 );
+        // Who it is shows in a reason, when the vote does not count.
+        var p = E.voteProblem( vote, { registration: T( '2026-11-05T00:00:00Z' ), editcount: 3, eligibleSince: null,
+            qualifying: 3 }, {} );
+        assert.strictEqual( p.reason, 'needs 100 edits outside user and talk pages, has 3; unsigned, added by IssamBarhoumi' );
+    } );
+} );
+
+testAsync( 'an unsigned vote stays unsigned when the history cannot say whose it is', function () {
+    var lines = TUMAN_LINES.slice();
+    // 1. The same line twice on the page: the history is not even read.
+    var twice = lines.concat( [ lines[ 2 ] ] ).join( '\n' );
+    var e1 = { nomPage: TUMAN, wikitext: twice, startDate: new Date( '2026-11-11T07:36:00Z' ) };
+    var r1 = V.extractVoteRecords( twice, e1.startDate ).records;
+    var w1 = renameWiki( {}, {}, {}, tumanHistory( lines ) );
+    // 2. Taken out and put back: either edit could be the vote's.
+    var h2 = tumanHistory( lines );
+    h2[ TUMAN ].push( [ 'Vandal', '2026-11-11T11:00:00Z', lines.slice( 0, 2 ).join( '\n' ) ] );
+    h2[ TUMAN ].push( [ 'Reverter', '2026-11-11T11:05:00Z', lines.join( '\n' ) ] );
+    var e2 = { nomPage: TUMAN, wikitext: lines.join( '\n' ), startDate: e1.startDate };
+    var r2 = V.extractVoteRecords( e2.wikitext, e2.startDate ).records;
+    var w2 = renameWiki( {}, {}, {}, h2 );
+    // 3. No history to read.
+    var r3 = V.extractVoteRecords( e2.wikitext, e2.startDate ).records;
+    var w3 = renameWiki( {}, {}, {}, {} );
+    function unsigned( recs ) {
+        return recs.filter( function ( r ) { return r.kind !== 'comment' && !r.signer; } ).length;
+    }
+    return Promise.all( [
+        E.attributeUnsigned( e1, r1, w1 ),
+        E.attributeUnsigned( e2, r2, w2 ),
+        E.attributeUnsigned( e2, r3, w3 )
+    ] ).then( function () {
+        assert.strictEqual( w1.calls.revisions.length, 0 );
+        assert.strictEqual( unsigned( r1 ), 2 );
+        assert.strictEqual( unsigned( r2 ), 1 );
+        assert.strictEqual( unsigned( r3 ), 1 );
+    } );
+} );
+
+testAsync( 'an unsigned vote added after day 9 is late', function () {
+    var lines = TUMAN_LINES.slice();
+    var h = tumanHistory( lines );
+    h[ TUMAN ][ 1 ][ 1 ] = '2026-11-21T08:33:06Z';
+    var entry = { nomPage: TUMAN, wikitext: lines.join( '\n' ), startDate: new Date( '2026-11-11T07:36:00Z' ) };
+    var records = V.extractVoteRecords( entry.wikitext, entry.startDate ).records;
+    return E.attributeUnsigned( entry, records, renameWiki( {}, {}, {}, h ) ).then( function () {
+        var vote = records.filter( function ( r ) { return r.lineIndex === 2; } )[ 0 ];
+        assert.strictEqual( vote.signer, 'IssamBarhoumi' );
+        assert.strictEqual( vote.late, true );
     } );
 } );
 
