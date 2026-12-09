@@ -435,9 +435,8 @@ console.log( 'QIC: a file already waiting at QIC is not offered' );
 
 {
     // Sending it does not hold the screen, and does not take the user away.
-    // Asked for on 2026-09-25: "al clicar en enviar no se quede esperando sino
-    // que continue en background, y al terminar que no me redireccione a la
-    // pagina de nominacion".
+    // Asked for on 2026-09-25: after Send, carry on in the background instead
+    // of waiting, and do not redirect to the nomination page when done.
     const src = fs.readFileSync( path.join( SRC, 'commons-nominator.js' ), 'utf8' );
     const dlg = src.slice( src.indexOf( 'function showPotdDialog' ),
         src.indexOf( 'function schedulePotd' ) );

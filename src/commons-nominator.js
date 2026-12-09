@@ -3439,9 +3439,9 @@
             // It used to be a box AND a button that nominated that one file on
             // the spot, through a dialog where the caption could be edited.
             // Two controls per thumbnail on a page that holds hundreds, for
-            // one gesture: "no me interesa este paso intermedio de editar una
-            // descripcion, me gusta la funcionalidad actual de nominacion con
-            // los checkboxes" (2026-09-25). So the pill is a LABEL for the box
+            // one gesture, and an in-between step of editing a description that
+            // was not wanted: the checkboxes were the way to nominate
+            // (2026-09-25). So the pill is a LABEL for the box
             // now. Pressing either the box or the words ticks it, which makes
             // the target bigger than the box was, and the batch bar at the
             // bottom right does the nominating for however many are ticked.
