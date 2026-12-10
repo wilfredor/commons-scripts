@@ -58,6 +58,20 @@ read before anything is saved. Its README explains a run step by step, and the
 request for its bot flag is
 [Commons:Bots/Requests/Robocito (2)](https://commons.wikimedia.org/wiki/Commons:Bots/Requests/Robocito_(2)).
 
+## Module:FPC checks
+
+`lua/` holds a Lua module for Featured picture candidates. It reads every
+nomination the way FPCBot reads it and says, under a nomination, what the rules
+say does not count: a second vote of the same person, a vote after the end of
+the voting period, a vote with no signature, a vote from an IP, an FPX with
+supports, a third active nomination of the same nominator. It writes nothing
+and changes nothing in how nominations run. It is on Commons as
+[Module:FPC checks](https://commons.wikimedia.org/wiki/Module:FPC_checks), with a
+[report](https://commons.wikimedia.org/wiki/User:Wilfredor/FPC_checks) of the
+open nominations. The box under each nomination needs one line in
+`Template:FPVotingPeriodFlag`, proposed on the FPC talk page.
+`lua/README.md` explains how it is built and tested.
+
 ## How the repository is laid out
 
 ```
@@ -66,6 +80,7 @@ test/    one suite per script, plus the fixtures and the oracle they read
 tools/   the Python that puts the scripts and their documentation on Commons,
          and video_to_webm.py, which runs on your own computer
 bots/    robocito/, the code of the bot account User:Robocito
+lua/     Module:FPC checks, its index and its tests, and a draft edit filter
 toolinfo.json   the record of every script for Toolhub
 ```
 

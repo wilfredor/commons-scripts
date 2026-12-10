@@ -1,0 +1,3 @@
+Every nomination on the [[Commons:Featured picture candidates/candidate list|candidate list]], read by [[Module:FPC checks]], which explains each column. The page is worked out again at least every 30 minutes, and a [{{fullurl:{{FULLPAGENAME}}|action=purge}} purge] reads the list now.
+
+{{#invoke:FPC checks|report}}

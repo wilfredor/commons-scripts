@@ -1,0 +1,116 @@
+'''Module:FPC checks''' reads the nominations of [[Commons:Featured picture candidates]] and says, under a nomination, what the [[Commons:Featured picture candidates/rules|rules]] say does not count: a second vote of the same person, a vote after the end of the voting period, a third active nomination of the same nominator. It changes nothing in how pictures are nominated, voted, counted or closed. It only reads the pages, and when there is nothing to say it shows nothing.
+
+== What it checks ==
+{| class="wikitable"
+! Rule !! What the box says
+|-
+| [[Commons:Featured picture candidates/rules#General rules|General rule 11]], and the two active delisting nominations of the delisting rules
+| The nominator has more than two active nominations, or more than two active delisting nominations. The box goes under each one after the two oldest and names those two. It shows on the FPC page, its translations and the candidate list.
+|-
+| One vote per person
+| Somebody has more than one vote that FPCBot counts in the same nomination, or in the same alternative of it: a vote given twice, or a vote changed without striking the old one.
+|-
+| Rule 1
+| A vote was added after the end of the voting period, the time that {{tl|FPVotingPeriodFlag}} holds and every voter sees as ''Voting period ends on''.
+|-
+| Rule 4, registered contributors
+| A vote comes from an IP address or a temporary account.
+|-
+| Signatures
+| A vote has no signature on its line, so nobody can tell from the page whose it is.
+|-
+| Rule 9
+| A nomination has an {{tl|FPX}}, but also supports from people other than the nominator.
+|}
+
+== What it cannot check ==
+* The 10 days and 100 edits of rule 4. A module has no access to the registration date or the contributions of an account. An [[#Rule 4 and an edit filter|edit filter]] has them at the moment of the vote.
+* Votes of blocked or locked accounts and of sockpuppets.
+* Votes added after a nomination was closed by the 5th day rule.
+* Anything about the picture itself. That is what the votes are for.
+
+== How it reads a nomination ==
+The way [[User:FPCBot|FPCBot]] does, so that the two never disagree about what is a vote:
+* the same vote templates, copied from the lists in FPCBot's <code>fpc.py</code>, in all their languages: {{tl|Support}}, {{tl|s}}, {{tl|Weak support}}, {{tl|Oppose}}, {{tl|o}}, {{tl|Neutral}} and the rest, with {{tl|Delist}} and {{tl|Keep}} on delisting nominations;
+* the same text left out: HTML comments, struck text (<code><nowiki><s></nowiki></code>, <code><nowiki><strike></nowiki></code>, <code><nowiki><del></nowiki></code>, {{tl|Strikethrough}}), <code><nowiki><nowiki></nowiki></code>, image notes and collapsed boxes;
+* every vote template counts, wherever it is, as FPCBot counts it. A support written inside a comment is a vote.
+
+A vote belongs to the signature of its line: the last link to a user page or user talk page before the date, or the name in {{tl|Unsigned}}. Signatures with <code><nowiki>{{PAGENAME:…}}</nowiki></code> or a link to <code>Special:Contributions</code> are read too. The time of a vote is the date of its signature.
+
+The column ''One valid vote per person'' of the report is what the nomination stands at once the votes in the box are set aside: in each alternative, the last vote of each person, without IP addresses, temporary accounts, unsigned votes and late votes. The column ''FPCBot reads'' is what FPCBot will count. When the two differ, the box says why.
+
+== Where the box appears ==
+Every nomination has <code><nowiki>{{FPVotingPeriodFlag|…}}</nowiki></code> under its heading, with the end of its voting period as a Unix time. The box needs this line in [[Template:FPVotingPeriodFlag]]:
+<syntaxhighlight lang="wikitext">
+{{#invoke:FPC checks|flag|{{{1}}}}}
+</syntaxhighlight>
+* On the FPC page, its translations and the candidate list, the box of each nomination comes from [[Module:FPC checks/index]], which reads the candidate list and its nominations once per page view and is shared through <code>mw.loadData</code>. Those pages already transclude every nomination, so they depend on nothing new.
+* On a nomination's own page, the module reads only that page. Reading the others there would make every nomination depend on all the rest, and a vote on one would have all of them parsed again. Rule 11 shows on the FPC page instead.
+* Nothing is shown on the logs, in other namespaces, or more than 30 days after the end of the voting period. The forty thousand closed nominations that use the template stop at the module's first check, before any page is read.
+* A mistake in the module shows nothing at all instead of a script error under every nomination. It shows on the report page.
+
+Pages that call the module are parsed again at least every 30 minutes, which {{tl|FPVotingPeriodFlag}} already causes with <code><nowiki>{{#time:U}}</nowiki></code>. On 10 December 2026 the index of the 53 nominations on the list took 0.12 seconds of Lua.
+
+== Report ==
+[[User:Wilfredor/FPC checks]] has a table of every nomination on the candidate list: its nominator, the end of the voting period, its status, what FPCBot reads, the valid votes and what to look at.
+<syntaxhighlight lang="wikitext">
+{{#invoke:FPC checks|report}}
+{{#invoke:FPC checks|report|problems=only}}
+{{#invoke:FPC checks|report|list=Commons:Featured picture candidates/Log/November 2026-1}}
+</syntaxhighlight>
+<code>problems=only</code> keeps the nominations with something to look at. <code>list=</code> reads a monthly log instead of the candidate list, to look back at closed nominations. <code><nowiki>{{#invoke:FPC checks|nomination|Commons:Featured picture candidates/File:…}}</nowiki></code> gives the box of any single nomination.
+
+== Tests ==
+[[Module:FPC checks/testcases]] runs with <code><nowiki>{{#invoke:FPC checks/testcases|run}}</nowiki></code>. Each test is named after what it protects, and most come from a nomination that was once read wrong.
+
+Before it was published, the module read the 774 nominations of the logs of September, October and November 2026 and the 53 on the list on 10 December 2026:
+* On 740 of the 748 closed nominations of a single picture, its count of valid votes is the count the closer reviewed. Of the other 8, one is a withdrawn nomination counted by hand, and the 7 left are the ones it points out, each with a vote the closer counted and the rules do not: 5 people with two supports that nobody struck, 1 support added three hours after the end of the voting period, and 1 support with no signature on its line.
+* On the 8 nominations with an alternative, the reviewed count is the count of one of the alternatives.
+* What it reads as FPCBot's count is the reviewed count on 746 of the 748.
+
+== Rule 4 and an edit filter ==
+Rule 4 asks for an account at least 10 days old with at least 100 edits on Commons outside user and talk pages, except in one's own nominations. An edit filter sees the age and the edit count of the account that is saving, so it can warn a voter before the vote is saved, as [[Special:AbuseFilter/77|filter 77]] does for the Picture of the Year. That filter also refuses the vote; this one would only warn, and tag the edit. It sees the total of edits only, so it can warn the accounts under 100 edits in total, which are under 100 in any count, and not the ones whose 100 edits are mostly on user pages. The draft of the filter and of its warning is below, for an edit filter manager, if the FPC regulars want it.
+
+How often it would speak: the 9,192 votes of the logs of September to November 2026 and of the list on 10 December 2026 came from 202 accounts. Apart from 12 votes in the voter's own nomination, which the rule allows, none came from an account under 10 days old, and each of the 25 accounts with fewer than 2,000 edits today already had 100 edits in total at its first vote. One of them had 130 edits, 94 of them outside user and talk pages, which only a count by namespace can tell.
+
+Draft of the filter, with the actions ''warn'' and ''tag'':
+<syntaxhighlight lang="text">
+/* Featured picture candidates, rule 4: who can vote. Warns and tags, never blocks.
+
+   Rule 4 asks for an account at least 10 days old with 100 edits on Commons
+   outside user and talk pages. A filter sees the total of edits only, so it
+   warns the accounts under 100 edits in total, which are under 100 in any
+   count: the warning is never wrong, only incomplete.
+
+   Registered users can always vote in their own nominations, so the creator
+   of the nomination page is left out, and so is the edit that creates it.
+
+   The vote templates are the ones FPCBot counts (SUPPORT_TEMPLATES,
+   OPPOSE_TEMPLATES, NEUTRAL_TEMPLATES, DELIST_TEMPLATES and KEEP_TEMPLATES of
+   fpc.py, December 2026), as Module:FPC checks reads them. */
+
+action == "edit" &
+page_namespace == 4 &
+page_age > 0 &
+page_title irlike "^Featured picture candidates/(?:(?:File|Image) ?:|Set/|removal/)" &
+!("bot" in user_groups) &
+(
+    user_age < 864000 |
+    user_editcount < 100 |
+    user_name rlike "^~\d"
+) &
+added_lines irlike "\{\{\s*(?:[Ss]upport|[Ss]upp?|[Ss]|[Vv]ote[ _]support|[Ss]trong[ _]support|[Ss]Support|[Ww]eak[ _]support|[Ww]eak[ _][Ss]|[Ww]Support|[Aa][ _]favore?|[Aa][ _]favuri|[Aa]poio|[AaÁá][ _]fabor|[Dd]estek|[Kk]yllä|[Oo]ui|[Pp]our|[Pp]ro|[Pp]RO|[Ss][Ff]or|[Ss]amþykkt|[Ss]im|[Ss]tödjer|[Ss]ubteno|[Ss]up|[Ss]í|[Tt]acaíocht|[Tt]ak|[Tt]aurä|[Vv]oor|[Yy]es|[Υυ]πέρ|[Зз]а|[Пп]адтрымліваю|דעב|เห็นด้วย|ჰო|支持|賛成|찬성|[Oo]ppose|[Oo]pp|[Oo]|[Ss]trong[ _]oppose|[Ss]Oppose|[Ww]eak[ _]oppose|[Ww]eak[ _][Oo]|[Ww]eako|FPX[ _]contested|[Cc]ontr[aeo]|[Cc]ontrario|[Cc]untrariu|[Dd]iscordo|[Dd]íliostaigh|[Ee]i|[Ee]n[ _]contra|[Ii][ _]gcoinne|[Kk]ar[sş]i|[Kk]ontra|[Kk]ontraŭi|[Ll]ivari|[Mm]autohe|[Mm]ot|[Nn]ein|[Nn]ie|[Nn]o|[Nn]ão|[Oo]pponera|[Ss]tödjer[ _]ej|[Tt]egen|[Áá][ _]móti|[Пп]ротив|[Сс]упраць|נגד|ไม่เห็นด้วย|反対|除外|반대|[Nn]eutral|[Nn]eu|[Nn]|[Vv]n|[Hh]lutlaus|[Nn]eodrach|[Nn]eutr[aeo]|[Nn]eutrale|[Nn]eŭtrala|[Nn]iutrali|[Nn]øytral|[Oo]partisk|[Tt]arafs[iı]z|[Вв]оздерживаюсь|[Вв]оздржан|[Нн]эўтральна|נמנע|เป็นกลาง|中立|중립|[Dd]elist|[Kk]eep|[Kk]|[Vv]ote[ _]keep|[Vv]keep|[Vv]k|[Ss]trong[ _]keep|[Ww]eak[ _]keep|[Ww]k|[Vv]wk|[Bb]ehalten|[Bb]ehold|[Bb]ehåll|[Cc]onserver|[Gg]arder|[Mm]antenere?|[Mm]anter|[Ss]avi|[Зз]адржи|เก็บ|保留|維持)\s*(?:\||\}\})" &
+user_name != page_first_contributor
+</syntaxhighlight>
+
+Draft of its warning, for <code>MediaWiki:Abusefilter-warning-fpc-vote</code>:
+<syntaxhighlight lang="wikitext">
+Thank you for taking part in [[Commons:Featured picture candidates|Featured picture candidates]].
+
+Votes count only from registered accounts at least 10 days old with at least 100 edits on Commons outside user and talk pages, as [[Commons:Featured picture candidates/rules#General rules|rule 4]] says. This account does not meet that yet, or you are not logged in, so a vote added here will not be counted. Comments are welcome, and in your own nominations you can always vote.
+
+If you publish again, the edit is saved as it is.
+</syntaxhighlight>
+
+== Source ==
+The module, its index, its tests, this page and the draft filter are kept in [https://gitlab.wikimedia.org/wilfredor2/commons-scripts wilfredor2/commons-scripts] on Wikimedia GitLab, the module in its <code>lua</code> folder and this page in <code>docs/fpc-checks.wiki</code>.

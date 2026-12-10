@@ -1,0 +1,26 @@
+/* Featured picture candidates, rule 4: who can vote. Warns and tags, never blocks.
+
+   Rule 4 asks for an account at least 10 days old with 100 edits on Commons
+   outside user and talk pages. A filter sees the total of edits only, so it
+   warns the accounts under 100 edits in total, which are under 100 in any
+   count: the warning is never wrong, only incomplete.
+
+   Registered users can always vote in their own nominations, so the creator
+   of the nomination page is left out, and so is the edit that creates it.
+
+   The vote templates are the ones FPCBot counts (SUPPORT_TEMPLATES,
+   OPPOSE_TEMPLATES, NEUTRAL_TEMPLATES, DELIST_TEMPLATES and KEEP_TEMPLATES of
+   fpc.py, December 2026), as Module:FPC checks reads them. */
+
+action == "edit" &
+page_namespace == 4 &
+page_age > 0 &
+page_title irlike "^Featured picture candidates/(?:(?:File|Image) ?:|Set/|removal/)" &
+!("bot" in user_groups) &
+(
+    user_age < 864000 |
+    user_editcount < 100 |
+    user_name rlike "^~\d"
+) &
+added_lines irlike "\{\{\s*(?:[Ss]upport|[Ss]upp?|[Ss]|[Vv]ote[ _]support|[Ss]trong[ _]support|[Ss]Support|[Ww]eak[ _]support|[Ww]eak[ _][Ss]|[Ww]Support|[Aa][ _]favore?|[Aa][ _]favuri|[Aa]poio|[AaÁá][ _]fabor|[Dd]estek|[Kk]yllä|[Oo]ui|[Pp]our|[Pp]ro|[Pp]RO|[Ss][Ff]or|[Ss]amþykkt|[Ss]im|[Ss]tödjer|[Ss]ubteno|[Ss]up|[Ss]í|[Tt]acaíocht|[Tt]ak|[Tt]aurä|[Vv]oor|[Yy]es|[Υυ]πέρ|[Зз]а|[Пп]адтрымліваю|דעב|เห็นด้วย|ჰო|支持|賛成|찬성|[Oo]ppose|[Oo]pp|[Oo]|[Ss]trong[ _]oppose|[Ss]Oppose|[Ww]eak[ _]oppose|[Ww]eak[ _][Oo]|[Ww]eako|FPX[ _]contested|[Cc]ontr[aeo]|[Cc]ontrario|[Cc]untrariu|[Dd]iscordo|[Dd]íliostaigh|[Ee]i|[Ee]n[ _]contra|[Ii][ _]gcoinne|[Kk]ar[sş]i|[Kk]ontra|[Kk]ontraŭi|[Ll]ivari|[Mm]autohe|[Mm]ot|[Nn]ein|[Nn]ie|[Nn]o|[Nn]ão|[Oo]pponera|[Ss]tödjer[ _]ej|[Tt]egen|[Áá][ _]móti|[Пп]ротив|[Сс]упраць|נגד|ไม่เห็นด้วย|反対|除外|반대|[Nn]eutral|[Nn]eu|[Nn]|[Vv]n|[Hh]lutlaus|[Nn]eodrach|[Nn]eutr[aeo]|[Nn]eutrale|[Nn]eŭtrala|[Nn]iutrali|[Nn]øytral|[Oo]partisk|[Tt]arafs[iı]z|[Вв]оздерживаюсь|[Вв]оздржан|[Нн]эўтральна|נמנע|เป็นกลาง|中立|중립|[Dd]elist|[Kk]eep|[Kk]|[Vv]ote[ _]keep|[Vv]keep|[Vv]k|[Ss]trong[ _]keep|[Ww]eak[ _]keep|[Ww]k|[Vv]wk|[Bb]ehalten|[Bb]ehold|[Bb]ehåll|[Cc]onserver|[Gg]arder|[Mm]antenere?|[Mm]anter|[Ss]avi|[Зз]адржи|เก็บ|保留|維持)\s*(?:\||\}\})" &
+user_name != page_first_contributor
