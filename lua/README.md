@@ -33,6 +33,28 @@ same person in a nomination or an alternative, votes after the end of the
 voting period (rule 1), votes from IP addresses and temporary accounts, unsigned
 votes, and an FPX on a nomination with supports from others (rule 9).
 
+Since December 2026 it also checks two more things. Once the vote is over, it
+compares the result with the votes that count: the result of
+`{{FPC-results-reviewed}}` or `{{FPC-results-unreviewed}}`, or before FPCBot has
+counted, the result FPCBot is going to write. Either way the test is FPCBot's
+`is_passed()`, at least 7 supports and twice as many as opposes. It leaves out
+withdrawn, FPXed and FPDed nominations, which are never featured, and the ones
+with alternatives, which a person closes. It also flags a picture that is in two
+open nominations at once.
+
+Other checks were tried on the same nominations as the tests below, the logs of
+September to November 2026 and the list of 10 December 2026, and left out,
+because they found nothing or only noise:
+
+- a support after 10 supports and no opposes on day 5 (47 nominations, none
+  with an oppose after that point, so no result changed);
+- a withdrawal by someone who is neither the nominator nor the author (none);
+- a picture under 2 megapixels (none, except old FPs up for delisting), a video,
+  audio or PDF file, an AI-generated image, a GFDL-only licence (none);
+- an `<s>` left open on its line, and a vote signed before the nomination began
+  (none);
+- a vote template inside a reply (18, all real changes of vote).
+
 It cannot check the 10 days and 100 edits of rule 4. Scribunto gives a module
 no access to the registration date or the contributions of an account. An edit
 filter sees both for the account that is saving, which is what
@@ -90,3 +112,11 @@ the two agreed on 740 of the 748 closed nominations of one picture. Of the other
 module points out: 5 people with two supports nobody struck, a support three
 hours after the end of the voting period, and a support with no signature on
 its line. A change that moves those numbers needs a reason.
+
+On those nominations the result check speaks once, on a nomination of October
+2026 featured with 7 to 1 when one of the seven supports came after the end. Its first version also spoke on "Great Height of Giza
+Pyramids.jpg", withdrawn at 12 to 3, which is why withdrawn nominations are left
+out. The check for the same picture twice found nothing there, because the only
+case of those months, "Common Baron butterfly on red mesh bag at Fort Kochi,
+Kerala 2026-09-07 (cropped).jpg" in November 2026, is closed now. A test covers
+it.

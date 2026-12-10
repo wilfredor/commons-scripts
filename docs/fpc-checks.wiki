@@ -1,4 +1,4 @@
-'''Module:FPC checks''' reads the nominations of [[Commons:Featured picture candidates]] and says, under a nomination, what the [[Commons:Featured picture candidates/rules|rules]] say does not count: a second vote of the same person, a vote after the end of the voting period, a third active nomination of the same nominator. It changes nothing in how pictures are nominated, voted, counted or closed. It only reads the pages, and when there is nothing to say it shows nothing.
+'''Module:FPC checks''' reads the nominations of [[Commons:Featured picture candidates]] and says, under a nomination, what the [[Commons:Featured picture candidates/rules|rules]] say does not count: a second vote of the same person, a vote after the end of the voting period, a third active nomination of the same nominator. When the vote is over, it also says if those votes change the result. It changes nothing in how pictures are nominated, voted, counted or closed. It only reads the pages, and when there is nothing to say it shows nothing.
 
 == What it checks ==
 {| class="wikitable"
@@ -17,17 +17,30 @@
 | A vote comes from an IP address or a temporary account.
 |-
 | Signatures
-| A vote has no signature on its line, so nobody can tell from the page whose it is.
+| A vote has no signature on its line. The page history shows who added it.
 |-
 | Rule 9
 | A nomination has an {{tl|FPX}}, but also supports from people other than the nominator.
+|-
+| [[Commons:Featured picture candidates/rules#Featuring and delisting rules|Featuring and delisting rules]]
+| The vote is over, and the result is not the one the votes that count give: at least 7 supports and twice as many supports as opposes, or for a delisting 7 delist votes and twice as many delist as keep votes. The result compared is the one in {{tl|FPC-results-reviewed}} or {{tl|FPC-results-unreviewed}}, or, before FPCBot has counted, the one FPCBot is going to write. Withdrawn, FPXed and FPDed nominations are left out, since they are never featured, and so are nominations with alternatives, which a person closes.
+|-
+| The same picture twice
+| The picture is also in another nomination that is still open. Like rule 11, it shows on the FPC page, its translations and the candidate list.
 |}
 
 == What it cannot check ==
 * The 10 days and 100 edits of rule 4. A module has no access to the registration date or the contributions of an account. An [[#Rule 4 and an edit filter|edit filter]] has them at the moment of the vote.
 * Votes of blocked or locked accounts and of sockpuppets.
-* Votes added after a nomination was closed by the 5th day rule.
 * Anything about the picture itself. That is what the votes are for.
+
+== Tried and left out ==
+These were tried on the same nominations as the [[#Tests|tests]], the logs of September to November 2026 and the list of 10 December 2026. They found nothing, or nothing that mattered, so the module does not check them:
+* Votes after a nomination reached 10 supports and no opposes on the 5th day. 47 nominations had more votes after that point, none of them an oppose, so no result changed.
+* A {{tl|Withdraw}} by someone who is neither the nominator nor the author. None.
+* A picture under 2 megapixels, outside old featured pictures up for delisting. None. No video, audio or PDF file either, no AI-generated image and no licence that is only GFDL.
+* An <code><nowiki><s></nowiki></code> left open on its line, and a vote signed before the nomination began. None.
+* A vote template in the middle of a reply. 18, and each one was a real change of vote.
 
 == How it reads a nomination ==
 The way [[User:FPCBot|FPCBot]] does, so that the two never disagree about what is a vote:
@@ -67,6 +80,7 @@ Before it was published, the module read the 774 nominations of the logs of Sept
 * On 740 of the 748 closed nominations of a single picture, its count of valid votes is the count the closer reviewed. Of the other 8, one is a withdrawn nomination counted by hand, and the 7 left are the ones it points out, each with a vote the closer counted and the rules do not: 5 people with two supports that nobody struck, 1 support added three hours after the end of the voting period, and 1 support with no signature on its line.
 * On the 8 nominations with an alternative, the reviewed count is the count of one of the alternatives.
 * What it reads as FPCBot's count is the reviewed count on 746 of the 748.
+* The result check speaks on one nomination of October 2026, featured with 7 to 1 when one of the seven supports came after the end. The check for the same picture twice finds nothing there, because the only case of those months, in November 2026, is closed now. A test covers it.
 
 == Rule 4 and an edit filter ==
 Rule 4 asks for an account at least 10 days old with at least 100 edits on Commons outside user and talk pages, except in one's own nominations. An edit filter sees the age and the edit count of the account that is saving, so it can warn a voter before the vote is saved, as [[Special:AbuseFilter/77|filter 77]] does for the Picture of the Year. That filter also refuses the vote; this one would only warn, and tag the edit. It sees the total of edits only, so it can warn the accounts under 100 edits in total, which are under 100 in any count, and not the ones whose 100 edits are mostly on user pages. The draft of the filter and of its warning is below, for an edit filter manager, if the FPC regulars want it.

@@ -64,7 +64,9 @@ request for its bot flag is
 nomination the way FPCBot reads it and says, under a nomination, what the rules
 say does not count: a second vote of the same person, a vote after the end of
 the voting period, a vote with no signature, a vote from an IP, an FPX with
-supports, a third active nomination of the same nominator. It writes nothing
+supports, a third active nomination of the same nominator, the same picture in
+two open nominations, and once the vote is over, a result that those votes
+change. It writes nothing
 and changes nothing in how nominations run. It is on Commons as
 [Module:FPC checks](https://commons.wikimedia.org/wiki/Module:FPC_checks), with a
 [report](https://commons.wikimedia.org/wiki/User:Wilfredor/FPC_checks) of the

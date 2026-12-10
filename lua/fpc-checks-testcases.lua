@@ -244,6 +244,99 @@ test('A third active nomination is over the limit, a delisting has its own two',
 	eq(find(delisting.problems, 'over the limit'), nil, 'second delisting')
 end)
 
+-- Six supports in time, a seventh after the end, and one oppose: what a
+-- nomination featured in October 2026 had.
+local function sixAndALateOne(vote)
+	local body = '*{{Info}} ' .. sig('N', '13:43, 3 December 2026') .. '\n'
+		.. '*{{' .. vote .. '}} ' .. sig('N', '13:43, 3 December 2026') .. '\n'
+	for i, who in ipairs({ 'A', 'B', 'C', 'D', 'E' }) do
+		body = body .. '*{{' .. vote .. '}} ' .. sig(who, '1' .. i .. ':00, 5 December 2026') .. '\n'
+	end
+	return body .. '*{{Oppose}} ' .. sig('O', '10:00, 6 December 2026') .. '\n'
+		.. '*{{' .. vote .. '}} ' .. sig('Late', '14:00, 12 December 2026') .. '\n'
+end
+local CLOSER = sig('Closer', '09:00, 14 December 2026')
+
+test('A result that the votes that count do not give', function ()
+	local text = nomination(sixAndALateOne('Support')
+		.. '{{FPC-results-reviewed|support=7|oppose=1|neutral=0|featured=yes|gallery=Objects#Tools|sig=' .. CLOSER .. '}}')
+	local nom = m._check('Commons:Featured picture candidates/File:Test.jpg', text, END + DAY)
+	eq(nom.status, 'reviewed', 'status')
+	eq(nom.counts[1].support, 6, 'valid supports')
+	truthy(nom.problems[1]:find('^The result of this nomination says the picture is featured, but with only '
+		.. 'the votes that count it is 6 to 1, which is not enough%.'), 'the result comes first')
+	truthy(find(nom.problems, 'Late.-after the end of the voting period'), 'and the late vote')
+end)
+
+test('A count the reviewer already corrected, or a withdrawal, has nothing more to say', function ()
+	local text = nomination(sixAndALateOne('Support')
+		.. '{{FPC-results-reviewed|support=6|oppose=1|neutral=0|featured=no|sig=' .. CLOSER .. '}}')
+	local nom = m._check('Commons:Featured picture candidates/File:Test.jpg', text, END + DAY)
+	eq(find(nom.problems, 'result'), nil, 'no line about the result')
+	eq(#nom.problems, 1, 'only the late vote')
+	-- "Great Height of Giza Pyramids.jpg" (September 2026): withdrawn at 12 to
+	-- 3, and so not featured.
+	local body = '*{{Info}} ' .. sig('N', '13:43, 3 December 2026') .. '\n'
+	for i = 1, 8 do
+		body = body .. '*{{Support}} ' .. sig('S' .. i, '10:0' .. i .. ', 5 December 2026') .. '\n'
+	end
+	body = body .. '*{{Withdraw}} ' .. sig('N', '10:00, 7 December 2026') .. '\n'
+		.. '{{FPC-results-reviewed|support=8|oppose=0|neutral=0|featured=no|sig=' .. CLOSER .. '}}'
+	local withdrawn = m._check('Commons:Featured picture candidates/File:Test.jpg', nomination(body), END + DAY)
+	eq(withdrawn.cancelled, 'withdrawn', 'withdrawn')
+	eq(#withdrawn.problems, 0, 'problems')
+end)
+
+test('Before FPCBot counts: the result it is going to write', function ()
+	local nom = m._check('Commons:Featured picture candidates/File:Test.jpg', nomination(sixAndALateOne('Support')), END + 60)
+	eq(nom.status, 'ended', 'status')
+	truthy(find(nom.problems, '^FPCBot is going to count 7 to 1, so the picture would be featured, but with only '
+		.. 'the votes that count it is 6 to 1'), 'what FPCBot will write')
+	-- The other way round: an oppose given twice keeps a picture out.
+	local body = '*{{Info}} ' .. sig('N', '13:43, 3 December 2026') .. '\n'
+	for i = 1, 9 do
+		body = body .. '*{{Support}} ' .. sig('S' .. i, '10:0' .. i .. ', 5 December 2026') .. '\n'
+	end
+	for i = 1, 4 do
+		body = body .. '*{{Oppose}} ' .. sig('O' .. i, '11:0' .. i .. ', 5 December 2026') .. '\n'
+	end
+	body = body .. '*{{Oppose}} still ' .. sig('O1', '12:00, 6 December 2026') .. '\n'
+	local twice = m._check('Commons:Featured picture candidates/File:Test.jpg', nomination(body), END + 60)
+	truthy(find(twice.problems, '^FPCBot is going to count 9 to 5, so the picture would not be featured, but '
+		.. 'with only the votes that count it is 9 to 4, which is enough%.'), 'a repeated oppose')
+end)
+
+test('The result of a delisting, and none on a nomination with alternatives', function ()
+	local text = nomination(sixAndALateOne('Delist'):gsub('{{Oppose}}', '{{Keep}}')
+		.. '{{FPC-delist-results-reviewed|delist=7|keep=1|neutral=0|delisted=yes|sig=' .. CLOSER .. '}}')
+	local nom = m._check('Commons:Featured picture candidates/removal/File:Test.jpg', text, END + DAY)
+	truthy(find(nom.problems, '^The result of this nomination says the picture is delisted, but with only '
+		.. 'the votes that count it is 6 delist to 1 keep'), 'delisting')
+	local alternatives = nomination(sixAndALateOne('Support') .. '==== Alternative ====\n[[File:Test 2.jpg|frameless]]\n'
+		.. '*{{Support}} ' .. sig('A', '10:00, 6 December 2026') .. '\n')
+	local alt = m._check('Commons:Featured picture candidates/File:Test.jpg', alternatives, END + 60)
+	eq(alt.sections, 2, 'two sections')
+	eq(find(alt.problems, 'FPCBot is going to count'), nil, 'a person closes it')
+end)
+
+test('The same picture in two open nominations', function ()
+	local index = { noms = {
+		{ title = 'Commons:Featured picture candidates/File:Test.jpg', label = 'Test.jpg', nominator = 'N',
+			status = 'active', start = END - 10 * DAY },
+	} }
+	local body = '*{{Info}} ' .. sig('N', '13:43, 3 December 2026') .. '\n'
+		.. '*{{Support}} ' .. sig('A', '14:00, 3 December 2026') .. '\n'
+		.. '*{{Support}} ' .. sig('B', '14:00, 3 December 2026') .. '\n'
+	local again = m._checkAlone('Commons:Featured picture candidates/File:Test.jpg/2', nomination(body), index, NOW)
+	truthy(find(again.problems, '^The same picture is also in %[%[Commons:Featured picture candidates/File:Test%.jpg|'),
+		'second nomination')
+	local other = m._checkAlone('Commons:Featured picture candidates/File:Test_2.jpg', nomination(body), index, NOW)
+	eq(find(other.problems, 'same picture'), nil, 'another file')
+	index.noms[1].status = 'reviewed'
+	local later = m._checkAlone('Commons:Featured picture candidates/File:Test.jpg/2', nomination(body), index, NOW)
+	eq(find(later.problems, 'same picture'), nil, 'the first one is closed')
+end)
+
 --------------------------------------------------------------------------------
 
 function p.run(frame)

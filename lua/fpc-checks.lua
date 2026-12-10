@@ -12,7 +12,11 @@
 --   * votes by IP addresses or temporary accounts, and unsigned votes
 --     (rule 4: only registered contributors vote);
 --   * an {{FPX}} on a nomination that has supports other than the
---     nominator's (rule 9).
+--     nominator's (rule 9);
+--   * a result that the votes that count do not give, once the vote is
+--     over: the one in the results template, or the one FPCBot is going to
+--     write (the featuring and delisting rules);
+--   * the same picture in two open nominations.
 --
 -- It reads the votes the way FPCBot does (User:FPCBot, fpc.py): the same
 -- lists of vote templates, and the same filter_content(), so comments, struck
@@ -699,6 +703,46 @@ local function cancellation(filtered)
 	return nil
 end
 
+-- The results template, once FPCBot has counted: the numbers in it and
+-- whether it features the picture, or delists it. The reviewed one when there
+-- is one; a struck result is gone with the filter.
+local function resultOf(filtered, delist)
+	local base = delist and 'FPC%-delist%-results%-' or 'FPC%-results%-'
+	for _, state in ipairs({ 'reviewed', 'unreviewed' }) do
+		local a, b = filtered:find('{{%s*' .. base .. state .. '%s*|')
+		if a then
+			local body = filtered:sub(a, templateEnd(filtered, b) or #filtered)
+			local function number(key)
+				return tonumber(body:match('|%s*' .. key .. '%s*=%s*(%d+)') or '')
+			end
+			local result = {
+				support = number(delist and 'delist' or 'support'),
+				oppose = number(delist and 'keep' or 'oppose'),
+			}
+			local said = body:match('|%s*' .. (delist and 'delisted' or 'featured') .. '%s*=%s*(%a+)')
+			if said then
+				result.passed = said:lower() == 'yes'
+			end
+			return result
+		end
+	end
+	return nil
+end
+
+-- The featuring and delisting rules: at least seven supports (or delist
+-- votes), and at least twice as many as the opposes (or keep votes). FPCBot's
+-- is_passed() tests the same.
+local function passes(c)
+	return c.support >= 7 and c.support >= 2 * c.oppose
+end
+
+local function scoreText(c, delist)
+	if delist then
+		return c.support .. ' delist to ' .. c.oppose .. ' keep'
+	end
+	return c.support .. ' to ' .. c.oppose
+end
+
 -- FPCBot's is_just_thumbnail(): a |thumb, or a size of 150px or less.
 local function isThumbnail(link)
 	if link:find('|%s*thumb%f[^%w_]') then return true end
@@ -934,6 +978,41 @@ function p._check(title, text, now)
 			end
 		end
 	end
+
+	-- Once the vote is over: does the result, the one in the results template
+	-- or the one FPCBot is going to write, follow from the votes that count?
+	-- Not on nominations with alternatives, which a person counts and closes,
+	-- nor on withdrawn, FPXed or FPDed ones, which are never featured whatever
+	-- the votes: "Great Height of Giza Pyramids.jpg" (September 2026) was
+	-- withdrawn at 12 to 3. A nomination of October 2026 was featured with 7 to
+	-- 1, and one of the seven supports came after the end.
+	if sections == 1 and not nom.cancelled
+		and (nom.status == 'ended' or nom.status == 'counted' or nom.status == 'reviewed') then
+		local valid = nom.counts[1]
+		local result = resultOf(filtered, delist)
+		local said, claim
+		local done = delist and 'delisted' or 'featured'
+		if result then
+			said = result.passed
+			if said == nil and result.support and result.oppose then
+				said = passes(result)
+			end
+			if said ~= nil then
+				claim = 'The result of this nomination says the picture is ' .. (said and '' or 'not ') .. done
+			end
+		else
+			said = passes(nom.bot)
+			claim = 'FPCBot is going to count ' .. scoreText(nom.bot, delist) .. ', so the picture would '
+				.. (said and '' or 'not ') .. 'be ' .. done
+		end
+		if said ~= nil and said ~= passes(valid) then
+			local rule = delist
+				and 'Delisting needs at least 7 delist votes, and at least twice as many delist votes as keep votes.'
+				or 'A featured picture needs at least 7 supports, and at least twice as many supports as opposes.'
+			table.insert(problems, 1, claim .. ', but with only the votes that count it is '
+				.. scoreText(valid, delist) .. (said and ', which is not enough. ' or ', which is enough. ') .. rule)
+		end
+	end
 	return nom
 end
 
@@ -972,6 +1051,60 @@ local function activeLimit(noms)
 		end
 	end
 	return over
+end
+
+-- Open: on the list for its vote or its count, not withdrawn, FPXed or
+-- FPDed, and not reviewed yet.
+local OPEN = { active = true, ['fifth day'] = true, ended = true, counted = true }
+
+-- The picture of a nomination, as one key for all the nominations of the
+-- same file: no prefix, no "/2", spaces for underscores, the first letter in
+-- capitals as in a page name. A set has none.
+local function pictureKey(nom)
+	if nom.set then return nil end
+	local sub = nom.title:gsub('^[^/]*/', '')
+	local kind = 'nomination'
+	if sub:find('^[Rr]emoval%s*/') then
+		kind = 'delisting'
+		sub = sub:gsub('^[Rr]emoval%s*/%s*', '')
+	end
+	sub = sub:gsub('^[Ff][Ii][Ll][Ee]%s*:%s*', ''):gsub('^[Ii][Mm][Aa][Gg][Ee]%s*:%s*', '')
+	sub = mw.text.trim((sub:gsub('/%d+$', ''):gsub('[_%s]+', ' ')))
+	if sub == '' then return nil end
+	return kind .. ':' .. mw.ustring.upper(mw.ustring.sub(sub, 1, 1)) .. mw.ustring.sub(sub, 2)
+end
+
+-- The same picture in two open nominations: each one after the first gets a
+-- line that names the first. "Common Baron butterfly on red mesh bag at Fort
+-- Kochi, Kerala 2026-09-07 (cropped).jpg" was nominated a second time ten
+-- hours after the first, in November 2026, and closed with an FPX.
+local function repeats(noms)
+	local byKey, keys = {}, {}
+	for _, nom in ipairs(noms) do
+		local key = OPEN[nom.status] and pictureKey(nom)
+		if key then
+			if not byKey[key] then
+				byKey[key] = {}
+				keys[#keys + 1] = key
+			end
+			table.insert(byKey[key], nom)
+		end
+	end
+	local out = {}
+	for _, key in ipairs(keys) do
+		local list = byKey[key]
+		if #list > 1 then
+			table.sort(list, function (a, b)
+				if (a.start or 0) ~= (b.start or 0) then return (a.start or 0) < (b.start or 0) end
+				return a.title < b.title
+			end)
+			for i = 2, #list do
+				out[list[i].title] = 'The same picture is also in [[' .. list[1].title .. '|'
+					.. list[1].label .. ']], a nomination that is still open.'
+			end
+		end
+	end
+	return out
 end
 
 --------------------------------------------------------------------------------
@@ -1041,8 +1174,12 @@ function p._buildIndex(now, listPage)
 		noms[#noms + 1] = p._check(item.title, item.text, now)
 	end
 	local over = activeLimit(noms)
+	local again = repeats(noms)
 	local index = { built = now, count = #noms, noms = {}, byEpoch = {}, byTitle = {} }
 	for i, nom in ipairs(noms) do
+		if again[nom.title] then
+			table.insert(nom.problems, 1, again[nom.title])
+		end
 		if over[nom.title] then
 			table.insert(nom.problems, 1, over[nom.title])
 		end
@@ -1066,6 +1203,10 @@ local function checkAlone(title, text, index, now)
 		if other.title ~= title then
 			noms[#noms + 1] = other
 		end
+	end
+	local again = repeats(noms)
+	if again[title] then
+		table.insert(nom.problems, 1, again[title])
 	end
 	local over = activeLimit(noms)
 	if over[title] then
