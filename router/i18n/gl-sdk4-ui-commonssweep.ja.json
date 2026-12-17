@@ -59,6 +59,23 @@
     "log_title": "Log",
     "log_day": "Day",
     "no_logs": "No log yet",
-    "log_cut": "Only the last 200 lines are shown."
+    "log_cut": "Only the last 200 lines are shown.",
+    "account_title": "Commons account",
+    "account_desc_1": "The run signs in with a bot password of your own account: create one at Special:BotPasswords on Commons with Basic rights, High-volume editing, Edit existing pages and Create, edit, and move pages. Edits are still yours.",
+    "account_desc_2": "The password is kept on the router, readable only by root, and is never shown here again. Leave the box empty to keep the one saved.",
+    "user_label": "User name",
+    "user_tip": "As Special:BotPasswords gives it: your account, @, and the bot password's name.",
+    "password_label": "Bot password",
+    "password_tip": "The one Special:BotPasswords shows once when it is created or reset. Not your account's own password: Commons refuses that one here.",
+    "password_kept": "Saved (leave empty to keep it)",
+    "password_none": "Not set",
+    "user_bad": "The user name must look like Account@botname.",
+    "password_bad": "The bot password is letters and digits only, 8 to 128 of them.",
+    "account_saved": "Saved. Testing the sign-in…",
+    "test_btn": "Test",
+    "check_label": "Sign-in",
+    "checking": "Signing in to Commons…",
+    "check_ok": "Works, signed in as {user}",
+    "check_bad": "Refused"
   }
 }

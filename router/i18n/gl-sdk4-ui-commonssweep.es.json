@@ -59,6 +59,23 @@
     "log_title": "Registro",
     "log_day": "Día",
     "no_logs": "Aún no hay registro",
-    "log_cut": "Solo se muestran las últimas 200 líneas."
+    "log_cut": "Solo se muestran las últimas 200 líneas.",
+    "account_title": "Cuenta de Commons",
+    "account_desc_1": "La ejecución entra con una contraseña de bot de tu propia cuenta: créala en Special:BotPasswords en Commons con Basic rights, High-volume editing, Edit existing pages y Create, edit, and move pages. Las ediciones siguen siendo tuyas.",
+    "account_desc_2": "La contraseña se guarda en el router, legible solo por root, y nunca se vuelve a mostrar aquí. Deja la casilla vacía para conservar la guardada.",
+    "user_label": "Usuario",
+    "user_tip": "Como lo da Special:BotPasswords: tu cuenta, @ y el nombre de la contraseña de bot.",
+    "password_label": "Contraseña de bot",
+    "password_tip": "La que Special:BotPasswords muestra una sola vez al crearla o restablecerla. No la contraseña de tu cuenta: Commons la rechaza aquí.",
+    "password_kept": "Guardada (vacía para conservarla)",
+    "password_none": "Sin definir",
+    "user_bad": "El usuario debe tener la forma Cuenta@nombrebot.",
+    "password_bad": "La contraseña de bot es solo letras y números, de 8 a 128.",
+    "account_saved": "Guardado. Probando la entrada…",
+    "test_btn": "Probar",
+    "check_label": "Entrada",
+    "checking": "Entrando en Commons…",
+    "check_ok": "Funciona, entra como {user}",
+    "check_bad": "Rechazada"
   }
 }

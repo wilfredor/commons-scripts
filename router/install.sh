@@ -15,6 +15,8 @@ mkdir -p "$STAGE/usr/lib/oui-httpd/rpc" "$STAGE/www/views" "$STAGE/www/i18n" "$S
 cp "$HERE/commonssweep.lua" "$STAGE/usr/lib/oui-httpd/rpc/commonssweep"
 gzip -9 -n -c < "$HERE/gl-sdk4-ui-commonssweep.common.js" > "$STAGE/www/views/gl-sdk4-ui-commonssweep.common.js.gz"
 cp "$HERE/commonssweep.json" "$STAGE/usr/share/oui/menu.d/commonssweep.json"
+mkdir -p "$STAGE/usr/share/gl-validator.d"
+cp "$HERE/commonssweep.validator.lua" "$STAGE/usr/share/gl-validator.d/commonssweep.lua"
 cp "$HERE"/i18n/*.json "$STAGE/www/i18n/"
 cp "$REPO/tools/sweep-headless.js" "$STAGE/root/commons-sweep/sweep-headless.js"
 cp "$REPO/tools/sweep-daily.sh" "$STAGE/root/commons-sweep/run.sh"

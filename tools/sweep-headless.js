@@ -21,6 +21,7 @@
  * Usage:
  *     node sweep-headless.js --credentials /root/commons-sweep/credentials [--dry-run]
  *         [--parts fpc,qi,vi,file,talk]
+ *     node sweep-headless.js --credentials <file> --check   (sign in, nothing more)
  *
  * Exit status: 0 when the run finished, 1 when it could not start or the
  * session ended, 2 when a part reported an error.
@@ -42,6 +43,8 @@ function arg( name ) {
 	return i === -1 ? null : args[ i + 1 ];
 }
 var dryRun = args.indexOf( '--dry-run' ) !== -1;
+// --check: sign in and stop there, for the panel's "Test" button.
+var checkOnly = args.indexOf( '--check' ) !== -1;
 var credFile = arg( '--credentials' );
 var scriptsFrom = arg( '--scripts' ); // a local folder instead of Commons, for testing
 // --parts fpc,qi,vi,file,talk: only these (the router's panel turns parts off).
@@ -423,6 +426,13 @@ function main() {
 	var started = credFile ? login( client, readCredentials( credFile ).COMMONS_USER,
 		readCredentials( credFile ).COMMONS_PASSWORD ) : Promise.resolve( null );
 	return started.then( function ( name ) {
+		if ( checkOnly ) {
+			if ( !name ) {
+				throw new Error( 'no --credentials given' );
+			}
+			out( 'signed in as ' + name + ' (check only)' );
+			return 'checked';
+		}
 		if ( !name && !dryRun ) {
 			throw new Error( 'no --credentials given: only --dry-run runs without signing in' );
 		}
@@ -491,6 +501,9 @@ function main() {
 			} );
 		} );
 	} ).then( function ( lines ) {
+		if ( lines === 'checked' ) {
+			return 0;
+		}
 		lines.forEach( function ( line ) {
 			out( '= ' + line );
 		} );

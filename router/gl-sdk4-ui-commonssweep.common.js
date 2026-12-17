@@ -34,6 +34,7 @@ module.exports = (function () {
     '.commonssweep .cs-log .is-warn{color:var(--warning-hover)}',
     '.commonssweep .cs-log .is-ok{color:var(--success)}',
     '.commonssweep .cs-weak{color:var(--text-weak);font-size:13px}',
+    '.commonssweep .cs-input{width:280px}',
     '.commonssweep .cs-error{margin:16px 0 0;color:var(--error);font-size:14px}',
     '@media (max-width:537px){.commonssweep .cs-list>li{flex-wrap:wrap}.commonssweep .cs-list>li>div:last-child{flex-shrink:1;min-width:0}}'
   ];
@@ -70,7 +71,8 @@ module.exports = (function () {
   return {
     name: 'commonssweep',
     data: function () {
-      return { info: null, settings: null, error: '', saving: false, starting: false, logDate: '', log: null };
+      return { info: null, settings: null, error: '', saving: false, starting: false, logDate: '', log: null,
+        account: { user: '', password: '' }, accountTouched: false, savingAccount: false, checking: false, check: null };
     },
     computed: {
       dirty: function () {
@@ -111,6 +113,8 @@ module.exports = (function () {
           var next = form(r.settings);
           var edited = before && self.settings && !same(self.settings, form(before.settings));
           if (!self.settings || reset || !edited) self.settings = next;
+          // The user name as saved, unless it is being typed; the password box is never filled.
+          if (!self.accountTouched) self.account.user = (r.account && r.account.user) || '';
           var dates = r.dates || [];
           if (!self.logDate || dates.indexOf(self.logDate) === -1) self.logDate = dates[0] || '';
           // The log is read again while a run is going and once when it ends.
@@ -179,6 +183,49 @@ module.exports = (function () {
               self.$message.error(self.t('start_error') + (e && e.err_msg ? ' (' + e.err_msg + ')' : ''));
             });
           }
+        });
+      },
+      saveAccount: function () {
+        var self = this;
+        var a = self.account;
+        var user = String(a.user || '').trim();
+        if (!/^[^@=\s][^@=]*@[A-Za-z0-9_.-]+$/.test(user)) {
+          self.$message.closeAll();
+          self.$message.warning(self.t('user_bad'));
+          return;
+        }
+        if (a.password && !/^[A-Za-z0-9]{8,128}$/.test(a.password)) {
+          self.$message.closeAll();
+          self.$message.warning(self.t('password_bad'));
+          return;
+        }
+        self.savingAccount = true;
+        self.check = null;
+        var args = { user: user };
+        if (a.password) args.password = a.password;
+        self.call('set_credentials', args).then(function () {
+          a.password = '';
+          self.accountTouched = false;
+          self.$message.closeAll();
+          self.$message.success(self.t('account_saved'));
+          return self.load(true).then(function () { return self.testAccount(); });
+        }).catch(function (e) {
+          self.$message.closeAll();
+          self.$message.error(self.t('save_error') + (e && e.err_msg ? ' (' + e.err_msg + ')' : ''));
+        }).then(function () {
+          self.savingAccount = false;
+        });
+      },
+      testAccount: function () {
+        var self = this;
+        self.checking = true;
+        self.check = null;
+        return self.call('check_credentials').then(function (r) {
+          self.check = r;
+        }).catch(function (e) {
+          self.check = { ok: false, reason: (e && e.err_msg) || '' };
+        }).then(function () {
+          self.checking = false;
         });
       },
       clock: function (epoch) {
@@ -271,6 +318,37 @@ module.exports = (function () {
         ])
       ]);
 
+      // ---- Account
+      var a = self.account;
+      var acc = info.account || {};
+      var input = function (key, attrs) {
+        return h('el-input', {
+          staticClass: 'cs-input',
+          attrs: attrs,
+          model: { value: a[key], callback: function (v) { a[key] = v; self.accountTouched = true; self.check = null; }, expression: key }
+        });
+      };
+      var checkLine = null;
+      if (self.checking) checkLine = state('wait', t('checking'));
+      else if (self.check && self.check.ok) checkLine = state('ok', t('check_ok', { user: self.check.user }));
+      else if (self.check) checkLine = state('bad', t('check_bad') + (self.check.reason ? ': ' + self.check.reason : ''));
+      var accountDirty = self.accountTouched && (a.password || String(a.user || '').trim() !== (acc.user || ''));
+      var accountCard = card(t('account_title'), [
+        desc([t('account_desc_1'), t('account_desc_2')]),
+        h('ul', { staticClass: 'cs-list' }, [
+          row(t('user_label'), input('user', { placeholder: 'Wilfredor@sweep', autocomplete: 'off' }), t('user_tip')),
+          row(t('password_label'), input('password', {
+            type: 'password', 'show-password': true, autocomplete: 'new-password',
+            placeholder: acc.has_password ? t('password_kept') : t('password_none')
+          }), t('password_tip')),
+          checkLine ? row(t('check_label'), checkLine) : null
+        ]),
+        h('div', { staticClass: 'cs-btns' }, [
+          h('gl-button', { attrs: { disabled: self.checking || !acc.has_password || accountDirty }, on: { click: self.testAccount } }, t('test_btn')),
+          h('gl-button', { attrs: { type: 'primary', disabled: !accountDirty || self.savingAccount }, on: { click: self.saveAccount } }, self.$t('core.apply'))
+        ])
+      ]);
+
       // ---- Settings
       var partRows = PARTS.map(function (p) {
         var off = !s.enabled || (p === 'talk' && !s.parts.file);
@@ -314,6 +392,7 @@ module.exports = (function () {
         self.error ? h('p', { staticClass: 'cs-error' }, self.error) : null,
         statusCard,
         settingsCard,
+        accountCard,
         logCard
       ]);
     }

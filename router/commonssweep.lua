@@ -142,6 +142,31 @@ local function settings(c)
     return out
 end
 
+-- The two lines of the credentials file, as run.sh and the runner read them.
+local function credentials()
+    local s = read(DIR .. "/credentials") or ""
+    return {
+        user = s:match("COMMONS_USER%s*=%s*(.-)%s*COMMONS_PASSWORD") or s:match("COMMONS_USER%s*=%s*([^\r\n]*)"),
+        has_password = s:match("COMMONS_PASSWORD%s*=%s*%S") ~= nil,
+        password = s:match("COMMONS_PASSWORD%s*=%s*(%S+)")
+    }
+end
+
+-- A bot password's user name is "Account@name"; signing in with the account's own password is
+-- refused by the API, so a name without the @ part is refused here, with that reason.
+local function bot_user(v)
+    if type(v) ~= "string" then return nil end
+    v = v:match("^%s*(.-)%s*$")
+    if #v > 300 or v:find("[%c=]") then return nil end
+    local account, bot = v:match("^([^@]+)@([%w_%-%.]+)$")
+    if account and bot then return v end
+end
+
+local function bot_password(v)
+    if type(v) ~= "string" then return nil end
+    if v:match("^[%w]+$") and #v >= 8 and #v <= 128 then return v end
+end
+
 local M = {}
 
 function M.get()
@@ -154,8 +179,13 @@ function M.get()
         installed = exists(DIR .. "/run.sh") and exists(DIR .. "/sweep-headless.js"),
         node = exists("/usr/bin/node"),
         credentials = (function ()
-            local s = read(DIR .. "/credentials") or ""
-            return s:match("COMMONS_USER%s*=") ~= nil and s:match("COMMONS_PASSWORD%s*=") ~= nil
+            local cr = credentials()
+            return cr.user ~= nil and cr.user ~= "" and cr.has_password
+        end)(),
+        -- The user name, never the password: whether there is one is all the page is told.
+        account = (function ()
+            local cr = credentials()
+            return { user = cr.user or "", has_password = cr.has_password }
         end)(),
         planned = planned(),
         done = (read(DIR .. "/state.done") or ""):match("^(%S+)") == today(),
@@ -213,6 +243,53 @@ function M.run_now()
     if not exists(DIR .. "/run.sh") then return fail("not installed") end
     if not ran(DIR .. "/run.sh --today >/dev/null 2>&1 &") then return fail("could not start the run") end
     return { started = os.time() }
+end
+
+-- The bot user name and password. A password left out keeps the one saved. The file is
+-- written whole and renamed, readable by root only.
+function M.set_credentials(args)
+    if type(args) ~= "table" then return fail("bad arguments") end
+    local user = bot_user(args.user)
+    if not user then return fail("the user name must look like Account@botname") end
+    local password
+    if args.password == nil or args.password == "" then
+        password = credentials().password
+        if not password then return fail("a password is needed") end
+    else
+        password = bot_password(args.password)
+        if not password then return fail("the password must be 8 to 128 letters and digits") end
+    end
+    local path = DIR .. "/credentials"
+    local tmp = path .. ".panel"
+    os.execute("umask 077; : > '" .. tmp .. "'")
+    local f = io.open(tmp, "w")
+    if not f then return fail("could not save the credentials") end
+    local ok = f:write("COMMONS_USER=" .. user .. "\nCOMMONS_PASSWORD=" .. password .. "\n")
+    local closed = f:close()
+    if not (ok and closed) then
+        os.remove(tmp)
+        return fail("could not save the credentials")
+    end
+    os.execute("chmod 600 '" .. tmp .. "'")
+    if not os.rename(tmp, path) then
+        os.remove(tmp)
+        return fail("could not save the credentials")
+    end
+    return { saved = true, user = user }
+end
+
+-- "Test": signs in to Commons with what is saved, and nothing more (a few seconds).
+function M.check_credentials()
+    if not credentials().has_password then return fail("no credentials saved") end
+    local p = io.popen("timeout 40 node " .. DIR .. "/sweep-headless.js --credentials " .. DIR ..
+        "/credentials --check 2>&1")
+    if not p then return fail("could not start the check") end
+    local out = p:read("*a") or ""
+    p:close()
+    local who = out:match("signed in as (.-) %(check only%)")
+    if who then return { ok = true, user = who } end
+    local why = out:match("stopped: ([^\n]+)") or out:match("([^\n]+)%s*$") or "no answer"
+    return { ok = false, reason = why }
 end
 
 -- One day's log, its last lines.
