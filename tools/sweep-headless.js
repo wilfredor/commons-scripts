@@ -3,8 +3,8 @@
  * commons-sweep with nobody at the screen: the same press of "QI/FP", run
  * from a machine at home once a day.
  *
- * It does not carry its own copy of the scripts. It reads them from Commons,
- * the versions deployed on User:Wilfredor, so what runs here is what runs in
+ * It does not carry its own copy of the scripts. It reads them from Commons
+ * through the API, the versions deployed on User:Wilfredor, so what runs here is what runs in
  * the browser, with the same checks, and a fix deployed there is the fix here
  * the next day. fpc-archiver.js and commons-nominator.js run as they do in a
  * page, against a small stand-in for the parts of mw they use, and offer
@@ -33,7 +33,6 @@ var vm = require( 'vm' );
 var Module = require( 'module' );
 
 var COMMONS = 'https://commons.wikimedia.org/w/api.php';
-var RAW = 'https://commons.wikimedia.org/w/index.php?action=raw&ctype=text/javascript&title=';
 // A user agent that says what this is, as the API etiquette asks, and no more.
 var AGENT = 'commons-sweep-headless/1.0 (https://commons.wikimedia.org/wiki/User:Wilfredor/commons-sweep.js)';
 
@@ -166,23 +165,6 @@ Client.prototype.once = function ( method, params ) {
 		req.end();
 	} );
 };
-
-function fetchText( url ) {
-	return new Promise( function ( resolve, reject ) {
-		https.get( url, { headers: { 'User-Agent': AGENT } }, function ( res ) {
-			var chunks = [];
-			res.on( 'data', function ( c ) {
-				chunks.push( c );
-			} );
-			res.on( 'end', function () {
-				if ( res.statusCode !== 200 ) {
-					return reject( new Error( url + ': HTTP ' + res.statusCode ) );
-				}
-				resolve( Buffer.concat( chunks ).toString( 'utf8' ) );
-			} );
-		} ).on( 'error', reject );
-	} );
-}
 
 /* ------------------------------------------- what the scripts see as mw */
 
@@ -395,11 +377,36 @@ function login( client, name, password ) {
 	} );
 }
 
-function source( name ) {
+/**
+ * The scripts as they are on Commons now. Read through the API and not with
+ * action=raw: the raw address is cached for up to 14 days under every spelling
+ * but the one an edit purges, and on 2026-12-17 it served a version replaced
+ * an hour before.
+ */
+function sources( client, names ) {
 	if ( scriptsFrom ) {
-		return Promise.resolve( fs.readFileSync( scriptsFrom + '/' + name, 'utf8' ) );
+		return Promise.resolve( names.map( function ( name ) {
+			return fs.readFileSync( scriptsFrom + '/' + name, 'utf8' );
+		} ) );
 	}
-	return fetchText( RAW + encodeURIComponent( 'User:Wilfredor/' + name ) );
+	var titles = names.map( function ( name ) {
+		return 'User:Wilfredor/' + name;
+	} );
+	return client.request( 'GET', {
+		action: 'query', prop: 'revisions', rvprop: 'content|ids', rvslots: 'main', titles: titles.join( '|' )
+	} ).then( function ( res ) {
+		var byTitle = {};
+		( ( res.query || {} ).pages || [] ).forEach( function ( p ) {
+			var rev = ( p.revisions || [] )[ 0 ];
+			byTitle[ p.title ] = rev && rev.slots && rev.slots.main && rev.slots.main.content;
+		} );
+		return titles.map( function ( title ) {
+			if ( !byTitle[ title ] ) {
+				throw new Error( title + ' could not be read' );
+			}
+			return byTitle[ title ];
+		} );
+	} );
 }
 
 /** A script as a module, the way its tests load it. */
@@ -438,8 +445,8 @@ function main() {
 			};
 			global.fetch.withAgent = true;
 		}
-		return Promise.all( [ 'fpc-archiver.js', 'commons-nominator.js', 'commons-promotion-filer.js',
-			'commons-sweep.js' ].map( source ) ).then( function ( texts ) {
+		return sources( client, [ 'fpc-archiver.js', 'commons-nominator.js', 'commons-promotion-filer.js',
+			'commons-sweep.js' ] ).then( function ( texts ) {
 			// The two that offer their work through mw.hook run as page
 			// scripts: no `module` in sight, so they take their browser path.
 			vm.runInThisContext( texts[ 0 ], { filename: 'fpc-archiver.js' } );
