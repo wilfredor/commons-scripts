@@ -5980,8 +5980,227 @@
     // the user's queue with it, on whatever page its button is pressed. Fired
     // last, once every constant above has its value, and mw.hook remembers
     // the firing, so a script that loads after this one still receives it.
+    // ─── VIC from a queue (asked by commons-sweep) ──────────────────────────
+    // How many VIC nominations one press makes. VIC has no limit of its own
+    // (checked on its pages on 2026-12-17); five, as the QI queue makes,
+    // keeps the review page from filling with one nominator's pictures.
+    var VIC_PER_RUN = 5;
+    // Between two nominations, each of them two edits.
+    var VIC_PAUSE_MS = 1500;
+    // How many files one press checks, refused ones included: three reads
+    // each, so a queue of refusals cannot turn one press into hundreds.
+    var VIC_CHECK_LIMIT = 40;
+
+    // The pre-analysis of the user's own pictures: one entry per file, with
+    // the scope found for it. Written from outside this script, read here.
+    function vicPlanTitle( user ) {
+        return 'User:' + user + '/vic-candidates.json';
+    }
+
+    /**
+     * The scope written into {{VIC}}: the category, shown with its Wikidata
+     * item's English label and qualified by the item's description, the way
+     * nominators write a scope by hand. Without an item, the category alone.
+     *
+     * @param {string} category With or without the namespace
+     * @param {string} [label]
+     * @param {string} [description]
+     * @return {string} Wikitext, '' for no category
+     */
+    function vicScopeText( category, label, description ) {
+        var cat = String( category || '' ).replace( /^\s*Category\s*:/i, '' ).replace( /_/g, ' ' ).trim();
+        if ( !cat || /[\[\]|{}<>~#]/.test( cat ) ) return '';
+        // Wikidata is edited by anyone: nothing that wikitext reads, links,
+        // templates, tags, comments or a signature, gets through from it.
+        var shown = String( label || '' ).replace( /[\[\]|{}<>~]/g, '' ).trim() || cat;
+        var desc = String( description || '' ).replace( /[\[\]|{}<>~]/g, '' ).trim();
+        return '[[:Category:' + cat + '|' + shown + ']]' + ( desc ? ' (' + desc + ')' : '' );
+    }
+
+    /** English labels and descriptions of Wikidata items; {} when it cannot be read. */
+    function fetchWikidataLabels( qids ) {
+        var ids = qids.filter( function ( q, i ) { return /^Q\d+$/.test( q ) && qids.indexOf( q ) === i; } );
+        if ( !ids.length || typeof fetch !== 'function' ) return Promise.resolve( {} );
+        var url = 'https://www.wikidata.org/w/api.php?' + new URLSearchParams( {
+            action: 'wbgetentities', ids: ids.slice( 0, 50 ).join( '|' ), props: 'labels|descriptions',
+            languages: 'en', format: 'json', origin: '*'
+        } ).toString();
+        return fetch( url ).then( function ( r ) { return r.json(); } ).then( function ( d ) {
+            var out = {};
+            Object.keys( ( d && d.entities ) || {} ).forEach( function ( q ) {
+                var e = d.entities[ q ];
+                out[ q ] = {
+                    label: e.labels && e.labels.en ? e.labels.en.value : '',
+                    description: e.descriptions && e.descriptions.en ? e.descriptions.en.value : ''
+                };
+            } );
+            return out;
+        } ).catch( function () { return {}; } );
+    }
+
+    /**
+     * Whether a category already holds a Valued Image. Search answers this,
+     * the name with underscores and no quotes: quoted, an OR of categories
+     * found nothing (measured on 2026-12-17).
+     */
+    function vicScopeTaken( category, api ) {
+        var name = String( category || '' ).replace( /^\s*Category\s*:/i, '' ).trim().replace( / /g, '_' );
+        // A quote ends the name early; an answer without a count is no answer.
+        if ( !name || /"/.test( name ) ) return Promise.reject( new Error( 'unsearchable category' ) );
+        return api.get( {
+            action: 'query', list: 'search', srsearch: 'hastemplate:VI incategory:' + name,
+            srnamespace: 6, srlimit: 1, srinfo: 'totalhits', srprop: '', format: 'json', formatversion: 2
+        } ).then( function ( r ) {
+            var info = r && r.query && r.query.searchinfo;
+            if ( !info || typeof info.totalhits !== 'number' ) throw new Error( 'no search count' );
+            return info.totalhits > 0;
+        } );
+    }
+
+    /**
+     * Nominate the first files of the user's VI queue that VIC will take.
+     *
+     * Asked by commons-sweep, as nominateQueue is for QI. Each file needs its
+     * scope from the pre-analysis (vicPlanTitle); one that has none, that is
+     * on the candidate list, that has been nominated before, or whose scope
+     * has meanwhile got a Valued Image, is refused with a code, and the
+     * caller decides which codes take it out of the queue.
+     *
+     * @param {string[]} titles File titles, in the order to try them
+     * @param {Object} api
+     * @param {Object} [opts] { dryRun, onProgress( event ), max }
+     * @return {Promise<Object>} { done, picked, refused: [ { title, code, why } ], scopes: { title: scope } }
+     */
+    function nominateVicQueue( titles, api, opts ) {
+        opts = opts || {};
+        var say = opts.onProgress || function () {};
+        var user = mw.config.get( 'wgUserName' );
+        if ( !user ) {
+            return Promise.reject( new Error( 'Not logged in.' ) );
+        }
+        var max = typeof opts.max === 'number' ? opts.max : VIC_PER_RUN,
+            planName = vicPlanTitle( user );
+        return Promise.all( [ fetchPage( planName, api ), fetchPage( VIC_LIST, api ) ] ).then( function ( r ) {
+            var planPage = r[ 0 ], list = r[ 1 ], plan = {};
+            if ( list.missing || !list.wt ) {
+                throw new Error( 'The VIC candidate list could not be read.' );
+            }
+            if ( !planPage.missing ) {
+                var parsed;
+                try {
+                    parsed = JSON.parse( planPage.wt );
+                } catch ( e ) {
+                    throw new Error( planName + ' is not valid JSON.' );
+                }
+                ( ( parsed && parsed.candidates ) || [] ).forEach( function ( c ) {
+                    if ( c && c.file ) plan[ normalizeFileTitle( c.file ) ] = c;
+                } );
+            }
+            var picked = [], refused = [], done = [], scopes = {}, at = 0, checked = 0;
+            function refuse( t, code, why ) {
+                refused.push( { title: t, code: code, why: why } );
+                say( { kind: 'refused', title: t, code: code, why: why } );
+            }
+            function next() {
+                if ( picked.length >= max || at >= titles.length || checked >= VIC_CHECK_LIMIT ) {
+                    return Promise.resolve();
+                }
+                var t = normalizeFileTitle( titles[ at++ ] ),
+                    entry = plan[ t ];
+                if ( !entry || !entry.scopeCategory ) {
+                    refuse( t, 'noPlan', 'it has no scope in ' + planName );
+                    return next();
+                }
+                if ( vicAlreadyNominated( list.wt, t ) ) {
+                    refuse( t, 'listed', 'already on the VIC candidate list' );
+                    return next();
+                }
+                if ( !vicScopeText( entry.scopeCategory ) ) {
+                    refuse( t, 'noPlan', 'its scope in ' + planName + ' is not a category name' );
+                    return next();
+                }
+                checked++;
+                var sub = VIC_SUBPAGE_PREFIX + t.replace( /^File:/, '' );
+                // Being a VI already is no refusal: a VI is one for its scope,
+                // and this is another.
+                return Promise.all( [
+                    fetchPage( sub, api ),
+                    vicScopeTaken( entry.scopeCategory, api )
+                ] ).then( function ( rr ) {
+                    var subpage = rr[ 0 ];
+                    if ( !subpage.missing ) {
+                        // A subpage of this user's that never reached the list
+                        // is a nomination half written: the list line is all
+                        // it lacks, and taking the file out of the queue for
+                        // it would lose the nomination.
+                        var mine = new RegExp( '\\|\\s*nominator\\s*=\\s*\\[\\[\\s*User\\s*:\\s*' +
+                            user.replace( /[.*+?^${}()|[\]\\]/g, '\\$&' ).replace( / /g, '[ _]' ) + '\\s*[|\\]]', 'i' );
+                        if ( mine.test( subpage.wt ) && /\|\s*status\s*=\s*nominated\b/i.test( subpage.wt ) ) {
+                            picked.push( { title: t, entry: entry, resume: true } );
+                            say( { kind: 'picked', title: t, count: picked.length, left: max } );
+                        } else {
+                            refuse( t, 'nominatedBefore', 'it has been nominated for VI before, at ' + sub );
+                        }
+                    } else if ( rr[ 1 ] ) {
+                        refuse( t, 'scopeTaken', 'its scope, ' + entry.scopeCategory + ', already has a Valued Image' );
+                    } else {
+                        picked.push( { title: t, entry: entry } );
+                        say( { kind: 'picked', title: t, count: picked.length, left: max } );
+                    }
+                }, function () {
+                    refuse( t, 'unreadable', 'it could not be checked' );
+                } ).then( next );
+            }
+            return next().then( function () {
+                return fetchWikidataLabels( picked.map( function ( x ) { return x.entry.scopeQid || ''; } ) );
+            } ).then( function ( wd ) {
+                picked.forEach( function ( x ) {
+                    var item = wd[ x.entry.scopeQid ] || {},
+                        clean = sanitizeWikiField( vicScopeText( x.entry.scopeCategory, item.label, item.description ) );
+                    scopes[ x.title ] = clean.ok ? clean.value : vicScopeText( x.entry.scopeCategory );
+                } );
+                var titlesPicked = picked.map( function ( x ) { return x.title; } );
+                if ( opts.dryRun || !picked.length ) {
+                    return { done: [], picked: titlesPicked, refused: refused, scopes: scopes };
+                }
+                say( { kind: 'writing', count: picked.length } );
+                var k = 0;
+                function write() {
+                    if ( k >= picked.length ) return Promise.resolve();
+                    var x = picked[ k++ ];
+                    var writing = x.resume ?
+                        appendVicListEntry( x.title.replace( /^File:/, '' ), api ) :
+                        fetchVicUsedIn( x.title, api ).then( function ( usedin ) {
+                        var ui = sanitizeUsedIn( usedin );
+                            return submitVic( x.title, scopes[ x.title ], 'best in scope',
+                                x.entry.orientation || 'landscape', ui.ok ? ui.value : '', api );
+                        } );
+                    return writing.then( function () {
+                        done.push( x.title );
+                        say( { kind: 'nominated', title: x.title, scope: scopes[ x.title ] } );
+                    }, function ( err ) {
+                        var code = err && err.error ? err.error.code : ( typeof err === 'string' ? err : '' );
+                        // A session that has ended fails every one after it.
+                        if ( /^(assertuserfailed|assertnamedfailed|notloggedin)$/.test( code ) ) throw err;
+                        refuse( x.title, 'failed', 'the nomination could not be written (' +
+                            ( code || ( err && err.message ) || 'error' ) + ')' );
+                    } ).then( function () {
+                        return k < picked.length ? new Promise( function ( resolve ) {
+                            setTimeout( resolve, opts.pauseMs === undefined ? VIC_PAUSE_MS : opts.pauseMs );
+                        } ) : null;
+                    } ).then( write );
+                }
+                return write().then( function () {
+                    return { done: done, picked: titlesPicked, refused: refused, scopes: scopes };
+                } );
+            } );
+        } );
+    }
+
     mw.hook( 'commonsNominator.api' ).fire( {
         nominateQueue: nominateQueue,
+        nominateVicQueue: nominateVicQueue,
+        vicPerRun: VIC_PER_RUN,
         dailyCap: QIC_DAILY_CAP
     } );
 

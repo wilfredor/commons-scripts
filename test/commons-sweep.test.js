@@ -27,6 +27,7 @@ var TALK_TITLE = 'User talk:Wilfredor';
 var ARCHIVE_QI = 'User talk:Wilfredor/Archivo QI';
 var ARCHIVE_FP = 'User talk:Wilfredor/Archivo FP';
 var QUEUE = 'Category:Next QI Nominations by Wilfredor';
+var VI_QUEUE = 'Category:Next VI Nominations by Wilfredor';
 var NOM = 'Commons:Featured picture candidates/';
 var VIA = ' (via [[User:Wilfredor/commons-sweep.js|commons-sweep]])';
 var SIG_QICBOT = '--[[User:QICbot|QICbot]] ([[User talk:QICbot|<span class="signature-talk">' +
@@ -295,7 +296,7 @@ t( 'every edit asserts the session and none is a bot edit', function () {
 function wikiWith( pages, opts ) {
 	opts = opts || {};
 	var revid = 1000,
-		w = { pages: {}, edits: [], reads: [], members: opts.members || [] };
+		w = { pages: {}, edits: [], reads: [], members: opts.members || [], viMembers: opts.viMembers || [] };
 	function ok( value ) {
 		return { then: function ( done ) {
 			setTimeout( function () {
@@ -318,6 +319,11 @@ function wikiWith( pages, opts ) {
 	} );
 	w.api = {
 		get: function ( q ) {
+			if ( q.list === 'categorymembers' && q.cmtitle === VI_QUEUE ) {
+				return ok( { query: { categorymembers: w.viMembers.map( function ( title ) {
+					return { ns: 6, title: title };
+				} ) } } );
+			}
 			if ( q.list === 'categorymembers' ) {
 				assert.strictEqual( q.cmtitle, QUEUE );
 				assert.strictEqual( q.cmtype, 'file' );
@@ -686,7 +692,7 @@ tLater( 'one press: the FPC that are ready, then the queue, then the talk page',
 			{ title: 'File:Q5.jpg', code: 'listed', why: 'Already nominated' }
 		]
 	} ], seen ) ).then( function ( out ) {
-		assert.deepStrictEqual( out.ui.parts, [ 'fpc', 'qi', 'talk' ] );
+		assert.deepStrictEqual( out.ui.parts, [ 'fpc', 'qi', 'vi', 'talk' ] );
 		assert.strictEqual( seen.fpc.dryRun, false );
 		assert.deepStrictEqual( seen.queue, [ { titles: members.join( ',' ), max: undefined, dryRun: false } ] );
 		// Only the files done with leave the queue, nominated first.
@@ -774,6 +780,78 @@ tLater( 'a session that has ended stops all that comes after, however it is repo
 	}, function ( err ) {
 		assert.strictEqual( err, 'assertuserfailed' );
 		assert.strictEqual( w.edits.length, 0, 'the talk page was not touched' );
+	} );
+} );
+
+function inViQueue( name ) {
+	return '{{Information|description=' + name + '}}\n[[Category:Goats]]\n' +
+		'[[Category:Next VI Nominations by Wilfredor]]\n';
+}
+
+tLater( 'the VI queue: what is nominated or done with leaves it, the rest stays', function () {
+	var pages = { 'User talk:Wilfredor': TOP }, vi = [], seen = [];
+	[ 'V1', 'V2', 'V3', 'V4', 'V5' ].forEach( function ( n ) {
+		pages[ 'File:' + n + '.jpg' ] = inViQueue( n );
+		vi.push( 'File:' + n + '.jpg' );
+	} );
+	var w = wikiWith( pages, { viMembers: vi } ),
+		nominator = nominatorDoing( [], {} );
+	nominator.nominateVicQueue = function ( titles, api, opts ) {
+		seen.push( { titles: titles.join( ',' ), dryRun: opts.dryRun } );
+		opts.onProgress( { kind: 'picked', title: 'File:V1.jpg', count: 1, left: 5 } );
+		return Promise.resolve( { done: opts.dryRun ? [] : [ 'File:V1.jpg' ], picked: [ 'File:V1.jpg' ],
+			scopes: { 'File:V1.jpg': '[[:Category:Goats|Goat]] (domesticated mammal)' },
+			refused: [
+				{ title: 'File:V2.jpg', code: 'listed', why: 'already on the VIC candidate list' },
+				{ title: 'File:V3.jpg', code: 'noPlan', why: 'it has no scope in User:Wilfredor/vic-candidates.json' },
+				{ title: 'File:V4.jpg', code: 'scopeTaken', why: 'its scope already has a Valued Image' },
+				{ title: 'File:V5.jpg', code: 'failed', why: 'the nomination could not be written (ratelimited)' }
+			] } );
+	};
+	return sweep( w, archiverDoing( NOTHING_READY, {} ), nominator ).then( function ( out ) {
+		assert.deepStrictEqual( seen, [ { titles: vi.join( ',' ), dryRun: false } ] );
+		assert.deepStrictEqual( titlesEdited( w ), [ 'File:V1.jpg', 'File:V2.jpg', 'File:V4.jpg' ] );
+		assert.strictEqual( w.edits[ 0 ].summary, 'Nominated for VI, out of [[:' + VI_QUEUE + ']]' + VIA );
+		assert.strictEqual( w.edits[ 2 ].summary, 'Its scope already has a Valued Image, out of [[:' + VI_QUEUE + ']]' + VIA );
+		assert.strictEqual( w.pages[ 'File:V1.jpg' ].text.indexOf( 'Next VI Nominations' ), -1 );
+		assert.strictEqual( w.pages[ 'File:V3.jpg' ].text, inViQueue( 'V3' ), 'no scope: it stays' );
+		assert.strictEqual( w.pages[ 'File:V5.jpg' ].text, inViQueue( 'V5' ), 'not written: it stays' );
+		assert.ok( out.lines.indexOf( 'VI: 1 nominada, 3 archivos salieron de la cola.' ) !== -1, out.lines.join( '\n' ) );
+		assert.ok( out.ui.lines.indexOf( '✓ File:V1.jpg: Nominada a VI, ámbito [[:Category:Goats|Goat]] (domesticated mammal)' ) !== -1,
+			out.ui.lines.join( '\n' ) );
+		assert.ok( out.ui.lines.indexOf( '⚠ File:V3.jpg: Se queda en la cola de VI: it has no scope in User:Wilfredor/vic-candidates.json' ) !== -1 );
+	} );
+} );
+
+tLater( 'an empty VI queue asks nothing and says nothing, and a dry run takes nothing out', function () {
+	var asked = 0, w2,
+		nominator = nominatorDoing( [], {} );
+	nominator.nominateVicQueue = function () {
+		asked++;
+		return Promise.resolve( { done: [], picked: [], refused: [], scopes: {} } );
+	};
+	var w = wikiWith( { 'User talk:Wilfredor': TOP } );
+	return sweep( w, archiverDoing( NOTHING_READY, {} ), nominator ).then( function ( out ) {
+		assert.strictEqual( asked, 0 );
+		assert.ok( !out.lines.some( function ( l ) { return /^VI/.test( l ); } ), out.lines.join( '\n' ) );
+		w2 = wikiWith( { 'User talk:Wilfredor': TOP, 'File:V1.jpg': inViQueue( 'V1' ) }, { viMembers: [ 'File:V1.jpg' ] });
+		var n2 = nominatorDoing( [], {} );
+		n2.nominateVicQueue = function ( titles, api, opts ) {
+			return Promise.resolve( { done: [], picked: [ 'File:V1.jpg' ], scopes: {},
+				refused: [ { title: 'File:V2.jpg', code: 'listed', why: 'x' } ], dryRun: opts.dryRun } );
+		};
+		return sweep( w2, archiverDoing( NOTHING_READY, {} ), n2, { dryRun: true } );
+	} ).then( function ( out ) {
+		assert.ok( out.lines.indexOf( 'VI: 1 nominada (ensayo).' ) !== -1, out.lines.join( '\n' ) );
+		assert.strictEqual( w2.edits.length, 0, 'a dry run takes nothing out of the queue' );
+	} );
+} );
+
+tLater( 'a commons-nominator.js without the VI queue is said so, and nothing leaves it', function () {
+	var w = wikiWith( { 'User talk:Wilfredor': TOP, 'File:V1.jpg': inViQueue( 'V1' ) }, { viMembers: [ 'File:V1.jpg' ] });
+	return sweep( w, archiverDoing( NOTHING_READY, {} ), nominatorDoing( [], {} ) ).then( function ( out ) {
+		assert.strictEqual( w.edits.length, 0 );
+		assert.ok( out.ui.lines.indexOf( 'ℹ VI: esta versión de commons-nominator.js no nomina a VI desde la cola.' ) !== -1 );
 	} );
 } );
 

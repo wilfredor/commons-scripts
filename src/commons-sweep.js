@@ -71,8 +71,8 @@
 	var QUEUE_READ = 500;
 	// How much of the bar each part takes, roughly by how long it takes:
 	// parking one featured picture is eleven edits.
-	var PARTS = [ 'fpc', 'qi', 'talk' ];
-	var WEIGHTS = { fpc: 0.6, qi: 0.25, talk: 0.15 };
+	var PARTS = [ 'fpc', 'qi', 'vi', 'talk' ];
+	var WEIGHTS = { fpc: 0.55, qi: 0.2, vi: 0.1, talk: 0.15 };
 	// How long a part waits for the script it needs to offer its work.
 	var API_WAIT_MS = 15000;
 	// The heading of a level-2 section, which is where every bot notice is.
@@ -82,6 +82,10 @@
 
 	function queueCategory( user ) {
 		return 'Category:Next QI Nominations by ' + user;
+	}
+
+	function viQueueCategory( user ) {
+		return 'Category:Next VI Nominations by ' + user;
 	}
 
 	function archivePages( user ) {
@@ -287,6 +291,18 @@
 	function leavesQueue( code ) {
 		return code === 'qi' ? 'Already a Quality Image' :
 			code === 'listed' ? 'Already nominated for QI' : null;
+	}
+
+	/**
+	 * Why a refusal takes a file out of the VI queue. A file with no scope in
+	 * the plan, one that could not be checked and one whose nomination could
+	 * not be written stay, for the next press.
+	 */
+	function leavesViQueue( code ) {
+		return code === 'listed' ? 'Already nominated for VI' :
+			code === 'nominatedBefore' ? 'Nominated for VI before' :
+			code === 'vi' ? 'Already a Valued Image' :
+			code === 'scopeTaken' ? 'Its scope already has a Valued Image' : null;
 	}
 
 	/** The length MediaWiki gives a text: bytes of UTF-8. */
@@ -796,6 +812,98 @@
 		} );
 	}
 
+	/**
+	 * Valued image candidates: the head of "Category:Next VI Nominations by
+	 * <you>", through commons-nominator.js, each with the scope its
+	 * pre-analysis found, and the files done with out of the queue. Says
+	 * nothing when the queue is empty, which it is for anyone who never
+	 * filled it.
+	 */
+	function viPart( d ) {
+		var ui = d.ui,
+			category = viQueueCategory( d.user );
+		function at( frac, status ) {
+			ui.progress( 'vi', frac, status );
+		}
+		at( 0, 'Leyendo la cola ' + category + '…' );
+		return listQueue( d.api, category, null ).then( function ( page ) {
+			if ( !page.titles.length ) {
+				return null;
+			}
+			return d.nominator().then( function ( nominator ) {
+				if ( typeof nominator.nominateVicQueue !== 'function' ) {
+					ui.log( 'ℹ', 'VI: esta versión de commons-nominator.js no nomina a VI desde la cola.' );
+					return null;
+				}
+				return nominator.nominateVicQueue( page.titles, d.api, {
+					dryRun: d.dryRun,
+					onProgress: function ( ev ) {
+						if ( ev.kind === 'picked' ) {
+							at( 0.1 + 0.3 * ev.count / ev.left, 'Elegida ' + ev.count + ' de ' + ev.left + ': ' + ev.title );
+						} else if ( ev.kind === 'refused' ) {
+							at( 0.1, 'Revisando la cola…' );
+						} else if ( ev.kind === 'nominated' ) {
+							at( 0.6, 'Nominada a VI: ' + ev.title );
+						}
+					}
+				} ).then( function ( r ) {
+					return finishVi( d, category, r, at );
+				} );
+			} );
+		} );
+	}
+
+	function finishVi( d, category, r, at ) {
+		var ui = d.ui,
+			nominated = d.dryRun ? r.picked : r.done,
+			out = nominated.map( function ( t ) {
+				ui.log( '✓', ( d.dryRun ? 'Se nominaría a VI (ensayo)' : 'Nominada a VI' ) +
+					( r.scopes && r.scopes[ t ] ? ', ámbito ' + r.scopes[ t ] : '' ), t );
+				return { title: t, why: 'Nominated for VI' };
+			} ),
+			taken = 0,
+			i = 0;
+		r.refused.forEach( function ( x ) {
+			var why = leavesViQueue( x.code );
+			if ( why ) {
+				out.push( { title: x.title, why: why } );
+				ui.log( '→', why + ( d.dryRun ? ': saldría de la cola (ensayo)' : ': sale de la cola' ), x.title );
+			} else {
+				ui.log( '⚠', 'Se queda en la cola de VI: ' + x.why, x.title );
+			}
+		} );
+		function next() {
+			if ( i >= out.length || d.dryRun ) {
+				return Promise.resolve();
+			}
+			if ( d.shouldStop() ) {
+				ui.log( '→', plural( out.length - i, 'archivo sigue', 'archivos siguen' ) +
+					' en la cola de VI: detenido antes de sacarlos. Saldrán en la próxima pasada.' );
+				return Promise.resolve();
+			}
+			var item = out[ i++ ];
+			at( 0.7 + 0.3 * ( i - 1 ) / out.length, 'Sacando de la cola: ' + item.title );
+			return takeOutOfQueue( d.api, item.title, category, item.why ).then( function ( res ) {
+				if ( res.done ) {
+					taken++;
+				} else {
+					ui.log( '⚠', 'No salió de la cola: ' + res.skipped, item.title );
+				}
+			}, function ( err ) {
+				if ( sessionEnded( err ) ) {
+					throw err;
+				}
+				ui.log( '✗', 'No salió de la cola: ' + message( err ), item.title );
+			} ).then( function () {
+				return i < out.length ? pause( d.pauseMs === undefined ? EDIT_PAUSE_MS : d.pauseMs ) : null;
+			} ).then( next );
+		}
+		return next().then( function () {
+			return 'VI: ' + plural( nominated.length, 'nominada', 'nominadas' ) +
+				( d.dryRun ? ' (ensayo)' : ', ' + plural( taken, 'archivo salió', 'archivos salieron' ) + ' de la cola' ) + '.';
+		} );
+	}
+
 	/** The talk page: the promotion sections, to their archives. */
 	function talkPart( d ) {
 		var ui = d.ui,
@@ -851,7 +959,7 @@
 	 */
 	function runSweep( d ) {
 		var lines = [],
-			parts = { fpc: fpcPart, qi: qiPart, talk: talkPart };
+			parts = { fpc: fpcPart, qi: qiPart, vi: viPart, talk: talkPart };
 		return PARTS.reduce( function ( chain, name ) {
 			return chain.then( function () {
 				if ( d.shouldStop() ) {
@@ -860,9 +968,11 @@
 				return Promise.resolve().then( function () {
 					return parts[ name ]( d );
 				} ).then( function ( line ) {
-					lines.push( line );
+					if ( line ) {
+						lines.push( line );
+					}
 				}, function ( err ) {
-					d.ui.log( '✗', ( name === 'fpc' ? 'FPC' : name === 'qi' ? 'QI' : 'Discusión' ) +
+					d.ui.log( '✗', ( name === 'fpc' ? 'FPC' : name === 'qi' ? 'QI' : name === 'vi' ? 'VI' : 'Discusión' ) +
 						': ' + message( err ) );
 					if ( sessionEnded( err ) ) {
 						throw err;
@@ -879,6 +989,8 @@
 	if ( typeof module !== 'undefined' && module.exports ) {
 		module.exports = {
 			queueCategory: queueCategory,
+			viQueueCategory: viQueueCategory,
+			leavesViQueue: leavesViQueue,
 			archivePages: archivePages,
 			withoutCategory: withoutCategory,
 			noticesIn: noticesIn,
@@ -1104,7 +1216,7 @@
 		var where = document.getElementById( 'p-views' ) ? 'p-views' :
 				document.getElementById( 'p-cactions' ) ? 'p-cactions' : 'p-tb',
 			link = mw.util.addPortletLink( where, '#', '🧹 QI/FP' + ( dryRun ? ' (ensayo)' : '' ), 'ca-commons-sweep',
-				'Cierra y archiva las FPC listas, nomina a QI lo primero de tu cola y archiva ' +
+				'Cierra y archiva las FPC listas, nomina a QI y a VI lo primero de tus colas y archiva ' +
 				'los avisos QI y FP de tu discusión' + ( dryRun ? '. Ensayo: no escribe nada' : '' ) );
 		if ( !link ) {
 			return;

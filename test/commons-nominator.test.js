@@ -35,7 +35,7 @@ global.mw = {
 };
 
 let src = fs.readFileSync( path.join( SRC, 'commons-nominator.js' ), 'utf8' );
-const exportLine = '\nif (typeof module !== "undefined" && module.exports) { module.exports = { buildQicLine, buildVicSubpage, qicTodayHeadingText, qicTodayHeadingRe, firstTemplateParam1, fragmentHasUser, countQicNomsToday, qicAlreadyNominated, vicAlreadyNominated, canonUser, sanitizeWikiField, computeOwnWork, refuseBeforeWriting, parseAuthorField, QIC_DAILY_CAP, QI_MIN_PIXELS, QIC_DESC_MAX, truncateDescription, qicWithLine, qicPickWithinCap, qicTickState, assessmentsInWikitext, findNextFreePotdDate, potdDateStr, qiFactsQuery, qiFactsFromPages, queueRefusal, refusalCode, nominateQueue, QIC_LIST, fetchActiveNomsByUser, nomsCountingAgainstCap, activeNomLimitText, activeNomLimitHtml, lockNominationSave, submitNomination, FPC_VOTING_DAYS, FPC_ACTIVE_CAP, fetchGalleryLevel, fpgSubject, fpgCategoryHit, fpgEvidence, fpgRoute, fpgIndex, pickFpGallery, suggestFpGallery, matchGalleryPaths, setupGalleryAutocomplete }; }\n';
+const exportLine = '\nif (typeof module !== "undefined" && module.exports) { module.exports = { buildQicLine, buildVicSubpage, qicTodayHeadingText, qicTodayHeadingRe, firstTemplateParam1, fragmentHasUser, countQicNomsToday, qicAlreadyNominated, vicAlreadyNominated, canonUser, sanitizeWikiField, computeOwnWork, refuseBeforeWriting, parseAuthorField, QIC_DAILY_CAP, QI_MIN_PIXELS, QIC_DESC_MAX, truncateDescription, qicWithLine, qicPickWithinCap, qicTickState, assessmentsInWikitext, findNextFreePotdDate, potdDateStr, qiFactsQuery, qiFactsFromPages, queueRefusal, refusalCode, nominateQueue, QIC_LIST, nominateVicQueue, vicScopeText, VIC_LIST, VIC_PER_RUN, fetchActiveNomsByUser, nomsCountingAgainstCap, activeNomLimitText, activeNomLimitHtml, lockNominationSave, submitNomination, FPC_VOTING_DAYS, FPC_ACTIVE_CAP, fetchGalleryLevel, fpgSubject, fpgCategoryHit, fpgEvidence, fpgRoute, fpgIndex, pickFpGallery, suggestFpGallery, matchGalleryPaths, setupGalleryAutocomplete }; }\n';
 src = src.replace( /\n\}\(\) \);\s*$/, exportLine + '\n}() );\n' );
 const tmp = path.join( require( 'os' ).tmpdir(), 'cn_export_' + process.pid + '.js' );
 fs.writeFileSync( tmp, src );
@@ -684,6 +684,129 @@ function dayFromToday( n ) {
         ok( 'a caller may ask for fewer than the day allows',
             h.left === 1 && h.done.join( '|' ) === 'File:Good one.jpg' &&
             capped.owns.indexOf( 'File:Good two.jpg' ) === -1, JSON.stringify( h ) );
+    }
+    {
+        // The VI queue: Category:Next VI Nominations by <user>, read by
+        // commons-sweep, each file's scope from User:<user>/vic-candidates.json.
+        console.log( 'VIC from the queue' );
+        ok( 'a scope is the category, shown with the item\'s label and qualified by its description',
+            M.vicScopeText( 'Category:Palácio Quitandinha', 'Quitandinha Palace', 'former hotel-casino in Petrópolis, Brazil' ) ===
+                '[[:Category:Palácio Quitandinha|Quitandinha Palace]] (former hotel-casino in Petrópolis, Brazil)' &&
+            M.vicScopeText( 'Auberge Du Tresor' ) === '[[:Category:Auberge Du Tresor|Auberge Du Tresor]]' &&
+            M.vicScopeText( 'Category:X', 'A [[b]] | c' ) === '[[:Category:X|A b  c]]' );
+        const plan = { candidates: [
+            { file: 'File:Good one.jpg', scopeCategory: 'Category:Palácio Quitandinha', scopeQid: 'Q1', orientation: 'landscape' },
+            { file: 'File:Good two.jpg', scopeCategory: 'Category:Auberge Du Tresor', scopeQid: null, orientation: 'portrait' },
+            { file: 'File:Before.jpg', scopeCategory: 'Category:Something', scopeQid: null },
+            { file: 'File:Taken.jpg', scopeCategory: 'Category:Taken scope', scopeQid: null },
+            { file: 'File:Already VI.jpg', scopeCategory: 'Category:Other', scopeQid: null },
+            { file: 'File:Good three.jpg', scopeCategory: 'Category:Third', scopeQid: null },
+            { file: 'File:SanAgustin-IglesiaFatimaMDP.jpg', scopeCategory: 'Category:Listed', scopeQid: null },
+            { file: 'File:Half.jpg', scopeCategory: 'Category:Half', scopeQid: null },
+            { file: 'File:Bad scope.jpg', scopeCategory: 'Category:A|B', scopeQid: null }
+        ] };
+        function vicWiki( opts ) {
+            opts = opts || {};
+            const w = { posts: [], searched: [] };
+            const pages = {};
+            pages[ 'User:Tester/vic-candidates.json' ] = opts.plan === undefined ? JSON.stringify( plan ) : opts.plan;
+            pages[ M.VIC_LIST ] = vicList;
+            pages[ 'Commons:Valued image candidates/Before.jpg' ] = '{{VIC|nominator=[[User:Someone|Someone]]|status=declined}}';
+            // Written by an earlier press that stopped before the list line.
+            pages[ 'Commons:Valued image candidates/Half.jpg' ] = '{{VIC\n|nominator=[[User:Tester|Tester]]\n|status=nominated <!-- x -->\n}}';
+            w.get = function ( q ) {
+                if ( q.list === 'search' ) {
+                    w.searched.push( q.srsearch );
+                    return Promise.resolve( { query: { searchinfo: { totalhits: /Taken_scope/.test( q.srsearch ) ? 1 : 0 }, search: [] } } );
+                }
+                if ( q.prop === 'globalusage' ) {
+                    return Promise.resolve( { query: { pages: [ { title: q.titles, globalusage: [
+                        { wiki: 'pt.wikipedia.org', title: 'Palácio_Quitandinha', ns: '0' } ] } ] } } );
+                }
+                if ( q.prop === 'revisions|categories' ) {
+                    return Promise.resolve( { query: { pages: [ { title: q.titles, revisions: [ { slots: { main: {
+                        content: /Already VI/.test( q.titles ) ? '{{VI|scope=x}}' : '{{Information}}' } } } ] } ] } } );
+                }
+                const t = q.titles;
+                if ( pages[ t ] === undefined ) return Promise.resolve( { query: { pages: [ { title: t, missing: true } ] } } );
+                return Promise.resolve( { query: { pages: [ { title: t, revisions: [ { revid: 5, timestamp: '2026-12-17T00:00:00Z',
+                    slots: { main: { content: pages[ t ] } } } ] } ] } } );
+            };
+            w.postWithToken = function ( type, p ) {
+                w.posts.push( p );
+                if ( opts.failOn && p.title.indexOf( opts.failOn ) !== -1 ) {
+                    return Promise.reject( { error: { code: opts.failCode || 'ratelimited', info: 'x' } } );
+                }
+                pages[ p.title ] = p.text;
+                return Promise.resolve( { edit: { result: 'Success' } } );
+            };
+            return w;
+        }
+        const realFetch = global.fetch;
+        global.fetch = () => Promise.resolve( { json: () => Promise.resolve( { entities: {
+            Q1: { labels: { en: { value: 'Quitandinha Palace' } }, descriptions: { en: { value: 'former hotel-casino in Brazil' } } }
+        } } ) } );
+        const vq = [ 'File:Not planned.jpg', 'File:SanAgustin-IglesiaFatimaMDP.jpg', 'File:Before.jpg', 'File:Taken.jpg', 'File:Bad scope.jpg',
+            'File:Good one.jpg', 'File:Good two.jpg', 'File:Good three.jpg' ];
+        const vw = vicWiki();
+        const vr = await M.nominateVicQueue( vq, vw, { max: 2, pauseMs: 0 } );
+        const vcodes = {};
+        vr.refused.forEach( ( x ) => { vcodes[ x.title ] = x.code; } );
+        ok( 'each refused file says why', vcodes[ 'File:Not planned.jpg' ] === 'noPlan' &&
+            vcodes[ 'File:Before.jpg' ] === 'nominatedBefore' && vcodes[ 'File:Taken.jpg' ] === 'scopeTaken' &&
+            vcodes[ 'File:Bad scope.jpg' ] === 'noPlan' && vcodes[ 'File:SanAgustin-IglesiaFatimaMDP.jpg' ] === 'listed',
+            JSON.stringify( vcodes ) );
+        ok( 'the first two good files are nominated, the third not even read',
+            vr.done.join( '|' ) === 'File:Good one.jpg|File:Good two.jpg' &&
+            !vw.searched.some( ( q ) => /Third/.test( q ) ), JSON.stringify( vr.done ) );
+        const sub1 = vw.posts.filter( ( p ) => p.title === 'Commons:Valued image candidates/Good one.jpg' )[ 0 ];
+        ok( 'the subpage carries the scope from Wikidata, the usage and the orientation',
+            sub1 && sub1.createonly === 1 &&
+            sub1.text.indexOf( '|scope=[[:Category:Palácio Quitandinha|Quitandinha Palace]] (former hotel-casino in Brazil)\n' ) !== -1 &&
+            sub1.text.indexOf( '* [[:pt:Palácio Quitandinha]]' ) !== -1 && /\|orientation=landscape /.test( sub1.text ) &&
+            /\|reason=best in scope\n/.test( sub1.text ), sub1 && sub1.text );
+        const sub2 = vw.posts.filter( ( p ) => p.title === 'Commons:Valued image candidates/Good two.jpg' )[ 0 ];
+        ok( 'without an item the scope is the category alone',
+            sub2 && sub2.text.indexOf( '|scope=[[:Category:Auberge Du Tresor|Auberge Du Tresor]]\n' ) !== -1 &&
+            /\|orientation=portrait /.test( sub2.text ), sub2 && sub2.text );
+        ok( 'each nomination is a subpage and a line on the list, four edits for two',
+            vw.posts.length === 4 && vw.posts.filter( ( p ) => p.title === M.VIC_LIST ).length === 2 );
+        const vd = vicWiki();
+        const vdr = await M.nominateVicQueue( vq, vd, { dryRun: true, max: 3 } );
+        ok( 'a dry run writes nothing and says the scopes it would write',
+            vd.posts.length === 0 && vdr.picked.length === 3 &&
+            /Quitandinha Palace/.test( vdr.scopes[ 'File:Good one.jpg' ] ), JSON.stringify( vdr ) );
+        ok( 'five a run unless asked otherwise', M.VIC_PER_RUN === 5 );
+        const vh = vicWiki();
+        const vhr = await M.nominateVicQueue( [ 'File:Half.jpg' ], vh, { pauseMs: 0 } );
+        ok( 'a nomination left without its list line is finished, not dropped',
+            vhr.done.join() === 'File:Half.jpg' && vh.posts.length === 1 && vh.posts[ 0 ].title === M.VIC_LIST &&
+            /\|Half\.jpg\n<!--ADD NEW NOMINATIONS ABOVE THIS LINE--->/.test( vh.posts[ 0 ].text ), JSON.stringify( vhr ) );
+        const va = vicWiki();
+        const vaR = await M.nominateVicQueue( [ 'File:Already VI.jpg' ], va, { pauseMs: 0 } );
+        ok( 'a Valued Image already is nominated for another scope', vaR.done.join() === 'File:Already VI.jpg' );
+        const vs = vicWiki();
+        const realGet = vs.get;
+        vs.get = ( q ) => q.list === 'search' ? Promise.resolve( { query: {} } ) : realGet( q );
+        const vsr = await M.nominateVicQueue( [ 'File:Good two.jpg' ], vs, { pauseMs: 0 } );
+        ok( 'a search that gives no count is no answer: the file waits',
+            vs.posts.length === 0 && vsr.refused[ 0 ].code === 'unreadable', JSON.stringify( vsr ) );
+        ok( 'nothing from Wikidata reaches the wikitext as markup',
+            M.vicScopeText( 'Category:X', 'a ~~~~ <!-- b', '<noinclude>c</noinclude>' ) === '[[:Category:X|a  !-- b]] (noincludec/noinclude)' &&
+            M.vicScopeText( 'Category:A|B' ) === '' );
+        const vf = vicWiki( { failOn: 'Good one.jpg' } );
+        const vfr = await M.nominateVicQueue( vq, vf, { max: 2, pauseMs: 0 } );
+        ok( 'a nomination that cannot be written stays in the queue and the next is still written',
+            vfr.done.join( '|' ) === 'File:Good two.jpg' &&
+            vfr.refused.some( ( x ) => x.title === 'File:Good one.jpg' && x.code === 'failed' ), JSON.stringify( vfr ) );
+        let ended = null;
+        await M.nominateVicQueue( vq, vicWiki( { failOn: 'Good one.jpg', failCode: 'assertuserfailed' } ), { max: 2, pauseMs: 0 } )
+            .then( () => {}, ( e ) => { ended = e; } );
+        ok( 'a session that has ended stops the run', ended && ended.error.code === 'assertuserfailed' );
+        let bad = null;
+        await M.nominateVicQueue( vq, vicWiki( { plan: '{not json' } ) ).then( () => {}, ( e ) => { bad = e; } );
+        ok( 'a plan that is not JSON is said so, nothing nominated', bad && /not valid JSON/.test( bad.message ) );
+        global.fetch = realFetch;
     }
     {
         // FPC rule 11: "Only two active nominations by the same user (that
