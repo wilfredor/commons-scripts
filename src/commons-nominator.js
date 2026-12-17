@@ -6051,13 +6051,26 @@
         var name = String( category || '' ).replace( /^\s*Category\s*:/i, '' ).trim().replace( / /g, '_' );
         // A quote ends the name early; an answer without a count is no answer.
         if ( !name || /"/.test( name ) ) return Promise.reject( new Error( 'unsearchable category' ) );
-        return api.get( {
-            action: 'query', list: 'search', srsearch: 'hastemplate:VI incategory:' + name,
-            srnamespace: 6, srlimit: 1, srinfo: 'totalhits', srprop: '', format: 'json', formatversion: 2
-        } ).then( function ( r ) {
-            var info = r && r.query && r.query.searchinfo;
-            if ( !info || typeof info.totalhits !== 'number' ) throw new Error( 'no search count' );
-            return info.totalhits > 0;
+        // A VI filed in a subcategory still holds the scope when its {{VI}}
+        // names this category, as it does on four of 214 queued files
+        // checked on 2026-12-17; incategory alone does not reach it.
+        var spaced = name.replace( /_/g, ' ' ),
+            pattern = spaced.replace( /[.*+?^${}()|[\]\\\/]/g, '\\$&' );
+        function count( srsearch ) {
+            return api.get( {
+                action: 'query', list: 'search', srsearch: srsearch,
+                srnamespace: 6, srlimit: 1, srinfo: 'totalhits', srprop: '', format: 'json', formatversion: 2
+            } ).then( function ( r ) {
+                var info = r && r.query && r.query.searchinfo;
+                if ( !info || typeof info.totalhits !== 'number' ) throw new Error( 'no search count' );
+                return info.totalhits;
+            } );
+        }
+        return Promise.all( [
+            count( 'hastemplate:VI incategory:' + name ),
+            count( 'hastemplate:VI insource:/\\{\\{ *VI *\\|[^\\n]*' + pattern + '/' )
+        ] ).then( function ( n ) {
+            return n[ 0 ] > 0 || n[ 1 ] > 0;
         } );
     }
 

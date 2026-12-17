@@ -703,7 +703,8 @@ function dayFromToday( n ) {
             { file: 'File:Good three.jpg', scopeCategory: 'Category:Third', scopeQid: null },
             { file: 'File:SanAgustin-IglesiaFatimaMDP.jpg', scopeCategory: 'Category:Listed', scopeQid: null },
             { file: 'File:Half.jpg', scopeCategory: 'Category:Half', scopeQid: null },
-            { file: 'File:Bad scope.jpg', scopeCategory: 'Category:A|B', scopeQid: null }
+            { file: 'File:Bad scope.jpg', scopeCategory: 'Category:A|B', scopeQid: null },
+            { file: 'File:Linked.jpg', scopeCategory: 'Category:Linked scope (Rome)', scopeQid: null }
         ] };
         function vicWiki( opts ) {
             opts = opts || {};
@@ -717,7 +718,8 @@ function dayFromToday( n ) {
             w.get = function ( q ) {
                 if ( q.list === 'search' ) {
                     w.searched.push( q.srsearch );
-                    return Promise.resolve( { query: { searchinfo: { totalhits: /Taken_scope/.test( q.srsearch ) ? 1 : 0 }, search: [] } } );
+                    return Promise.resolve( { query: { searchinfo: { totalhits: /Taken_scope/.test( q.srsearch ) ||
+                        /^hastemplate:VI insource:\/.*Linked scope \\\(Rome\\\)\/$/.test( q.srsearch ) ? 1 : 0 }, search: [] } } );
                 }
                 if ( q.prop === 'globalusage' ) {
                     return Promise.resolve( { query: { pages: [ { title: q.titles, globalusage: [
@@ -776,6 +778,10 @@ function dayFromToday( n ) {
         ok( 'a dry run writes nothing and says the scopes it would write, no more than the day allows',
             vd.posts.length === 0 && vdr.picked.length === 2 &&
             /Quitandinha Palace/.test( vdr.scopes[ 'File:Good one.jpg' ] ), JSON.stringify( vdr ) );
+        const vl = vicWiki();
+        const vlr = await M.nominateVicQueue( [ 'File:Linked.jpg' ], vl, { pauseMs: 0 } );
+        ok( 'a VI in a subcategory that names the scope holds it', vl.posts.length === 0 &&
+            vlr.refused[ 0 ] && vlr.refused[ 0 ].code === 'scopeTaken', JSON.stringify( vlr ) + JSON.stringify( vl.searched ) );
         ok( 'two a day and ten a week, measured on how VIC is used', M.VIC_PER_RUN === 2 && M.VIC_WEEKLY_CAP === 10 );
         function madeWiki( today, earlier ) {
             const w = vicWiki(), get = w.get, now = Date.now();
