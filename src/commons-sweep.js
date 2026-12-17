@@ -3,7 +3,7 @@
  * commons-sweep: the day's housekeeping of a Commons photographer, behind one
  * button and one progress bar.
  *
- * A press on "🧹 QI/FP" does three things, one after the other:
+ * A press on "🧹 QI/FP" does five things, one after the other:
  *
  * 1. Featured picture candidates. Every nomination on the candidate list that
  *    is ready is finished the way fpc-archiver.js finishes it from its own
@@ -19,24 +19,32 @@
  *    queue. A file that is a Quality Image already, or is on the candidate
  *    list already, leaves it too; any other file it could not take stays,
  *    and is listed with the reason.
- * 3. The talk page. The sections QICbot and FPCBot open with a promotion
- *    notice are moved, whole, to "User talk:<you>/Archivo QI" and
- *    "User talk:<you>/Archivo FP". Those archives are written first, so a run
- *    that stops halfway leaves a notice in two places and never in none.
+ * 3. Valued image candidates, from "Category:Next VI Nominations by <you>",
+ *    the same way, two a day and ten a week.
+ * 4. Your categories. Every picture whose promotion notice is in a section
+ *    about to be archived goes into your own category of its kind, through
+ *    commons-promotion-filer.js and with its rule: only a picture whose page
+ *    says it is yours, and only into a category you already have.
+ * 5. The talk page. The sections QICbot, FPCBot and VICBot2 open with a
+ *    promotion notice are moved, whole, to "User talk:<you>/Archivo QI",
+ *    "/Archivo FP" and "/Archivo VI". Those archives are written first, so a
+ *    run that stops halfway leaves a notice in two places and never in none.
  *
- * It writes nothing by itself: nothing on a timer and nothing when a page
- * loads. Each part that fails is reported and the next one still runs, except
+ * In the browser it writes nothing by itself: nothing on a timer and nothing
+ * when a page loads. tools/sweep-headless.js runs the same parts with nobody
+ * at the screen, once a day, from a machine its owner set up for it. Each part that fails is reported and the next one still runs, except
  * when the session has ended, which stops them all. "Detener" stops it before
  * the next nomination or file.
  *
  * Add ?sweepdry=1 to the address of any page for a run that only says what it
  * would do.
  *
- * It needs fpc-archiver.js and commons-nominator.js loaded as well, in the
- * versions that offer their work to other scripts (mw.hook 'fpcArchiver.api'
- * and 'commonsNominator.api').
+ * It needs fpc-archiver.js, commons-nominator.js and
+ * commons-promotion-filer.js loaded as well, in the versions that offer their
+ * work to other scripts (mw.hook 'fpcArchiver.api', 'commonsNominator.api'
+ * and 'promotionFiler.api').
  *
- * Install: add to your Special:MyPage/common.js, after the other two,
+ * Install: add to your Special:MyPage/common.js, after the other three,
  *     importScript( 'User:Wilfredor/commons-sweep.js' );
  */
 ( function () {
@@ -52,8 +60,11 @@
 	// to the uploader and to the creator.
 	var NOTICES = {
 		qi: [ 'QICpromoted' ],
-		fp: [ 'FPpromotion', 'FPpromotionSet', 'FPpromotionSet2', 'FPpromotedUploader', 'FPpromotedCreator' ]
+		fp: [ 'FPpromotion', 'FPpromotionSet', 'FPpromotionSet2', 'FPpromotedUploader', 'FPpromotedCreator' ],
+		// VICbot's, which opens a section of its own as QICbot does.
+		vi: [ 'VICpromoted' ]
 	};
+	var KINDS = [ 'qi', 'fp', 'vi' ];
 	// A set's notice comes right after the gallery of its files.
 	var SET_NOTICES = [ 'FPpromotionSet', 'FPpromotionSet2' ];
 	// What MiszaBot heads the other archives of the talk page with.
@@ -71,8 +82,8 @@
 	var QUEUE_READ = 500;
 	// How much of the bar each part takes, roughly by how long it takes:
 	// parking one featured picture is eleven edits.
-	var PARTS = [ 'fpc', 'qi', 'vi', 'talk' ];
-	var WEIGHTS = { fpc: 0.55, qi: 0.2, vi: 0.1, talk: 0.15 };
+	var PARTS = [ 'fpc', 'qi', 'vi', 'file', 'talk' ];
+	var WEIGHTS = { fpc: 0.5, qi: 0.18, vi: 0.1, file: 0.1, talk: 0.12 };
 	// How long a part waits for the script it needs to offer its work.
 	var API_WAIT_MS = 15000;
 	// The heading of a level-2 section, which is where every bot notice is.
@@ -91,7 +102,8 @@
 	function archivePages( user ) {
 		return {
 			qi: 'User talk:' + user + '/Archivo QI',
-			fp: 'User talk:' + user + '/Archivo FP'
+			fp: 'User talk:' + user + '/Archivo FP',
+			vi: 'User talk:' + user + '/Archivo VI'
 		};
 	}
 
@@ -226,7 +238,7 @@
 	 *  notices: { qi: [ notices ], fp: [ notices ] }, left: [ notices that stay ] }
 	 */
 	function noticeSections( wikitext ) {
-		var out = { text: '', moved: { qi: [], fp: [] }, notices: { qi: [], fp: [] }, left: [] },
+		var out = { text: '', moved: { qi: [], fp: [], vi: [] }, notices: { qi: [], fp: [], vi: [] }, left: [] },
 			kept = [];
 		String( wikitext || '' ).split( SECTION_SPLIT ).forEach( function ( part ) {
 			var kind = /^==[^=]/.test( part ) ? openingNotice( part ) : null,
@@ -273,18 +285,50 @@
 		return n + ' ' + ( n === 1 ? one : many );
 	}
 
+	/**
+	 * The cut with only the sections in `only` still moving; every other
+	 * promotion section stays on the talk page, counted in `held`.
+	 *
+	 * This is what keeps a notice from being archived before its picture is
+	 * in your category: nothing reads the archives afterwards, so a section
+	 * archived with its picture unfiled would be a picture never filed. The
+	 * file part clears a section once every picture it names is settled, and
+	 * a section it never saw (one that arrived after it read the page) is not
+	 * cleared either.
+	 *
+	 * @param {Object} cut As noticeSections returns it
+	 * @param {string[]} only Sections, trimmed, that may move
+	 * @return {Object} The same shape, plus held: a number
+	 */
+	function heldBack( cut, only ) {
+		var out = { text: cut.text, moved: {}, notices: {}, left: cut.left, held: 0 };
+		KINDS.forEach( function ( kind ) {
+			out.moved[ kind ] = [];
+			out.notices[ kind ] = [];
+			cut.moved[ kind ].forEach( function ( section ) {
+				if ( only.indexOf( section.replace( /\s+$/, '' ) ) !== -1 ) {
+					out.moved[ kind ].push( section );
+					out.notices[ kind ] = out.notices[ kind ].concat( noticesIn( section ) );
+				} else {
+					out.held++;
+				}
+			} );
+		} );
+		return out;
+	}
+
 	/** The edit summary of the talk page, naming the archives written. */
 	function talkSummary( cut, pages ) {
 		var bits = [];
-		if ( cut.moved.qi.length ) {
-			bits.push( plural( cut.notices.qi.length, 'QI promotion notice', 'QI promotion notices' ) +
-				' to [[' + pages.qi + ']]' );
-		}
-		if ( cut.moved.fp.length ) {
-			bits.push( plural( cut.notices.fp.length, 'FP promotion notice', 'FP promotion notices' ) +
-				' to [[' + pages.fp + ']]' );
-		}
-		return 'Archiving ' + bits.join( ' and ' ) + VIA;
+		KINDS.forEach( function ( kind ) {
+			var name = kind.toUpperCase();
+			if ( cut.moved[ kind ].length ) {
+				bits.push( plural( cut.notices[ kind ].length, name + ' promotion notice', name + ' promotion notices' ) +
+					' to [[' + pages[ kind ] + ']]' );
+			}
+		} );
+		var last = bits.pop();
+		return 'Archiving ' + ( bits.length ? bits.join( ', ' ) + ' and ' : '' ) + last + VIA;
 	}
 
 	/** Why a refusal of commons-nominator.js takes a file out of the queue. */
@@ -546,19 +590,22 @@
 			pages = opts.pages || archivePages( opts.user ),
 			say = opts.onProgress || function () {};
 		return readPage( api, talk ).then( function ( page ) {
-			var cut = noticeSections( page.text ),
-				moved = cut.moved.qi.concat( cut.moved.fp ),
+			var cut = noticeSections( page.text );
+			if ( opts.only ) {
+				cut = heldBack( cut, opts.only );
+			}
+			var moved = cut.moved.qi.concat( cut.moved.fp, cut.moved.vi ),
 				report = {
-					qi: cut.notices.qi, fp: cut.notices.fp,
-					sections: { qi: cut.moved.qi.length, fp: cut.moved.fp.length },
-					left: cut.left, missing: 0, written: {}
+					qi: cut.notices.qi, fp: cut.notices.fp, vi: cut.notices.vi,
+					sections: { qi: cut.moved.qi.length, fp: cut.moved.fp.length, vi: cut.moved.vi.length },
+					left: cut.left, missing: 0, written: {}, held: cut.held || 0
 				};
 			say( { kind: 'read', report: report } );
 			if ( !page.exists || !moved.length ) {
 				return report;
 			}
 			var chain = Promise.resolve();
-			[ 'qi', 'fp' ].forEach( function ( kind ) {
+			KINDS.forEach( function ( kind ) {
 				if ( !cut.moved[ kind ].length ) {
 					return;
 				}
@@ -908,6 +955,112 @@
 		} );
 	}
 
+	/**
+	 * Your categories: every picture whose promotion notice is in a section
+	 * about to be archived goes into your own category of its kind, before the
+	 * section leaves the talk page. The work is commons-promotion-filer.js's,
+	 * with its rule: only a picture the page says is yours, and only into a
+	 * category that is there already.
+	 */
+	var KIND_NAME = { qi: 'QI', fp: 'FP', vi: 'VI' };
+
+	function filePart( d ) {
+		var ui = d.ui,
+			talk = 'User talk:' + d.user;
+		// Nothing is cleared until this part says so: if it fails half way,
+		// the talk part moves nothing.
+		d.cleared = [];
+		ui.progress( 'file', 0.05, 'Buscando avisos de promoción…' );
+		return readPage( d.api, talk ).then( function ( page ) {
+			var cut = noticeSections( page.text );
+			if ( !KINDS.some( function ( kind ) {
+				return cut.moved[ kind ].length;
+			} ) ) {
+				return null;
+			}
+			var settled = {};
+			function clear( kind ) {
+				cut.moved[ kind ].forEach( function ( section ) {
+					var names = filer.filesInNotices( section, filer.templates[ kind ] );
+					if ( names.every( function ( n ) {
+						return settled[ n ];
+					} ) ) {
+						d.cleared.push( section.replace( /\s+$/, '' ) );
+					}
+				} );
+			}
+			var filer;
+			return d.filer().then( function ( offered ) {
+				filer = offered;
+				return filer.existingCategories( d.api, d.user ).then( function ( cats ) {
+					var lines = [],
+						chain = Promise.resolve();
+					KINDS.forEach( function ( kind, n ) {
+						var files = cut.moved[ kind ].length ?
+							filer.filesInNotices( cut.moved[ kind ].join( '\n\n' ), filer.templates[ kind ] ) : [];
+						if ( !files.length ) {
+							clear( kind );
+							return;
+						}
+						if ( !cats[ kind ] ) {
+							ui.log( '⚠', KIND_NAME[ kind ] + ': no tienes categoría propia de este tipo; ' +
+								plural( files.length, 'aviso se queda', 'avisos se quedan' ) + ' en tu discusión.' );
+							return;
+						}
+						chain = chain.then( function () {
+							if ( d.shouldStop() ) {
+								return null;
+							}
+							ui.progress( 'file', ( n + 0.2 ) / KINDS.length, KIND_NAME[ kind ] + ': revisando ' +
+								plural( files.length, 'foto', 'fotos' ) + '…' );
+							return filer.fileOwnPromotions( d.api, {
+								user: d.user, files: files, category: cats[ kind ], dryRun: d.dryRun,
+								pauseMs: d.pauseMs,
+								onProgress: function ( ev ) {
+									if ( ev.kind === 'written' ) {
+										ui.progress( 'file', ( n + 0.6 ) / KINDS.length, 'En ' + cats[ kind ] + ': ' + ev.title );
+									}
+								}
+							} ).then( function ( r ) {
+								var put = d.dryRun ? r.file : r.written;
+								// Settled: in the category now or before, not yours,
+								// or deleted. A write that failed is not, and its
+								// notice stays on the talk page for the next run.
+								[ put, r.filed, r.notYours, r.gone ].forEach( function ( list ) {
+									list.forEach( function ( now ) {
+										( r.noticeOf[ now ] || [ now ] ).forEach( function ( was ) {
+											settled[ was ] = true;
+										} );
+									} );
+								} );
+								clear( kind );
+								put.forEach( function ( t ) {
+									ui.log( '✓', ( d.dryRun ? 'Iría a ' : 'Archivada en ' ) + cats[ kind ] +
+										( d.dryRun ? ' (ensayo)' : '' ), t );
+								} );
+								r.notYours.forEach( function ( t ) {
+									ui.log( '→', KIND_NAME[ kind ] + ': no se archiva, la página no dice que sea tuya', t );
+								} );
+								r.failed.forEach( function ( x ) {
+									ui.log( '✗', KIND_NAME[ kind ] + ': no se pudo escribir (' + x.why + ')', x.title );
+								} );
+								if ( !put.length && !r.filed.length ) {
+									return;
+								}
+								lines.push( KIND_NAME[ kind ] + ' ' + put.length + ( r.filed.length ?
+									' (+' + r.filed.length + ' ya estaban)' : '' ) );
+							} );
+						} );
+					} );
+					return chain.then( function () {
+						return lines.length ? 'Categorías: ' + lines.join( ', ' ) +
+							( d.dryRun ? ' (ensayo).' : '.' ) : null;
+					} );
+				} );
+			} );
+		} );
+	}
+
 	/** The talk page: the promotion sections, to their archives. */
 	function talkPart( d ) {
 		var ui = d.ui,
@@ -917,18 +1070,19 @@
 			user: d.user,
 			pages: pages,
 			dryRun: d.dryRun,
+			only: d.cleared || [],
 			onProgress: function ( ev ) {
 				if ( ev.kind === 'read' ) {
 					ui.progress( 'talk', 0.3, 'Archivando avisos…' );
 				} else if ( ev.kind === 'archived' ) {
-					ui.progress( 'talk', ev.what === 'qi' ? 0.55 : 0.8,
+					ui.progress( 'talk', 0.3 + 0.2 * ( KINDS.indexOf( ev.what ) + 1 ),
 						( d.dryRun ? 'Iría a ' : 'Escrito ' ) + ev.title );
 				} else if ( ev.kind === 'saved' ) {
 					ui.progress( 'talk', 0.95, 'Discusión guardada' );
 				}
 			}
 		} ).then( function ( r ) {
-			[ 'qi', 'fp' ].forEach( function ( kind ) {
+			KINDS.forEach( function ( kind ) {
 				if ( r.sections[ kind ] ) {
 					ui.log( '✓', ( d.dryRun ? 'Se archivarían ' : 'Archivados ' ) +
 						plural( r[ kind ].length, 'aviso ' + kind.toUpperCase(), 'avisos ' + kind.toUpperCase() ) +
@@ -940,21 +1094,34 @@
 				ui.log( '⚠', plural( r.left.length, 'aviso se queda', 'avisos se quedan' ) +
 					' en tu discusión: están dentro de una conversación, no en una sección propia.' );
 			}
+			if ( r.held ) {
+				ui.log( '⚠', plural( r.held, 'sección de promoción se queda', 'secciones de promoción se quedan' ) +
+					' en tu discusión: sus fotos no se pudieron archivar en tu categoría. Se reintenta en la próxima pasada.' );
+			}
 			if ( r.missing ) {
 				ui.log( '⚠', plural( r.missing, 'sección cambió', 'secciones cambiaron' ) +
 					' mientras se archivaba: el archivo tiene la copia de antes del cambio y tu discusión ' +
 					'se quedó como está ahora. Revísala.' );
 			}
-			if ( !r.sections.qi && !r.sections.fp ) {
-				ui.log( 'ℹ', 'Discusión: no hay avisos QI ni FP que archivar.' );
+			if ( !r.sections.qi && !r.sections.fp && !r.sections.vi && !r.held ) {
+				ui.log( 'ℹ', 'Discusión: no hay avisos QI, FP ni VI que archivar.' );
 			}
-			return 'Discusión: ' + plural( r.qi.length, 'aviso QI', 'avisos QI' ) + ' y ' +
-				plural( r.fp.length, 'aviso FP', 'avisos FP' ) + ( d.dryRun ? ' por archivar (ensayo).' : ' archivados.' );
+			// The kinds that had notices; QI and FP are always said, as before VI
+			// was one of them, so a quiet day still reads as "0 and 0".
+			var said = KINDS.filter( function ( kind ) {
+					return kind !== 'vi' || r.vi.length;
+				} ).map( function ( kind ) {
+					var name = kind.toUpperCase();
+					return plural( r[ kind ].length, 'aviso ' + name, 'avisos ' + name );
+				} ),
+				last = said.pop();
+			return 'Discusión: ' + said.join( ', ' ) + ' y ' + last +
+				( d.dryRun ? ' por archivar (ensayo).' : ' archivados.' );
 		} );
 	}
 
 	/**
-	 * The three parts, one after the other. A part that fails is reported and
+	 * The parts, one after the other. A part that fails is reported and
 	 * the next one still runs, unless the session has ended.
 	 *
 	 * @param {Object} d { api, user, archiver(), nominator(), ui, dryRun, shouldStop(),
@@ -963,7 +1130,7 @@
 	 */
 	function runSweep( d ) {
 		var lines = [],
-			parts = { fpc: fpcPart, qi: qiPart, vi: viPart, talk: talkPart };
+			parts = { fpc: fpcPart, qi: qiPart, vi: viPart, file: filePart, talk: talkPart };
 		return PARTS.reduce( function ( chain, name ) {
 			return chain.then( function () {
 				if ( d.shouldStop() ) {
@@ -976,7 +1143,7 @@
 						lines.push( line );
 					}
 				}, function ( err ) {
-					d.ui.log( '✗', ( name === 'fpc' ? 'FPC' : name === 'qi' ? 'QI' : name === 'vi' ? 'VI' : 'Discusión' ) +
+					d.ui.log( '✗', ( { fpc: 'FPC', qi: 'QI', vi: 'VI', file: 'Categorías' }[ name ] || 'Discusión' ) +
 						': ' + message( err ) );
 					if ( sessionEnded( err ) ) {
 						throw err;
@@ -1197,6 +1364,9 @@
 			},
 			nominator: function () {
 				return need( 'commonsNominator.api', 'commons-nominator.js' );
+			},
+			filer: function () {
+				return need( 'promotionFiler.api', 'commons-promotion-filer.js' );
 			}
 		} ).then( function ( lines ) {
 			return lines;
@@ -1220,8 +1390,8 @@
 		var where = document.getElementById( 'p-views' ) ? 'p-views' :
 				document.getElementById( 'p-cactions' ) ? 'p-cactions' : 'p-tb',
 			link = mw.util.addPortletLink( where, '#', '🧹 QI/FP' + ( dryRun ? ' (ensayo)' : '' ), 'ca-commons-sweep',
-				'Cierra y archiva las FPC listas, nomina a QI y a VI lo primero de tus colas y archiva ' +
-				'los avisos QI y FP de tu discusión' + ( dryRun ? '. Ensayo: no escribe nada' : '' ) );
+				'Cierra y archiva las FPC listas, nomina a QI y a VI lo primero de tus colas, pone tus fotos ' +
+				'promovidas en tus categorías y archiva los avisos QI, FP y VI de tu discusión' + ( dryRun ? '. Ensayo: no escribe nada' : '' ) );
 		if ( !link ) {
 			return;
 		}

@@ -1,0 +1,484 @@
+#!/usr/bin/env node
+/**
+ * commons-sweep with nobody at the screen: the same press of "QI/FP", run
+ * from a machine at home once a day.
+ *
+ * It does not carry its own copy of the scripts. It reads them from Commons,
+ * the versions deployed on User:Wilfredor, so what runs here is what runs in
+ * the browser, with the same checks, and a fix deployed there is the fix here
+ * the next day. fpc-archiver.js and commons-nominator.js run as they do in a
+ * page, against a small stand-in for the parts of mw they use, and offer
+ * their work through mw.hook as they do there; commons-sweep.js and
+ * commons-promotion-filer.js are loaded as modules, which is how their tests
+ * load them.
+ *
+ * Signing in is with a bot password (Special:BotPasswords), read from a file
+ * that only its owner can read:
+ *
+ *     COMMONS_USER=Wilfredor@sweep
+ *     COMMONS_PASSWORD=...
+ *
+ * Usage:
+ *     node sweep-headless.js --credentials /root/commons-sweep/credentials [--dry-run]
+ *
+ * Exit status: 0 when the run finished, 1 when it could not start or the
+ * session ended, 2 when a part reported an error.
+ */
+'use strict';
+
+var https = require( 'https' );
+var fs = require( 'fs' );
+var vm = require( 'vm' );
+var Module = require( 'module' );
+
+var COMMONS = 'https://commons.wikimedia.org/w/api.php';
+var RAW = 'https://commons.wikimedia.org/w/index.php?action=raw&ctype=text/javascript&title=';
+// A user agent that says what this is, as the API etiquette asks, and no more.
+var AGENT = 'commons-sweep-headless/1.0 (https://commons.wikimedia.org/wiki/User:Wilfredor/commons-sweep.js)';
+
+var args = process.argv.slice( 2 );
+function arg( name ) {
+	var i = args.indexOf( name );
+	return i === -1 ? null : args[ i + 1 ];
+}
+var dryRun = args.indexOf( '--dry-run' ) !== -1;
+var credFile = arg( '--credentials' );
+var scriptsFrom = arg( '--scripts' ); // a local folder instead of Commons, for testing
+
+function stamp() {
+	return new Date().toISOString().replace( 'T', ' ' ).slice( 0, 19 );
+}
+function out( line ) {
+	process.stdout.write( stamp() + ' ' + line + '\n' );
+}
+
+/* ------------------------------------------------------------ http */
+
+function Client( endpoint ) {
+	this.endpoint = endpoint;
+	this.cookies = {};
+}
+// A refusal for going too fast is waited out, as the API etiquette asks:
+// the Retry-After it gives, or half a minute, up to four times. See once()
+// for which refusals those are.
+var RETRIES = 4;
+
+function wait( ms ) {
+	return new Promise( function ( resolve ) {
+		setTimeout( resolve, ms );
+	} );
+}
+
+Client.prototype.request = function ( method, params, attempt ) {
+	var self = this;
+	attempt = attempt || 0;
+	return self.once( method, params ).then( null, function ( e ) {
+		if ( e && e.retryAfter && attempt < RETRIES ) {
+			out( '… Commons asks to slow down; waiting ' + Math.round( e.retryAfter / 1000 ) + ' s' );
+			return wait( e.retryAfter ).then( function () {
+				return self.request( method, params, attempt + 1 );
+			} );
+		}
+		throw e;
+	} );
+};
+
+Client.prototype.once = function ( method, params ) {
+	var self = this,
+		body = new URLSearchParams(),
+		url = new URL( self.endpoint );
+	params = Object.assign( { format: 'json', formatversion: 2 }, params );
+	// The API's own retry signal for an overloaded database comes back as an
+	// error with code maxlag; it is waited out like a 429.
+	Object.keys( params ).forEach( function ( k ) {
+		var v = params[ k ];
+		if ( v === undefined || v === null || v === false ) {
+			return;
+		}
+		if ( v === true ) {
+			v = '1';
+		}
+		( method === 'GET' ? url.searchParams : body ).append( k, Array.isArray( v ) ? v.join( '|' ) : String( v ) );
+	} );
+	var data = method === 'POST' ? body.toString() : null;
+	return new Promise( function ( resolve, reject ) {
+		var req = https.request( url, {
+			method: method,
+			headers: Object.assign( {
+				'User-Agent': AGENT,
+				Cookie: Object.keys( self.cookies ).map( function ( k ) {
+					return k + '=' + self.cookies[ k ];
+				} ).join( '; ' )
+			}, data ? {
+				'Content-Type': 'application/x-www-form-urlencoded',
+				'Content-Length': Buffer.byteLength( data )
+			} : {} ),
+			timeout: 120000
+		}, function ( res ) {
+			( res.headers[ 'set-cookie' ] || [] ).forEach( function ( c ) {
+				var kv = c.split( ';' )[ 0 ], at = kv.indexOf( '=' );
+				self.cookies[ kv.slice( 0, at ) ] = kv.slice( at + 1 );
+			} );
+			var chunks = [];
+			res.on( 'data', function ( c ) {
+				chunks.push( c );
+			} );
+			res.on( 'end', function () {
+				var text = Buffer.concat( chunks ).toString( 'utf8' );
+				// 429 is a refusal before anything was done, so it is always
+				// safe to ask again. A 503 can come after the edit was saved,
+				// and an append sent twice is written twice: only a read is
+				// asked again after one.
+				if ( res.statusCode === 429 || ( res.statusCode === 503 && method === 'GET' ) ) {
+					var after = Number( res.headers[ 'retry-after' ] );
+					return reject( { code: 'ratelimited', retryAfter: ( after > 0 && after < 600 ? after : 30 ) * 1000,
+						data: { error: { code: 'ratelimited', info: 'HTTP ' + res.statusCode } } } );
+				}
+				if ( res.statusCode >= 500 ) {
+					return reject( { code: 'http', data: { error: { code: 'http', info: 'HTTP ' + res.statusCode } } } );
+				}
+				try {
+					var json = JSON.parse( text );
+					if ( json && json.error && json.error.code === 'maxlag' ) {
+						return reject( { code: 'maxlag', retryAfter: 5000, data: json } );
+					}
+					resolve( json );
+				} catch ( e ) {
+					reject( { code: 'badjson', data: { error: { code: 'badjson', info: text.slice( 0, 200 ) } } } );
+				}
+			} );
+		} );
+		req.on( 'timeout', function () {
+			req.destroy( new Error( 'timeout' ) );
+		} );
+		req.on( 'error', function ( e ) {
+			reject( { code: 'http', data: { error: { code: 'http', info: e.message } } } );
+		} );
+		if ( data ) {
+			req.write( data );
+		}
+		req.end();
+	} );
+};
+
+function fetchText( url ) {
+	return new Promise( function ( resolve, reject ) {
+		https.get( url, { headers: { 'User-Agent': AGENT } }, function ( res ) {
+			var chunks = [];
+			res.on( 'data', function ( c ) {
+				chunks.push( c );
+			} );
+			res.on( 'end', function () {
+				if ( res.statusCode !== 200 ) {
+					return reject( new Error( url + ': HTTP ' + res.statusCode ) );
+				}
+				resolve( Buffer.concat( chunks ).toString( 'utf8' ) );
+			} );
+		} ).on( 'error', reject );
+	} );
+}
+
+/* ------------------------------------------- what the scripts see as mw */
+
+/**
+ * A promise that rejects as mw.Api does, with ( code, data ), so that the
+ * handlers written for the browser read the same arguments here.
+ */
+function jq( promise ) {
+	function fail( handler ) {
+		return function ( e ) {
+			return e && e.code !== undefined && !( e instanceof Error ) ? handler( e.code, e.data ) : handler( e );
+		};
+	}
+	return {
+		then: function ( ok, no ) {
+			return jq( promise.then( ok, no && fail( no ) ) );
+		},
+		'catch': function ( no ) {
+			return jq( promise.then( null, fail( no ) ) );
+		},
+		done: function ( ok ) {
+			promise.then( ok, function () {} );
+			return this;
+		},
+		fail: function ( no ) {
+			promise.then( null, fail( no ) );
+			return this;
+		},
+		always: function ( fn ) {
+			promise.then( fn, fn );
+			return this;
+		},
+		promise: function () {
+			return this;
+		}
+	};
+}
+
+function Api( client ) {
+	this.client = client;
+	this.tokens = {};
+}
+function checked( res ) {
+	if ( res && res.error ) {
+		return Promise.reject( { code: res.error.code, data: res } );
+	}
+	return res;
+}
+Api.prototype.get = function ( params ) {
+	return jq( this.client.request( 'GET', params ).then( checked ) );
+};
+Api.prototype.post = function ( params ) {
+	return jq( this.client.request( 'POST', params ).then( checked ) );
+};
+Api.prototype.getToken = function ( type ) {
+	var self = this;
+	if ( self.tokens[ type ] ) {
+		return jq( Promise.resolve( self.tokens[ type ] ) );
+	}
+	return jq( self.client.request( 'GET', { action: 'query', meta: 'tokens', type: type } ).then( checked )
+		.then( function ( res ) {
+			self.tokens[ type ] = res.query.tokens[ type + 'token' ];
+			return self.tokens[ type ];
+		} ) );
+};
+Api.prototype.postWithToken = function ( type, params ) {
+	var self = this;
+	return jq( Promise.resolve( self.getToken( type ) ).then( function ( token ) {
+		var p = Object.assign( {}, params );
+		p.token = token;
+		return self.client.request( 'POST', p ).then( function ( res ) {
+			if ( res && res.error && res.error.code === 'badtoken' ) {
+				delete self.tokens[ type ];
+				return Promise.resolve( self.getToken( type ) ).then( function ( fresh ) {
+					p.token = fresh;
+					return self.client.request( 'POST', p );
+				} );
+			}
+			return res;
+		} ).then( checked );
+	} ) );
+};
+Api.prototype.postWithEditToken = function ( params ) {
+	return this.postWithToken( 'csrf', params );
+};
+Api.prototype.edit = function () {
+	throw new Error( 'mw.Api.edit is not offered here' );
+};
+
+function makeMw( commons, user ) {
+	var hooks = {};
+	function hook( name ) {
+		var h = hooks[ name ] || ( hooks[ name ] = { fired: null, handlers: [] } );
+		return {
+			add: function ( fn ) {
+				h.handlers.push( fn );
+				if ( h.fired ) {
+					fn.apply( null, h.fired );
+				}
+				return this;
+			},
+			fire: function () {
+				h.fired = Array.prototype.slice.call( arguments );
+				h.handlers.forEach( function ( fn ) {
+					fn.apply( null, h.fired );
+				} );
+				return this;
+			}
+		};
+	}
+	var config = {
+		wgUserName: user, wgNamespaceNumber: -1, wgCanonicalNamespace: 'Special',
+		wgCanonicalSpecialPageName: 'Blankpage', wgTitle: 'Blankpage', wgPageName: 'Special:BlankPage',
+		wgServer: 'https://commons.wikimedia.org', wgScriptPath: '/w', wgArticlePath: '/wiki/$1',
+		wgAction: 'view', wgDBname: 'commonswiki', wgUserLanguage: 'en', wgContentLanguage: 'en'
+	};
+	var never = { then: function () {
+		return never;
+	}, done: function () {
+		return never;
+	}, fail: function () {
+		return never;
+	} };
+	return {
+		config: { get: function ( k ) {
+			return config[ k ];
+		}, exists: function ( k ) {
+			return k in config;
+		} },
+		hook: hook,
+		// Every page script draws its buttons once its modules are loaded.
+		// Here they never are: nothing is drawn, and what is offered through
+		// mw.hook, outside that wait, is all that runs.
+		loader: { using: function () {
+			return never;
+		}, load: function () {}, getState: function () {
+			return null;
+		} },
+		Api: function () {
+			return commons;
+		},
+		ForeignApi: function ( url ) {
+			return new Api( new Client( url ) );
+		},
+		notify: function () {},
+		message: function ( k ) {
+			return { text: function () {
+				return k;
+			}, plain: function () {
+				return k;
+			} };
+		},
+		msg: function ( k ) {
+			return k;
+		},
+		util: {
+			getUrl: function ( t ) {
+				return '/wiki/' + encodeURIComponent( String( t || '' ).replace( / /g, '_' ) );
+			},
+			wikiScript: function () {
+				return '/w/index.php';
+			},
+			addCSS: function () {},
+			addPortletLink: function () {
+				return null;
+			}
+		},
+		user: { getName: function () {
+			return user;
+		}, isAnon: function () {
+			return false;
+		}, options: { get: function () {
+			return null;
+		} } },
+		storage: { get: function () {
+			return null;
+		}, set: function () {} }
+	};
+}
+
+/* ------------------------------------------------------------ run */
+
+function readCredentials( file ) {
+	var text = fs.readFileSync( file, 'utf8' ),
+		got = {};
+	text.split( /\r?\n/ ).forEach( function ( line ) {
+		var m = /^\s*([A-Z_]+)\s*=\s*(.*?)\s*$/.exec( line );
+		if ( m ) {
+			got[ m[ 1 ] ] = m[ 2 ];
+		}
+	} );
+	if ( !got.COMMONS_USER || !got.COMMONS_PASSWORD ) {
+		throw new Error( file + ' needs COMMONS_USER and COMMONS_PASSWORD' );
+	}
+	return got;
+}
+
+function login( client, name, password ) {
+	return client.request( 'GET', { action: 'query', meta: 'tokens', type: 'login' } ).then( function ( res ) {
+		return client.request( 'POST', {
+			action: 'login', lgname: name, lgpassword: password, lgtoken: res.query.tokens.logintoken
+		} );
+	} ).then( function ( res ) {
+		if ( !res.login || res.login.result !== 'Success' ) {
+			throw new Error( 'sign-in refused: ' + ( res.login ? res.login.result + ' ' + ( res.login.reason || '' ) :
+				JSON.stringify( res ).slice( 0, 200 ) ) );
+		}
+		return res.login.lgusername;
+	} );
+}
+
+function source( name ) {
+	if ( scriptsFrom ) {
+		return Promise.resolve( fs.readFileSync( scriptsFrom + '/' + name, 'utf8' ) );
+	}
+	return fetchText( RAW + encodeURIComponent( 'User:Wilfredor/' + name ) );
+}
+
+/** A script as a module, the way its tests load it. */
+function asModule( text, name ) {
+	var m = new Module( name );
+	m._compile( text, name );
+	return m.exports;
+}
+
+function main() {
+	var client = new Client( COMMONS ),
+		user = null,
+		errors = 0;
+	var started = credFile ? login( client, readCredentials( credFile ).COMMONS_USER,
+		readCredentials( credFile ).COMMONS_PASSWORD ) : Promise.resolve( null );
+	return started.then( function ( name ) {
+		if ( !name && !dryRun ) {
+			throw new Error( 'no --credentials given: only --dry-run runs without signing in' );
+		}
+		user = name || arg( '--user' ) || 'Wilfredor';
+		out( ( name ? 'signed in as ' + name : 'not signed in' ) + ( dryRun ? ', dry run' : '' ) );
+		var commons = new Api( client );
+		global.mw = makeMw( commons, user );
+		global.window = global;
+		return Promise.all( [ 'fpc-archiver.js', 'commons-nominator.js', 'commons-promotion-filer.js',
+			'commons-sweep.js' ].map( source ) ).then( function ( texts ) {
+			// The two that offer their work through mw.hook run as page
+			// scripts: no `module` in sight, so they take their browser path.
+			vm.runInThisContext( texts[ 0 ], { filename: 'fpc-archiver.js' } );
+			vm.runInThisContext( texts[ 1 ], { filename: 'commons-nominator.js' } );
+			var filer = asModule( texts[ 2 ], 'commons-promotion-filer.js' ),
+				sweep = asModule( texts[ 3 ], 'commons-sweep.js' );
+			function offered( hookName ) {
+				return new Promise( function ( resolve, reject ) {
+					var got = false;
+					mw.hook( hookName ).add( function ( api ) {
+						got = true;
+						resolve( api );
+					} );
+					if ( !got ) {
+						reject( new Error( hookName + ' was not offered: is the deployed script that version?' ) );
+					}
+				} );
+			}
+			var ui = {
+				log: function ( icon, text, title ) {
+					if ( icon === '✗' ) {
+						errors++;
+					}
+					out( icon + ' ' + ( title ? title + ': ' : '' ) + text );
+				},
+				progress: function () {}
+			};
+			return sweep.runSweep( {
+				api: commons, user: user, ui: ui, dryRun: dryRun,
+				shouldStop: function () {
+					return false;
+				},
+				archiver: function () {
+					return offered( 'fpcArchiver.api' );
+				},
+				nominator: function () {
+					return offered( 'commonsNominator.api' );
+				},
+				filer: function () {
+					return Promise.resolve( filer.offered() );
+				}
+			} );
+		} );
+	} ).then( function ( lines ) {
+		lines.forEach( function ( line ) {
+			out( '= ' + line );
+		} );
+		out( errors ? 'finished with ' + errors + ' error(s)' : 'finished' );
+		return errors ? 2 : 0;
+	}, function ( err ) {
+		out( '✗ stopped: ' + ( ( err && ( err.message || ( err.data && err.data.error && err.data.error.info ) ||
+			err.code ) ) || String( err ) ) );
+		return 1;
+	} );
+}
+
+main().then( function ( code ) {
+	process.exitCode = code;
+	// The scripts may leave a timer behind; nothing is waited for past here.
+	setTimeout( function () {
+		process.exit( code );
+	}, 1000 ).unref();
+} );

@@ -57,6 +57,10 @@
 	'use strict';
 
 	var QI_TEMPLATE = 'QICpromoted',
+		// VICbot's notice. Its first parameter is the bare file name, with no
+		// "File:" in front: {{VICpromoted|Laguna El Suero.jpg|scope|...}}, as
+		// the 11 pages of this author's archives that carry one write it.
+		VI_TEMPLATE = 'VICpromoted',
 		// A promoted set is announced by one notice that names the SET, with
 		// its files in a gallery FPCBot writes right above it. FPpromotionSet is
 		// the shape until August 2025, its parameter the whole nomination page;
@@ -125,7 +129,7 @@
 					// gallery above the notice.
 					( ( setGallery( text, m.index ) || {} ).files || [] ).forEach( add );
 				} else {
-					add( normaliseTitle( m[ 1 ] ) );
+					add( normaliseTitle( m[ 1 ], name === VI_TEMPLATE ) );
 				}
 			}
 		} );
@@ -217,10 +221,16 @@
 	 * @param {string} raw
 	 * @return {string}
 	 */
-	function normaliseTitle( raw ) {
+	function normaliseTitle( raw, bare ) {
 		var t = String( raw || '' ).replace( /_/g, ' ' ).replace( /\s+/g, ' ' ).trim();
 		if ( !t ) {
 			return '';
+		}
+		// The VI notice names the file without its namespace. Only a name with
+		// a file extension is taken as one, so a stray word is still nothing.
+		if ( bare && !/^(?:File|Image)\s*:/i.test( t ) && /\.[A-Za-z0-9]{2,5}$/.test( t ) &&
+			!/[:#<>[\]{}|]/.test( t ) ) {
+			t = 'File:' + t;
 		}
 		// A notice always names a file; a stray parameter that does not is not
 		// one of ours.
@@ -703,7 +713,7 @@
 	 * of Plozessor, so the first run offered two names that account does not
 	 * use, and the right ones had to be typed by hand.
 	 *
-	 * @param {string} kind 'qi' or 'fp'
+	 * @param {string} kind 'qi', 'fp' or 'vi'
 	 * @param {string} user
 	 * @param {string[]} [names] The names the account's uploads credit it as
 	 * @return {string[]}
@@ -711,8 +721,11 @@
 	function categoryCandidates( kind, user, names ) {
 		var out = kind === 'fp' ?
 				[ 'Featured pictures by User:' + user, 'Featured pictures by ' + user ] :
-				[ 'Quality images by ' + user, 'Quality images by User:' + user ],
-			lead = kind === 'fp' ? 'Featured pictures by ' : 'Quality images by ';
+				kind === 'vi' ?
+					[ 'Valued images by ' + user, 'Valued images by User:' + user ] :
+					[ 'Quality images by ' + user, 'Quality images by User:' + user ],
+			lead = kind === 'fp' ? 'Featured pictures by ' :
+				kind === 'vi' ? 'Valued images by ' : 'Quality images by ';
 		( names || [] ).forEach( function ( name ) {
 			if ( out.indexOf( lead + name ) === -1 ) {
 				out.push( lead + name );
@@ -951,7 +964,7 @@
 					}
 				} else {
 					var first = call.slice( call.indexOf( '|' ) + 1 ).split( /[|}]/ )[ 0 ],
-						file = normaliseTitle( first );
+						file = normaliseTitle( first, templates.indexOf( VI_TEMPLATE ) !== -1 );
 					if ( file && filed[ file ] ) {
 						cuts.push( [ m.index, end, [ file ] ] );
 					}
@@ -1058,8 +1071,277 @@
 		} catch ( e ) {}
 	}
 
+	/* ------------------------------------------- filing with nobody there */
+
+	/**
+	 * The same work as the badge, for a caller that runs with nobody at the
+	 * screen: commons-sweep.js on its own, and the copy of it that runs every
+	 * day on a machine at home. It files and says what it did; it asks
+	 * nothing.
+	 *
+	 * The rule that decides is the badge's own, planFiling and ownsFile, so
+	 * nothing is filed here that the badge would not file: only a picture
+	 * the page says is yours. What the badge lists with a tick box to force,
+	 * this leaves alone and reports. Requests are the same ones as well, in
+	 * plain promises, because it has no jQuery to lean on.
+	 *
+	 * @param {Object} api Anything with get( params ) and
+	 *  postWithToken( 'csrf', params ) that return thenables, as mw.Api does
+	 * @param {Object} opts { user, files: notice titles, category (no
+	 *  namespace), dryRun, pauseMs, onProgress( ev ) }
+	 * @return {Promise<Object>} { file, filed, notYours, gone, written,
+	 *  failed: [ { title, why } ], noticeOf: now -> [ notice titles ] }
+	 */
+	/**
+	 * A refusal of the API as an Error that keeps its code, so a caller can
+	 * tell a session that ended (assertuserfailed) from any other failure.
+	 */
+	function asError( code ) {
+		if ( code instanceof Error ) {
+			return code;
+		}
+		var err = new Error( String( code || 'no answer' ) );
+		err.code = typeof code === 'string' ? code : 'error';
+		return err;
+	}
+
+	function fileOwnPromotions( api, opts ) {
+		var user = opts.user,
+			category = String( opts.category || '' ).replace( /^Category:/i, '' ).trim(),
+			files = ( opts.files || [] ).slice(),
+			say = opts.onProgress || function () {},
+			pauseMs = opts.pauseMs === undefined ? EDIT_PAUSE_MS : opts.pauseMs;
+		function get( params ) {
+			return new Promise( function ( resolve, reject ) {
+				api.get( params ).then( resolve, function ( code ) {
+					reject( asError( code ) );
+				} );
+			} );
+		}
+		function batches( list, size, each ) {
+			var chain = Promise.resolve();
+			for ( var i = 0; i < list.length; i += size ) {
+				( function ( batch ) {
+					chain = chain.then( function () {
+						return each( batch );
+					} );
+				}( list.slice( i, i + size ) ) );
+			}
+			return chain;
+		}
+		function content( page ) {
+			var rev = ( page.revisions || [] )[ 0 ];
+			return ( rev && rev.slots && rev.slots.main && rev.slots.main.content ) || '';
+		}
+		if ( !user || !category || !files.length ) {
+			return Promise.resolve( { file: [], filed: [], notYours: [], gone: [],
+				written: [], failed: [], noticeOf: {} } );
+		}
+		var resolved = {}, inCategory = {}, exists = {}, pages = {};
+		return batches( files, CHECK_BATCH, function ( batch ) {
+			return get( {
+				action: 'query', titles: batch.join( '|' ), redirects: 1,
+				prop: 'categories', clcategories: 'Category:' + category,
+				cllimit: 'max', formatversion: 2
+			} ).then( function ( data ) {
+				var query = data.query || {};
+				batch.forEach( function ( title ) {
+					resolved[ title ] = title;
+				} );
+				( query.normalized || [] ).concat( query.redirects || [] ).forEach( function ( r ) {
+					Object.keys( resolved ).forEach( function ( from ) {
+						if ( resolved[ from ] === r.from ) {
+							resolved[ from ] = r.to;
+						}
+					} );
+				} );
+				( query.pages || [] ).forEach( function ( page ) {
+					exists[ page.title ] = !page.missing;
+					inCategory[ page.title ] = ( page.categories || [] ).length > 0;
+				} );
+			} );
+		} ).then( function () {
+			var now = [], noticeOf = {};
+			files.forEach( function ( title ) {
+				var to = resolved[ title ] || title;
+				if ( now.indexOf( to ) === -1 ) {
+					now.push( to );
+				}
+				noticeOf[ to ] = ( noticeOf[ to ] || [] ).concat( [ title ] );
+			} );
+			var unread = now.filter( function ( title ) {
+				return !inCategory[ title ] && exists[ title ] !== false;
+			} );
+			return batches( unread, TEXT_BATCH, function ( batch ) {
+				return get( {
+					action: 'query', titles: batch.join( '|' ),
+					prop: 'revisions|imageinfo', rvprop: 'content', rvslots: 'main',
+					iiprop: 'user', iilimit: 1, formatversion: 2
+				} ).then( function ( data ) {
+					( ( data.query || {} ).pages || [] ).forEach( function ( page ) {
+						pages[ page.title ] = {
+							wt: content( page ),
+							last: ( ( page.imageinfo || [] )[ 0 ] || {} ).user || null,
+							missing: !!page.missing
+						};
+					} );
+				} );
+			} ).then( function () {
+				var points = [], creators = [];
+				Object.keys( pages ).forEach( function ( title ) {
+					attributionPages( pages[ title ].wt ).forEach( function ( page ) {
+						var list = /^Creator:/i.test( page ) ? creators : points;
+						if ( !inUserSpace( page, user ) && list.indexOf( page ) === -1 &&
+							page.length < 200 ) {
+							list.push( page );
+						}
+					} );
+				} );
+				var minePages = {};
+				return batches( points, CHECK_BATCH, function ( batch ) {
+					return get( { action: 'query', titles: batch.join( '|' ), redirects: 1,
+						prop: 'info', formatversion: 2 } ).then( function ( data ) {
+						( ( data.query || {} ).redirects || [] ).forEach( function ( r ) {
+							if ( inUserSpace( r.to, user ) ) {
+								minePages[ r.from ] = true;
+							}
+						} );
+					} );
+				} ).then( function () {
+					return batches( creators, TEXT_BATCH, function ( batch ) {
+						return get( { action: 'query', titles: batch.join( '|' ),
+							prop: 'revisions', rvprop: 'content', rvslots: 'main',
+							formatversion: 2 } ).then( function ( data ) {
+							( ( data.query || {} ).pages || [] ).forEach( function ( page ) {
+								if ( creatorIsUser( content( page ), user ) ) {
+									minePages[ page.title ] = true;
+								}
+							} );
+						} );
+					} );
+				} ).then( function () {
+					return minePages;
+				}, function () {
+					// As the badge does: nothing resolved, so each page is
+					// judged on itself alone, which claims less.
+					return null;
+				} );
+			} ).then( function ( minePages ) {
+				var owns = {};
+				Object.keys( pages ).forEach( function ( title ) {
+					owns[ title ] = pages[ title ].missing ? false :
+						ownsFile( pages[ title ].wt, pages[ title ].last, user, minePages );
+				} );
+				var plan = planFiling( now, inCategory, owns, exists );
+				plan.written = [];
+				plan.failed = [];
+				plan.noticeOf = noticeOf;
+				say( { kind: 'plan', plan: plan } );
+				if ( opts.dryRun || !plan.file.length ) {
+					return plan;
+				}
+				var k = 0;
+				function next() {
+					if ( k >= plan.file.length ) {
+						return Promise.resolve( plan );
+					}
+					var title = plan.file[ k++ ];
+					return get( {
+						action: 'query', titles: title, prop: 'revisions',
+						rvprop: 'content|timestamp', rvslots: 'main', formatversion: 2
+					} ).then( function ( data ) {
+						var page = ( ( data.query || {} ).pages || [] )[ 0 ] || {},
+							rev = ( page.revisions || [] )[ 0 ],
+							text = page.missing ? null : withCategory( content( page ), category );
+						if ( !text ) {
+							return null;
+						}
+						return new Promise( function ( resolve, reject ) {
+							api.postWithToken( 'csrf', {
+								action: 'edit', title: title, text: text,
+								summary: 'Adding [[Category:' + category + ']] ' +
+									'(via [[User:Wilfredor/commons-promotion-filer.js|' +
+									'commons-promotion-filer]])',
+								basetimestamp: rev && rev.timestamp,
+								nocreate: 1, assert: 'user', formatversion: 2
+							} ).then( resolve, function ( code ) {
+								reject( asError( code ) );
+							} );
+						} ).then( function () {
+							plan.written.push( title );
+							say( { kind: 'written', title: title } );
+						} );
+					} ).then( null, function ( err ) {
+						// A session that has ended fails every one after it.
+						if ( /^(assertuserfailed|assertnamedfailed|notloggedin)$/.test( err.message ) ) {
+							throw err;
+						}
+						plan.failed.push( { title: title, why: err.message } );
+					} ).then( function () {
+						return k < plan.file.length ? new Promise( function ( resolve ) {
+							setTimeout( resolve, pauseMs );
+						} ) : null;
+					} ).then( next );
+				}
+				return next();
+			} );
+		} );
+	}
+
+	/**
+	 * Which category each kind goes in, asked of the wiki, with nobody to
+	 * ask instead. Only one that is there already: a run on its own does not
+	 * create a category in somebody's name, so a kind with none is null and
+	 * is not filed.
+	 *
+	 * @param {Object} api
+	 * @param {string} user
+	 * @return {Promise<Object>} { qi, fp, vi }, each a name or null
+	 */
+	function existingCategories( api, user ) {
+		var kinds = [ 'qi', 'fp', 'vi' ],
+			lists = {},
+			titles = [];
+		kinds.forEach( function ( kind ) {
+			lists[ kind ] = categoryCandidates( kind, user );
+			lists[ kind ].forEach( function ( name ) {
+				titles.push( 'Category:' + name );
+			} );
+		} );
+		return new Promise( function ( resolve, reject ) {
+			api.get( { action: 'query', titles: titles.join( '|' ), prop: 'categoryinfo',
+				formatversion: 2 } ).then( resolve, function ( code ) {
+				reject( asError( code ) );
+			} );
+		} ).then( function ( data ) {
+			var exists = {}, out = {};
+			( ( data.query || {} ).pages || [] ).forEach( function ( page ) {
+				var count = page.categoryinfo ? page.categoryinfo.files || 0 : 0;
+				if ( !page.missing || count ) {
+					exists[ String( page.title ).replace( /^Category:/, '' ) ] = count;
+				}
+			} );
+			kinds.forEach( function ( kind ) {
+				var pick = pickExisting( lists[ kind ], exists );
+				out[ kind ] = pick.known ? pick.name : null;
+			} );
+			return out;
+		} );
+	}
+
+	/** What another script may ask of this one: see the hook below. */
+	function offered() {
+		return {
+			fileOwnPromotions: fileOwnPromotions,
+			existingCategories: existingCategories,
+			filesInNotices: filesInNotices,
+			templates: { qi: [ QI_TEMPLATE ], fp: FP_TEMPLATES, vi: [ VI_TEMPLATE ] }
+		};
+	}
+
 	if ( typeof module !== 'undefined' && module.exports ) {
 		module.exports = {
+			offered: offered,
 			filesInNotices: filesInNotices,
 			normaliseTitle: normaliseTitle,
 			planFiling: planFiling,
@@ -1091,6 +1373,9 @@
 			STATS_PARENTS: STATS_PARENTS,
 			STATS_PAGES: STATS_PAGES,
 			QI_TEMPLATE: QI_TEMPLATE,
+			VI_TEMPLATE: VI_TEMPLATE,
+			fileOwnPromotions: fileOwnPromotions,
+			existingCategories: existingCategories,
 			SET_TEMPLATES: SET_TEMPLATES,
 			FP_TEMPLATES: FP_TEMPLATES
 		};
@@ -1099,6 +1384,13 @@
 
 	if ( typeof mw === 'undefined' ) {
 		return;
+	}
+
+	// What commons-sweep.js asks of this script, on any page: before the
+	// check below, which keeps the badge to your own talk page. mw.hook
+	// remembers the firing for a script that loads after this one.
+	if ( mw.hook ) {
+		mw.hook( 'promotionFiler.api' ).fire( offered() );
 	}
 
 	var user = mw.config.get( 'wgUserName' );
