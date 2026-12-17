@@ -108,7 +108,7 @@ Some problems have a quick answer:
 ; '''Auto-close ready''' writes nothing
 : While '''Dry-run (preview only)''' is ticked, as it is each time the page loads, it only lists what it would close. Untick the box to close them.
 ; '''Auto-close ready''' leaves a nomination open
-: It closes only what needs no choice. Delistings, nominations with alternatives and nominations with votes from blocked or locked accounts are left to their '''Close…''' button. A withdrawn, FPXed or FPDed nomination waits until a day after its last edit.
+: It closes only what needs no choice. Delistings, nominations with alternatives and nominations with votes from blocked or locked accounts are left to their '''Close…''' button. A withdrawn, FPXed or FPDed nomination waits until a day after its last edit. It also closes a nomination withdrawn in the last 60 days whose nominator took it off the candidate list, which neither FPCBot nor the list would otherwise reach.
 ; ''Your Commons session expired. Please refresh and log in again, half-finished actions will resume on next load.''
 : Log in again, then, within a day, reload a page of Featured picture candidates in the same browser. The steps that were left run by themselves.
 

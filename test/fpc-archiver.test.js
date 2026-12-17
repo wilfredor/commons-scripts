@@ -2953,6 +2953,105 @@ testAsync( 'a run closes, confirms and archives, each as its own button would', 
     } );
 } );
 
+// The candidate list plus a search that finds withdrawals off it, and
+// which of them a Log/ page already holds.
+function orphanWiki( pages, hits, logged, searchFails ) {
+    var wiki = closeWiki( pages ), get = wiki.get;
+    wiki.searches = 0;
+    wiki.get = function ( q ) {
+        if ( q.list === 'search' ) {
+            wiki.searches++;
+            if ( searchFails ) return Promise.reject( 'http' );
+            return Promise.resolve( { query: { search: hits } } );
+        }
+        if ( q.prop === 'revisions' && /\|/.test( q.titles || '' ) ) {
+            return Promise.resolve( { query: { pages: q.titles.split( '|' ).map( function ( t ) {
+                return pages[ t ] === undefined ? { title: t, missing: true } : { title: t, revisions: [ {
+                    timestamp: new Date( Date.now() - 2 * 86400000 ).toISOString(),
+                    slots: { main: { content: pages[ t ] } } } ] };
+            } ) } } );
+        }
+        if ( q.prop === 'transcludedin' ) {
+            return Promise.resolve( { query: { pages: q.titles.split( '|' ).map( function ( t ) {
+                return logged[ t ] ? { title: t, transcludedin: [ { ns: 4, title: logged[ t ] } ] } : { title: t };
+            } ) } } );
+        }
+        return get( q );
+    };
+    return wiki;
+}
+
+testAsync( 'REGRESSION: a withdrawal taken off the list by its nominator is still closed', function () {
+    // China State Grid (Ermell, 28 November 2026) and four more were
+    // withdrawn and taken off the list the same minute, and never closed.
+    var pages = {}, recent = new Date( Date.now() - 3 * 86400000 ).toISOString(),
+        withdrawn = function ( f ) {
+            return sweepNom( f, { days: 4, support: 1,
+                tail: '*{{withdrawn}} --[[User:Nominator|Nominator]] ' + stampAgo( 3 ) } );
+        };
+    pages[ LIST ] = '{{Commons:Featured picture candidates/File:Open.jpg}}\n' +
+        '{{Commons:Featured picture candidates/File:Listed.jpg}}';
+    pages[ FPCP + 'File:Open.jpg' ] = sweepNom( 'File:Open.jpg', { days: 2, support: 3 } );
+    // Withdrawn and still listed: closed once, from the list.
+    pages[ FPCP + 'File:Listed.jpg' ] = withdrawn( 'File:Listed.jpg' );
+    // FPXed off the list: FPCBot's rules, not a withdrawal.
+    pages[ FPCP + 'File:Fpxed.jpg' ] = sweepNom( 'File:Fpxed.jpg', { days: 4,
+        tail: '*{{FPX|too small}} --[[User:Critic|Critic]] ' + stampAgo( 3 ) } );
+    pages[ FPCP + 'File:Gone.jpg' ] = withdrawn( 'File:Gone.jpg' );
+    pages[ FPCP + 'File:Logged.jpg' ] = withdrawn( 'File:Logged.jpg' );
+    // Nominated in 2013 and touched by a mass edit last week: 121 like it
+    // on 17 December 2026.
+    pages[ FPCP + 'File:Old.jpg' ] = sweepNom( 'File:Old.jpg', { days: 400, support: 1,
+        tail: '*{{Withdraw}} --[[User:Nominator|Nominator]] ' + stampAgo( 399 ) } );
+    // Closed by hand and never logged: not this function's to park.
+    pages[ FPCP + 'File:Hand closed.jpg' ] = withdrawn( 'File:Hand closed.jpg' ) +
+        '{{FPC-results-reviewed|support=1|oppose=0|neutral=0|featured=no|sig=--[[User:Closer|Closer]] 05:00, 1 January 2026 (UTC)}}\n';
+    // Says withdraw only as a word.
+    pages[ FPCP + 'File:Talked.jpg' ] = sweepNom( 'File:Talked.jpg', { days: 4, support: 1,
+        tail: '*{{Comment}} Please do not withdraw it --[[User:Friend|Friend]] ' + stampAgo( 3 ) } );
+    var wiki = orphanWiki( pages, [
+        { title: FPCP + 'File:Gone.jpg', timestamp: recent },
+        { title: FPCP + 'File:Logged.jpg', timestamp: recent },
+        { title: FPCP + 'File:Old.jpg', timestamp: recent },
+        { title: FPCP + 'File:Hand closed.jpg', timestamp: recent },
+        { title: FPCP + 'File:Talked.jpg', timestamp: recent },
+        { title: FPCP + 'File:Fpxed.jpg', timestamp: recent },
+        { title: FPCP + 'File:Listed.jpg', timestamp: recent },
+        { title: FPCP + 'File:Long ago.jpg', timestamp: '2025-01-01T00:00:00Z' },
+        { title: FPCP + 'removal/File:Delisting.jpg', timestamp: recent },
+        { title: FPCP + 'File:Open.jpg', timestamp: recent }
+    ], ( function () {
+        var l = {};
+        l[ FPCP + 'File:Logged.jpg' ] = 'Commons:Featured picture candidates/Log/November 2026';
+        return l;
+    } )() );
+    return sweepRun( wiki ).then( function ( r ) {
+        assert.strictEqual( wiki.searches, 1 );
+        assert.deepStrictEqual( r.report.done.map( function ( d ) {
+            return d.nomPage.replace( FPCP, '' ) + ' ' + d.action + ' ' + d.result;
+        } ), [ 'File:Listed.jpg close withdrawn', 'File:Gone.jpg close withdrawn' ] );
+        assert.deepStrictEqual( wiki.saves.map( function ( s ) { return s.title.replace( FPCP, '' ); } ),
+            [ 'File:Listed.jpg', 'File:Gone.jpg' ], 'nothing else is written, the logged one least of all' );
+        assert.ok( /^===\[\[:File:Gone\.jpg\]\], not featured===/.test( pages[ FPCP + 'File:Gone.jpg' ] ),
+            pages[ FPCP + 'File:Gone.jpg' ].slice( 0, 80 ) );
+        assert.deepStrictEqual( r.parked.map( function ( p ) { return p.nomPage.replace( FPCP, '' ) + ' ' + p.result; } ),
+            [ 'File:Listed.jpg withdrawn', 'File:Gone.jpg withdrawn' ] );
+        var list = r.events.filter( function ( e ) { return e.kind === 'list'; } )[ 0 ];
+        assert.strictEqual( list.total, 3 );
+        assert.strictEqual( list.orphans, 1 );
+        assert.strictEqual( r.report.waiting, 1, 'the open one is waited for' );
+    } );
+} );
+
+testAsync( 'a search that fails leaves the run to the candidate list', function () {
+    var failing = orphanWiki( sweepWiki().pages, [], {}, true );
+    return sweepRun( failing, { dryRun: true } ).then( function ( r ) {
+        assert.strictEqual( failing.searches, 1 );
+        assert.strictEqual( r.report.done.length, 3 );
+        assert.strictEqual( r.report.failed.length, 0 );
+    } );
+} );
+
 testAsync( 'a count that is not FPCBot\'s is left for the Confirm panel, and nothing is written', function () {
     var pages = {};
     pages[ LIST ] = '{{Commons:Featured picture candidates/File:Miscounted.jpg}}';

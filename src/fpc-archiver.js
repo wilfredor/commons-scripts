@@ -6969,6 +6969,122 @@
         return out;
     }
 
+    // How far back a withdrawal that left the list unclosed is looked for,
+    // counted from the nomination's own date.
+    var ORPHAN_MAX_AGE_DAYS = 60;
+
+    /**
+     * Withdrawn nominations that are no longer on the candidate list and
+     * were never closed or logged, as loaded entries.
+     *
+     * A nominator who withdraws often takes the transclusion off the list
+     * as well. FPCBot reads only the list, and so did this script, so the
+     * nomination stayed open for good and never reached the log: five of
+     * them between 17 and 28 November 2026 (Mount Denali, China State Grid,
+     * three by JackyM59).
+     *
+     * The age is the nomination's, never the last edit's. On 10 November
+     * 2026 a mass edit touched hundreds of old nominations, and by last edit
+     * 126 withdrawals from past years, logged the old way or not at all,
+     * looked recent; by the date of the nomination, five did. One already
+     * in a Log/ page, or with a result of any kind, is left alone, so this
+     * only ever closes, and only what detectCancellation calls withdrawn.
+     *
+     * Any failure gives none: this is extra to the list, never in its way.
+     *
+     * @param {Object} listed nomPage -> true, the ones the list holds
+     * @param {Object} api
+     * @return {Promise<Object[]>} Loaded entries with orphan: true
+     */
+    function orphanedWithdrawals( listed, api ) {
+        var cutoff = Date.now() - ORPHAN_MAX_AGE_DAYS * 86400000,
+            hits = [];
+
+        // A page last edited before the cutoff was nominated before it too.
+        function search( offset, round ) {
+            return asPromise( api.get( {
+                action: 'query',
+                list: 'search',
+                srsearch: 'insource:/\\{\\{ *(withdrawn?|wdn?) *[|}]/i ' +
+                    '-insource:/FPC-(delist-)?results-(un)?reviewed/ ' +
+                    'prefix:Commons:Featured_picture_candidates/',
+                srnamespace: 4,
+                srsort: 'last_edit_desc',
+                srprop: 'timestamp',
+                srlimit: 500,
+                sroffset: offset,
+                format: 'json',
+                formatversion: 2
+            } ) ).then( function ( res ) {
+                var found = ( res && res.query && res.query.search ) || [],
+                    recent = found.filter( function ( h ) {
+                        var t = Date.parse( h.timestamp || '' );
+                        return !isNaN( t ) && t >= cutoff;
+                    } );
+                hits = hits.concat( recent );
+                if ( recent.length === found.length && res.continue && round < 4 ) {
+                    return search( res.continue.sroffset, round + 1 );
+                }
+            } );
+        }
+
+        function inBatches( list, fn ) {
+            var out = [], p = Promise.resolve();
+            for ( var i = 0; i < list.length; i += 50 ) {
+                ( function ( batch ) {
+                    p = p.then( function () {
+                        return asPromise( fn( batch ) ).then( function ( r ) {
+                            out = out.concat( ( r && r.query && r.query.pages ) || [] );
+                        } );
+                    } );
+                } )( list.slice( i, i + 50 ) );
+            }
+            return p.then( function () { return out; } );
+        }
+
+        var entries;
+        return search( 0, 0 ).then( function () {
+            entries = candidateEntries( hits.map( function ( h ) {
+                return '{{' + h.title + '}}';
+            } ).join( '\n' ) ).filter( function ( e ) {
+                // A withdrawn delisting is FPCBot's (sweepAction).
+                return !listed[ e.nomPage ] && !e.isDelist;
+            } );
+            return inBatches( entries.map( function ( e ) { return e.nomPage; } ), function ( titles ) {
+                return api.get( { action: 'query', prop: 'transcludedin', titles: titles.join( '|' ),
+                    tinamespace: 4, tilimit: 'max', format: 'json', formatversion: 2 } );
+            } );
+        } ).then( function ( pages ) {
+            var logged = {};
+            pages.forEach( function ( p ) {
+                if ( ( p.transcludedin || [] ).some( function ( t ) {
+                    return /^Commons:Featured picture candidates\/Log\//.test( t.title );
+                } ) ) logged[ p.title ] = true;
+            } );
+            entries = entries.filter( function ( e ) { return !logged[ e.nomPage ]; } );
+            return inBatches( entries.map( function ( e ) { return e.nomPage; } ), function ( titles ) {
+                return api.get( { action: 'query', prop: 'revisions', titles: titles.join( '|' ),
+                    rvprop: 'content|timestamp', rvslots: 'main', format: 'json', formatversion: 2 } );
+            } );
+        } ).then( function ( pages ) {
+            var byTitle = {};
+            pages.forEach( function ( p ) { byTitle[ p.title ] = p; } );
+            return entries.filter( function ( e ) {
+                var p = byTitle[ e.nomPage ],
+                    rev = p && p.revisions && p.revisions[ 0 ];
+                if ( !rev || !rev.slots || !rev.slots.main ) return false;
+                // What loadNom does, so that loadAll skips it.
+                e.wikitext = rev.slots.main.content || '';
+                e.lastRevTime = rev.timestamp;
+                analyse( e );
+                e.status = 'loaded';
+                e.orphan = true;
+                return e.cancelled === 'withdrawn' && !e.alreadyClosed && !e.unreviewed &&
+                    !!e.startDate && e.startDate.getTime() >= cutoff;
+            } );
+        } ).then( null, function () { return []; } );
+    }
+
     /**
      * What archiveReady does with a loaded nomination: the button its heading
      * would offer (headingActions), where using it needs nobody's judgement,
@@ -7197,10 +7313,14 @@
 
         return readWikitext( FPC.CANDIDATE_LIST_PAGE, api ).then( function ( page ) {
             if ( !page.exists ) throw new Error( FPC.CANDIDATE_LIST_PAGE + ' could not be read' );
-            var entries = candidateEntries( page.text );
-            entries.forEach( function ( e ) { e.quiet = true; } );
-            say( { kind: 'list', total: entries.length } );
-            return loadAll( entries ).then( function () { return entries; } );
+            var entries = candidateEntries( page.text ), listed = {};
+            entries.forEach( function ( e ) { listed[ e.nomPage ] = true; } );
+            return orphanedWithdrawals( listed, api ).then( function ( orphans ) {
+                entries = entries.concat( orphans );
+                entries.forEach( function ( e ) { e.quiet = true; } );
+                say( { kind: 'list', total: entries.length, orphans: orphans.length } );
+                return loadAll( entries ).then( function () { return entries; } );
+            } );
         } ).then( function ( entries ) {
             var plan = [];
             entries.forEach( function ( e ) {
