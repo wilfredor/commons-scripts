@@ -362,12 +362,13 @@ function makeMw( commons, user ) {
 function readCredentials( file ) {
 	var text = fs.readFileSync( file, 'utf8' ),
 		got = {};
-	text.split( /\r?\n/ ).forEach( function ( line ) {
-		var m = /^\s*([A-Z_]+)\s*=\s*(.*?)\s*$/.exec( line );
-		if ( m ) {
-			got[ m[ 1 ] ] = m[ 2 ];
-		}
-	} );
+	// One per line as documented, but a paste that lost its line break puts
+	// both on one, so each name starts a value that runs to the next name.
+	var re = /(COMMONS_[A-Z]+)\s*=\s*([\s\S]*?)\s*(?=COMMONS_[A-Z]+\s*=|$)/g,
+		m;
+	while ( ( m = re.exec( text ) ) ) {
+		got[ m[ 1 ] ] = m[ 2 ];
+	}
 	if ( !got.COMMONS_USER || !got.COMMONS_PASSWORD ) {
 		throw new Error( file + ' needs COMMONS_USER and COMMONS_PASSWORD' );
 	}
@@ -417,6 +418,19 @@ function main() {
 		var commons = new Api( client );
 		global.mw = makeMw( commons, user );
 		global.window = global;
+		// Some scripts read Wikidata with fetch. In a browser it goes with the
+		// browser's User-Agent; Node's own is refused by Wikimedia, and the
+		// script then falls back quietly (a VI scope named by its category
+		// instead of its label, seen on 2026-12-17). So ours goes with it.
+		if ( typeof global.fetch === 'function' && !global.fetch.withAgent ) {
+			var plainFetch = global.fetch;
+			global.fetch = function ( url, init ) {
+				init = Object.assign( {}, init );
+				init.headers = Object.assign( { 'User-Agent': AGENT, 'Api-User-Agent': AGENT }, init.headers );
+				return plainFetch( url, init );
+			};
+			global.fetch.withAgent = true;
+		}
 		return Promise.all( [ 'fpc-archiver.js', 'commons-nominator.js', 'commons-promotion-filer.js',
 			'commons-sweep.js' ].map( source ) ).then( function ( texts ) {
 			// The two that offer their work through mw.hook run as page
