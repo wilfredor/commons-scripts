@@ -1,0 +1,229 @@
+-- Commons Sweep: module behind the panel page "Commons Sweep" (view "commonssweep").
+-- The daily run of commons-sweep on this router: whether it is on, which of its parts run, the
+-- window its random time falls in, a dry run, a button to run it now, and its log.
+-- The settings live in /etc/config/commonssweep, which /root/commons-sweep/run.sh reads.
+-- The credentials file is never read here beyond whether it is there: no password reaches the page.
+-- /rpc only calls this module with an admin session.
+local uci = require "uci"
+
+local DIR = rawget(_G, "COMMONS_SWEEP_DIR") or "/root/commons-sweep"
+local RUN = rawget(_G, "COMMONS_SWEEP_RUN") or os.execute
+local CONFDIR = rawget(_G, "COMMONS_SWEEP_CONFDIR")
+
+local CONFIG = "commonssweep"
+local PARTS = { "fpc", "qi", "vi", "file", "talk" }
+local LOG_LINES = 200
+
+local function exists(path)
+    local f = io.open(path, "r")
+    if not f then return false end
+    f:close()
+    return true
+end
+
+local function read(path)
+    local f = io.open(path, "r")
+    if not f then return nil end
+    local s = f:read("*a")
+    f:close()
+    return s
+end
+
+local function lines(path)
+    local out = {}
+    local f = io.open(path, "r")
+    if f then
+        for l in f:lines() do out[#out + 1] = l end
+        f:close()
+    end
+    return out
+end
+
+local function fail(msg)
+    return { err_code = -1, err_msg = msg }
+end
+
+local function ran(cmd)
+    local r = RUN(cmd)
+    return r == 0 or r == true
+end
+
+local function cursor(to_write)
+    local dir = CONFDIR or "/etc/config"
+    if to_write and not exists(dir .. "/" .. CONFIG) then
+        local f = io.open(dir .. "/" .. CONFIG, "w")
+        if f then f:close() end
+    end
+    local c = CONFDIR and uci.cursor(CONFDIR, CONFDIR .. "/.save") or uci.cursor()
+    if to_write and not c:get(CONFIG, "main") then c:set(CONFIG, "main", "main") end
+    return c
+end
+
+local function hhmm(v)
+    if type(v) ~= "string" then return nil end
+    local h, m = v:match("^(%d%d):(%d%d)$")
+    h, m = tonumber(h), tonumber(m)
+    if h and m and h < 24 and m < 60 then return h * 60 + m end
+end
+
+local function flag(c, key, default)
+    local v = c:get(CONFIG, "main", key)
+    if v == nil then return default end
+    return v == "1"
+end
+
+local function today()
+    return os.date("%Y-%m-%d")
+end
+
+-- The day's planned time, as run.sh wrote it ("<date> <epoch>"), if it is today's.
+local function planned()
+    local d, at = (read(DIR .. "/state.plan") or ""):match("^(%S+)%s+(%d+)")
+    if d == today() then return tonumber(at) end
+end
+
+local function tries()
+    local d, n = (read(DIR .. "/state.tries") or ""):match("^(%S+)%s+(%d+)")
+    if d == today() then return tonumber(n) end
+    return 0
+end
+
+-- A run is going while its lock is there and the process that took it is alive.
+local function running()
+    local pid = tonumber((read(DIR .. "/.lock/pid") or ""):match("%d+"))
+    return pid ~= nil and exists("/proc/" .. pid)
+end
+
+-- The dates that have a log, newest first.
+local function log_dates()
+    local out = {}
+    local p = io.popen("ls " .. DIR .. "/logs 2>/dev/null")
+    if p then
+        for name in p:lines() do
+            local d = name:match("^(%d%d%d%d%-%d%d%-%d%d)%.log$")
+            if d then out[#out + 1] = d end
+        end
+        p:close()
+    end
+    table.sort(out, function (a, b) return a > b end)
+    return out
+end
+
+-- The outcome of the last run in a log: the line run.sh writes after it ("exit N"), and the
+-- summary lines the runner writes ("= ...").
+local function last_run(dates)
+    for _, d in ipairs(dates) do
+        local log = lines(DIR .. "/logs/" .. d .. ".log")
+        for i = #log, 1, -1 do
+            local at, code = log[i]:match("^(%d+%-%d+%-%d+ %d+:%d+:%d+) exit (%d+)$")
+            if at then
+                local summary = {}
+                local j = i - 1
+                while j > 0 and not log[j]:match(" exit %d+$") and not log[j]:match("signed in as") do
+                    local s = log[j]:match("^%S+ %S+ = (.*)$")
+                    if s then table.insert(summary, 1, s) end
+                    j = j - 1
+                end
+                return { date = d, time = at, code = tonumber(code), summary = summary }
+            end
+        end
+    end
+end
+
+local function settings(c)
+    local out = {
+        enabled = flag(c, "enabled", true),
+        dry_run = flag(c, "dry_run", false),
+        window_from = c:get(CONFIG, "main", "window_from") or "06:00",
+        window_to = c:get(CONFIG, "main", "window_to") or "21:00",
+        parts = {}
+    }
+    for _, p in ipairs(PARTS) do out.parts[p] = flag(c, p, true) end
+    return out
+end
+
+local M = {}
+
+function M.get()
+    local c = cursor()
+    local dates = log_dates()
+    return {
+        now = os.time(),
+        today = today(),
+        settings = settings(c),
+        installed = exists(DIR .. "/run.sh") and exists(DIR .. "/sweep-headless.js"),
+        node = exists("/usr/bin/node"),
+        credentials = (function ()
+            local s = read(DIR .. "/credentials") or ""
+            return s:match("COMMONS_USER%s*=") ~= nil and s:match("COMMONS_PASSWORD%s*=") ~= nil
+        end)(),
+        planned = planned(),
+        done = (read(DIR .. "/state.done") or ""):match("^(%S+)") == today(),
+        last_done = (read(DIR .. "/state.done") or ""):match("^(%S+)"),
+        tries = tries(),
+        running = running(),
+        last = last_run(dates),
+        dates = dates
+    }
+end
+
+function M.set(args)
+    if type(args) ~= "table" then return fail("bad arguments") end
+    local c = cursor(true)
+    for _, k in ipairs({ "enabled", "dry_run" }) do
+        if args[k] ~= nil then
+            if type(args[k]) ~= "boolean" then return fail("bad value: " .. k) end
+            c:set(CONFIG, "main", k, args[k] and "1" or "0")
+        end
+    end
+    if args.parts ~= nil then
+        if type(args.parts) ~= "table" then return fail("bad value: parts") end
+        for _, p in ipairs(PARTS) do
+            local v = args.parts[p]
+            if v ~= nil then
+                if type(v) ~= "boolean" then return fail("bad value: " .. p) end
+                c:set(CONFIG, "main", p, v and "1" or "0")
+            end
+        end
+    end
+    local from = args.window_from ~= nil and hhmm(args.window_from)
+    local to = args.window_to ~= nil and hhmm(args.window_to)
+    if args.window_from ~= nil and not from then return fail("bad value: window_from") end
+    if args.window_to ~= nil and not to then return fail("bad value: window_to") end
+    local old = settings(c)
+    from = from or hhmm(old.window_from)
+    to = to or hhmm(old.window_to)
+    if to - from < 30 then return fail("the window must be at least 30 minutes") end
+    local moved = (args.window_from and args.window_from ~= old.window_from) or
+        (args.window_to and args.window_to ~= old.window_to)
+    if args.window_from then c:set(CONFIG, "main", "window_from", args.window_from) end
+    if args.window_to then c:set(CONFIG, "main", "window_to", args.window_to) end
+    if not c:commit(CONFIG) then return fail("could not save the settings") end
+    -- A new window gets a new time for today, unless today's run is done already.
+    if moved and (read(DIR .. "/state.done") or ""):match("^(%S+)") ~= today() then
+        os.remove(DIR .. "/state.plan")
+    end
+    return { saved = true }
+end
+
+-- "Run Now": run.sh --today runs it in the background as the day's run; the page follows it
+-- through get() and the log.
+function M.run_now()
+    if running() then return fail("a run is going already") end
+    if not exists(DIR .. "/run.sh") then return fail("not installed") end
+    if not ran(DIR .. "/run.sh --today >/dev/null 2>&1 &") then return fail("could not start the run") end
+    return { started = os.time() }
+end
+
+-- One day's log, its last lines.
+function M.log(args)
+    local d = type(args) == "table" and args.date
+    if type(d) ~= "string" or not d:match("^%d%d%d%d%-%d%d%-%d%d$") then return fail("bad value: date") end
+    local all = lines(DIR .. "/logs/" .. d .. ".log")
+    local from = math.max(1, #all - LOG_LINES + 1)
+    local out = {}
+    for i = from, #all do out[#out + 1] = all[i] end
+    return { date = d, lines = out, cut = from > 1 }
+end
+
+return M

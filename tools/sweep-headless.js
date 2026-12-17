@@ -20,6 +20,7 @@
  *
  * Usage:
  *     node sweep-headless.js --credentials /root/commons-sweep/credentials [--dry-run]
+ *         [--parts fpc,qi,vi,file,talk]
  *
  * Exit status: 0 when the run finished, 1 when it could not start or the
  * session ended, 2 when a part reported an error.
@@ -44,6 +45,11 @@ function arg( name ) {
 var dryRun = args.indexOf( '--dry-run' ) !== -1;
 var credFile = arg( '--credentials' );
 var scriptsFrom = arg( '--scripts' ); // a local folder instead of Commons, for testing
+// --parts fpc,qi,vi,file,talk: only these (the router's panel turns parts off).
+// A --parts with no list after it is a mistake, not "all": it runs nothing.
+var parts = args.indexOf( '--parts' ) !== -1 ? String( arg( '--parts' ) || '' ).split( ',' ).filter( function ( p ) {
+	return /^(fpc|qi|vi|file|talk)$/.test( p );
+} ) : null;
 
 function stamp() {
 	return new Date().toISOString().replace( 'T', ' ' ).slice( 0, 19 );
@@ -414,7 +420,8 @@ function main() {
 			throw new Error( 'no --credentials given: only --dry-run runs without signing in' );
 		}
 		user = name || arg( '--user' ) || 'Wilfredor';
-		out( ( name ? 'signed in as ' + name : 'not signed in' ) + ( dryRun ? ', dry run' : '' ) );
+		out( ( name ? 'signed in as ' + name : 'not signed in' ) + ( dryRun ? ', dry run' : '' ) +
+			( parts ? ', parts: ' + ( parts.join( ', ' ) || 'none' ) : '' ) );
 		var commons = new Api( client );
 		global.mw = makeMw( commons, user );
 		global.window = global;
@@ -461,7 +468,7 @@ function main() {
 				progress: function () {}
 			};
 			return sweep.runSweep( {
-				api: commons, user: user, ui: ui, dryRun: dryRun,
+				api: commons, user: user, ui: ui, dryRun: dryRun, parts: parts,
 				shouldStop: function () {
 					return false;
 				},

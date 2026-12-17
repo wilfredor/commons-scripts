@@ -2,8 +2,9 @@
 # commons-sweep, once a day at a random time, on the home router.
 #
 # cron calls this every 15 minutes. The first call of a day picks the day's
-# time, at random between 06:00 and 21:00 (never near the 04:40 update of the
-# AdGuard lists, when memory is short), and writes it down. Every call after
+# time, at random inside the window set in the panel (06:00 to 21:00 unless
+# changed there: never near the 04:40 update of the AdGuard lists, when memory
+# is short), and writes it down. Every call after
 # that runs the sweep once that time has passed, unless today's run is
 # already done. A run is done when it finished; one that could not start
 # (no internet, Commons down, a refused sign-in) is tried again at the next
@@ -15,7 +16,13 @@
 #     run.sh            what cron calls
 #     run.sh --now ...  run straight away, by hand; extra arguments go to the
 #                       runner (--dry-run). Does not count as the day's run.
+#     run.sh --today    run straight away as the day's run (the panel's button)
 #     run.sh --status   the day's time and whether it ran
+#
+# Settings, written by the panel page (Applications > Commons Sweep), in
+# /etc/config/commonssweep, section main: enabled, the parts fpc qi vi file
+# talk (1 or 0 each), window_from and window_to (HH:MM), dry_run. A missing
+# option is its default: on, every part, 06:00 to 21:00, not a dry run.
 DIR=/root/commons-sweep
 TODAY=$(date +%F)
 LOG=$DIR/logs/$TODAY.log
@@ -26,6 +33,23 @@ LOCK=$DIR/.lock
 MAX_TRIES=4
 mkdir -p $DIR/logs
 
+opt() {
+	v=$(uci -q get commonssweep.main.$1)
+	echo ${v:-$2}
+}
+minutes() {
+	echo $1 | awk -F: '{ print $1 * 60 + $2 }'
+}
+FROM=$(opt window_from 06:00)
+TO=$(opt window_to 21:00)
+PARTS=""
+for p in fpc qi vi file talk; do
+	[ "$(opt $p 1)" = 1 ] && PARTS="$PARTS${PARTS:+,}$p"
+done
+# "none" rather than nothing: an empty --parts would be read as no --parts, every part.
+EXTRA="--parts ${PARTS:-none}"
+[ "$(opt dry_run 0)" = 1 ] && EXTRA="$EXTRA --dry-run"
+
 say() {
 	echo "$(date '+%F %T') $*" >> $LOG
 }
@@ -33,8 +57,10 @@ say() {
 plan_time() {
 	set -- $(cat $PLAN 2>/dev/null)
 	if [ "$1" != "$TODAY" ]; then
-		start=$(date -d "$TODAY 06:00" +%s)
-		at=$(( start + $(awk 'BEGIN { srand(); print int(rand() * 54000) }') ))
+		start=$(date -d "$TODAY $FROM" +%s)
+		span=$(( ( $(minutes $TO) - $(minutes $FROM) ) * 60 ))
+		[ $span -lt 60 ] && span=60
+		at=$(( start + $(awk -v s=$span 'BEGIN { srand(); print int(rand() * s) }') ))
 		echo "$TODAY $at" > $PLAN
 		say "today's run planned for $(date -d @$at '+%H:%M')"
 		find $DIR/logs -name '*.log' -mtime +30 -delete 2>/dev/null
@@ -52,15 +78,17 @@ run() {
 	# than any real run (they stop at one hour), and is taken over.
 	if ! mkdir $LOCK 2>/dev/null; then
 		if [ -n "$(find $LOCK -maxdepth 0 -mmin +70 2>/dev/null)" ]; then
-			rmdir $LOCK && mkdir $LOCK || return 1
+			rm -f $LOCK/pid; rmdir $LOCK && mkdir $LOCK || return 1
 		else
 			say "another run is going: nothing run"
 			return 3
 		fi
 	fi
+	echo $$ > $LOCK/pid
 	timeout 3600 nice -n 10 node --max-old-space-size=128 $DIR/sweep-headless.js \
 		--credentials $DIR/credentials "$@" >> $LOG 2>&1
 	code=$?
+	rm -f $LOCK/pid
 	rmdir $LOCK
 	say "exit $code"
 	return $code
@@ -77,7 +105,20 @@ case "$1" in
 	run "$@"
 	exit $?
 	;;
+--today)
+	plan_time > /dev/null
+	say "today's run, asked for from the panel"
+	run $EXTRA
+	code=$?
+	if [ $code -eq 0 ] || [ $code -eq 2 ]; then
+		echo $TODAY > $DONE
+	fi
+	exit $code
+	;;
 esac
+
+[ "$(opt enabled 1)" = 1 ] || exit 0
+[ -n "$PARTS" ] || exit 0
 
 at=$(plan_time)
 [ "$(cat $DONE 2>/dev/null)" = "$TODAY" ] && exit 0
@@ -91,7 +132,7 @@ if [ $n -ge $MAX_TRIES ]; then
 fi
 echo "$TODAY $(( n + 1 ))" > $TRIES
 say "today's run, attempt $(( n + 1 )) of $MAX_TRIES"
-run
+run $EXTRA
 code=$?
 # 0: finished. 2: finished, with a part that reported an error, which is
 # logged and is not cured by running again the same day.

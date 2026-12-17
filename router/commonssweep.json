@@ -1,0 +1,11 @@
+{
+    "index": 103,
+    "view": "commonssweep",
+    "level": 2,
+    "parent": "applications",
+    "parent_icon": "application",
+    "parent_index": 55,
+    "show_mode": [
+        "router"
+    ]
+}

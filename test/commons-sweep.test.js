@@ -1096,6 +1096,16 @@ tLater( 'a session that ends while filing stops the run before the talk page', f
 	} );
 } );
 
+tLater( 'only the parts asked for run, and the talk part alone archives nothing', function () {
+	var w = promotedWiki(), seen = {};
+	return sweep( w, archiverDoing( NOTHING_READY, seen ), nominatorDoing( [], {} ), { parts: [ 'talk' ] } )
+		.then( function ( out ) {
+			assert.deepStrictEqual( out.ui.parts, [ 'talk' ] );
+			assert.strictEqual( seen.fpc, undefined, 'the FPC part did not run' );
+			assert.deepStrictEqual( w.edits, [], 'nothing cleared, nothing moved' );
+		} );
+} );
+
 /* ---------------------------------------------------------------- summary */
 
 queued.reduce( function ( chain, test ) {

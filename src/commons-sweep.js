@@ -1124,7 +1124,8 @@
 	 * The parts, one after the other. A part that fails is reported and
 	 * the next one still runs, unless the session has ended.
 	 *
-	 * @param {Object} d { api, user, archiver(), nominator(), ui, dryRun, shouldStop(),
+	 * @param {Object} d { api, user, archiver(), nominator(), filer(), ui, dryRun, shouldStop(),
+	 *  parts: names of the parts to run (all when absent),
 	 *  pauseMs: between two edits of file pages }
 	 * @return {Promise<string[]>} One line of summary per part that ran
 	 */
@@ -1134,6 +1135,12 @@
 		return PARTS.reduce( function ( chain, name ) {
 			return chain.then( function () {
 				if ( d.shouldStop() ) {
+					return;
+				}
+				// d.parts: only these, as the router's panel can ask. The talk
+				// part on its own moves nothing: it waits for the file part to
+				// clear each section, and that part did not run.
+				if ( d.parts && d.parts.indexOf( name ) === -1 ) {
 					return;
 				}
 				return Promise.resolve().then( function () {
