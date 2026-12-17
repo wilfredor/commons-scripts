@@ -838,7 +838,11 @@
 				return nominator.nominateVicQueue( page.titles, d.api, {
 					dryRun: d.dryRun,
 					onProgress: function ( ev ) {
-						if ( ev.kind === 'picked' ) {
+						if ( ev.kind === 'cap' ) {
+							ui.log( 'ℹ', 'VI: hoy llevas ' + ev.today + ' de ' + ev.perDay + ' y esta semana ' + ev.week +
+								' de ' + ev.perWeek + '; ' + ( ev.left ? plural( ev.left, 'queda', 'quedan' ) + ' hoy.' :
+								'no queda ninguna hoy.' ) );
+						} else if ( ev.kind === 'picked' ) {
 							at( 0.1 + 0.3 * ev.count / ev.left, 'Elegida ' + ev.count + ' de ' + ev.left + ': ' + ev.title );
 						} else if ( ev.kind === 'refused' ) {
 							at( 0.1, 'Revisando la cola…' );

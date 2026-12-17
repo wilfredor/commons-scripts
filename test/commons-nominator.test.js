@@ -35,7 +35,7 @@ global.mw = {
 };
 
 let src = fs.readFileSync( path.join( SRC, 'commons-nominator.js' ), 'utf8' );
-const exportLine = '\nif (typeof module !== "undefined" && module.exports) { module.exports = { buildQicLine, buildVicSubpage, qicTodayHeadingText, qicTodayHeadingRe, firstTemplateParam1, fragmentHasUser, countQicNomsToday, qicAlreadyNominated, vicAlreadyNominated, canonUser, sanitizeWikiField, computeOwnWork, refuseBeforeWriting, parseAuthorField, QIC_DAILY_CAP, QI_MIN_PIXELS, QIC_DESC_MAX, truncateDescription, qicWithLine, qicPickWithinCap, qicTickState, assessmentsInWikitext, findNextFreePotdDate, potdDateStr, qiFactsQuery, qiFactsFromPages, queueRefusal, refusalCode, nominateQueue, QIC_LIST, nominateVicQueue, vicScopeText, VIC_LIST, VIC_PER_RUN, fetchActiveNomsByUser, nomsCountingAgainstCap, activeNomLimitText, activeNomLimitHtml, lockNominationSave, submitNomination, FPC_VOTING_DAYS, FPC_ACTIVE_CAP, fetchGalleryLevel, fpgSubject, fpgCategoryHit, fpgEvidence, fpgRoute, fpgIndex, pickFpGallery, suggestFpGallery, matchGalleryPaths, setupGalleryAutocomplete }; }\n';
+const exportLine = '\nif (typeof module !== "undefined" && module.exports) { module.exports = { buildQicLine, buildVicSubpage, qicTodayHeadingText, qicTodayHeadingRe, firstTemplateParam1, fragmentHasUser, countQicNomsToday, qicAlreadyNominated, vicAlreadyNominated, canonUser, sanitizeWikiField, computeOwnWork, refuseBeforeWriting, parseAuthorField, QIC_DAILY_CAP, QI_MIN_PIXELS, QIC_DESC_MAX, truncateDescription, qicWithLine, qicPickWithinCap, qicTickState, assessmentsInWikitext, findNextFreePotdDate, potdDateStr, qiFactsQuery, qiFactsFromPages, queueRefusal, refusalCode, nominateQueue, QIC_LIST, nominateVicQueue, vicScopeText, VIC_LIST, VIC_PER_RUN, VIC_WEEKLY_CAP, fetchActiveNomsByUser, nomsCountingAgainstCap, activeNomLimitText, activeNomLimitHtml, lockNominationSave, submitNomination, FPC_VOTING_DAYS, FPC_ACTIVE_CAP, fetchGalleryLevel, fpgSubject, fpgCategoryHit, fpgEvidence, fpgRoute, fpgIndex, pickFpGallery, suggestFpGallery, matchGalleryPaths, setupGalleryAutocomplete }; }\n';
 src = src.replace( /\n\}\(\) \);\s*$/, exportLine + '\n}() );\n' );
 const tmp = path.join( require( 'os' ).tmpdir(), 'cn_export_' + process.pid + '.js' );
 fs.writeFileSync( tmp, src );
@@ -773,10 +773,44 @@ function dayFromToday( n ) {
             vw.posts.length === 4 && vw.posts.filter( ( p ) => p.title === M.VIC_LIST ).length === 2 );
         const vd = vicWiki();
         const vdr = await M.nominateVicQueue( vq, vd, { dryRun: true, max: 3 } );
-        ok( 'a dry run writes nothing and says the scopes it would write',
-            vd.posts.length === 0 && vdr.picked.length === 3 &&
+        ok( 'a dry run writes nothing and says the scopes it would write, no more than the day allows',
+            vd.posts.length === 0 && vdr.picked.length === 2 &&
             /Quitandinha Palace/.test( vdr.scopes[ 'File:Good one.jpg' ] ), JSON.stringify( vdr ) );
-        ok( 'five a run unless asked otherwise', M.VIC_PER_RUN === 5 );
+        ok( 'two a day and ten a week, measured on how VIC is used', M.VIC_PER_RUN === 2 && M.VIC_WEEKLY_CAP === 10 );
+        function madeWiki( today, earlier ) {
+            const w = vicWiki(), get = w.get, now = Date.now();
+            const day0 = new Date(); day0.setUTCHours( 0, 0, 0, 0 );
+            w.get = ( q ) => {
+                if ( q.list !== 'usercontribs' ) return get( q );
+                const c = [];
+                for ( let i = 0; i < today; i++ ) c.push( { title: 'Commons:Valued image candidates/T' + i + '.jpg',
+                    timestamp: new Date( Math.max( day0.getTime() + 1000, now - 1000 ) ).toISOString() } );
+                for ( let i = 0; i < earlier; i++ ) c.push( { title: 'Commons:Valued image candidates/E' + i + '.jpg',
+                    timestamp: new Date( day0.getTime() - 86400000 ).toISOString() } );
+                c.push( { title: 'Commons:Valued image candidates/candidate list', timestamp: new Date( now - 1000 ).toISOString() } );
+                c.push( { title: 'Commons:Featured picture candidates/File:X.jpg', timestamp: new Date( now - 1000 ).toISOString() } );
+                return Promise.resolve( { query: { usercontribs: c } } );
+            };
+            return w;
+        }
+        const one = madeWiki( 1, 0 );
+        const oneR = await M.nominateVicQueue( vq, one, { pauseMs: 0 } );
+        ok( 'one already today leaves one', oneR.done.join() === 'File:Good one.jpg', JSON.stringify( oneR.done ) );
+        const two = madeWiki( 2, 0 );
+        const twoR = await M.nominateVicQueue( vq, two, { pauseMs: 0 } );
+        ok( 'two today: nothing is nominated, nothing even read', twoR.done.length === 0 && two.posts.length === 0 &&
+            two.searched.length === 0 );
+        const week = madeWiki( 0, 9 );
+        const weekR = await M.nominateVicQueue( vq, week, { pauseMs: 0 } );
+        ok( 'nine this week leaves one today', weekR.done.join() === 'File:Good one.jpg', JSON.stringify( weekR.done ) );
+        const full = madeWiki( 0, 10 );
+        const fullR = await M.nominateVicQueue( vq, full, { pauseMs: 0 } );
+        ok( 'ten this week: none', fullR.done.length === 0 && full.posts.length === 0 );
+        const broken = vicWiki(), bget = broken.get;
+        broken.get = ( q ) => q.list === 'usercontribs' ? Promise.reject( 'http' ) : bget( q );
+        let brokenErr = null;
+        await M.nominateVicQueue( vq, broken, { pauseMs: 0 } ).then( () => {}, ( e ) => { brokenErr = e; } );
+        ok( 'a count that cannot be read nominates nothing', brokenErr === 'http' && broken.posts.length === 0 );
         const vh = vicWiki();
         const vhr = await M.nominateVicQueue( [ 'File:Half.jpg' ], vh, { pauseMs: 0 } );
         ok( 'a nomination left without its list line is finished, not dropped',

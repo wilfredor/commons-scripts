@@ -798,7 +798,8 @@ tLater( 'the VI queue: what is nominated or done with leaves it, the rest stays'
 		nominator = nominatorDoing( [], {} );
 	nominator.nominateVicQueue = function ( titles, api, opts ) {
 		seen.push( { titles: titles.join( ',' ), dryRun: opts.dryRun } );
-		opts.onProgress( { kind: 'picked', title: 'File:V1.jpg', count: 1, left: 5 } );
+		opts.onProgress( { kind: 'cap', today: 1, week: 4, perDay: 2, perWeek: 10, left: 1 } );
+		opts.onProgress( { kind: 'picked', title: 'File:V1.jpg', count: 1, left: 1 } );
 		return Promise.resolve( { done: opts.dryRun ? [] : [ 'File:V1.jpg' ], picked: [ 'File:V1.jpg' ],
 			scopes: { 'File:V1.jpg': '[[:Category:Goats|Goat]] (domesticated mammal)' },
 			refused: [
@@ -820,6 +821,7 @@ tLater( 'the VI queue: what is nominated or done with leaves it, the rest stays'
 		assert.ok( out.ui.lines.indexOf( '✓ File:V1.jpg: Nominada a VI, ámbito [[:Category:Goats|Goat]] (domesticated mammal)' ) !== -1,
 			out.ui.lines.join( '\n' ) );
 		assert.ok( out.ui.lines.indexOf( '⚠ File:V3.jpg: Se queda en la cola de VI: it has no scope in User:Wilfredor/vic-candidates.json' ) !== -1 );
+		assert.ok( out.ui.lines.indexOf( 'ℹ VI: hoy llevas 1 de 2 y esta semana 4 de 10; 1 queda hoy.' ) !== -1, out.ui.lines.join( '\n' ) );
 	} );
 } );
 

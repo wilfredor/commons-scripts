@@ -5981,10 +5981,14 @@
     // last, once every constant above has its value, and mw.hook remembers
     // the firing, so a script that loads after this one still receives it.
     // ─── VIC from a queue (asked by commons-sweep) ──────────────────────────
-    // How many VIC nominations one press makes. VIC has no limit of its own
-    // (checked on its pages on 2026-12-17); five, as the QI queue makes,
-    // keeps the review page from filling with one nominator's pictures.
-    var VIC_PER_RUN = 5;
+    // VIC has no limit of its own (checked on its pages on 2026-12-17), so
+    // this one is measured on how people nominate there: 303 nominations by
+    // 31 users from 17 November to 17 December 2026, about ten a day for the
+    // whole project; the busiest nominator made 64, two on a median day and
+    // never more than four. Two a day and ten a week keeps one person's queue
+    // under that, and pressing twice in a day does not get round it.
+    var VIC_PER_RUN = 2;
+    var VIC_WEEKLY_CAP = 10;
     // Between two nominations, each of them two edits.
     var VIC_PAUSE_MS = 1500;
     // How many files one press checks, refused ones included: three reads
@@ -6058,6 +6062,32 @@
     }
 
     /**
+     * How many VIC nominations the user has opened today (UTC) and in the
+     * last seven days, from the nomination subpages among their new pages.
+     *
+     * @return {Promise<Object>} { today, week }
+     */
+    function vicNominationsMade( user, api ) {
+        var now = new Date(),
+            dayStart = Date.UTC( now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate() ),
+            weekStart = Date.now() - 7 * 86400000;
+        return api.get( {
+            action: 'query', list: 'usercontribs', ucuser: user, ucnamespace: 4, ucshow: 'new',
+            ucend: new Date( weekStart ).toISOString(), uclimit: 500, ucprop: 'title|timestamp',
+            format: 'json', formatversion: 2
+        } ).then( function ( r ) {
+            var out = { today: 0, week: 0 };
+            ( ( r && r.query && r.query.usercontribs ) || [] ).forEach( function ( c ) {
+                if ( String( c.title ).indexOf( VIC_SUBPAGE_PREFIX ) !== 0 || c.title === VIC_LIST ) return;
+                var t = Date.parse( c.timestamp );
+                if ( t >= weekStart ) out.week++;
+                if ( t >= dayStart ) out.today++;
+            } );
+            return out;
+        } );
+    }
+
+    /**
      * Nominate the first files of the user's VI queue that VIC will take.
      *
      * Asked by commons-sweep, as nominateQueue is for QI. Each file needs its
@@ -6078,10 +6108,18 @@
         if ( !user ) {
             return Promise.reject( new Error( 'Not logged in.' ) );
         }
-        var max = typeof opts.max === 'number' ? opts.max : VIC_PER_RUN,
-            planName = vicPlanTitle( user );
-        return Promise.all( [ fetchPage( planName, api ), fetchPage( VIC_LIST, api ) ] ).then( function ( r ) {
-            var planPage = r[ 0 ], list = r[ 1 ], plan = {};
+        var planName = vicPlanTitle( user ), max;
+        // A count that cannot be read is no count: nothing is nominated.
+        return Promise.all( [ fetchPage( planName, api ), fetchPage( VIC_LIST, api ),
+            vicNominationsMade( user, api ) ] ).then( function ( r ) {
+            var planPage = r[ 0 ], list = r[ 1 ], plan = {}, made = r[ 2 ];
+            max = Math.max( 0, Math.min( typeof opts.max === 'number' ? opts.max : VIC_PER_RUN,
+                VIC_PER_RUN - made.today, VIC_WEEKLY_CAP - made.week ) );
+            say( { kind: 'cap', today: made.today, week: made.week, perDay: VIC_PER_RUN,
+                perWeek: VIC_WEEKLY_CAP, left: max } );
+            if ( !max ) {
+                return { done: [], picked: [], refused: [], scopes: {}, left: 0, made: made };
+            }
             if ( list.missing || !list.wt ) {
                 throw new Error( 'The VIC candidate list could not be read.' );
             }
@@ -6201,6 +6239,7 @@
         nominateQueue: nominateQueue,
         nominateVicQueue: nominateVicQueue,
         vicPerRun: VIC_PER_RUN,
+        vicWeeklyCap: VIC_WEEKLY_CAP,
         dailyCap: QIC_DAILY_CAP
     } );
 
