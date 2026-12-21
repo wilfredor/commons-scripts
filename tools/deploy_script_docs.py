@@ -76,6 +76,13 @@ for _name in DOCS:
 # newest first, dated by when it went live.
 PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[User:Wilfredor/commons-batch-uploader|Batch upload]] that you may notice, newest first, one entry per version. A version is one save of the script on Commons, and its number is that save's place in the [[Special:History/User:Wilfredor/commons-batch-uploader.js|page history]]. From version 199 on, the tool gives its number in its log and in every report sent from it. Each entry links to the code of that version and to what changed in it. Before version 175 the changes were noted a day at a time, so each of those entries covers that day's versions. A new version reaches your browser after a hard reload, {{key press|Ctrl|Shift|R}}.
 
+== Version 222 ==
+21 December 2026 · [[Special:PermanentLink/1321980887|code]] · [[Special:Diff/1321684992/1321980887|changes]]
+* Adding files opens the first visible file that needs a description, even if a published file from the previous batch is still open.
+* '''Publish that one''' sends only the original file and leaves the queue paused. The copy panel protects any of the selected drafts you describe while choosing the fields.
+* Browse the full list of languages with the arrow or search by name or code. Your languages come first.
+* Category buttons update when a category moves between recent batches and the current queue. Settings lists any template buttons that exceed the limit of twelve.
+
 == Version 221 ==
 21 December 2026 · [[Special:PermanentLink/1321684992|code]] · [[Special:Diff/1321679688/1321684992|changes]]
 * With one of the offered licences, the licence of a published file is also saved as structured data, and for an own work so are the source and the creator, as on files uploaded by hand. The file then no longer lands in the categories of files missing a structured licence.
