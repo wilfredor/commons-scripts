@@ -76,6 +76,11 @@ for _name in DOCS:
 # newest first, dated by when it went live.
 PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[User:Wilfredor/commons-batch-uploader|Batch upload]] that you may notice, newest first, one entry per version. A version is one save of the script on Commons, and its number is that save's place in the [[Special:History/User:Wilfredor/commons-batch-uploader.js|page history]]. From version 199 on, the tool gives its number in its log and in every report sent from it. Each entry links to the code of that version and to what changed in it. Before version 175 the changes were noted a day at a time, so each of those entries covers that day's versions. A new version reaches your browser after a hard reload, {{key press|Ctrl|Shift|R}}.
 
+== Version 220 ==
+21 December 2026 · [[Special:PermanentLink/1321679688|code]] · [[Special:Diff/1321459586/1321679688|changes]]
+* A video Commons does not take, such as the .mov of a phone or the .mp4 of a camera, is no longer left out. It becomes a row named with a .webm ending, raw2commons converts it to WebM and the tool publishes it with its description, as it does a camera raw file. The date and the place are read from the video.
+* Two videos with the same name and different endings, such as clip.mov and clip.mp4, are named clip.webm and clip-mp4.webm.
+
 == Version 219 ==
 21 December 2026 · [[Special:PermanentLink/1321459586|code]] · [[Special:Diff/1321429296/1321459586|changes]]
 * When you add files, the first new one that still needs a description opens by itself, with the cursor in its description.
