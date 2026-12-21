@@ -2953,6 +2953,10 @@
 	function structuredWhat( want ) {
 		var captions = Object.keys( ( want && want.labels ) || {} ).length > 0,
 			depicts = ( ( want && want.depicts ) || [] ).length > 0;
+		// A file given only its licence statements has neither.
+		if ( !captions && !depicts && want && want.copyright ) {
+			return 'licence details';
+		}
 		return captions && depicts ? 'captions and depicts' : depicts ? 'depicts' : 'captions';
 	}
 
@@ -3056,6 +3060,110 @@
 				rank: item.prominent ? 'preferred' : 'normal'
 			};
 		} );
+	}
+
+
+	/* ------------------------------------------------------------- licence */
+
+	// The statements a file on Commons carries for its licence, read on a real
+	// file (an own work under CC BY-SA 3.0) on 21 December 2026. UploadWizard's
+	// own code does not write them, so this copies the shape of the file, not
+	// the wizard. A licence missing here, a custom one included, writes
+	// nothing, since a guessed licence is worse than none. Public domain
+	// templates are left out on purpose: whether Commons' maintenance expects
+	// a status on them was not checked.
+	var LICENSE_STATEMENTS = {
+		'self|cc-by-sa-4.0': { licence: 'Q18199165', status: 'Q50423863', own: true },
+		'self|cc-by-4.0': { licence: 'Q20007257', status: 'Q50423863', own: true },
+		'self|cc-zero': { licence: 'Q6938433', status: 'Q88088423', own: true },
+		'cc-by-sa-4.0': { licence: 'Q18199165', status: 'Q50423863', own: false },
+		'cc-by-4.0': { licence: 'Q20007257', status: 'Q50423863', own: false }
+	};
+
+	/**
+	 * The licence statements of a file, if its licence is one this knows.
+	 *
+	 * @param {Object} meta
+	 * @return {Object|null} { licence, status, own }
+	 */
+	function licenseStatements( meta ) {
+		// A row in code mode publishes its raw text, and the licence field no
+		// longer says what the page says. Statements from it could contradict
+		// the page, and claim the uploader made a work that is not theirs.
+		if ( meta && String( meta.raw || '' ).trim() ) {
+			return null;
+		}
+		var key = String( ( meta && meta.license ) || '' ).toLowerCase();
+		return Object.prototype.hasOwnProperty.call( LICENSE_STATEMENTS, key ) ?
+			LICENSE_STATEMENTS[ key ] : null;
+	}
+
+	function itemSnak( property, id ) {
+		return { snaktype: 'value', property: property, datavalue: {
+			value: { 'entity-type': 'item', 'numeric-id': Number( id.slice( 1 ) ), id: id },
+			type: 'wikibase-entityid' } };
+	}
+
+	function stringSnak( property, text ) {
+		return { snaktype: 'value', property: property,
+			datavalue: { value: text, type: 'string' } };
+	}
+
+	/**
+	 * The licence statements a file lacks: the licence, its copyright status,
+	 * and, for an own work, the source as an original creation and the creator.
+	 * What the file has for a property, by anyone, is left as it is, so a
+	 * retry never doubles a statement.
+	 *
+	 * @param {Object} meta job.meta
+	 * @param {Object} entity The file's structured data, as wbgetentities gives it
+	 * @param {string} user The account that uploads, for the creator
+	 * @return {Object[]} Statements as wbeditentity takes them, under "claims"
+	 */
+	function licenseClaims( meta, entity, user ) {
+		var spec = licenseStatements( meta ),
+			have = ( entity && ( entity.statements || entity.claims ) ) || {},
+			claims = [],
+			name = plainWikitext( String( ( meta && meta.author ) || '' ) ).trim(),
+			account = String( user || '' ).trim();
+		function lacks( property ) {
+			return !( have[ property ] && have[ property ].length );
+		}
+		function add( snak, qualifiers ) {
+			var claim = { mainsnak: snak, type: 'statement', rank: 'normal' };
+			if ( qualifiers ) {
+				claim.qualifiers = qualifiers;
+			}
+			claims.push( claim );
+		}
+		if ( !spec ) {
+			return claims;
+		}
+		if ( lacks( 'P275' ) ) {
+			add( itemSnak( 'P275', spec.licence ) );
+		}
+		if ( lacks( 'P6216' ) ) {
+			add( itemSnak( 'P6216', spec.status ) );
+		}
+		if ( spec.own && lacks( 'P7482' ) ) {
+			add( itemSnak( 'P7482', 'Q66458942' ) );
+		}
+		// No author or no account, no creator: nobody is invented.
+		if ( spec.own && lacks( 'P170' ) && name && account ) {
+			add( { snaktype: 'somevalue', property: 'P170' }, {
+				P3831: [ itemSnak( 'P3831', 'Q33231' ) ],
+				P2093: [ stringSnak( 'P2093', name ) ],
+				P4174: [ stringSnak( 'P4174', account ) ],
+				P2699: [ stringSnak( 'P2699', 'https://commons.wikimedia.org/wiki/User:' +
+					encodeURIComponent( account.replace( / /g, '_' ) ).replace( /%3A/gi, ':' ) ) ]
+			} );
+		}
+		return claims;
+	}
+
+	/** The account that is uploading. */
+	function uploaderName() {
+		return mw.config.get( 'wgUserName' ) || '';
 	}
 
 	// `used`, when given, is a list that each language code the text is
@@ -11252,10 +11360,16 @@
 				}
 			} );
 		}
-		if ( Object.keys( labels ).length || depicts.length ) {
+		var copyright = !!licenseStatements( job.meta );
+		if ( Object.keys( labels ).length || depicts.length || copyright ) {
 			job.structured = { labels: labels, tries: 0 };
 			if ( depicts.length ) {
 				job.structured.depicts = depicts;
+			}
+			// The licence, as statements, is written with the rest and asked
+			// from licenseClaims() when the file's page is read.
+			if ( copyright ) {
+				job.structured.copyright = true;
 			}
 		}
 	}
@@ -11296,6 +11410,9 @@
 			parts = Object.keys( labels ).map( function ( lang ) {
 				return 'the caption "' + labels[ lang ] + '" in ' + lang;
 			} );
+		if ( want.copyright ) {
+			parts.push( 'its licence as structured data' );
+		}
 		if ( ( want.depicts || [] ).length ) {
 			parts.push( 'what it depicts, ' + want.depicts.map( function ( item ) {
 				return ( item.label || item.id ) + ( item.prominent ? ' as the main subject' : '' );
@@ -11379,7 +11496,7 @@
 						delete j.structured.depicts;
 					}
 					if ( !Object.keys( j.structured.labels || {} ).length &&
-						!( j.structured.depicts || [] ).length ) {
+						!( j.structured.depicts || [] ).length && !j.structured.copyright ) {
 						delete j.structured;
 					}
 					saveJob( j );
@@ -11438,6 +11555,7 @@
 	function writeStructured( job ) {
 		var want = job.structured,
 			written = [],
+			licensed = [],
 			depicted = [];
 		return api.get( {
 			action: 'wbgetentities',
@@ -11458,13 +11576,21 @@
 				// Only what it does not depict yet, see depictsClaims().
 				claims = depictsClaims( want.depicts || [], entity ),
 				change = {};
+			// Only for a file queued for it, and only what it lacks. Not
+			// being able to write it fails like depicts do, never the upload.
+			if ( want.copyright ) {
+				licensed = licenseClaims( job.meta, entity, uploaderName() );
+				claims = claims.concat( licensed );
+			}
 			Object.keys( want.labels || {} ).forEach( function ( lang ) {
 				if ( !have[ lang ] ) {
 					labels[ lang ] = { language: lang, value: want.labels[ lang ] };
 					written.push( lang );
 				}
 			} );
-			depicted = claims.map( function ( claim ) {
+			depicted = claims.filter( function ( claim ) {
+				return claim.mainsnak.property === 'P180';
+			} ).map( function ( claim ) {
 				return claim.mainsnak.datavalue.value.id;
 			} );
 			if ( !written.length && !claims.length ) {
@@ -11486,6 +11612,11 @@
 			var saved = { languages: written.join( ' ' ) || 'none needed' };
 			if ( depicted.length ) {
 				saved.depicts = depicted.join( ' ' );
+			}
+			if ( licensed.length ) {
+				saved.licence = licensed.map( function ( claim ) {
+					return claim.mainsnak.property;
+				} ).join( ' ' );
 			}
 			want.done = true;
 			delete want.error;
@@ -21186,6 +21317,7 @@
 						Object.keys( j.structured.labels || {} ).length > 0;
 					waitingWhat.depicts = waitingWhat.depicts ||
 						( j.structured.depicts || [] ).length > 0;
+					waitingWhat.copyright = waitingWhat.copyright || !!j.structured.copyright;
 				}
 			}
 			if ( !blobs[ j.id ] && j.state !== STATES.DONE && !fullyStashed( j ) ) {
@@ -21354,7 +21486,8 @@
 			dialog.captionsButton.toggle( waitingCaptions > 0 );
 			dialog.captionsButton.setLabel( 'Save the ' + structuredWhat( {
 				labels: waitingWhat.labels ? { any: true } : {},
-				depicts: waitingWhat.depicts ? [ true ] : []
+				depicts: waitingWhat.depicts ? [ true ] : [],
+				copyright: !!waitingWhat.copyright
 			} ) + ' of ' + plural( waitingCaptions, 'published file' ) );
 		}
 		if ( dialog.tidyButton ) {
@@ -26758,6 +26891,8 @@
 			depictsList: depictsList,
 			suggestedSubjects: suggestedSubjects,
 			depictsClaims: depictsClaims,
+			licenseClaims: licenseClaims,
+			licenseStatements: licenseStatements,
 			writtenLanguages: writtenLanguages,
 			cutText: cutText,
 			descriptionTexts: descriptionTexts,

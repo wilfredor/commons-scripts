@@ -1960,6 +1960,7 @@ function transferHarness( state ) {
 		'    topLevelTemplates = lib.topLevelTemplates,',
 		// What setState() reads to note the captions of a published file.
 		'    settings = null, fileCaptions = lib.fileCaptions, depictsList = lib.depictsList,',
+		'    licenseStatements = lib.licenseStatements,',
 		'    mw = { notify: function ( text ) { state.notices.push( String( text ) ); } };',
 		// The real loader, cut from the source, where a test hands one over.
 		'function loadExifTool() { return state.loadExifTool ? state.loadExifTool() :',
@@ -22212,7 +22213,7 @@ function bootHarness( env ) {
 		// What a file found published at start-up is noted with for its
 		// captions, the real function. See askWhetherLanded().
 		'    settings = null, settingsUnread = false, fileCaptions = lib.fileCaptions,',
-		'    depictsList = lib.depictsList,',
+		'    depictsList = lib.depictsList, licenseStatements = lib.licenseStatements,',
 		'    mw = { loader: { using: function () { return Promise.resolve(); } },',
 		'        config: { get: function ( key ) {',
 		"            return key === 'wgUserName' ? 'Wilfredor' : null; } },",
@@ -23306,7 +23307,7 @@ function titleHarness( settings ) {
 		'function updateSummary() {}',
 		cut( '\tfunction updateTitle() {', '\t/*\n\t * A written record of what the tool did.' ),
 		'var fileCaptions = lib.fileCaptions, structuredGo = {}, settingsUnread = false,',
-		'    depictsList = lib.depictsList;',
+		'    depictsList = lib.depictsList, licenseStatements = lib.licenseStatements;',
 		cut( '\t/**\n\t * Whether a file went up over one already on Commons',
 			'\t/**\n\t * Give the published files their captions, one at a time.' ),
 		cut( '\tfunction setState( job, state ) {',
@@ -28615,6 +28616,8 @@ function structuredHarness( state ) {
 		'    settingsUnread = !!state.settingsUnread, sessionLost = !!state.sessionLost,',
 		'    upgradedElsewhere = !!state.upgradedElsewhere, fileCaptions = lib.fileCaptions,',
 		'    depictsList = lib.depictsList, depictsClaims = lib.depictsClaims,',
+		'    licenseClaims = lib.licenseClaims, licenseStatements = lib.licenseStatements,',
+		'    uploaderName = function () { return state.user || \'\'; },',
 		'    structuredWhat = lib.structuredWhat, uploadSummary = lib.uploadSummary,',
 		'    plainWikitext = lib.plainWikitext, $ = { Deferred: fakeDeferred },',
 		'    api = state.api,',
@@ -29427,6 +29430,122 @@ t( 'a file is given only the depicts it does not have, the main subject as promi
 		'a file with no structured data yet has none' );
 } );
 
+function claimsOf( list ) {
+	return list.map( function ( c ) {
+		var v = c.mainsnak.datavalue;
+		return c.mainsnak.property + '=' + ( v ? ( v.value.id || v.value ) : c.mainsnak.snaktype );
+	} );
+}
+
+t( 'an own work under CC BY-SA 4.0 is given its licence, status, source and creator', function () {
+	var claims = lib.licenseClaims( { license: 'self|cc-by-sa-4.0', author: 'Jane Roe' },
+		{ id: 'M1', missing: '' }, 'Jane R' );
+	assert.deepStrictEqual( claimsOf( claims ),
+		[ 'P275=Q18199165', 'P6216=Q50423863', 'P7482=Q66458942', 'P170=somevalue' ] );
+	assert.deepStrictEqual( claims[ 0 ], {
+		mainsnak: { snaktype: 'value', property: 'P275', datavalue: {
+			value: { 'entity-type': 'item', 'numeric-id': 18199165, id: 'Q18199165' },
+			type: 'wikibase-entityid' } },
+		type: 'statement', rank: 'normal' } );
+	var q = claims[ 3 ].qualifiers;
+	assert.deepStrictEqual( [ claims[ 3 ].mainsnak.snaktype,
+		q.P3831[ 0 ].datavalue.value.id, q.P2093[ 0 ].datavalue.value,
+		q.P4174[ 0 ].datavalue.value, q.P2699[ 0 ].datavalue.value ],
+	[ 'somevalue', 'Q33231', 'Jane Roe', 'Jane R',
+		'https://commons.wikimedia.org/wiki/User:Jane_R' ] );
+	assert.strictEqual( q.P2093[ 0 ].datavalue.type, 'string' );
+} );
+
+t( 'each licence maps to its own item and status, any case, and the rest write nothing', function () {
+	var by = function ( license ) {
+		return claimsOf( lib.licenseClaims( { license: license, author: 'A' }, {}, 'U' ) );
+	};
+	assert.deepStrictEqual( by( 'self|cc-by-4.0' ).slice( 0, 2 ), [ 'P275=Q20007257', 'P6216=Q50423863' ] );
+	assert.deepStrictEqual( by( 'self|cc-zero' ).slice( 0, 2 ), [ 'P275=Q6938433', 'P6216=Q88088423' ] );
+	assert.deepStrictEqual( by( 'SELF|CC-BY-SA-4.0' ).slice( 0, 1 ), [ 'P275=Q18199165' ],
+		'templates are matched without regard to case' );
+	assert.deepStrictEqual( by( 'Cc-by-4.0' ), [ 'P275=Q20007257', 'P6216=Q50423863' ],
+		'not an own work: no source, no creator' );
+	assert.deepStrictEqual( by( 'Cc-by-sa-4.0' ), [ 'P275=Q18199165', 'P6216=Q50423863' ] );
+	[ 'PD-old-100-expired', 'PD-USGov', '__custom__', 'GJSTU-2.0', '' ].forEach( function ( l ) {
+		assert.deepStrictEqual( by( l ), [], 'nothing for ' + l );
+	} );
+	assert.deepStrictEqual( lib.licenseClaims( {}, {}, 'U' ), [], 'no licence on the row' );
+	assert.deepStrictEqual( lib.licenseClaims( null, {}, 'U' ), [] );
+} );
+
+t( 'what the file already has for a property is never added to, and no creator is invented', function () {
+	var have = { P275: [ { mainsnak: {} } ], P170: [ { mainsnak: {} } ] },
+		meta = { license: 'self|cc-by-sa-4.0', author: 'A' };
+	assert.deepStrictEqual( claimsOf( lib.licenseClaims( meta, { statements: have }, 'U' ) ),
+		[ 'P6216=Q50423863', 'P7482=Q66458942' ], 'per property' );
+	assert.deepStrictEqual( claimsOf( lib.licenseClaims( meta, { id: 'M1', statements: { P275: [], P6216: [] } },
+		'U' ) ).slice( 0, 2 ), [ 'P275=Q18199165', 'P6216=Q50423863' ], 'an empty list is nothing' );
+	assert.ok( claimsOf( lib.licenseClaims( meta, {}, '' ) ).indexOf( 'P170=somevalue' ) === -1,
+		'no account, no creator' );
+	assert.ok( claimsOf( lib.licenseClaims( { license: 'self|cc-by-sa-4.0', author: '  ' }, {}, 'U' ) )
+		.indexOf( 'P170=somevalue' ) === -1, 'no author, no creator' );
+} );
+
+t( 'a row in code mode gets no licence statements, whatever its licence field holds', function () {
+	var raw = '{{Artwork}}\n{{PD-old-100-expired}}',
+		meta = { filename: 'r.jpg', license: 'self|cc-by-sa-4.0', author: 'Ann', raw: raw,
+			descriptions: [ { lang: 'en', text: '' } ] };
+	assert.strictEqual( lib.licenseStatements( meta ), null );
+	assert.deepStrictEqual( lib.licenseClaims( meta, {}, 'U' ), [] );
+	var job = publishedJob( 'r', meta ),
+		h = structuredHarness( { jobs: [ job ] } );
+	h.queue( job );
+	assert.strictEqual( job.structured, undefined, 'nothing queued' );
+	assert.ok( lib.licenseStatements( { license: 'self|cc-by-sa-4.0', raw: '  ' } ),
+		'blank raw is not code mode' );
+} );
+
+t( 'a file with a licence and no caption is still queued, and written with only claims', function () {
+	var job = publishedJob( 'a', { filename: 'a.jpg', license: 'self|cc-by-4.0', author: 'Ann',
+			descriptions: [ { lang: 'en', text: '' } ] } ),
+		state = { jobs: [ job ], go: { a: 'published' }, user: 'Ann B',
+			entities: function () {
+				return { M7: { id: 'M7', labels: {} } };
+			} },
+		h = structuredHarness( state );
+	h.queue( job );
+	assert.deepStrictEqual( job.structured, { labels: {}, tries: 0, copyright: true } );
+	assert.strictEqual( lib.structuredWhat( job.structured ), 'licence details' );
+	assert.ok( /licence/.test( h.title( job ) ) );
+	h.pump();
+	var data = JSON.parse( state.calls[ 1 ][ 1 ].data );
+	assert.deepStrictEqual( Object.keys( data ), [ 'claims' ], 'no labels key' );
+	assert.deepStrictEqual( claimsOf( data.claims ),
+		[ 'P275=Q20007257', 'P6216=Q50423863', 'P7482=Q66458942', 'P170=somevalue' ] );
+	state.edit.resolve( { success: 1 } );
+	assert.ok( job.structured.done );
+	var logged = state.log[ state.log.length - 1 ];
+	assert.strictEqual( logged[ 1 ].licence, 'P275 P6216 P7482 P170' );
+} );
+
+t( 'a retry finds the licence written and adds nothing; a custom licence queues nothing', function () {
+	var job = publishedJob( 'a', { filename: 'a.jpg', license: 'self|cc-by-4.0', author: 'Ann',
+			descriptions: [ { lang: 'en', text: '' } ] } ),
+		state = { jobs: [ job ], go: { a: 'published' }, user: 'Ann',
+			entities: function () {
+				var s = {};
+				[ 'P275', 'P6216', 'P7482', 'P170' ].forEach( function ( p ) {
+					s[ p ] = [ { mainsnak: {} } ];
+				} );
+				return { M7: { id: 'M7', labels: {}, statements: s } };
+			} },
+		h = structuredHarness( state );
+	h.queue( job );
+	h.pump();
+	assert.deepStrictEqual( kinds( state ), [ 'get' ], 'nothing to add, no edit' );
+	assert.ok( job.structured.done );
+	var custom = publishedJob( 'c', { filename: 'c.jpg', license: '__custom__',
+		descriptions: [ { lang: 'en', text: '' } ] } );
+	h.queue( custom );
+	assert.strictEqual( custom.structured, undefined );
+} );
+
 /** The lookups of what a file depicts, cut from the source, against wikis told what to say. */
 function depictsLookupHarness( state ) {
 	var source = fs.readFileSync(
@@ -29719,7 +29838,7 @@ function depictsRowHarness( meta, job, settingsValue ) {
 	var env = new Function( 'lib', 'stand', 'state', 'fakeDeferred', 'settingsValue', [
 		'var OO = { ui: { ButtonWidget: stand.Widget } },',
 		'    $ = function () { return new stand.El(); }, api = {}, settings = settingsValue,',
-		'    depictsList = lib.depictsList;',
+		'    depictsList = lib.depictsList, licenseStatements = lib.licenseStatements;',
 		'function saveJob() { state.saves++; }',
 		'function categorySubjects( names ) { var d = fakeDeferred();',
 		'    state.asked.push( { names: names, answer: d } ); return d.promise(); }',
