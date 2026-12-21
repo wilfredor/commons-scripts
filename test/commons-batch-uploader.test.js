@@ -1954,6 +1954,7 @@ function transferHarness( state ) {
 		'function updateSummary() {}',
 		'function updateTitle() {}',
 		'function tidySoon() {}',
+		'function rememberPublished() {}',
 		'function pump() { state.pumps++; }',
 		// sendAgain asks whether the file can go now, and processJob asks
 		// again once the bytes are there. Every test here drives the
@@ -4057,7 +4058,8 @@ function addFilesHarness( state ) {
 	state.looked = [];
 	return new Function( 'env', [
 		'var state = env.state, lib = env.lib, STATES = lib.STATES,',
-		'    jobs = state.jobs, blobs = state.blobs, rows = {}, aborters = {},',
+		'    jobs = state.jobs, blobs = state.blobs, rows = state.rows || {}, aborters = {},',
+		'    autoOpenTarget = lib.autoOpenTarget, isTypingElement = lib.isTypingElement,',
 		'    pendingUndo = state.pending, dialog = null, flagsFromCheck = true,',
 		'    sanitizeTitle = lib.sanitizeTitle, plural = lib.plural,',
 		'    isRawName = lib.isRawName, rawFormatOf = lib.rawFormatOf,',
@@ -4079,7 +4081,9 @@ function addFilesHarness( state ) {
 		// when it is asked for.
 		'function markNameClashes() { state.looked.push( "names" ); }',
 		'function checkTemplates() {}',
-		'function appendRow() {}',
+		'function appendRow( job ) {',
+		'    if ( state.makeRow ) { rows[ job.id ] = state.makeRow( job ); }',
+		'}',
 		'function adoptBytes( job, file ) {',
 		'    job.identity = identity( file );',
 		'    job.bytesChanged = false;',
@@ -4336,7 +4340,8 @@ function heldFilesHarness( state ) {
 	state.drawn = [];
 	state.saved = [];
 	return new Function( 'lib', 'state', [
-		'var jobs = state.jobs, presets = state.presets, blobs = {}, rows = {},',
+		'var jobs = state.jobs, presets = state.presets, blobs = {}, rows = state.rows || {},',
+		'    autoOpenTarget = lib.autoOpenTarget, isTypingElement = lib.isTypingElement,',
 		'    pendingUndo = {}, flagsFromCheck = false, STATES = lib.STATES,',
 		'    COPYABLE = lib.COPYABLE, CUSTOM_LICENSE = lib.CUSTOM_LICENSE,',
 		'    syncDescriptionFields = lib.syncDescriptionFields, carryCaptions = lib.carryCaptions,',
@@ -9548,7 +9553,15 @@ function languageBoxHarness( known ) {
 		'    knownLanguages = state.known, templateExistsCache = state.cache,',
 		'    languageProblem = lib.languageProblem,',
 		'    languageOnItsWay = lib.languageOnItsWay,',
+		'    languageMenuEntries = lib.languageMenuEntries,',
 		'    mw = { notify: function ( text ) { state.notices.push( text ); } };',
+		// What the box is told to list first, and what it was given to show.
+		// Where a test says nothing, the person has no languages of their own.
+		'function languageOffer() { return state.yours || { mine: [], starters: [] }; }',
+		'function setLanguageMenu( input, entries ) {',
+		'    state.menu = entries;',
+		'    input.setOptions( entries.filter( function ( entry ) { return !entry.section; } ) ); }',
+		'function usedLanguages( codes ) { ( state.used = state.used || [] ).push( codes ); }',
 		'function setTimeout( fn ) { state.timers.push( fn ); return state.timers.length; }',
 		'function clearTimeout( id ) { if ( id ) { state.timers[ id - 1 ] = null; } }',
 		'function loadLanguages() {',
@@ -9575,6 +9588,9 @@ function languageBoxHarness( known ) {
 		return run.length;
 	}
 	return {
+		// For a test that says which languages are the person's, and reads
+		// what the menu was given, see languageOffer() and setLanguageMenu().
+		state: state,
 		notices: state.notices,
 		// What Commons has answered, for a form cut out around the box.
 		cache: state.cache,
@@ -15715,7 +15731,7 @@ function presetsPageHarness( state ) {
 		'function refreshPresetPanels() { drawList(); renderLicenses(); }',
 		'function drawList() {',
 		'    dlg.$presetsSetup.empty(); renderPresetList( dlg.$presetsSetup ); }',
-		cut( '\tfunction writeOwnPage( at, text, summary ) {', '\tfunction saveSettings() {' ),
+		cut( '\tfunction writeOwnPage( at, text, summary, background ) {', '\tfunction saveSettings() {' ),
 		cut( '\tfunction defaultPreset() {', '\t/**\n\t * The presets there is any point in applying' ),
 		cut( '\tfunction makeDefault( preset ) {', '\t/**\n\t * Take the fields worth reusing' ),
 		cut( '\tfunction savePresetsOr( undo, done ) {',
@@ -16964,6 +16980,7 @@ ta( 'a settings page that could not be read is not taken for the defaults', func
 			'    rawFormatOf = function ( v ) { return v || "tiff16"; }, rawFormatInput = widget,',
 			'    themeInput = widget, showLog = widget, showAllFields = widget,',
 			'    reuseCats = widget, sortLangs = widget, captionsBox = widget, depictsBox = widget,',
+			'    rememberCats = widget, yourLangsInput = widget, templateButtonsInput = widget,',
 			'    showNearby = widget,',
 			'    keepBytesBox = widget, prestashBox = widget, orderInput = widget,',
 			'    tidyBox = widget, chunkInput = widget,',
@@ -17073,10 +17090,46 @@ function ownPagesHarness( wiki ) {
 			'\t/* ---------------------------------------------------------- batch setup */' ),
 		'return { loadSettings: loadSettings, saveSettings: saveSettings,',
 		'    loadPresets: loadPresets, savePresets: savePresets,',
+		'    background: function () { return writeOwnPage( settingsAt, function () {',
+		'        return JSON.stringify( settings ); }, "Batch uploader settings", true ); },',
+		'    settingsAt: settingsAt,',
 		'    settings: function () { return settings; },',
 		'    presets: function () { return presets; } };'
 	].join( '\n' ) )( lib, api, jqStandIn );
 }
+
+ta( 'a write the tool made by itself that meets a conflict is dropped, and the next change of the person is not refused for it', function () {
+	// Found in review on 20 December 2026. The tool writes what it learns
+	// about languages and categories without being asked, and a conflict on
+	// that write marked the page stale, so the setting the person changed
+	// next in the same tab was refused with nothing on screen to explain it.
+	var title = 'User:Someone/commons-batch-uploader-settings.json',
+		wiki = { lastRev: 10, pages: {} };
+	wiki.pages[ title ] = { rev: 10, text: '{}' };
+	var h = ownPagesHarness( wiki );
+	function outcome( promise ) {
+		return new Promise( function ( done ) {
+			promise.then( function () {
+				done( 'saved' );
+			}, function ( code ) {
+				done( 'refused: ' + code );
+			} );
+		} );
+	}
+	return outcome( h.loadSettings() ).then( function () {
+		// Another tab wrote the page in between.
+		wiki.pages[ title ] = { rev: ++wiki.lastRev, text: '{"showLog":false}' };
+		return outcome( h.background() );
+	} ).then( function ( result ) {
+		assert.ok( /^refused: your settings page was changed somewhere else/.test( result ), result );
+		assert.strictEqual( h.settingsAt.stale, false, 'THE BUG: the page was marked stale by a write nobody asked for' );
+		// A write the person asked for does mark it, as it always did.
+		return outcome( h.saveSettings() );
+	} ).then( function ( result ) {
+		assert.ok( /^refused: your settings page was changed somewhere else/.test( result ), result );
+		assert.strictEqual( h.settingsAt.stale, true, 'an explicit write still ends in stale' );
+	} );
+} );
 
 ta( 'a settings or presets page edited by hand after it was read is not written over',
 	function () {
@@ -17561,12 +17614,21 @@ ta( 'one setting says Saved at a time, and a save clears what said Not saved', f
 	}
 	var captions = field( 'Captions' ),
 		depicts = field( 'Depicts' ),
+		langsBox = field( 'Languages' ),
 		timers = [],
 		answers = [];
-	var tops = [];
-	var env = new Function( 'fieldsByWidget', 'timers', 'answers', 'UNANSWERED', 'tops', [
+	var tops = [], reported = [], focused = {};
+	var env = new Function( 'fieldsByWidget', 'timers', 'answers', 'UNANSWERED', 'tops', 'reported', 'focused', [
 		'var settingsTimer = null, changedField = null, savedTimer = null, savedField = null,',
 		'    settingsUnread = false,',
+		'    yourLangsInput = { $input: { is: function () { return !!focused.langs; } } },',
+		'    templateButtonsInput = { $input: { is: function () { return !!focused.templates; } } };',
+		// Says it on its own field, as the real one does, so that the order
+		// of the clearing and of the saying is what is tested.
+		'function reportLeftOutLanguages() { reported.push( "languages" );',
+		'    fieldsByWidget[ 2 ].field.setErrors( [ "left out" ] ); }',
+		'function reportLeftOutTemplates() { reported.push( "templates" ); }',
+		'var _unused = null,',
 		'    saveAgain = { toggle: function ( on ) { tops.push( on ? "again" : "" ); } },',
 		'    settingsSaved = { setLabel: function () {} };',
 		// The save goes at once; the two seconds of "Saved" wait to be run.
@@ -17578,8 +17640,8 @@ ta( 'one setting says Saved at a time, and a save clears what said Not saved', f
 		source.slice( a, b ),
 		'return { save: function ( f ) { changedField = f; scheduleSave( true ); },',
 		'    unread: function () { settingsUnread = true; } };'
-	].join( '\n' ) )( [ { field: captions }, { field: depicts } ], timers, answers,
-		lib.UNANSWERED, tops );
+	].join( '\n' ) )( [ { field: captions }, { field: depicts }, { field: langsBox } ], timers, answers,
+		lib.UNANSWERED, tops, reported, focused );
 	function runTimers() {
 		timers.splice( 0 ).forEach( function ( fn ) {
 			if ( fn ) {
@@ -17590,6 +17652,21 @@ ta( 'one setting says Saved at a time, and a save clears what said Not saved', f
 	answers.push( Promise.resolve(), Promise.resolve() );
 	env.save( captions );
 	return Promise.resolve().then( function () {
+		// Found in review on 20 December 2026. The blanket clearing of errors
+		// took away what the two typed-in boxes had said when they were left,
+		// so a code that was dropped was never reported.
+		assert.deepStrictEqual( reported, [ 'languages', 'templates' ],
+			'what was left out is said again after the save' );
+		assert.deepStrictEqual( langsBox.errors, [ 'left out' ],
+			'after the blanket clearing, not before it: THE BUG was an error that vanished' );
+		reported.length = 0;
+		focused.langs = true;
+		answers.push( Promise.resolve() );
+		env.save( captions );
+		return Promise.resolve();
+	} ).then( function () {
+		assert.deepStrictEqual( reported, [ 'templates' ], 'but not under a box still being typed in' );
+		focused.langs = false;
 		env.save( depicts );
 		return Promise.resolve();
 	} ).then( function () {
@@ -18516,6 +18593,10 @@ t( 'the language chosen in Settings is the one a new file starts in', function (
 		'    rawFormatOf = lib.rawFormatOf,',
 		'    rawFormatInput = { getValue: function () { return "tiff16"; } },',
 		'    showLog = unticked, showAllFields = unticked, reuseCats = unticked,',
+		'    rememberCats = unticked, parseLanguageList = lib.parseLanguageList,',
+		'    parseTemplateButtons = lib.parseTemplateButtons,',
+		'    yourLangsInput = { getValue: function () { return form.yours || ""; } },',
+		'    templateButtonsInput = { getValue: function () { return form.buttons || ""; } },',
 		'    sortLangs = unticked, captionsBox = unticked, depictsBox = unticked,',
 		'    showNearby = unticked,',
 		'    keepBytesBox = unticked,',
@@ -18660,6 +18741,8 @@ function settingsLanguageHarness( presetLang, storedLang ) {
 	function Widget( value ) {
 		this.value = value;
 		this.handlers = [];
+		// The box inside, for the ones that are told when they are left.
+		this.$input = { on: function () {} };
 	}
 	Widget.prototype.on = function ( name, fn ) {
 		this.handlers.push( fn );
@@ -18694,6 +18777,10 @@ function settingsLanguageHarness( presetLang, storedLang ) {
 			'    converterWatchers = [],',
 			'    showLog = new Widget( false ),',
 			'    reuseCats = new Widget( false ), sortLangs = new Widget( false ),',
+			'    rememberCats = new Widget( false ), forgetCats = new Widget( null ),',
+			'    yourLangsInput = new Widget( "" ), templateButtonsInput = new Widget( "" ),',
+			'    parseLanguageList = lib.parseLanguageList,',
+			'    parseTemplateButtons = lib.parseTemplateButtons,',
 			'    captionsBox = new Widget( true ), depictsBox = new Widget( true ),',
 			'    showNearby = new Widget( false ), keepBytesBox = new Widget( false ),',
 			'    prestashBox = new Widget( false ), orderInput = new Widget( "skip" ),',
@@ -18713,6 +18800,7 @@ function settingsLanguageHarness( presetLang, storedLang ) {
 			'function renderLicenses() {}',
 			'function applySettings() {}',
 			'function fieldOf() { return null; }',
+			'function refreshCategoriesUsed() {}',
 			'function settingsPage() { return "User:Example/batch-uploader.json"; }',
 			'function saveSettings() { state.written++; return { then: function () {} }; }',
 			'function savePresetsOr( undo, done ) {',
@@ -22543,6 +22631,7 @@ function runPump( state ) {
 		cut( '\tfunction ready( job ) {', '\tfunction pump() {' ),
 		// The captions of published files, a queue of their own tested apart.
 		'function pumpStructured() {}',
+		'function recentIdle() { state.idled = ( state.idled || 0 ) + 1; }',
 		cut( '\tfunction pump() {', '\t/**\n\t * Show the batch progress in the tab title.' ),
 		// eligible() asks whether the template was found missing under the
 		// name the file has now, which takes the real name rules.
@@ -23174,6 +23263,7 @@ function titleHarness( settings ) {
 		'    dialog = { clearButton: new Button() }, dlg = dialog;',
 		'var setTimeout = function ( fn ) { timers.push( fn ); return timers.length; };',
 		'function settingP18() { return false; }',
+		'function rememberPublished() {}',
 		'function deleteBytes() {}',
 		'function deleteJob() {}',
 		'function logHeader() {}',
@@ -24887,6 +24977,7 @@ function pressHarness( state ) {
 		// No connection to the wiki, so the captions of published files, which
 		// this does not test, wait for one.
 		'    api = null,',
+		'    recentIdle = function () { state.idled = ( state.idled || 0 ) + 1; },',
 		// What the attempts of processJob() hold, which a test hands over from
 		// processHarness() when a press has to reach a real attempt.
 		'    askedNow = state.askedNow || {}, aborters = state.aborters || {},',
@@ -24967,6 +25058,12 @@ function pressHarness( state ) {
 		cut( '\tfunction templateKey( name ) {',
 			'\t/**\n\t * Ask Commons which of these templates exist' ),
 		cut( '\tfunction clearError( job ) {', '\tfunction setState( job, state ) {' ),
+		cut( '\t\tfunction startOrPause() {', '\t\tdlg.startButton = new OO.ui.ButtonWidget( {' ),
+		// The question itself is tested apart. Here it is what the press was
+		// told to ask, and the press stops there as the real one does.
+		'function askAboutLonelyFile( found ) { state.guarded = found; }',
+		'function closeGuard() { state.guardClosed = ( state.guardClosed || 0 ) + 1; }',
+		'var publishGuardFor = lib.publishGuardFor;',
 		cut( '\t\tdlg.startButton.on( \'click\', function () {',
 			'\t\tdlg.copyPanel = new CopyPanel();' ),
 		'return { press: function () { dlg.startButton.emit( "click" ); },',
@@ -24995,6 +25092,17 @@ function storageStopped( id, extra ) {
 	} );
 	return job;
 }
+
+t( 'every press of Publish closes the question put by an earlier press, also when it then starts the queue', function () {
+	// Found in review on 20 December 2026. Only the three buttons of the
+	// question closed it, so describing the rest and pressing Publish started
+	// the queue under a question that was no longer true.
+	var batch = pumpState( [ pumpFile( 'a' ), pumpFile( 'b' ) ], true ),
+		h = pressHarness( batch );
+	h.press();
+	assert.ok( batch.guardClosed >= 1, 'the question was closed by the press' );
+	assert.deepStrictEqual( batch.published.slice().sort(), [ 'a', 'b' ], 'and the queue started' );
+} );
 
 t( 'Publish with files ticked sends again only the selected files the storage stopped',
 	function () {
@@ -26211,8 +26319,15 @@ t( 'Publish counts the files it sends again, and says nothing is ready only when
 		var bare = storageStopped( 'sx' ),
 			alone = storageStopped( 'sy' );
 		bare.meta.description = alone.meta.description = '';
+		// Two files, one described and ready and the other waiting for a
+		// description: the case the press asks about since 20 December 2026,
+		// so nothing is published by the press itself, and the button still
+		// counts the one that would go. See publishGuardFor().
 		assert.deepStrictEqual( drawnThenPressed( [ bare, pumpFile( 'r1' ) ] ),
-			[ 'Publish 1 file', '', [ 'r1' ], 0 ], 'one still held once back is not counted' );
+			[ 'Publish 1 file', '', [], 0 ], 'one still held once back is not counted' );
+		assert.deepStrictEqual( drawnThenPressed( [ bare, pumpFile( 'r1' ), pumpFile( 'r2' ) ] ),
+			[ 'Publish 2 files', '', [ 'r1', 'r2' ], 0 ],
+			'with two described there is nothing to ask, and the one still held is not counted' );
 		assert.deepStrictEqual( drawnThenPressed( [ alone ] ), [ 'Publish',
 			'Nothing is ready yet. Pressing this says what is holding each file back', [], 1 ],
 		'and with nothing that would go, the press says why' );
@@ -26662,9 +26777,12 @@ t( 'nothing opens the whole batch at once', function () {
 		( source.match( /\.setExpanded\( false \)/g ) || [] ).length;
 	// The third since 28 November 2026, "Show it" in the bar, on the one file
 	// a queue told to wait is waiting at.
-	assert.strictEqual( opens, 3,
-		'one row toggling itself, the report opening the row it focuses, and ' +
-		'the bar opening the file the queue waits at' );
+	// The fourth since 20 December 2026, the first new file that needs a
+	// description, suggested by RoyZuo. One file, never the batch: see
+	// autoOpenTarget(), which returns one job.
+	assert.strictEqual( opens, 4,
+		'one row toggling itself, the report opening the row it focuses, the ' +
+		'bar opening the file the queue waits at, and the first new file to describe' );
 	// Folding is not opening. The rows a person opened, one at a time, can be
 	// folded at once since 31 October 2026, see collapseAll(), and that never
 	// opens one.
@@ -29203,11 +29321,11 @@ t( 'the strip under Categories leaves out a category only this file carries', fu
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	var render = source.slice( source.indexOf( 'Row.prototype.renderCategoriesUsed' ),
 		source.indexOf( 'Row.prototype.addCategory' ) );
-	assert.ok( /return !mine\[ key \] \|\| \( catsUsedCount\[ key \] \|\| 0 \) > 1;/.test( render ),
+	assert.ok( /catsOld\[ key \] \? !mine\[ key \] :\s+!mine\[ key \] \|\| \( catsUsedCount\[ key \] \|\| 0 \) > 1;/.test( render ),
 		'a chip for what another file carries, or what this one does not' );
 	assert.ok( /catsUsedCount = categoryCounts\( jobs \);/.test( source.slice(
 		source.indexOf( 'function refreshCategoriesUsed' ),
-		source.indexOf( 'function refreshCategoriesUsed' ) + 700 ) ),
+		source.indexOf( 'function refreshCategoriesUsed' ) + 1500 ) ),
 	'counted in the same burst as the list' );
 } );
 
@@ -32570,6 +32688,621 @@ t( 'the connect popup keeps its opener, and the token never goes to the settings
 		'no dashes of either length in the converter code' );
 } );
 
+
+/* ------------------------------------------- opening the first file to describe */
+
+t( 'only a text box with the caret in it counts as somebody typing', function () {
+	assert.strictEqual( lib.isTypingElement( null ), false );
+	assert.strictEqual( lib.isTypingElement( { tagName: 'TEXTAREA' } ), true );
+	assert.strictEqual( lib.isTypingElement( { tagName: 'INPUT', type: 'text' } ), true );
+	assert.strictEqual( lib.isTypingElement( { tagName: 'INPUT' } ), true,
+		'an input with no type is a text box' );
+	assert.strictEqual( lib.isTypingElement( { tagName: 'DIV', isContentEditable: true } ), true );
+	// What keeps the focus after the files were picked or a box ticked.
+	assert.strictEqual( lib.isTypingElement( { tagName: 'INPUT', type: 'file' } ), false,
+		'THE BUG it prevents: the file picker kept the focus and no row ever opened' );
+	assert.strictEqual( lib.isTypingElement( { tagName: 'INPUT', type: 'checkbox' } ), false );
+	assert.strictEqual( lib.isTypingElement( { tagName: 'BUTTON' } ), false );
+	assert.strictEqual( lib.isTypingElement( { tagName: 'BODY' } ), false );
+} );
+
+t( 'the first new file that needs a description is the one opened', function () {
+	var described = { id: 'a', state: 'new', meta: { description: 'A bridge' } },
+		bare1 = { id: 'b', state: 'new', meta: { description: '' } },
+		bare2 = { id: 'c', state: 'new', meta: { description: '' } };
+	assert.strictEqual( lib.autoOpenTarget( [ described, bare1, bare2 ], {} ), bare1,
+		'a file the Default preset described is passed over' );
+	assert.strictEqual( lib.autoOpenTarget( [ described ], {} ), null,
+		'nothing needs it when every new file is described' );
+	assert.strictEqual( lib.autoOpenTarget( [], {} ), null );
+	assert.strictEqual( lib.autoOpenTarget( [ bare1, bare2 ], { anyOpen: true } ), null,
+		'a row is open already' );
+	assert.strictEqual( lib.autoOpenTarget( [ bare1, bare2 ], { typing: true } ), null,
+		'a box has the caret' );
+	assert.strictEqual( lib.autoOpenTarget( [ bare1, bare2 ], { closed: { b: true } } ), bare2,
+		'a row the user closed is not opened again' );
+	assert.strictEqual( lib.autoOpenTarget( [ bare1, bare2 ], { closed: { b: true, c: true } } ),
+		null );
+	assert.strictEqual( lib.autoOpenTarget( [ bare1 ], { needs: function () {
+		return false;
+	} } ), null, 'the test of what needs a description is the one given' );
+} );
+
+t( 'adding files opens one row, and only on an add that made new files', function () {
+	function row( job, log ) {
+		return {
+			expanded: false, userClosed: false,
+			descRows: [ { text: { focus: function () {
+				log.push( 'focus ' + job.name );
+			} } } ],
+			setExpanded: function ( open ) {
+				this.expanded = open;
+				log.push( 'open ' + job.name );
+			}
+		};
+	}
+	var log = [],
+		state = { jobs: [], rows: {}, makeRow: function ( job ) {
+			return row( job, log );
+		} },
+		h = addFilesHarness( state );
+	h.addFiles( [ photo( 'a.jpg', 1 ), photo( 'b.jpg', 2 ), photo( 'c.jpg', 3 ) ] );
+	assert.deepStrictEqual( log, [ 'open a.jpg', 'focus a.jpg' ],
+		'the first of three, and the caret in its description' );
+	// The same folder again creates no new file, and a row is open anyway.
+	log.length = 0;
+	h.addFiles( [ photo( 'a.jpg', 1 ), photo( 'b.jpg', 2 ) ] );
+	assert.deepStrictEqual( log, [], 'nothing is opened for files already listed' );
+	// More files while the first is open leave it alone.
+	h.addFiles( [ photo( 'd.jpg', 4 ) ] );
+	assert.deepStrictEqual( log, [], 'a row is open, so the new file stays folded' );
+	// The user folded it: the next add may open the new file, not the old one.
+	state.rows[ state.jobs[ 0 ].id ].expanded = false;
+	state.rows[ state.jobs[ 0 ].id ].userClosed = true;
+	h.addFiles( [ photo( 'e.jpg', 5 ) ] );
+	assert.deepStrictEqual( log, [ 'open e.jpg', 'focus e.jpg' ] );
+} );
+
+t( 'the first new file is not opened while a text box has the caret', function () {
+	var log = [],
+		state = { jobs: [], rows: {}, makeRow: function ( job ) {
+			return { expanded: false, descRows: [], setExpanded: function () {
+				log.push( 'open ' + job.name );
+			} };
+		} };
+	global.document = { activeElement: { tagName: 'TEXTAREA' } };
+	try {
+		addFilesHarness( state ).addFiles( [ photo( 'a.jpg', 1 ) ] );
+	} finally {
+		delete global.document;
+	}
+	assert.deepStrictEqual( log, [], 'the caret is somebody else\'s' );
+} );
+
+t( 'the row remembers a close made by hand, and a restore at start-up opens nothing', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+		click = source.slice( source.indexOf( 'this.toggle.on( \'click\', function () {' ),
+			source.indexOf( 'this.toggle.on( \'click\', function () {' ) + 700 );
+	assert.ok( /row\.userClosed = !row\.expanded/.test( click ), 'the edit button records it' );
+	var add = source.slice( source.indexOf( '\tfunction addFiles( fileList ) {' ),
+		source.indexOf( '\tfunction openFirstToDescribe( fresh ) {' ) );
+	assert.ok( /ensureExif\(\);\n\t\topenFirstToDescribe\( fresh \);\n\t}/.test( add ),
+		'the last thing an add does, with the rows drawn and the reads started' );
+	var boot = source.slice( source.indexOf( '$content.empty().append( dialog.content.$element );' ),
+		source.indexOf( 'function workspaceUrl()' ) );
+	assert.ok( /appendRow\( job \)/.test( boot ) && !/openFirstToDescribe|setExpanded/.test( boot ),
+		'the list read back from the browser opens nothing' );
+} );
+
+
+/* ------------------------------------------------ the question before publishing */
+
+t( 'publishing a batch of which one file is described asks first, and nothing else does', function () {
+	function file( id, state, extra ) {
+		var job = { id: id, state: state || 'new', meta: {} };
+		Object.keys( extra || {} ).forEach( function ( key ) {
+			job[ key ] = extra[ key ];
+		} );
+		return job;
+	}
+	var ready = function ( job ) {
+			return !!job.ok;
+		},
+		needs = function ( job ) {
+			return !!job.bare;
+		},
+		one = file( 'a', 'new', { ok: true } ),
+		bare = [ file( 'b', 'new', { bare: true } ), file( 'c', 'new', { bare: true } ) ],
+		found = lib.publishGuardFor( [ one ].concat( bare ), ready, needs );
+	assert.strictEqual( found.source, one );
+	assert.deepStrictEqual( found.others, bare );
+	assert.strictEqual( found.total, 3 );
+	// The one described may stand anywhere in the list.
+	assert.strictEqual( lib.publishGuardFor( [ bare[ 0 ], one, bare[ 1 ] ], ready, needs ).source, one );
+	assert.strictEqual( lib.publishGuardFor( [ one, bare[ 0 ] ], ready, needs ).total, 2,
+		'two files is a batch' );
+	// Not asked.
+	assert.strictEqual( lib.publishGuardFor( [ one ], ready, needs ), null, 'one file is not a batch' );
+	assert.strictEqual( lib.publishGuardFor( [ one, file( 'd', 'new', { ok: true } ) ].concat( bare ),
+		ready, needs ), null, 'two described files: it was done on purpose' );
+	assert.strictEqual( lib.publishGuardFor( bare, ready, needs ), null, 'none described' );
+	assert.strictEqual( lib.publishGuardFor( [ one, file( 'e', 'new', {} ) ], ready, needs ), null,
+		'the other waits for something that is not a description' );
+	assert.strictEqual( lib.publishGuardFor( [ one, bare[ 0 ], file( 'e', 'new', {} ) ], ready, needs ),
+		null, 'one that waits for a licence is not the case either' );
+	// Published, removed and paused files are not part of the batch.
+	assert.strictEqual( lib.publishGuardFor( [ one, file( 'p', 'done', { ok: true } ) ], ready, needs ),
+		null, 'a published file is not one waiting' );
+	assert.strictEqual( lib.publishGuardFor( [ one, file( 'p', 'new', { bare: true, cancelled: true } ) ],
+		ready, needs ), null );
+	assert.strictEqual( lib.publishGuardFor( [ one, file( 'p', 'new', { bare: true, onHold: true } ) ],
+		ready, needs ), null, 'paused by hand is waiting because it was told to' );
+	assert.strictEqual( lib.publishGuardFor( [ one, file( 'p', 'done', {} ), bare[ 0 ] ], ready, needs ).total, 2,
+		'and the published one is not counted in N' );
+	assert.strictEqual( lib.publishGuardFor( null, ready, needs ), null );
+} );
+
+t( 'the question says how many of how many, and nothing in it is a dash', function () {
+	var text = lib.publishGuardText( { total: 5, others: [ 1, 2, 3, 4 ] } );
+	assert.strictEqual( text, 'Only 1 of 5 files is described. The other 4 are waiting for a ' +
+		'description. Did you forget to copy the fields to them?' );
+	assert.strictEqual( lib.publishGuardText( { total: 2, others: [ 1 ] } ),
+		'Only 1 of 2 files is described. The other one is waiting for a description. ' +
+		'Did you forget to copy the fields to it?' );
+} );
+
+t( 'Publish asks only when it would start the queue, with the tool\'s own tests, and never publishes by asking', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+		click = source.slice( source.indexOf( 'dlg.startButton.on( \'click\', function () {' ),
+			source.indexOf( 'dlg.publishSelectedButton = new OO.ui.ButtonWidget' ) );
+	assert.ok( /var lonely = paused \? publishGuardFor\( jobs, eligibleSoon, needsDescription \) : null;/
+		.test( click ), 'the queue\'s readiness test and the summary\'s description test, only at a start' );
+	var at = click.indexOf( 'askAboutLonelyFile( lonely );' );
+	assert.ok( at !== -1 && /askAboutLonelyFile\( lonely \);\n\t\t\t\treturn;/.test( click ) &&
+		click.indexOf( 'startOrPause();' ) > at, 'it asks and returns, and starts only after' );
+	assert.ok( click.indexOf( 'reportWhyNothingGoes();' ) < at,
+		'after the report of why nothing can go, which is the case of no file ready' );
+	assert.ok( click.indexOf( 'dlg.publishSelectedButton.emit' ) < at,
+		'ticked files are published by name and are not asked about' );
+	var panel = source.slice( source.indexOf( 'var guardText = new OO.ui.MessageWidget' ),
+		source.indexOf( 'dlg.copyPanel.chooseTicked();\n\t\t} );' ) + 40 );
+	assert.ok( /label: 'Copy its fields to the others'/.test( panel ) &&
+		/label: 'Publish that one'/.test( panel ) && /label: 'Cancel'/.test( panel ) );
+	var copy = panel.slice( panel.indexOf( 'guardCopy.on(' ) );
+	assert.ok( !/startOrPause|pump\(/.test( copy ), 'copying does not publish' );
+	assert.ok( /copyDownFrom\( found\.source \);\n\t\t\tdlg\.copyPanel\.chooseTicked\(\);/.test( copy ),
+		'the existing panel, on that file, onto the others' );
+	var publish = panel.slice( panel.indexOf( 'guardPublish.on(' ), panel.indexOf( 'guardCopy.on(' ) );
+	assert.ok( /startOrPause\(\)/.test( publish ), 'Publish that one publishes as before' );
+	assert.ok( !/OO\.ui\.confirm|MessageDialog/.test( panel ), 'inside the dialog, not behind it' );
+	assert.ok( /dlg\.\$stickyPanels\.append\( dlg\.\$guard \)/.test( source ) &&
+		!/dlg\.\$guard,\n\t\t\tdlg\.\$rename,/.test( source ),
+	'pinned under the bar that Publish is in, not in the flow of the page below it' );
+} );
+
+
+/* -------------------------------------------------------------- your languages */
+
+t( 'days are counted between YYYY-MM-DD strings and nothing else', function () {
+	assert.strictEqual( lib.dayOf( new Date( Date.UTC( 2026, 11, 20, 23, 59 ) ) ), '2026-12-20' );
+	assert.strictEqual( lib.daysBetween( '2026-08-22', '2026-12-20' ), 120 );
+	assert.strictEqual( lib.daysBetween( '2026-12-20', '2026-12-20' ), 0 );
+	assert.strictEqual( lib.daysBetween( '2026-12-21', '2026-12-20' ), -1 );
+	assert.strictEqual( lib.daysBetween( '2025-12-31', '2026-01-01' ), 1, 'across a year' );
+	assert.ok( isNaN( lib.daysBetween( 'yesterday', '2026-12-20' ) ) );
+	assert.ok( isNaN( lib.daysBetween( undefined, '2026-12-20' ) ) );
+} );
+
+t( 'a list of languages typed by hand is read as codes, each once, and what is not one is named', function () {
+	assert.deepStrictEqual( lib.parseLanguageList( 'ES, fr;  pt-br es\nde' ),
+		{ codes: [ 'es', 'fr', 'pt-br', 'de' ], rejected: [] } );
+	assert.deepStrictEqual( lib.parseLanguageList( 'en, e, english, 12' ),
+		{ codes: [ 'en' ], rejected: [ 'e', 'english', '12' ] }, 'by shape' );
+	assert.deepStrictEqual( lib.parseLanguageList( 'en, xx, es', { en: 'English', es: 'español' } ),
+		{ codes: [ 'en', 'es' ], rejected: [ 'xx' ] }, 'and by the list Commons has' );
+	assert.deepStrictEqual( lib.parseLanguageList( [ 'fr', 'FR', 7, null ] ),
+		{ codes: [ 'fr' ], rejected: [ '7', 'null' ] }, 'a stored list with rubbish in it' );
+	assert.deepStrictEqual( lib.parseLanguageList( '' ), { codes: [], rejected: [] } );
+	assert.deepStrictEqual( lib.parseLanguageList( undefined ), { codes: [], rejected: [] } );
+} );
+
+t( 'a language unused for 120 days is forgotten, a pinned one is not remembered at all, and twelve are kept', function () {
+	var today = '2026-12-20';
+	assert.deepStrictEqual( lib.liveLanguages( { es: '2026-08-22', fr: '2026-08-21' }, [], today ),
+		{ es: '2026-08-22' }, 'the 120th day stays and the 121st goes' );
+	assert.deepStrictEqual( lib.liveLanguages( { es: today, fr: today }, [ 'fr' ], today ),
+		{ es: today }, 'a pinned one is the user\'s own, not a memory' );
+	assert.deepStrictEqual( lib.liveLanguages( { es: '2027-01-01', de: 'x', it: today }, [], today ),
+		{ it: today }, 'a day in the future and a day that is not one are not trusted' );
+	var many = {};
+	[ 'aa', 'ab', 'ac', 'ad', 'ae', 'af', 'ag', 'ah', 'ai', 'aj', 'ak', 'al', 'am', 'an' ]
+		.forEach( function ( code, i ) {
+			many[ code ] = '2026-12-' + ( '0' + ( 1 + i ) ).slice( -2 );
+		} );
+	var kept = Object.keys( lib.liveLanguages( many, [], today ) );
+	assert.strictEqual( kept.length, 12 );
+	assert.ok( kept.indexOf( 'an' ) !== -1 && kept.indexOf( 'aa' ) === -1 && kept.indexOf( 'ab' ) === -1,
+		'the two least recent went' );
+	assert.deepStrictEqual( lib.liveLanguages( null, null, today ), {} );
+} );
+
+t( 'using a language writes its day, and writes nothing when nothing was learned', function () {
+	var today = '2026-12-20',
+		first = lib.rememberLanguage( {}, 'ES', [], today );
+	assert.deepStrictEqual( first, { es: today } );
+	assert.strictEqual( lib.rememberLanguage( first, 'es', [], today ), first,
+		'the same code on the same day is the same object, so no edit is made' );
+	assert.deepStrictEqual( lib.rememberLanguage( first, 'es', [], '2026-12-21' ), { es: '2026-12-21' },
+		'a new day is learned' );
+	var old = { es: '2026-01-01', fr: today };
+	assert.deepStrictEqual( lib.rememberLanguage( old, 'fr', [], today ), { fr: today },
+		'what was forgotten goes when something is written' );
+	assert.strictEqual( lib.rememberLanguage( first, 'xyz!', [], today ), first, 'not a code' );
+	assert.strictEqual( lib.rememberLanguage( first, '', [], today ), first );
+	assert.strictEqual( lib.rememberLanguage( first, 'fr', [ 'fr' ], today ), first, 'pinned: nothing to remember' );
+	assert.deepStrictEqual( lib.rememberLanguage( undefined, 'fr', undefined, today ), { fr: today } );
+	assert.strictEqual( lib.rememberLanguage( { fr: today, es: today }, 'es', [], today ).es, today );
+} );
+
+t( 'your languages are pinned, then the interface and the preset, then the ones used lately', function () {
+	var today = '2026-12-20',
+		yours = lib.yourLanguages( { pinned: [ 'pt', 'es' ], ui: 'en', preset: 'es',
+			recent: { fr: '2026-12-01', de: '2026-12-19', en: '2026-12-10', ca: '2026-01-01' },
+			today: today } );
+	assert.deepStrictEqual( yours.mine, [ 'pt', 'es', 'en', 'de', 'fr' ],
+		'each once, a forgotten one gone, the newest use first' );
+	assert.deepStrictEqual( yours.starters, [], 'five of them are the person\'s, which is enough' );
+	var known = lib.yourLanguages( { ui: 'en', preset: 'xx', recent: { yy: today }, today: today,
+		known: { en: 'English' } } );
+	assert.deepStrictEqual( known.mine, [ 'en' ], 'a language Commons has not is not offered' );
+	assert.deepStrictEqual( lib.yourLanguages( { today: today } ).mine, [] );
+} );
+
+t( 'the starter set is offered while fewer than three languages are the person\'s, and not after', function () {
+	var today = '2026-12-20',
+		starters = lib.STARTER_LANGUAGES;
+	assert.deepStrictEqual( starters, [ 'en', 'es', 'fr', 'de', 'it', 'pt', 'nl', 'pl', 'ru', 'uk',
+		'ar', 'zh', 'ja', 'ko', 'hi', 'id', 'tr', 'sv', 'ca', 'cs' ], 'the twenty of the request' );
+	assert.deepStrictEqual( lib.yourLanguages( { ui: 'es', today: today } ).starters,
+		starters.filter( function ( code ) {
+			return code !== 'es';
+		} ), 'a new user: the starters, without the language already first' );
+	assert.strictEqual( lib.yourLanguages( { pinned: [ 'fr' ], recent: { de: today }, ui: 'en',
+		today: today } ).starters.length, 17, 'two of their own: still the starters, minus what is above' );
+	assert.deepStrictEqual( lib.yourLanguages( { pinned: [ 'fr' ], recent: { de: today, it: today },
+		ui: 'en', today: today } ).starters, [], 'three of their own: none' );
+	assert.deepStrictEqual( lib.yourLanguages( { recent: { de: today, it: today, pt: today },
+		today: today } ).starters, [], 'remembered count as much as pinned' );
+	assert.strictEqual( lib.yourLanguages( { recent: { de: today, it: '2026-01-01', pt: '2026-01-01' },
+		today: today } ).starters.length, 19, 'a forgotten one is not counted' );
+	assert.strictEqual( lib.yourLanguages( { ui: 'en', preset: 'fr', today: today } ).starters.length, 18,
+		'the interface and the preset are guesses, not the person\'s list' );
+	assert.deepStrictEqual( lib.yourLanguages( { today: today, known: { en: 1, fr: 1 } } ).starters,
+		[ 'en', 'fr' ], 'only what Commons has' );
+} );
+
+t( 'the language menu puts the person\'s languages first and then the whole list, once each', function () {
+	function label( code ) {
+		return code + '!';
+	}
+	var rest = [ 'aa', 'ab', 'es', 'ace', 'ady', 'af', 'ak', 'am', 'an', 'ang', 'ar', 'arc', 'arz',
+			'as', 'ast', 'av', 'ay' ],
+		menu = lib.languageMenuEntries( { mine: [ 'es', 'fr' ], starters: [ 'en', 'es' ] }, rest, label, 15 );
+	assert.deepStrictEqual( menu.slice( 0, 7 ), [ { section: 'Your languages' },
+		{ data: 'es', label: 'es!' }, { data: 'fr', label: 'fr!' },
+		{ section: 'Common languages' }, { data: 'en', label: 'en!' },
+		{ section: 'All languages' }, { data: 'aa', label: 'aa!' } ],
+	'the person\'s first, the starters under them without repeating one, the rest after a heading' );
+	assert.strictEqual( menu.filter( function ( entry ) {
+		return entry.data === 'es';
+	} ).length, 1, 'es once, though it is in three of the lists' );
+	assert.strictEqual( menu.filter( function ( entry ) {
+		return entry.data;
+	} ).length, 3 + 15, 'the ordinary list is as long as it was, fifteen' );
+	assert.deepStrictEqual( lib.languageMenuEntries( { mine: [], starters: [] }, rest, label, 3 ),
+		[ { data: 'aa', label: 'aa!' }, { data: 'ab', label: 'ab!' }, { data: 'es', label: 'es!' } ],
+		'with nothing of their own, the list as before and no headings' );
+	assert.deepStrictEqual( lib.languageMenuEntries( { mine: [ 'zz' ], starters: [] }, [], label, 15 ),
+		[ { section: 'Your languages' }, { data: 'zz', label: 'zz!' } ], 'and no empty heading' );
+} );
+
+t( 'the language box lists the person\'s languages when nothing is typed, and the matches as before when something is', function () {
+	var h = languageBoxHarness( { en: 'English', es: 'español', fr: 'français', de: 'Deutsch',
+			ace: 'Acehnese', af: 'Afrikaans' } ),
+		box = h.box( 'en' );
+	h.state.yours = { mine: [ 'fr', 'en' ], starters: [] };
+	box.fire( 'focus' );
+	assert.deepStrictEqual( h.state.menu.slice( 0, 4 ), [ { section: 'Your languages' },
+		{ data: 'fr', label: 'fr (français)' }, { data: 'en', label: 'en (English)' },
+		{ section: 'All languages' } ], 'a box clicked into, the codes of the person' );
+	assert.strictEqual( box.options[ 0 ], 'fr', 'the first thing offered' );
+	h.state.menu = null;
+	box.type( 'a' );
+	assert.strictEqual( h.state.menu, null, 'typing is the search it always was' );
+	assert.deepStrictEqual( box.options.slice( 0, 2 ), [ 'ace', 'af' ] );
+} );
+
+t( 'a language is remembered when the person picks one, and when a file with it is published', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+		row = source.slice( source.indexOf( 'lang: makeLanguageInput( item.lang, function' ),
+			source.indexOf( 'text: new OO.ui.MultilineTextInputWidget', source.indexOf( 'lang: makeLanguageInput( item.lang, function' ) ) );
+	assert.ok( /picked && code && !languageProblem\( code, knownLanguages \) &&\s+!languageTemplateProblem\( code \)/
+		.test( row ) && /usedLanguages\( \[ code \] \)/.test( row ),
+	'picked, a real language, one with a template' );
+	var blur = source.slice( source.indexOf( 'var picked = input.touched;' ),
+		source.indexOf( 'suggest();\n\t\treturn input;' ) );
+	assert.ok( /onSettle\( input\.getValue\(\), picked \)/.test( blur ), 'told whether it was typed or picked' );
+	var published = source.slice( source.indexOf( 'function rememberPublished( job ) {' ),
+		source.indexOf( 'Save the licence list, and put it back' ) );
+	assert.ok( /descriptionList\( job\.meta \)\.filter\( function \( item \) \{\s+return item\.text && item\.text\.trim\(\);/
+		.test( published ), 'a language written in, not an empty box' );
+	var done = source.slice( source.indexOf( 'function setState( job, state ) {' ),
+		source.indexOf( 'queueStructured( job );', source.indexOf( 'function setState( job, state ) {' ) ) );
+	assert.ok( /state === STATES\.DONE[\s\S]*rememberPublished\( job \);/.test( done ),
+		'when the file lands' );
+	assert.ok( /settingsUnread/.test( published ) && /saveRecentSoon/.test( published ),
+		'nothing is written over a settings page that could not be read, and not at once' );
+	var save = source.slice( source.indexOf( 'var RECENT_SAVE_MS' ),
+		source.indexOf( 'function usedLanguages' ) );
+	assert.ok( /RECENT_SAVE_MS = 300000/.test( save ) &&
+		/if \( recentTimer \|\| !settings \|\| settingsUnread \|\| !settingsAt\.rev \)/.test( save ),
+	'one edit of the public page for a burst of files, and only of a page that exists' );
+	assert.ok( /if \( !paused \) \{\s+saveRecentSoon\( RECENT_RETRY_MS \);\s+return;/.test( save ),
+		'not while the queue runs' );
+	assert.ok( /'Batch uploader settings', true \)/.test( save ),
+		'written as the tool\'s own, so that a conflict does not mark the page stale' );
+} );
+
+t( 'the settings page keeps your languages, the recent ones, the categories and the buttons, and checks them', function () {
+	var s = lib.parseSettings( JSON.stringify( {
+		yourLanguages: [ 'ES', 'xx yy', 'fr', 'fr', 7 ],
+		recentLanguages: { de: '2026-12-01', nope: 'x', 'e': '2026-12-01', 'pt-br': '2026-11-30' },
+		rememberCategories: false,
+		recentCategories: [ { name: 'Rivers', day: '2026-12-01' }, { name: '', day: '2026-12-01' },
+			{ name: 'Lakes', day: 'soon' }, 'Hills', null ],
+		templateButtons: [ '{{Personality rights}}', 'plain text', '{{A}}{{B}}', '{{Personality rights}}', 4 ]
+	} ) );
+	assert.deepStrictEqual( s.yourLanguages, [ 'es', 'fr' ], 'by shape; Commons\' list is asked later' );
+	assert.deepStrictEqual( s.recentLanguages, { de: '2026-12-01', 'pt-br': '2026-11-30' } );
+	assert.strictEqual( s.rememberCategories, false );
+	assert.deepStrictEqual( s.recentCategories, [ { name: 'Rivers', day: '2026-12-01' } ] );
+	assert.deepStrictEqual( s.templateButtons, [ '{{Personality rights}}' ] );
+	var d = lib.parseSettings( '{}' ),
+		other = lib.parseSettings( 'broken' );
+	assert.deepStrictEqual( [ d.yourLanguages, d.recentLanguages, d.recentCategories, d.templateButtons,
+		d.rememberCategories ], [ [], {}, [], [], true ], 'the defaults, categories remembered' );
+	d.recentCategories.push( { name: 'x', day: 'y' } );
+	d.yourLanguages.push( 'en' );
+	d.recentLanguages.en = '2026-12-01';
+	d.templateButtons.push( '{{X}}' );
+	assert.deepStrictEqual( [ other.yourLanguages, other.recentLanguages, other.recentCategories,
+		other.templateButtons ], [ [], {}, [], [] ], 'and what one caller changes is not the next one\'s default' );
+	// Rubbish of the wrong kind is no reason for an error.
+	var odd = lib.parseSettings( JSON.stringify( { yourLanguages: 'en', recentLanguages: [ 'en' ],
+		recentCategories: 'Rivers', templateButtons: '{{A}}' } ) );
+	assert.deepStrictEqual( [ odd.yourLanguages, odd.recentLanguages, odd.recentCategories,
+		odd.templateButtons ], [ [], {}, [], [] ] );
+	// JSON-safe: what is written is what is read.
+	assert.deepStrictEqual( lib.parseSettings( JSON.stringify( s ) ).recentCategories, s.recentCategories );
+} );
+
+t( 'Settings has a Your languages field in the Presets section, checked against the language list', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+		presets = source.slice( source.indexOf( "label: 'Presets'," ), source.indexOf( "label: 'Licences'," ) );
+	assert.ok( /settingField\( yourLangsInput, \{\s+label: 'Your languages'/.test( presets ) );
+	assert.ok( /settings\.yourLanguages = parseLanguageList\( yourLangsInput\.getValue\(\),\s+knownLanguages \)\.codes;/
+		.test( source ), 'read through the list Commons has, once it is here' );
+	assert.ok( /yourLangsInput\.setValue\( \( settings\.yourLanguages \|\| \[\] \)\.join\( ', ' \) \)/.test( source ),
+		'and shown again when the form is filled' );
+} );
+
+/* ------------------------------------------------------ categories and buttons */
+
+t( 'a published file puts its categories first in the list of recent ones, newest first, capped, forgotten after 90 days', function () {
+	var today = '2026-12-20',
+		first = lib.rememberCategories( [], [ 'Rivers', 'Lakes_of_Quebec' ], today );
+	assert.deepStrictEqual( first, [ { name: 'Rivers', day: today },
+		{ name: 'Lakes of Quebec', day: today } ] );
+	var next = lib.rememberCategories( first, [ 'Hills', 'lakes of Quebec' ], '2026-12-21' );
+	assert.deepStrictEqual( next, [ { name: 'Hills', day: '2026-12-21' },
+		{ name: 'lakes of Quebec', day: '2026-12-21' }, { name: 'Rivers', day: today } ],
+	'a name used again moves to the front with the new day, spelled however it was written' );
+	assert.deepStrictEqual( lib.liveCategories( [ { name: 'Old', day: '2026-09-21' },
+		{ name: 'Older', day: '2026-09-20' }, { name: 'Soon', day: '2027-01-01' } ], today ),
+	[ { name: 'Old', day: '2026-09-21' } ], 'the 90th day stays, the 91st goes, a future one is not trusted' );
+	var many = [];
+	for ( var i = 0; i < 60; i++ ) {
+		many.push( 'Cat ' + i );
+	}
+	var capped = lib.rememberCategories( [], many, today );
+	assert.strictEqual( capped.length, 40 );
+	assert.strictEqual( capped[ 0 ].name, 'Cat 0', 'the file\'s own order' );
+	assert.deepStrictEqual( lib.rememberCategories( undefined, [ '', null, 7, 'Real' ], today ),
+		[ { name: 'Real', day: today } ] );
+	assert.deepStrictEqual( lib.rememberCategories( first, 'Rivers', today ), first.slice(),
+		'a list that is not a list adds nothing, and what was there stays' );
+	assert.strictEqual( lib.sameCategories( first, first.slice().reverse() ), true,
+		'the same names and days in another order is nothing learned' );
+	assert.strictEqual( lib.sameCategories( first, [ first[ 0 ] ] ), false );
+	assert.strictEqual( lib.sameCategories( first, [ { name: 'Rivers', day: '2026-12-21' }, first[ 1 ] ] ), false );
+} );
+
+t( 'the strip offers the remembered categories after the batch\'s own, with no name twice', function () {
+	var today = '2026-12-20',
+		recent = [ { name: 'Rivers', day: today }, { name: 'Lakes of Quebec', day: today },
+			{ name: 'Hills', day: today }, { name: 'Dunes', day: '2026-01-01' } ];
+	assert.deepStrictEqual( lib.rememberedOffers( recent, [ 'Lakes_of_Quebec' ], 12, today ),
+		[ 'Rivers', 'Hills' ], 'the queue\'s own is not repeated, in any spelling, and a forgotten one is gone' );
+	assert.deepStrictEqual( lib.rememberedOffers( recent, [], 1, today ), [ 'Rivers' ], 'to the limit' );
+	assert.deepStrictEqual( lib.rememberedOffers( null, null, 12, today ), [] );
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+		refresh = source.slice( source.indexOf( 'function refreshCategoriesUsed' ),
+			source.indexOf( 'catsUsedCount = categoryCounts( jobs );' ) );
+	assert.ok( /settings\.reuseCategories !== false &&\s+settings\.rememberCategories !== false/.test( refresh ),
+		'under the strip\'s switch, and its own, on unless it was switched off' );
+	assert.ok( /rememberedOffers\( settings\.recentCategories, batchCategories\( jobs \),/.test( refresh ),
+		'asked of the whole queue and not of the twelve shown' );
+	assert.ok( /catsUsedList\.push\( name \)/.test( refresh ), 'after the queue\'s' );
+	var render = source.slice( source.indexOf( 'Row.prototype.renderCategoriesUsed' ),
+		source.indexOf( 'Row.prototype.renderTemplateButtons' ) );
+	assert.ok( /toggleClass\( 'cbu-cat-old', !!catsOld\[ key \] \)/.test( render ), 'marked' );
+	assert.ok( /From an earlier batch/.test( render ), 'and said so to a pointer' );
+	assert.ok( /\.cbu-cat-old\{border-style:dashed\}/.test( source ) );
+} );
+
+t( 'a published file remembers its categories only while the setting is on, and Forget clears the list', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+		published = source.slice( source.indexOf( 'function rememberPublished( job ) {' ),
+			source.indexOf( 'Save the licence list, and put it back' ) );
+	assert.ok( /settings\.rememberCategories !== false && Array\.isArray\( job\.meta\.categories \)/.test( published ) );
+	assert.ok( /sameCategories\( next, settings\.recentCategories \)/.test( published ),
+		'a changed order alone is not an edit of the public page' );
+	assert.ok( /forgetCats\.on\( 'click', function \(\) \{\s+settings\.recentCategories = \[\];/.test( source ),
+		'Forget' );
+	var form = source.slice( source.indexOf( "settingField( rememberCats, {" ),
+		source.indexOf( "settingField( showNearby, {" ) );
+	assert.ok( /Categories from earlier batches/.test( form ) && /which is public/.test( form ),
+		'under the strip\'s own switch, and it says where they are kept' );
+	assert.ok( /rememberCats\.setSelected\( settings\.rememberCategories !== false \)/.test( source ) &&
+		/settings\.rememberCategories = rememberCats\.isSelected\(\)/.test( source ) );
+} );
+
+t( 'a template button is a template call on one line, labelled with the template\'s name', function () {
+	assert.strictEqual( lib.templateSnippet( ' {{Personality rights}} ' ), '{{Personality rights}}' );
+	assert.strictEqual( lib.templateSnippet( '{{Information field|name=Wikidata|value={{Q|1}}}}' ),
+		'{{Information field|name=Wikidata|value={{Q|1}}}}', 'a call inside a call' );
+	[ 'Personality rights', '{{Personality rights', 'Personality rights}}', '{{}}', '{{ }}', '{{|x}}',
+		'{{A}}{{B}}', '{{A}} text', 'text {{A}}', '{{{A}}}', '{{A|{{B}}', '{{A}}}}', '}}A{{',
+		'{{#if:x|y}}', '{{A\nB}}', '', '   ', null, 7, '{{' + new Array( 400 ).join( 'x' ) + '}}' ]
+		.forEach( function ( bad ) {
+			assert.strictEqual( lib.templateSnippet( bad ), '', 'not one: ' + JSON.stringify( bad ) );
+		} );
+	assert.strictEqual( lib.templateButtonLabel( '{{Personality rights}}' ), 'Personality rights' );
+	assert.strictEqual( lib.templateButtonLabel( '{{ Template:Personality_rights |consent=yes}}' ), 'Personality rights',
+		'the name, and not what is passed to it' );
+	assert.strictEqual( lib.templateButtonLabel( '{{Panorama|a|b}}' ), 'Panorama' );
+	assert.deepStrictEqual( lib.parseTemplateButtons( '{{A}}\r\n\r\nnot one\n{{A}}\n{{B|x=1}}' ),
+		{ snippets: [ '{{A}}', '{{B|x=1}}' ], rejected: [ 'not one' ] }, 'one per line, each once' );
+	var long = [];
+	for ( var i = 0; i < 20; i++ ) {
+		long.push( '{{T' + i + '}}' );
+	}
+	assert.strictEqual( lib.parseTemplateButtons( long.join( '\n' ) ).snippets.length, 12, 'twelve buttons at most' );
+	assert.deepStrictEqual( lib.parseTemplateButtons( [ '{{A}}', 4, null, '{{B}}' ] ),
+		{ snippets: [ '{{A}}', '{{B}}' ], rejected: [] }, 'a stored list with rubbish in it' );
+	assert.deepStrictEqual( lib.parseTemplateButtons( undefined ), { snippets: [], rejected: [] } );
+} );
+
+t( 'a template button holds no comment, substitution, category, signature or tag that changes the page around it', function () {
+	// Found in review on 20 December 2026. Balanced braces passed all of these.
+	[ '{{x|<!--}}', '{{x|a-->}}', '{{subst:Foo}}', '{{ SUBST : Foo}}', '{{safesubst:Foo}}', '{{msgnw:Foo}}',
+		'{{x|[[Category:Evil]]}}', '{{x|[[ file :A.jpg]]}}', '{{x|~~~~}}', '{{x|<noinclude>}}',
+		'{{x|<ref>a</ref>}}', '{{x|{{subst:Y}}}}', '{{x|</onlyinclude>}}', '{{x|<nowiki/>}}' ]
+		.forEach( function ( bad ) {
+			assert.strictEqual( lib.templateSnippet( bad ), '', 'not allowed: ' + bad );
+		} );
+	assert.strictEqual( lib.templateSnippet( '{{x|[[:Category:Rivers]]}}' ), '{{x|[[:Category:Rivers]]}}',
+		'a link to a category is not a category' );
+	assert.strictEqual( lib.templateSnippet( '{{Information field|name=Wikidata|value={{Q|1}}}}' ),
+		'{{Information field|name=Wikidata|value={{Q|1}}}}', 'a nested call is what a button is for' );
+} );
+
+t( 'the settings page keeps a day only as a string, and a category name of a sane length', function () {
+	var s = lib.parseSettings( JSON.stringify( {
+		recentLanguages: { de: [ '2026-12-01' ], fr: '2026-12-01' },
+		recentCategories: [ { name: 'Rivers', day: [ '2026-12-01' ] },
+			{ name: new Array( 300 ).join( 'x' ), day: '2026-12-01' },
+			{ name: 'Lakes', day: '2026-12-02' } ]
+	} ) );
+	assert.deepStrictEqual( s.recentLanguages, { fr: '2026-12-01' }, 'THE BUG: an array passed for a day' );
+	assert.deepStrictEqual( s.recentCategories, [ { name: 'Lakes', day: '2026-12-02' } ] );
+} );
+
+t( 'the question before publishing is closed by every press, and its ticks are put back when the copy panel closes', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+		press = source.slice( source.indexOf( 'dlg.startButton.on( \'click\', function () {' ),
+			source.indexOf( 'dlg.publishSelectedButton = new OO.ui.ButtonWidget' ) );
+	assert.ok( /click', function \(\) \{\s+\/\/[^\n]*\n(?:\s+\/\/[^\n]*\n)*\s+closeGuard\(\);/.test( press ),
+		'the first thing a press does' );
+	var copy = source.slice( source.indexOf( 'guardCopy.on(' ),
+		source.indexOf( 'dlg.copyPanel.chooseTicked();\n\t\t} );' ) );
+	assert.ok( /var wasTicked = dlg\.copyPanel\.whenClosed && dlg\.copyPanel\.ticksBefore \|\|\s+jobs\.filter/.test( copy ) && /dlg\.copyPanel\.whenClosed = function/.test( copy ) &&
+		/setSelected\( wasTicked\.indexOf\( job \) !== -1 \)/.test( copy ),
+	'what was ticked before is ticked again when the panel closes' );
+	assert.ok( copy.indexOf( 'dlg.copyPanel.whenClosed' ) < copy.indexOf( 'copyDownFrom( found.source )' ),
+		'set before the panel opens' );
+	var toggle = source.slice( source.indexOf( 'CopyPanel.prototype.toggle = function' ),
+		source.indexOf( 'CopyPanel.prototype.chooseTicked' ) );
+	assert.ok( /this\.down = null;\s+[^]*?var closed = this\.whenClosed;\s+this\.whenClosed = null;\s+if \( closed \) \{\s+closed\(\);/
+		.test( toggle ), 'run once, by Copy and by Cancel alike' );
+} );
+
+t( 'the language box does not offer, at the top, a code Commons has no template for', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+		offer = source.slice( source.indexOf( 'function languageOffer() {' ),
+			source.indexOf( 'Give the language box its menu' ) );
+	assert.ok( /templateExistsCache\[ templateKey\( code \) \] !== false/.test( offer ) &&
+		/mine: offer\.mine\.filter\( usable \)/.test( offer ) &&
+		/starters: offer\.starters\.filter\( usable \)/.test( offer ),
+	'the person\'s own codes and the starters pass the filter the alphabet does' );
+	var ask = source.slice( source.indexOf( 'askTimer = setTimeout( function () {' ),
+		source.indexOf( '}, 300 );', source.indexOf( 'askTimer = setTimeout( function () {' ) ) );
+	assert.ok( /ask\( offer\.mine\.concat\( offer\.starters, candidates\.slice\( 0, 50 \) \) \)/.test( ask ),
+		'and those codes are asked about, not only the first fifty of the alphabet' );
+} );
+
+t( 'a template goes into Other information on a line of its own, once', function () {
+	var snippet = '{{Personality rights}}';
+	assert.strictEqual( lib.withTemplateLine( '', snippet ), snippet );
+	assert.strictEqual( lib.withTemplateLine( undefined, snippet ), snippet );
+	assert.strictEqual( lib.withTemplateLine( '{{Panorama}}', snippet ), '{{Panorama}}\n' + snippet );
+	assert.strictEqual( lib.withTemplateLine( '{{Panorama}}\n\n', snippet ), '{{Panorama}}\n' + snippet,
+		'after the last line, not after a blank run' );
+	assert.strictEqual( lib.withTemplateLine( '  \n', snippet ), snippet, 'a field of blanks is empty' );
+	assert.strictEqual( lib.withTemplateLine( '{{Panorama}}\n' + snippet, snippet ),
+		'{{Panorama}}\n' + snippet, 'already there' );
+	assert.strictEqual( lib.withTemplateLine( 'see ' + snippet + ' too', snippet ),
+		'see ' + snippet + ' too', 'or inside other words' );
+} );
+
+t( 'the buttons are on every file, open Other information, and change it as typing does', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+		add = source.slice( source.indexOf( 'Row.prototype.addTemplate = function' ),
+			source.indexOf( 'Row.prototype.addCategory = function' ) );
+	assert.ok( /if \( !this\.moreOpen \) \{\s+this\.setMoreOpen\( true \);/.test( add ),
+		'folded under More fields, the press unfolds it' );
+	assert.ok( /this\.fExtra\.setValue\( next \)/.test( add ) && /withTemplateLine\( this\.fExtra\.getValue\(\), snippet \)/.test( add ),
+		'through the field, whose change saves the file' );
+	var draw = source.slice( source.indexOf( 'Row.prototype.renderTemplateButtons' ),
+		source.indexOf( 'Row.prototype.addTemplate' ) );
+	assert.ok( /this\.tplField\.toggle\( list\.length > 0 \)/.test( draw ) && /templateButtonLabel\( snippet \)/.test( draw ),
+		'none, no strip; each one labelled with the template' );
+	assert.ok( /if \( this\.tplDrawn === key \)/.test( draw ), 'drawn again only when the list changed' );
+	var form = source.slice( source.indexOf( 'this.fieldset = new OO.ui.FieldsetLayout' ),
+		source.indexOf( 'this.moreFields = new OO.ui.FieldsetLayout' ) );
+	assert.ok( /this\.depictsField,\s+this\.tplField,/.test( form ), 'in the part of the form that is never folded' );
+	var more = source.slice( source.indexOf( 'this.moreFields = new OO.ui.FieldsetLayout' ),
+		source.indexOf( 'this.paramFields = new' ) );
+	assert.ok( !/tplField/.test( more ) && /label: 'Other information'/.test( more ),
+		'and Other information stays where it was' );
+	var apply = source.slice( source.indexOf( 'Row.prototype.applyVisibility = function' ),
+		source.indexOf( 'Row.prototype.refreshPresetTag' ) );
+	assert.ok( /this\.renderTemplateButtons\(\);/.test( apply ), 'a change in Settings reaches the open rows' );
+	var settingsForm = source.slice( source.indexOf( "settingField( templateButtonsInput, {" ),
+		source.indexOf( "settingField( showNearby, {" ) );
+	assert.ok( /label: 'Template buttons'/.test( settingsForm ) && /\{\{Personality rights\}\}/.test( settingsForm ) );
+	assert.ok( /templateButtonsInput\.\$input\.on\( 'blur'/.test( source ), 'what was left out is said when the box is left' );
+} );
+
 ( function runLater() {
 	var next = later.shift();
 	if ( !next ) {
@@ -32661,4 +33394,167 @@ ta( 'a preview that was not ready yet is asked again at the next poll', function
 		assert.strictEqual( state.thumb, preview );
 		assert.ok( previews >= 2, 'asked again after the 404' );
 	} );
+} );
+
+
+t( 'a second Copy while the panel is still open puts back the first set of ticks, not the tool\'s', function () {
+	// Found by a verifier on 20 December 2026. The second Copy read as "what
+	// was ticked" what the first had ticked as the tool, and the person's own
+	// ticks were lost for good.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+		a = source.indexOf( 'guardCopy.on( \'click\', function () {' ),
+		b = source.indexOf( 'dlg.copyPanel.chooseTicked();\n\t\t} );', a ) + 'dlg.copyPanel.chooseTicked();\n\t\t} );'.length;
+	assert.ok( a !== -1 && b > a );
+	var jobsList = [ { id: 'a', source: 1 }, { id: 'b', source: 2 }, { id: 'c', source: 3 } ],
+		ticks = { a: true, b: false, c: true },
+		rows = {};
+	jobsList.forEach( function ( job ) {
+		rows[ job.id ] = { check: {
+			isSelected: function () { return ticks[ job.id ]; },
+			setSelected: function ( on ) { ticks[ job.id ] = on; } } };
+	} );
+	var found = { source: jobsList[ 0 ], others: [ jobsList[ 1 ] ] };
+	var handler, env = {
+		dlg: { copyPanel: { whenClosed: null, chooseTicked: function () {} } },
+		guardCopy: { on: function ( ev, fn ) { handler = fn; } }
+	};
+	new Function( 'env', 'jobs', 'rows', 'STATES', 'metaWritable', 'ticksAtOnce', 'asTool', 'copyDownFrom',
+		'var dlg = env.dlg, guardCopy = env.guardCopy, guardFound = null, closeGuard = function () {};\n' +
+		source.slice( a, b ) + '\nenv.ask = function ( f ) { guardFound = f; };' )(
+		env, jobsList, rows, { DONE: 'done' }, function () { return true; },
+		function ( fn ) { fn(); }, function ( fn ) { fn(); }, function () {} );
+	env.ask( found );
+	handler();
+	assert.deepStrictEqual( ticks, { a: false, b: true, c: false }, 'ticked by the tool' );
+	env.ask( found );
+	handler();
+	env.dlg.copyPanel.whenClosed();
+	assert.deepStrictEqual( ticks, { a: true, b: false, c: true },
+		'THE BUG: the tool\'s ticks were put back instead of the person\'s' );
+} );
+
+t( 'the Templates field is made before the fieldset that lists it', function () {
+	// Found by a verifier on 20 December 2026. It was listed about thirty
+	// lines before it was made, so building any form threw on the undefined.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+		made = source.indexOf( 'this.tplField = new OO.ui.FieldLayout(' ),
+		listed = source.indexOf( 'this.depictsField,\n\t\t\t\tthis.tplField,' ),
+		set = source.indexOf( 'this.fieldset = new OO.ui.FieldsetLayout(' );
+	assert.ok( made !== -1 && listed !== -1 && set !== -1 );
+	assert.ok( made < set && made < listed, 'made first' );
+	// Every field the fieldset lists is assigned before the fieldset line.
+	var list = source.slice( set, source.indexOf( '] }', set ) || set + 2000 ),
+		names = list.match( /this\.\w+Field\b/g ) || [];
+	names.forEach( function ( name ) {
+		var at = source.indexOf( name + ' = ' );
+		assert.ok( at !== -1 && at < set, name + ' is made before the fieldset' );
+	} );
+} );
+
+t( 'the question before publishing is pinned under the bar and has a name for a screen reader', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+		ask = source.slice( source.indexOf( 'function askAboutLonelyFile( found ) {' ),
+			source.indexOf( 'function closeGuard()' ) );
+	assert.ok( /dlg\.\$stickyPanels\.append\( dlg\.\$guard \)/.test( ask ),
+		'in the pinned panels, where the bar cannot cover it' );
+	assert.ok( /role: 'alertdialog'/.test( source ) && /'aria-label': 'Publish check'/.test( source ) );
+} );
+
+t( 'a template button cannot add a category or a file by an escape, an entity or a magic word', function () {
+	[ '{{x|[[Cat&#101;gory:Foo]]}}', '{{x|[[&#67;ategory:Foo]]}}', '{{x|[[Category%3AFoo]]}}',
+		'{{x|[[_Category:Foo]]}}', '{{x|[[Category&colon;Foo]]}}', '{{x|[[Category:Foo]]}}',
+		'{{x|[[File:A.jpg]]}}', '{{x|[[Image:A.jpg]]}}', '{{x|[[Media:A.jpg]]}}', '{{x|[[w:Foo]]}}',
+		'{{x|<imagemap>}}', '{{x|<templatedata>}}', '{{x|<syntaxhighlight>}}', '{{x|<source>}}',
+		'{{x|<categorytree>}}', '{{x|__HIDDENCAT__}}', '{{x|__NOINDEX__}}', '{{DEFAULTSORT:q}}',
+		'{{x|{{raw:Y}}}}', '{{x|{{msg:Y}}}}', '{{x|<script>}}', '{{x|<style>}}', '{{x|<gallery>}}',
+		'{{x|<pre>}}', '{{x|<templatestyles>}}' ]
+		.forEach( function ( bad ) {
+			assert.strictEqual( lib.templateSnippet( bad ), '', 'not allowed: ' + bad );
+		} );
+	assert.strictEqual( lib.templateSnippet( '{{x|[[Some page|text]]}}' ), '{{x|[[Some page|text]]}}',
+		'a plain link is fine' );
+	assert.strictEqual( lib.templateSnippet( '{{x|[[:File:A.jpg]]}}' ), '{{x|[[:File:A.jpg]]}}',
+		'a link to a file is not the file' );
+} );
+
+t( 'a remembered category name is kept up to 255 characters and not beyond', function () {
+	function parsed( n ) {
+		return lib.parseSettings( JSON.stringify( { recentCategories: [
+			{ name: new Array( n + 1 ).join( 'x' ), day: '2026-12-01' } ] } ) ).recentCategories.length;
+	}
+	assert.strictEqual( parsed( 255 ), 1 );
+	assert.strictEqual( parsed( 256 ), 0 );
+} );
+
+t( 'what the tool learnt is written soon after the queue goes quiet, and not while it runs', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+		a = source.indexOf( 'var RECENT_SAVE_MS' ),
+		b = source.indexOf( '\t/**\n\t * Note the languages of a description' );
+	assert.ok( a !== -1 && b > a );
+	var timers = [], writes = 0, ids = 0;
+	var state = { paused: false, rev: 5, unread: false };
+	var env = new Function( 'state', 'timers', 'writes', [
+		'var settings = {}, writeOwnPage, logEvent = function () {};',
+		'var paused = false, settingsUnread = false, settingsAt = { rev: 5 };',
+		'function setTimeout( fn, ms ) { timers.push( { fn: fn, ms: ms, live: true } ); return timers.length; }',
+		'function clearTimeout( id ) { if ( id ) { timers[ id - 1 ].live = false; } }',
+		'writeOwnPage = function () { writes.n++; return Promise.resolve(); };',
+		source.slice( a, b ),
+		'return { learn: saveRecentSoon, idle: recentIdle,',
+		'  set: function ( k, v ) { if ( k === "paused" ) { paused = v; } else if ( k === "rev" ) { settingsAt.rev = v; } } };'
+	].join( '\n' ) );
+	writes = { n: 0 };
+	var h = env.call( {}, state, timers, writes );
+	function live() {
+		return timers.filter( function ( t ) { return t.live; } );
+	}
+	function fire() {
+		var t = live()[ 0 ];
+		t.live = false;
+		t.fn();
+	}
+	h.set( 'paused', false );
+	h.learn();
+	assert.deepStrictEqual( live().map( function ( t ) { return t.ms; } ), [ 300000 ] );
+	fire();
+	assert.strictEqual( writes.n, 0, 'not while the queue runs' );
+	assert.deepStrictEqual( live().map( function ( t ) { return t.ms; } ), [ 60000 ],
+		'and asked again a minute later, not at once' );
+	h.set( 'paused', true );
+	h.idle();
+	assert.deepStrictEqual( live().map( function ( t ) { return t.ms; } ), [ 15000 ],
+		'THE BUG: a tab closed a few minutes after the last file lost what it learnt' );
+	fire();
+	assert.strictEqual( writes.n, 1, 'one write' );
+	h.idle();
+	assert.strictEqual( live().length, 0, 'nothing to write, nothing scheduled' );
+	h.set( 'rev', 0 );
+	h.learn();
+	assert.strictEqual( live().length, 0, 'no page, no write' );
+} );
+
+t( 'both boxes typed in say what was left out when they are left', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.ok( /yourLangsInput\.\$input\.on\( 'blur', reportLeftOutLanguages \)/.test( source ) &&
+		/templateButtonsInput\.\$input\.on\( 'blur', reportLeftOutTemplates \)/.test( source ) );
+	var copy = source.slice( source.indexOf( 'guardCopy.on(' ),
+		source.indexOf( 'dlg.copyPanel.chooseTicked();\n\t\t} );' ) ),
+		closed = copy.slice( copy.indexOf( 'dlg.copyPanel.whenClosed = function' ) );
+	assert.ok( /ticksAtOnce\( function \(\) \{\s+asTool\( function \(\) \{/.test( closed ),
+		'put back as the tool\'s own, so that the summary does not take it as a choice' );
+} );
+
+t( 'every place the queue goes quiet tells the settings writer', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.ok( /paused = true;\s+recentIdle\(\);\s+publishedSinceStart = false;/.test( source ),
+		'a batch that finished' );
+	assert.ok( /paused = !paused;\s+batchDone = null;\s+if \( paused \) \{\s+recentIdle\(\);/.test( source ),
+		'a pause by the person' );
+	assert.ok( /sessionLost = true;\s+paused = true;\s+recentIdle\(\);/.test( source ), 'a lost login' );
 } );

@@ -1502,6 +1502,51 @@
 	 * @param {Function} [onSettle] Called with the accepted code
 	 * @return {OO.ui.ComboBoxInputWidget}
 	 */
+	/**
+	 * The languages that are the user's, for the box that lists languages.
+	 *
+	 * @return {{mine: string[], starters: string[]}}
+	 */
+	function languageOffer() {
+		var offer = yourLanguages( {
+			pinned: settings && settings.yourLanguages,
+			recent: settings && settings.recentLanguages,
+			ui: uiLanguage(),
+			preset: presetLanguage( defaultPreset() ) || ( settings && settings.lang ) || '',
+			today: dayOf(),
+			known: knownLanguages
+		} );
+		// Found in review on 20 December 2026. Only the alphabetical list
+		// dropped a code Commons has no template for, so an interface variant
+		// such as de-formal headed "Your languages" and was then taken back
+		// when picked. Once Commons has said so, it is not offered.
+		function usable( code ) {
+			return templateExistsCache[ templateKey( code ) ] !== false;
+		}
+		return { mine: offer.mine.filter( usable ), starters: offer.starters.filter( usable ) };
+	}
+
+	/**
+	 * Give the language box its menu, with a heading over each group.
+	 *
+	 * OOUI's own setOptions() makes plain options only, so the items are made
+	 * here, the same way it makes them. Where this OOUI has no section item
+	 * the groups run on without headings and everything is still listed.
+	 *
+	 * @param {OO.ui.ComboBoxInputWidget} input
+	 * @param {Object[]} entries From languageMenuEntries()
+	 */
+	function setLanguageMenu( input, entries ) {
+		var Section = OO.ui.MenuSectionOptionWidget;
+		input.getMenu().clearItems().addItems( entries.filter( function ( entry ) {
+			return Section || !entry.section;
+		} ).map( function ( entry ) {
+			return entry.section ?
+				new Section( { label: entry.section } ) :
+				new OO.ui.MenuOptionWidget( { data: entry.data, label: entry.label } );
+		} ) );
+	}
+
 	function makeLanguageInput( initial, onSettle ) {
 		var input = new OO.ui.ComboBoxInputWidget( {
 			value: String( initial || '' ).toLowerCase(),
@@ -1703,10 +1748,25 @@
 				}
 			} );
 			var candidates = starts.concat( contains );
-			input.setOptions( candidates.slice( 0, 15 )
-				.map( function ( code ) {
-					return { data: code, label: code + ' (' + knownLanguages[ code ] + ')' };
-				} ) );
+			if ( !typed && knownLanguages ) {
+				// Nothing typed: the box is being opened to choose from, and
+				// what it listed was the first fifteen codes of the alphabet,
+				// ending at apc, for somebody who writes in two. Suggested by
+				// RoyZuo on the talk page, 20 December 2026. The person's own
+				// languages come first and the list below is the one it always
+				// was, so nothing is unreachable, and typing narrows it as before.
+				setLanguageMenu( input, languageMenuEntries( languageOffer(),
+					candidates.filter( function ( code ) {
+						return templateExistsCache[ templateKey( code ) ] !== false;
+					} ), function ( code ) {
+						return knownLanguages[ code ] ? code + ' (' + knownLanguages[ code ] + ')' : code;
+					}, 15 ) );
+			} else {
+				input.setOptions( candidates.slice( 0, 15 )
+					.map( function ( code ) {
+						return { data: code, label: code + ' (' + knownLanguages[ code ] + ')' };
+					} ) );
+			}
 			// What the menu shows is asked about once the typing pauses, with
 			// enough behind it to fill the places of the ones that go, in one
 			// request. Only for the box being typed in, so a form that draws
@@ -1714,7 +1774,10 @@
 			if ( input.editing ) {
 				clearTimeout( askTimer );
 				askTimer = setTimeout( function () {
-					ask( candidates.slice( 0, 50 ) );
+					// The person's own codes too, which the list above need not
+					// reach, so that one with no template is found out.
+					var offer = typed ? { mine: [], starters: [] } : languageOffer();
+					ask( offer.mine.concat( offer.starters, candidates.slice( 0, 50 ) ) );
 				}, 300 );
 			}
 		}
@@ -1854,9 +1917,12 @@
 					}
 				}
 			}
+			// Whether the person chose this code, typed or picked, and did not
+			// merely pass through the box. See usedLanguages().
+			var picked = input.touched;
 			input.restoreTo = '';
 			if ( onSettle ) {
-				onSettle( input.getValue() );
+				onSettle( input.getValue(), picked );
 			}
 		} );
 		suggest();
@@ -2104,6 +2170,118 @@
 		return job.state === STATES.NEW || job.state === STATES.STASHED ||
 			job.state === STATES.ERROR ||
 			( job.state === STATES.UPLOADING && !!prestashing[ job.id ] );
+	}
+
+	/**
+	 * Whether an element is one somebody is typing text into.
+	 *
+	 * Suggested by RoyZuo on the talk page, 20 December 2026: the first file
+	 * of a batch is opened for the description by the tool. That must never
+	 * take the caret out of a box, so what counts as a box is decided here and
+	 * not by the tag alone. The file picker and the tick boxes keep the focus
+	 * after they are pressed and are not somebody typing.
+	 *
+	 * @param {Object|null} el An element, or anything shaped like one
+	 * @return {boolean}
+	 */
+	function isTypingElement( el ) {
+		if ( !el ) {
+			return false;
+		}
+		if ( el.isContentEditable ) {
+			return true;
+		}
+		var tag = String( el.tagName || '' ).toUpperCase();
+		if ( tag === 'TEXTAREA' ) {
+			return true;
+		}
+		return tag === 'INPUT' && [ '', 'text', 'search', 'url', 'email', 'number', 'tel',
+			'password' ].indexOf( String( el.type || '' ).toLowerCase() ) !== -1;
+	}
+
+	/**
+	 * Which of the files just added is opened for its description, or null.
+	 *
+	 * Suggested by RoyZuo on the talk page, 20 December 2026: opening the first
+	 * file by hand is something that always has to be done, so the tool does
+	 * it. Only the first of the files still needing a description, so a Default
+	 * preset that describes every file opens none. And only when nothing is
+	 * open already, nothing is being typed into, and the row was not closed by
+	 * the user: all three mean somebody is in the middle of something.
+	 *
+	 * @param {Object[]} fresh The files this add created, in list order
+	 * @param {Object} [state] anyOpen: a row is open now. typing: a text box has
+	 *  the caret. closed: ids of rows the user closed. needs: the test of a file
+	 *  waiting for a description, needsDescription() unless a test gives its own
+	 * @return {Object|null}
+	 */
+	function autoOpenTarget( fresh, state ) {
+		state = state || {};
+		if ( state.anyOpen || state.typing ) {
+			return null;
+		}
+		var needs = state.needs || needsDescription,
+			closed = state.closed || {};
+		for ( var i = 0; i < ( fresh || [] ).length; i++ ) {
+			if ( !closed[ fresh[ i ].id ] && needs( fresh[ i ] ) ) {
+				return fresh[ i ];
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * The one file ready to publish while every other file waits for its
+	 * description, or null.
+	 *
+	 * Suggested by RoyZuo on the talk page, 20 December 2026: people forget to
+	 * copy the fields to the others before they press Publish, and the first
+	 * they hear of it is a batch of one file. At the press, with two or more
+	 * files not published yet, exactly one described and ready, and each of
+	 * the others only waiting for a description, the tool asks. Nothing else
+	 * is a reason to ask, because a file that waits for anything else, a
+	 * licence, a name, a stop, has a reason of its own that the report names,
+	 * and two files ready is a batch somebody described on purpose. A file
+	 * paused by hand is left out of the count altogether: it is waiting
+	 * because it was told to.
+	 *
+	 * @param {Object[]} list The queue, in display order
+	 * @param {Function} ready The test that lets the queue start a file
+	 * @param {Function} needs The test of a file waiting for a description
+	 * @return {Object|null} source: the ready file, others: the rest, total
+	 */
+	function publishGuardFor( list, ready, needs ) {
+		var pending = ( list || [] ).filter( function ( job ) {
+			return job.state !== STATES.DONE && !job.cancelled && !job.onHold;
+		} );
+		if ( pending.length < 2 ) {
+			return null;
+		}
+		var go = pending.filter( ready );
+		if ( go.length !== 1 ) {
+			return null;
+		}
+		var others = pending.filter( function ( job ) {
+			return job !== go[ 0 ];
+		} );
+		if ( !others.every( needs ) ) {
+			return null;
+		}
+		return { source: go[ 0 ], others: others, total: pending.length };
+	}
+
+	/**
+	 * What the question before publishing says.
+	 *
+	 * @param {{others: Object[], total: number}} found
+	 * @return {string}
+	 */
+	function publishGuardText( found ) {
+		var rest = found.others.length;
+		return 'Only 1 of ' + found.total + ' files is described. The other ' +
+			( rest === 1 ? 'one is' : rest + ' are' ) + ' waiting for a ' +
+			'description. Did you forget to copy the fields to ' +
+			( rest === 1 ? 'it' : 'them' ) + '?';
 	}
 
 	/**
@@ -9809,6 +9987,7 @@
 	function sessionDied( job ) {
 		sessionLost = true;
 		paused = true;
+		recentIdle();
 		// A file carrying publishNow goes past the pause by design, so with a
 		// ticked group the rest would each spend a refusal on a session that
 		// is gone. The request is withdrawn, not the selection, and with it
@@ -10418,6 +10597,7 @@
 				} ),
 				publishedNow = Object.keys( publishedThisRun ).length;
 			paused = true;
+			recentIdle();
 			publishedSinceStart = false;
 			publishedThisRun = {};
 			runOn = false;
@@ -11314,6 +11494,9 @@
 			tidySoon();                      // it is finished, so it can go
 			// By id, so a file told twice that it is published counts once.
 			publishedThisRun[ job.id ] = true;
+			// What it carried is remembered for the next batch. See
+			// rememberPublished().
+			rememberPublished( job );
 			// And its captions, which the sweep armed above, being a timer,
 			// waits for. See structuredHeld(). Published from this page, they
 			// are written without being asked again.
@@ -13066,6 +13249,9 @@
 		// selected" over three hundred files made three hundred full passes
 		// over the whole queue for one answer that does not change.
 		catsUsedList = [],
+		// Of those, the ones that come from earlier batches and not from the
+		// queue, by templateKey(), so that their buttons are told apart.
+		catsOld = {},
 		// How many files carry each of them, see renderCategoriesUsed().
 		catsUsedCount = {};
 
@@ -13073,6 +13259,21 @@
 		clearTimeout( catsUsedTimer );
 		catsUsedTimer = setTimeout( function () {
 			catsUsedList = batchCategories( jobs, CATS_USED_MAX );
+			catsOld = {};
+			// After the queue's own, from the categories of files published
+			// in earlier batches. Suggested by RoyZuo on the talk page, 20
+			// December 2026, who describes many small batches that all need
+			// the categories of the big one. The whole queue is asked, not
+			// only the twelve shown, so a name the queue carries is never
+			// offered a second time as an old one.
+			if ( settings && settings.reuseCategories !== false &&
+				settings.rememberCategories !== false ) {
+				rememberedOffers( settings.recentCategories, batchCategories( jobs ),
+					CATS_USED_MAX, dayOf() ).forEach( function ( name ) {
+					catsOld[ templateKey( name ) ] = true;
+					catsUsedList.push( name );
+				} );
+			}
 			catsUsedCount = categoryCounts( jobs );
 			Object.keys( rows ).forEach( function ( id ) {
 				if ( rows[ id ].built ) {
@@ -13790,6 +13991,462 @@
 		} );
 	}
 
+	/* ------------------------------------------------- what is remembered */
+
+	/*
+	 * Languages and categories this tool remembers for its user, kept in the
+	 * settings page, which is public: a code or a category name is not private,
+	 * and the help says where they are written. Suggested by RoyZuo on the
+	 * talk page, 20 December 2026, who described a language list that is 600
+	 * entries long for somebody who writes in two, and a big batch made of
+	 * many small ones that all need the same categories.
+	 *
+	 * Days are written as YYYY-MM-DD, UTC, and every function takes the day it
+	 * is asked about, so that none of them reads a clock.
+	 */
+	// The most common languages on the wikis and in the world. Offered only
+	// until the user has a list of their own, see yourLanguages().
+	var STARTER_LANGUAGES = [ 'en', 'es', 'fr', 'de', 'it', 'pt', 'nl', 'pl', 'ru', 'uk',
+			'ar', 'zh', 'ja', 'ko', 'hi', 'id', 'tr', 'sv', 'ca', 'cs' ],
+		// A remembered language that has not been used for this long is
+		// forgotten. Somebody who wrote one description in Basque once, or
+		// picked a code by mistake, is not offered it for ever.
+		LANGUAGE_FORGET_DAYS = 120,
+		LANGUAGES_REMEMBERED_MAX = 12,
+		// Starters are offered while fewer languages than this are the user's.
+		STARTERS_UNTIL = 3,
+		CATEGORY_FORGET_DAYS = 90,
+		CATEGORIES_REMEMBERED_MAX = 40,
+		TEMPLATE_BUTTONS_MAX = 12;
+
+	/**
+	 * The day, as this file writes it.
+	 *
+	 * @param {Date} [when] Now, unless a test says otherwise
+	 * @return {string} YYYY-MM-DD in UTC
+	 */
+	function dayOf( when ) {
+		return ( when || new Date() ).toISOString().slice( 0, 10 );
+	}
+
+	/**
+	 * How many days from one day to another, or NaN when either is not a day.
+	 *
+	 * @param {string} from
+	 * @param {string} to
+	 * @return {number}
+	 */
+	function daysBetween( from, to ) {
+		var re = /^(\d{4})-(\d{2})-(\d{2})$/,
+			a = re.exec( String( from ) ),
+			b = re.exec( String( to ) );
+		if ( !a || !b ) {
+			return NaN;
+		}
+		return Math.round( ( Date.UTC( +b[ 1 ], +b[ 2 ] - 1, +b[ 3 ] ) -
+			Date.UTC( +a[ 1 ], +a[ 2 ] - 1, +a[ 3 ] ) ) / 86400000 );
+	}
+
+	/**
+	 * Language codes from what a person typed in a list, or from a stored list.
+	 *
+	 * Commas, semicolons and spaces all separate, in any case, and each code
+	 * once. A code that is not shaped like one is left out of `codes` and
+	 * named in `rejected`; with the list Commons has, also one it does not know.
+	 *
+	 * @param {string|string[]} text
+	 * @param {Object|null} [known] Code to name, as Commons lists the languages
+	 * @return {{codes: string[], rejected: string[]}}
+	 */
+	function parseLanguageList( text, known ) {
+		var parts = Array.isArray( text ) ? text : String( text || '' ).split( /[\s,;]+/ ),
+			seen = {},
+			out = { codes: [], rejected: [] };
+		parts.forEach( function ( part ) {
+			var code = String( part ).trim().toLowerCase();
+			if ( !code || seen[ code ] ) {
+				return;
+			}
+			seen[ code ] = true;
+			if ( languageProblem( code, known || null ) ) {
+				out.rejected.push( code );
+			} else {
+				out.codes.push( code );
+			}
+		} );
+		return out;
+	}
+
+	/**
+	 * The remembered languages with the forgotten ones taken out.
+	 *
+	 * A pinned language is not remembered, it is the user's own, so it is never
+	 * forgotten here. At most LANGUAGES_REMEMBERED_MAX are kept, the most
+	 * recently used.
+	 *
+	 * @param {Object} recent Code to the day it was last used
+	 * @param {string[]} pinned
+	 * @param {string} today
+	 * @return {Object} a new map
+	 */
+	function liveLanguages( recent, pinned, today ) {
+		var out = {},
+			codes = Object.keys( recent || {} ).filter( function ( code ) {
+				var age = daysBetween( recent[ code ], today );
+				// A day in the future is a clock that was wrong when it was
+				// written, and is no reason to remember a code for ever.
+				return ( pinned || [] ).indexOf( code ) === -1 && age >= 0 &&
+					age <= LANGUAGE_FORGET_DAYS;
+			} );
+		codes.sort( function ( a, b ) {
+			return recent[ a ] < recent[ b ] ? 1 : recent[ a ] > recent[ b ] ? -1 :
+				( a < b ? -1 : 1 );
+		} );
+		codes.slice( 0, LANGUAGES_REMEMBERED_MAX ).forEach( function ( code ) {
+			out[ code ] = recent[ code ];
+		} );
+		return out;
+	}
+
+	/**
+	 * Note that a language was used today.
+	 *
+	 * @param {Object} recent Code to day
+	 * @param {string} code
+	 * @param {string[]} pinned
+	 * @param {string} today
+	 * @return {Object} a new map, `recent` itself when nothing changed
+	 */
+	function rememberLanguage( recent, code, pinned, today ) {
+		var value = String( code || '' ).trim().toLowerCase();
+		if ( !value || languageProblem( value, null ) || ( pinned || [] ).indexOf( value ) !== -1 ) {
+			return recent;
+		}
+		var next = {};
+		Object.keys( recent || {} ).forEach( function ( key ) {
+			next[ key ] = recent[ key ];
+		} );
+		next[ value ] = today;
+		next = liveLanguages( next, pinned, today );
+		// The same entries, whatever order they were written in, is nothing
+		// learned, and nothing is written to a public page for it.
+		var was = recent || {},
+			same = Object.keys( next ).length === Object.keys( was ).length &&
+				Object.keys( next ).every( function ( key ) {
+					return was[ key ] === next[ key ];
+				} );
+		return same ? recent : next;
+	}
+
+	/**
+	 * The languages that are this person's, in the order they are offered.
+	 *
+	 * The pinned ones first, then the interface language and the language of
+	 * the Default preset, then what was used lately, newest first. Each once.
+	 * The starter set follows only while the person has fewer than
+	 * STARTERS_UNTIL languages that are theirs by choice or by use, pinned or
+	 * remembered: the interface language is a guess and does not count.
+	 *
+	 * @param {Object} config pinned, recent, ui, preset, today, and known
+	 *  (Commons' list, to leave out what it does not have)
+	 * @return {{mine: string[], starters: string[]}}
+	 */
+	function yourLanguages( config ) {
+		var pinned = config.pinned || [],
+			recent = liveLanguages( config.recent, pinned, config.today ),
+			recentCodes = Object.keys( recent ).sort( function ( a, b ) {
+				return recent[ a ] < recent[ b ] ? 1 : recent[ a ] > recent[ b ] ? -1 :
+					( a < b ? -1 : 1 );
+			} ),
+			seen = {},
+			mine = [];
+		function add( code ) {
+			var value = String( code || '' ).trim().toLowerCase();
+			if ( !value || seen[ value ] || languageProblem( value, config.known || null ) ) {
+				return;
+			}
+			seen[ value ] = true;
+			mine.push( value );
+		}
+		pinned.forEach( add );
+		add( config.ui );
+		add( config.preset );
+		recentCodes.forEach( add );
+		var own = pinned.length + recentCodes.filter( function ( code ) {
+				return pinned.indexOf( code ) === -1;
+			} ).length,
+			starters = [];
+		if ( own < STARTERS_UNTIL ) {
+			STARTER_LANGUAGES.forEach( function ( code ) {
+				if ( !seen[ code ] && !languageProblem( code, config.known || null ) ) {
+					starters.push( code );
+				}
+			} );
+		}
+		return { mine: mine, starters: starters };
+	}
+
+	/**
+	 * What the language box offers while nothing is typed in it.
+	 *
+	 * The person's languages first, the starter set while it applies, and then
+	 * the whole list as it always was, so nothing becomes unreachable. A code
+	 * already above is not offered a second time below. Sections are entries
+	 * with `section`; the rest have `data` and `label`.
+	 *
+	 * @param {{mine: string[], starters: string[]}} yours
+	 * @param {string[]} rest The ordinary list, as it was offered before
+	 * @param {function(string): string} labelOf The entry of a code
+	 * @param {number} restMax How many of the ordinary list to show
+	 * @return {Object[]}
+	 */
+	function languageMenuEntries( yours, rest, labelOf, restMax ) {
+		var shown = {},
+			out = [];
+		function group( title, codes ) {
+			var fresh = codes.filter( function ( code ) {
+				return !shown[ code ];
+			} );
+			if ( !fresh.length ) {
+				return;
+			}
+			out.push( { section: title } );
+			fresh.forEach( function ( code ) {
+				shown[ code ] = true;
+				out.push( { data: code, label: labelOf( code ) } );
+			} );
+		}
+		group( 'Your languages', yours.mine );
+		group( 'Common languages', yours.starters );
+		var others = rest.filter( function ( code ) {
+			return !shown[ code ];
+		} ).slice( 0, restMax );
+		if ( out.length && others.length ) {
+			out.push( { section: 'All languages' } );
+			others.forEach( function ( code ) {
+				out.push( { data: code, label: labelOf( code ) } );
+			} );
+			return out;
+		}
+		return out.concat( others.map( function ( code ) {
+			return { data: code, label: labelOf( code ) };
+		} ) );
+	}
+
+	/**
+	 * The recent categories with the forgotten ones taken out, newest first.
+	 *
+	 * @param {Object[]} recent Entries of name and day
+	 * @param {string} today
+	 * @return {Object[]} a new list, at most CATEGORIES_REMEMBERED_MAX long
+	 */
+	function liveCategories( recent, today ) {
+		var seen = {};
+		return ( Array.isArray( recent ) ? recent : [] ).filter( function ( entry ) {
+			if ( !entry || typeof entry.name !== 'string' || !entry.name.trim() ) {
+				return false;
+			}
+			var key = templateKey( entry.name ),
+				age = daysBetween( entry.day, today );
+			if ( !key || seen[ key ] || !( age >= 0 && age <= CATEGORY_FORGET_DAYS ) ) {
+				return false;
+			}
+			seen[ key ] = true;
+			return true;
+		} ).map( function ( entry ) {
+			return { name: entry.name.replace( /_/g, ' ' ).trim(), day: entry.day };
+		} ).slice( 0, CATEGORIES_REMEMBERED_MAX );
+	}
+
+	/**
+	 * Whether two lists hold the same names with the same days, in any order.
+	 *
+	 * @param {Object[]} a
+	 * @param {Object[]} b
+	 * @return {boolean}
+	 */
+	function sameCategories( a, b ) {
+		var was = {};
+		( b || [] ).forEach( function ( entry ) {
+			was[ templateKey( entry.name ) ] = entry.day;
+		} );
+		return ( a || [] ).length === ( b || [] ).length && ( a || [] ).every( function ( entry ) {
+			return was[ templateKey( entry.name ) ] === entry.day;
+		} );
+	}
+
+	/**
+	 * Note that these categories were used today, on a file that was published.
+	 *
+	 * They go to the front, in the order the file has them, and a name already
+	 * there moves up with the new day.
+	 *
+	 * @param {Object[]} recent Entries of name and day
+	 * @param {string[]} names
+	 * @param {string} today
+	 * @return {Object[]} a new list
+	 */
+	function rememberCategories( recent, names, today ) {
+		var fresh = ( Array.isArray( names ) ? names : [] ).filter( function ( name ) {
+			return typeof name === 'string' && name.trim();
+		} ).map( function ( name ) {
+			return { name: name, day: today };
+		} );
+		return liveCategories( fresh.concat( Array.isArray( recent ) ? recent : [] ), today );
+	}
+
+	/**
+	 * The remembered categories to offer under a file's Categories box.
+	 *
+	 * Those the queue already offers are left out, so that no name appears
+	 * twice, and the ones the file has.
+	 *
+	 * @param {Object[]} recent
+	 * @param {string[]} queueNames What the batch itself offers
+	 * @param {number} limit
+	 * @param {string} today
+	 * @return {string[]}
+	 */
+	function rememberedOffers( recent, queueNames, limit, today ) {
+		var seen = {};
+		( queueNames || [] ).forEach( function ( name ) {
+			seen[ templateKey( name ) ] = true;
+		} );
+		return liveCategories( recent, today ).map( function ( entry ) {
+			return entry.name;
+		} ).filter( function ( name ) {
+			var key = templateKey( name );
+			if ( seen[ key ] ) {
+				return false;
+			}
+			seen[ key ] = true;
+			return true;
+		} ).slice( 0, limit );
+	}
+
+	/**
+	 * A template call that may become a button, cleaned, or '' when it is not.
+	 *
+	 * One call on one line, starting {{ and ending }}, with the braces
+	 * balanced and a name in it. The page that holds these is public and edited
+	 * by hand, and what is on it is written into file pages, so nothing else
+	 * is let through.
+	 *
+	 * @param {*} text
+	 * @return {string}
+	 */
+	function templateSnippet( text ) {
+		var value = typeof text === 'string' ? text.trim() : '';
+		if ( !value || value.length > 300 || /[\r\n]/.test( value ) ||
+			value.slice( 0, 2 ) !== '{{' || value.slice( -2 ) !== '}}' ||
+			value.charAt( 2 ) === '{' ) {
+			return '';
+		}
+		var depth = 0, i;
+		for ( i = 0; i < value.length - 1; i++ ) {
+			if ( value.substr( i, 2 ) === '{{' ) {
+				depth++;
+				i++;
+			} else if ( value.substr( i, 2 ) === '}}' ) {
+				depth--;
+				i++;
+				// Closed before the end: two calls, or something after one.
+				if ( depth === 0 && i < value.length - 1 ) {
+					return '';
+				}
+			}
+			if ( depth < 0 ) {
+				return '';
+			}
+		}
+		if ( depth !== 0 || !templateButtonLabel( value ) ) {
+			return '';
+		}
+		// Found in review on 20 December 2026. Balanced braces say nothing of
+		// what is inside, and it is written into the file page as it stands.
+		// An unclosed comment swallows the licence and the categories after
+		// it, subst: is expanded when the page is saved, and a category link
+		// or a signature adds what nobody asked for to every file. Plain
+		// text and nested calls are what a button is for.
+		if ( /<!--|-->|~~~|__[A-Z]+__|\{\{\s*(?:safesubst|subst|msgnw|raw|msg|defaultsort|displaytitle)\s*:|<\s*\/?\s*(?:noinclude|includeonly|onlyinclude|nowiki|ref|references|gallery|pre|script|style|templatestyles|imagemap|templatedata|syntaxhighlight|source|categorytree|poem|math|score|timeline)\b/i
+			.test( value ) ) {
+			return '';
+		}
+		// Links are let through only when they cannot add a category or a
+		// file. MediaWiki reads character references and percent escapes in a
+		// link target, and ignores underscores and spaces before the name, so
+		// the text of a namespace is no test: a target with a colon has to
+		// begin with it (a link to the page, [[:Category:X]]), and one with an
+		// entity or an escape is refused whatever it says. A guard against a
+		// slip in a page edited by hand, and against its author as well.
+		var links = value.match( /\[\[[^\]]*/g ) || [], k;
+		for ( k = 0; k < links.length; k++ ) {
+			var target = links[ k ].slice( 2 ).split( '|' )[ 0 ];
+			if ( /&|%[0-9a-f]{2}/i.test( target ) ||
+				( target.indexOf( ':' ) !== -1 && target.charAt( 0 ) !== ':' ) ) {
+				return '';
+			}
+		}
+		return value;
+	}
+
+	/**
+	 * What a template button says: the name of the template it adds.
+	 *
+	 * @param {string} snippet
+	 * @return {string}
+	 */
+	function templateButtonLabel( snippet ) {
+		var name = String( snippet || '' ).replace( /^\{\{/, '' ).replace( /\}\}$/, '' )
+			.split( '|' )[ 0 ].replace( /^\s*template\s*:/i, '' ).replace( /_/g, ' ' ).trim();
+		return /^[#{}]|[{}[\]<>]/.test( name ) ? '' : name.slice( 0, 40 );
+	}
+
+	/**
+	 * The template buttons a settings page asks for, each valid and once.
+	 *
+	 * @param {string|string[]} value One per line as typed, or as stored
+	 * @return {{snippets: string[], rejected: string[]}}
+	 */
+	function parseTemplateButtons( value ) {
+		var lines = Array.isArray( value ) ? value : String( value || '' ).split( /\r?\n/ ),
+			seen = {},
+			out = { snippets: [], rejected: [] };
+		lines.forEach( function ( line ) {
+			var text = typeof line === 'string' ? line.trim() : '';
+			if ( !text ) {
+				return;
+			}
+			var snippet = templateSnippet( text );
+			if ( !snippet ) {
+				out.rejected.push( text );
+			} else if ( !seen[ snippet ] && out.snippets.length < TEMPLATE_BUTTONS_MAX ) {
+				seen[ snippet ] = true;
+				out.snippets.push( snippet );
+			}
+		} );
+		return out;
+	}
+
+	/**
+	 * Other information with a template added on a line of its own.
+	 *
+	 * Nothing is added when the template is there already, in a line of its
+	 * own or inside another text, so pressing a button twice, or on a file
+	 * that was copied from one that has it, changes nothing.
+	 *
+	 * @param {string} extra What the field holds
+	 * @param {string} snippet
+	 * @return {string}
+	 */
+	function withTemplateLine( extra, snippet ) {
+		var text = String( extra || '' );
+		if ( text.indexOf( snippet ) !== -1 ) {
+			return text;
+		}
+		return text.trim() ? text.replace( /\s+$/, '' ) + '\n' + snippet : snippet;
+	}
+
 	/* ------------------------------------------------------------- settings */
 
 	/*
@@ -13817,6 +14474,17 @@
 			// The strip of categories this batch already uses, offered back as
 			// buttons under the Categories field.
 			reuseCategories: true,
+			// And the categories of files published in earlier batches, after
+			// the batch's own, see rememberCategories(). Suggested by RoyZuo on
+			// the talk page, 20 December 2026.
+			rememberCategories: true,
+			recentCategories: [],            // { name, day }, newest first
+			// The languages of the description box, see yourLanguages(): the
+			// ones the user pinned, and the ones used lately with the day.
+			yourLanguages: [],
+			recentLanguages: {},
+			// Snippets of wikitext that become buttons beside Other information.
+			templateButtons: [],
 			// The Depicts field of each file, and what it depicts written
 			// once it is published.
 			showDepicts: true,
@@ -13865,11 +14533,15 @@
 		}
 		out.licenses = [];
 		out.templates = {};
+		out.recentCategories = [];
+		out.yourLanguages = [];
+		out.recentLanguages = {};
+		out.templateButtons = [];
 		if ( !stored || typeof stored !== 'object' || Array.isArray( stored ) ) {
 			return out;
 		}
 		[ 'showLog', 'showNearby', 'showAllFields',
-			'reuseCategories', 'sortLanguages', 'writeCaptions', 'showDepicts', 'keepBytes',
+			'reuseCategories', 'rememberCategories', 'sortLanguages', 'writeCaptions', 'showDepicts', 'keepBytes',
 			'licensesSeeded',
 			'prestash', 'publishInOrder', 'stopAtProblem', 'tidyPublished' ].forEach( function ( key ) {
 				if ( typeof stored[ key ] === 'boolean' ) {
@@ -13891,6 +14563,36 @@
 		}
 		if ( CHUNK_CHOICES[ stored.chunkSize ] ) {
 			out.chunkSize = stored.chunkSize;
+		}
+		// What a person writes by hand or the tool wrote, checked as shapes
+		// and nothing more: whether Commons has the language is asked of the
+		// list it gives, when the box is drawn. A page edited into nonsense
+		// gives empty lists, not an error.
+		if ( Array.isArray( stored.yourLanguages ) ) {
+			out.yourLanguages = parseLanguageList( stored.yourLanguages ).codes;
+		}
+		if ( stored.recentLanguages && typeof stored.recentLanguages === 'object' &&
+			!Array.isArray( stored.recentLanguages ) ) {
+			Object.keys( stored.recentLanguages ).forEach( function ( code ) {
+				var day = stored.recentLanguages[ code ];
+				// A string: daysBetween() reads [ '2026-12-01' ] as a day too.
+				if ( !languageProblem( code, null ) && typeof day === 'string' &&
+					!isNaN( daysBetween( day, day ) ) ) {
+					out.recentLanguages[ code.toLowerCase() ] = day;
+				}
+			} );
+		}
+		if ( Array.isArray( stored.recentCategories ) ) {
+			out.recentCategories = stored.recentCategories.filter( function ( entry ) {
+				return entry && typeof entry.name === 'string' && entry.name.trim() &&
+					entry.name.trim().length <= 255 && typeof entry.day === 'string' &&
+					!isNaN( daysBetween( entry.day, entry.day ) );
+			} ).slice( 0, CATEGORIES_REMEMBERED_MAX ).map( function ( entry ) {
+				return { name: entry.name.trim(), day: entry.day };
+			} );
+		}
+		if ( Array.isArray( stored.templateButtons ) ) {
+			out.templateButtons = parseTemplateButtons( stored.templateButtons ).snippets;
 		}
 		if ( typeof stored.rawFormat === 'string' &&
 			Object.prototype.hasOwnProperty.call( RAW_FORMATS, stored.rawFormat ) ) {
@@ -14024,12 +14726,15 @@
 	 * @param {Object} at What is known about the page, see settingsAt
 	 * @param {Function} text Gives the text to write, once it is its turn
 	 * @param {string} summary
+	 * @param {boolean} [background] The tool's own write, which nobody asked
+	 *  for: a conflict drops it and leaves the page as it was known, so that
+	 *  the next change the person makes is not refused for it
 	 * @return {jQuery.Promise} resolved once the edit is on the page, its answer
 	 *  lost or not, rejected with a sentence when the page was changed
 	 *  elsewhere, with UNANSWERED when nothing could be learnt of an edit whose
 	 *  answer was lost, otherwise with the code Commons gave
 	 */
-	function writeOwnPage( at, text, summary ) {
+	function writeOwnPage( at, text, summary, background ) {
 		// One sentence with no full stop inside, since it is shown in brackets
 		// in the middle of another one.
 		var changed = 'your ' + at.name + ' page was changed somewhere else ' +
@@ -14109,7 +14814,15 @@
 				return data;
 			}, function ( code ) {
 				if ( code === 'editconflict' || code === 'articleexists' ) {
-					at.stale = true;
+					// Found in review on 20 December 2026. A write nobody asked
+					// for, sent over a revision another tab had since moved on,
+					// marked the page stale, and every setting the person then
+					// changed in this tab was refused with no cause in sight.
+					// Dropped instead: what it carried is sent with the next
+					// change, and the page is read again on a reload.
+					if ( !background ) {
+						at.stale = true;
+					}
 					code = changed;
 				} else if ( !code || code === 'http' || /^(0|5\d\d)$/.test( String( code ) ) ) {
 					// No answer, so the edit may be on the page or not, and the
@@ -14144,6 +14857,127 @@
 		return writeOwnPage( settingsAt, function () {
 			return JSON.stringify( settings, null, 1 );
 		}, 'Batch uploader settings' );
+	}
+
+	/*
+	 * What this tool learns while it is used, written to the settings page a
+	 * little after the last thing learned. A burst of published files that all
+	 * carry the same languages and categories changes nothing after the first,
+	 * see rememberLanguage(), and what does change is written once, because
+	 * the page is public and every write is an edit in its history. Not while
+	 * the page could not be read, which is never written over.
+	 */
+	/*
+	 * Found in review on 20 December 2026. Every minute was too often: a long
+	 * run with a new category in each file made an edit of the public page a
+	 * minute, each sending the whole JSON. So it waits five minutes, and
+	 * while the queue is running it waits again, so a publish is not
+	 * interrupted by it and the run ends with one write. And only a page that
+	 * is already there: the first write of a person who never opened
+	 * Settings would create a public page in their name that they never
+	 * asked for. What is learnt stays in memory and goes with their first
+	 * save in Settings.
+	 */
+	var RECENT_SAVE_MS = 300000,
+		RECENT_RETRY_MS = 60000,
+		recentTimer = null;
+
+	var RECENT_IDLE_MS = 15000,
+		recentDirty = false;
+
+	/**
+	 * The queue went quiet: write what was learnt soon, not after the wait
+	 * meant for a queue that runs. A run ends in one write, and a short
+	 * session, closed a few minutes after the last file, still saves.
+	 */
+	function recentIdle() {
+		if ( recentDirty && recentTimer ) {
+			clearTimeout( recentTimer );
+			recentTimer = null;
+			saveRecentSoon( RECENT_IDLE_MS );
+		}
+	}
+
+	function saveRecentSoon( after ) {
+		if ( recentTimer || !settings || settingsUnread || !settingsAt.rev ) {
+			return;
+		}
+		recentDirty = true;
+		recentTimer = setTimeout( function () {
+			recentTimer = null;
+			if ( !paused ) {
+				saveRecentSoon( RECENT_RETRY_MS );
+				return;
+			}
+			if ( !settingsAt.rev ) {
+				return;
+			}
+			if ( settingsUnread ) {
+				return;
+			}
+			recentDirty = false;
+			writeOwnPage( settingsAt, function () {
+				return JSON.stringify( settings, null, 1 );
+			}, 'Batch uploader settings', true ).then( null, function ( code ) {
+				// Said in the log and nowhere else: nothing the person asked
+				// for has failed, and the next change tries again.
+				logEvent( 'recent languages and categories not saved',
+					{ error: String( code ) } );
+			} );
+		}, after || RECENT_SAVE_MS );
+	}
+
+	/**
+	 * Note the languages of a description as used, today.
+	 *
+	 * @param {string[]} codes
+	 */
+	function usedLanguages( codes ) {
+		if ( !settings || settingsUnread ) {
+			return;
+		}
+		var changed = false;
+		( codes || [] ).forEach( function ( code ) {
+			var next = rememberLanguage( settings.recentLanguages, code,
+				settings.yourLanguages, dayOf() );
+			if ( next !== settings.recentLanguages ) {
+				settings.recentLanguages = next;
+				changed = true;
+			}
+		} );
+		if ( changed ) {
+			saveRecentSoon();
+		}
+	}
+
+	/**
+	 * Note what a file that was just published carried.
+	 *
+	 * @param {Object} job
+	 */
+	function rememberPublished( job ) {
+		if ( !settings || settingsUnread || !job.meta ) {
+			return;
+		}
+		usedLanguages( descriptionList( job.meta ).filter( function ( item ) {
+			return item.text && item.text.trim();
+		} ).map( function ( item ) {
+			return item.lang;
+		} ) );
+		if ( settings.rememberCategories !== false && Array.isArray( job.meta.categories ) &&
+			job.meta.categories.length ) {
+			var next = rememberCategories( settings.recentCategories, job.meta.categories, dayOf() );
+			var fresh = !sameCategories( next, settings.recentCategories );
+			// The order is kept in memory and goes to the page with the next
+			// write. Only a name or a day that is new is worth an edit of a
+			// public page: with two kinds of file alternating, the order
+			// changes with every one.
+			settings.recentCategories = next;
+			if ( fresh ) {
+				saveRecentSoon();
+				refreshCategoriesUsed();
+			}
+		}
 	}
 
 	/**
@@ -15308,6 +16142,9 @@
 		} );
 		this.toggle.on( 'click', function () {
 			row.setExpanded( !row.expanded );
+			// Said by the person, so the tool does not open it again for them.
+			// See autoOpenTarget().
+			row.userClosed = !row.expanded;
 			// A published row shows this button only while its form is open,
 			// see refreshStatus, so the press has folded it for good and the
 			// redraw takes the button away. Like closing its nearby list, that
@@ -15956,6 +16793,7 @@
 			this.nearbyToggle.toggle( settings.showNearby !== false &&
 				!!jobCoords( this.job ) && canBeP18( this.job ) );
 		}
+		this.renderTemplateButtons();
 		if ( this.$catsUsed ) {
 			// Only the visibility here. Working out WHICH categories the batch
 			// uses is one pass over every file, and applyVisibility runs on
@@ -17226,7 +18064,15 @@
 
 		function addDescription( item, canRemove ) {
 			var entry = {
-				lang: makeLanguageInput( item.lang ),
+				// A language picked here is remembered, so that the next list
+				// starts with it. Only one the person chose, and one Commons
+				// has a template for, since this is what the box was left on.
+				lang: makeLanguageInput( item.lang, function ( code, picked ) {
+					if ( picked && code && !languageProblem( code, knownLanguages ) &&
+						!languageTemplateProblem( code ) ) {
+						usedLanguages( [ code ] );
+					}
+				} ),
 				text: new OO.ui.MultilineTextInputWidget( {
 					value: item.text, rows: 2, autosize: true
 				} ),
@@ -17759,6 +18605,21 @@
 		this.depictsField = new OO.ui.FieldLayout( this.fDepicts, {
 			label: 'Depicts', align: 'top', classes: [ 'cbu-wide' ] } );
 
+		// One button for each template of the user's list, which add it to
+		// Other information. Suggested by RoyZuo on the talk page, 20 December
+		// 2026, who adds {{Personality rights}} to the photographs of people.
+		// Here and not beside the field: that field is behind More fields,
+		// which most files never open, and a button beside it would be behind
+		// it too. The button opens it, see addTemplate().
+		this.$tplButtons = $( '<div>' ).addClass( 'cbu-cats-used cbu-tpl-buttons' );
+		this.tplDrawn = null;
+		this.tplField = new OO.ui.FieldLayout( new OO.ui.Widget( {
+			$content: this.$tplButtons
+		} ), { label: 'Templates', align: 'top', classes: [ 'cbu-wide' ],
+			help: 'Adds the template to Other information, on a line of its own.',
+			helpInline: true } );
+		this.tplField.toggle( false );
+
 		// What actually changes from one file to the next.
 		this.fieldset = new OO.ui.FieldsetLayout( {
 			classes: [ 'cbu-fields' ],
@@ -17770,6 +18631,7 @@
 				this.catsField,
 				// Under the categories, whose subjects it suggests.
 				this.depictsField,
+				this.tplField,
 				this.dateField,
 				// Never folded away. A licence cannot be taken back once the file
 				// is published, and Codex and NN/g both say not to hide what has
@@ -18204,6 +19066,7 @@
 		this.applyMode();
 		this.updateNearbyVisibility();
 		this.renderCategoriesUsed( catsUsedList );
+		this.renderTemplateButtons();
 		refreshCategoriesUsed();             // in case this row is the first
 
 		this.applyVisibility();
@@ -18236,7 +19099,11 @@
 		// carries too stays, quiet, as below.
 		var wanted = ( list || [] ).filter( function ( name ) {
 			var key = templateKey( name );
-			return !mine[ key ] || ( catsUsedCount[ key ] || 0 ) > 1;
+			// One from an earlier batch has no other file in the queue to say
+			// it is shared, so once this file has it the button is only the
+			// category box said again, the report of 2 November 2026 over.
+			return catsOld[ key ] ? !mine[ key ] :
+				!mine[ key ] || ( catsUsedCount[ key ] || 0 ) > 1;
 		} );
 		var live = {};
 		wanted.forEach( function ( name ) {
@@ -18245,7 +19112,8 @@
 			live[ key ] = true;
 			if ( !$button ) {
 				$button = $( '<button>' ).attr( 'type', 'button' )
-					.addClass( 'cbu-cat-chip' ).text( name )
+					.addClass( 'cbu-cat-chip' ).toggleClass( 'cbu-cat-old', !!catsOld[ key ] )
+					.text( name )
 					.on( 'click', function () {
 						row.addCategory( name );
 					} );
@@ -18256,7 +19124,9 @@
 			// rather than being taken away, so the strip does not reflow under
 			// the pointer as it is used.
 			$button.prop( 'disabled', !!mine[ key ] ).attr( 'title', mine[ key ] ?
-				'Already on this file' : 'Add this category to this file' );
+				'Already on this file' : catsOld[ key ] ?
+					'From an earlier batch. Add this category to this file' :
+					'Add this category to this file' );
 		} );
 		// A name no file in the queue carries any more is taken out, which is
 		// also what keeps the strip to CATS_USED_MAX. Appending only would
@@ -18284,6 +19154,52 @@
 	 *
 	 * @param {string} name
 	 */
+	/**
+	 * Draw the template buttons of the user's list, again only when it changed.
+	 */
+	Row.prototype.renderTemplateButtons = function () {
+		if ( !this.built || !this.$tplButtons ) {
+			return;
+		}
+		var row = this,
+			list = ( settings && settings.templateButtons ) || [],
+			key = list.join( '\n' );
+		if ( this.tplDrawn === key ) {
+			return;
+		}
+		this.tplDrawn = key;
+		this.$tplButtons.empty();
+		list.forEach( function ( snippet ) {
+			row.$tplButtons.append( $( '<button>' ).attr( {
+				type: 'button',
+				title: 'Add ' + snippet + ' to Other information'
+			} ).addClass( 'cbu-cat-chip' ).text( templateButtonLabel( snippet ) )
+				.on( 'click', function () {
+					row.addTemplate( snippet );
+				} ) );
+		} );
+		this.tplField.toggle( list.length > 0 );
+	};
+
+	/**
+	 * Put a template into this file's Other information, on a line of its own.
+	 *
+	 * The field is opened, folded away or not, so that what the press did is
+	 * on screen, and nothing is added a second time. The write is the field's
+	 * own change, which saves the file and wakes the queue as typing does.
+	 *
+	 * @param {string} snippet
+	 */
+	Row.prototype.addTemplate = function ( snippet ) {
+		var next = withTemplateLine( this.fExtra.getValue(), snippet );
+		if ( !this.moreOpen ) {
+			this.setMoreOpen( true );
+		}
+		if ( next !== this.fExtra.getValue() ) {
+			this.fExtra.setValue( next );
+		}
+	};
+
 	Row.prototype.addCategory = function ( name ) {
 		var job = this.job,
 			key = templateKey( name ),
@@ -19067,6 +19983,14 @@
 			this.refreshLabels();
 		} else {
 			this.down = null;
+			// What whoever opened the panel asked to have done once it is
+			// closed, by Copy or by Cancel alike, see the question before
+			// publishing.
+			var closed = this.whenClosed;
+			this.whenClosed = null;
+			if ( closed ) {
+				closed();
+			}
 		}
 		this.panel.$element.toggle( !!show );
 		if ( show ) {
@@ -19080,6 +20004,24 @@
 				this.panel.$element[ 0 ].scrollIntoView( { block: 'nearest' } );
 			}
 		}
+	};
+
+	/**
+	 * Point the panel at the ticked files, as choosing them in its list does.
+	 *
+	 * For the question before publishing, which ticks the files that wait for
+	 * a description and opens the panel on the one that has it: the files after
+	 * that one are not always the files that wait.
+	 */
+	CopyPanel.prototype.chooseTicked = function () {
+		var item = this.ontoWhat.findItemFromData( 'ticked' );
+		if ( !item || item.isDisabled() ) {
+			return;
+		}
+		this.ontoWhat.selectItem( item );
+		// The handler of the list, so the counts and the numbering box follow
+		// exactly as when a person picks it.
+		this.ontoWhat.emit( 'choose', item );
 	};
 
 	/**
@@ -19843,6 +20785,45 @@
 		// Not only `fresh`: choosing the same folder again re-binds the bytes of
 		// rows that were waiting for them, and those had never been read.
 		ensureExif();
+		openFirstToDescribe( fresh );
+	}
+
+	/**
+	 * Open the first new file that needs a description, so typing can start.
+	 *
+	 * Suggested by RoyZuo on the talk page, 20 December 2026. Only files this
+	 * call created are looked at, so the list read back from the browser at
+	 * start-up, which never goes through here, and a folder chosen again to
+	 * reconnect files, which creates none, open nothing. See autoOpenTarget().
+	 *
+	 * @param {Object[]} fresh
+	 */
+	function openFirstToDescribe( fresh ) {
+		if ( !fresh.length ) {
+			return;
+		}
+		var closed = {},
+			anyOpen = false;
+		jobs.forEach( function ( job ) {
+			var row = rows[ job.id ];
+			anyOpen = anyOpen || !!( row && row.expanded );
+			closed[ job.id ] = !!( row && row.userClosed );
+		} );
+		var target = autoOpenTarget( fresh, {
+			anyOpen: anyOpen,
+			typing: typeof document !== 'undefined' && isTypingElement( document.activeElement ),
+			closed: closed
+		} );
+		var row = target && rows[ target.id ];
+		if ( !row ) {
+			return;
+		}
+		row.setExpanded( true );
+		// The caret goes where the typing starts. Not scrolled to when the
+		// row is already in view, which is what focus() does by itself.
+		if ( row.descRows && row.descRows[ 0 ] ) {
+			row.descRows[ 0 ].text.focus();
+		}
 	}
 
 	function appendRow( job, index ) {
@@ -21253,12 +22234,33 @@
 			} );
 		} );
 
+		/** What the press of Publish does once nothing is left to ask. */
+		function startOrPause() {
+			paused = !paused;
+			batchDone = null;
+			if ( paused ) {
+				recentIdle();
+			}
+			if ( !paused && !runOn ) {
+				runOn = true;
+				publishedThisRun = {};
+				publishedSinceStart = false;
+			}
+			dlg.startButton.flippedAt = Date.now();
+			pump();
+		}
+
 		dlg.startButton = new OO.ui.ButtonWidget( {
 			label: 'Publish', flags: [ 'primary', 'progressive' ]
 		} );
 		// When this press last started or paused the queue, see below.
 		dlg.startButton.flippedAt = 0;
 		dlg.startButton.on( 'click', function () {
+			// Whatever this press does, an answer to the question put by the
+			// last one is no longer wanted. Found in review on 20 December
+			// 2026. The panel stayed on screen over a running queue, and its
+			// Copy button acted on files that had since been described.
+			closeGuard();
 			// The ticks as they were when the button was pressed, read once.
 			// Found 2026-10-23. They were read again after the stopped files
 			// below had been sent again, and each file sent again redraws the
@@ -21368,15 +22370,15 @@
 				pump();
 				return;
 			}
-			paused = !paused;
-			batchDone = null;
-			if ( !paused && !runOn ) {
-				runOn = true;
-				publishedThisRun = {};
-				publishedSinceStart = false;
+			// Only when this press would start the queue. A press while it
+			// runs is Pause, which asks nothing. Suggested by RoyZuo on the
+			// talk page, 20 December 2026. See publishGuardFor().
+			var lonely = paused ? publishGuardFor( jobs, eligibleSoon, needsDescription ) : null;
+			if ( lonely ) {
+				askAboutLonelyFile( lonely );
+				return;
 			}
-			dlg.startButton.flippedAt = Date.now();
-			pump();
+			startOrPause();
 		} );
 
 		/*
@@ -21472,6 +22474,102 @@
 		} );
 
 		dlg.copyPanel = new CopyPanel();
+
+		/*
+		 * The question put before publishing a batch of which one file is
+		 * described, see publishGuardFor(). A panel in this dialog rather than
+		 * OO.ui.confirm(), for the reason CopyPanel gives: the message window
+		 * of the global manager opens behind this full-size dialog and holds
+		 * the focus.
+		 */
+		var guardText = new OO.ui.MessageWidget( { type: 'warning', label: '' } ),
+			guardCopy = new OO.ui.ButtonWidget( {
+				label: 'Copy its fields to the others', flags: [ 'primary', 'progressive' ]
+			} ),
+			guardPublish = new OO.ui.ButtonWidget( { label: 'Publish that one' } ),
+			guardCancel = new OO.ui.ButtonWidget( { label: 'Cancel', framed: false } ),
+			guardFound = null;
+		dlg.$guard = $( '<div>' ).addClass( 'cbu-copy-panel cbu-guard' )
+			.attr( { tabindex: '-1', role: 'alertdialog', 'aria-label': 'Publish check' } ).hide().append(
+				guardText.$element,
+				$( '<div>' ).addClass( 'cbu-copy-actions' )
+					.append( guardCopy.$element, guardPublish.$element, guardCancel.$element )
+			);
+		function askAboutLonelyFile( found ) {
+			guardFound = found;
+			guardText.setLabel( publishGuardText( found ) );
+			// Pinned under the bar that Publish is in, like the other panels
+			// it opens: in the page flow the bar was drawn over it.
+			dlg.$stickyPanels.append( dlg.$guard );
+			dlg.$guard.show().trigger( 'focus' );
+			if ( dlg.$guard[ 0 ].scrollIntoView ) {
+				dlg.$guard[ 0 ].scrollIntoView( { block: 'nearest' } );
+			}
+		}
+		function closeGuard() {
+			guardFound = null;
+			dlg.$guard.hide();
+		}
+		guardCancel.on( 'click', closeGuard );
+		guardPublish.on( 'click', function () {
+			closeGuard();
+			// As if nothing had been asked. The others stay where they are,
+			// waiting for what they wait for.
+			if ( paused ) {
+				startOrPause();
+			}
+		} );
+		guardCopy.on( 'click', function () {
+			var found = guardFound;
+			closeGuard();
+			// The file may have been removed or published while the question
+			// stood, and the others with it.
+			if ( !found || jobs.indexOf( found.source ) === -1 ||
+				found.source.state === STATES.DONE ) {
+				return;
+			}
+			var others = found.others.filter( function ( job ) {
+				return jobs.indexOf( job ) !== -1 && metaWritable( job );
+			} );
+			// Ticked by the tool, so that nothing that was asked for by name
+			// is taken back, and nothing is published by it: the panel is
+			// opened and the person decides which fields travel.
+			//
+			// Found in review on 20 December 2026. The ticks stayed after the
+			// panel was cancelled, and the next Publish then meant "publish
+			// the selected files", which are the ones that cannot go, and it
+			// replaced the ticks the person had made by hand. So what was
+			// ticked is put back when the panel closes, by whichever way.
+			// The first set, when the panel is still open from an earlier
+			// Copy: what is ticked now is what the tool ticked then.
+			var wasTicked = dlg.copyPanel.whenClosed && dlg.copyPanel.ticksBefore ||
+				jobs.filter( function ( job ) {
+					return rows[ job.id ] && rows[ job.id ].check.isSelected();
+				} );
+			dlg.copyPanel.ticksBefore = wasTicked;
+			ticksAtOnce( function () {
+				asTool( function () {
+					jobs.forEach( function ( job ) {
+						if ( rows[ job.id ] ) {
+							rows[ job.id ].check.setSelected( others.indexOf( job ) !== -1 );
+						}
+					} );
+				} );
+			} );
+			dlg.copyPanel.whenClosed = function () {
+				ticksAtOnce( function () {
+					asTool( function () {
+						jobs.forEach( function ( job ) {
+							if ( rows[ job.id ] ) {
+								rows[ job.id ].check.setSelected( wasTicked.indexOf( job ) !== -1 );
+							}
+						} );
+					} );
+				} );
+			};
+			copyDownFrom( found.source );
+			dlg.copyPanel.chooseTicked();
+		} );
 
 		// No action copies from a file already on Commons. Asked on 2026-10-24,
 		// after it had come back to the toolbar as one of its own: he has no
@@ -23148,6 +24246,16 @@
 			} ),
 			showLog = settingSwitch(),
 			reuseCats = settingSwitch(),
+			rememberCats = settingSwitch(),
+			// Each of these keeps what was typed in it, and is read from the
+			// text a moment after the last key, see readSettingsForm().
+			yourLangsInput = new OO.ui.TextInputWidget( {
+				placeholder: 'e.g. en, es, fr', maxLength: 200 } ),
+			templateButtonsInput = new OO.ui.MultilineTextInputWidget( {
+				rows: 3, autosize: true,
+				placeholder: '{{Personality rights}}' } ),
+			forgetCats = new OO.ui.ButtonWidget( {
+				label: 'Forget the remembered categories', framed: false } ),
 			sortLangs = settingSwitch(),
 			captionsBox = settingSwitch(),
 			depictsBox = settingSwitch(),
@@ -23323,6 +24431,9 @@
 			themeInput.setValue( settings.theme );
 			showLog.setSelected( !!settings.showLog );
 			reuseCats.setSelected( settings.reuseCategories !== false );
+			rememberCats.setSelected( settings.rememberCategories !== false );
+			yourLangsInput.setValue( ( settings.yourLanguages || [] ).join( ', ' ) );
+			templateButtonsInput.setValue( ( settings.templateButtons || [] ).join( '\n' ) );
 			sortLangs.setSelected( !!settings.sortLanguages );
 			captionsBox.setSelected( settings.writeCaptions !== false );
 			depictsBox.setSelected( settings.showDepicts !== false );
@@ -23367,6 +24478,14 @@
 			settings.theme = themeInput.getValue();
 			settings.showLog = showLog.isSelected();
 			settings.reuseCategories = reuseCats.isSelected();
+			settings.rememberCategories = rememberCats.isSelected();
+			// What was typed, once checked, and nothing of it kept that is not
+			// a code or a template call. What is left out is named when the
+			// box is left, see the blur handlers below.
+			settings.yourLanguages = parseLanguageList( yourLangsInput.getValue(),
+				knownLanguages ).codes;
+			settings.templateButtons = parseTemplateButtons(
+				templateButtonsInput.getValue() ).snippets;
 			settings.sortLanguages = sortLangs.isSelected();
 			settings.writeCaptions = captionsBox.isSelected();
 			settings.showDepicts = depictsBox.isSelected();
@@ -23457,6 +24576,17 @@
 					fieldsByWidget.forEach( function ( entry ) {
 						entry.field.setErrors( [] );
 					} );
+					// Found in review on 20 December 2026. What was left out of
+					// the two boxes typed in is said when the box is left, which
+					// is usually before this save finishes, and the line above
+					// took it away unread. Said again, unless the caret is back
+					// in the box, where it is still being typed.
+					if ( !yourLangsInput.$input.is( ':focus' ) ) {
+						reportLeftOutLanguages();
+					}
+					if ( !templateButtonsInput.$input.is( ':focus' ) ) {
+						reportLeftOutTemplates();
+					}
 					if ( savedField && savedField !== field ) {
 						savedField.setSuccess( [] );
 					}
@@ -23490,7 +24620,7 @@
 			}, now ? 0 : 2000 );
 		}
 
-		[ themeInput, showLog, reuseCats, sortLangs, captionsBox, depictsBox,
+		[ themeInput, showLog, reuseCats, rememberCats, sortLangs, captionsBox, depictsBox,
 			showNearby,
 			keepBytesBox, prestashBox, orderInput, tidyBox, chunkInput, rawFormatInput
 			]
@@ -23505,6 +24635,42 @@
 					}
 				} );
 			} );
+		// Typed in, so the page is written after a pause as the language box
+		// does, and not on every key as a switch is.
+		[ yourLangsInput, templateButtonsInput ].forEach( function ( widget ) {
+			widget.on( 'change', function () {
+				if ( !filling ) {
+					changedField = fieldOf( widget );
+					readSettingsForm();
+				}
+			} );
+		} );
+		// What was left out is said when the box is left, not while a code or
+		// a template is half typed and every one would be wrong.
+		function reportLeftOutLanguages() {
+			var found = parseLanguageList( yourLangsInput.getValue(), knownLanguages ),
+				field = fieldOf( yourLangsInput );
+			if ( field ) {
+				field.setErrors( found.rejected.length ? [ 'Left out, Commons has no ' +
+					'language with this code: ' + found.rejected.join( ', ' ) ] : [] );
+			}
+		}
+		function reportLeftOutTemplates() {
+			var found = parseTemplateButtons( templateButtonsInput.getValue() ),
+				field = fieldOf( templateButtonsInput );
+			if ( field ) {
+				field.setErrors( found.rejected.length ? [ 'Left out, not a template call ' +
+					'on one line from {{ to }}: ' + found.rejected.join( ' ' ) ] : [] );
+			}
+		}
+		yourLangsInput.$input.on( 'blur', reportLeftOutLanguages );
+		templateButtonsInput.$input.on( 'blur', reportLeftOutTemplates );
+		forgetCats.on( 'click', function () {
+			settings.recentCategories = [];
+			refreshCategoriesUsed();
+			changedField = fieldOf( forgetCats );
+			scheduleSave( true );
+		} );
 		// After the handler above has read it. A queue waiting at a file that
 		// needs the user waits on no clock, so going back to stepping over
 		// such a file, which the bar names as the setting behind the wait,
@@ -23711,7 +24877,12 @@
 						label: 'Language of new descriptions', align: 'top',
 						classes: [ 'cbu-opt' ],
 						help: 'Kept in the Default preset. Empty follows your interface ' +
-							'language.', helpInline: true } )
+							'language.', helpInline: true } ),
+					settingField( yourLangsInput, {
+						label: 'Your languages', align: 'top', classes: [ 'cbu-opt' ],
+						help: 'Language codes separated by commas. They start the list of ' +
+							'languages of a description, followed by the ones you used ' +
+							'lately and then every language.', helpInline: true } )
 				]
 			} ).$element,
 			new OO.ui.FieldsetLayout( {
@@ -23731,6 +24902,19 @@
 						label: 'Categories used in this batch', align: 'left',
 						classes: [ 'cbu-switch' ],
 						help: 'As buttons under the Categories box.', helpInline: true } ),
+					settingField( rememberCats, {
+						label: 'Categories from earlier batches', align: 'left',
+						classes: [ 'cbu-switch' ],
+						help: 'The categories of files you published lately, as buttons ' +
+							'after those of the batch. They are kept on your settings ' +
+							'page, which is public.', helpInline: true } ),
+					settingField( forgetCats, { align: 'top',
+						classes: [ 'cbu-no-label' ] } ),
+					settingField( templateButtonsInput, {
+						label: 'Template buttons', align: 'top', classes: [ 'cbu-opt' ],
+						help: 'One template call on each line, such as ' +
+							'{{Personality rights}}. Each becomes a button on every ' +
+							'file that adds it to Other information.', helpInline: true } ),
 					settingField( showNearby, {
 						label: 'Nearby subjects with no image', align: 'left',
 						classes: [ 'cbu-switch' ],
@@ -24829,6 +26013,9 @@
 			'color:inherit}',
 		'.cbu-cat-chip:hover:enabled{background:var(--background-color-interactive,#eaecf0)}',
 		'.cbu-cat-chip:disabled{opacity:.45;cursor:default}',
+		// From an earlier batch rather than from this queue: dashed, so the
+		// two kinds can be told apart at a glance.
+		'.cbu-cat-old{border-style:dashed}',
 		'.cbu-tick-label{color:var(--color-subtle,#54595d);font-size:.9em}',
 		'.cbu-preview{background:var(--background-color-neutral-subtle,#f8f9fa);' +
 			'border:1px solid var(--border-color-base,#c8ccd1);padding:.6em;' +
@@ -25442,6 +26629,11 @@
 		module.exports = {
 			sanitizeTitle: sanitizeTitle,
 			sessionCode: sessionCode,
+			isTypingElement: isTypingElement,
+			publishGuardFor: publishGuardFor,
+			publishGuardText: publishGuardText,
+			autoOpenTarget: autoOpenTarget,
+			needsDescription: needsDescription,
 			isRawName: isRawName,
 			rawFormatOf: rawFormatOf,
 			convertedName: convertedName,
@@ -25494,6 +26686,22 @@
 			licenseOptionsFor: licenseOptionsFor,
 			templateOptionsFor: templateOptionsFor,
 			seedLicenses: seedLicenses,
+			dayOf: dayOf,
+			daysBetween: daysBetween,
+			parseLanguageList: parseLanguageList,
+			liveLanguages: liveLanguages,
+			rememberLanguage: rememberLanguage,
+			yourLanguages: yourLanguages,
+			languageMenuEntries: languageMenuEntries,
+			liveCategories: liveCategories,
+			rememberCategories: rememberCategories,
+			sameCategories: sameCategories,
+			rememberedOffers: rememberedOffers,
+			templateSnippet: templateSnippet,
+			templateButtonLabel: templateButtonLabel,
+			parseTemplateButtons: parseTemplateButtons,
+			withTemplateLine: withTemplateLine,
+			STARTER_LANGUAGES: STARTER_LANGUAGES,
 			setSettings: function ( value ) {
 				settings = value;            // the tests drive the licence list
 			},
