@@ -6598,6 +6598,12 @@
 		if ( fields.indexOf( 'description' ) !== -1 || fields.indexOf( 'descriptions' ) !== -1 ) {
 			carryCaptions( job.meta, meta, textsBefore, writtenLanguages( job.meta, fields ), true );
 		}
+		// A copy is an edit, and an edit lets a stopped file go, as typing in
+		// the row does through onChange. Found 2026-12-19. syncForm writes the
+		// row under its syncing guard, so onChange never ran for a copy, and a
+		// file stopped for want of a licence or a description stayed in "needs
+		// attention" with both now on it, waiting for Retry by hand.
+		clearError( job );
 		job.editedAt = Date.now();
 		// Location is one of the fields that can travel, and the stash holds
 		// the bytes as they were when they were sent. Sending ahead of time is

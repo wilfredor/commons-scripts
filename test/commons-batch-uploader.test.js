@@ -11274,6 +11274,53 @@ t( 'a stopped file always says what stopped it', function () {
 		'the bar has to break the count down into the kinds of attention' );
 } );
 
+t( 'copying onto a stopped file lets it go, as typing in it does', function () {
+	// Found 2026-12-19. The copy writes the row under its syncing guard, so
+	// onChange and its clearError never ran, and a file stopped for want of a
+	// licence stayed in "needs attention" after the copy gave it one.
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	function cut( from, to ) {
+		var a = source.indexOf( from ),
+			b = source.indexOf( to, a );
+		assert.ok( a !== -1 && b > a, 'could not cut ' + from );
+		return source.slice( a, b );
+	}
+	var log = [],
+		apply = new Function( 'lib', 'log', [
+			'var STATES = lib.STATES, fullyStashed = lib.fullyStashed, rows = {},',
+			'    copyFields = lib.copyFields, syncDescriptionFields = lib.syncDescriptionFields,',
+			'    carryCaptions = lib.carryCaptions, descriptionTexts = lib.descriptionTexts,',
+			'    writtenLanguages = lib.writtenLanguages, descriptionList = lib.descriptionList,',
+			'    blankDescriptions = lib.blankDescriptions;',
+			'function logEvent( text, facts, subject ) { log.push( subject + " " + text ); }',
+			'function syncExifCoords() {}',
+			'function saveJob() {}',
+			'function refreshCategoriesUsed() {}',
+			cut( '\tfunction clearError( job ) {', '\tfunction setState( job, state ) {' ),
+			cut( '\tfunction applyCopiedMeta( job, meta, fields ) {',
+				'\t/**\n\t * Copy one file\'s metadata onto the files below it in the queue.' ),
+			'return applyCopiedMeta;'
+		].join( '\n' ) )( lib, log );
+	function stopped( state, stashed ) {
+		return { id: 'x', state: state, error: 'No licence', filekey: stashed ? 'K' : null,
+			offset: stashed ? 10 : 0, size: 10, chunks: stashed ? 1 : 0,
+			meta: { filename: 'Curitiba.jpg', template: 'Information', lang: 'en',
+				descriptions: [ { lang: 'en', text: '' } ], license: '' } };
+	}
+	var fresh = stopped( lib.STATES.ERROR, false );
+	apply( fresh, { license: 'self|cc-by-sa-4.0' }, [ 'license' ] );
+	assert.deepStrictEqual( [ fresh.state, fresh.error, fresh.meta.license ],
+		[ lib.STATES.NEW, null, 'self|cc-by-sa-4.0' ], 'back in the queue with the licence' );
+	assert.deepStrictEqual( log, [ 'Curitiba.jpg state ' + lib.STATES.NEW ], 'logged once' );
+	// A file that is waiting already stays where it was.
+	var waiting = stopped( lib.STATES.NEW, false );
+	waiting.error = null;
+	apply( waiting, { license: 'self|cc-by-sa-4.0' }, [ 'license' ] );
+	assert.strictEqual( waiting.state, lib.STATES.NEW );
+	assert.strictEqual( log.length, 1, 'nothing to say about a file that was not stopped' );
+} );
+
 t( 'an edit that lets a stopped file go redraws its row, and the log says it once',
 	function () {
 		// Found 2026-10-23. A file an abuse filter had refused over its Source
