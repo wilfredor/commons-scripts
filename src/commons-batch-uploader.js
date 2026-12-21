@@ -12586,11 +12586,35 @@
 	 * worth more than the resume, so the button is offered everywhere.
 	 */
 	/**
+	 * Let a file input widget of OOUI keep camera raw files.
+	 *
+	 * Its filterFiles() goes by MIME type only, and the browser gives most raw
+	 * files application/octet-stream, so they were dropped before uploadable()
+	 * ever saw them. What OOUI keeps is still kept, in its order.
+	 *
+	 * @param {OO.ui.SelectFileInputWidget} widget
+	 * @return {OO.ui.SelectFileInputWidget}
+	 */
+	function keepRawFiles( widget ) {
+		var own = widget && widget.filterFiles;
+		if ( typeof own !== 'function' ) {
+			return widget;
+		}
+		widget.filterFiles = function ( files ) {
+			var kept = own.call( this, files ) || [];
+			return Array.prototype.filter.call( files || [], function ( file ) {
+				return kept.indexOf( file ) !== -1 || isRawName( String( file && file.name || '' ) );
+			} );
+		};
+		return widget;
+	}
+
+	/**
 	 * Keep only what this wiki would actually accept.
 	 *
-	 * A photo folder also holds .xmp sidecars, .aae files, raw originals and
-	 * the odd note, and every one of them became a row that could only ever end
-	 * as an error. The list comes from the wiki itself; before it has been
+	 * A photo folder also holds .xmp sidecars, .aae files and the odd note, and
+	 * every one of them became a row that could only ever end as an error. Raw
+	 * originals are kept, since raw2commons develops them. The list comes from the wiki itself; before it has been
 	 * fetched nothing is dropped, because guessing would be worse.
 	 *
 	 * @param {File[]} files
@@ -21907,6 +21931,11 @@
 			showDropTarget: true,
 			accept: [ 'image/*', 'video/*', 'audio/*', 'application/pdf' ].concat( RAW_ACCEPT )
 		} );
+		// OOUI keeps a picked or dropped file only when its MIME type matches
+		// accept, and it reads no extensions there. A camera raw file mostly
+		// comes as application/octet-stream, so a NEF dropped on the list
+		// vanished without a word. Found in a browser test on 21 December 2026.
+		keepRawFiles( dlg.picker );
 		// Where the browser can hand a file back later, the file picker is the
 		// one that returns handles rather than bare Files. The widget stays: it
 		// is the drop target, and it is the picker everywhere else.
@@ -26635,6 +26664,7 @@
 			autoOpenTarget: autoOpenTarget,
 			needsDescription: needsDescription,
 			isRawName: isRawName,
+			keepRawFiles: keepRawFiles,
 			rawFormatOf: rawFormatOf,
 			convertedName: convertedName,
 			converterGrant: converterGrant,

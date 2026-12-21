@@ -101,6 +101,32 @@ t( 'every anchor this file slices on still exists', function () {
 
 /* ------------------------------------------------------------ sanitizeTitle */
 
+t( 'the file widget of OOUI keeps a raw file whatever MIME type the browser gave it', function () {
+	// OOUI's own filter, as it behaves: by MIME type only, so a NEF that came
+	// as application/octet-stream is dropped and one with no type is kept.
+	function ooFilter( files ) {
+		return files.filter( function ( f ) {
+			return !f.type || /^(image|video|audio)\//.test( f.type ) || f.type === 'application/pdf';
+		} );
+	}
+	var nef = { name: 'DSC_0001.NEF', type: 'application/octet-stream' },
+		cr3 = { name: 'IMG_1.cr3', type: 'image/x-canon-cr3' },
+		jpg = { name: 'a.jpg', type: 'image/jpeg' },
+		zip = { name: 'b.zip', type: 'application/zip' },
+		xmp = { name: 'DSC_0001.xmp', type: 'application/octet-stream' };
+	var widget = { filterFiles: ooFilter };
+	assert.strictEqual( lib.keepRawFiles( widget ), widget );
+	assert.deepStrictEqual( widget.filterFiles( [ jpg, nef, zip, cr3, xmp ] ), [ jpg, nef, cr3 ] );
+	// An OOUI without filterFiles is left alone.
+	var bare = {};
+	assert.strictEqual( lib.keepRawFiles( bare ), bare );
+	assert.strictEqual( bare.filterFiles, undefined );
+	// And the picker is the one that gets it.
+	var src = require( 'fs' ).readFileSync( path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var at = src.indexOf( 'dlg.picker = new OO.ui.SelectFileInputWidget(' );
+	assert.ok( at !== -1 && /keepRawFiles\( dlg\.picker \)/.test( src.slice( at, at + 900 ) ) );
+} );
+
 t( 'strips characters MediaWiki rejects in titles', function () {
 	assert.strictEqual(
 		lib.sanitizeTitle( 'Caracas [2026] #1 | test:shot.JPG' ),
