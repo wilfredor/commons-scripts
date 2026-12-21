@@ -1965,6 +1965,7 @@ function transferHarness( state ) {
 		'function publishInFlight( job ) { return job.state === STATES.PUBLISHING; }',
 		'function sessionDied( job ) { state.sessionDied.push( job.id ); }',
 		// What reaches the stash is recorded, and answered as the test says.
+		'function convertViaService( job, file ) { return state.convert( job, file ); }',
 		'function stashFile( job, file, bytesGeneration ) { state.sent.push( file );',
 		'    return state.transfer( job, file, bytesGeneration ); }',
 		'function verifyStash() { return $.Deferred().resolve().promise(); }',
@@ -4059,6 +4060,8 @@ function addFilesHarness( state ) {
 		'    jobs = state.jobs, blobs = state.blobs, rows = {}, aborters = {},',
 		'    pendingUndo = state.pending, dialog = null, flagsFromCheck = true,',
 		'    sanitizeTitle = lib.sanitizeTitle, plural = lib.plural,',
+		'    isRawName = lib.isRawName, rawFormatOf = lib.rawFormatOf,',
+		'    convertedName = lib.convertedName, settings = state.settings || null,',
 		'    fullyStashed = lib.fullyStashed, heldFiles = null, lastTicked = null,',
 		// Set by the upgrade of the database in another tab.
 		'    upgradedElsewhere = !!state.upgradedElsewhere,',
@@ -4340,6 +4343,8 @@ function heldFilesHarness( state ) {
 		'    descriptionTexts = lib.descriptionTexts, writtenLanguages = lib.writtenLanguages,',
 		'    blankDescriptions = lib.blankDescriptions,',
 		'    sanitizeTitle = lib.sanitizeTitle, plural = lib.plural,',
+		'    isRawName = lib.isRawName, rawFormatOf = lib.rawFormatOf,',
+		'    convertedName = lib.convertedName, settings = state.settings || null,',
 		'    upgradedElsewhere = false;',
 		'var mw = { notify: function ( text, options ) {',
 		'    state.notices.push( { text: String( text ), type: options && options.type,',
@@ -10176,6 +10181,7 @@ function nameListsHarness( answers, jobs ) {
 		'    var at = state.timers.indexOf( timer );',
 		'    if ( at !== -1 ) { state.timers.splice( at, 1 ); } };',
 		'function markNameClashes() {}',
+		'function isRawName( name ) { return lib.isRawName( name ); }',
 		'function extensionOf( name ) { return lib.extensionOf( name ); }',
 		'function parseTitleBlacklist( text ) { return lib.parseTitleBlacklist( text ); }',
 		'function titleProblem( name, allowed ) { return lib.titleProblem( name, allowed ); }',
@@ -10249,7 +10255,8 @@ ta( 'a siteinfo request that failed is asked again, not kept as the answer',
 				'so the raw file is caught again' );
 			assert.deepStrictEqual( wiki.uploadable( folder ).map( function ( file ) {
 				return file.name;
-			} ), [ 'a.jpg' ], 'and the folder filter is back' );
+			} ), [ 'a.jpg', 'b.CR2' ], 'and the folder filter is back, which now lets a ' +
+				'camera raw file through to be developed, and still drops the .xmp' );
 			return wiki.loadSiteLimits();
 		} ).then( function ( limits ) {
 			assert.strictEqual( wiki.asked.siteinfo, 2,
@@ -10311,14 +10318,15 @@ ta( 'the first files of a session are filtered, though nothing had asked for the
 			name: 'DSC_0001.NEF', state: 'new', meta: {} } ] } );
 		rebind.h.pickerChange( card );
 		var refused = session();
-		refused.h.pickerChange( [ card[ 1 ] ] );
+		refused.h.pickerChange( [ card[ 2 ] ] );
 		// And a list that cannot be had blocks nothing, as before.
 		var down = session( { siteinfo: [ new Error( 'lost' ) ] } );
 		down.h.onFolderDrop( dropEvent( card.map( bare ), card ) );
 		return Promise.all( [ plain, folder, loose, picked, widget ].map( added ) )
 			.then( function ( got ) {
 				got.forEach( function ( names, i ) {
-					assert.deepStrictEqual( names, [ 'DSC_0001.JPG' ],
+					// The raw file is kept now, to be developed into a TIFF.
+					assert.deepStrictEqual( names, [ 'DSC_0001.JPG', 'DSC_0001.NEF' ],
 						'THE BUG: way in ' + i + ' kept what Commons refuses' );
 				} );
 				// Found 2026-11-22. The video was left out in silence with the
@@ -12776,7 +12784,7 @@ function causesHarness( state ) {
 		'    var row = new Row();',
 		'    row.job = job;',
 		'    [ "status", "panel", "progress", "retry", "force", "remove", "toggle",',
-		'        "locate", "copyDown", "saveCaptions", "hold" ].forEach( function ( name ) {',
+		'        "locate", "copyDown", "saveCaptions", "hold", "connect" ].forEach( function ( name ) {',
 		'        row[ name ] = env.widget(); } );',
 		'    row.$notes = env.el();',
 		'    var items = {};',
@@ -16811,6 +16819,7 @@ ta( 'a settings page that could not be read is not taken for the defaults', func
 				'var settingsUnread = false, keepBytesWanted = null, storageFull = false,',
 				'    jobs = env.jobs, dialog = null, CUSTOM_LICENSE = lib.CUSTOM_LICENSE,',
 				'    CHUNK_CHOICES = lib.CHUNK_CHOICES, DEFAULT_CHUNK = "big",',
+				'    RAW_FORMATS = lib.RAW_FORMATS, DEFAULT_RAW_FORMAT = "tiff16",',
 				'    languageProblem = lib.languageProblem;',
 				'var mw = { config: { get: function () { return "Someone"; } } };',
 				'var $ = { Deferred: fakeDeferred, extend: function ( into, from ) {',
@@ -16905,6 +16914,7 @@ ta( 'a settings page that could not be read is not taken for the defaults', func
 		new Function( 'said', 'widget', 'unread', [
 			'var settings = { theme: "auto", chunkSize: "big" }, settingsUnread = unread,',
 			'    filling = false, CHUNK_CHOICES = { big: 1 }, DEFAULT_CHUNK = "big",',
+			'    rawFormatOf = function ( v ) { return v || "tiff16"; }, rawFormatInput = widget,',
 			'    themeInput = widget, showLog = widget, showAllFields = widget,',
 			'    reuseCats = widget, sortLangs = widget, captionsBox = widget, depictsBox = widget,',
 			'    showNearby = widget,',
@@ -18456,6 +18466,8 @@ t( 'the language chosen in Settings is the one a new file starts in', function (
 		'    unticked = { isSelected: function () { return false; } },',
 		'    themeInput = { getValue: function () { return "auto"; } },',
 		'    chunkInput = { getValue: function () { return "big"; } },',
+		'    rawFormatOf = lib.rawFormatOf,',
+		'    rawFormatInput = { getValue: function () { return "tiff16"; } },',
 		'    showLog = unticked, showAllFields = unticked, reuseCats = unticked,',
 		'    sortLangs = unticked, captionsBox = unticked, depictsBox = unticked,',
 		'    showNearby = unticked,',
@@ -18629,6 +18641,10 @@ function settingsLanguageHarness( presetLang, storedLang ) {
 			'    CHUNK_CHOICES = { big: 1 }, DEFAULT_CHUNK = "big",',
 			'    mw = { notify: function ( text ) { state.notices.push( text ); } },',
 			'    themeInput = new Widget( "auto" ), chunkInput = new Widget( "big" ),',
+			'    rawFormatInput = new Widget( "tiff16" ), rawFormatOf = lib.rawFormatOf,',
+			'    converterLabel = { setLabel: function () {} },',
+			'    converterButton = { setLabel: function () {}, on: function () {} },',
+			'    converterWatchers = [],',
 			'    showLog = new Widget( false ),',
 			'    reuseCats = new Widget( false ), sortLangs = new Widget( false ),',
 			'    captionsBox = new Widget( true ), depictsBox = new Widget( true ),',
@@ -18638,6 +18654,9 @@ function settingsLanguageHarness( presetLang, storedLang ) {
 			'    saveAgain = { toggle: function () { return saveAgain; }, on: function () {} },',
 			'    idle = { data: function () { return false; } },',
 			'    dlg = { $presets: idle, $presetsSetup: idle, $licenses: idle }, dialog = dlg;',
+			'function converterToken() { return ""; }',
+			'function connectConverter() {}',
+			'function disconnectConverter() {}',
 			'function setTimeout( fn, ms ) { state.timers.push( fn ); state.delays.push( ms );',
 			'    return state.timers.length; }',
 			'function clearTimeout( id ) { if ( id ) { state.timers[ id - 1 ] = null; } }',
@@ -21764,6 +21783,8 @@ function folderHarness( state ) {
 		'    mw = { notify: function ( text, options ) {',
 		'        state.notices.push( { text: String( text ), type: ( options || {} ).type } ); },',
 		"        util: { getUrl: function ( title ) { return '/wiki/' + title; } } };",
+		'function isRawName( name ) { return lib.isRawName( name ); }',
+		'var RAW_ACCEPT = lib.RAW_ACCEPT;',
 		'function keepBytes() {}',
 		'function ensureExif() {}',
 		'function saveJob() {}',
@@ -29666,6 +29687,8 @@ t( 'run by ResourceLoader, as a gadget is, the tool starts, and one copy runs on
 						warned.push( text );
 					} }
 				};
+			// What the start-up listens on, for the converter's popup.
+			win.addEventListener = win.addEventListener || function () {};
 			new Function( '$', 'jQuery', 'require', 'module', 'mw', 'window', source )(
 				null, null, null, module, mw, win );
 			return asked;
@@ -31782,6 +31805,724 @@ t( 'the review of 29 November: the bar, the summary and the notices', function (
 		.test( source ), 'shorter, with Reload' );
 } );
 
+/* ------------------------------------------------- camera raw files, converted */
+
+t( 'a camera raw file is recognised by its extension, whatever the case', function () {
+	[ 'IMG_0042.NEF', 'a.cr2', 'b.CR3', 'c.Arw', 'd.dng', 'e.orf', 'f.rw2', 'g.pef',
+		'h.raf', 'i.srw', 'j.erf', 'k.3fr', 'l.iiq', 'm.nrw', 'n.srf', 'o.sr2'
+	].forEach( function ( name ) {
+		assert.ok( lib.isRawName( name ), name );
+	} );
+	[ 'a.jpg', 'a.tif', 'a.xmp', 'nef', 'a.nef.jpg', 'a.', '', null, 'dir.nef/a.jpg'
+	].forEach( function ( name ) {
+		assert.ok( !lib.isRawName( name ), String( name ) );
+	} );
+	assert.deepStrictEqual( lib.RAW_ACCEPT.slice( 0, 3 ), [ '.nef', '.nrw', '.cr2' ],
+		'the picker names them, since browsers grey out what they cannot type' );
+} );
+
+t( 'the name a raw file will have, and what the choices are', function () {
+	assert.strictEqual( lib.convertedName( 'IMG_0042.NEF', 'tiff16' ), 'IMG_0042.tif' );
+	assert.strictEqual( lib.convertedName( 'IMG_0042.NEF', 'tiff8' ), 'IMG_0042.tif' );
+	assert.strictEqual( lib.convertedName( 'a.b.cr2', 'png16' ), 'a.b.png' );
+	assert.strictEqual( lib.convertedName( 'x.dng', 'jpeg' ), 'x.jpg' );
+	assert.strictEqual( lib.convertedName( 'x.dng', 'nonsense' ), 'x.tif',
+		'an unknown choice is the default' );
+	assert.strictEqual( lib.rawFormatOf( 'constructor' ), 'tiff16',
+		'and a property of Object is not a choice' );
+	assert.deepStrictEqual( Object.keys( lib.RAW_FORMATS ), [ 'tiff16', 'tiff8', 'png16', 'jpeg' ] );
+} );
+
+t( 'rawFormat is a setting, validated on load, and the default is TIFF 16 bit', function () {
+	assert.strictEqual( lib.parseSettings( '{}' ).rawFormat, 'tiff16' );
+	[ 'tiff16', 'tiff8', 'png16', 'jpeg' ].forEach( function ( choice ) {
+		assert.strictEqual( lib.parseSettings( JSON.stringify( { rawFormat: choice } ) ).rawFormat,
+			choice );
+	} );
+	[ '"webp"', '7', 'null', '"constructor"', '"__proto__"' ].forEach( function ( bad ) {
+		assert.strictEqual( lib.parseSettings( '{"rawFormat":' + bad + '}' ).rawFormat, 'tiff16',
+			bad + ' is not a format' );
+	} );
+} );
+
+t( 'the converter token is accepted from its own popup, for this account, and from nowhere else', function () {
+	var token = 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8S9t0U1v',
+		good = { origin: 'https://raw2commons.toolforge.org',
+			data: { type: 'raw2commons-token', token: token, user: 'Wilfredor' } };
+	assert.strictEqual( lib.converterGrant( good, 'Wilfredor' ), token );
+	function changed( what ) {
+		var copy = JSON.parse( JSON.stringify( good ) );
+		what( copy );
+		return lib.converterGrant( copy, 'Wilfredor' );
+	}
+	assert.strictEqual( changed( function ( e ) {
+		e.origin = 'https://raw2commons.toolforge.org.evil.example';
+	} ), null, 'a look-alike origin' );
+	assert.strictEqual( changed( function ( e ) {
+		e.origin = 'https://commons.wikimedia.org';
+	} ), null, 'not even Commons itself' );
+	assert.strictEqual( changed( function ( e ) {
+		e.origin = 'http://raw2commons.toolforge.org';
+	} ), null, 'not over http' );
+	assert.strictEqual( changed( function ( e ) {
+		e.data.user = 'Somebody else';
+	} ), null, 'a token made for another account' );
+	assert.strictEqual( changed( function ( e ) {
+		e.data.type = 'other';
+	} ), null );
+	assert.strictEqual( changed( function ( e ) {
+		e.data.token = 'short';
+	} ), null, 'a token that is not what the service makes' );
+	assert.strictEqual( changed( function ( e ) {
+		e.data.token = token + '<script>';
+	} ), null );
+	assert.strictEqual( changed( function ( e ) {
+		e.data = 'raw2commons-token';
+	} ), null, 'a message that is not an object' );
+	assert.strictEqual( lib.converterGrant( good, '' ), null, 'and nobody is nobody' );
+	assert.strictEqual( lib.converterGrant( null, 'Wilfredor' ), null );
+	assert.strictEqual( lib.converterTokenKey( 'Wilfredor' ),
+		'commons-batch-uploader-converter:Wilfredor', 'kept per account, in this browser' );
+} );
+
+t( 'what the converter says about a raw file fills the form as a JPEG\'s EXIF does', function () {
+	var found = lib.metaFromConverter( { date: '2026-12-20 10:22:31', lat: 45.5, lon: -73.567891,
+		make: 'NIKON CORPORATION', model: 'NIKON Z 7_2', serial: '4000636', artist: 'Wilfredor',
+		width: 8256, height: 5504 } );
+	assert.strictEqual( found.date, lib.exifDateToIso( '2026:12:20 10:22:31' ),
+		'the same date the JPEG reader would give' );
+	assert.strictEqual( found.location, '45.500000 -73.567891' );
+	assert.deepStrictEqual( found.current, { timestamp: '2026:12:20 10:22:31', software: '',
+		serial: '4000636', ownerTag: 'Artist', owner: 'Wilfredor',
+		camera: 'NIKON CORPORATION NIKON Z 7_2', coords: '45.500000 -73.567891' } );
+	// No fix is null, and null is not the Atlantic.
+	var none = lib.metaFromConverter( { date: '2026-12-20 10:22:31', lat: null, lon: null } );
+	assert.strictEqual( none.location, undefined, 'no coordinates, no Location' );
+	assert.strictEqual( none.current.coords, undefined );
+	assert.strictEqual( lib.metaFromConverter( { lat: 0, lon: 0 } ).location, '0.000000 0.000000',
+		'while a real zero is a place' );
+	assert.deepStrictEqual( lib.metaFromConverter( null ), {} );
+	assert.strictEqual( lib.metaFromConverter( { date: 'garbage' } ).date, undefined );
+} );
+
+t( 'what the converter answers is told as a code the queue already understands', function () {
+	function code( status, body ) {
+		return lib.converterFailure( status, body ).code;
+	}
+	assert.strictEqual( code( 401, { code: 'converter-unauthorized' } ), 'converternotconnected' );
+	assert.strictEqual( code( 401, {} ), 'converternotconnected', 'a 401 whatever it says' );
+	assert.strictEqual( code( 200, { code: 'converter-needs-login' } ), 'converternotconnected' );
+	assert.strictEqual( code( 401, { code: 'converter-needs-login' } ), 'converternotconnected' );
+	assert.strictEqual( code( 0 ), 'http', 'no answer' );
+	assert.strictEqual( code( 502, {} ), 'http' );
+	assert.strictEqual( code( 429, { code: 'converter-busy' } ), 'http' );
+	assert.strictEqual( code( 200, { code: 'converter-stash', info: 'x' } ), 'http' );
+	assert.strictEqual( code( 200, { code: 'converter-internal' } ), 'http' );
+	assert.strictEqual( code( 200, { code: 'converter-badraw' } ), 'converter-badraw' );
+	assert.strictEqual( code( 400, { code: 'converter-unsupported' } ), 'converter-unsupported' );
+	assert.strictEqual( code( 413, { code: 'converter-too-big' } ), 'converter-too-big' );
+	assert.strictEqual( lib.converterFailure( 400, { code: 'converter-badraw', info: 'No' } ).info, 'No' );
+	assert.strictEqual( code( 418, {} ), 'converter-error', 'anything else is its own, and not retried' );
+	// Which of those the queue sends again by itself.
+	[ 'http' ].forEach( function ( c ) {
+		assert.ok( lib.retryable( c ), c );
+	} );
+	[ 'converternotconnected', 'converter-badraw', 'converter-unsupported',
+		'converter-too-big', 'converter-error' ].forEach( function ( c ) {
+		assert.ok( !lib.retryable( c ), c + ' is not sent again by itself' );
+	} );
+	assert.ok( !lib.sessionCode( 'converternotconnected' ),
+		'and it is not a dead login, which would pause the whole queue' );
+} );
+
+t( 'every converter code has words of its own, and the wiki\'s are not used for it', function () {
+	var text = lib.uploadErrorText( 'converternotconnected', { error: { info: '' } } );
+	assert.ok( /not connected/.test( text ) && /Connect/.test( text ) && !/Commons/.test( text ), text );
+	assert.ok( /could not read this camera raw file: bad magic/.test(
+		lib.uploadErrorText( 'converter-badraw', { error: { info: 'bad magic' } } ) ) );
+	assert.ok( /larger than the converter takes \(1 GiB\)/.test(
+		lib.uploadErrorText( 'converter-too-big', { error: { info: '' } } ) ) );
+	assert.ok( /does not take this kind of file/.test( lib.uploadErrorText( 'converter-unsupported' ) ) );
+	assert.ok( /converter refused this file.*\(converter-error\)/.test(
+		lib.uploadErrorText( 'converter-error', { error: { info: 'odd' } } ) ) );
+	var down = lib.uploadErrorText( 'http', { error: { code: 'http', info: 'Busy', converter: true } } );
+	assert.ok( /^The converter did not answer.*sent again by itself.*Busy/.test( down ), down );
+	assert.ok( /^Commons did not answer/.test( lib.uploadErrorText( 'http' ) ),
+		'while Commons not answering is still said as before' );
+	[ 'converternotconnected', 'converter-badraw', 'converter-too-big', 'converter-error' ]
+		.forEach( function ( c ) {
+			assert.ok( !/em dash|\u2014|\u2013/.test( lib.uploadErrorText( c, { error: { info: 'x' } } ) ) );
+		} );
+} );
+
+t( 'the picker, the folder picker and the drop all name the raw extensions', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.ok( /accept: \[ 'image\/\*', 'video\/\*', 'audio\/\*', 'application\/pdf' \]\.concat\( RAW_ACCEPT \)/
+		.test( source ), 'the OOUI picker' );
+	assert.ok( /input\.accept = \[ 'image\/\*', 'video\/\*', 'audio\/\*', 'application\/pdf' \]\s*\.concat\( RAW_ACCEPT \)\.join\( ',' \)/
+		.test( source ), 'the folder picker' );
+} );
+
+t( 'a raw file added is marked to be converted, under the name its conversion will have', function () {
+	function add( names, settings ) {
+		var state = { jobs: [], blobs: {}, pending: {}, notices: [], looked: [],
+			settings: settings };
+		var h = addFilesHarness( state );
+		h.addFiles( names.map( function ( name, i ) {
+			return { name: name, size: 100 + i, lastModified: 1000 + i, type: '' };
+		} ) );
+		return state.jobs;
+	}
+	var jobs = add( [ 'IMG_0001.NEF', 'IMG_0002.jpg', 'my_shot.CR3' ], { rawFormat: 'png16' } );
+	assert.deepStrictEqual( jobs.map( function ( job ) {
+		return job.meta.filename;
+	} ), [ 'IMG 0001.png', 'IMG_0002.jpg'.replace( '_', ' ' ), 'my shot.png' ] );
+	assert.deepStrictEqual( jobs[ 0 ].convert, { format: 'png16', id: null, received: 0 } );
+	assert.strictEqual( jobs[ 1 ].convert, undefined, 'a JPEG is sent as it always was' );
+	assert.strictEqual( jobs[ 0 ].name, 'IMG_0001.NEF', 'the file keeps its own name for the service' );
+	// Settings not read yet, or no format in them: the default.
+	assert.strictEqual( add( [ 'a.nef' ], null )[ 0 ].convert.format, 'tiff16' );
+	assert.strictEqual( add( [ 'a.nef' ], { rawFormat: 'tiff8' } )[ 0 ].meta.filename, 'a.tif' );
+	assert.strictEqual( add( [ 'a.nef' ], { rawFormat: 'jpeg' } )[ 0 ].meta.filename, 'a.jpg' );
+	// The record is stored as it stands, so it must survive JSON.
+	assert.deepStrictEqual( JSON.parse( JSON.stringify( jobs[ 0 ].convert ) ), jobs[ 0 ].convert );
+	// A change of the setting later is not read by what was added before.
+	var settings = { rawFormat: 'tiff16' },
+		first = add( [ 'z.nef' ], settings )[ 0 ];
+	settings.rawFormat = 'jpeg';
+	assert.deepStrictEqual( [ first.convert.format, first.meta.filename ], [ 'tiff16', 'z.tif' ],
+		'it keeps the format it was added with' );
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.ok( /The format is fixed here, for this file\./.test( source ),
+		'and the code says why, where it does it' );
+} );
+
+/*
+ * convertViaService() run against a stand-in for raw2commons.
+ *
+ * The functions are cut from the script, from converterCall() to stash(), and
+ * given a fetch that answers from a table, the pieces made small so that a
+ * few bytes cross several requests, and timers that do not wait.
+ */
+function converterHarness( state ) {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	var a = source.indexOf( '\tfunction converterCall( token, method, path, options ) {' ),
+		b = source.indexOf( '\tfunction stash( job ) {', a );
+	assert.ok( a !== -1 && b > a, 'could not cut the converter calls' );
+	state.saved = [];
+	state.calls = [];
+	state.progress = [];
+	state.found = [];
+	state.logged = [];
+	state.rows = state.rows || {};
+	return new Function( 'state', 'lib', '$', 'fetch', [
+		'var upgradedElsewhere = !!state.upgraded,',
+		'    API = "https://raw2commons.toolforge.org/api/convert",',
+		'    CONVERTER_API = API, CONVERTER_PIECE = state.piece || 16,',
+		'    CONVERTER_TIMING = { poll: 0, hiddenPoll: 0 },',
+		'    blobs = state.blobs, rows = state.rows,',
+		'    metaFromConverter = lib.metaFromConverter, converterFailure = lib.converterFailure;',
+		'function converterToken() { return state.token === undefined ? "T0KEN" : state.token; }',
+		'function saveJob( job ) { state.saved.push( JSON.parse( JSON.stringify( job ) ) ); }',
+		'function logProgressEnd() {}',
+		'function logEvent( text ) { state.logged.push( text ); }',
+		'function humanBytes( n ) { return String( n ); }',
+		'function takeWhatTheFileSays( job, found ) { state.found.push( found ); }',
+		source.slice( a, b ),
+		'return convertViaService;'
+	].join( '\n' ) )( state, lib, { Deferred: jqDeferred }, state.fetch );
+}
+
+/**
+ * A fetch that answers from `handler( method, path, request )`, which returns
+ * [ status, body ] or throws to be a network that failed. Every call is kept.
+ */
+function fakeConverter( state, handler ) {
+	state.fetch = function ( url, init ) {
+		var api = 'https://raw2commons.toolforge.org/api/convert',
+			call = { method: init.method, path: String( url ).slice( api.length ),
+				auth: init.headers.Authorization, type: init.headers[ 'Content-Type' ],
+				credentials: init.credentials, mode: init.mode,
+				size: init.body && init.body.size, json: typeof init.body === 'string' ?
+					JSON.parse( init.body ) : undefined };
+		state.calls.push( call );
+		return new Promise( function ( resolve, reject ) {
+			setTimeout( function () {
+				if ( init.signal && init.signal.aborted ) {
+					reject( new Error( 'aborted' ) );
+					return;
+				}
+				var answer;
+				try {
+					answer = handler( call.method, call.path, call );
+				} catch ( e ) {
+					reject( new TypeError( 'Failed to fetch' ) );
+					return;
+				}
+				resolve( { status: answer[ 0 ], json: function () {
+					return typeof answer[ 1 ] === 'string' ?
+						Promise.reject( new Error( 'not json' ) ) : Promise.resolve( answer[ 1 ] );
+				}, blob: function () {
+					return Promise.resolve( answer[ 1 ] );
+				} } );
+			}, 0 );
+		} );
+	};
+}
+
+function rawJob( extra ) {
+	var job = { id: 'raw1', name: 'IMG_0001.NEF', size: 40, state: 'new', attempts: 0,
+		filekey: null, offset: 0, stashedSize: 0,
+		meta: { filename: 'IMG 0001.tif' },
+		convert: { format: 'tiff16', id: null, received: 0 } };
+	Object.keys( extra || {} ).forEach( function ( key ) {
+		job[ key ] = extra[ key ];
+	} );
+	return job;
+}
+
+function settleOf( promise ) {
+	var out = { done: null, failed: null };
+	promise.then( function () {
+		out.done = Array.prototype.slice.call( arguments );
+	}, function () {
+		out.failed = Array.prototype.slice.call( arguments );
+	} );
+	return out;
+}
+
+ta( 'a raw file is sent in pieces, developed, and comes back as a filekey', function () {
+	var state = { blobs: {}, rows: {} }, polls = 0,
+		job = rawJob(),
+		file = new Blob( [ new Uint8Array( 40 ) ] ),
+		progressed = [],
+		meta = { date: '2026-12-20 10:22:31', lat: 45.5, lon: -73.5, make: 'NIKON', model: 'Z 7_2',
+			serial: '4000636', artist: 'Wilfredor' };
+	state.rows[ job.id ] = { setProgress: function ( p ) {
+		progressed.push( p );
+	}, bindThumb: function () {
+		state.thumb = state.blobs[ 'preview|raw1' ];
+	} };
+	var preview = new Blob( [ 'jpeg' ] );
+	fakeConverter( state, function ( method, path, call ) {
+		if ( method === 'POST' ) {
+			return [ 201, { id: 'conv-1', chunk: 16 } ];
+		}
+		if ( method === 'PUT' ) {
+			var offset = Number( /offset=(\d+)/.exec( path )[ 1 ] );
+			return [ 200, { received: offset + call.size } ];
+		}
+		if ( /\/preview$/.test( path ) ) {
+			return [ 200, preview ];
+		}
+		polls++;
+		return polls === 1 ? [ 200, { state: 'queued', received: 40 } ] :
+			polls === 2 ? [ 200, { state: 'converting', received: 40, progress: 0.5, meta: meta } ] :
+				[ 200, { state: 'done', received: 40, filekey: '1abc.xyz.tif',
+					stashed_size: 9999, meta: meta } ];
+	} );
+	var convert = converterHarness( state ),
+		promise = convert( job, file ),
+		out = settleOf( promise );
+	return eventually( function () {
+		return out.done || out.failed;
+	}, 'the conversion' ).then( function () {
+		assert.strictEqual( out.failed, null, JSON.stringify( out.failed ) );
+		assert.deepStrictEqual( out.done, [ { filekey: '1abc.xyz.tif', warnings: null,
+			name: 'IMG 0001.tif' } ], 'what stashFile() resolves' );
+		assert.deepStrictEqual( state.calls.filter( function ( c ) {
+			return c.method !== 'GET';
+		} ).map( function ( c ) {
+			return c.method + ' ' + c.path + ( c.size !== undefined ? ' ' + c.size : '' );
+		} ), [ 'POST ', 'PUT /conv-1?offset=0 16', 'PUT /conv-1?offset=16 16',
+			'PUT /conv-1?offset=32 8' ], 'three pieces, each at the offset the last one reached' );
+		assert.deepStrictEqual( state.calls[ 0 ].json, { name: 'IMG_0001.NEF', size: 40,
+			format: 'tiff16', target: 'IMG 0001.tif' } );
+		state.calls.forEach( function ( c ) {
+			assert.strictEqual( c.auth, 'Bearer T0KEN', 'every call carries the token' );
+			assert.strictEqual( c.credentials, 'omit', 'and no cookie' );
+			assert.strictEqual( c.mode, 'cors' );
+		} );
+		assert.strictEqual( state.calls[ 1 ].type, 'application/octet-stream' );
+		assert.strictEqual( state.calls[ 0 ].type, 'application/json' );
+		assert.deepStrictEqual( [ job.filekey, job.stashedSize, job.offset ],
+			[ '1abc.xyz.tif', 9999, 0 ], 'the job holds the key, and the size the service stashed' );
+		assert.ok( job.stashedAt > 0 );
+		assert.deepStrictEqual( [ job.convert.id, job.convert.received ], [ null, 0 ],
+			'and the conversion is forgotten, so a second send makes a new one' );
+		assert.deepStrictEqual( JSON.parse( JSON.stringify( job ) ), job,
+			'the job is still plain data' );
+		// The checkpoints a reload would resume from.
+		assert.deepStrictEqual( state.saved.map( function ( s ) {
+			return s.convert.id + ':' + s.convert.received;
+		} ).slice( 0, 4 ), [ 'conv-1:0', 'conv-1:16', 'conv-1:32', 'conv-1:40' ] );
+		assert.deepStrictEqual( progressed, [ 40, 80, 100 ], 'the bar follows the bytes' );
+		assert.strictEqual( state.found.length, 1, 'the metadata is taken once, not at every poll' );
+		assert.strictEqual( state.found[ 0 ].date, lib.exifDateToIso( '2026:12:20 10:22:31' ) );
+		assert.strictEqual( state.found[ 0 ].location, '45.500000 -73.500000' );
+		assert.deepStrictEqual( [ job.exifNow.serial, job.exifNow.owner ], [ '4000636', 'Wilfredor' ],
+			'as job.exifNow is for a JPEG' );
+		assert.strictEqual( state.thumb, preview, 'the camera\'s own preview was fetched and shown' );
+		assert.ok( state.calls.some( function ( c ) {
+			return c.path === '/conv-1/preview';
+		} ) );
+	} );
+} );
+
+ta( 'after a reload it asks the service where it is, and sends from there', function () {
+	var state = { blobs: {}, rows: {} },
+		job = rawJob( { convert: { format: 'png16', id: 'conv-9', received: 32 } } ),
+		file = new Blob( [ new Uint8Array( 40 ) ] ),
+		done = false;
+	fakeConverter( state, function ( method, path, call ) {
+		if ( method === 'GET' && path === '/conv-9' ) {
+			// What the service holds, which is not what the page wrote down.
+			return done ? [ 200, { state: 'done', filekey: 'K', stashed_size: 5 } ] :
+				[ 200, { state: 'receiving', received: 16, size: 40 } ];
+		}
+		if ( method === 'PUT' ) {
+			var offset = Number( /offset=(\d+)/.exec( path )[ 1 ] );
+			if ( offset + call.size >= 40 ) {
+				done = true;
+			}
+			return [ 200, { received: offset + call.size } ];
+		}
+		return [ 404, { code: 'x' } ];
+	} );
+	var out = settleOf( converterHarness( state )( job, file ) );
+	return eventually( function () {
+		return out.done || out.failed;
+	}, 'the resumed conversion' ).then( function () {
+		assert.strictEqual( out.failed, null, JSON.stringify( out.failed ) );
+		assert.deepStrictEqual( state.calls.filter( function ( c ) {
+			return c.method === 'PUT';
+		} ).map( function ( c ) {
+			return c.path;
+		} ), [ '/conv-9?offset=16', '/conv-9?offset=32' ],
+		'from the 16 the service has, and not from the 32 the page remembered' );
+		assert.ok( !state.calls.some( function ( c ) {
+			return c.method === 'POST';
+		} ), 'no second conversion' );
+	} );
+} );
+
+ta( 'a piece the service says is out of step is sent again from where it says it is', function () {
+	var state = { blobs: {}, rows: {} },
+		job = rawJob(),
+		file = new Blob( [ new Uint8Array( 40 ) ] ),
+		refusedOnce = false;
+	fakeConverter( state, function ( method, path, call ) {
+		if ( method === 'POST' ) {
+			return [ 201, { id: 'c2', chunk: 16 } ];
+		}
+		if ( method === 'PUT' ) {
+			var offset = Number( /offset=(\d+)/.exec( path )[ 1 ] );
+			if ( offset === 16 && !refusedOnce ) {
+				refusedOnce = true;
+				// It had more than the page thought: a request whose answer was lost.
+				return [ 409, { code: 'converter-offset', info: 'offset', received: 32 } ];
+			}
+			return [ 200, { received: Math.min( 40, offset + call.size ) } ];
+		}
+		return [ 200, { state: 'done', filekey: 'K2', stashed_size: 1 } ];
+	} );
+	var out = settleOf( converterHarness( state )( job, file ) );
+	return eventually( function () {
+		return out.done || out.failed;
+	}, 'the conversion after a 409' ).then( function () {
+		assert.strictEqual( out.failed, null, JSON.stringify( out.failed ) );
+		assert.deepStrictEqual( state.calls.filter( function ( c ) {
+			return c.method === 'PUT';
+		} ).map( function ( c ) {
+			return /offset=(\d+)/.exec( c.path )[ 1 ];
+		} ), [ '0', '16', '32' ], 'the second piece was refused, and the next began at 32' );
+	} ).then( function () {
+		// A service that never agrees is not asked for ever.
+		var stuck = { blobs: {}, rows: {} }, j = rawJob();
+		fakeConverter( stuck, function ( method ) {
+			return method === 'POST' ? [ 201, { id: 'c3', chunk: 16 } ] :
+				[ 409, { code: 'converter-offset', received: 0 } ];
+		} );
+		var res = settleOf( converterHarness( stuck )( j, file ) );
+		return eventually( function () {
+			return res.done || res.failed;
+		}, 'giving up on a 409 that repeats' ).then( function () {
+			assert.strictEqual( res.failed[ 0 ], 'http', 'sent again later, by the usual ladder' );
+			assert.ok( stuck.calls.length < 12, 'and not forever: ' + stuck.calls.length );
+		} );
+	} );
+} );
+
+ta( 'a conversion that fails is told in the codes the queue knows, and is not left on the service', function () {
+	var cases = [
+		[ 'converter-badraw', 'converter-badraw' ],
+		[ 'converter-stash', 'http' ],
+		[ 'converter-needs-login', 'converternotconnected' ],
+		[ 'converter-internal', 'http' ]
+	];
+	return cases.reduce( function ( chain, row ) {
+		return chain.then( function () {
+			var state = { blobs: {}, rows: {} },
+				job = rawJob(),
+				file = new Blob( [ new Uint8Array( 10 ) ] );
+			fakeConverter( state, function ( method ) {
+				if ( method === 'POST' ) {
+					return [ 201, { id: 'bad', chunk: 16 } ];
+				}
+				if ( method === 'PUT' ) {
+					return [ 200, { received: 10 } ];
+				}
+				if ( method === 'DELETE' ) {
+					return [ 200, {} ];
+				}
+				return [ 200, { state: 'failed', code: row[ 0 ], error: 'It said ' + row[ 0 ] } ];
+			} );
+			var out = settleOf( converterHarness( state )( job, file ) );
+			return eventually( function () {
+				return out.done || out.failed;
+			}, row[ 0 ] ).then( function () {
+				assert.strictEqual( out.done, null );
+				assert.strictEqual( out.failed[ 0 ], row[ 1 ], row[ 0 ] + ' is told as ' + row[ 1 ] );
+				assert.strictEqual( out.failed[ 1 ].error.info, 'It said ' + row[ 0 ],
+					'with what the service said, for the row to show' );
+				assert.strictEqual( job.filekey, null );
+				assert.strictEqual( job.convert.id, null,
+					'the failed conversion is dropped, so Retry starts a new one' );
+				return eventually( function () {
+					return state.calls.some( function ( c ) {
+						return c.method === 'DELETE' && c.path === '/bad';
+					} );
+				}, 'the failed one freed on the service' );
+			} );
+		} );
+	}, Promise.resolve() );
+} );
+
+ta( 'refusals at the door are told as the queue expects, and an unknown token does not pause it', function () {
+	var cases = [
+		[ 401, { code: 'converter-unauthorized', info: 'no' }, 'converternotconnected' ],
+		[ 401, { code: 'converter-needs-login' }, 'converternotconnected' ],
+		[ 429, { code: 'converter-busy' }, 'http' ],
+		[ 503, 'not json at all', 'http' ],
+		[ 413, { code: 'converter-too-big', info: 'over 1 GiB' }, 'converter-too-big' ],
+		[ 400, { code: 'converter-unsupported' }, 'converter-unsupported' ]
+	];
+	return cases.reduce( function ( chain, row ) {
+		return chain.then( function () {
+			var state = { blobs: {}, rows: {} },
+				job = rawJob();
+			fakeConverter( state, function () {
+				return [ row[ 0 ], row[ 1 ] ];
+			} );
+			var out = settleOf( converterHarness( state )( job, new Blob( [ 'abc' ] ) ) );
+			return eventually( function () {
+				return out.done || out.failed;
+			}, String( row[ 0 ] ) ).then( function () {
+				assert.strictEqual( out.failed[ 0 ], row[ 2 ], JSON.stringify( row ) );
+				assert.strictEqual( state.calls.length, 1, 'nothing more was sent' );
+				assert.ok( !lib.sessionCode( out.failed[ 0 ] ), 'never the code that pauses the queue' );
+			} );
+		} );
+	}, Promise.resolve() ).then( function () {
+		// The network itself failing, on the first call and on a piece.
+		var lost = { blobs: {}, rows: {} };
+		fakeConverter( lost, function () {
+			throw new Error( 'offline' );
+		} );
+		var res = settleOf( converterHarness( lost )( rawJob(), new Blob( [ 'abc' ] ) ) );
+		return eventually( function () {
+			return res.done || res.failed;
+		}, 'a network that is gone' ).then( function () {
+			assert.strictEqual( res.failed[ 0 ], 'http' );
+			assert.strictEqual( res.failed[ 1 ].error.converter, true,
+				'marked, so the row says it was the converter that did not answer' );
+		} );
+	} );
+} );
+
+ta( 'with no token it says so at once, and sends nothing', function () {
+	var state = { blobs: {}, rows: {}, token: '' };
+	fakeConverter( state, function () {
+		return [ 200, {} ];
+	} );
+	var out = settleOf( converterHarness( state )( rawJob(), new Blob( [ 'abc' ] ) ) );
+	return eventually( function () {
+		return out.failed;
+	}, 'no token' ).then( function () {
+		assert.strictEqual( out.failed[ 0 ], 'converternotconnected' );
+		assert.strictEqual( state.calls.length, 0 );
+	} );
+} );
+
+ta( 'a service that has forgotten the conversion is asked for a new one, once', function () {
+	var state = { blobs: {}, rows: {} },
+		job = rawJob( { convert: { format: 'tiff16', id: 'old', received: 16 } } ),
+		made = 0;
+	fakeConverter( state, function ( method, path, call ) {
+		if ( path === '/old' || path.indexOf( '/old?' ) === 0 ) {
+			return [ 404, { code: 'converter-notfound' } ];
+		}
+		if ( method === 'POST' ) {
+			made++;
+			return [ 201, { id: 'new', chunk: 16 } ];
+		}
+		if ( method === 'PUT' ) {
+			return [ 200, { received: 10 } ];
+		}
+		return [ 200, { state: 'done', filekey: 'FRESH', stashed_size: 3 } ];
+	} );
+	var out = settleOf( converterHarness( state )( job, new Blob( [ new Uint8Array( 10 ) ] ) ) );
+	return eventually( function () {
+		return out.done || out.failed;
+	}, 'a fresh conversion' ).then( function () {
+		assert.strictEqual( out.failed, null, JSON.stringify( out.failed ) );
+		assert.deepStrictEqual( [ made, job.filekey ], [ 1, 'FRESH' ] );
+	} );
+} );
+
+ta( 'stopping a conversion tells the service, stops the polling, and forgets the id', function () {
+	var state = { blobs: {}, rows: {} },
+		job = rawJob(),
+		file = new Blob( [ new Uint8Array( 10 ) ] );
+	fakeConverter( state, function ( method ) {
+		if ( method === 'POST' ) {
+			return [ 201, { id: 'stop-me', chunk: 16 } ];
+		}
+		if ( method === 'PUT' ) {
+			return [ 200, { received: 10 } ];
+		}
+		return [ 200, { state: 'converting', received: 10 } ];
+	} );
+	var promise = converterHarness( state )( job, file ),
+		out = settleOf( promise );
+	return eventually( function () {
+		return state.calls.filter( function ( c ) {
+			return c.method === 'GET';
+		} ).length >= 2;
+	}, 'polling' ).then( function () {
+		assert.strictEqual( typeof promise.abort, 'function', 'it has abort(), as stash() has' );
+		promise.abort();
+		return eventually( function () {
+			return out.failed && state.calls.some( function ( c ) {
+				return c.method === 'DELETE';
+			} );
+		}, 'the DELETE' );
+	} ).then( function () {
+		assert.strictEqual( out.failed[ 0 ], 'aborted' );
+		assert.ok( state.calls.some( function ( c ) {
+			return c.method === 'DELETE' && c.path === '/stop-me';
+		} ), 'the conversion is cancelled on the service' );
+		assert.strictEqual( job.convert.id, null );
+		var seen = state.calls.length;
+		return new Promise( function ( resolve ) {
+			setTimeout( function () {
+				assert.ok( state.calls.length <= seen + 1,
+					'and nothing keeps asking: ' + ( state.calls.length - seen ) );
+				resolve();
+			}, 40 );
+		} );
+	} );
+} );
+
+ta( 'a raw file goes to the converter from both ways in, and a missing token does not pause the queue', function () {
+	var state = transferState(),
+		h = transferHarness( state ),
+		answer = 'nokey',
+		converted = [],
+		job = { id: 'raw', name: 'a.NEF', size: 4, state: lib.STATES.NEW, attempts: 0, filekey: null,
+			offset: 0, stashedSize: 0, meta: { filename: 'a.tif', description: '' },
+			convert: { format: 'tiff16', id: null, received: 0 } },
+		jpeg = { id: 'jpg', name: 'b.jpg', size: 4, state: lib.STATES.NEW, attempts: 0, filekey: null,
+			offset: 0, stashedSize: 0, meta: { filename: 'b.jpg', description: '' } };
+	state.jobs.push( job, jpeg );
+	state.blobs.raw = new NodeFile( [ 'abcd' ], 'a.NEF', { lastModified: 1 } );
+	state.blobs.jpg = new NodeFile( [ 'abcd' ], 'b.jpg', { type: 'image/jpeg', lastModified: 1 } );
+	state.convert = function ( j ) {
+		converted.push( j.id );
+		var d = jqDeferred();
+		if ( answer === 'nokey' ) {
+			d.reject( 'converternotconnected', { error: { code: 'converternotconnected',
+				info: '', converter: true } } );
+		} else {
+			d.resolve( { filekey: 'FROM-CONVERTER', warnings: null, name: 'a.tif' } );
+		}
+		return d.promise( { abort: function () {} } );
+	};
+	h.prestashJob( job );
+	return eventually( h.idle, 'the first try' ).then( function () {
+		assert.deepStrictEqual( converted, [ 'raw' ], 'sent ahead of time, it went to the converter' );
+		assert.strictEqual( state.sent.length, 0, 'and not to the stash' );
+		assert.deepStrictEqual( [ job.state, job.errorCode, job.prestashFailed, state.sessionDied ],
+			[ lib.STATES.NEW, 'converternotconnected', true, [] ],
+			'stopped for want of a token, which is not a dead login that would stop the queue' );
+		assert.ok( /not connected/.test( job.error ), job.error );
+		assert.ok( !lib.serverStopped( job ) || job.state === lib.STATES.NEW );
+		h.sendAgain( job );
+		assert.deepStrictEqual( [ job.state, job.errorCode, job.error, job.prestashFailed ],
+			[ lib.STATES.NEW, null, null, false ],
+			'the grant of a token puts it back by the same call as Retry' );
+		h.processJob( job );
+		return eventually( h.idle, 'publishing without a token' );
+	} ).then( function () {
+		assert.deepStrictEqual( [ job.state, job.errorCode, state.sessionDied ],
+			[ lib.STATES.ERROR, 'converternotconnected', [] ],
+			'at publish it stops the file, and still not the queue' );
+		assert.ok( !lib.serverStopped( job ), 'and Publish does not send it again for nothing' );
+		answer = 'key';
+		h.sendAgain( job );
+		job.retryAt = 0;
+		h.prestashJob( job );
+		return eventually( h.idle, 'with a token' );
+	} ).then( function () {
+		assert.deepStrictEqual( [ job.state, job.filekey ], [ lib.STATES.STASHED, 'FROM-CONVERTER' ],
+			'the key the converter made is what is published' );
+		assert.strictEqual( job.warnings === undefined || job.warnings === null, true );
+		// A JPEG next to it is sent as it always was.
+		h.prestashJob( jpeg );
+		return eventually( h.idle, 'the jpeg' );
+	} ).then( function () {
+		assert.deepStrictEqual( [ converted, state.sent.length ], [ [ 'raw', 'raw', 'raw' ], 1 ],
+			'the converter saw only the raw file, and the stash the JPEG' );
+	} );
+} );
+
+t( 'stash() gives a raw file to the converter, and everything else to the stash as before', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+		at = source.indexOf( '\tfunction stash( job ) {' ),
+		body = source.slice( at, source.indexOf( '\n\t}\n', at ) );
+	assert.ok( /inner = job\.convert \? convertViaService\( job, file \) :\s*stashFile\( job, file, bytesGeneration \);/
+		.test( body ), 'the one place both prestashJob() and processJob() pass' );
+	// And its row: a Connect button for the stopped ones, and only for them.
+	assert.ok( /this\.connect\.toggle\( job\.errorCode === 'converternotconnected' &&\s*\( job\.state === STATES\.ERROR \|\| !!job\.prestashFailed \) \);/
+		.test( source ), 'the row offers Connect when that is why it stopped' );
+	assert.ok( /window\.addEventListener\( 'message', takeConverterGrant \);/.test( source ),
+		'and the popup\'s answer is listened for' );
+	assert.ok( /widget\.on\( 'click', connectConverter \)|this\.connect\.on\( 'click', connectConverter \)/
+		.test( source ) );
+} );
+
+t( 'the connect popup keeps its opener, and the token never goes to the settings page', function () {
+	var source = fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+		a = source.indexOf( '\tfunction connectConverter() {' ),
+		popup = source.slice( a, source.indexOf( '\n\t}\n', a ) );
+	assert.ok( /window\.open\( CONVERTER_ORIGIN \+ '\/connect', 'raw2commons-connect'/.test( popup ) );
+	assert.ok( !/noopener|noreferrer/.test( popup ), 'with no noopener, or no token could come back' );
+	assert.ok( /localStorage\.setItem\( converterTokenKey\(/.test( source ) );
+	var g = source.indexOf( '\tfunction takeConverterGrant( event ) {' ),
+		grant = source.slice( g, source.indexOf( '\n\t}\n', g ) );
+	assert.ok( !/settings\./.test( grant ) && !/saveSettings|writeOwnPage/.test( grant ),
+		'the settings page is public and is not written' );
+	var from = source.indexOf( '\tfunction isRawName( name ) {' ),
+		block = source.slice( from, source.indexOf( '\tfunction stash( job ) {' ) );
+	assert.ok( from !== -1 && block.length > 5000 && !/[\u2013\u2014]/.test( block ),
+		'no dashes of either length in the converter code' );
+} );
+
 ( function runLater() {
 	var next = later.shift();
 	if ( !next ) {
@@ -31798,3 +32539,79 @@ t( 'the review of 29 November: the bar, the summary and the notices', function (
 		process.exitCode = 1;
 	} );
 }() );
+
+
+ta( 'a stop for an upgrade keeps the conversion, a removal cancels it', function () {
+	var state = { blobs: {}, rows: {}, upgraded: true },
+		job = rawJob( { convert: { format: 'tiff16', id: 'keep-me', received: 10 } } ),
+		file = new Blob( [ new Uint8Array( 40 ) ] );
+	fakeConverter( state, function () {
+		return [ 200, { state: 'converting', received: 40 } ];
+	} );
+	var promise = converterHarness( state )( job, file );
+	return eventually( function () {
+		return state.calls.length >= 2;
+	}, 'polling' ).then( function () {
+		promise.abort();
+		return new Promise( function ( resolve ) {
+			setTimeout( resolve, 30 );
+		} );
+	} ).then( function () {
+		assert.ok( !state.calls.some( function ( c ) {
+			return c.method === 'DELETE';
+		} ), 'nothing is cancelled on the service' );
+		assert.strictEqual( job.convert.id, 'keep-me', 'so the reload resumes it' );
+	} );
+} );
+
+ta( 'removed while the POST is in flight, the conversion it made is cancelled', function () {
+	var state = { blobs: {}, rows: {} },
+		job = rawJob(),
+		file = new Blob( [ new Uint8Array( 40 ) ] );
+	fakeConverter( state, function ( method ) {
+		return method === 'POST' ? [ 201, { id: 'late-1', chunk: 16 } ] : [ 200, {} ];
+	} );
+	var promise = converterHarness( state )( job, file );
+	promise.abort();
+	return eventually( function () {
+		return state.calls.some( function ( c ) {
+			return c.method === 'DELETE' && c.path === '/late-1';
+		} );
+	}, 'the DELETE of the late id' );
+} );
+
+ta( 'a preview that was not ready yet is asked again at the next poll', function () {
+	var state = { blobs: {}, rows: {} }, polls = 0, previews = 0,
+		job = rawJob(),
+		file = new Blob( [ new Uint8Array( 8 ) ] ),
+		preview = new Blob( [ 'jpeg' ] );
+	state.rows[ job.id ] = { setProgress: function () {}, bindThumb: function () {
+		state.thumb = state.blobs[ 'preview|raw1' ];
+	} };
+	fakeConverter( state, function ( method, path, call ) {
+		if ( method === 'POST' ) {
+			return [ 201, { id: 'conv-p', chunk: 16 } ];
+		}
+		if ( method === 'PUT' ) {
+			return [ 200, { received: 8 } ];
+		}
+		if ( /\/preview$/.test( path ) ) {
+			previews++;
+			return previews === 1 ? [ 404, { code: 'converter-nopreview' } ] : [ 200, preview ];
+		}
+		polls++;
+		return polls < 3 ? [ 200, { state: 'queued', received: 8 } ] :
+			[ 200, { state: 'done', received: 8, filekey: 'K', stashed_size: 1 } ];
+	} );
+	var out = settleOf( converterHarness( state )( job, file ) );
+	return eventually( function () {
+		return out.done || out.failed;
+	}, 'the conversion' ).then( function () {
+		return eventually( function () {
+			return state.thumb;
+		}, 'the thumbnail' );
+	} ).then( function () {
+		assert.strictEqual( state.thumb, preview );
+		assert.ok( previews >= 2, 'asked again after the 404' );
+	} );
+} );

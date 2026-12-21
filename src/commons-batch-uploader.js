@@ -97,6 +97,31 @@
 			small: 5 * 1024 * 1024
 		},
 		DEFAULT_CHUNK = 'big',
+		// Camera raw files are developed by raw2commons on Toolforge, which puts
+		// the result in the user's own stash. Only the extensions LibRaw reads.
+		RAW_EXTENSIONS = [ 'nef', 'nrw', 'cr2', 'cr3', 'arw', 'srf', 'sr2', 'dng',
+			'orf', 'rw2', 'pef', 'raf', 'srw', 'erf', '3fr', 'iiq' ],
+		// Browsers grey a file out when its type is not in accept, and a raw file
+		// has none they know, so the extensions are named. Advisory only.
+		RAW_ACCEPT = RAW_EXTENSIONS.map( function ( ext ) {
+			return '.' + ext;
+		} ),
+		// What each choice is saved as. The key is what the service is told.
+		RAW_FORMATS = {
+			tiff16: { ext: 'tif', label: 'TIFF, 16 bit' },
+			tiff8: { ext: 'tif', label: 'TIFF, 8 bit' },
+			png16: { ext: 'png', label: 'PNG, 16 bit' },
+			jpeg: { ext: 'jpg', label: 'JPEG, quality 95' }
+		},
+		DEFAULT_RAW_FORMAT = 'tiff16',
+		CONVERTER_ORIGIN = 'https://raw2commons.toolforge.org',
+		CONVERTER_API = CONVERTER_ORIGIN + '/api/convert',
+		// The size the service takes in one PUT, and says so when it creates
+		// the conversion; this is only what is asked for until it has.
+		CONVERTER_PIECE = 16 * 1024 * 1024,
+		// How often a conversion is asked about. Slower in a hidden tab, which
+		// the browser throttles anyway.
+		CONVERTER_TIMING = { poll: 3000, hiddenPoll: 5000 },
 		// Commons refuses a request larger than this, whatever is asked for.
 		MAX_REQUEST_BYTES = 100 * 1024 * 1024,
 		CHUNK_RETRIES = 2,
@@ -760,6 +785,12 @@
 		job.filekey = null;
 		job.offset = 0;
 		job.stashedSize = 0;
+		if ( job.convert ) {
+			// The conversion holds the old bytes, same as the checkpoint above.
+			job.convert.id = null;
+			job.convert.received = 0;
+			delete job.convert.target;
+		}
 		if ( !fromStorage ) {
 			// keepBytes() keeps nothing for a job that is already stored, so
 			// without this the old bytes are the ones a reload would bring
@@ -7143,6 +7174,558 @@
 		} } );
 	}
 
+	/* ------------------------------------------------------ camera raw files
+	 *
+	 * Commons takes no camera raw file. raw2commons on Toolforge develops it
+	 * (TIFF, PNG or JPEG, with the EXIF copied) and puts the result in the
+	 * user's OWN upload stash, so what comes back is a filekey, and publishing
+	 * needs nothing the other files do not. The call is not same-origin, so no
+	 * cookie travels: a token made in a popup on the tool, kept in this
+	 * browser's localStorage and never in the settings page, which is public.
+	 */
+
+	function isRawName( name ) {
+		var m = /\.([^.\/\\]+)$/.exec( String( name || '' ) );
+		return !!m && RAW_EXTENSIONS.indexOf( m[ 1 ].toLowerCase() ) !== -1;
+	}
+
+	/** The choice, or the default when settings hold something else. */
+	function rawFormatOf( value ) {
+		return Object.prototype.hasOwnProperty.call( RAW_FORMATS, value ) ?
+			value : DEFAULT_RAW_FORMAT;
+	}
+
+	/** IMG_0042.NEF as the file Commons will hold: IMG_0042.tif */
+	function convertedName( name, format ) {
+		return String( name || '' ).replace( /\.[^.\/\\]*$/, '' ) + '.' +
+			RAW_FORMATS[ rawFormatOf( format ) ].ext;
+	}
+
+	function converterTokenKey( user ) {
+		return 'commons-batch-uploader-converter:' + user;
+	}
+
+	function converterToken() {
+		try {
+			return localStorage.getItem(
+				converterTokenKey( mw.config.get( 'wgUserName' ) ) ) || '';
+		} catch ( e ) {
+			return '';                       // storage refused: not connected
+		}
+	}
+
+	// Whatever shows whether the converter is connected, told when it changes.
+	var converterWatchers = [];
+
+	function converterChanged() {
+		converterWatchers.forEach( function ( watcher ) {
+			watcher();
+		} );
+		jobs.forEach( function ( job ) {
+			if ( rows[ job.id ] ) {
+				rows[ job.id ].refreshStatus();
+			}
+		} );
+	}
+
+	/**
+	 * The popup where the user lets this tool send raw files to the converter.
+	 * Opened with an opener, which is how the token comes back, see
+	 * converterGrant().
+	 */
+	function connectConverter() {
+		window.open( CONVERTER_ORIGIN + '/connect', 'raw2commons-connect',
+			'width=520,height=680' );
+	}
+
+	/** Forget the token here, and ask the service to forget it too. */
+	function disconnectConverter() {
+		var token = converterToken();
+		try {
+			localStorage.removeItem( converterTokenKey( mw.config.get( 'wgUserName' ) ) );
+		} catch ( e ) {}
+		if ( token ) {
+			converterCall( token, 'DELETE', '/token' ).then( null, function () {} );
+		}
+		converterChanged();
+	}
+
+	/**
+	 * Keep the token the popup sends, and let the files that stopped for lack
+	 * of one go again.
+	 */
+	function takeConverterGrant( event ) {
+		var token = converterGrant( event, mw.config.get( 'wgUserName' ) );
+		if ( !token ) {
+			return;
+		}
+		try {
+			localStorage.setItem( converterTokenKey( mw.config.get( 'wgUserName' ) ), token );
+		} catch ( e ) {
+			mw.notify( 'This browser would not keep the converter\'s token, so it ' +
+				'cannot be connected here.', { type: 'error', autoHideSeconds: 'long' } );
+			return;
+		}
+		mw.notify( 'The converter is connected.' );
+		jobs.forEach( function ( job ) {
+			if ( job.errorCode === 'converternotconnected' ) {
+				sendAgain( job );
+			}
+		} );
+		converterChanged();
+		pump();
+	}
+
+	/**
+	 * The token a message from the converter's popup carries, or null.
+	 *
+	 * Any page can postMessage to this window, so the sender is the tool and
+	 * nothing else, and the account it was made for is this one: a token for
+	 * another account would make every upload fail as someone else's.
+	 *
+	 * @param {Object} event
+	 * @param {string} user wgUserName
+	 * @return {string|null}
+	 */
+	function converterGrant( event, user ) {
+		if ( !event || event.origin !== CONVERTER_ORIGIN ) {
+			return null;
+		}
+		var data = event.data;
+		if ( !data || typeof data !== 'object' || data.type !== 'raw2commons-token' ||
+			!user || data.user !== user ) {
+			return null;
+		}
+		return typeof data.token === 'string' &&
+			/^[A-Za-z0-9_-]{20,200}$/.test( data.token ) ? data.token : null;
+	}
+
+	/**
+	 * What the converter says about the raw file, in the shape metaFromJpeg()
+	 * gives, so that the same code fills the form from it.
+	 *
+	 * @param {Object} meta {date, lat, lon, make, model, serial, artist}
+	 * @return {Object} possibly empty, with `date`, `location` and `current`
+	 */
+	function metaFromConverter( meta ) {
+		var out = {};
+		if ( !meta || typeof meta !== 'object' ) {
+			return out;
+		}
+		// The service writes 2026-12-20 10:22:31 and EXIF 2026:12:20 10:22:31,
+		// and what is kept on the job is the second, as the JPEG reader keeps it.
+		var stamp = String( meta.date || '' ).trim()
+				.replace( /^(\d{4})-(\d{2})-(\d{2})/, '$1:$2:$3' ),
+			iso = exifDateToIso( stamp );
+		out.current = {
+			timestamp: stamp,
+			software: '',
+			serial: meta.serial ? String( meta.serial ) : '',
+			ownerTag: meta.artist ? 'Artist' : '',
+			owner: meta.artist ? String( meta.artist ) : '',
+			camera: [ meta.make, meta.model ].filter( Boolean ).join( ' ' )
+		};
+		if ( iso ) {
+			out.date = iso;
+		}
+		// Typed, because null is what it sends for a photograph with no fix and
+		// Number( null ) is 0, which is a place in the Atlantic.
+		if ( typeof meta.lat === 'number' && typeof meta.lon === 'number' &&
+			isFinite( meta.lat ) && isFinite( meta.lon ) ) {
+			out.location = meta.lat.toFixed( 6 ) + ' ' + meta.lon.toFixed( 6 );
+			out.current.coords = out.location;
+		}
+		return out;
+	}
+
+	/**
+	 * Which of the stash's own codes an answer from the converter is told as.
+	 *
+	 * The queue already knows what to do with 'http' (send again, resuming), and
+	 * a connection lost, a busy service or Commons refusing the stash are
+	 * that. A token the service no longer knows is not retryable and must not
+	 * look like a dead login, which would pause the whole queue, so it has a
+	 * code of its own. A file the service cannot read is not retryable either.
+	 *
+	 * @param {number} status HTTP status, 0 for no answer, 200 for a conversion
+	 *  that ended as failed
+	 * @param {Object} [body] {code, info}
+	 * @return {{code: string, info: string}}
+	 */
+	function converterFailure( status, body ) {
+		var code = body && typeof body.code === 'string' ? body.code : '',
+			info = body && typeof body.info === 'string' ? body.info : '';
+		if ( status === 401 || code === 'converter-unauthorized' ||
+			code === 'converter-needs-login' ) {
+			return { code: 'converternotconnected', info: info };
+		}
+		if ( code === 'converter-badraw' || code === 'converter-unsupported' ||
+			code === 'converter-too-big' ) {
+			return { code: code, info: info };
+		}
+		if ( status === 0 || status >= 500 || status === 429 || status === 408 ||
+			code === 'converter-busy' || code === 'converter-stash' ||
+			code === 'converter-internal' ) {
+			return { code: 'http', info: info };
+		}
+		return { code: code || 'converter-error', info: info };
+	}
+
+	/**
+	 * One call to the converter. Resolves {status, body} for every answer, and
+	 * with status 0 when there was none, so that the caller has one shape to
+	 * read; rejects only when the call was aborted.
+	 */
+	function converterCall( token, method, path, options ) {
+		options = options || {};
+		var headers = { Authorization: 'Bearer ' + token };
+		if ( options.json ) {
+			headers[ 'Content-Type' ] = 'application/json';
+		} else if ( options.bytes ) {
+			headers[ 'Content-Type' ] = 'application/octet-stream';
+		}
+		return fetch( CONVERTER_API + path, {
+			method: method,
+			headers: headers,
+			body: options.json ? JSON.stringify( options.json ) : options.bytes,
+			signal: options.signal,
+			mode: 'cors',
+			// The token is the credential. A cookie here would be Commons' own
+			// going to another origin.
+			credentials: 'omit'
+		} ).then( function ( response ) {
+			if ( options.blob && response.status === 200 ) {
+				return response.blob().then( function ( blob ) {
+					return { status: 200, body: blob };
+				} );
+			}
+			return response.json().then( null, function () {
+				return {};
+			} ).then( function ( body ) {
+				return { status: response.status, body: body || {} };
+			} );
+		}, function ( error ) {
+			if ( options.signal && options.signal.aborted ) {
+				throw 'aborted';
+			}
+			return { status: 0, body: {} };
+		} );
+	}
+
+	/**
+	 * Send a raw file to the converter and wait for its filekey.
+	 *
+	 * Called by stash(), so sending ahead of time and publishing both use it,
+	 * and answers as stashFile() does. The state is in job.convert and is
+	 * JSON-safe, so a reload carries on from what the SERVER says it has, which
+	 * is asked first. The id is dropped once the key is in hand, or the
+	 * conversion failed, because a second send must start a conversion of its
+	 * own: the old one would answer with a key Commons may have cleared.
+	 *
+	 * @param {Object} job
+	 * @param {File} file
+	 * @return {jQuery.Promise} with abort(), rejected as stashFile() is
+	 */
+	function convertViaService( job, file ) {
+		var deferred = $.Deferred(),
+			conv = job.convert,
+			token = converterToken(),
+			control = typeof AbortController === 'function' ? new AbortController() : null,
+			piece = CONVERTER_PIECE,
+			aborted = false,
+			timer = null,
+			metaTaken = false,
+			previewAsked = false,
+			previewBusy = false,
+			// How many times the service and this page have disagreed about how
+			// much was sent, in a row. A service that keeps disagreeing must not
+			// keep this going.
+			resyncs = 0,
+			restarted = false;
+
+		function call( method, path, options ) {
+			options = options || {};
+			if ( !( 'signal' in options ) ) {
+				options.signal = control ? control.signal : undefined;
+			}
+			return converterCall( token, method, path, options );
+		}
+		function forget() {
+			conv.id = null;
+			conv.received = 0;
+			delete conv.target;
+			saveJob( job );
+		}
+		function fail( code, info ) {
+			if ( aborted ) {
+				return;
+			}
+			logProgressEnd( job );
+			deferred.reject( code, { error: { code: code, info: info || '',
+				converter: true } } );
+		}
+		function refuse( reply ) {
+			var failure = converterFailure( reply.status, reply.body );
+			fail( failure.code, failure.info );
+		}
+		function progress( fraction ) {
+			deferred.notify( fraction );
+			if ( rows[ job.id ] ) {
+				rows[ job.id ].setProgress( fraction * 100 );
+			}
+		}
+		function takeMeta( meta ) {
+			var found = metaFromConverter( meta );
+			job.exifNow = found.current || {};
+			takeWhatTheFileSays( job, found );
+		}
+		function takePreview( state ) {
+			if ( previewBusy ) {
+				return;
+			}
+			previewBusy = true;
+			call( 'GET', '/' + conv.id + '/preview', { blob: true } ).then( function ( reply ) {
+				previewBusy = false;
+				if ( aborted ) {
+					return;
+				}
+				// The service writes the preview only once it starts converting,
+				// and a job waiting its turn has none yet, so a 404 before then is
+				// asked again at the next poll instead of being taken for an answer.
+				if ( reply.status !== 200 || !reply.body ) {
+					if ( reply.status === 404 && state !== 'stashing' && state !== 'done' ) {
+						return;
+					}
+					previewAsked = true;
+					return;
+				}
+				previewAsked = true;
+				// Kept beside the bytes, under a key no job id can have, so that what
+				// clears a job's bytes clears this and no list of its own is needed.
+				blobs[ 'preview|' + job.id ] = reply.body;
+				if ( rows[ job.id ] ) {
+					rows[ job.id ].bindThumb();
+				}
+			}, function () {
+				previewBusy = false;
+			} );
+		}
+		// A conversion the service has no record of: older than its 48 hours,
+		// or never made. Once, and from the start.
+		function again() {
+			restarted = true;
+			forget();
+			create();
+		}
+		function create() {
+			// No abort signal: a POST cut off in flight may still have made the
+			// job, and only its reply carries the id that cancels it.
+			call( 'POST', '', { signal: undefined, json: {
+				name: job.name,
+				size: file.size,
+				format: conv.format,
+				target: job.meta.filename
+			} } ).then( function ( reply ) {
+				if ( aborted ) {
+					// Removed or stopped while the POST was in flight, so abort()
+					// had no id to cancel. A reload keeps the job to resume it;
+					// anything else cancels it, or it counts against the six.
+					if ( reply.status === 201 && reply.body && reply.body.id ) {
+						if ( upgradedElsewhere ) {
+							conv.id = reply.body.id;
+							conv.received = 0;
+							conv.target = job.meta.filename;
+							saveJob( job );
+						} else {
+							converterCall( token, 'DELETE', '/' + reply.body.id ).then( null, function () {} );
+						}
+					}
+					return;
+				}
+				if ( reply.status !== 201 || !reply.body || !reply.body.id ) {
+					refuse( reply );
+					return;
+				}
+				conv.id = reply.body.id;
+				conv.received = 0;
+				// What the service was told, because it is what the stash holds
+				// the file under whatever the row is renamed to meanwhile.
+				conv.target = job.meta.filename;
+				if ( reply.body.chunk > 0 ) {
+					piece = Math.min( reply.body.chunk, CONVERTER_PIECE );
+				}
+				saveJob( job );
+				send( 0 );
+			}, function () {} );
+		}
+		function send( offset ) {
+			if ( aborted ) {
+				return;
+			}
+			if ( offset >= file.size ) {
+				poll();                      // the service queues it by itself
+				return;
+			}
+			call( 'PUT', '/' + conv.id + '?offset=' + offset, {
+				bytes: file.slice( offset, Math.min( offset + piece, file.size ) )
+			} ).then( function ( reply ) {
+				if ( aborted ) {
+					return;
+				}
+				var got = reply.body && reply.body.received;
+				if ( reply.status === 404 && !restarted ) {
+					again();
+					return;
+				}
+				if ( reply.status !== 200 && reply.status !== 409 ) {
+					refuse( reply );
+					return;
+				}
+				if ( typeof got !== 'number' || got > file.size ) {
+					fail( 'http', 'The converter gave no usable count of the bytes it holds.' );
+					return;
+				}
+				// A 409 says where the service really is, and so does a 200
+				// that moved nowhere. Three of those in a row and it is given up.
+				if ( reply.status === 409 || got <= offset ) {
+					if ( ++resyncs > 3 ) {
+						fail( 'http', 'The converter and this page disagree about how ' +
+							'much was sent.' );
+						return;
+					}
+				} else {
+					resyncs = 0;
+				}
+				conv.received = got;
+				saveJob( job );
+				progress( got / file.size );
+				send( got );
+			}, function () {} );
+		}
+		function poll() {
+			call( 'GET', '/' + conv.id ).then( function ( reply ) {
+				if ( aborted ) {
+					return;
+				}
+				if ( reply.status === 404 && !restarted ) {
+					again();
+					return;
+				}
+				if ( reply.status !== 200 ) {
+					refuse( reply );
+					return;
+				}
+				var body = reply.body;
+				if ( body.meta && !metaTaken ) {
+					metaTaken = true;
+					takeMeta( body.meta );
+				}
+				if ( body.state !== 'receiving' && !previewAsked ) {
+					takePreview( body.state );
+				}
+				if ( body.state === 'done' ) {
+					finish( body );
+				} else if ( body.state === 'failed' ) {
+					failed( body );
+				} else if ( body.state === 'receiving' &&
+					typeof body.received === 'number' && body.received < file.size ) {
+					// What was sent was not all kept, as after a reload.
+					conv.received = body.received;
+					if ( ++resyncs > 3 ) {
+						fail( 'http', 'The converter keeps losing what is sent.' );
+						return;
+					}
+					send( body.received );
+				} else {
+					timer = setTimeout( poll, typeof document !== 'undefined' &&
+						document.hidden ? CONVERTER_TIMING.hiddenPoll :
+						CONVERTER_TIMING.poll );
+				}
+			}, function () {} );
+		}
+		function finish( body ) {
+			if ( !body.filekey ) {
+				fail( 'http', 'The converter finished but gave no file key.' );
+				return;
+			}
+			var name = conv.target || job.meta.filename;
+			job.filekey = body.filekey;
+			job.stashedSize = body.stashed_size || 0;
+			job.offset = 0;
+			job.stashedAt = Date.now();
+			forget();
+			logProgressEnd( job );
+			logEvent( 'converted and stashed', {
+				bytes: job.stashedSize ? humanBytes( job.stashedSize ) : undefined
+			}, name );
+			deferred.resolve( { filekey: job.filekey, warnings: null, name: name } );
+		}
+		function failed( body ) {
+			var failure = converterFailure( 200, { code: body.code, info: body.error } ),
+				id = conv.id;
+			// Not left to wait for its 48 hours, since unfinished ones are
+			// counted against the user. Nobody waits for the answer.
+			call( 'DELETE', '/' + id ).then( null, function () {} );
+			forget();
+			fail( failure.code, failure.info || String( body.error || '' ) );
+		}
+
+		if ( !token ) {
+			// Asked before any bytes are read.
+			setTimeout( function () {
+				fail( 'converternotconnected', '' );
+			}, 0 );
+		} else if ( conv.id ) {
+			call( 'GET', '/' + conv.id ).then( function ( reply ) {
+				if ( aborted ) {
+					return;
+				}
+				if ( reply.status === 404 ) {
+					again();
+					return;
+				}
+				if ( reply.status !== 200 ) {
+					refuse( reply );
+					return;
+				}
+				// Asked again by poll(), which handles every state, with the
+				// count of the bytes it holds, which is what resumes.
+				conv.received = typeof reply.body.received === 'number' ?
+					reply.body.received : 0;
+				if ( reply.body.state === 'receiving' ) {
+					send( conv.received );
+				} else {
+					poll();
+				}
+			}, function () {} );
+		} else {
+			create();
+		}
+
+		return deferred.promise( { abort: function () {
+			if ( aborted ) {
+				return;
+			}
+			aborted = true;
+			clearTimeout( timer );
+			if ( control ) {
+				control.abort();
+			}
+			// Told to stop, so the service is too: its worker stops at the next
+			// check and the bytes go. Removing a row and a reload both end here,
+			// and neither wants a half-made conversion left to count against
+			// the six.
+			// Not when another tab loaded a newer uploader: the reload resumes
+			// from the checkpoint, as a JPEG does, so the upload is kept.
+			if ( conv.id && token && !upgradedElsewhere ) {
+				converterCall( token, 'DELETE', '/' + conv.id ).then( null, function () {} );
+				forget();
+			}
+			logProgressEnd( job );
+			deferred.reject( 'aborted' );
+		} } );
+	}
+
 	function stash( job ) {
 		var deferred = $.Deferred(),
 			aborted = false,
@@ -7179,7 +7762,10 @@
 					deferred.resolve( { filekey: null, warnings: null } );
 					return;
 				}
-				inner = stashFile( job, file, bytesGeneration );
+				// A raw file is developed elsewhere and comes back as a filekey,
+				// so this is the one place both prestashJob() and processJob() pass.
+				inner = job.convert ? convertViaService( job, file ) :
+					stashFile( job, file, bytesGeneration );
 				inner.then( deferred.resolve, function ( code, result ) {
 					classifyStashFailure( job, file, code, result, deferred );
 				}, deferred.notify );
@@ -8489,6 +9075,34 @@
 				'as too generic, such as a camera default (DSC_0042.jpg, ' +
 				'IMG_1234.jpg) or a screenshot name. Rename the file to describe ' +
 				'what it shows, then press Retry.';
+		}
+		// The converter for camera raw files, not Commons.
+		if ( code === 'converternotconnected' ) {
+			return 'This camera raw file goes through the converter, which is not ' +
+				'connected to your account in this browser. Press Connect here or ' +
+				'in the settings, allow it in the window that opens, and the file ' +
+				'goes by itself.';
+		}
+		if ( code === 'converter-badraw' ) {
+			return 'The converter could not read this camera raw file' +
+				( info ? ': ' + info : '' ) + '. It may be damaged, or from a ' +
+				'camera the converter does not know yet.';
+		}
+		if ( code === 'converter-unsupported' ) {
+			return 'The converter does not take this kind of file' +
+				( info ? ': ' + info : '' ) + '.';
+		}
+		if ( code === 'converter-too-big' ) {
+			return 'This file is larger than the converter takes' +
+				( info ? ': ' + info : ' (1 GiB)' ) + '.';
+		}
+		if ( /^converter-/.test( String( code ) ) ) {
+			return 'The converter refused this file' + ( info ? '. ' + info : '' ) +
+				' (' + code + ')';
+		}
+		if ( code === 'http' && result && result.error && result.error.converter ) {
+			return 'The converter did not answer, or the connection dropped' + again +
+				( info ? ' It said: ' + info : '' );
 		}
 		// The raw text reads like something the uploader did wrong. It is not:
 		// it is Commons failing to file the bytes away in its own storage, and
@@ -11812,7 +12426,10 @@
 			if ( dot <= 0 || name.indexOf( '._' ) === 0 ) {
 				return false;
 			}
-			return allowed.indexOf( name.slice( dot + 1 ).toLowerCase() ) !== -1;
+			// A camera raw file is developed into something Commons takes
+			// before it goes up, see convertViaService().
+			return isRawName( name ) ||
+				allowed.indexOf( name.slice( dot + 1 ).toLowerCase() ) !== -1;
 		} );
 	}
 
@@ -11984,7 +12601,8 @@
 			input.type = 'file';
 			input.multiple = true;
 			input.webkitdirectory = true;
-			input.accept = 'image/*,video/*,audio/*,application/pdf';
+			input.accept = [ 'image/*', 'video/*', 'audio/*', 'application/pdf' ]
+				.concat( RAW_ACCEPT ).join( ',' );
 			input.style.display = 'none';
 			function done( files ) {
 				input.remove();
@@ -13202,6 +13820,7 @@
 			stopAtProblem: false,            // and wait at a file that needs you, see stopWanted()
 			tidyPublished: true,             // finished work leaves the list
 			chunkSize: DEFAULT_CHUNK,        // how much goes in one request
+			rawFormat: DEFAULT_RAW_FORMAT,   // what camera raw files become, see RAW_FORMATS
 			licenses: [],                    // the licence list, seeded from LICENSES
 			licensesSeeded: false,           // whether the built-ins were copied in
 			templates: {},                   // extra description templates
@@ -13266,6 +13885,10 @@
 		}
 		if ( CHUNK_CHOICES[ stored.chunkSize ] ) {
 			out.chunkSize = stored.chunkSize;
+		}
+		if ( typeof stored.rawFormat === 'string' &&
+			Object.prototype.hasOwnProperty.call( RAW_FORMATS, stored.rawFormat ) ) {
+			out.rawFormat = stored.rawFormat;
 		}
 		if ( Array.isArray( stored.licenses ) ) {
 			out.licenses = stored.licenses.filter( function ( item ) {
@@ -14779,6 +15402,14 @@
 			pump();
 		} );
 
+		// For a raw file stopped because the converter does not know this
+		// browser. Its popup sends the token back, and takeConverterGrant()
+		// sends the file again, so nothing else needs pressing.
+		this.connect = new OO.ui.ButtonWidget( {
+			label: 'Connect the converter', framed: false, flags: [ 'progressive' ]
+		} );
+		this.connect.on( 'click', connectConverter );
+
 		this.saveCaptions = new OO.ui.ButtonWidget( {
 			label: 'Save the captions', framed: false
 		} );
@@ -14819,7 +15450,7 @@
 		this.$actions = $( '<div>' ).addClass( 'cbu-actions-col' ).append(
 			this.check.$element, this.toggle.$element,
 			this.locate.$element, this.retry.$element, this.saveCaptions.$element,
-			this.force.$element, this.hold.$element, this.menu.$element
+			this.connect.$element, this.force.$element, this.hold.$element, this.menu.$element
 		);
 		// Which preset the file carries, when it carries one. A chip and not a
 		// button since 29 November 2026: Codex says an info chip is never
@@ -14913,7 +15544,21 @@
 	/** Show the local file as a thumbnail, once its bytes are bound. */
 	Row.prototype.bindThumb = function () {
 		var file = blobs[ this.job.id ];
-		if ( this.objectUrl || !file || !/^image\//.test( file.type ) ) {
+		if ( this.job.convert ) {
+			// A raw file is not a picture the browser can draw, and the one
+			// it sometimes types as an image draws as broken. The camera's own
+			// preview, which the converter hands over as soon as it has read
+			// the file, stands in, and until then there is no picture.
+			file = blobs[ 'preview|' + this.job.id ];
+			if ( !file || this.previewShown === file ) {
+				return;
+			}
+			this.previewShown = file;
+			if ( this.objectUrl ) {
+				URL.revokeObjectURL( this.objectUrl );
+				this.objectUrl = null;
+			}
+		} else if ( this.objectUrl || !file || !/^image\//.test( file.type ) ) {
 			return;
 		}
 		this.objectUrl = URL.createObjectURL( file );
@@ -15153,6 +15798,7 @@
 				delete rows[ job.id ];
 			}
 			delete blobs[ job.id ];
+			delete blobs[ 'preview|' + job.id ];
 		} );
 		jobs = jobs.filter( function ( job ) {
 			return doomed.indexOf( job ) === -1;
@@ -15986,6 +16632,8 @@
 			}
 		} );
 		this.retry.toggle( job.state === STATES.ERROR );
+		this.connect.toggle( job.errorCode === 'converternotconnected' &&
+			( job.state === STATES.ERROR || !!job.prestashFailed ) );
 		this.hold.toggle( heldByHand );
 		this.refreshMenu( heldByHand );
 		// The second half is new: a file held back BEFORE it was sent never
@@ -19121,6 +19769,14 @@
 					location: ''
 				} )
 			};
+			if ( isRawName( file.name ) ) {
+				// The format is fixed here, for this file. Changing the setting
+				// later must not turn the name of a row already in the list into
+				// another one, so it only applies to files added after.
+				var format = rawFormatOf( settings && settings.rawFormat );
+				job.convert = { format: format, id: null, received: 0 };
+				job.meta.filename = sanitizeTitle( convertedName( file.name, format ) );
+			}
 			blobs[ job.id ] = file;
 			jobs.push( job );
 			fresh.push( job );
@@ -20262,7 +20918,7 @@
 			multiple: true,
 			droppable: true,
 			showDropTarget: true,
-			accept: [ 'image/*', 'video/*', 'audio/*', 'application/pdf' ]
+			accept: [ 'image/*', 'video/*', 'audio/*', 'application/pdf' ].concat( RAW_ACCEPT )
 		} );
 		// Where the browser can hand a file back later, the file picker is the
 		// one that returns handles rather than bare Files. The widget stays: it
@@ -22388,6 +23044,7 @@
 					delete rows[ j.id ];
 				}
 				delete blobs[ j.id ];
+				delete blobs[ 'preview|' + j.id ];
 			} );
 			lastTicked = null;               // the indexes just moved
 			// The same list, so that a row left on screen keeps its job.
@@ -22508,6 +23165,13 @@
 				{ data: 'balanced', label: '10 MB' },
 				{ data: 'small', label: '5 MB, for connections that drop' }
 			] } ),
+			rawFormatInput = new OO.ui.DropdownInputWidget( {
+				options: Object.keys( RAW_FORMATS ).map( function ( key ) {
+					return { data: key, label: RAW_FORMATS[ key ].label };
+				} )
+			} ),
+			converterLabel = new OO.ui.LabelWidget( { label: '' } ),
+			converterButton = new OO.ui.ButtonWidget( { label: 'Connect', framed: false } ),
 			settingsSaved = new OO.ui.LabelWidget( { label: '' } );
 
 		// Which field each setting sits in, so that "Saved" is said beside the
@@ -22664,6 +23328,7 @@
 			tidyBox.setSelected( settings.tidyPublished !== false );
 			chunkInput.setValue( CHUNK_CHOICES[ settings.chunkSize ] ?
 				settings.chunkSize : DEFAULT_CHUNK );
+			rawFormatInput.setValue( rawFormatOf( settings.rawFormat ) );
 			// Empty means "follow the interface", and the placeholder shows
 			// which language that currently is rather than making the reader
 			// work it out from their preferences.
@@ -22707,6 +23372,7 @@
 			settings.stopAtProblem = order === 'wait';
 			settings.tidyPublished = tidyBox.isSelected();
 			settings.chunkSize = chunkInput.getValue();
+			settings.rawFormat = rawFormatOf( rawFormatInput.getValue() );
 			// An empty box hands the choice back to the interface language; a
 			// half-typed code is not a choice at all and must not be stored.
 			// settledValue(), so that a box merely clicked into does not read
@@ -22820,7 +23486,7 @@
 
 		[ themeInput, showLog, reuseCats, sortLangs, captionsBox, depictsBox,
 			showNearby,
-			keepBytesBox, prestashBox, orderInput, tidyBox, chunkInput
+			keepBytesBox, prestashBox, orderInput, tidyBox, chunkInput, rawFormatInput
 			]
 			.forEach( function ( widget ) {
 				widget.on( 'change', function () {
@@ -22910,6 +23576,22 @@
 			applySettings();
 		} );
 		dlg.fillSettingsForm = fillSettingsForm;
+		function showConverter() {
+			var connected = !!converterToken();
+			converterLabel.setLabel( connected ?
+				'Connected as ' + mw.config.get( 'wgUserName' ) : 'Not connected' );
+			converterButton.setLabel( connected ? 'Disconnect' : 'Connect' );
+		}
+		converterButton.on( 'click', function () {
+			if ( converterToken() ) {
+				disconnectConverter();
+			} else {
+				connectConverter();
+			}
+		} );
+		converterWatchers.push( showConverter );
+		showConverter();
+
 		var settingsDone = new OO.ui.ButtonWidget( {
 			icon: 'previous', framed: false, flags: [ 'progressive' ],
 			// The label stays for anyone reading the page aloud; the arrow is
@@ -22953,6 +23635,18 @@
 						label: 'Upload piece size', align: 'top', classes: [ 'cbu-opt' ],
 						help: 'Smaller pieces send less again when a connection drops.',
 						helpInline: true } ),
+					settingField( rawFormatInput, {
+						label: 'Camera raw files become', align: 'top', classes: [ 'cbu-opt' ],
+						help: 'Commons takes no raw files, so they are developed for you ' +
+							'by raw2commons and the result is uploaded. Files already ' +
+							'in the list keep the format they were added with.',
+						helpInline: true } ),
+					new OO.ui.FieldLayout( new OO.ui.Widget( {
+						$content: $( '<div>' ).append( converterLabel.$element,
+							' ', converterButton.$element )
+					} ), { label: 'Converter', align: 'top', classes: [ 'cbu-opt' ],
+						help: 'Lets this tool send raw files to raw2commons.toolforge.org ' +
+							'as you. The key stays in this browser.', helpInline: true } ),
 					settingField( prestashBox, {
 						label: 'Send files as soon as they are added', align: 'left',
 						classes: [ 'cbu-switch' ],
@@ -24741,6 +25435,18 @@
 	if ( typeof module !== 'undefined' && module.exports ) {
 		module.exports = {
 			sanitizeTitle: sanitizeTitle,
+			sessionCode: sessionCode,
+			isRawName: isRawName,
+			rawFormatOf: rawFormatOf,
+			convertedName: convertedName,
+			converterGrant: converterGrant,
+			converterTokenKey: converterTokenKey,
+			converterFailure: converterFailure,
+			metaFromConverter: metaFromConverter,
+			RAW_EXTENSIONS: RAW_EXTENSIONS,
+			RAW_FORMATS: RAW_FORMATS,
+			RAW_ACCEPT: RAW_ACCEPT,
+			CONVERTER_ORIGIN: CONVERTER_ORIGIN,
 			parseCategories: parseCategories,
 			categoryName: categoryName,
 			categoryList: categoryList,
@@ -24900,6 +25606,10 @@
 		return;
 	}
 	window.commonsBatchUploader = SCRIPT_VERSION;
+
+	// The popup on raw2commons answers here. takeConverterGrant() checks who
+	// sent it and for whom before it keeps anything.
+	window.addEventListener( 'message', takeConverterGrant );
 
 	var storageError = null,
 		// Another tab of this browser runs the queue. See takeQueue().
