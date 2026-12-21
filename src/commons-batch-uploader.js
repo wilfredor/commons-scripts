@@ -106,6 +106,20 @@
 		RAW_ACCEPT = RAW_EXTENSIONS.map( function ( ext ) {
 			return '.' + ext;
 		} ),
+		// Video Commons does not take is turned into WebM by the same service.
+		// Found 2026-12-21: it had been left out with a notice, and the people
+		// it was left out for were the ones with a phone full of .mov files.
+		// The list is the one raw2commons converts from, and CONVERTIBLE_VIDEO
+		// below names the same ones.
+		VIDEO_EXTENSIONS = [ '3g2', '3gp', 'avi', 'dv', 'flv', 'm2ts', 'm4v', 'mkv',
+			'mov', 'mp4', 'mts', 'mxf', 'qt', 'tod', 'vob', 'wmv' ],
+		// A .mkv or .mts is often typed as nothing a browser knows, and a
+		// browser greys out what accept does not name, so the extensions are.
+		VIDEO_ACCEPT = VIDEO_EXTENSIONS.map( function ( ext ) {
+			return '.' + ext;
+		} ),
+		// What the service is told for a video. There is no choice of codec.
+		VIDEO_FORMAT = 'webm',
 		// What each choice is saved as. The key is what the service is told.
 		RAW_FORMATS = {
 			tiff16: { ext: 'tif', label: 'TIFF, 16 bit' },
@@ -7373,6 +7387,38 @@
 		return !!m && RAW_EXTENSIONS.indexOf( m[ 1 ].toLowerCase() ) !== -1;
 	}
 
+	/** A video Commons does not take, which raw2commons turns into WebM. */
+	function isVideoName( name ) {
+		var m = /\.([^.\/\\]+)$/.exec( String( name || '' ) );
+		return !!m && VIDEO_EXTENSIONS.indexOf( m[ 1 ].toLowerCase() ) !== -1;
+	}
+
+	/** Anything that goes through the converter, whatever it becomes. */
+	function isConvertibleName( name ) {
+		return isRawName( name ) || isVideoName( name );
+	}
+
+	/**
+	 * IMG_0042.MOV as the file Commons will hold: IMG_0042.webm
+	 *
+	 * Apart from convertedName(), since rawFormatOf() answers the default
+	 * for anything that is not a raw choice, and 'webm' would become tiff16.
+	 */
+	function convertedVideoName( name, others ) {
+		var text = String( name || '' ),
+			stem = text.replace( /\.[^.\/\\]*$/, '' ),
+			ext = text.slice( stem.length + 1 ).toLowerCase(),
+			clash = ( others || [] ).some( function ( other ) {
+				var o = String( other || '' ),
+					oStem = o.replace( /\.[^.\/\\]*$/, '' );
+				return o !== text && oStem.toLowerCase() === stem.toLowerCase() &&
+					isVideoName( o );
+			} );
+		// clip.mov beside clip.mp4 would both be clip.webm, so the second to
+		// arrive is clip-mp4.webm, which is what videosCovered() looks for.
+		return stem + ( clash && ext ? '-' + ext : '' ) + '.webm';
+	}
+
 	/** The choice, or the default when settings hold something else. */
 	function rawFormatOf( value ) {
 		return Object.prototype.hasOwnProperty.call( RAW_FORMATS, value ) ?
@@ -7413,7 +7459,7 @@
 	}
 
 	/**
-	 * The popup where the user lets this tool send raw files to the converter.
+	 * The popup where the user lets this tool send raw files and videos to the converter.
 	 * Opened with an opener, which is how the token comes back, see
 	 * converterGrant().
 	 */
@@ -7543,8 +7589,8 @@
 			code === 'converter-needs-login' ) {
 			return { code: 'converternotconnected', info: info };
 		}
-		if ( code === 'converter-badraw' || code === 'converter-unsupported' ||
-			code === 'converter-too-big' ) {
+		if ( code === 'converter-badraw' || code === 'converter-badvideo' ||
+			code === 'converter-unsupported' || code === 'converter-too-big' ) {
 			return { code: code, info: info };
 		}
 		if ( status === 0 || status >= 500 || status === 429 || status === 408 ||
@@ -9262,7 +9308,7 @@
 		}
 		// The converter for camera raw files, not Commons.
 		if ( code === 'converternotconnected' ) {
-			return 'This camera raw file goes through the converter, which is not ' +
+			return 'This file goes through the converter, which is not ' +
 				'connected to your account in this browser. Press Connect here or ' +
 				'in the settings, allow it in the window that opens, and the file ' +
 				'goes by itself.';
@@ -9272,13 +9318,18 @@
 				( info ? ': ' + info : '' ) + '. It may be damaged, or from a ' +
 				'camera the converter does not know yet.';
 		}
+		if ( code === 'converter-badvideo' ) {
+			return 'The converter could not read this video' +
+				( info ? ': ' + info : '' ) + '. It may be damaged, or have no ' +
+				'picture in it.';
+		}
 		if ( code === 'converter-unsupported' ) {
 			return 'The converter does not take this kind of file' +
 				( info ? ': ' + info : '' ) + '.';
 		}
 		if ( code === 'converter-too-big' ) {
 			return 'This file is larger than the converter takes' +
-				( info ? ': ' + info : ' (1 GiB)' ) + '.';
+				( info ? ': ' + info : ' (1 GiB for a camera raw file, 4 GiB for a video)' ) + '.';
 		}
 		if ( /^converter-/.test( String( code ) ) ) {
 			return 'The converter refused this file' + ( info ? '. ' + info : '' ) +
@@ -12603,7 +12654,8 @@
 		widget.filterFiles = function ( files ) {
 			var kept = own.call( this, files ) || [];
 			return Array.prototype.filter.call( files || [], function ( file ) {
-				return kept.indexOf( file ) !== -1 || isRawName( String( file && file.name || '' ) );
+				return kept.indexOf( file ) !== -1 ||
+					isConvertibleName( String( file && file.name || '' ) );
 			} );
 		};
 		return widget;
@@ -12614,7 +12666,7 @@
 	 *
 	 * A photo folder also holds .xmp sidecars, .aae files and the odd note, and
 	 * every one of them became a row that could only ever end as an error. Raw
-	 * originals are kept, since raw2commons develops them. The list comes from the wiki itself; before it has been
+	 * originals and videos are kept, since raw2commons converts them. The list comes from the wiki itself; before it has been
 	 * fetched nothing is dropped, because guessing would be worse.
 	 *
 	 * @param {File[]} files
@@ -12625,6 +12677,11 @@
 		if ( !allowed || !allowed.length ) {
 			return files;
 		}
+		var covered = videosCovered( files, jobs.map( function ( job ) {
+			// The date is the last part of the identity, see identity().
+			return { name: job.name,
+				lastModified: Number( String( job.identity || '' ).split( '|' ).pop() ) };
+		} ) );
 		return files.filter( function ( file ) {
 			// The extension the file really has, and no default. Found
 			// 2026-10-16. extensionOf() answers 'jpg' for a name without one,
@@ -12639,8 +12696,12 @@
 			if ( dot <= 0 || name.indexOf( '._' ) === 0 ) {
 				return false;
 			}
-			// A camera raw file is developed into something Commons takes
-			// before it goes up, see convertViaService().
+			// A camera raw file is developed, and a video turned into WebM,
+			// before it goes up, see convertViaService(). A video that
+			// something else in the choice already stands for is not.
+			if ( isVideoName( name ) ) {
+				return covered.indexOf( file ) === -1;
+			}
 			return isRawName( name ) ||
 				allowed.indexOf( name.slice( dot + 1 ).toLowerCase() ) !== -1;
 		} );
@@ -12667,18 +12728,18 @@
 	}
 
 	/*
-	 * The videos uploadable() leaves out, said out loud.
+	 * The videos uploadable() does not turn into rows.
 	 *
-	 * Found 2026-11-22. Commons takes video only as WebM, Ogg or MPEG, and the
-	 * filter drops the rest without a word unless nothing at all is left, so
-	 * the .mov files of a phone dropped in with its photographs never showed
-	 * up, and nothing said why or what to do about it. tools/video_to_webm.py
-	 * converts them the way video2commons does and writes each WebM beside its
-	 * original, under the same name, so a video whose WebM came with it, or is
-	 * on the list already, has been seen to and is not mentioned.
+	 * Found 2026-11-22. Commons takes video only as WebM, Ogg or MPEG, and
+	 * the .mov files of a phone dropped in with its photographs were dropped
+	 * without a word. Since 2026-12-21 raw2commons converts them to WebM like
+	 * a camera raw file, so a video is a row. Two kinds still are not, and
+	 * quietly: the second or two of video a phone keeps beside a Live Photo,
+	 * and a video whose WebM or Ogg came with it or is on the list already,
+	 * which has been seen to.
 	 */
-	var CONVERTIBLE_VIDEO = /\.(3g2|3gp|avi|dv|flv|m2ts|m4v|mkv|mov|mp4|mts|mxf|qt|tod|vob|wmv)$/i,
-		// What video_to_webm.py writes, and what Commons takes as it is.
+	var CONVERTIBLE_VIDEO = new RegExp( '\\.(' + VIDEO_EXTENSIONS.join( '|' ) + ')$', 'i' ),
+		// What Commons takes as it is.
 		CONVERTED_VIDEO = /\.(webm|ogv)$/i,
 		// The photograph of a Live Photo, beside its .mov.
 		LIVE_PHOTO_STILL = /\.(jpe?g|heic|heif)$/i;
@@ -12691,38 +12752,32 @@
 	}
 
 	/**
-	 * The names of the videos left out that have no WebM or Ogg beside them.
-	 *
-	 * The list is the one video_to_webm.py converts from, so that the notice
-	 * names nothing that the converter would turn away.
+	 * The videos of a choice that something else already stands for.
 	 *
 	 * @param {Object[]} chosen Every file handed over, as { name, lastModified }
-	 * @param {Object[]} kept The ones uploadable() let through
 	 * @param {Object[]} listed The files already on the list, as { name, lastModified }
-	 * @return {string[]}
+	 * @return {Object[]} some of chosen
 	 */
-	function videosLeftOut( chosen, kept, listed ) {
+	function videosCovered( chosen, listed ) {
 		var withThem = {},
 			onTheList = {},
 			stills = {};
-		kept.forEach( function ( file ) {
-			if ( CONVERTED_VIDEO.test( file.name || '' ) ) {
-				withThem[ stemOf( file.name ) ] = true;
+		chosen.forEach( function ( file ) {
+			var name = file.name || '';
+			if ( CONVERTED_VIDEO.test( name ) ) {
+				withThem[ stemOf( name ) ] = true;
+			}
+			if ( LIVE_PHOTO_STILL.test( name ) ) {
+				stills[ stemOf( name ) ] = true;
 			}
 		} );
 		// A WebM already on the list is its conversion only if it has its
-		// date too, which video_to_webm.py copies. Found in review on
-		// 2026-11-22. A camera numbers its files again from 0001 on every
-		// card, so the IMG_0001.webm of one card kept quiet about the
-		// IMG_0001.MOV of the next.
+		// date too. Found in review on 2026-11-22. A camera numbers its files
+		// again from 0001 on every card, so the IMG_0001.webm of one card
+		// kept quiet about the IMG_0001.MOV of the next.
 		( listed || [] ).forEach( function ( file ) {
 			if ( CONVERTED_VIDEO.test( file.name || '' ) ) {
 				onTheList[ stemOf( file.name ) + '|' + file.lastModified ] = true;
-			}
-		} );
-		chosen.forEach( function ( file ) {
-			if ( LIVE_PHOTO_STILL.test( file.name || '' ) ) {
-				stills[ stemOf( file.name ) ] = true;
 			}
 		} );
 		return chosen.filter( function ( file ) {
@@ -12730,82 +12785,22 @@
 				dot = name.lastIndexOf( '.' );
 			// The '._' files are what a Mac writes beside every file on a card,
 			// under the video's own name.
-			if ( kept.indexOf( file ) !== -1 || dot <= 0 || name.indexOf( '._' ) === 0 ||
-				!CONVERTIBLE_VIDEO.test( name ) ) {
+			if ( dot <= 0 || name.indexOf( '._' ) === 0 || !CONVERTIBLE_VIDEO.test( name ) ) {
 				return false;
 			}
 			var stem = stemOf( name ),
 				ext = name.slice( dot + 1 ).toLowerCase();
-			// The second or two of video an iPhone keeps beside the photograph
-			// of a Live Photo. The photograph is the file, and video_to_webm.py
-			// leaves such a video out too.
+			// The photograph is the file, and the video of a Live Photo is
+			// not wanted beside it.
 			if ( ext === 'mov' && stills[ stem ] ) {
-				return false;
+				return true;
 			}
-			// video_to_webm.py names the second of clip.mov and clip.mp4
-			// clip-mp4.webm.
-			return ![ stem, stem + '-' + ext ].some( function ( twin ) {
+			// A second clip of the same stem, clip.mov and clip.mp4, is told
+			// apart in a WebM's name as clip-mp4.webm.
+			return [ stem, stem + '-' + ext ].some( function ( twin ) {
 				return withThem[ twin ] || onTheList[ twin + '|' + file.lastModified ];
 			} );
-		} ).map( function ( file ) {
-			return file.name;
 		} );
-	}
-
-	/**
-	 * What the notice about the videos left out says, before its link.
-	 *
-	 * @param {string[]} names
-	 * @return {string}
-	 */
-	function videosLeftOutText( names ) {
-		var kinds = [],
-			shown = names.slice( 0, 5 );
-		names.forEach( function ( name ) {
-			var kind = '.' + name.slice( name.lastIndexOf( '.' ) + 1 ).toLowerCase();
-			if ( kinds.indexOf( kind ) === -1 ) {
-				kinds.push( kind );
-			}
-		} );
-		return plural( names.length, 'video was', 'videos were' ) + ' left out, ' +
-			'since Commons takes video only as WebM, Ogg or MPEG and not as ' +
-			( kinds.length > 1 ?
-				kinds.slice( 0, -1 ).join( ', ' ) + ' or ' + kinds[ kinds.length - 1 ] :
-				kinds[ 0 ] ) +
-			': ' + shown.join( ', ' ) +
-			( names.length > shown.length ? ' and ' + ( names.length - shown.length ) +
-				' more' : '' ) + '. ' +
-			'Convert ' + ( names.length === 1 ? 'it' : 'them' ) + ' to WebM first, the way ' +
-			'video2commons does, and add the WebM ' + ( names.length === 1 ? 'file' : 'files' ) +
-			' instead. ';
-	}
-
-	/**
-	 * Say so when videos were left out, with the way to bring them.
-	 *
-	 * @param {File[]} chosen
-	 * @param {File[]} kept
-	 * @return {boolean} whether there was anything to say
-	 */
-	function tellVideosLeftOut( chosen, kept ) {
-		var names = videosLeftOut( chosen, kept, jobs.map( function ( job ) {
-			// The date is the last part of the identity, see identity().
-			return { name: job.name,
-				lastModified: Number( String( job.identity || '' ).split( '|' ).pop() ) };
-		} ) );
-		if ( !names.length ) {
-			return false;
-		}
-		// Kept on screen until it is closed, as the notice about files not
-		// added is, since no row stands for these. One tag, so that a second
-		// drop replaces it rather than piling a second one on top.
-		mw.notify( $( '<span>' ).append(
-			document.createTextNode( videosLeftOutText( names ) ),
-			$( '<a>' ).attr( {
-				href: mw.util.getUrl( DOC_PAGE + '#Videos' ), target: '_blank'
-			} ).text( names.length === 1 ? 'How to convert it' : 'How to convert them' )
-		), { type: 'warn', autoHide: false, tag: 'cbu-videos-left-out' } );
-		return true;
 	}
 
 	function pickFolderByInput() {
@@ -12815,7 +12810,7 @@
 			input.multiple = true;
 			input.webkitdirectory = true;
 			input.accept = [ 'image/*', 'video/*', 'audio/*', 'application/pdf' ]
-				.concat( RAW_ACCEPT ).join( ',' );
+				.concat( RAW_ACCEPT, VIDEO_ACCEPT ).join( ',' );
 			input.style.display = 'none';
 			function done( files ) {
 				input.remove();
@@ -13089,10 +13084,9 @@
 			} );
 		} ).then( function ( files ) {
 			return uploadableWhenKnown( files ).then( function ( ok ) {
-				var told = tellVideosLeftOut( files, ok );
 				if ( ok.length ) {
 					addFiles( ok );
-				} else if ( files.length && !told ) {
+				} else if ( files.length ) {
 					mw.notify( 'Commons does not take that kind of file.', { type: 'warn', autoHideSeconds: 'long' } );
 				}
 			} );
@@ -16415,7 +16409,8 @@
 			// A raw file is not a picture the browser can draw, and the one
 			// it sometimes types as an image draws as broken. The camera's own
 			// preview, which the converter hands over as soon as it has read
-			// the file, stands in, and until then there is no picture.
+			// the file, stands in, and until then there is no picture. For a
+			// video it is a frame from a second in.
 			file = blobs[ 'preview|' + this.job.id ];
 			if ( !file || this.previewShown === file ) {
 				return;
@@ -20748,6 +20743,14 @@
 				var format = rawFormatOf( settings && settings.rawFormat );
 				job.convert = { format: format, id: null, received: 0 };
 				job.meta.filename = sanitizeTitle( convertedName( file.name, format ) );
+			} else if ( isVideoName( file.name ) ) {
+				// Always WebM. The name is told apart from another video of
+				// the same stem already in the list, see convertedVideoName().
+				job.convert = { format: VIDEO_FORMAT, id: null, received: 0 };
+				job.meta.filename = sanitizeTitle( convertedVideoName( file.name,
+					jobs.map( function ( other ) {
+						return other.name;
+					} ) ) );
 			}
 			blobs[ job.id ] = file;
 			jobs.push( job );
@@ -21929,7 +21932,8 @@
 			multiple: true,
 			droppable: true,
 			showDropTarget: true,
-			accept: [ 'image/*', 'video/*', 'audio/*', 'application/pdf' ].concat( RAW_ACCEPT )
+			accept: [ 'image/*', 'video/*', 'audio/*', 'application/pdf' ]
+				.concat( RAW_ACCEPT, VIDEO_ACCEPT )
 		} );
 		// OOUI keeps a picked or dropped file only when its MIME type matches
 		// accept, and it reads no extensions there. A camera raw file mostly
@@ -21965,10 +21969,9 @@
 					var taken = chosen.filter( function ( file ) {
 						return listed[ identity( file ) ] || ok.indexOf( file ) !== -1;
 					} );
-					var told = tellVideosLeftOut( chosen, taken );
 					if ( taken.length ) {
 						addFiles( taken );
-					} else if ( !told ) {
+					} else {
 						mw.notify( 'Commons does not take that kind of file.',
 							{ type: 'warn', autoHideSeconds: 'long' } );
 					}
@@ -22071,12 +22074,9 @@
 								return entry.file;
 							} ) );
 						} ).then( function ( ok ) {
-							var told = tellVideosLeftOut( got.map( function ( entry ) {
-								return entry.file;
-							} ), ok );
 							if ( ok.length ) {
 								addFiles( ok );
-							} else if ( got.length && !told ) {
+							} else if ( got.length ) {
 								mw.notify( 'Commons does not take that kind of file.',
 									{ type: 'warn', autoHideSeconds: 'long' } );
 							}
@@ -22097,10 +22097,9 @@
 				// and filtered once the wiki has said what it takes.
 				var plain = Array.prototype.slice.call( transfer.files || [] );
 				uploadableWhenKnown( plain ).then( function ( dropped ) {
-					var told = tellVideosLeftOut( plain, dropped );
 					if ( dropped.length ) {
 						addFiles( dropped );
-					} else if ( plain.length && !told ) {
+					} else if ( plain.length ) {
 						mw.notify( 'Commons does not take that kind of file.',
 							{ type: 'warn', autoHideSeconds: 'long' } );
 					}
@@ -22160,11 +22159,10 @@
 					return uploadableWhenKnown( found );
 				} );
 			} ).then( function ( files ) {
-				var told = tellVideosLeftOut( found, files );
 				if ( files.length ) {
 					addFiles( files );
 					updateFolderBar();
-				} else if ( !told ) {
+				} else {
 					mw.notify( 'Nothing in those folders can be uploaded here.',
 						{ type: 'warn', autoHideSeconds: 'long' } );
 				}
@@ -24846,7 +24844,7 @@
 						$content: $( '<div>' ).append( converterLabel.$element,
 							' ', converterButton.$element )
 					} ), { label: 'Converter', align: 'top', classes: [ 'cbu-opt' ],
-						help: 'Lets this tool send raw files to raw2commons.toolforge.org ' +
+						help: 'Lets this tool send camera raw files and videos to raw2commons.toolforge.org ' +
 							'as you. The key stays in this browser.', helpInline: true } ),
 					settingField( prestashBox, {
 						label: 'Send files as soon as they are added', align: 'left',
@@ -26664,6 +26662,12 @@
 			autoOpenTarget: autoOpenTarget,
 			needsDescription: needsDescription,
 			isRawName: isRawName,
+			isVideoName: isVideoName,
+			isConvertibleName: isConvertibleName,
+			convertedVideoName: convertedVideoName,
+			videosCovered: videosCovered,
+			VIDEO_ACCEPT: VIDEO_ACCEPT,
+			VIDEO_EXTENSIONS: VIDEO_EXTENSIONS,
 			keepRawFiles: keepRawFiles,
 			rawFormatOf: rawFormatOf,
 			convertedName: convertedName,
@@ -26693,8 +26697,6 @@
 			webmTagsAt: webmTagsAt,
 			iso6709: iso6709,
 			metaFromWebm: metaFromWebm,
-			videosLeftOut: videosLeftOut,
-			videosLeftOutText: videosLeftOutText,
 			isoDate: isoDate,
 			nearbyQuery: nearbyQuery,
 			parseSparqlItems: parseSparqlItems,

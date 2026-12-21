@@ -4090,6 +4090,8 @@ function addFilesHarness( state ) {
 		'    sanitizeTitle = lib.sanitizeTitle, plural = lib.plural,',
 		'    isRawName = lib.isRawName, rawFormatOf = lib.rawFormatOf,',
 		'    convertedName = lib.convertedName, settings = state.settings || null,',
+		'    isVideoName = lib.isVideoName, convertedVideoName = lib.convertedVideoName,',
+		'    VIDEO_FORMAT = "webm",',
 		'    fullyStashed = lib.fullyStashed, heldFiles = null, lastTicked = null,',
 		// Set by the upgrade of the database in another tab.
 		'    upgradedElsewhere = !!state.upgradedElsewhere,',
@@ -4376,6 +4378,8 @@ function heldFilesHarness( state ) {
 		'    sanitizeTitle = lib.sanitizeTitle, plural = lib.plural,',
 		'    isRawName = lib.isRawName, rawFormatOf = lib.rawFormatOf,',
 		'    convertedName = lib.convertedName, settings = state.settings || null,',
+		'    isVideoName = lib.isVideoName, convertedVideoName = lib.convertedVideoName,',
+		'    VIDEO_FORMAT = "webm",',
 		'    upgradedElsewhere = false;',
 		'var mw = { notify: function ( text, options ) {',
 		'    state.notices.push( { text: String( text ), type: options && options.type,',
@@ -10224,6 +10228,9 @@ function nameListsHarness( answers, jobs ) {
 		'    if ( at !== -1 ) { state.timers.splice( at, 1 ); } };',
 		'function markNameClashes() {}',
 		'function isRawName( name ) { return lib.isRawName( name ); }',
+		'function isVideoName( name ) { return lib.isVideoName( name ); }',
+		'var VIDEO_EXTENSIONS = lib.VIDEO_EXTENSIONS;',
+		'function isConvertibleName( name ) { return lib.isConvertibleName( name ); }',
 		'function extensionOf( name ) { return lib.extensionOf( name ); }',
 		'function parseTitleBlacklist( text ) { return lib.parseTitleBlacklist( text ); }',
 		'function titleProblem( name, allowed ) { return lib.titleProblem( name, allowed ); }',
@@ -10367,24 +10374,22 @@ ta( 'the first files of a session are filtered, though nothing had asked for the
 		return Promise.all( [ plain, folder, loose, picked, widget ].map( added ) )
 			.then( function ( got ) {
 				got.forEach( function ( names, i ) {
-					// The raw file is kept now, to be developed into a TIFF.
-					assert.deepStrictEqual( names, [ 'DSC_0001.JPG', 'DSC_0001.NEF' ],
-						'THE BUG: way in ' + i + ' kept what Commons refuses' );
+					// The raw file is kept now, to be developed into a TIFF, and so
+					// is the video, which becomes WebM.
+					assert.deepStrictEqual( names, [ 'DSC_0001.JPG', 'DSC_0001.NEF', 'clip.MOV' ],
+						'THE BUG: way in ' + i + ' kept what Commons refuses, or lost the video' );
 				} );
-				// Found 2026-11-22. The video was left out in silence with the
-				// rest. Each way in now names it, with the way to convert it.
+				// Found 2026-11-22: the video was left out with a notice. Since
+				// 2026-12-21 it is a row, so no way in says anything about it.
 				[ plain, folder, loose, picked, widget ].forEach( function ( s, i ) {
-					assert.deepStrictEqual( s.state.notices, [ { type: 'warn', text: '1 video was ' +
-						'left out, since Commons takes video only as WebM, Ogg or MPEG and not ' +
-						'as .mov: clip.MOV. Convert it to WebM first, the way video2commons ' +
-						'does, and add the WebM file instead. How to convert it' } ],
-					'THE BUG: way in ' + i + ' said nothing of the video it left out' );
+					assert.deepStrictEqual( s.state.notices, [],
+						'way in ' + i + ' has nothing to say about the video' );
 				} );
 				assert.strictEqual( plain.state.asked, 1, 'the add asked for the list itself' );
 				assert.deepStrictEqual( widget.state.cleared, [], 'the widget is still emptied' );
 				return Promise.all( [ rebind, refused, down ].map( added ) );
 			} ).then( function ( got ) {
-				assert.deepStrictEqual( got[ 0 ], [ 'DSC_0001.JPG', 'DSC_0001.NEF' ],
+				assert.deepStrictEqual( got[ 0 ], [ 'DSC_0001.JPG', 'DSC_0001.NEF', 'clip.MOV' ],
 					'a file the list already holds is bound whatever it is' );
 				assert.deepStrictEqual( got[ 1 ], [] );
 				assert.deepStrictEqual( refused.state.notices, [ { type: 'warn',
@@ -21945,7 +21950,10 @@ function folderHarness( state ) {
 		'        state.notices.push( { text: String( text ), type: ( options || {} ).type } ); },',
 		"        util: { getUrl: function ( title ) { return '/wiki/' + title; } } };",
 		'function isRawName( name ) { return lib.isRawName( name ); }',
-		'var RAW_ACCEPT = lib.RAW_ACCEPT;',
+		'function isVideoName( name ) { return lib.isVideoName( name ); }',
+		'function isConvertibleName( name ) { return lib.isConvertibleName( name ); }',
+		'var RAW_ACCEPT = lib.RAW_ACCEPT, VIDEO_ACCEPT = lib.VIDEO_ACCEPT,',
+		'    VIDEO_EXTENSIONS = lib.VIDEO_EXTENSIONS;',
 		'function keepBytes() {}',
 		'function ensureExif() {}',
 		'function saveJob() {}',
@@ -30629,72 +30637,83 @@ t( 'what is not a WebM, or is cut short, says nothing and throws nothing', funct
 	assert.strictEqual( lib.metaFromWebm( lib.webmHead( live ) ).location, '46.812300 -71.214500' );
 } );
 
-t( 'the videos Commons refuses are named, unless their WebM came with them', function () {
-	// Found 2026-11-22. Commons takes video only as WebM, Ogg or MPEG, and the
-	// filter dropped a phone's .mov files in silence when they came with its
-	// photographs. A video whose WebM came with it, or is on the list with its
-	// date, has been converted already and is not named.
+t( 'a video is covered by its own WebM, by one on the list with its date, or by its Live Photo', function () {
+	// Found 2026-11-22, kept since 2026-12-21 when the videos became rows: what
+	// is converted already, or is the second of a Live Photo, is not a row.
 	function f( name, lastModified ) {
 		return { name: name, type: '', lastModified: lastModified || 1 };
+	}
+	function names( list ) {
+		return list.map( function ( file ) {
+			return file.name;
+		} );
 	}
 	var webm = f( 'IMG_0001.webm' ),
 		photo = f( 'IMG_0005.JPG' ),
 		chosen = [ f( 'IMG_0001.MOV' ), webm, f( 'IMG_0002.MOV' ), photo,
 			f( '._IMG_0003.MOV' ), f( 'IMG_0004.MOV', 40 ), f( 'notes.txt' ),
 			f( 'IMG_0006.AAE' ), f( 'DSC_0007.ARW' ), f( 'rec.ts' ), f( 'song.mod' ) ];
-	assert.deepStrictEqual( lib.videosLeftOut( chosen, [ webm, photo ],
-		[ { name: 'IMG_0004.webm', lastModified: 40 } ] ), [ 'IMG_0002.MOV' ],
-	'its own WebM chosen with it and one on the list with its date both count, and ' +
-		'what video_to_webm.py would not convert, sidecars, raw files, .ts and .mod, ' +
-		'is not named' );
+	assert.deepStrictEqual( names( lib.videosCovered( chosen,
+		[ { name: 'IMG_0004.webm', lastModified: 40 } ] ) ), [ 'IMG_0001.MOV', 'IMG_0004.MOV' ],
+	'its own WebM chosen with it and one on the list with its date both cover it, and ' +
+		'IMG_0002.MOV, which nothing covers, is a row' );
 	// Found in review on 2026-11-22. A camera numbers its files from 0001 again
 	// on the next card.
-	assert.deepStrictEqual( lib.videosLeftOut( [ f( 'IMG_0004.MOV', 99 ) ], [],
-		[ { name: 'IMG_0004.webm', lastModified: 40 } ] ), [ 'IMG_0004.MOV' ],
-	'THE BUG: the WebM of a video of another card, of the same name, kept quiet about it' );
-	// And the second or two of video beside the photograph of a Live Photo.
-	assert.deepStrictEqual( lib.videosLeftOut(
-		[ f( 'IMG_0101.HEIC' ), f( 'IMG_0101.MOV' ), f( 'IMG_0102.MOV' ) ], [], [] ),
-	[ 'IMG_0102.MOV' ], 'the video of a Live Photo goes with its photograph' );
-	var second = f( 'clip-mp4.webm' );
-	assert.deepStrictEqual( lib.videosLeftOut( [ f( 'clip.mov' ), f( 'clip.mp4' ), second ],
-		[ second ], [] ), [ 'clip.mov' ], 'the name video_to_webm.py gives the second of two clips' );
-	assert.deepStrictEqual( lib.videosLeftOut( [ photo ], [ photo ], [] ), [] );
-	assert.strictEqual( lib.videosLeftOutText( [ 'IMG_0002.MOV', 'clip.mp4' ] ),
-		'2 videos were left out, since Commons takes video only as WebM, Ogg or MPEG and not ' +
-		'as .mov or .mp4: IMG_0002.MOV, clip.mp4. Convert them to WebM first, the way ' +
-		'video2commons does, and add the WebM files instead. ' );
-	assert.strictEqual( lib.videosLeftOutText( [ 'a.MOV' ] ),
-		'1 video was left out, since Commons takes video only as WebM, Ogg or MPEG and not ' +
-		'as .mov: a.MOV. Convert it to WebM first, the way video2commons does, and add the ' +
-		'WebM file instead. ' );
-	var seven = [ 1, 2, 3, 4, 5, 6, 7 ].map( function ( n ) {
-		return 'a' + n + '.mov';
-	} );
-	assert.ok( lib.videosLeftOutText( seven )
-		.indexOf( ': a1.mov, a2.mov, a3.mov, a4.mov, a5.mov and 2 more. ' ) !== -1,
-	'five names, and how many more' );
+	assert.deepStrictEqual( lib.videosCovered( [ f( 'IMG_0004.MOV', 99 ) ],
+		[ { name: 'IMG_0004.webm', lastModified: 40 } ] ), [],
+	'THE BUG: the WebM of a video of another card, of the same name, covered it' );
+	assert.deepStrictEqual( names( lib.videosCovered(
+		[ f( 'IMG_0101.HEIC' ), f( 'IMG_0101.MOV' ), f( 'IMG_0102.MOV' ) ], [] ) ),
+	[ 'IMG_0101.MOV' ], 'the video of a Live Photo goes with its photograph' );
+	assert.deepStrictEqual( names( lib.videosCovered(
+		[ f( 'clip.mov' ), f( 'clip.mp4' ), f( 'clip-mp4.webm' ) ], [] ) ),
+	[ 'clip.mp4' ], 'a second clip of the same stem is told apart by -mp4 in the WebM name' );
+	assert.deepStrictEqual( lib.videosCovered( [ photo ], [] ), [] );
 } );
 
-t( 'every way of adding files names the videos left out, and reconnecting does not', function () {
+t( 'a video is recognised by its extension, and its WebM is named from it', function () {
+	assert.deepStrictEqual( lib.VIDEO_EXTENSIONS,
+		'3g2 3gp avi dv flv m2ts m4v mkv mov mp4 mts mxf qt tod vob wmv'.split( ' ' ),
+		'the list raw2commons converts from' );
+	lib.VIDEO_EXTENSIONS.forEach( function ( ext ) {
+		assert.ok( lib.isVideoName( 'a.' + ext.toUpperCase() ), ext );
+		assert.ok( lib.isConvertibleName( 'a.' + ext ), ext );
+		assert.ok( !lib.isRawName( 'a.' + ext ), 'and none of them is a raw file' );
+	} );
+	[ 'a.webm', 'a.ogv', 'a.jpg', 'a.ts', 'a.mod', 'mov', 'a.mov.jpg', '', null ].forEach( function ( n ) {
+		assert.ok( !lib.isVideoName( n ), String( n ) );
+	} );
+	assert.ok( lib.isConvertibleName( 'a.NEF' ) && !lib.isConvertibleName( 'a.jpg' ) );
+	assert.strictEqual( lib.convertedVideoName( 'IMG_0042.MOV' ), 'IMG_0042.webm' );
+	assert.strictEqual( lib.convertedVideoName( 'a.b.mp4' ), 'a.b.webm' );
+	assert.strictEqual( lib.convertedName( 'x.mov', 'webm' ), 'x.tif',
+		'THE TRAP: convertedName() answers the raw default for webm, so videos have their own' );
+	assert.ok( lib.VIDEO_ACCEPT.indexOf( '.mkv' ) !== -1 && lib.VIDEO_ACCEPT.indexOf( '.mts' ) !== -1 );
+	// CONVERTIBLE_VIDEO is built from the same list, so every extension is
+	// recognised by the twin rule too.
+	lib.VIDEO_EXTENSIONS.forEach( function ( ext ) {
+		var twin = 'a.' + ext;
+		assert.strictEqual( lib.videosCovered(
+			[ { name: twin, lastModified: 1 }, { name: 'a.webm', lastModified: 1 } ], [] ).length, 1, ext );
+	} );
+	assert.strictEqual( lib.convertedVideoName( 'clip.mp4', [ 'clip.mov', 'clip.mp4' ] ), 'clip-mp4.webm',
+		'a second video of one stem is told apart' );
+	assert.strictEqual( lib.convertedVideoName( 'clip.mov', [ 'clip.mov' ] ), 'clip.webm' );
+	assert.strictEqual( lib.convertedVideoName( 'clip.mov', [ 'clip.jpg', 'clip.nef' ] ), 'clip.webm' );
+	assert.ok( !/kind: 'video'/.test( fs.readFileSync(
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ) ), 'dead kind field is gone' );
+} );
+
+t( 'the videos left out are no longer announced, and nothing else calls the old notice', function () {
 	var source = fs.readFileSync(
-			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
-		calls = source.split( 'tellVideosLeftOut( ' ).length - 2;
-	// The file picker that keeps handles, the widget's own picker, a drop of
-	// files with handles, a drop of plain files, and a drop of folders.
-	assert.strictEqual( calls, 5, 'five ways in, each one says so' );
-	assert.strictEqual( ( source.match( /else if \( [^)]*!told \) \{\n\t+mw\.notify\( 'Commons does not take that kind of file\.'/g ) ||
-		[] ).length, 4, 'and the general refusal is not said on top of it' );
-	assert.ok( source.indexOf( "} else if ( !told ) {\n\t\t\t\t\tmw.notify( 'Nothing in those folders can be uploaded here.'" ) !== -1,
-		'nor the one for folders' );
-	// Reconnecting binds files the list already has. It adds nothing, so it
-	// has nothing to say about what it did not add.
-	var resume = source.slice( source.indexOf( '\tfunction resumeFromFolders( ask ) {' ),
-			source.indexOf( '\t/**\n\t * Say once, at the moment it can still be acted on, which route survives a' ) ),
-		find = source.slice( source.indexOf( '\tfunction findFilesInFolder() {' ),
-			source.indexOf( '\t/**\n\t * Re-read every row from its job.' ) );
-	assert.ok( resume.length > 100 && resume.indexOf( 'tellVideosLeftOut' ) === -1 );
-	assert.ok( find.length > 100 && find.indexOf( 'tellVideosLeftOut' ) === -1 );
+		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
+	assert.strictEqual( source.indexOf( 'tellVideosLeftOut' ), -1 );
+	assert.strictEqual( source.indexOf( 'videosLeftOut' ), -1 );
+	assert.ok( !/left out, since Commons takes video/.test( source ) );
+	// Every way in still says it when nothing was kept.
+	assert.strictEqual( ( source.match( /mw\.notify\( 'Commons does not take that kind of file\.'/g ) ||
+		[] ).length, 4 );
+	assert.ok( source.indexOf( "mw.notify( 'Nothing in those folders can be uploaded here.'" ) !== -1 );
 } );
 
 ta( 'a WebM on the list takes the date and the place it carries, once', function () {
@@ -32112,13 +32131,14 @@ t( 'what the converter answers is told as a code the queue already understands',
 	assert.strictEqual( code( 200, { code: 'converter-badraw' } ), 'converter-badraw' );
 	assert.strictEqual( code( 400, { code: 'converter-unsupported' } ), 'converter-unsupported' );
 	assert.strictEqual( code( 413, { code: 'converter-too-big' } ), 'converter-too-big' );
+	assert.strictEqual( code( 200, { code: 'converter-badvideo' } ), 'converter-badvideo' );
 	assert.strictEqual( lib.converterFailure( 400, { code: 'converter-badraw', info: 'No' } ).info, 'No' );
 	assert.strictEqual( code( 418, {} ), 'converter-error', 'anything else is its own, and not retried' );
 	// Which of those the queue sends again by itself.
 	[ 'http' ].forEach( function ( c ) {
 		assert.ok( lib.retryable( c ), c );
 	} );
-	[ 'converternotconnected', 'converter-badraw', 'converter-unsupported',
+	[ 'converternotconnected', 'converter-badraw', 'converter-badvideo', 'converter-unsupported',
 		'converter-too-big', 'converter-error' ].forEach( function ( c ) {
 		assert.ok( !lib.retryable( c ), c + ' is not sent again by itself' );
 	} );
@@ -32131,8 +32151,12 @@ t( 'every converter code has words of its own, and the wiki\'s are not used for 
 	assert.ok( /not connected/.test( text ) && /Connect/.test( text ) && !/Commons/.test( text ), text );
 	assert.ok( /could not read this camera raw file: bad magic/.test(
 		lib.uploadErrorText( 'converter-badraw', { error: { info: 'bad magic' } } ) ) );
-	assert.ok( /larger than the converter takes \(1 GiB\)/.test(
+	assert.ok( /larger than the converter takes \(1 GiB for a camera raw file, 4 GiB for a video\)/.test(
 		lib.uploadErrorText( 'converter-too-big', { error: { info: '' } } ) ) );
+	assert.ok( /could not read this video: no picture/.test(
+		lib.uploadErrorText( 'converter-badvideo', { error: { info: 'no picture' } } ) ) );
+	assert.ok( !/raw/.test( lib.uploadErrorText( 'converternotconnected', { error: { info: '' } } ) ),
+		'the words about a file that is not connected fit a video too' );
 	assert.ok( /does not take this kind of file/.test( lib.uploadErrorText( 'converter-unsupported' ) ) );
 	assert.ok( /converter refused this file.*\(converter-error\)/.test(
 		lib.uploadErrorText( 'converter-error', { error: { info: 'odd' } } ) ) );
@@ -32149,9 +32173,9 @@ t( 'every converter code has words of its own, and the wiki\'s are not used for 
 t( 'the picker, the folder picker and the drop all name the raw extensions', function () {
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
-	assert.ok( /accept: \[ 'image\/\*', 'video\/\*', 'audio\/\*', 'application\/pdf' \]\.concat\( RAW_ACCEPT \)/
-		.test( source ), 'the OOUI picker' );
-	assert.ok( /input\.accept = \[ 'image\/\*', 'video\/\*', 'audio\/\*', 'application\/pdf' \]\s*\.concat\( RAW_ACCEPT \)\.join\( ',' \)/
+	assert.ok( /accept: \[ 'image\/\*', 'video\/\*', 'audio\/\*', 'application\/pdf' \]\s*\.concat\( RAW_ACCEPT, VIDEO_ACCEPT \)/
+		.test( source ), 'the OOUI picker, which names the video extensions too' );
+	assert.ok( /input\.accept = \[ 'image\/\*', 'video\/\*', 'audio\/\*', 'application\/pdf' \]\s*\.concat\( RAW_ACCEPT, VIDEO_ACCEPT \)\.join\( ',' \)/
 		.test( source ), 'the folder picker' );
 } );
 
@@ -32188,6 +32212,101 @@ t( 'a raw file added is marked to be converted, under the name its conversion wi
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	assert.ok( /The format is fixed here, for this file\./.test( source ),
 		'and the code says why, where it does it' );
+} );
+
+t( 'a video added is marked to be converted to WebM, whatever the raw setting is', function () {
+	function add( names, settings ) {
+		var state = { jobs: [], blobs: {}, pending: {}, notices: [], looked: [],
+			settings: settings };
+		var h = addFilesHarness( state );
+		h.addFiles( names.map( function ( name, i ) {
+			return { name: name, size: 100 + i, lastModified: 1000 + i, type: '' };
+		} ) );
+		return state.jobs;
+	}
+	var jobs = add( [ 'IMG_0001.MOV', 'clip.MP4', 'a.nef', 'b.jpg' ], { rawFormat: 'jpeg' } );
+	assert.deepStrictEqual( jobs.map( function ( job ) {
+		return job.meta.filename;
+	} ), [ 'IMG 0001.webm', 'clip.webm', 'a.jpg', 'b.jpg' ],
+	'THE TRAP: the raw choice must not rename a video' );
+	assert.deepStrictEqual( jobs[ 0 ].convert, { format: 'webm', id: null, received: 0 } );
+	assert.deepStrictEqual( jobs[ 2 ].convert, { format: 'jpeg', id: null, received: 0 },
+		'a raw row is as it was' );
+	assert.strictEqual( jobs[ 3 ].convert, undefined );
+	assert.strictEqual( jobs[ 0 ].name, 'IMG_0001.MOV' );
+	assert.strictEqual( add( [ 'v.mkv' ], null )[ 0 ].convert.format, 'webm' );
+	assert.deepStrictEqual( JSON.parse( JSON.stringify( jobs[ 0 ].convert ) ), jobs[ 0 ].convert );
+	assert.deepStrictEqual( add( [ 'clip.mov', 'clip.mp4' ], null ).map( function ( job ) {
+		return job.meta.filename;
+	} ), [ 'clip.webm', 'clip-mp4.webm' ], 'two videos of one stem do not share a name' );
+} );
+
+t( 'the filters let a video through, but not the one a Live Photo or a WebM already stands for', function () {
+	function f( name, type ) {
+		return { name: name, type: type || '', lastModified: 1 };
+	}
+	var wiki = nameListsHarness( { siteinfo: [ SITEINFO ] } );
+	return wiki.loadSiteLimits().then( function () {
+		var folder = [ f( 'a.jpg' ), f( 'b.MOV' ), f( 'c.mkv' ), f( 'IMG_1.HEIC' ), f( 'IMG_1.MOV' ),
+			f( 'd.mp4' ), f( 'd.webm' ), f( 'notes.txt' ), f( 'rec.ts' ), f( '._b.MOV' ), f( 'e.NEF' ) ];
+		assert.deepStrictEqual( wiki.uploadable( folder ).map( function ( file ) {
+			return file.name;
+		} ), [ 'a.jpg', 'b.MOV', 'c.mkv', 'e.NEF' ],
+		'videos are kept, but not the Live Photo\'s, the one beside its WebM, and nothing else changed' );
+		// The widget's own filter, which goes by MIME type only.
+		var widget = { filterFiles: function ( files ) {
+			return files.filter( function ( x ) {
+				return /^(image|video)\//.test( x.type );
+			} );
+		} };
+		lib.keepRawFiles( widget );
+		var mkv = f( 'c.mkv', 'application/octet-stream' ),
+			mts = f( 'c.MTS', '' ),
+			txt = f( 'n.txt', 'text/plain' );
+		assert.deepStrictEqual( widget.filterFiles( [ mkv, mts, txt ] ), [ mkv, mts ] );
+	} );
+} );
+
+ta( 'a video goes to the converter as webm, and the thumbnail is its preview', function () {
+	var state = { blobs: {}, rows: {} },
+		job = rawJob( { name: 'IMG_0001.MOV', meta: { filename: 'IMG 0001.webm' },
+			convert: { format: 'webm', id: null, received: 0 } } ),
+		file = new Blob( [ new Uint8Array( 40 ) ] ),
+		meta = { date: '2026-12-20 10:22:31', lat: 46.8083, lon: -71.2, make: 'Apple',
+			model: 'iPhone 15', serial: null, artist: null, width: 1920, height: 1080,
+			duration: 12.5 };
+	state.rows[ job.id ] = { setProgress: function () {}, bindThumb: function () {
+		state.thumb = state.blobs[ 'preview|raw1' ];
+	} };
+	var preview = new Blob( [ 'jpeg' ] );
+	fakeConverter( state, function ( method, path, call ) {
+		if ( method === 'POST' ) {
+			return [ 201, { id: 'conv-v', chunk: 64 } ];
+		}
+		if ( method === 'PUT' ) {
+			return [ 200, { received: 40 } ];
+		}
+		if ( /\/preview$/.test( path ) ) {
+			return [ 200, preview ];
+		}
+		return [ 200, { state: 'done', received: 40, filekey: '1v.webm', stashed_size: 77,
+			meta: meta } ];
+	} );
+	var out = settleOf( converterHarness( state )( job, file ) );
+	return eventually( function () {
+		return out.done || out.failed;
+	}, 'the conversion of a video' ).then( function () {
+		assert.strictEqual( out.failed, null, JSON.stringify( out.failed ) );
+		assert.deepStrictEqual( state.calls[ 0 ].json, { name: 'IMG_0001.MOV', size: 40,
+			format: 'webm', target: 'IMG 0001.webm' } );
+		assert.deepStrictEqual( out.done, [ { filekey: '1v.webm', warnings: null,
+			name: 'IMG 0001.webm' } ] );
+		assert.strictEqual( state.thumb, preview, 'a frame of the video stands in as the picture' );
+		assert.strictEqual( job.exifNow.camera, 'Apple iPhone 15' );
+		assert.strictEqual( job.exifNow.serial, '', 'no serial, and no owner' );
+		assert.strictEqual( job.exifNow.owner, '' );
+		assert.strictEqual( state.found[ 0 ].location, '46.808300 -71.200000' );
+	} );
 } );
 
 /*

@@ -106,9 +106,9 @@ A preset is a set of metadata with a name, such as "Museo Alejandro Otero" or "S
 
 === Videos ===
 
-Commons takes video only as WebM, Ogg or MPEG, so the .mov of a phone and the .mp4 of most cameras are refused, here as in [[Special:UploadWizard|UploadWizard]]. The tool leaves them out of the list and says which ones it left out, rather than sending files that Commons would refuse at the end.
+Commons takes video only as WebM, Ogg or MPEG, so the .mov of a phone and the .mp4 of most cameras cannot go up as they are. Add them to the list like any other file. [https://raw2commons.toolforge.org/ raw2commons] converts each one to WebM and puts it in your upload stash, and the row is named with a .webm ending. The converter has to be connected, as for [[#Camera raw files|camera raw files]], and the date and the place are filled in from the video as they are from a photograph. A video whose WebM or Ogg is in the same choice or already on the list is not added again, and neither is the second or two of video that an iPhone keeps beside the photograph of a Live Photo.
 
-[https://video2commons.toolforge.org/ video2commons] converts such a video on its own servers, from its own page, one file at a time. The same conversion can be done on your own computer, a whole folder at once, with [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/tools/video_to_webm.py video_to_webm.py]. It needs Python 3 and ffmpeg; on a Mac, <code>brew install ffmpeg</code> has everything it uses.
+To convert before adding instead, [https://video2commons.toolforge.org/ video2commons] converts such a video on its own servers, from its own page, one file at a time, and the same conversion can be done on your own computer, a whole folder at once, with [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/blob/main/tools/video_to_webm.py video_to_webm.py]. It needs Python 3 and ffmpeg; on a Mac, <code>brew install ffmpeg</code> has everything it uses.
 
 <syntaxhighlight lang="bash">
 python3 video_to_webm.py --dry ~/Movies/Trip    # what it would do
@@ -117,8 +117,8 @@ python3 video_to_webm.py ~/Movies/Trip
 
 * It uses the settings of video2commons, which are AV1 and Opus in WebM, or VP9 with <code>--vp9</code>. A stream that is already in a free format is copied rather than converted again.
 * Each WebM is written next to its original, under the same name, and nothing is uploaded or deleted. It keeps the date of the original file and the tags the phone wrote, so the tool fills in the '''Date''' and the '''Camera location''' from them, as it does from a photograph's EXIF. An iPhone's date is the time it started filming, by the clock of the place.
-* Then add the WebM files, or the whole folder again. A video with its WebM beside it is not mentioned.
-* The second or two of video that an iPhone keeps beside the photograph of a Live Photo, a .mov with the name of a photograph, is left out, by the tool and by the converter; <code>--live-photos</code> converts it too.
+* Then add the WebM files, or the whole folder again. A video with its WebM beside it is not added again.
+* The second or two of video that an iPhone keeps beside the photograph of a Live Photo, a .mov with the name of a photograph, is left out, by the tool and by the script; <code>--live-photos</code> converts it too.
 * Emptying the '''Camera location''' of a video keeps the place off its file page, but the WebM still carries it in its tags, as a photograph carries it in its EXIF. To leave it out of the file too, convert with <code>--no-location</code>.
 * The list of nearby subjects with no image is not offered for a video, since an item shows a picture, not a video, as its image on Wikidata.
 * A video filmed in HDR, as recent iPhones film by default, stays HDR, as video2commons keeps it. The copies Commons makes for playing a video are not converted to ordinary colours, so it can look flat in the player and in its thumbnail.
@@ -177,7 +177,7 @@ The settings are kept as JSON on <code>User:''you''/commons-batch-uploader-setti
 == Privacy ==
 
 * It asks nothing of any site but Wikimedia's. Besides Commons, it asks Wikidata for what a file depicts, and the Wikidata query service for '''Nearby subjects with no image''', sending it the coordinates of the file when you open that list.
-* A camera raw file is sent to [https://raw2commons.toolforge.org/ raw2commons] on Toolforge, which develops it and puts the result in your upload stash. The raw file and the developed one are deleted from there as soon as they are in the stash, and what is left of a conversion two days later. The key that lets this browser use it is kept in local storage, under <code>commons-batch-uploader-converter:</code> and your user name, and '''Disconnect''' revokes it.
+* A camera raw file is sent to [https://raw2commons.toolforge.org/ raw2commons] on Toolforge, which develops it and puts the result in your upload stash. A video Commons does not take goes the same way and is converted to WebM. The original and the result are deleted from there as soon as they are in the stash, and what is left of a conversion two days later. The key that lets this browser use it is kept in local storage, under <code>commons-batch-uploader-converter:</code> and your user name, and '''Disconnect''' revokes it.
 * The two map buttons beside '''Camera location''' are links to Google Maps and OpenStreetMap. Those sites are asked nothing until you click one, which opens it in a new tab at the coordinates in the box.
 * In your browser, an IndexedDB database named <code>commons-batch-uploader</code> holds the list, what you type, how far each file has got, the folders and files you picked, where the browser allows it, and the copy of each file that '''Keep a copy of the files in this browser''' makes, deleted once that file is published. Local storage holds <code>cbu-intro-seen</code>, once the first screen has shown its introduction, and <code>cbu-more-fields</code>, which remembers whether '''More fields''' was left open.
 * The files sent as soon as they are added wait in your upload stash on Commons, which is private to you, until they are published.
