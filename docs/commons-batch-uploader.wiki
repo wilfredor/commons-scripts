@@ -116,6 +116,15 @@ python3 video_to_webm.py ~/Movies/Trip
 * The list of nearby subjects with no image is not offered for a video, since an item shows a picture, not a video, as its image on Wikidata.
 * A video filmed in HDR, as recent iPhones film by default, stays HDR, as video2commons keeps it. The copies Commons makes for playing a video are not converted to ordinary colours, so it can look flat in the player and in its thumbnail.
 
+=== Camera raw files ===
+
+Commons takes no camera raw files, so a .NEF, .CR2, .CR3, .ARW, .DNG, .ORF, .RAF, .RW2 or .PEF is not left out: it is developed for you and the result is what is uploaded. The work is done by [https://raw2commons.toolforge.org/ raw2commons] on Toolforge, the servers Wikimedia lends to tools.
+
+* The first time, '''Connect''' opens a small window where you sign in with your Wikimedia account and allow it. That lets raw2commons put the developed file in your own upload stash, as you. '''Settings''', under '''Advanced''', says whether this browser is connected and has '''Disconnect'''.
+* '''Camera raw files become''', in the same place, is a TIFF of 16 bits unless you choose a TIFF of 8 bits, a PNG of 16 bits or a JPEG. The name of the file takes the extension of that choice, and a file already in the list keeps the format it was added with.
+* The development keeps the camera's own white balance and is not retouched, and the EXIF of the raw file goes with it: the date, the camera, the lens, the exposure and the place. The tool fills in the '''Date''' and the '''Camera location''' from it, as it does from a JPEG, and shows the preview the camera kept inside the raw file.
+* A 16-bit TIFF is about six times the size of the raw file. It is sent to Commons by raw2commons, not by your connection, which only sends the raw file.
+
 === Publishing ===
 
 * Nothing is published until '''Publish''' is pressed. The files are uploaded to your private upload stash as soon as they are added, unless Settings says not to, and the '''Wikitext''' tab of a file shows exactly what will be published, changing nothing until you type in it.
@@ -161,6 +170,7 @@ The settings are kept as JSON on <code>User:''you''/commons-batch-uploader-setti
 == Privacy ==
 
 * It asks nothing of any site but Wikimedia's. Besides Commons, it asks Wikidata for what a file depicts, and the Wikidata query service for '''Nearby subjects with no image''', sending it the coordinates of the file when you open that list.
+* A camera raw file is sent to [https://raw2commons.toolforge.org/ raw2commons] on Toolforge, which develops it and puts the result in your upload stash. The raw file and the developed one are deleted from there as soon as they are in the stash, and what is left of a conversion two days later. The key that lets this browser use it is kept in local storage, under <code>commons-batch-uploader-converter:</code> and your user name, and '''Disconnect''' revokes it.
 * The two map buttons beside '''Camera location''' are links to Google Maps and OpenStreetMap. Those sites are asked nothing until you click one, which opens it in a new tab at the coordinates in the box.
 * In your browser, an IndexedDB database named <code>commons-batch-uploader</code> holds the list, what you type, how far each file has got, the folders and files you picked, where the browser allows it, and the copy of each file that '''Keep a copy of the files in this browser''' makes, deleted once that file is published. Local storage holds <code>cbu-intro-seen</code>, once the first screen has shown its introduction, and <code>cbu-more-fields</code>, which remembers whether '''More fields''' was left open.
 * The files sent as soon as they are added wait in your upload stash on Commons, which is private to you, until they are published.

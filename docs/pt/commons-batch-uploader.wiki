@@ -119,6 +119,15 @@ python3 video_to_webm.py ~/Movies/Trip
 * A lista de assuntos próximos sem imagem não é oferecida para um vídeo, porque um item mostra uma foto, e não um vídeo, como imagem no Wikidata.
 * Um vídeo filmado em HDR, como os iPhones recentes filmam por padrão, continua em HDR, como o video2commons também mantém. As cópias que o Commons faz para reproduzir um vídeo não são convertidas para cores comuns, então ele pode parecer sem contraste no player e na miniatura.
 
+=== Arquivos raw de câmera ===
+
+O Commons não aceita arquivos raw de câmera, então um .NEF, .CR2, .CR3, .ARW, .DNG, .ORF, .RAF, .RW2 ou .PEF não é deixado de fora: ele é revelado para você e o que é enviado é o resultado. O trabalho é feito pelo [https://raw2commons.toolforge.org/ raw2commons] no Toolforge, os servidores que a Wikimedia empresta às ferramentas.
+
+* Na primeira vez, '''Connect''' abre uma janelinha onde você entra com sua conta Wikimedia e dá permissão. Isso deixa o raw2commons colocar o arquivo revelado na sua própria área de envios, em seu nome. '''Settings''', em '''Advanced''', diz se este navegador está conectado e tem '''Disconnect'''.
+* '''Camera raw files become''', no mesmo lugar, é um TIFF de 16 bits, a menos que você escolha um TIFF de 8 bits, um PNG de 16 bits ou um JPEG. O nome do arquivo ganha a extensão dessa escolha, e um arquivo que já está na lista mantém o formato com que foi adicionado.
+* A revelação mantém o balanço de branco da própria câmera, sem retoques, e o EXIF do arquivo raw vai junto: a data, a câmera, a lente, a exposição e o lugar. A ferramenta preenche a '''Date''' e a '''Camera location''' a partir dele, como faz com um JPEG, e mostra a prévia que a câmera guardou dentro do arquivo raw.
+* Um TIFF de 16 bits tem cerca de seis vezes o tamanho do arquivo raw. Quem o envia ao Commons é o raw2commons, não a sua conexão, que só envia o arquivo raw.
+
 === Publicação ===
 
 * Nada é publicado até que '''Publish''' seja pressionado. Os arquivos são carregados na sua área temporária e privada de carregamentos assim que são acrescentados, a menos que as configurações digam o contrário, e a aba '''Wikitext''' (wikitexto) de um arquivo mostra exatamente o que será publicado, sem mudar nada até você digitar nela.
@@ -164,6 +173,7 @@ As configurações ficam guardadas em JSON em <code>User:''you''/commons-batch-u
 == Privacidade ==
 
 * Ele não pergunta nada a nenhum site que não seja da Wikimedia. Além do Commons, ele pergunta ao Wikidata o que um arquivo retrata, e ao serviço de consultas do Wikidata por '''Nearby subjects with no image''', para o qual envia as coordenadas do arquivo quando você abre essa lista.
+* Um arquivo raw de câmera é enviado ao [https://raw2commons.toolforge.org/ raw2commons] no Toolforge, que o revela e coloca o resultado na sua área de envios. O arquivo raw e o revelado são apagados de lá assim que estão na área, e o que restar de uma conversão, depois de dois dias. A chave que deixa este navegador usá-lo fica no armazenamento local, sob <code>commons-batch-uploader-converter:</code> e o seu nome de usuário, e '''Disconnect''' a revoga.
 * Os dois botões de mapa ao lado de '''Camera location''' são links para o Google Maps e o OpenStreetMap. Esses sites não recebem nenhuma pergunta até você clicar num deles, que abre numa aba nova nas coordenadas da caixa.
 * No seu navegador, um banco de dados IndexedDB chamado <code>commons-batch-uploader</code> guarda a lista, o que você digita, até onde cada arquivo chegou, as pastas e os arquivos que você escolheu, se o navegador permitir, e a cópia de cada arquivo que '''Keep a copy of the files in this browser''' faz, apagada assim que esse arquivo é publicado. O armazenamento local guarda <code>cbu-intro-seen</code>, depois que a primeira tela mostrou a apresentação, e <code>cbu-more-fields</code>, que lembra se '''More fields''' ficou aberto.
 * Os arquivos enviados assim que são acrescentados esperam na sua área temporária de carregamentos no Commons, que só você vê, até serem publicados.
