@@ -79,7 +79,7 @@ PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[U
 == Version 222 ==
 21 December 2026 · [[Special:PermanentLink/1321980887|code]] · [[Special:Diff/1321684992/1321980887|changes]]
 * Adding files opens the first visible file that needs a description, even if a published file from the previous batch is still open.
-* '''Publish that one''' sends only the original file and leaves the queue paused. The copy panel protects any of the selected drafts you describe while choosing the fields.
+* '''Publish that one''' sends only the file that was ready and leaves the queue paused. The copy panel protects any of the selected drafts you describe while choosing the fields.
 * Browse the full list of languages with the arrow or search by name or code. Your languages come first.
 * Category buttons update when a category moves between recent batches and the current queue. Settings lists any template buttons that exceed the limit of twelve.
 
