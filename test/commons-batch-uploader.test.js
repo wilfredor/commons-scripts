@@ -3117,6 +3117,7 @@ function copyPanelHarness( state ) {
 		'    syncDescriptionFields = lib.syncDescriptionFields, carryCaptions = lib.carryCaptions,',
 		'    descriptionTexts = lib.descriptionTexts, writtenLanguages = lib.writtenLanguages,',
 		'    descriptionList = lib.descriptionList, blankDescriptions = lib.blankDescriptions,',
+		'    needsDescription = lib.needsDescription,',
 		'    hasCopyableMeta = lib.hasCopyableMeta,',
 		'    plural = lib.plural,',
 		'    seriesBase = lib.seriesBase, seriesWidth = lib.seriesWidth,',
@@ -3210,6 +3211,37 @@ function copyPanelHarness( state ) {
 	made.dlg.copyPanel = panel;
 	return { panel: panel, dlg: made.dlg, showCause: made.showCause };
 }
+
+t( 'the copy offered by Publish protects a description written while the fields are being chosen', function () {
+	function job( id ) {
+		return { id: id, state: lib.STATES.NEW,
+			meta: { filename: id + '.jpg', lang: 'en', description: '' } };
+	}
+	var source = job( 'source' ), edited = job( 'edited' ),
+		paused = job( 'paused' ), empty = job( 'empty' ),
+		state = { jobs: [ source, edited, paused, empty ], ticked: [ edited, paused, empty ],
+			ticks: [ 'description' ], realToggle: true },
+		panel = copyPanelHarness( state ).panel;
+	source.meta.description = 'a photograph';
+	panel.toggle( true, source );
+	panel.onto = 'ticked';
+	panel.guardTargets = new Set( state.ticked );
+	edited.meta.description = 'Keep this';
+	paused.onHold = true;
+	assert.deepStrictEqual( panel.targetsNow(), [ empty ] );
+	empty.meta.raw = 'A page written by hand';
+	panel.pickDestination();
+	assert.strictEqual( panel.onto, 'ticked' );
+	assert.deepStrictEqual( panel.targetsNow(), [] );
+	empty.meta.raw = '';
+	panel.run();
+	assert.deepStrictEqual( state.jobs.map( function ( file ) { return file.meta.description; } ),
+		[ 'a photograph', 'Keep this', '', 'a photograph' ] );
+	panel.toggle( true, source );
+	panel.onto = 'ticked';
+	assert.deepStrictEqual( panel.targetsNow(), state.ticked,
+		'a later copy opened by hand can overwrite those fields as usual' );
+} );
 
 t( 'copying down writes only onto the rows the filter is showing', function () {
 	// Found 2026-10-16. With "Show only the files that will not go" on, or a
@@ -8780,8 +8812,7 @@ t( 'the log is copied and cleared from two small icons inside its own box', func
 	assert.ok( /addClass\( 'cbu-log-wrap' \)\.append\([\s\S]*addClass\( 'cbu-log-head' \)[\s\S]*addClass\( 'cbu-log-title' \)\.text\( 'Log' \)[\s\S]*dlg\.\$logText\s*\)\.hide\(\)/
 		.test( ui ), 'the icons are in a bar inside the box' );
 	assert.ok( !/cbu-nearby-head' \)\.text\( 'Log' \)/.test( ui ), 'and not on a line above it' );
-	// Neither Codex nor OOUI has a broom, so it is drawn, and drawn black like
-	// their icons, which the bar turns white with the rest.
+	// Like the other icons in the bar, the broom starts black and turns white.
 	var broom = /\.cbu-workspace \.oo-ui-icon-cbuBroom\{background-image:url\(' \+\s*\n\s*'"data:image\/svg\+xml,([^"]+)"\)\}/
 		.exec( source );
 	assert.ok( broom, 'the broom has a picture' );
@@ -9516,6 +9547,7 @@ function languageBoxHarness( known ) {
 		notices: [], loaded: [] };
 	function Combo( config ) {
 		var widget = this;
+		state.widgetMenu = config.menu;
 		this.value = config.value;
 		this.options = [];
 		this.handlers = {};
@@ -23594,10 +23626,10 @@ t( 'the reuse strip is drawn, kept current and switchable off', function () {
 		source.indexOf( 'function refreshCategoriesUsed' ) + 700 );
 	assert.ok( /clearTimeout\( catsUsedTimer \)[\s\S]{0,120}setTimeout/.test( refresh ),
 		'debounced' );
-	assert.ok( /catsUsedList = batchCategories\( jobs, CATS_USED_MAX \)/.test( refresh ),
+	assert.ok( /catsUsedList = current\.slice\( 0, CATS_USED_MAX \)/.test( refresh ),
 		'worked out once per burst' );
 	assert.strictEqual(
-		( source.match( /batchCategories\( jobs, CATS_USED_MAX \)/g ) || [] ).length, 1,
+		( source.match( /batchCategories\( jobs[, )]/g ) || [] ).length, 1,
 		'and worked out in exactly one place' );
 
 	// Every path that changes a file's categories without going through the
@@ -25094,14 +25126,17 @@ function pressHarness( state ) {
 			'\t/**\n\t * Ask Commons which of these templates exist' ),
 		cut( '\tfunction clearError( job ) {', '\tfunction setState( job, state ) {' ),
 		cut( '\t\tfunction startOrPause() {', '\t\tdlg.startButton = new OO.ui.ButtonWidget( {' ),
-		// The question itself is tested apart. Here it is what the press was
-		// told to ask, and the press stops there as the real one does.
-		'function askAboutLonelyFile( found ) { state.guarded = found; }',
-		'function closeGuard() { state.guardClosed = ( state.guardClosed || 0 ) + 1; }',
+		'var guardFound, guardPublish = new OO.ui.ButtonWidget(), guardCopy = new OO.ui.ButtonWidget();',
+		'function askAboutLonelyFile( found ) { guardFound = state.guarded = found; }',
+		'function closeGuard() { guardFound = null; state.guardClosed = ( state.guardClosed || 0 ) + 1; }',
 		'var publishGuardFor = lib.publishGuardFor;',
 		cut( '\t\tdlg.startButton.on( \'click\', function () {',
 			'\t\tdlg.copyPanel = new CopyPanel();' ),
+		cut( '\t\tfunction takeGuard()', '\t\tguardCancel.on(' ),
+		cut( '\t\tguardPublish.on( \'click\', function () {', '\t\t// No action copies from a file already on Commons.' ),
 		'return { press: function () { dlg.startButton.emit( "click" ); },',
+		'    confirmOne: function () { guardPublish.emit( "click" ); },',
+		'    pump: pump,',
 		// A hand on the boxes, leaving these files ticked, now.
 		'    tick: function ( ids ) { state.ticked = ids; handTickedAt = Date.now(); },',
 		'    goesWhenTicked: goesWhenTicked, eligibleSoon: eligibleSoon,',
@@ -25137,6 +25172,45 @@ t( 'every press of Publish closes the question put by an earlier press, also whe
 	h.press();
 	assert.ok( batch.guardClosed >= 1, 'the question was closed by the press' );
 	assert.deepStrictEqual( batch.published.slice().sort(), [ 'a', 'b' ], 'and the queue started' );
+} );
+
+t( 'Publish that one sends only the file the question was about and keeps the queue paused', function () {
+	var a = pumpFile( 'a' ), b = pumpFile( 'b' ), c = pumpFile( 'c' ),
+		batch = pumpState( [ a, b, c ], true ),
+		h = pressHarness( batch );
+	a.meta.description = c.meta.description = '';
+	h.press();
+	assert.strictEqual( batch.guarded.source, b );
+	assert.deepStrictEqual( batch.published, [] );
+	// The question stays on screen while the rest of the form is editable.
+	a.meta.description = 'Still a draft';
+	h.confirmOne();
+	assert.deepStrictEqual( batch.published, [ 'b' ] );
+	assert.strictEqual( h.paused(), true );
+	c.meta.description = 'Another draft';
+	h.pump();
+	assert.deepStrictEqual( batch.published, [ 'b' ] );
+} );
+
+t( 'a stale Publish that one cannot substitute another file or undo a pause', function () {
+	[ function ( job, jobs ) { jobs.splice( jobs.indexOf( job ), 1 ); },
+		function ( job ) { job.onHold = true; },
+		function ( job ) { job.state = 'done'; },
+		function ( job ) { job.meta.description = ''; },
+		function ( job ) { job.nameTaken = true; } ].forEach( function ( change ) {
+		var source = pumpFile( 'source' ), other = pumpFile( 'other' ),
+			batch = pumpState( [ source, other ], true ),
+			h = pressHarness( batch );
+		other.meta.description = '';
+		h.press();
+		assert.strictEqual( batch.guarded.source, source );
+		change( source, batch.jobs );
+		other.meta.description = 'Unfinished';
+		h.confirmOne();
+		assert.deepStrictEqual( batch.published, [] );
+		assert.strictEqual( h.paused(), true );
+		assert.deepStrictEqual( h.asked(), [] );
+	} );
 } );
 
 t( 'Publish with files ticked sends again only the selected files the storage stopped',
@@ -31231,7 +31305,7 @@ t( 'a queue told to wait at a file that needs you waits there, and only then', f
 t( 'a row keeps its other actions behind one menu that is always there', function () {
 	// The pause and the bin showed only under the pointer or the keyboard until
 	// 29 November 2026, which hid them from screen readers and voice control.
-	// One menu instead, always in sight, as Carbon and the Codex table do.
+	// One menu stays in sight, as in Carbon and Wikimedia tables.
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	assert.ok( !/cbu-on-demand/.test( source ), 'nothing hides until the pointer comes' );
@@ -33025,6 +33099,15 @@ t( 'adding files opens one row, and only on an add that made new files', functio
 	state.rows[ state.jobs[ 0 ].id ].userClosed = true;
 	h.addFiles( [ photo( 'e.jpg', 5 ) ] );
 	assert.deepStrictEqual( log, [ 'open e.jpg', 'focus e.jpg' ] );
+	// The completed row can stay open while the next batch is added.
+	log.length = 0;
+	state.jobs[ 4 ].state = 'done';
+	h.addFiles( [ photo( 'f.jpg', 6 ) ] );
+	assert.deepStrictEqual( log, [ 'open f.jpg', 'focus f.jpg' ] );
+	log.length = 0;
+	state.rows[ state.jobs[ 5 ].id ].filteredOut = true;
+	h.addFiles( [ photo( 'g.jpg', 7 ) ] );
+	assert.deepStrictEqual( log, [ 'open g.jpg', 'focus g.jpg' ] );
 } );
 
 t( 'the first new file is not opened while a text box has the caret', function () {
@@ -33136,10 +33219,11 @@ t( 'Publish asks only when it would start the queue, with the tool\'s own tests,
 		/label: 'Publish that one'/.test( panel ) && /label: 'Cancel'/.test( panel ) );
 	var copy = panel.slice( panel.indexOf( 'guardCopy.on(' ) );
 	assert.ok( !/startOrPause|pump\(/.test( copy ), 'copying does not publish' );
-	assert.ok( /copyDownFrom\( found\.source \);\n\t\t\tdlg\.copyPanel\.chooseTicked\(\);/.test( copy ),
+	assert.ok( /copyDownFrom\( found\.source \);\s+dlg\.copyPanel\.guardTargets = others;\s+dlg\.copyPanel\.chooseTicked\(\);/.test( copy ),
 		'the existing panel, on that file, onto the others' );
 	var publish = panel.slice( panel.indexOf( 'guardPublish.on(' ), panel.indexOf( 'guardCopy.on(' ) );
-	assert.ok( /startOrPause\(\)/.test( publish ), 'Publish that one publishes as before' );
+	assert.ok( /dlg\.publishSelectedButton\.emit\( 'click', \[ found\.source \] \)/.test( publish ) &&
+		!/startOrPause\(/.test( publish ), 'only the original file, even if the queue changes' );
 	assert.ok( !/OO\.ui\.confirm|MessageDialog/.test( panel ), 'inside the dialog, not behind it' );
 	assert.ok( /dlg\.\$stickyPanels\.append\( dlg\.\$guard \)/.test( source ) &&
 		!/dlg\.\$guard,\n\t\t\tdlg\.\$rename,/.test( source ),
@@ -33253,7 +33337,7 @@ t( 'the language menu puts the person\'s languages first and then the whole list
 	}
 	var rest = [ 'aa', 'ab', 'es', 'ace', 'ady', 'af', 'ak', 'am', 'an', 'ang', 'ar', 'arc', 'arz',
 			'as', 'ast', 'av', 'ay' ],
-		menu = lib.languageMenuEntries( { mine: [ 'es', 'fr' ], starters: [ 'en', 'es' ] }, rest, label, 15 );
+		menu = lib.languageMenuEntries( { mine: [ 'es', 'fr' ], starters: [ 'en', 'es' ] }, rest, label );
 	assert.deepStrictEqual( menu.slice( 0, 7 ), [ { section: 'Your languages' },
 		{ data: 'es', label: 'es!' }, { data: 'fr', label: 'fr!' },
 		{ section: 'Common languages' }, { data: 'en', label: 'en!' },
@@ -33264,12 +33348,39 @@ t( 'the language menu puts the person\'s languages first and then the whole list
 	} ).length, 1, 'es once, though it is in three of the lists' );
 	assert.strictEqual( menu.filter( function ( entry ) {
 		return entry.data;
-	} ).length, 3 + 15, 'the ordinary list is as long as it was, fifteen' );
-	assert.deepStrictEqual( lib.languageMenuEntries( { mine: [], starters: [] }, rest, label, 3 ),
+	} ).length, 3 + rest.length - 1, 'all the other languages are available' );
+	assert.deepStrictEqual( lib.languageMenuEntries( { mine: [], starters: [] }, rest.slice( 0, 3 ), label ),
 		[ { data: 'aa', label: 'aa!' }, { data: 'ab', label: 'ab!' }, { data: 'es', label: 'es!' } ],
 		'with nothing of their own, the list as before and no headings' );
-	assert.deepStrictEqual( lib.languageMenuEntries( { mine: [ 'zz' ], starters: [] }, [], label, 15 ),
+	assert.deepStrictEqual( lib.languageMenuEntries( { mine: [ 'zz' ], starters: [] }, [], label ),
 		[ { section: 'Your languages' }, { data: 'zz', label: 'zz!' } ], 'and no empty heading' );
+} );
+
+t( 'the active language box reaches the end of the alphabet without building the whole menu for every row', function () {
+	var known = { en: 'English', it: 'italiano' };
+	for ( var i = 0; i < 620; i++ ) {
+		known[ 'a' + String.fromCharCode( 97 + Math.floor( i / 26 ), 97 + i % 26 ) ] = 'Name';
+	}
+	known.zu = 'isiZulu';
+	var h = languageBoxHarness( known ), box = h.box( 'en' );
+	h.state.yours = { mine: [ 'it', 'en' ], starters: [] };
+	h.cache.Aab = false;
+	assert.ok( box.options.length < 20 );
+	box.fire( 'focus' );
+	assert.strictEqual( box.options.length, Object.keys( known ).length - 1 );
+	assert.deepStrictEqual( box.options.slice( 0, 3 ), [ 'it', 'en', 'aaa' ] );
+	assert.strictEqual( box.options.indexOf( 'aab' ), -1 );
+	assert.strictEqual( box.options[ box.options.length - 1 ], 'zu', 'beyond both the 15 and 200 limits' );
+	h.tick();
+	assert.ok( h.asked().length < 60, 'opening the list does not query hundreds of templates' );
+	box.fire( 'blur' );
+	assert.ok( box.options.length < 20, 'the closed box releases the long list' );
+	assert.strictEqual( box.getValue(), 'en' );
+	box.fire( 'focus' );
+	box.type( 'ital' );
+	assert.deepStrictEqual( box.options, [ 'it' ] );
+	assert.strictEqual( h.state.widgetMenu.filterFromInput, false,
+		'OOUI must not discard matches by name when the label starts with the code' );
 } );
 
 t( 'the language box lists the person\'s languages when nothing is typed, and the matches as before when something is', function () {
@@ -33409,7 +33520,8 @@ t( 'the strip offers the remembered categories after the batch\'s own, with no n
 			source.indexOf( 'catsUsedCount = categoryCounts( jobs );' ) );
 	assert.ok( /settings\.reuseCategories !== false &&\s+settings\.rememberCategories !== false/.test( refresh ),
 		'under the strip\'s switch, and its own, on unless it was switched off' );
-	assert.ok( /rememberedOffers\( settings\.recentCategories, batchCategories\( jobs \),/.test( refresh ),
+	assert.ok( /var current = batchCategories\( jobs \)/.test( refresh ) &&
+		/rememberedOffers\( settings\.recentCategories, current,/.test( refresh ),
 		'asked of the whole queue and not of the twelve shown' );
 	assert.ok( /catsUsedList\.push\( name \)/.test( refresh ), 'after the queue\'s' );
 	var render = source.slice( source.indexOf( 'Row.prototype.renderCategoriesUsed' ),
@@ -33417,6 +33529,58 @@ t( 'the strip offers the remembered categories after the batch\'s own, with no n
 	assert.ok( /toggleClass\( 'cbu-cat-old', !!catsOld\[ key \] \)/.test( render ), 'marked' );
 	assert.ok( /From an earlier batch/.test( render ), 'and said so to a pointer' );
 	assert.ok( /\.cbu-cat-old\{border-style:dashed\}/.test( source ) );
+} );
+
+t( 'category buttons follow a category from history to the queue and back on a row already open', function () {
+	var source = fs.readFileSync(
+			path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
+		start = source.indexOf( 'Row.prototype.renderCategoriesUsed = function' ),
+		end = source.indexOf( '\n\t};', start ) + 4,
+		old = { Lake: true, Museum: true }, children = [], moves = 0;
+	function detach( node ) {
+		var index = children.indexOf( node );
+		if ( index !== -1 ) {
+			children.splice( index, 1 );
+		}
+	}
+	var strip = { children: children, insertBefore: function ( node, next ) {
+		detach( node );
+		children.splice( next ? children.indexOf( next ) : children.length, 0, node );
+		moves++;
+	} };
+	function button() {
+		var node = {};
+		function chain() { return this; }
+		return { 0: node, addClass: chain, on: chain, attr: chain, prop: chain,
+			text: function ( name ) { node.name = name; return this; },
+			toggleClass: function ( key, on ) { node.old = on; return this; },
+			remove: function () { detach( node ); } };
+	}
+	function Row() {
+		this.built = true;
+		this.fCats = { getValue: function () { return []; } };
+		this.$catsUsed = { 0: strip, toggle: function () {},
+			append: function ( item ) { strip.insertBefore( item[ 0 ], null ); } };
+	}
+	new Function( 'Row', '$', 'templateKey', 'catsOld', 'catsUsedCount', 'settings', source.slice( start, end ) )(
+		Row, button, function ( name ) { return name; }, old, {}, {} );
+	var row = new Row();
+	row.renderCategoriesUsed( [ 'Lake', 'Museum' ] );
+	var museum = children[ 1 ];
+	assert.ok( museum.old );
+	delete old.Museum;
+	row.renderCategoriesUsed( [ 'Museum', 'Bridge', 'Lake' ] );
+	assert.deepStrictEqual( children.map( function ( node ) { return [ node.name, node.old ]; } ),
+		[ [ 'Museum', false ], [ 'Bridge', false ], [ 'Lake', true ] ] );
+	assert.strictEqual( children[ 0 ], museum, 'the same button and click handler' );
+	moves = 0;
+	row.renderCategoriesUsed( [ 'Museum', 'Bridge', 'Lake' ] );
+	assert.strictEqual( moves, 0, 'no movement on a refresh with the same categories' );
+	old.Museum = true;
+	row.renderCategoriesUsed( [ 'Bridge', 'Museum' ] );
+	assert.strictEqual( children.length, 2 );
+	assert.strictEqual( children[ 1 ], museum );
+	assert.ok( museum.old, 'back to the dashed outline when the last use leaves the queue' );
 } );
 
 t( 'a published file remembers its categories only while the setting is on, and Forget clears the list', function () {
@@ -33458,6 +33622,8 @@ t( 'a template button is a template call on one line, labelled with the template
 		long.push( '{{T' + i + '}}' );
 	}
 	assert.strictEqual( lib.parseTemplateButtons( long.join( '\n' ) ).snippets.length, 12, 'twelve buttons at most' );
+	assert.deepStrictEqual( lib.parseTemplateButtons( long.concat( long ) ).rejected, long.slice( 12 ),
+		'each template over the limit is reported once' );
 	assert.deepStrictEqual( lib.parseTemplateButtons( [ '{{A}}', 4, null, '{{B}}' ] ),
 		{ snippets: [ '{{A}}', '{{B}}' ], rejected: [] }, 'a stored list with rubbish in it' );
 	assert.deepStrictEqual( lib.parseTemplateButtons( undefined ), { snippets: [], rejected: [] } );
@@ -33497,8 +33663,8 @@ t( 'the question before publishing is closed by every press, and its ticks are p
 		'the first thing a press does' );
 	var copy = source.slice( source.indexOf( 'guardCopy.on(' ),
 		source.indexOf( 'dlg.copyPanel.chooseTicked();\n\t\t} );' ) );
-	assert.ok( /var wasTicked = dlg\.copyPanel\.whenClosed && dlg\.copyPanel\.ticksBefore \|\|\s+jobs\.filter/.test( copy ) && /dlg\.copyPanel\.whenClosed = function/.test( copy ) &&
-		/setSelected\( wasTicked\.indexOf\( job \) !== -1 \)/.test( copy ),
+	assert.ok( /var wasTicked = dlg\.copyPanel\.whenClosed && dlg\.copyPanel\.ticksBefore \|\|\s+new Set\( selectedJobs\(\) \)/.test( copy ) &&
+		/dlg\.copyPanel\.whenClosed = function \(\) \{\s+selectOnly\( wasTicked \)/.test( copy ),
 	'what was ticked before is ticked again when the panel closes' );
 	assert.ok( copy.indexOf( 'dlg.copyPanel.whenClosed' ) < copy.indexOf( 'copyDownFrom( found.source )' ),
 		'set before the panel opens' );
@@ -33670,32 +33836,49 @@ t( 'a second Copy while the panel is still open puts back the first set of ticks
 		a = source.indexOf( 'guardCopy.on( \'click\', function () {' ),
 		b = source.indexOf( 'dlg.copyPanel.chooseTicked();\n\t\t} );', a ) + 'dlg.copyPanel.chooseTicked();\n\t\t} );'.length;
 	assert.ok( a !== -1 && b > a );
-	var jobsList = [ { id: 'a', source: 1 }, { id: 'b', source: 2 }, { id: 'c', source: 3 } ],
+	var jobsList = [ pumpFile( 'a' ), pumpFile( 'b' ), pumpFile( 'c' ) ],
 		ticks = { a: true, b: false, c: true },
 		rows = {};
+	jobsList[ 1 ].meta.description = '';
 	jobsList.forEach( function ( job ) {
 		rows[ job.id ] = { check: {
 			isSelected: function () { return ticks[ job.id ]; },
 			setSelected: function ( on ) { ticks[ job.id ] = on; } } };
 	} );
-	var found = { source: jobsList[ 0 ], others: [ jobsList[ 1 ] ] };
+	var found = { source: jobsList[ 0 ], others: jobsList.slice( 1 ) };
 	var handler, env = {
-		dlg: { copyPanel: { whenClosed: null, chooseTicked: function () {} } },
+		opened: 0, notices: [],
+		dlg: { copyPanel: { whenClosed: null, chooseTicked: function () { env.opened++; } } },
 		guardCopy: { on: function ( ev, fn ) { handler = fn; } }
 	};
-	new Function( 'env', 'jobs', 'rows', 'STATES', 'metaWritable', 'ticksAtOnce', 'asTool', 'copyDownFrom',
-		'var dlg = env.dlg, guardCopy = env.guardCopy, guardFound = null, closeGuard = function () {};\n' +
+	new Function( 'env', 'jobs', 'rows', 'needsDescription', 'ticksAtOnce', 'asTool', 'copyDownFrom',
+		'var dlg = env.dlg, guardCopy = env.guardCopy, guardFound, mw = { notify: function ( text ) { env.notices.push( text ); } };\n' +
+		'function takeGuard() { return guardFound; }\n' +
+		'function shownByFilter( job ) { return !rows[ job.id ].filteredOut; }\n' +
+		'function selectedJobs() { return jobs.filter( function ( job ) { return rows[ job.id ].check.isSelected(); } ); }\n' +
 		source.slice( a, b ) + '\nenv.ask = function ( f ) { guardFound = f; };' )(
-		env, jobsList, rows, { DONE: 'done' }, function () { return true; },
+		env, jobsList, rows, lib.needsDescription,
 		function ( fn ) { fn(); }, function ( fn ) { fn(); }, function () {} );
 	env.ask( found );
 	handler();
-	assert.deepStrictEqual( ticks, { a: false, b: true, c: false }, 'ticked by the tool' );
+	assert.deepStrictEqual( ticks, { a: false, b: true, c: false },
+		'the file described while the question was open is left out' );
 	env.ask( found );
 	handler();
 	env.dlg.copyPanel.whenClosed();
 	assert.deepStrictEqual( ticks, { a: true, b: false, c: true },
 		'THE BUG: the tool\'s ticks were put back instead of the person\'s' );
+	jobsList[ 1 ].onHold = true;
+	handler();
+	jobsList[ 1 ].onHold = false;
+	rows.b.filteredOut = true;
+	handler();
+	rows.b.filteredOut = false;
+	jobsList[ 1 ].meta.description = 'Already described';
+	handler();
+	assert.strictEqual( env.opened, 2, 'no fallback to the files below if all destinations are gone' );
+	assert.strictEqual( env.notices.length, 3 );
+	assert.deepStrictEqual( ticks, { a: true, b: false, c: true } );
 } );
 
 t( 'the Templates field is made before the fieldset that lists it', function () {
@@ -33757,22 +33940,24 @@ t( 'what the tool learnt is written soon after the queue goes quiet, and not whi
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
 		a = source.indexOf( 'var RECENT_SAVE_MS' ),
-		b = source.indexOf( '\t/**\n\t * Note the languages of a description' );
+		b = source.indexOf( '\t/**\n\t * Save the licence list, and put it back' );
 	assert.ok( a !== -1 && b > a );
-	var timers = [], writes = 0, ids = 0;
-	var state = { paused: false, rev: 5, unread: false };
-	var env = new Function( 'state', 'timers', 'writes', [
-		'var settings = {}, writeOwnPage, logEvent = function () {};',
+	var timers = [], writes = { n: 0 }, jobs = [];
+	var env = new Function( 'jobs', 'timers', 'writes', 'lib', [
+		'var settings = lib.parseSettings( "{}" ), writeOwnPage, logEvent = function () {};',
+		'var rememberLanguage = lib.rememberLanguage, dayOf = lib.dayOf, descriptionList = lib.descriptionList,',
+		'    rememberCategories = lib.rememberCategories, sameCategories = lib.sameCategories;',
+		'function refreshCategoriesUsed() {}',
+		'function publishInFlight( job ) { return job.state === lib.STATES.PUBLISHING; }',
 		'var paused = false, settingsUnread = false, settingsAt = { rev: 5 };',
 		'function setTimeout( fn, ms ) { timers.push( { fn: fn, ms: ms, live: true } ); return timers.length; }',
 		'function clearTimeout( id ) { if ( id ) { timers[ id - 1 ].live = false; } }',
 		'writeOwnPage = function () { writes.n++; return Promise.resolve(); };',
 		source.slice( a, b ),
-		'return { learn: saveRecentSoon, idle: recentIdle,',
+		'return { learn: saveRecentSoon, idle: recentIdle, published: rememberPublished, settings: settings,',
 		'  set: function ( k, v ) { if ( k === "paused" ) { paused = v; } else if ( k === "rev" ) { settingsAt.rev = v; } } };'
 	].join( '\n' ) );
-	writes = { n: 0 };
-	var h = env.call( {}, state, timers, writes );
+	var h = env( jobs, timers, writes, lib );
 	function live() {
 		return timers.filter( function ( t ) { return t.live; } );
 	}
@@ -33796,8 +33981,20 @@ t( 'what the tool learnt is written soon after the queue goes quiet, and not whi
 	assert.strictEqual( writes.n, 1, 'one write' );
 	h.idle();
 	assert.strictEqual( live().length, 0, 'nothing to write, nothing scheduled' );
+	jobs.push( { meta: { lang: 'it', description: 'Roma', categories: [ 'Rome' ] } },
+		{ meta: { lang: 'es', description: 'Madrid' }, publishNow: true } );
+	h.published( jobs[ 0 ] );
+	assert.strictEqual( live()[ 0 ].ms, 300000, 'another selected file is still waiting' );
+	jobs[ 1 ].publishNow = false;
+	h.published( jobs[ 1 ] );
+	assert.deepStrictEqual( live().map( function ( t ) { return t.ms; } ), [ 15000 ],
+		'the last selected file finishes while the queue stays paused' );
+	assert.deepStrictEqual( Object.keys( h.settings.recentLanguages ).sort(), [ 'es', 'it' ] );
+	assert.strictEqual( h.settings.recentCategories[ 0 ].name, 'Rome' );
+	fire();
+	assert.strictEqual( writes.n, 2, 'one more edit for the selected files together' );
 	h.set( 'rev', 0 );
-	h.learn();
+	h.published( { meta: { lang: 'fr', description: 'Paris' } } );
 	assert.strictEqual( live().length, 0, 'no page, no write' );
 } );
 
@@ -33808,8 +34005,8 @@ t( 'both boxes typed in say what was left out when they are left', function () {
 		/templateButtonsInput\.\$input\.on\( 'blur', reportLeftOutTemplates \)/.test( source ) );
 	var copy = source.slice( source.indexOf( 'guardCopy.on(' ),
 		source.indexOf( 'dlg.copyPanel.chooseTicked();\n\t\t} );' ) ),
-		closed = copy.slice( copy.indexOf( 'dlg.copyPanel.whenClosed = function' ) );
-	assert.ok( /ticksAtOnce\( function \(\) \{\s+asTool\( function \(\) \{/.test( closed ),
+		select = copy.slice( copy.indexOf( 'function selectOnly( files )' ) );
+	assert.ok( /ticksAtOnce\( function \(\) \{\s+asTool\( function \(\) \{/.test( select ),
 		'put back as the tool\'s own, so that the summary does not take it as a choice' );
 } );
 

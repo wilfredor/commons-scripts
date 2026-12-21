@@ -1565,6 +1565,9 @@
 		var input = new OO.ui.ComboBoxInputWidget( {
 			value: String( initial || '' ).toLowerCase(),
 			options: [],
+			// suggest() matches names as well as codes. OOUI's second,
+			// prefix-only filter hid "it (italiano)" when typing "ital".
+			menu: { filterFromInput: false },
 			$overlay: overlay || true
 		} );
 		// 16 is the longest code Commons actually has (nan-latn-pehoeji, with
@@ -1732,7 +1735,13 @@
 				} ) ) {
 					return;
 				}
-				suggest();
+				// A positive answer changes no option. Rebuilding a long
+				// menu here would lose the reader's place in it.
+				if ( unknown.some( function ( code ) {
+					return known[ templateKey( code ) ] === false;
+				} ) ) {
+					suggest();
+				}
 				input.setValidityFlag( !input.problemNow() );
 				// For whoever shows a message under the box, which a change
 				// event cannot carry, since a change also rewrites the file.
@@ -1745,40 +1754,33 @@
 				codes = Object.keys( knownLanguages || {} ),
 				starts = [],
 				contains = [];
+			function label( code ) {
+				return code + ' (' + knownLanguages[ code ] + ')';
+			}
 			codes.forEach( function ( code ) {
-				if ( starts.length + contains.length > 200 ) {
-					return;
-				}
 				// Typing es offered es-419 second, and Commons has no template
 				// for it. Once the wiki has said so, it is not offered again.
 				if ( templateExistsCache[ templateKey( code ) ] === false ) {
 					return;
 				}
-				var name = String( knownLanguages[ code ] ).toLowerCase();
 				if ( !typed || code.indexOf( typed ) === 0 ) {
 					starts.push( code );
-				} else if ( code.indexOf( typed ) !== -1 || name.indexOf( typed ) !== -1 ) {
+				} else if ( code.indexOf( typed ) !== -1 ||
+					String( knownLanguages[ code ] ).toLowerCase().indexOf( typed ) !== -1 ) {
 					contains.push( code );
 				}
 			} );
 			var candidates = starts.concat( contains );
-			if ( !typed && knownLanguages ) {
-				// Nothing typed: the box is being opened to choose from, and
-				// what it listed was the first fifteen codes of the alphabet,
-				// ending at apc, for somebody who writes in two. Suggested by
-				// RoyZuo on the talk page, 20 December 2026. The person's own
-				// languages come first and the list below is the one it always
-				// was, so nothing is unreachable, and typing narrows it as before.
-				setLanguageMenu( input, languageMenuEntries( languageOffer(),
-					candidates.filter( function ( code ) {
-						return templateExistsCache[ templateKey( code ) ] !== false;
-					} ), function ( code ) {
-						return knownLanguages[ code ] ? code + ' (' + knownLanguages[ code ] + ')' : code;
-					}, 15 ) );
+			if ( input.editing && !typed && knownLanguages ) {
+				// RoyZuo, 20 December 2026. The fifteen suggestions for a
+				// search also cut off the alphabet when browsing with the arrow.
+				setLanguageMenu( input, languageMenuEntries( languageOffer(), candidates, label ) );
 			} else {
-				input.setOptions( candidates.slice( 0, 15 )
+				// One option keeps the arrow available without keeping hundreds
+				// of OOUI widgets alive in every open file of a batch.
+				input.setOptions( candidates.slice( 0, input.editing ? 15 : 1 )
 					.map( function ( code ) {
-						return { data: code, label: code + ' (' + knownLanguages[ code ] + ')' };
+						return { data: code, label: label( code ) };
 					} ) );
 			}
 			// What the menu shows is asked about once the typing pauses, with
@@ -1847,10 +1849,11 @@
 			restart = true;
 			if ( input.restoreTo ) {
 				input.wasPlaceholder = input.$input.attr( 'placeholder' );
-				move( '' );
+				move( '' );                  // change already calls suggest()
 				input.$input.attr( 'placeholder', input.restoreTo );
+			} else {
+				suggest();
 			}
-			suggest();
 		} );
 		// 8 and 46 are backspace and delete. On a box this has just emptied
 		// they change no value, so the change handler never hears them, and
@@ -1864,6 +1867,7 @@
 		} );
 		input.$input.on( 'blur', function () {
 			input.editing = false;
+			clearTimeout( askTimer );
 			restart = false;
 			if ( input.wasPlaceholder !== undefined ) {
 				input.$input.attr( 'placeholder', input.wasPlaceholder );
@@ -1935,6 +1939,10 @@
 			// merely pass through the box. See usedLanguages().
 			var picked = input.touched;
 			input.restoreTo = '';
+			// An empty Settings box can stay empty without emitting change.
+			if ( !input.getValue() ) {
+				suggest();
+			}
 			if ( onSettle ) {
 				onSettle( input.getValue(), picked );
 			}
@@ -2219,13 +2227,12 @@
 	 * Suggested by RoyZuo on the talk page, 20 December 2026: opening the first
 	 * file by hand is something that always has to be done, so the tool does
 	 * it. Only the first of the files still needing a description, so a Default
-	 * preset that describes every file opens none. And only when nothing is
-	 * open already, nothing is being typed into, and the row was not closed by
-	 * the user: all three mean somebody is in the middle of something.
+	 * preset that describes every file opens none. Leave the focus alone
+	 * while someone is typing or has an unfinished file open in the list.
 	 *
 	 * @param {Object[]} fresh The files this add created, in list order
-	 * @param {Object} [state] anyOpen: a row is open now. typing: a text box has
-	 *  the caret. closed: ids of rows the user closed. needs: the test of a file
+	 * @param {Object} [state] anyOpen: a visible draft is open. typing: a text box has
+	 *  the caret. closed: ids of hidden or folded rows. needs: the test of a file
 	 *  waiting for a description, needsDescription() unless a test gives its own
 	 * @return {Object|null}
 	 */
@@ -13407,7 +13414,8 @@
 	function refreshCategoriesUsed() {
 		clearTimeout( catsUsedTimer );
 		catsUsedTimer = setTimeout( function () {
-			catsUsedList = batchCategories( jobs, CATS_USED_MAX );
+			var current = batchCategories( jobs );
+			catsUsedList = current.slice( 0, CATS_USED_MAX );
 			catsOld = {};
 			// After the queue's own, from the categories of files published
 			// in earlier batches. Suggested by RoyZuo on the talk page, 20
@@ -13417,7 +13425,7 @@
 			// offered a second time as an old one.
 			if ( settings && settings.reuseCategories !== false &&
 				settings.rememberCategories !== false ) {
-				rememberedOffers( settings.recentCategories, batchCategories( jobs ),
+				rememberedOffers( settings.recentCategories, current,
 					CATS_USED_MAX, dayOf() ).forEach( function ( name ) {
 					catsOld[ templateKey( name ) ] = true;
 					catsUsedList.push( name );
@@ -14339,47 +14347,34 @@
 	 * What the language box offers while nothing is typed in it.
 	 *
 	 * The person's languages first, the starter set while it applies, and then
-	 * the whole list as it always was, so nothing becomes unreachable. A code
-	 * already above is not offered a second time below. Sections are entries
+	 * the whole list. Each code is offered once. Sections are entries
 	 * with `section`; the rest have `data` and `label`.
 	 *
 	 * @param {{mine: string[], starters: string[]}} yours
 	 * @param {string[]} rest The ordinary list, as it was offered before
 	 * @param {function(string): string} labelOf The entry of a code
-	 * @param {number} restMax How many of the ordinary list to show
 	 * @return {Object[]}
 	 */
-	function languageMenuEntries( yours, rest, labelOf, restMax ) {
+	function languageMenuEntries( yours, rest, labelOf ) {
 		var shown = {},
 			out = [];
 		function group( title, codes ) {
-			var fresh = codes.filter( function ( code ) {
-				return !shown[ code ];
-			} );
-			if ( !fresh.length ) {
-				return;
-			}
-			out.push( { section: title } );
-			fresh.forEach( function ( code ) {
+			codes.forEach( function ( code ) {
+				if ( shown[ code ] ) {
+					return;
+				}
+				if ( title ) {
+					out.push( { section: title } );
+					title = '';
+				}
 				shown[ code ] = true;
 				out.push( { data: code, label: labelOf( code ) } );
 			} );
 		}
 		group( 'Your languages', yours.mine );
 		group( 'Common languages', yours.starters );
-		var others = rest.filter( function ( code ) {
-			return !shown[ code ];
-		} ).slice( 0, restMax );
-		if ( out.length && others.length ) {
-			out.push( { section: 'All languages' } );
-			others.forEach( function ( code ) {
-				out.push( { data: code, label: labelOf( code ) } );
-			} );
-			return out;
-		}
-		return out.concat( others.map( function ( code ) {
-			return { data: code, label: labelOf( code ) };
-		} ) );
+		group( out.length ? 'All languages' : '', rest );
+		return out;
 	}
 
 	/**
@@ -14569,9 +14564,13 @@
 			var snippet = templateSnippet( text );
 			if ( !snippet ) {
 				out.rejected.push( text );
-			} else if ( !seen[ snippet ] && out.snippets.length < TEMPLATE_BUTTONS_MAX ) {
+			} else if ( !seen[ snippet ] ) {
 				seen[ snippet ] = true;
-				out.snippets.push( snippet );
+				if ( out.snippets.length < TEMPLATE_BUTTONS_MAX ) {
+					out.snippets.push( snippet );
+				} else {
+					out.rejected.push( text );
+				}
 			}
 		} );
 		return out;
@@ -15126,6 +15125,13 @@
 				saveRecentSoon();
 				refreshCategoriesUsed();
 			}
+		}
+		// Publishing just one file or a selection leaves the queue paused.
+		// The normal end-of-batch notification never runs in that case.
+		if ( paused && recentDirty && !jobs.some( function ( other ) {
+			return other !== job && ( other.publishNow || publishInFlight( other ) );
+		} ) ) {
+			recentIdle();
 		}
 	}
 
@@ -16333,7 +16339,7 @@
 		// showed only under the pointer, which hid them from screen readers and
 		// from voice control and made the row look different on every device,
 		// and copying down was a sheet and an arrow with no word. Carbon and
-		// the Codex table keep the other actions of a row behind one menu that
+		// Wikimedia's table component keep row actions in one menu that
 		// is always there. See refreshMenu().
 		this.menu = new OO.ui.ButtonMenuSelectWidget( {
 			icon: 'ellipsis', framed: false, label: 'More actions', invisibleLabel: true,
@@ -16444,10 +16450,8 @@
 			this.locate.$element, this.retry.$element, this.saveCaptions.$element,
 			this.connect.$element, this.force.$element, this.hold.$element, this.menu.$element
 		);
-		// Which preset the file carries, when it carries one. A chip and not a
-		// button since 29 November 2026: Codex says an info chip is never
-		// pressed, and GOV.UK found people pressing tags. Applying a preset to
-		// one file is in the menu of its row, see refreshPresetTag().
+		// The chip identifies the current preset. Apply a different preset
+		// from the row menu. See refreshPresetTag().
 		this.$presetTag = $( '<span>' ).addClass( 'cbu-preset-tag' );
 		this.$head = $( '<div>' ).addClass( 'cbu-head-row' ).append(
 			this.$thumb,
@@ -18783,9 +18787,8 @@
 				this.depictsField,
 				this.tplField,
 				this.dateField,
-				// Never folded away. A licence cannot be taken back once the file
-				// is published, and Codex and NN/g both say not to hide what has
-				// to be read. Found in a usability review on 29 November 2026.
+				// Keep the licence visible. It cannot be taken back once the file
+				// is published.
 				new OO.ui.FieldLayout( this.fLicense, { label: 'Licence', align: 'top' } ),
 				this.licenseCustomField
 			]
@@ -18978,7 +18981,7 @@
 		// Licence CC0 (own work) · source, author, location, other information",
 		// twelve words that changed as it was pressed, and one press on one file
 		// opened every form and wrote a preference to a page on Commons. It is
-		// "More fields" now, the same words open or closed, as in a Codex
+		// "More fields" now, the same words open or closed, as in a Wikimedia
 		// accordion, and it opens this form only. The form opened next opens the
 		// way this one was left, which is what RoyZuo asked for on 19 September
 		// 2026, see moreFieldsWanted(). A field behind it with something wrong
@@ -19225,11 +19228,9 @@
 	/**
 	 * Offer the categories this batch already uses, as buttons.
 	 *
-	 * Updated IN PLACE: a name already drawn only has its state flipped, a new
-	 * one is appended at the end, and nothing is reordered or taken away while
-	 * the row lives. A button that moves out from under the pointer while
-	 * somebody is clicking down a small batch is worse than no button, and
-	 * stable positions are the thing this tool was thanked for.
+	 * A category from the history becomes one of the batch's as soon as it
+	 * is used on another file. Keep its button and update both its outline
+	 * and its place, including on rows opened before it was used.
 	 *
 	 * @param {string[]} list From batchCategories()
 	 */
@@ -19238,8 +19239,9 @@
 			return;
 		}
 		var row = this,
+			strip = this.$catsUsed[ 0 ],
 			drawn = this.catsDrawn || ( this.catsDrawn = {} ),
-			mine = {};
+			mine = {}, live = {};
 		this.fCats.getValue().forEach( function ( name ) {
 			mine[ templateKey( name ) ] = true;
 		} );
@@ -19252,24 +19254,33 @@
 			// One from an earlier batch has no other file in the queue to say
 			// it is shared, so once this file has it the button is only the
 			// category box said again, the report of 2 November 2026 over.
-			return catsOld[ key ] ? !mine[ key ] :
+			live[ key ] = catsOld[ key ] ? !mine[ key ] :
 				!mine[ key ] || ( catsUsedCount[ key ] || 0 ) > 1;
+			return live[ key ];
 		} );
-		var live = {};
-		wanted.forEach( function ( name ) {
+		// Remove obsolete buttons first so that their neighbours can stay put.
+		Object.keys( drawn ).forEach( function ( key ) {
+			if ( !live[ key ] ) {
+				drawn[ key ].remove();
+				delete drawn[ key ];
+			}
+		} );
+		wanted.forEach( function ( name, index ) {
 			var key = templateKey( name ),
 				$button = drawn[ key ];
-			live[ key ] = true;
 			if ( !$button ) {
 				$button = $( '<button>' ).attr( 'type', 'button' )
-					.addClass( 'cbu-cat-chip' ).toggleClass( 'cbu-cat-old', !!catsOld[ key ] )
+					.addClass( 'cbu-cat-chip' )
 					.text( name )
 					.on( 'click', function () {
 						row.addCategory( name );
 					} );
 				drawn[ key ] = $button;
-				row.$catsUsed.append( $button );
 			}
+			if ( strip.children[ index ] !== $button[ 0 ] ) {
+				strip.insertBefore( $button[ 0 ], strip.children[ index ] || null );
+			}
+			$button.toggleClass( 'cbu-cat-old', !!catsOld[ key ] );
 			// A chip already on this file stays on screen and goes quiet,
 			// rather than being taken away, so the strip does not reflow under
 			// the pointer as it is used.
@@ -19277,16 +19288,6 @@
 				'Already on this file' : catsOld[ key ] ?
 					'From an earlier batch. Add this category to this file' :
 					'Add this category to this file' );
-		} );
-		// A name no file in the queue carries any more is taken out, which is
-		// also what keeps the strip to CATS_USED_MAX. Appending only would
-		// have grown it to every category the batch ever used, each with the
-		// disabled state and the tooltip it happened to have when it left.
-		Object.keys( drawn ).forEach( function ( key ) {
-			if ( !live[ key ] ) {
-				drawn[ key ].remove();
-				delete drawn[ key ];
-			}
 		} );
 		this.$catsUsed.toggle( wanted.length > 0 &&
 			( !settings || settings.reuseCategories !== false ) );
@@ -20117,6 +20118,7 @@
 	 * @param {Object} [down] The file the panel is opened on
 	 */
 	CopyPanel.prototype.toggle = function ( show, down ) {
+		this.guardTargets = null;
 		if ( show ) {
 			this.down = down || null;
 			// Downwards unless there is nothing below, in which case the ticked
@@ -20136,6 +20138,7 @@
 			// What whoever opened the panel asked to have done once it is
 			// closed, by Copy or by Cancel alike, see the question before
 			// publishing.
+			this.ticksBefore = null;
 			var closed = this.whenClosed;
 			this.whenClosed = null;
 			if ( closed ) {
@@ -20243,6 +20246,12 @@
 	 * @return {boolean}
 	 */
 	CopyPanel.prototype.writable = function ( job ) {
+		// The Publish check ticked these files because they were blank.
+		// They may have been edited while the fields were being chosen.
+		if ( this.guardTargets && this.guardTargets.has( job ) &&
+			( job.onHold || !needsDescription( job ) || !shownByFilter( job ) ) ) {
+			return false;
+		}
 		return job !== this.down && metaWritable( job );
 	};
 
@@ -20286,7 +20295,9 @@
 	 * files are what the press must have meant instead.
 	 */
 	CopyPanel.prototype.pickDestination = function () {
-		if ( this.targetsNow().length ) {
+		// Returning from the preset editor must not silently switch a
+		// now-empty selection to every file below the source.
+		if ( this.targetsNow().length || ( this.guardTargets && this.onto === 'ticked' ) ) {
 			return;
 		}
 		var other = this.onto === 'ticked' ? 'below' : 'ticked';
@@ -20964,8 +20975,9 @@
 			anyOpen = false;
 		jobs.forEach( function ( job ) {
 			var row = rows[ job.id ];
-			anyOpen = anyOpen || !!( row && row.expanded );
-			closed[ job.id ] = !!( row && row.userClosed );
+			anyOpen = anyOpen || !!( row && row.expanded && !row.filteredOut &&
+				job.state !== STATES.DONE && !job.cancelled );
+			closed[ job.id ] = !!( row && ( row.userClosed || row.filteredOut ) );
 		} );
 		var target = autoOpenTarget( fresh, {
 			anyOpen: anyOpen,
@@ -22018,7 +22030,7 @@
 	 * The workspace is built into a REAL PAGE, not a modal dialog.
 	 *
 	 * It used to be a full-screen OO.ui.ProcessDialog, and that was the wrong
-	 * shell for three reasons. Codex says as much in as many words. Avoid a
+	 * shell for three reasons. Wikimedia's design guidelines advise against a
 	 * dialog when the information can be displayed in the main interface, and a
 	 * dense form for hundreds of files is a workspace, not an interruption. It
 	 * covered Commons instead of belonging to it, taking away the sidebar, the
@@ -22670,27 +22682,45 @@
 			guardFound = null;
 			dlg.$guard.hide();
 		}
+		// This is an inline question. The files can change while it is open.
+		function takeGuard() {
+			var found = guardFound;
+			closeGuard();
+			if ( !paused || !found ) {
+				return null;
+			}
+			if ( jobs.indexOf( found.source ) === -1 || !eligibleSoon( found.source ) ) {
+				mw.notify( 'That file is no longer ready. Check the list and press Publish again.',
+					{ type: 'warn', autoHideSeconds: 'long' } );
+				return null;
+			}
+			return found;
+		}
 		guardCancel.on( 'click', closeGuard );
 		guardPublish.on( 'click', function () {
-			closeGuard();
-			// As if nothing had been asked. The others stay where they are,
-			// waiting for what they wait for.
-			if ( paused ) {
-				startOrPause();
+			var found = takeGuard();
+			// Starting the queue here also published any other file described
+			// during the question or while the first file was being sent.
+			if ( found ) {
+				dlg.publishSelectedButton.emit( 'click', [ found.source ] );
 			}
 		} );
 		guardCopy.on( 'click', function () {
-			var found = guardFound;
-			closeGuard();
-			// The file may have been removed or published while the question
-			// stood, and the others with it.
-			if ( !found || jobs.indexOf( found.source ) === -1 ||
-				found.source.state === STATES.DONE ) {
+			var found = takeGuard();
+			if ( !found ) {
 				return;
 			}
-			var others = found.others.filter( function ( job ) {
-				return jobs.indexOf( job ) !== -1 && metaWritable( job );
-			} );
+			// Don't overwrite a description added in the meantime, or fall
+			// back to "below" when the last intended destination is gone.
+			var original = new Set( found.others ),
+				others = new Set( jobs.filter( function ( job ) {
+					return original.has( job ) && !job.onHold && needsDescription( job ) &&
+						shownByFilter( job );
+				} ) );
+			if ( !others.size ) {
+				mw.notify( 'No other visible file from this batch still needs a description.' );
+				return;
+			}
 			// Ticked by the tool, so that nothing that was asked for by name
 			// is taken back, and nothing is published by it: the panel is
 			// opened and the person decides which fields travel.
@@ -22703,31 +22733,25 @@
 			// The first set, when the panel is still open from an earlier
 			// Copy: what is ticked now is what the tool ticked then.
 			var wasTicked = dlg.copyPanel.whenClosed && dlg.copyPanel.ticksBefore ||
-				jobs.filter( function ( job ) {
-					return rows[ job.id ] && rows[ job.id ].check.isSelected();
-				} );
-			dlg.copyPanel.ticksBefore = wasTicked;
-			ticksAtOnce( function () {
-				asTool( function () {
-					jobs.forEach( function ( job ) {
-						if ( rows[ job.id ] ) {
-							rows[ job.id ].check.setSelected( others.indexOf( job ) !== -1 );
-						}
-					} );
-				} );
-			} );
-			dlg.copyPanel.whenClosed = function () {
+				new Set( selectedJobs() );
+			function selectOnly( files ) {
 				ticksAtOnce( function () {
 					asTool( function () {
 						jobs.forEach( function ( job ) {
 							if ( rows[ job.id ] ) {
-								rows[ job.id ].check.setSelected( wasTicked.indexOf( job ) !== -1 );
+								rows[ job.id ].check.setSelected( files.has( job ) && shownByFilter( job ) );
 							}
 						} );
 					} );
 				} );
+			}
+			dlg.copyPanel.ticksBefore = wasTicked;
+			selectOnly( others );
+			dlg.copyPanel.whenClosed = function () {
+				selectOnly( wasTicked );
 			};
 			copyDownFrom( found.source );
+			dlg.copyPanel.guardTargets = others;
 			dlg.copyPanel.chooseTicked();
 		} );
 
@@ -24382,8 +24406,7 @@
 		// file starts from, any preset can be given that job, and pushing one
 		// over the files already listed is simply applying it to them.
 
-		// A setting that acts the moment it is changed is a switch, as Codex
-		// asks, and not a checkbox, which promises a Save step that never comes.
+		// Switches indicate that a change takes effect immediately.
 		// Found in a usability review on 29 November 2026. It answers to the
 		// two methods of a checkbox, so the form is read and filled as before.
 		function settingSwitch() {
@@ -24819,8 +24842,8 @@
 			var found = parseTemplateButtons( templateButtonsInput.getValue() ),
 				field = fieldOf( templateButtonsInput );
 			if ( field ) {
-				field.setErrors( found.rejected.length ? [ 'Left out, not a template call ' +
-					'on one line from {{ to }}: ' + found.rejected.join( ' ' ) ] : [] );
+				field.setErrors( found.rejected.length ? [ 'Enter up to ' + TEMPLATE_BUTTONS_MAX +
+					' template calls, one per line. Left out: ' + found.rejected.join( ' ' ) ] : [] );
 			}
 		}
 		yourLangsInput.$input.on( 'blur', reportLeftOutLanguages );
@@ -25072,7 +25095,7 @@
 						classes: [ 'cbu-no-label' ] } ),
 					settingField( templateButtonsInput, {
 						label: 'Template buttons', align: 'top', classes: [ 'cbu-opt' ],
-						help: 'One template call on each line, such as ' +
+						help: 'Up to ' + TEMPLATE_BUTTONS_MAX + ' templates, one per line, such as ' +
 							'{{Personality rights}}. Each becomes a button on every ' +
 							'file that adds it to Other information.', helpInline: true } ),
 					settingField( showNearby, {
@@ -25120,7 +25143,7 @@
 		 * log, and a broom for clearing it. The labels stay for screen
 		 * readers, which is what invisibleLabel keeps, and the title says the
 		 * same to a pointer. Each target is 24 px square, the minimum of WCAG
-		 * 2.2 SC 2.5.8, around a 16 px icon, the small size of Codex.
+		 * 2.2 SC 2.5.8, around a 16 px icon.
 		 */
 		// A record nobody can hand over is a record nobody uses. This is the
 		// text people paste into a bug report, so it has to leave in one piece.
@@ -25949,8 +25972,7 @@
 		'.cbu-log-actions .oo-ui-buttonElement-button:hover .oo-ui-iconElement-icon,' +
 			'.cbu-log-actions .oo-ui-buttonElement-button:focus .oo-ui-iconElement-icon' +
 			'{opacity:1}',
-		// Neither Codex nor OOUI has a broom. Drawn for this on the 20 px grid
-		// of their icons, black like theirs, so it takes the same treatment.
+		// The custom broom uses the same 20 px grid and colour as the wiki icons.
 		'.cbu-workspace .oo-ui-icon-cbuBroom{background-image:url(' +
 			'"data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2020%2020%22%3E%3Cg%20transform%3D%22rotate(45%2010%2010)%22%3E%3Crect%20x%3D%228.9%22%20y%3D%22-1.7%22%20width%3D%222.2%22%20height%3D%229.6%22%20rx%3D%221.1%22%2F%3E%3Crect%20x%3D%226.2%22%20y%3D%228.5%22%20width%3D%227.6%22%20height%3D%222.3%22%20rx%3D%22.6%22%2F%3E%3Cpath%20d%3D%22M6%2011.6h2.3l-.45%206.5H4.5zm3%200h2v6.5H9zm2.7%200H14l1.5%206.5h-3.35z%22%2F%3E%3C%2Fg%3E%3C%2Fsvg%3E")}',
 		'.cbu-folders{margin:0;display:flex;flex-wrap:wrap;align-items:center;' +
@@ -26118,8 +26140,7 @@
 		'.oo-ui-messageWidget.cbu-notice{position:relative;padding-right:2.4em}',
 		'.oo-ui-buttonWidget.cbu-notice-close{position:absolute;top:.2em;' +
 			'right:.2em}',
-		// Grey, as a Codex info chip is. Solid blue read as a button, and it is
-		// a state, not something to press.
+		// Use the neutral grey of an information chip. Blue looked clickable.
 		'.cbu-preset-default{background:var(--background-color-neutral,#eaecf0);' +
 			'color:var(--color-base,#202122);border-radius:2px;' +
 			'padding:.1em .5em;font-size:.85em}',
@@ -26320,7 +26341,7 @@
 		// off prefers-color-scheme painted a near-black bar across a white
 		// Commons page for anyone whose desktop is dark, which is most people
 		// in the evening. MediaWiki's own night mode is a class on <html>, and
-		// the Codex token resolves with it; the literal is only the fallback for
+		// the theme token follows it. The literal is the fallback for
 		// a wiki that ships neither.
 		// Bounded, because everything in the pinned bar covers the list while
 		// you scroll. Past this it scrolls inside itself instead of growing.
