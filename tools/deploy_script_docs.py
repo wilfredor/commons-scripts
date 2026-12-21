@@ -76,6 +76,11 @@ for _name in DOCS:
 # newest first, dated by when it went live.
 PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[User:Wilfredor/commons-batch-uploader|Batch upload]] that you may notice, newest first, one entry per version. A version is one save of the script on Commons, and its number is that save's place in the [[Special:History/User:Wilfredor/commons-batch-uploader.js|page history]]. From version 199 on, the tool gives its number in its log and in every report sent from it. Each entry links to the code of that version and to what changed in it. Before version 175 the changes were noted a day at a time, so each of those entries covers that day's versions. A new version reaches your browser after a hard reload, {{key press|Ctrl|Shift|R}}.
 
+== Version 218 ==
+21 December 2026 · [[Special:PermanentLink/1321429296|code]] · [[Special:Diff/1313376213/1321429296|changes]]
+* Camera raw files (NEF, CR2, CR3, ARW, DNG and the others LibRaw reads) are no longer left out: raw2commons develops them into a 16-bit TIFF, or the 8-bit TIFF, 16-bit PNG or JPEG chosen in Settings, with their EXIF, and the Date, the Camera location and the camera's preview come from it. Connect it once, from Settings or from the file.
+* Copying metadata onto a file that stopped for want of a licence or a description lets it go, as typing in its row does.
+
 == Version 217 ==
 9 December 2026 · [[Special:PermanentLink/1313376213|code]] · [[Special:Diff/1308394158/1313376213|changes]]
 * The line above the list, with the number of files selected, the box that selects them all, Collapse all, Pause and Remove, stays under the toolbar however far down the list you go, so what you do to the selected files is always in reach.
