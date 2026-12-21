@@ -76,6 +76,15 @@ for _name in DOCS:
 # newest first, dated by when it went live.
 PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[User:Wilfredor/commons-batch-uploader|Batch upload]] that you may notice, newest first, one entry per version. A version is one save of the script on Commons, and its number is that save's place in the [[Special:History/User:Wilfredor/commons-batch-uploader.js|page history]]. From version 199 on, the tool gives its number in its log and in every report sent from it. Each entry links to the code of that version and to what changed in it. Before version 175 the changes were noted a day at a time, so each of those entries covers that day's versions. A new version reaches your browser after a hard reload, {{key press|Ctrl|Shift|R}}.
 
+== Version 219 ==
+21 December 2026 · [[Special:PermanentLink/1321459586|code]] · [[Special:Diff/1321429296/1321459586|changes]]
+* When you add files, the first new one that still needs a description opens by itself, with the cursor in its description.
+* If only one of several files is described when you press Publish, the tool asks first, and offers to copy its fields to the others, to publish that one, or to cancel.
+* The language box of a description starts with your languages: the ones you set in Settings, your interface language, that of your Default preset and the ones you used lately, then a few common ones, then all of them.
+* The categories of files you published in earlier batches are offered after those of the queue, and Settings can switch that off or forget them.
+* Template buttons: each template you list in Settings, such as {{tl|Personality rights}}, becomes a button that adds it to Other information.
+* A camera raw file dropped on the list, or picked in a browser that gives it no image type, is no longer left out without a word.
+
 == Version 218 ==
 21 December 2026 · [[Special:PermanentLink/1321429296|code]] · [[Special:Diff/1313376213/1321429296|changes]]
 * Camera raw files (NEF, CR2, CR3, ARW, DNG and the others LibRaw reads) are no longer left out: raw2commons develops them into a 16-bit TIFF, or the 8-bit TIFF, 16-bit PNG or JPEG chosen in Settings, with their EXIF, and the Date, the Camera location and the camera's preview come from it. Connect it once, from Settings or from the file.
