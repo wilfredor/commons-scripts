@@ -4,11 +4,12 @@ User scripts for uploading and curating files on [Wikimedia Commons](https://com
 They run in the editor's own browser, under the editor's own account, and talk
 to nothing except the Wikimedia action API.
 
-The copies that Commons actually loads live on wiki under
-[User:Wilfredor](https://commons.wikimedia.org/wiki/Special:PrefixIndex?prefix=Wilfredor/&namespace=2),
-because that is where MediaWiki reads a user script from. This repository is the
-source of truth, the place where the tests run, and the place where somebody
-else can pick the work up.
+Commons loads the scripts from
+[User:Wilfredor](https://commons.wikimedia.org/wiki/Special:PrefixIndex?prefix=Wilfredor/&namespace=2).
+The source and tests live on [Wikimedia GitLab](https://gitlab.wikimedia.org/wilfredor2/commons-scripts)
+with a [GitHub mirror](https://github.com/wilfredor/commons-scripts).
+The batch uploader's [raw and video converter](https://gitlab.wikimedia.org/wilfredor/raw2commons)
+has its own [GitHub mirror](https://github.com/wilfredor/raw2commons).
 
 | Script | What it does | Documentation |
 | --- | --- | --- |
