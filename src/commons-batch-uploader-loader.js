@@ -60,8 +60,30 @@
 		return null;
 	}
 
+	/**
+	 * The tool, on the two pages that use it. Asked for before the link is
+	 * made, so it is on its way as early as it can be. Loaded from its page it
+	 * can fail on its own, a second request after this one, and then the
+	 * workspace would stay the blank page MediaWiki serves, so it says so.
+	 */
+	function loadTool() {
+		if ( AS_GADGET ) {
+			mw.loader.load( CORE_GADGET );
+			return;
+		}
+		mw.loader.getScript( CORE_URL ).then( null, function () {
+			if ( mw.config.get( 'wgCanonicalSpecialPageName' ) === 'Blankpage' ) {
+				$( '#mw-content-text' ).text( 'The batch uploader could not be loaded. ' +
+					'Reload the page to try again.' );
+			}
+		} );
+	}
+
 	mw.loader.using( 'mediawiki.util' ).then( function () {
 		$( function () {
+			if ( wanted() ) {
+				loadTool();
+			}
 			var uploadLink = document.getElementById( 'n-uploadbtn' ) ||
 					document.getElementById( 't-upload' ),
 				where = ( uploadLink && portletOf( uploadLink ) ) || 'p-tb';
@@ -71,9 +93,6 @@
 					'Describe a batch of files first, upload them in the background',
 					null, uploadLink ? uploadLink.nextElementSibling : null
 				);
-			}
-			if ( wanted() ) {
-				mw.loader.load( AS_GADGET ? CORE_GADGET : CORE_URL );
 			}
 		} );
 	} );

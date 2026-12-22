@@ -8,7 +8,7 @@
  | browsers = All those in which Commons runs its own scripts
  | skins = Vector 2022, Vector legacy, MonoBook, Timeless and MinervaNeue
  | mainsource = User:Wilfredor/commons-batch-uploader.js
- | source = [[User:Wilfredor/commons-batch-uploader.js]]
+ | source = [[User:Wilfredor/commons-batch-uploader/core.js]]
  | screenshot = File:Batch upload user script on Wikimedia Commons, list with the menu of a file.png
  | screenshotsize = 300px
  | screenshotalt = The Batch upload page, with the Select files box, the Publish, Rename, Not ready and Settings buttons, three files in the list, and the menu of the first file open with Copy to other files, Pause and Remove

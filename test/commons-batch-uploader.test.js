@@ -30312,6 +30312,16 @@ t( 'the gadget\'s loader makes the tool\'s own link, and loads the tool on every
 						},
 						load: function ( what ) {
 							seen.loaded.push( what );
+						},
+						getScript: function ( what ) {
+							seen.loaded.push( what );
+							return { then: function ( done, failed ) {
+								if ( options.unreachable ) {
+									failed();
+								} else if ( done ) {
+									done();
+								}
+							} };
 						}
 					},
 					util: {
@@ -30325,7 +30335,13 @@ t( 'the gadget\'s loader makes the tool\'s own link, and loads the tool on every
 					}
 				},
 				$ = function ( fn ) {
-					fn();
+					if ( typeof fn === 'function' ) {
+						fn();
+						return;
+					}
+					return { text: function ( said ) {
+						seen.said = [ fn, said ];
+					} };
 				};
 			new Function( '$', 'jQuery', 'require', 'module', 'mw', 'document', loaderSource )(
 				$, $, null, options.gadget ? { exports: {} } : undefined, mw, document );
@@ -30352,6 +30368,11 @@ t( 'the gadget\'s loader makes the tool\'s own link, and loads the tool on every
 			[ 'https://commons.wikimedia.org/w/index.php?title=' +
 				'User:Wilfredor/commons-batch-uploader/core.js&action=raw&ctype=text/javascript' ],
 		'and on the workspace' );
+		assert.deepStrictEqual( visit( on( 'Blankpage', 'Special:BlankPage/batch-upload' ),
+			{ unreachable: true } ).said, [ '#mw-content-text', 'The batch uploader could not be loaded. ' +
+			'Reload the page to try again.' ], 'a tool that cannot be fetched is said, not a blank page' );
+		assert.strictEqual( visit( on( 'UploadWizard', 'Special:UploadWizard' ),
+			{ unreachable: true } ).said, undefined, 'and UploadWizard, which works without it, is left alone' );
 		// The loader is published on the page every user imports, so it must
 		// never load that page, or it would load itself and not the tool.
 		assert.ok( !/commons-batch-uploader\.js/.test( /CORE_PAGE = '([^']+)'/.exec( loaderSource )[ 1 ] ),
