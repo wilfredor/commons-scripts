@@ -76,6 +76,11 @@ for _name in DOCS:
 # newest first, dated by when it went live.
 PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[User:Wilfredor/commons-batch-uploader|Batch upload]] that you may notice, newest first, one entry per version. A version is one save of the script on Commons, and its number is that save's place in the page history. Up to version 222 that is the [[Special:History/User:Wilfredor/commons-batch-uploader.js|history of the page you import]]. From version 223 the tool is on [[User:Wilfredor/commons-batch-uploader/core.js]] and the count goes on in [[Special:History/User:Wilfredor/commons-batch-uploader/core.js|its history]]. From version 199 on, the tool gives its number in its log and in every report sent from it. Each entry links to the code of that version and to what changed in it. Before version 175 the changes were noted a day at a time, so each of those entries covers that day's versions. A new version reaches your browser after a hard reload, {{key press|Ctrl|Shift|R}}.
 
+== Version 223 ==
+22 December 2026 · [[Special:PermanentLink/1322118066|code]] · [[Special:Diff/1321980887/1322118066|changes]]
+* The page you import is now a small loader of 4 KB. The tool itself, over a megabyte, is fetched only on the batch upload page and on UploadWizard, so every other page of Commons loads without it. Nothing changes in your common.js.
+* If the tool cannot be fetched, the batch upload page says so and asks you to reload, instead of staying blank.
+
 == Version 222 ==
 21 December 2026 · [[Special:PermanentLink/1321980887|code]] · [[Special:Diff/1321684992/1321980887|changes]]
 * Adding files opens the first visible file that needs a description, even if a published file from the previous batch is still open.
