@@ -1,4 +1,4 @@
-// [[Category:User scripts by Wilfredor|commons-batch-uploader]] <nowiki>
+// <nowiki>
 /**
  * Commons Batch Uploader, metadata-first upload queue for Wikimedia Commons.
  *
@@ -54,6 +54,9 @@
  *
  * Install: import from your common.js, e.g.
  *   importScript( 'User:Wilfredor/commons-batch-uploader.js' );
+ * That page holds commons-batch-uploader-loader.js, which adds the link and
+ * loads this file, User:Wilfredor/commons-batch-uploader/core.js, on the
+ * workspace and on UploadWizard only.
  *
  * UI language is English on purpose. This is meant to be usable by any Commons
  * contributor, not only Spanish speakers.

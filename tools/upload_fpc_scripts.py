@@ -196,9 +196,15 @@ def stamp_version(source: str, number: int = None) -> str:
     return re.sub(r"SCRIPT_VERSION = '[^']*'", "SCRIPT_VERSION = '%s'" % label, source)
 
 
+# The batch uploader moved to a page of its own in version 223, and its old
+# page became the loader every user imports. Its versions go on counting from
+# the 222 saves of the old page, so v223 is the first save of the new one.
+VERSION_BASE = {"User:Wilfredor/commons-batch-uploader/core.js": 222}
+
+
 def next_version(c: Commons, wiki_title: str) -> int:
     """The place the next save of this page will take in its history."""
-    count = 0
+    count = VERSION_BASE.get(wiki_title, 0)
     params = {"action": "query", "prop": "revisions", "titles": wiki_title, "rvprop": "ids",
               "rvlimit": "max", "format": "json", "formatversion": 2}
     while True:
@@ -261,7 +267,7 @@ def main():
         print(upload(c, "commons-sweep.js", "User:Wilfredor/commons-sweep.js", summary))
     if "batch" in targets:
         print(upload(c, "commons-batch-uploader.js",
-                     "User:Wilfredor/commons-batch-uploader.js", summary))
+                     "User:Wilfredor/commons-batch-uploader/core.js", summary))
     # The batch uploader loads this one with $.getScript when a JPEG needs its
     # EXIF rewritten, so it lives on a page of its own. It had no target here at
     # all, which is how the page drifted behind the source and kept a line the
@@ -273,9 +279,20 @@ def main():
     # and nothing else, loading the tool on the two pages that use it. From a
     # user page it loads the tool from its user page, so the gadget can be
     # tried before it exists.
+    # Since version 223 it is also the page every user imports, so that page
+    # costs three kilobytes on every page of Commons and the tool loads only
+    # where it is used. Deploy "batch" first, the tool must be on its page
+    # before the loader points there. Only the category sort key differs.
     if "loader" in targets:
         print(upload(c, "commons-batch-uploader-loader.js",
                      "User:Wilfredor/commons-batch-uploader-loader.js", summary))
+        with open(os.path.join(SRC_DIR, "commons-batch-uploader-loader.js")) as f:
+            body = f.read()
+        entry = body.replace("|commons-batch-uploader-loader]] <nowiki>",
+                             "|commons-batch-uploader]] <nowiki>", 1)
+        assert entry != body
+        print(c.edit("User:Wilfredor/commons-batch-uploader.js",
+                     publishable(entry), summary, bot=False))
     # Files your own promoted pictures into your own categories, from the
     # notices the bots leave on your talk page.
     if "filer" in targets:

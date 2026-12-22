@@ -30345,9 +30345,17 @@ t( 'the gadget\'s loader makes the tool\'s own link, and loads the tool on every
 			{ gadget: true } ).loaded, [ 'ext.gadget.commons-batch-uploader.core' ],
 		'as a gadget the tool is loaded as its hidden gadget' );
 		assert.deepStrictEqual( visit( on( 'UploadWizard', 'Special:UploadWizard' ) ).loaded,
-			[ '/w/index.php?title=User:Wilfredor/commons-batch-uploader.js&action=raw' +
-				'&ctype=text/javascript' ],
-		'imported from a user page, from the page of the tool' );
+			[ 'https://commons.wikimedia.org/w/index.php?title=' +
+				'User:Wilfredor/commons-batch-uploader/core.js&action=raw&ctype=text/javascript' ],
+		'imported from a user page, from the page of the tool on Commons, from any wiki' );
+		assert.deepStrictEqual( visit( on( 'Blankpage', 'Special:BlankPage/batch-upload' ) ).loaded,
+			[ 'https://commons.wikimedia.org/w/index.php?title=' +
+				'User:Wilfredor/commons-batch-uploader/core.js&action=raw&ctype=text/javascript' ],
+		'and on the workspace' );
+		// The loader is published on the page every user imports, so it must
+		// never load that page, or it would load itself and not the tool.
+		assert.ok( !/commons-batch-uploader\.js/.test( /CORE_PAGE = '([^']+)'/.exec( loaderSource )[ 1 ] ),
+			'the tool is not loaded from the page the loader itself is on' );
 		assert.deepStrictEqual( visit( on( false, 'Main_Page' ), { linkThere: true } ).links, [ ],
 			'a link already there is left alone' );
 		assert.deepStrictEqual( visit( { wgUserName: null } ), { links: [], loaded: [] },

@@ -25,10 +25,14 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 DOCS = os.path.join(HERE, 'deploy_script_docs.py')
 # Each script that keeps a changelog: its page, and its changelog page.
 TARGETS = {
-    'batch': ('User:Wilfredor/commons-batch-uploader.js', 'User:Wilfredor/commons-batch-uploader/Changelog'),
+    'batch': ('User:Wilfredor/commons-batch-uploader/core.js', 'User:Wilfredor/commons-batch-uploader/Changelog'),
     'voter': ('User:Wilfredor/fpc-voter.js', 'User:Wilfredor/fpc-voter/Changelog'),
     'review': ('User:Wilfredor/commons-licence-review.js', 'User:Wilfredor/commons-licence-review/Changelog'),
 }
+# Saves made before the script moved to the page above. The batch uploader was
+# on User:Wilfredor/commons-batch-uploader.js up to version 222, revision
+# 1321980887, and that page now holds the loader.
+EARLIER = {'batch': (222, 1321980887)}
 HEADERS = {'User-Agent': 'Wilfredor-deploy-check/1.0 (changelog entry)'}
 
 
@@ -55,7 +59,9 @@ def main():
         print(__doc__)
         return 1
     revs = history(script)
-    number, latest, before = len(revs), revs[-1], revs[-2]
+    base, last_before = EARLIER.get(target, (0, None))
+    number, latest = base + len(revs), revs[-1]
+    before = revs[-2] if len(revs) > 1 else {'revid': last_before}
     raw = requests.get('https://commons.wikimedia.org/w/index.php',
                        params={'title': script, 'action': 'raw', 'oldid': latest['revid']},
                        headers=HEADERS, timeout=60).text

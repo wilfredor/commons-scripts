@@ -12,7 +12,13 @@
  * gadget in front and a hidden core behind it.
  *
  * Imported from a user's own common.js instead, it loads the tool from its
- * user page, which is how the gadget can be tried before it exists.
+ * user page, which is how the gadget can be tried before it exists. Since
+ * version 223 this file is also what User:Wilfredor/commons-batch-uploader.js
+ * holds, the page every user of the script imports. The tool moved to
+ * User:Wilfredor/commons-batch-uploader/core.js, so the megabyte is fetched
+ * and parsed on the two pages that use it and not on every page of Commons.
+ * It is fetched from Commons by its full address, because the script is also
+ * imported from other wikis, where a page of that name does not exist.
  *
  * The link is the one the tool makes when it runs on its own, in the same
  * place and with the same id, which is how the tool knows not to add a second
@@ -22,7 +28,9 @@
 	'use strict';
 
 	var CORE_GADGET = 'ext.gadget.commons-batch-uploader.core',
-		CORE_PAGE = 'User:Wilfredor/commons-batch-uploader.js',
+		CORE_PAGE = 'User:Wilfredor/commons-batch-uploader/core.js',
+		CORE_URL = 'https://commons.wikimedia.org/w/index.php?title=' +
+			CORE_PAGE + '&action=raw&ctype=text/javascript',
 		WORKSPACE_PAGE = 'Special:BlankPage/batch-upload',
 		// Whether ResourceLoader runs this file, as it does a gadget. The same
 		// test as in commons-batch-uploader.js.
@@ -65,8 +73,7 @@
 				);
 			}
 			if ( wanted() ) {
-				mw.loader.load( AS_GADGET ? CORE_GADGET : mw.util.getUrl( CORE_PAGE,
-					{ action: 'raw', ctype: 'text/javascript' } ) );
+				mw.loader.load( AS_GADGET ? CORE_GADGET : CORE_URL );
 			}
 		} );
 	} );
