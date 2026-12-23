@@ -76,6 +76,12 @@ for _name in DOCS:
 # newest first, dated by when it went live.
 PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[User:Wilfredor/commons-batch-uploader|Batch upload]] that you may notice, newest first, one entry per version. A version is one save of the script on Commons, and its number is that save's place in the page history. Up to version 222 that is the [[Special:History/User:Wilfredor/commons-batch-uploader.js|history of the page you import]]. From version 223 the tool is on [[User:Wilfredor/commons-batch-uploader/core.js]] and the count goes on in [[Special:History/User:Wilfredor/commons-batch-uploader/core.js|its history]]. From version 199 on, the tool gives its number in its log and in every report sent from it. Each entry links to the code of that version and to what changed in it. Before version 175 the changes were noted a day at a time, so each of those entries covers that day's versions. A new version reaches your browser after a hard reload, {{key press|Ctrl|Shift|R}}.
 
+== Version 224 ==
+23 December 2026 · [[Special:PermanentLink/1322899613|code]] · [[Special:Diff/1322118066/1322899613|changes]]
+* Dragging files into the box works again in Chromium browsers such as Edge. If the browser cannot remember a file for later, the uploader still takes the copy you dropped.
+* Open '''More fields''' to find your template buttons directly above '''Other information'''.
+* If you cannot sign in to the converter, the uploader suggests adding a WebM video or a developed photo directly.
+
 == Version 223 ==
 22 December 2026 · [[Special:PermanentLink/1322118066|code]] · [[Special:Diff/1321980887/1322118066|changes]]
 * The page you import is now a small loader of 4 KB. The tool itself, over a megabyte, is fetched only on the batch upload page and on UploadWizard, so every other page of Commons loads without it. Nothing changes in your common.js.
