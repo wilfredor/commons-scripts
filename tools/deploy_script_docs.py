@@ -76,6 +76,15 @@ for _name in DOCS:
 # newest first, dated by when it went live.
 PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[User:Wilfredor/commons-batch-uploader|Batch upload]] that you may notice, newest first, one entry per version. A version is one save of the script on Commons, and its number is that save's place in the page history. Up to version 222 that is the [[Special:History/User:Wilfredor/commons-batch-uploader.js|history of the page you import]]. From version 223 the tool is on [[User:Wilfredor/commons-batch-uploader/core.js]] and the count goes on in [[Special:History/User:Wilfredor/commons-batch-uploader/core.js|its history]]. From version 199 on, the tool gives its number in its log and in every report sent from it. Each entry links to the code of that version and to what changed in it. Before version 175 the changes were noted a day at a time, so each of those entries covers that day's versions. A new version reaches your browser after a hard reload, {{key press|Ctrl|Shift|R}}.
 
+== Version 225 ==
+23 December 2026 · [[Special:PermanentLink/1323152087|code]] · [[Special:Diff/1322899613/1323152087|changes]]
+* If you replace a photo during a metadata read, the uploader no longer copies GPS coordinates from the old photo into the new export or its description.
+* When you reopen a batch, the uploader asks for the file again if the saved copy has a different name, size or modification date.
+* If the first read failed, picking the original photo again restores its date and location.
+* '''Reconnect the remembered files''' restores a separate row for each copy of a file. If two files with the same name changed on disk, use the magnifying glass in the row you want to reconnect.
+* Adding copies back while '''Undo''' is available keeps their separate descriptions.
+* Large folders and batches of videos take less time to add to the list.
+
 == Version 224 ==
 23 December 2026 · [[Special:PermanentLink/1322899613|code]] · [[Special:Diff/1322118066/1322899613|changes]]
 * Dragging files into the box works again in Chromium browsers such as Edge. If the browser cannot remember a file for later, the uploader still takes the copy you dropped.
