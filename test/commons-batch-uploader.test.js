@@ -1951,7 +1951,7 @@ function transferHarness( state ) {
 		cut( '\tvar exifQueue = Promise.resolve(),',
 			'\t/* ------------------------------------------------------ nearby subjects */' ),
 		cut( '\tfunction jobCoords( job ) {', '\tvar nearbyCache = {},' ),
-		cut( '\tfunction bindFiles( files, announce ) {',
+		cut( '\tfunction bindFiles( files, announce, target ) {',
 			'\t/* ------------------------------------------------------------ sessions */' )
 	].join( '\n' );
 	return new Function( 'env', [
@@ -2309,6 +2309,40 @@ ta( 'a file taken back after it changed on disk still gets the coordinates typed
 		} );
 	} );
 
+ta( 'a late metadata read cannot put the old GPS into a replacement file', async function () {
+	// Start reading the first export and replace it before its read answers.
+	// The second export has had its location removed.
+	for ( var kind of [ 'jpeg', 'webm' ] ) {
+		var state = transferState(), h = transferHarness( state ),
+			video = kind === 'webm',
+			name = video ? 'clip.webm' : 'photo.jpg',
+			options = { type: video ? 'video/webm' : 'image/jpeg', lastModified: 1 },
+			old = new NodeFile( [ video ? webmHeads().iphone : geotaggedJpeg() ], name, options ),
+			clean = video ? new Uint8Array( ebml( 0x1A45DFA3, ebml( 0x4282, 'webm' ) )
+				.concat( ebml( 0x18538067, ebml( 0x1549A966 ) ) ) ) : geotaggedJpeg( { at: null } ),
+			replacement = new NodeFile( [ clean ], name, { type: options.type, lastModified: 2 } ),
+			job = { id: kind, name: name, state: 'new', identity: h.identity( old ),
+				meta: { filename: name, location: '', description: 'Bridge' } };
+		state.jobs.push( job );
+		state.blobs[ job.id ] = old;
+		var first = h.ensureExif();
+		await Promise.resolve(); // applyExif has started its asynchronous read
+		h.adoptBytes( job, replacement );
+		await first;
+		assert.strictEqual( job.meta.location, '', kind + ' must never show the old location' );
+		await h.ensureExif( [] );
+		assert.ok( job.exifNow && !job.exifNow.coords, 'read the replacement' );
+		assert.strictEqual( job.meta.location, '', 'no GPS on the file page' );
+		if ( !video ) {
+			assert.strictEqual( h.exifCoordEdits( job ), null, 'no GPS to write into the file' );
+			h.prestashJob( job );
+			await eventually( h.idle, 'the replacement going to the stash' );
+			assert.ok( sameBytes( await bytesOf( state.sent[ 0 ] ), clean ) );
+		}
+		assert.deepStrictEqual( state.uncaught, [] );
+	}
+} );
+
 ta( 'a photograph exported again goes up with the place its new bytes carry',
 	function () {
 		// Found 2026-10-23. A Location filled from the camera's GPS is never
@@ -2519,7 +2553,7 @@ t( 'a file whose size changed can still be picked up again', function () {
 	// a second time and left the stuck row exactly as stuck.
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
-	[ [ 'function bindFiles( files, announce )', 'sessions */' ],
+	[ [ 'function bindFiles( files, announce, target )', 'sessions */' ],
 		[ 'function addFiles( fileList )', 'function appendRow(' ]
 	].forEach( function ( pair ) {
 		var fn = source.slice( source.indexOf( pair[ 0 ] ),
@@ -2639,6 +2673,72 @@ ta( 'a changed file picked up again is no longer held by the refusal it earned',
 		} );
 	} );
 
+ta( 'a file that could not be read gets its EXIF back when the original returns', async function () {
+	var state = transferState(), h = transferHarness( state ),
+		photo = new NodeFile( [ geotaggedJpeg() ], 'Bridge.jpg', { type: 'image/jpeg', lastModified: 1 } ),
+		job = { id: 'a', name: photo.name, identity: h.identity( photo ), state: 'new',
+			meta: { filename: photo.name, location: '' } };
+	state.jobs.push( job );
+	state.blobs.a = changedOnDisk( photo );
+	await h.ensureExif();
+	assert.ok( !job.exifNow );
+	h.noteBytesChanged( job );
+	assert.strictEqual( h.bindFiles( [ photo ], false ), 1 );
+	await h.ensureExif( [] );
+	assert.strictEqual( job.meta.location, '45.508888 -73.561668' );
+	assert.strictEqual( job.meta.date, '2026-09-01 10:00:00' );
+} );
+
+ta( 'a stale copy cannot replace a missing original during an upload', async function () {
+	var state = transferState(), h = transferHarness( state ),
+		bytes = geotaggedJpeg(), current = new NodeFile( [ bytes ], 'a.jpg', { lastModified: 2 } ),
+		job = { id: 'a', name: current.name, identity: h.identity( current ), state: 'new', meta: {} };
+	state.blobs.a = changedOnDisk( current );
+	state.kept.a = new NodeFile( [ bytes ], 'a.jpg', { lastModified: 1 } );
+	await assert.rejects( h.usableBytes( job ), function ( code ) {
+		return code === 'filechanged';
+	} );
+	assert.strictEqual( job.identity, h.identity( current ) );
+} );
+
+ta( 'reconnecting two equal file identities hands one file to each waiting row', async function () {
+	var state = transferState(), h = transferHarness( state ),
+		files = [ fakeFile( 'Bridge.png', 50 ), fakeFile( 'Bridge.png', 50 ) ];
+	files.forEach( function ( file ) {
+		file.type = 'image/png';
+	} );
+	[ 'first', 'second', 'published' ].forEach( function ( id ) {
+		state.jobs.push( { id: id, name: files[ 0 ].name, identity: h.identity( files[ 0 ] ),
+			state: id === 'published' ? 'done' : 'new', meta: { filename: id + '.png' } } );
+	} );
+	assert.strictEqual( h.bindFiles( files, false ), 2 );
+	assert.strictEqual( state.blobs.first, files[ 0 ] );
+	assert.strictEqual( state.blobs.second, files[ 1 ] );
+	assert.strictEqual( state.blobs.published, undefined );
+	delete state.blobs.first;
+	delete state.blobs.second;
+	assert.strictEqual( h.bindFiles( [ files[ 0 ] ], false ), 1, 'one file can fill only one row' );
+	assert.strictEqual( h.bindFiles( [ files[ 1 ] ], false ), 1 );
+	assert.strictEqual( state.blobs.first, files[ 0 ], 'a bound row keeps its file' );
+	assert.strictEqual( state.blobs.second, files[ 1 ] );
+	await h.ensureExif( [] );
+} );
+
+ta( 'only the chosen row may claim a changed file with two possible owners', async function () {
+	var a = { id: 'one', identity: 'Bridge.jpg|25|1', name: 'Bridge.jpg', bytesChanged: true },
+		b = { id: 'two', identity: 'Bridge.jpg|30|1', name: 'Bridge.jpg', bytesChanged: true },
+		replacement = fakeFile( 'Bridge.jpg', 50 ),
+		state = { jobs: [ a, b ], choose: [ replacement ] },
+		h = folderHarness( state );
+	assert.strictEqual( await h.findFilesInFolder(), 0, 'the name alone cannot select a row' );
+	assert.deepStrictEqual( state.blobs, {} );
+	assert.ok( a.nameAmbiguous && b.nameAmbiguous );
+	assert.ok( /magnifier/.test( state.notices[ 0 ].text ), 'the warning explains how to choose a row' );
+	assert.strictEqual( await h.findFilesInFolder( b ), 1 );
+	assert.strictEqual( state.blobs.two, replacement, 'the magnifier on the second row wins' );
+	assert.strictEqual( state.blobs.one, undefined );
+} );
+
 ta( 'a changed file is taken by its name only when no other file has that name',
 	function () {
 		// Found 2026-10-23. The batch came from '2026-10 Museum', and an older
@@ -2724,8 +2824,8 @@ ta( 'a changed file is taken by its name only when no other file has that name',
 				status.indexOf( '} else if ( job.bytesChanged ) {' ) ),
 			said = branch.slice( branch.indexOf( 'notes.push(' ) );
 		assert.ok( branch.indexOf( 'if ( job.bytesChanged && job.nameAmbiguous ) {' ) === 0 &&
-			/^notes\.push\( 'This file changed on disk after it was picked, and ' \+\s*'its name was not enough to find it, since more than one file ' \+[\s\S]*'holds this file and no other of that name' \);\s*$/
-				.test( said ) && said.indexOf( 'Reconnect' ) === -1,
+			/another file or row shares/.test( said ) && /magnifier in this row/.test( said ) &&
+			/only one file with that name/.test( said ) && said.indexOf( 'Reconnect' ) === -1,
 		'the row says why it was left waiting, and points at the magnifier alone' );
 		return h.ensureExif( [] );
 	} );
@@ -4137,7 +4237,7 @@ function addFilesHarness( state ) {
 		'    sanitizeTitle = lib.sanitizeTitle, plural = lib.plural,',
 		'    isRawName = lib.isRawName, rawFormatOf = lib.rawFormatOf,',
 		'    convertedName = lib.convertedName, settings = state.settings || null,',
-		'    isVideoName = lib.isVideoName, convertedVideoName = lib.convertedVideoName,',
+		'    isVideoName = lib.isVideoName, convertedVideoName = lib.convertedVideoName, stemOf = lib.stemOf,',
 		'    VIDEO_FORMAT = "webm",',
 		'    fullyStashed = lib.fullyStashed, heldFiles = null, lastTicked = null,',
 		// Set by the upgrade of the database in another tab.
@@ -4147,8 +4247,13 @@ function addFilesHarness( state ) {
 		'function applyDefaults( meta ) { return meta; }',
 		'function saveJob() {}',
 		'function keepBytes() {}',
-		'function keepStorage() {}',
+		'function keepStorage() { state.persist = ( state.persist || 0 ) + 1; }',
 		'function ensureExif() {}',
+		'var uploadErrorText = lib.uploadErrorText;',
+		'function logEvent() {}',
+		cut( '\tfunction clearError( job ) {', '\t/* ------------------------------------ structured data' ),
+		cut( '\tfunction forgetFileChanged( job ) {', '\t/**\n\t * Make sure the bytes of a job' ),
+		cut( '\tfunction bindSameFile( job, file ) {', '\t/* ------------------------------------------------------------ sessions */' ),
 		'function updateSummary() { state.looked.push( "summary" ); }',
 		'function pump() { state.looked.push( "pump" ); }',
 		'function checkTitles() {}',
@@ -4198,6 +4303,63 @@ t( 'the same folder chosen twice does not list everything twice', function () {
 	h.addFiles( [ photo( 'C.jpg', 30 ), photo( 'C.jpg', 30 ) ] );
 	assert.strictEqual( state.jobs.length, 4,
 		'and a second copy inside one selection still becomes its own file' );
+} );
+
+t( 'a batch asks for persistent storage once, and a repeat asks for nothing', function () {
+	var state = {}, h = addFilesHarness( state ), files = [];
+	for ( var i = 0; i < 300; i++ ) {
+		files.push( photo( 'Trip ' + i + '.jpg', 20 ) );
+	}
+	h.addFiles( files );
+	h.addFiles( files );
+	assert.strictEqual( state.persist, 1 );
+} );
+
+t( 'picking the exact file again lifts only a filechanged refusal', function () {
+	var state = {}, h = addFilesHarness( state ),
+		files = [ photo( 'Back.jpg', 20 ), photo( 'Duplicate.jpg', 30 ) ];
+	h.addFiles( files );
+	var changed = state.jobs[ 0 ], duplicate = state.jobs[ 1 ];
+	state.jobs.forEach( function ( job ) {
+		delete state.blobs[ job.id ];
+		job.state = 'error';
+		job.errorCode = 'filechanged';
+		job.error = lib.uploadErrorText( 'filechanged' );
+		job.bytesChanged = true;
+		job.nameAmbiguous = true;
+		job.prestashFailed = true;
+		job.attempts = 3;
+	} );
+	duplicate.error = 'Needs a decision, duplicate of Another.jpg';
+	h.addFiles( files );
+	assert.strictEqual( state.jobs.length, 2 );
+	assert.deepStrictEqual( [ changed.state, changed.error, changed.errorCode,
+		changed.bytesChanged, changed.nameAmbiguous, changed.prestashFailed, changed.attempts ],
+	[ 'new', null, null, false, false, false, 0 ] );
+	assert.strictEqual( duplicate.state, 'error' );
+	assert.strictEqual( duplicate.error, 'Needs a decision, duplicate of Another.jpg' );
+} );
+
+t( 'dropping duplicate copies back before Undo restores their original descriptions', function () {
+	var state = {}, h = addFilesHarness( state ),
+		files = [ photo( 'Bridge.jpg', 30 ), photo( 'Bridge.jpg', 30 ) ];
+	h.addFiles( files );
+	var originals = state.jobs.slice();
+	originals.forEach( function ( job, i ) {
+		job.meta.description = 'Bridge ' + i;
+		job.cancelled = true;
+		state.pending[ job.id ] = { job: job, file: state.blobs[ job.id ], index: i };
+		delete state.blobs[ job.id ];
+	} );
+	state.jobs.splice( 0, 2 );
+	h.addFiles( files.slice( 0, 1 ) );
+	assert.strictEqual( state.jobs[ 0 ], originals[ 0 ] );
+	h.addFiles( files );
+	assert.deepStrictEqual( state.jobs, originals );
+	assert.deepStrictEqual( state.jobs.map( function ( job ) {
+		return job.meta.description;
+	} ), [ 'Bridge 0', 'Bridge 1' ] );
+	assert.deepStrictEqual( Object.keys( state.pending ), [], 'no third row left to undo' );
 } );
 
 t( 'adding a folder that is entirely known says so instead of nothing', function () {
@@ -4291,6 +4453,15 @@ t( 'adding another card does not give its photograph to a row whose file changed
 		assert.deepStrictEqual( rowsHolding( b.state ),
 			[ cathedral + 'DSC_0042.jpg|5200', nave ],
 			'the folder chosen again still mends the row, and lists nothing twice' );
+
+		// Recognising a neighbouring file tells us the batch, but two rows
+		// could still claim the same export. Leave both to their magnifiers.
+		b = batch();
+		b.state.jobs.push( { id: 'z', name: 'DSC_0042.jpg', identity: 'DSC_0042.jpg|4500|1',
+			size: 4500, state: 'new', bytesChanged: true, meta: { filename: 'Park.jpg' } } );
+		b.h.addFiles( [ photo( 'DSC_0041.jpg', 4000 ), photo( 'DSC_0042.jpg', 5200, 3 ) ] );
+		assert.deepStrictEqual( rowsHolding( b.state ), [ cathedral + 'nothing', nave,
+			'Park.jpg <- nothing', 'DSC 0042.jpg <- DSC_0042.jpg|5200' ] );
 
 		// The same folder with another DSC_0042.jpg in a subfolder. Neither is
 		// known to be the cathedral's, so both are added as files.
@@ -4425,7 +4596,7 @@ function heldFilesHarness( state ) {
 		'    sanitizeTitle = lib.sanitizeTitle, plural = lib.plural,',
 		'    isRawName = lib.isRawName, rawFormatOf = lib.rawFormatOf,',
 		'    convertedName = lib.convertedName, settings = state.settings || null,',
-		'    isVideoName = lib.isVideoName, convertedVideoName = lib.convertedVideoName,',
+		'    isVideoName = lib.isVideoName, convertedVideoName = lib.convertedVideoName, stemOf = lib.stemOf,',
 		'    VIDEO_FORMAT = "webm",',
 		'    upgradedElsewhere = false;',
 		'var mw = { notify: function ( text, options ) {',
@@ -4434,6 +4605,8 @@ function heldFilesHarness( state ) {
 		'function identity( file ) { return file.name + "|" + file.size; }',
 		'function restoreRemoved() { return false; }',
 		'function adoptBytes() {}',
+		'function forgetFileChanged() { return false; }',
+		cut( '\tfunction bindSameFile( job, file ) {', '\t/* ------------------------------------------------------------ sessions */' ),
 		'function keepBytes() {}',
 		'function keepStorage() {}',
 		// The record as the database keeps it, which is the job at the call.
@@ -21789,7 +21962,7 @@ t( 'a folder can hand back a batch nothing remembered', function () {
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
 	var fn = source.slice( source.indexOf( 'function findFilesInFolder' ),
 		source.indexOf( 'function refreshAllRows' ) );
-	assert.ok( /bindFiles\( files, false \)/.test( fn ),
+	assert.ok( /bindFiles\( files, false, target \)/.test( fn ),
 		'it attaches what the list is waiting for' );
 	assert.ok( !/addFiles\(/.test( fn ),
 		'and never adds: a folder usually holds more than was queued' );
@@ -22155,7 +22328,7 @@ ta( 'closing the folder dialog without choosing a folder says nothing', function
 t( 'the row that complains carries the button that fixes it', function () {
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
-	assert.ok( /this\.locate\.on\( 'click', findFilesInFolder \)/.test( source ),
+	assert.ok( /this\.locate\.on\( 'click', function \(\) \{\s*findFilesInFolder\( job \)/.test( source ),
 		'one click from the row, not a hunt for a control at the top' );
 	assert.ok( /this\.locate\.toggle\( !bound && job\.state !== STATES\.DONE &&\s*!fullyStashed\( job \) \)/
 		.test( source ), 'and only on the rows that are actually waiting' );
@@ -22238,6 +22411,29 @@ ta( 'a folder with no handle uses its entry, never the empty file bearing its na
 	}, 'the folder and its neighbour' ).then( function () {
 		assert.deepStrictEqual( state.added[ 0 ].names, [ 'child.jpg', 'loose.jpg' ] );
 	} );
+} );
+
+ta( 'a dropped directory entry keeps every batch in order until the empty one', async function () {
+	var state = { siteinfo: [ COMMONS_TYPES ] }, h = folderHarness( state ),
+		names = [], reads = 0;
+	for ( var i = 0; i < 245; i++ ) {
+		names.push( 'Photo-' + i + '.jpg' );
+	}
+	var entries = names.map( function ( name ) {
+			return { isFile: true, file: function ( ok ) { ok( fakeFile( name, 42 ) ); } };
+		} ),
+		folder = { isDirectory: true, createReader: function () {
+			return { readEntries: function ( ok ) {
+				reads++;
+				ok( entries.splice( 0, 100 ) );
+			} };
+		} };
+	h.onFolderDrop( dropEvent( [ { kind: 'file', webkitGetAsEntry: function () { return folder; } } ] ) );
+	await eventually( function () {
+		return state.added.length || state.notices.length;
+	}, 'the last batch of the folder' );
+	assert.strictEqual( reads, 4 );
+	assert.deepStrictEqual( state.added[ 0 ].names, names );
 } );
 
 ta( 'a refused drop explains how to recover and unsupported files stay out', function () {
@@ -27504,7 +27700,7 @@ function fakeIndexedDB( seed ) {
 	var data = seed || { version: 0, stores: {} },
 		idb = { opens: 0, blocked: false, data: data };
 
-	function request( run ) {
+	function request( run, transaction ) {
 		var req = { result: undefined, error: null, onsuccess: null, onerror: null };
 		setTimeout( function () {
 			try {
@@ -27512,17 +27708,24 @@ function fakeIndexedDB( seed ) {
 				if ( req.onsuccess ) {
 					req.onsuccess();
 				}
+				if ( transaction && transaction.oncomplete ) {
+					transaction.oncomplete();
+				}
 			} catch ( e ) {
 				req.error = e;
 				if ( req.onerror ) {
 					req.onerror();
+				}
+				if ( transaction && transaction.onabort ) {
+					transaction.error = e;
+					transaction.onabort();
 				}
 			}
 		}, 0 );
 		return req;
 	}
 
-	function storeApi( store, mode, isOpen ) {
+	function storeApi( store, mode, isOpen, transaction ) {
 		function guard( write ) {
 			if ( !isOpen() ) {
 				throw new Error( 'InvalidStateError' );
@@ -27539,9 +27742,12 @@ function fakeIndexedDB( seed ) {
 				return request( function () {
 					guard( true );
 					var at = store.keyPath ? copy[ store.keyPath ] : key;
+					if ( store === data.stores.bytes && idb.writing ) {
+						idb.writing();
+					}
 					store.rows[ at ] = copy;
 					return at;
-				} );
+				}, transaction );
 			},
 			get: function ( key ) {
 				return request( function () {
@@ -27598,7 +27804,7 @@ function fakeIndexedDB( seed ) {
 					objectStore: function () {
 						return storeApi( store, mode || 'readonly', function () {
 							return !closed;
-						} );
+						}, this );
 					}
 				};
 			},
@@ -27660,6 +27866,7 @@ function storageHarness( state ) {
 	var body = [
 		cut( '\tfunction openDb() {',
 			'\t/*\n\t * Bytes that changed under the transfer.' ),
+		cut( '\tfunction identity( file ) {', '\t/**\n\t * Commons rejects a number of characters' ),
 		cut( '\tfunction restoreBytes() {',
 			'\t/**\n\t * How many more bytes this tool may store' ),
 		cut( '\tfunction byteRoom() {', '\tfunction putHandle(' )
@@ -27825,6 +28032,101 @@ ta( 'the list comes back from a reload in the order it was built', function () {
 		assert.deepStrictEqual( listed( back ), built,
 			'THE BUG: the list came back sorted by file name' );
 	} );
+} );
+
+ta( 'a successful put followed by a transaction abort leaves no stored flag', async function () {
+	var job = { id: 'a', name: 'a.jpg', state: 'new' },
+		state = storageState( [ job ] ), store = storageHarness( state ),
+		db = await store.open(), transaction = db.transaction;
+	db.transaction = function ( name, mode ) {
+		if ( name !== 'bytes' ) {
+			return transaction( name, mode );
+		}
+		var tx = { objectStore: function () {
+			return { put: function () {
+				var req = {};
+				Promise.resolve().then( function () {
+					if ( req.onsuccess ) {
+						req.onsuccess();
+					}
+					tx.error = new Error( 'QuotaExceededError' );
+					if ( tx.onabort ) {
+						tx.onabort();
+					}
+				} );
+				return req;
+			} };
+		} };
+		return tx;
+	};
+	store.keepBytes( job );
+	await store.settled();
+	assert.ok( !job.stored && store.full(), 'the write failed at commit' );
+	db.transaction = transaction;
+	store.keepBytes( job );
+	await store.settled();
+	assert.ok( job.stored, 'the next copy can still run' );
+} );
+
+ta( 'replacing a file during its copy keeps only the new export after a reload', async function () {
+	for ( var stage of [ 'estimate', 'write', 'undo' ] ) {
+		var job = { id: 'a', name: 'a.jpg', size: 10, state: 'new', identity: 'a.jpg|10|1' },
+			state = storageState( [ job ] ), store = storageHarness( state ),
+			first = state.blobs.a, next = stage === 'undo' ? first : fakeFile( job.name, 42 );
+		// adoptBytes deletes the previous copy and queues the new one.
+		// Remove followed by Undo does the same with the very same File.
+		function replace() {
+			state.idb.writing = null;
+			job.stored = false;
+			store.deleteBytes( job.id );
+			job.size = next.size;
+			job.identity = next.name + '|' + next.size + '|' + next.lastModified;
+			state.blobs.a = next;
+			store.saveJob( job );
+			store.keepBytes( job );
+		}
+		if ( stage === 'estimate' ) {
+			var estimate = state.navigator.storage.estimate;
+			state.navigator.storage.estimate = function () {
+				state.navigator.storage.estimate = estimate;
+				replace();
+				return estimate();
+			};
+		} else {
+			state.idb.writing = replace;
+		}
+		await store.open();
+		store.keepBytes( job );
+		await store.settled();
+		await store.settled(); // the second turn was queued during the first
+		assert.deepStrictEqual( await store.getBytes( job.id ), next, stage );
+		var records = await store.loadJobs();
+		assert.ok( records[ 0 ].stored, stage + ' recorded the new copy' );
+		assert.strictEqual( records[ 0 ].size, next.size );
+	}
+} );
+
+ta( 'a restore cannot overwrite a fresh pick or bring back a removed file', async function () {
+	var picked = { id: 'picked', name: 'a.jpg', stored: true, state: 'new' },
+		removed = { id: 'removed', name: 'b.jpg', stored: true, state: 'new' },
+		stale = { id: 'stale', name: 'c.jpg', identity: 'c.jpg|10|2', stored: true, state: 'new' },
+		state = storageState( [ picked, removed, stale ] ), store = storageHarness( state ),
+		fresh = fakeFile( 'a.jpg', 20 );
+	await store.open();
+	for ( var job of state.jobs ) {
+		await store.putBytes( job.id, state.blobs[ job.id ] );
+		delete state.blobs[ job.id ];
+	}
+	var restoring = store.restoreBytes();
+	state.blobs.picked = fresh;
+	removed.cancelled = true;
+	store.deleteJob( removed.id );
+	await restoring;
+	assert.strictEqual( state.blobs.picked, fresh, 'the File picked by hand wins' );
+	assert.strictEqual( state.blobs.removed, undefined, 'the removed file stays gone' );
+	assert.strictEqual( state.blobs.stale, undefined, 'older export with the same size' );
+	assert.ok( !stale.stored && stale.bytesLost, 'ask for the right file again' );
+	assert.deepStrictEqual( state.exif, [], 'no stale metadata read' );
 } );
 
 ta( 'the bytes of a published file do not stay in the browser', function () {
@@ -30975,6 +31277,10 @@ t( 'a video is covered by its own WebM, by one on the list with its date, or by 
 	assert.deepStrictEqual( lib.videosCovered( [ f( 'IMG_0004.MOV', 99 ) ],
 		[ { name: 'IMG_0004.webm', lastModified: 40 } ] ), [],
 	'THE BUG: the WebM of a video of another card, of the same name, covered it' );
+	var earlier = f( 'IMG_0004.MOV', 40 ), later = f( 'IMG_0004.MOV', 99 );
+	assert.deepStrictEqual( lib.videosCovered( [ earlier, later ],
+		[ { name: 'IMG_0004.webm', identity: 'IMG_0004.webm|739|40' } ] ),
+	[ earlier ], 'a row read from storage carries the date in its identity' );
 	assert.deepStrictEqual( names( lib.videosCovered(
 		[ f( 'IMG_0101.HEIC' ), f( 'IMG_0101.MOV' ), f( 'IMG_0102.MOV' ) ], [] ) ),
 	[ 'IMG_0101.MOV' ], 'the video of a Live Photo goes with its photograph' );
@@ -30982,6 +31288,34 @@ t( 'a video is covered by its own WebM, by one on the list with its date, or by 
 		[ f( 'clip.mov' ), f( 'clip.mp4' ), f( 'clip-mp4.webm' ) ], [] ) ),
 	[ 'clip.mp4' ], 'a second clip of the same stem is told apart by -mp4 in the WebM name' );
 	assert.deepStrictEqual( lib.videosCovered( [ photo ], [] ), [] );
+} );
+
+t( 'a video named after a property of Object is still a video', function () {
+	var chosen = [ { name: 'constructor.mp4' }, { name: '__proto__.MOV' } ];
+	assert.deepStrictEqual( lib.videosCovered( chosen, [] ), [] );
+	assert.deepStrictEqual( lib.videosCovered( chosen.concat( [ { name: 'Constructor.webm' } ] ), [] ),
+		[ chosen[ 0 ] ], 'a real WebM of that name still counts' );
+} );
+
+t( 'naming a batch of videos reads earlier names once and keeps the suffix rule', function () {
+	var state = {}, h = addFilesHarness( state ), seen = 0,
+		first = photo( 'Trip.01.mov', 20 ), second = photo( 'TRIP.01.mp4', 30 );
+	h.addFiles( [ first, second ] );
+	Object.defineProperty( state.jobs[ 0 ], 'name', { get: function () {
+		seen++;
+		return first.name;
+	} } );
+	var more = [ photo( 'Trip.01.mov', 40 ), photo( 'Trip.02.mp4', 50 ) ];
+	for ( var i = 0; i < 300; i++ ) {
+		more.push( photo( 'Film-' + i + '.mp4', 100 ) );
+	}
+	more.push( photo( 'Film-200.mkv', 200 ) );
+	h.addFiles( more );
+	assert.ok( seen <= 2, 'one earlier row read ' + seen + ' times' );
+	assert.deepStrictEqual( state.jobs.slice( 0, 4 ).map( function ( job ) {
+		return job.meta.filename;
+	} ), [ 'Trip.01.webm', 'TRIP.01-mp4.webm', 'Trip.01-mov.webm', 'Trip.02.webm' ] );
+	assert.strictEqual( state.jobs[ state.jobs.length - 1 ].meta.filename, 'Film-200-mkv.webm' );
 } );
 
 t( 'a video is recognised by its extension, and its WebM is named from it', function () {

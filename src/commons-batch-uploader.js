@@ -663,14 +663,16 @@
 			return Promise.reject( new Error( 'storage closed' ) );
 		}
 		return new Promise( function ( resolve, reject ) {
-			var request = db.transaction( BYTES, 'readwrite' )
-				.objectStore( BYTES ).put( file, id );
-			request.onsuccess = function () {
+			// A put can succeed and the transaction still run out of space
+			// at commit. Only a committed copy can survive a reload.
+			var write = db.transaction( BYTES, 'readwrite' );
+			write.oncomplete = function () {
 				resolve( true );
 			};
-			request.onerror = function () {
-				reject( request.error );
+			write.onabort = function () {
+				reject( write.error );
 			};
+			write.objectStore( BYTES ).put( file, id );
 		} );
 	}
 
@@ -869,6 +871,9 @@
 	 */
 	function noteBytesChanged( job ) {
 		delete blobs[ job.id ];
+		// A failed first read leaves no EXIF. An exact copy restored from
+		// backup skips adoptBytes, so it needs to be eligible for a read too.
+		delete exifAsked[ job.id ];
 		job.bytesChanged = true;
 		job.bytesLost = false;
 		job.stored = false;
@@ -951,7 +956,7 @@
 				// The only way back for a file chosen through <input>, which
 				// hands out no handle at all.
 				return getBytes( job.id ).then( function ( kept ) {
-					if ( !kept ) {
+					if ( !kept || ( job.identity && identity( kept ) !== job.identity ) ) {
 						return null;
 					}
 					return stillReadable( kept ).then( function ( fresh ) {
@@ -1031,7 +1036,7 @@
 	 * message that trains people to dismiss the ones that matter.
 	 */
 	function keepStorage() {
-		if ( !navigator.storage || !navigator.storage.persist ) {
+		if ( !navigator.storage || !navigator.storage.persist || !navigator.storage.persisted ) {
 			return;
 		}
 		navigator.storage.persisted().then( function ( already ) {
@@ -1043,25 +1048,40 @@
 		if ( !dbLive || !db.objectStoreNames.contains( BYTES ) ) {
 			return Promise.resolve();
 		}
-		var waiting = jobs.filter( function ( job ) {
-			return job.stored && !blobs[ job.id ] && job.state !== STATES.DONE;
-		} );
+		var back = 0,
+			waiting = jobs.filter( function ( job ) {
+				return job.stored && !blobs[ job.id ] && job.state !== STATES.DONE;
+			} );
 		if ( !waiting.length ) {
 			return Promise.resolve();
 		}
 		return Promise.all( waiting.map( function ( job ) {
 			return getBytes( job.id ).then( function ( file ) {
+				if ( job.cancelled || job.state === STATES.DONE || !job.stored ) {
+					return;
+				}
+				// The row id survives a new export. An earlier version could
+				// finish saving the old file under that id after it changed.
+				if ( file && job.identity && identity( file ) !== job.identity ) {
+					deleteBytes( job.id );
+					file = null;
+				}
 				if ( file ) {
+					if ( blobs[ job.id ] ) {
+						return; // already picked again while the read was in flight
+					}
 					blobs[ job.id ] = file;
 					job.bytesLost = false;
 					ensureExif( [ job ] );
+					back++;
 				} else {
-					job.bytesLost = true;    // it WAS kept, and is not there now
-					// Evicted, or written by a version that could not store
-					// them. Say so by the flag, so the notice counts it as
-					// missing.
+					job.bytesLost = !blobs[ job.id ];
 					job.stored = false;
 					saveJob( job );
+					// A fresh pick saw stored=true and skipped its own copy.
+					if ( blobs[ job.id ] ) {
+						keepBytes( job );
+					}
 				}
 				// The rows are built by init(), which runs BEFORE this finishes:
 				// they were drawn while the bytes were still being read out of
@@ -1074,9 +1094,6 @@
 				}
 			} );
 		} ) ).then( function () {
-			var back = waiting.filter( function ( job ) {
-				return blobs[ job.id ];
-			} ).length;
 			logEvent( 'restored ' + back + ' of ' + waiting.length +
 				' kept files from browser storage' );
 			updateSummary();
@@ -1109,43 +1126,43 @@
 	 * interface stays answerable, and so the room left is re-measured as it
 	 * fills rather than being read once for a hundred and thirty-six files.
 	 */
-	var byteChain = Promise.resolve();
+	var byteChain = Promise.resolve(),
+		byteTurns = new WeakMap();
 
 	function keepBytes( job ) {
-		var file = blobs[ job.id ];
-		if ( !file || job.stored || job.state === STATES.DONE || !keepBytesWanted ) {
+		if ( !blobs[ job.id ] || job.stored || job.state === STATES.DONE || !keepBytesWanted ) {
 			return;
 		}
+		// Undo can queue the very same File after removing its copy, so
+		// comparing File objects alone would let the first write win.
+		var turn = {};
+		byteTurns.set( job, turn );
+		function obsolete() {
+			return byteTurns.get( job ) !== turn || job.cancelled || job.state === STATES.DONE;
+		}
 		byteChain = byteChain.then( function () {
-			// Read again, here. Copies are written one at a time, so a file can
-			// wait its turn for a long while, and what it is bound to can
-			// change in that time: re-exporting a photograph and reconnecting
-			// the folder replaces the bytes. Keeping the File captured before
-			// the wait wrote the OLD version into the browser, and after a
-			// reload that old version is what went to Commons.
+			// A re-export can replace the file while waiting, while measuring
+			// the room left or while IndexedDB writes the copy.
 			var current = blobs[ job.id ];
-			// The queue may have finished or dropped it while it waited its turn.
-			// Or the setting went off meanwhile, which is not a full disk.
-			if ( job.stored || job.cancelled || job.state === STATES.DONE ||
-				!current || !keepBytesWanted ) {
+			if ( obsolete() || job.stored || !current || !keepBytesWanted ) {
 				return null;
 			}
 			return byteRoom().then( function ( room ) {
+				if ( obsolete() || blobs[ job.id ] !== current ) {
+					return null;
+				}
+				if ( !keepBytesWanted ) {
+					saveJob( job );
+					return null;
+				}
 				if ( room < current.size ) {
 					storageFull = true;
 					return null;
 				}
 				return putBytes( job.id, current ).then( function () {
-					// Asked again, because the copy takes time and the file
-					// can land inside it. The guards above run at the START of
-					// the turn, and copies are made one file at a time, so a
-					// file published between them and here was left with its
-					// whole copy in the browser, marked `stored`, and nothing
-					// would ever read it again: restoreBytes skips published
-					// jobs, and only taking the row off the list drops the
-					// bytes. A long batch then ends on a full disk, which is
-					// the one thing dropping them at publication is for.
-					if ( job.cancelled || job.state === STATES.DONE ) {
+					// The next copy cannot start until this turn ends. Drop
+					// this one before it can be mistaken for the replacement.
+					if ( obsolete() || blobs[ job.id ] !== current ) {
 						deleteBytes( job.id );
 						return null;
 					}
@@ -11796,14 +11813,25 @@
 			// throw in one read rejected the queue, and every file after it, a
 			// photograph as much as a video, kept the date of the file system
 			// and no place for the rest of the session.
-			var run = function () {
-				return applyExif( job );
-			};
+			var reading,
+				run = function () {
+					// A new export queued its own read while this one waited.
+					if ( exifReading[ job.id ] === read ) {
+						reading = blobs[ job.id ];
+						return applyExif( job );
+					}
+				};
 			exifQueue = exifQueue.then( run, run );
 			var read = exifQueue,
 				landed = function () {
 					if ( exifReading[ job.id ] === read ) {
 						delete exifReading[ job.id ];
+						// Removed during the read, then picked again or put back
+						// by Undo. Let the replacement have a turn of its own.
+						if ( !job.exifNow && blobs[ job.id ] !== reading ) {
+							delete exifAsked[ job.id ];
+							ensureExif( [ job ] );
+						}
 					}
 				};
 			exifReading[ job.id ] = read;
@@ -11823,6 +11851,9 @@
 		var file = blobs[ job.id ];
 		if ( file && isWebm( file ) ) {
 			return readWebm( file ).then( function ( found ) {
+				if ( blobs[ job.id ] !== file ) {
+					return;
+				}
 				// The mark that it has been read, as a photograph's EXIF is.
 				// Without it every load read the tags again, and a Location the
 				// user had emptied was filled again. Emptying it keeps the
@@ -11856,6 +11887,12 @@
 				resolve();
 			};
 			reader.onload = function () {
+				// A late read of the old export could fill Location after
+				// its GPS was removed and write it back into the new JPEG.
+				if ( blobs[ job.id ] !== file ) {
+					resolve();
+					return;
+				}
 				var found = {}, bytes = new Uint8Array( reader.result );
 				try {
 					var binary = '', i;
@@ -12824,11 +12861,7 @@
 		if ( !allowed || !allowed.length ) {
 			return files;
 		}
-		var covered = videosCovered( files, jobs.map( function ( job ) {
-			// The date is the last part of the identity, see identity().
-			return { name: job.name,
-				lastModified: Number( String( job.identity || '' ).split( '|' ).pop() ) };
-		} ) );
+		var covered = new Set( videosCovered( files, jobs ) );
 		return files.filter( function ( file ) {
 			// The extension the file really has, and no default. Found
 			// 2026-10-16. extensionOf() answers 'jpg' for a name without one,
@@ -12847,7 +12880,7 @@
 			// before it goes up, see convertViaService(). A video that
 			// something else in the choice already stands for is not.
 			if ( isVideoName( name ) ) {
-				return covered.indexOf( file ) === -1;
+				return !covered.has( file );
 			}
 			return isRawName( name ) ||
 				allowed.indexOf( name.slice( dot + 1 ).toLowerCase() ) !== -1;
@@ -12902,20 +12935,20 @@
 	 * The videos of a choice that something else already stands for.
 	 *
 	 * @param {Object[]} chosen Every file handed over, as { name, lastModified }
-	 * @param {Object[]} listed The files already on the list, as { name, lastModified }
+	 * @param {Object[]} listed Jobs already on the list, or their files
 	 * @return {Object[]} some of chosen
 	 */
 	function videosCovered( chosen, listed ) {
-		var withThem = {},
-			onTheList = {},
-			stills = {};
+		var withThem = new Set(),
+			onTheList = new Set(),
+			stills = new Set();
 		chosen.forEach( function ( file ) {
 			var name = file.name || '';
 			if ( CONVERTED_VIDEO.test( name ) ) {
-				withThem[ stemOf( name ) ] = true;
+				withThem.add( stemOf( name ) );
 			}
 			if ( LIVE_PHOTO_STILL.test( name ) ) {
-				stills[ stemOf( name ) ] = true;
+				stills.add( stemOf( name ) );
 			}
 		} );
 		// A WebM already on the list is its conversion only if it has its
@@ -12924,7 +12957,9 @@
 		// kept quiet about the IMG_0001.MOV of the next.
 		( listed || [] ).forEach( function ( file ) {
 			if ( CONVERTED_VIDEO.test( file.name || '' ) ) {
-				onTheList[ stemOf( file.name ) + '|' + file.lastModified ] = true;
+				// Only these rows need their date, the last part of identity().
+				var when = file.identity ? Number( file.identity.split( '|' ).pop() ) : file.lastModified;
+				onTheList.add( stemOf( file.name ) + '|' + when );
 			}
 		} );
 		return chosen.filter( function ( file ) {
@@ -12939,13 +12974,13 @@
 				ext = name.slice( dot + 1 ).toLowerCase();
 			// The photograph is the file, and the video of a Live Photo is
 			// not wanted beside it.
-			if ( ext === 'mov' && stills[ stem ] ) {
+			if ( ext === 'mov' && stills.has( stem ) ) {
 				return true;
 			}
 			// A second clip of the same stem, clip.mov and clip.mp4, is told
 			// apart in a WebM's name as clip-mp4.webm.
 			return [ stem, stem + '-' + ext ].some( function ( twin ) {
-				return withThem[ twin ] || onTheList[ twin + '|' + file.lastModified ];
+				return withThem.has( twin ) || onTheList.has( twin + '|' + file.lastModified );
 			} );
 		} );
 	}
@@ -13020,8 +13055,11 @@
 				return Promise.all( list.map( function ( child ) {
 					return readDroppedEntry( child, depth - 1 );
 				} ) ).then( function ( groups ) {
+					// Repeated concat copied the whole folder again for each file.
 					groups.forEach( function ( group ) {
-						all = all.concat( group );
+						group.forEach( function ( file ) {
+							all.push( file );
+						} );
 					} );
 					return batch();
 				} );
@@ -13365,17 +13403,18 @@
 	 * needs the user gesture to still be warm, and a permission prompt awaited
 	 * first would have used it up.
 	 *
+	 * @param {Object} [target] The row whose magnifier was pressed
 	 * @return {Promise<number>} how many files were reconnected
 	 */
-	function findFilesInFolder() {
+	function findFilesInFolder( target ) {
 		var picked = folderPickingSupported() ? pickFolder() : pickFolderByInput();
 		return picked.then( function ( files ) {
-			var bound = bindFiles( files, false );
+			var bound = bindFiles( files, false, target );
 			mw.notify( bound ?
 				'Reconnected ' + plural( bound, 'file' ) + ' from that folder.' :
-				'Nothing in that folder matches the files still waiting. A file ' +
-					'is matched by its name, its size and its date, so a ' +
-					're-exported copy counts as a different file.',
+				'Nothing in that folder matches the waiting files by name, size and date. ' +
+					'If a row says its file changed, press its magnifier and choose ' +
+					'a folder with just one file of that name.',
 				{ type: bound ? 'success' : 'warn', autoHideSeconds: bound ? 'short' : 'long' } );
 			updateFolderBar();
 			refreshAllRows();
@@ -13450,7 +13489,7 @@
 	}
 
 	/** Attach bytes to jobs that are waiting for them, without adding new ones. */
-	function bindFiles( files, announce ) {
+	function bindFiles( files, announce, target ) {
 		var waiting = {},
 			// Only the files that were caught changing on disk. The size and
 			// the date are IN the identity, so the very change that lost the
@@ -13458,29 +13497,41 @@
 			// offered again, and the name is all that is left to match on.
 			// Matching on a name anywhere else would bind the DSC_0042.jpg from
 			// one memory card to the job holding the DSC_0042.jpg from another.
-			changed = {},
+			changed = Object.create( null ),
 			// Every file the list holds, bound, waiting or published, and the
 			// different files each name stands for among those offered here.
 			listed = {},
-			named = {};
+			named = Object.create( null );
 		jobs.forEach( function ( job ) {
 			listed[ job.identity ] = true;
 			if ( !blobs[ job.id ] && job.state !== STATES.DONE ) {
-				waiting[ job.identity ] = job;
-				if ( job.bytesChanged && !changed[ job.name ] ) {
-					changed[ job.name ] = job;
+				// A copy in a subfolder can have the same name, size and
+				// date. Keep one place for each row, as addFiles does.
+				var matches = waiting[ job.identity ] || ( waiting[ job.identity ] = [] );
+				if ( job === target ) {
+					matches.unshift( job );
+				} else {
+					matches.push( job );
+				}
+				if ( job.bytesChanged && ( !target || target.name !== job.name || target === job ) ) {
+					changed[ job.name ] = changed[ job.name ] || [];
+					changed[ job.name ].push( job );
 				}
 			}
 		} );
-		files.forEach( function ( file ) {
-			named[ file.name ] = named[ file.name ] || {};
-			named[ file.name ][ identity( file ) ] = true;
-		} );
+		if ( Object.keys( changed ).length ) {
+			files.forEach( function ( file ) {
+				if ( changed[ file.name ] ) {
+					named[ file.name ] = named[ file.name ] || new Set();
+					named[ file.name ].add( identity( file ) );
+				}
+			} );
+		}
 		var bound = 0;
 		files.forEach( function ( file ) {
 			var here = identity( file ),
-				job = waiting[ here ],
-				mend = changed[ file.name ];
+				job = waiting[ here ] && waiting[ here ].shift(),
+				candidates = changed[ file.name ];
 			// The name is taken only when it can mean nothing else. Found
 			// 2026-10-23. Reconnect reads every remembered folder and binds
 			// their files in one go, so an older folder holding another
@@ -13492,30 +13543,24 @@
 			// bound or published, was taken the same way, so one photograph
 			// went up under two names. Such a job is left waiting, and its row
 			// says why, since Reconnect would only read the same folders again.
-			if ( !job && mend && !blobs[ mend.id ] ) {
-				if ( !listed[ here ] && Object.keys( named[ file.name ] ).length === 1 ) {
-					job = mend;
-				} else if ( !mend.nameAmbiguous ) {
-					mend.nameAmbiguous = true;
-					saveJob( mend );
+			if ( !job && candidates ) {
+				delete changed[ file.name ];
+				// A unique file can still match two changed rows. Only
+				// the magnifier on a particular row tells those apart.
+				if ( !listed[ here ] && named[ file.name ].size === 1 && candidates.length === 1 ) {
+					job = candidates[ 0 ];
+				} else {
+					candidates.forEach( function ( mend ) {
+						if ( !blobs[ mend.id ] && !mend.nameAmbiguous ) {
+							mend.nameAmbiguous = true;
+							saveJob( mend );
+						}
+					} );
 				}
 			}
 			if ( job && !blobs[ job.id ] ) {
 				if ( job.identity === here ) {
-					blobs[ job.id ] = file;
-					keepBytes( job );    // a no-op unless the copy was dropped
-					ensureExif( [ job ] );
-					job.bytesLost = false;
-					// The same as adoptBytes() does with the refusal.
-					var forgot = forgetFileChanged( job );
-					if ( job.bytesChanged || forgot ) {
-						// Put back exactly as it was picked, which does happen:
-						// a file restored from a backup, or a copy overwritten
-						// and then written back.
-						job.bytesChanged = false;
-						job.nameAmbiguous = false;
-						saveJob( job );
-					}
+					bindSameFile( job, file );
 				} else {
 					// Bound to a file that is not byte for byte the one that was
 					// picked. Everything recorded about the old bytes goes with
@@ -13523,9 +13568,6 @@
 					adoptBytes( job, file );
 				}
 				bound++;
-				if ( rows[ job.id ] ) {
-					rows[ job.id ].refreshStatus();
-				}
 			}
 		} );
 		if ( bound ) {
@@ -13537,6 +13579,24 @@
 			pump();
 		}
 		return bound;
+	}
+
+	// A file restored from a backup can match its original identity exactly.
+	// Picking it again has to lift the same refusal as Reconnect does, while
+	// keeping its checkpoint and any unrelated warning from Commons.
+	function bindSameFile( job, file ) {
+		blobs[ job.id ] = file;
+		keepBytes( job );
+		ensureExif( [ job ] );
+		if ( forgetFileChanged( job ) || job.bytesLost || job.bytesChanged || job.nameAmbiguous ) {
+			job.bytesLost = false;
+			job.bytesChanged = false;
+			job.nameAmbiguous = false;
+			saveJob( job );
+		}
+		if ( rows[ job.id ] ) {
+			rows[ job.id ].refreshStatus();
+		}
 	}
 
 	/* ------------------------------------------------------------ sessions */
@@ -16330,7 +16390,9 @@
 			title: 'Find this file, and every other one still waiting, in a folder'
 		} );
 		this.locate.toggle( false );
-		this.locate.on( 'click', findFilesInFolder );
+		this.locate.on( 'click', function () {
+			findFilesInFolder( job );
+		} );
 
 		// Resume, on a paused file and nowhere else, as the one way out of the
 		// state the row is in. Pausing is in the menu below, see holdFiles().
@@ -17317,11 +17379,9 @@
 				// file of its name, or only one that another row already holds,
 				// so bindFiles() took none. Reconnect reads the same folders
 				// again, so the way out is a folder chosen by hand.
-				notes.push( 'This file changed on disk after it was picked, and ' +
-					'its name was not enough to find it, since more than one file ' +
-					'of that name was found or the one found belongs to another ' +
-					'row. Press the magnifier in this row and choose a folder that ' +
-					'holds this file and no other of that name' );
+				notes.push( 'This file changed on disk and another file or row shares ' +
+					'its name. Press the magnifier in this row and choose a folder ' +
+					'that contains only one file with that name.' );
 			} else if ( job.bytesChanged ) {
 				// Neither lost nor missing: the file is still where it was, and
 				// it is no longer the one the browser was handed. Saying "not
@@ -20692,17 +20752,33 @@
 			// by name, and nothing else is. Without it, choosing the folder
 			// again to rescue one changed photograph listed it a second time
 			// and left the stuck row exactly as stuck.
-			changed = {},
-			fresh = [];
+			changed = Object.create( null ),
+			fresh = [],
+			videos = null;
+
+		// Only the other videos of the same stem can affect a WebM name.
+		// Build the index on the first video, once for the whole selection.
+		function noteVideo( other ) {
+			var name = other.name;
+			if ( isVideoName( name ) ) {
+				var stem = stemOf( name ),
+					names = videos[ stem ] || ( videos[ stem ] = [] );
+				// Two different names already guarantee a clash for every
+				// later video of that stem, including a repeat of either one.
+				if ( names.length < 2 && names[ 0 ] !== name ) {
+					names.push( name );
+				}
+			}
+		}
 		jobs.forEach( function ( j ) {
 			// Every job of an identity, in the order of the list.
 			if ( !byIdentity[ j.identity ] ) {
 				byIdentity[ j.identity ] = [];
 			}
 			byIdentity[ j.identity ].push( j );
-			if ( j.bytesChanged && !blobs[ j.id ] && j.state !== STATES.DONE &&
-				!changed[ j.name ] ) {
-				changed[ j.name ] = j;
+			if ( j.bytesChanged && !blobs[ j.id ] && j.state !== STATES.DONE ) {
+				// Never guess which of two changed rows an export belongs to.
+				changed[ j.name ] = changed[ j.name ] === undefined ? j : null;
 			}
 		} );
 
@@ -20712,7 +20788,9 @@
 		// publishing and the other failing on the name.
 		var byPending = {};
 		Object.keys( pendingUndo ).forEach( function ( id ) {
-			byPending[ pendingUndo[ id ].job.identity ] = id;
+			var key = pendingUndo[ id ].job.identity;
+			byPending[ key ] = byPending[ key ] || [];
+			byPending[ key ].push( id );
 		} );
 
 		// A name is enough only when nothing else could be meant by it, as in
@@ -20726,14 +20804,18 @@
 		// a card new to the list brings back none, so that is what is asked.
 		// Anything else is added as a file of its own, and the changed row is
 		// left to its magnifier, where the user says which folder holds it.
-		var named = {},
+		var named = Object.create( null ),
 			known = false;
-		Array.prototype.forEach.call( fileList, function ( file ) {
-			var id = identity( file );
-			known = known || !!byIdentity[ id ];
-			named[ file.name ] = named[ file.name ] || {};
-			named[ file.name ][ id ] = true;
-		} );
+		if ( Object.keys( changed ).length ) {
+			Array.prototype.forEach.call( fileList, function ( file ) {
+				var id = identity( file );
+				known = known || !!byIdentity[ id ];
+				if ( changed[ file.name ] ) {
+					named[ file.name ] = named[ file.name ] || new Set();
+					named[ file.name ].add( id );
+				}
+			} );
+		}
 
 		// What this call has dealt with already, counted. Two entries in ONE
 		// selection that match each other really are two files, since a folder
@@ -20774,7 +20856,7 @@
 				job = listed[ nth ];
 			seenNow[ id ] = nth + 1;
 			if ( !listed.length && changed[ file.name ] && known && !byPending[ id ] &&
-				Object.keys( named[ file.name ] ).length === 1 ) {
+				named[ file.name ].size === 1 ) {
 				// The one case where a name is enough. This job's file was
 				// caught changing on disk, and the new size and date are what
 				// it is being offered under now. Taken once, so a folder
@@ -20793,22 +20875,21 @@
 			// straight back in drew the summary two thousand times over a list
 			// growing back from one, and the page stood still for seconds. The
 			// job is read from its entry, which putting it back takes away.
-			var pending = !listed.length && byPending[ id ] ?
-					pendingUndo[ byPending[ id ] ] : null,
+			var pendingId = !job && byPending[ id ] && byPending[ id ][ nth - listed.length ],
+				pending = pendingId && pendingUndo[ pendingId ],
 				back = false;
 			if ( pending ) {
 				restoringMany = true;
 				try {
-					back = restoreRemoved( byPending[ id ] );
+					back = restoreRemoved( pendingId );
 				} finally {
 					restoringMany = false;
 				}
 			}
 			if ( back ) {
-				blobs[ pending.job.id ] = file;
-				keepBytes( pending.job );
-				if ( rows[ pending.job.id ] ) {
-					rows[ pending.job.id ].refreshStatus();
+				bindSameFile( pending.job, file );
+				if ( videos ) {
+					noteVideo( pending.job );
 				}
 				restored++;
 				return;
@@ -20823,11 +20904,7 @@
 				return;
 			}
 			if ( job ) {
-				blobs[ job.id ] = file;       // re-bound after a reload
-				keepBytes( job );             // and not asked for a third time
-				if ( rows[ job.id ] ) {
-					rows[ job.id ].refreshStatus();
-				}
+				bindSameFile( job, file );
 				return;
 			}
 			// No Default preset once the read is over means the presets page
@@ -20887,19 +20964,25 @@
 			} else if ( isVideoName( file.name ) ) {
 				// Always WebM. The name is told apart from another video of
 				// the same stem already in the list, see convertedVideoName().
+				if ( !videos ) {
+					videos = Object.create( null );
+					jobs.forEach( noteVideo );
+				}
 				job.convert = { format: VIDEO_FORMAT, id: null, received: 0 };
 				job.meta.filename = sanitizeTitle( convertedVideoName( file.name,
-					jobs.map( function ( other ) {
-						return other.name;
-					} ) ) );
+					videos[ stemOf( file.name ) ] ) );
+				noteVideo( job );
 			}
 			blobs[ job.id ] = file;
 			jobs.push( job );
 			fresh.push( job );
 			saveJob( job );
 			keepBytes( job );
-			keepStorage();
 		} );
+		// Persistence is a permission for this origin, shared by every file.
+		if ( fresh.length ) {
+			keepStorage();
+		}
 		// Once every file is back, so that a pair binned together is seen
 		// whole, and before the summary counts what is held and the queue
 		// looks at the list, both of which follow below.
@@ -22253,7 +22336,9 @@
 			label: 'Find them in a folder'
 		} );
 		dlg.findButton.toggle( false );
-		dlg.findButton.on( 'click', findFilesInFolder );
+		dlg.findButton.on( 'click', function () {
+			findFilesInFolder();
+		} );
 
 		// Which folders are remembered, and a way to drop one. Without this the
 		// list is invisible state: the tool would go on asking permission for a
@@ -26744,6 +26829,7 @@
 			isVideoName: isVideoName,
 			isConvertibleName: isConvertibleName,
 			convertedVideoName: convertedVideoName,
+			stemOf: stemOf,
 			videosCovered: videosCovered,
 			VIDEO_ACCEPT: VIDEO_ACCEPT,
 			VIDEO_EXTENSIONS: VIDEO_EXTENSIONS,
