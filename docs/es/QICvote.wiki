@@ -40,11 +40,12 @@ Necesita:
 
 * Cuando alguien ya rechazó o comentó, el cuadro ofrece la opción '''Notify''' (avisar) con el nombre de la última persona que lo hizo. Está marcada al comentar o discutir, y sin marcar al promover o rechazar.
 * La persona se menciona en el resumen de edición y recibe una notificación de Commons, salvo que haya desactivado las menciones. Se avisa a cinco personas como máximo en cada guardado, y QICvote te dice a quién no se avisó.
-* '''Waiting for you''' (esperan tu respuesta) muestra solo tus nominaciones donde lo último es un comentario o un rechazo de otra persona, y las fotos que revisaste donde el nominador te respondió.
+* La campana de la barra ('''Waiting for you''', esperan tu respuesta) lleva el número de nominaciones que esperan una respuesta tuya. Púlsala para ver solo esas. Son tus nominaciones donde lo último es un comentario o un rechazo de otra persona, y las fotos que revisaste donde el nominador te respondió.
 
 === Otras opciones ===
 
-* '''Show Only''' muestra un solo tipo de nominación, y '''Hide descriptions''' oculta el texto del nominador.
+* Los demás iconos de la barra muestran un solo tipo de nominación, por revisar (el reloj), comentadas, promovidas, rechazadas o en discusión. El icono seleccionado aparece relleno, y otro clic vuelve a mostrar todo. Un tipo sin nominaciones no tiene icono.
+* El ojo tachado ('''Hide descriptions''') oculta el texto del nominador.
 * Los vídeos no tienen iconos. Para revisarlos hay que editar la lista.
 
 == Privacidad ==

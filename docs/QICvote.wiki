@@ -37,11 +37,12 @@ It needs:
 
 * When somebody has already declined or commented, the box has the option '''Notify''' with the name of the last person who did. It is selected when you comment or discuss, and not when you promote or decline.
 * The person is mentioned in the edit summary and receives a notification from Commons, unless they have turned off mentions. Five people at most are notified in each save, and QICvote tells you who was left out.
-* '''Waiting for you''' shows only your nominations where the last word is a comment or a decline by somebody else, and the pictures you reviewed where the nominator answered you.
+* The bell in the bar ('''Waiting for you''') has the number of nominations that wait for your answer. Click it to see only them. They are your nominations where the last word is a comment or a decline by somebody else, and the pictures you reviewed where the nominator answered you.
 
 === Other options ===
 
-* '''Show Only''' shows one kind of nomination, and '''Hide descriptions''' hides the text of the nominator.
+* The other icons in the bar show only one kind of nomination, to review (clock), commented, promoted, declined or in discussion. The selected icon is filled, and a second click shows everything again. A kind without nominations has no icon.
+* The crossed-out eye ('''Hide descriptions''') hides the text of the nominator.
 * Videos have no icons. Review them by editing the list.
 
 == Privacy ==

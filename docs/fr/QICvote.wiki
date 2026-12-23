@@ -40,11 +40,12 @@ Il faut :
 
 * Quand quelqu'un a déjà refusé ou commenté, la fenêtre propose l'option '''Notify''' (avertir) avec le nom de la dernière personne à l'avoir fait. Elle est cochée quand vous commentez ou discutez, et décochée quand vous promouvez ou refusez.
 * La personne est mentionnée dans le résumé de modification et reçoit une notification de Commons, sauf si elle a désactivé les mentions. Cinq personnes au plus sont averties à chaque enregistrement, et QICvote vous indique qui ne l'a pas été.
-* '''Waiting for you''' (en attente de votre réponse) montre seulement vos propositions dont le dernier message est un commentaire ou un refus de quelqu'un d'autre, et les images que vous avez évaluées quand la personne qui les propose vous a répondu.
+* La cloche de la barre ('''Waiting for you''', en attente de votre réponse) porte le nombre de propositions qui attendent une réponse de votre part. Cliquez dessus pour ne voir que celles-ci. Ce sont vos propositions dont le dernier message est un commentaire ou un refus de quelqu'un d'autre, et les images que vous avez évaluées quand la personne qui les propose vous a répondu.
 
 === Autres options ===
 
-* '''Show Only''' affiche un seul type de proposition, et '''Hide descriptions''' masque le texte de la personne qui propose l'image.
+* Les autres icônes de la barre affichent un seul type de proposition, à évaluer (l'horloge), commentées, promues, refusées ou en discussion. L'icône sélectionnée est remplie, et un second clic affiche de nouveau tout. Un type sans proposition n'a pas d'icône.
+* L'œil barré ('''Hide descriptions''') masque le texte de la personne qui propose l'image.
 * Les vidéos n'ont pas d'icônes. Pour les évaluer, modifiez la liste.
 
 == Confidentialité ==

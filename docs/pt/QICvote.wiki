@@ -40,11 +40,12 @@ Para desinstalar, apague a linha e recarregue a página.
 
 * Quando alguém já recusou ou comentou, a janela oferece a opção '''Notify''' (avisar) com o nome da última pessoa que fez isso. Ela vem marcada ao comentar ou discutir, e desmarcada ao promover ou recusar.
 * A pessoa é mencionada no resumo da edição e recebe uma notificação do Commons, a não ser que tenha desativado as menções. No máximo cinco pessoas são avisadas em cada gravação, e o QICvote diz quem não foi avisado.
-* '''Waiting for you''' (esperam a sua resposta) mostra só as suas indicações em que a última mensagem é um comentário ou uma recusa de outra pessoa, e as fotos que você avaliou em que quem indicou respondeu a você.
+* O sino da barra ('''Waiting for you''', esperam a sua resposta) traz o número de indicações que esperam uma resposta sua. Clique nele para ver só essas. São as suas indicações em que a última mensagem é um comentário ou uma recusa de outra pessoa, e as fotos que você avaliou em que quem indicou respondeu a você.
 
 === Outras opções ===
 
-* '''Show Only''' mostra um só tipo de indicação, e '''Hide descriptions''' esconde o texto de quem indicou.
+* Os outros ícones da barra mostram um só tipo de indicação, por avaliar (o relógio), comentadas, promovidas, recusadas ou em discussão. O ícone selecionado aparece preenchido, e outro clique volta a mostrar tudo. Um tipo sem indicações não tem ícone.
+* O olho riscado ('''Hide descriptions''') esconde o texto de quem indicou.
 * Os vídeos não têm ícones. Para avaliá-los é preciso editar a lista.
 
 == Privacidade ==
