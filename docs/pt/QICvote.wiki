@@ -4,7 +4,7 @@
  | name = QICvote
  | desc = Avaliar as candidatas a imagem de qualidade a partir da lista de candidatas
  | author = [[User:Wilfredor|Wilfredor]]
- | status = Substituído pelo gadget do site
+ | status = Ativo, com funções que o gadget do site não tem
  | browsers = Todos aqueles em que o Commons executa os próprios scripts
  | skins = Vector 2022, Vector 2010, MonoBook, Timeless e MinervaNeue
  | mainsource = User:Wilfredor/QICvote.js
@@ -12,9 +12,9 @@
 }}
 ''Esta página é uma tradução da [[User:Wilfredor/QICvote|documentação em inglês]], que é a versão de referência.''
 
-O '''QICvote''' acrescenta uma barra de avaliação a [[Commons:Quality images candidates/candidate list]]. Ao lado de cada candidata aparece um seletor promover / recusar / discutir, e a barra traz um filtro para mostrar só um tipo de indicação, uma opção para esconder as descrições e um único botão '''Confirm reviews''' (confirmar as avaliações), que grava todas as decisões numa só edição da lista.
+O '''QICvote''' coloca quatro ícones pequenos embaixo de cada foto de [[Commons:Quality images candidates/candidate list]] para promover, recusar, discutir ou comentar, e grava todas as suas avaliações numa só edição. Também mostra as indicações que esperam uma resposta sua e avisa a pessoa a quem você responde.
 
-A versão mantida deste script é o gadget do site [[MediaWiki:Gadget-QICvote.js]], que pode ser ativado nas [[Special:Preferences#mw-prefsection-gadgets|suas preferências de gadgets]], sem instalar nada. Esta página no espaço de usuário é uma cópia mais antiga, que já se afastou do gadget, e foi mantida para consulta. Prefira o gadget.
+O gadget do site [[MediaWiki:Gadget-QICvote.js]] faz a avaliação básica com um seletor embaixo de cada indicação, e pode ser ativado nas [[Special:Preferences#mw-prefsection-gadgets|suas preferências de gadgets]]. Use um ou outro, não os dois ao mesmo tempo.
 
 == Instalação ==
 
@@ -27,22 +27,40 @@ importScript('User:Wilfredor/QICvote.js');
 Para desinstalar, apague a linha e recarregue a página.
 
 É preciso:
-* O site para computador, com um dos temas em que foi testado em 5 de dezembro de 2026: Vector 2022, Vector 2010, MonoBook, Timeless ou MinervaNeue.
+* O site para computador, com um dos temas em que foi testado em 23 de dezembro de 2026: Vector 2022, Vector 2010, MonoBook, Timeless ou MinervaNeue.
+
+== Uso ==
+
+* '''Promote''' (promover, a marca de verificação) acrescenta "Good quality." com um clique se ninguém decidiu ainda sobre a foto. Outro clique desfaz. Fica desativado nas suas próprias indicações.
+* '''Decline''' (recusar, o xis), '''Discuss''' (discutir, a balança) e '''Comment''' (comentar, o balão) pedem o seu texto. Um comentário não muda o estado da indicação.
+* A sua avaliação aparece como pendente embaixo da indicação. Clique em outro ícone para mudá-la ou em '''Remove''' para retirá-la. Há uma só avaliação pendente por foto.
+* '''Confirm reviews''', na barra de baixo, grava todas. Antes disso nada é gravado, e o navegador pergunta se você sair da página com avaliações pendentes.
+
+=== Respostas ===
+
+* Quando alguém já recusou ou comentou, a janela oferece a opção '''Notify''' (avisar) com o nome da última pessoa que fez isso. Ela vem marcada ao comentar ou discutir, e desmarcada ao promover ou recusar.
+* A pessoa é mencionada no resumo da edição e recebe uma notificação do Commons, a não ser que tenha desativado as menções. No máximo cinco pessoas são avisadas em cada gravação, e o QICvote diz quem não foi avisado.
+* '''Waiting for you''' (esperam a sua resposta) mostra só as suas indicações em que a última mensagem é um comentário ou uma recusa de outra pessoa, e as fotos que você avaliou em que quem indicou respondeu a você.
+
+=== Outras opções ===
+
+* '''Show Only''' mostra um só tipo de indicação, e '''Hide descriptions''' esconde o texto de quem indicou.
+* Os vídeos não têm ícones. Para avaliá-los é preciso editar a lista.
 
 == Privacidade ==
 
 * Ele não pergunta nada a nenhum site que não seja da Wikimedia.
 * Ele não guarda nada no seu navegador.
-* '''Confirm reviews''' salva as suas avaliações em [[Commons:Quality images candidates/candidate list]], assinadas com o seu nome, onde qualquer pessoa pode lê-las.
+* '''Confirm reviews''' salva as suas avaliações em [[Commons:Quality images candidates/candidate list]], assinadas com o seu nome, onde qualquer pessoa pode lê-las. O nome da pessoa avisada fica no resumo da edição.
 
 == Relatar um problema ==
 
-Esta cópia só é alterada para corrigir os erros dela. Desde 5 de dezembro de 2026, ela acrescenta as suas avaliações à lista como ela está no momento de salvar, então não apaga mais o que outra pessoa salvou ali nesse meio-tempo, e avisa quais avaliações não pôde salvar porque a indicação já saiu da lista. Relate um problema do gadget em [[MediaWiki talk:Gadget-QICvote.js]].
+Relate um problema deste script em [[User talk:Wilfredor]]. O script acrescenta as suas avaliações à lista como ela está no momento de salvar, então não apaga o que outra pessoa salvou ali nesse meio-tempo. Se uma indicação já saiu da lista, ele avisa e mantém a sua avaliação pendente. Relate um problema do gadget em [[MediaWiki talk:Gadget-QICvote.js]].
 
-O código desta cópia só está em [[User:Wilfredor/QICvote.js]]. Esta página também está em inglês, espanhol e francês, e uma tradução para outro idioma é bem-vinda como subpágina com o código do idioma, como /de, que a barra no topo passa a mostrar.
+O código está em [[User:Wilfredor/QICvote.js]]. Esta página também está em inglês, espanhol e francês, e uma tradução para outro idioma é bem-vinda como subpágina com o código do idioma, como /de, que a barra no topo passa a mostrar.
 
 == Ver também ==
 
-* [[MediaWiki:Gadget-QICvote.js]], a versão mantida
+* [[MediaWiki:Gadget-QICvote.js]], o gadget do site
 * [[Help:Gadget-QICvote]], a página de ajuda dele
 * [[Commons:Quality images candidates]]

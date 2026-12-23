@@ -3,15 +3,15 @@
  | name = QICvote
  | desc = Review Quality image candidates from the candidate list
  | author = [[User:Wilfredor|Wilfredor]]
- | status = Superseded by the site gadget
+ | status = Active, with functions the site gadget does not have
  | browsers = All those in which Commons runs its own scripts
  | skins = Vector 2022, Vector legacy, MonoBook, Timeless and MinervaNeue
  | mainsource = User:Wilfredor/QICvote.js
  | source = [[User:Wilfredor/QICvote.js]]
 }}
-'''QICvote''' adds a review bar to [[Commons:Quality images candidates/candidate list]], with a promote / decline / discuss selector next to each candidate, a filter to show only one class of nomination, a toggle to hide the descriptions, and a single '''Confirm reviews''' button that writes every decision in one edit of the list.
+'''QICvote''' puts four small icons under each picture of [[Commons:Quality images candidates/candidate list]] to promote, decline, discuss or comment, and saves all your reviews in one edit. It also shows the nominations that wait for an answer from you, and notifies the person you reply to.
 
-The maintained version of this script is the site gadget [[MediaWiki:Gadget-QICvote.js]], which can be enabled from [[Special:Preferences#mw-prefsection-gadgets|your gadget preferences]], no installation needed. This user-space page is an older, divergent copy kept for reference; prefer the gadget.
+The site gadget [[MediaWiki:Gadget-QICvote.js]] does the basic review with a selector under each nomination, and can be enabled from [[Special:Preferences#mw-prefsection-gadgets|your gadget preferences]]. Use one or the other, not both at the same time.
 
 == Installation ==
 
@@ -24,23 +24,41 @@ importScript('User:Wilfredor/QICvote.js');
 To uninstall it, remove the line and reload the page.
 
 It needs:
-* The desktop site, in one of the skins it was tried in on 5 December 2026: Vector 2022, Vector legacy, MonoBook, Timeless or MinervaNeue.
+* The desktop site, in one of the skins it was tried in on 23 December 2026: Vector 2022, Vector legacy, MonoBook, Timeless or MinervaNeue.
+
+== Use ==
+
+* '''Promote''' (check mark) adds "Good quality." with one click when nobody has decided on the picture yet. A second click takes it back. It is disabled on your own nominations.
+* '''Decline''' (cross), '''Discuss''' (scales) and '''Comment''' (speech bubble) ask for your text. A comment does not change the status of the nomination.
+* Your review appears under the nomination as pending. Click another icon to change it, or '''Remove''' to take it back. There is one pending review per picture.
+* '''Confirm reviews''', in the bar at the bottom, saves them all. Nothing is saved before that, and your browser asks before you leave the page with pending reviews.
+
+=== Replies ===
+
+* When somebody has already declined or commented, the box has the option '''Notify''' with the name of the last person who did. It is selected when you comment or discuss, and not when you promote or decline.
+* The person is mentioned in the edit summary and receives a notification from Commons, unless they have turned off mentions. Five people at most are notified in each save, and QICvote tells you who was left out.
+* '''Waiting for you''' shows only your nominations where the last word is a comment or a decline by somebody else, and the pictures you reviewed where the nominator answered you.
+
+=== Other options ===
+
+* '''Show Only''' shows one kind of nomination, and '''Hide descriptions''' hides the text of the nominator.
+* Videos have no icons. Review them by editing the list.
 
 == Privacy ==
 
 * It asks no site but Wikimedia's.
 * It keeps nothing in your browser.
-* '''Confirm reviews''' saves your reviews on [[Commons:Quality images candidates/candidate list]], signed with your name, where anyone can read them.
+* '''Confirm reviews''' saves your reviews on [[Commons:Quality images candidates/candidate list]], signed with your name, where anyone can read them. The name of the person you notify is in the edit summary.
 
 == Reporting problems ==
 
-This copy is changed only to fix its errors. Since 5 December 2026 it adds your reviews to the list as it is at the moment of saving, so it no longer overwrites what somebody saved there in between, and it tells you which reviews it could not save because their nomination has left the list. Report a problem with the gadget on [[MediaWiki talk:Gadget-QICvote.js]].
+Report a problem with this script on [[User talk:Wilfredor]]. It adds your reviews to the list as it is at the moment of saving, so it does not overwrite what somebody saved there in between. If a nomination has left the list, it tells you and keeps your review pending. Report a problem with the gadget on [[MediaWiki talk:Gadget-QICvote.js]].
 
-The code of this copy is only on [[User:Wilfredor/QICvote.js]]. This page is also in Spanish, French and Portuguese, and a translation into another language is welcome as a subpage named after the language's code, such as /de, which the bar at the top then lists.
+The code is on [[User:Wilfredor/QICvote.js]]. This page is also in Spanish, French and Portuguese, and a translation into another language is welcome as a subpage named after the language's code, such as /de, which the bar at the top then lists.
 
 == See also ==
 
-* [[MediaWiki:Gadget-QICvote.js]], the maintained version
+* [[MediaWiki:Gadget-QICvote.js]], the site gadget
 * [[Help:Gadget-QICvote]], its help page
 * [[Commons:Quality images candidates]]
 

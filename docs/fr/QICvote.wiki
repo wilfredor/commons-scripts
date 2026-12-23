@@ -4,7 +4,7 @@
  | name = QICvote
  | desc = Évaluer les candidates aux images de qualité depuis la liste des candidates
  | author = [[User:Wilfredor|Wilfredor]]
- | status = Remplacé par le gadget du site
+ | status = Actif, avec des fonctions que le gadget du site n'a pas
  | browsers = Tous ceux dans lesquels Commons exécute ses propres scripts
  | skins = Vector 2022, Vector 2010, MonoBook, Timeless et MinervaNeue
  | mainsource = User:Wilfredor/QICvote.js
@@ -12,9 +12,9 @@
 }}
 ''Cette page est une traduction de [[User:Wilfredor/QICvote|la documentation en anglais]], qui fait référence.''
 
-'''QICvote''' ajoute une barre d'évaluation à [[Commons:Quality images candidates/candidate list]]. Elle comprend, à côté de chaque candidate, un sélecteur promouvoir / refuser / discuter, un filtre pour n'afficher qu'un type de proposition, un bouton pour masquer les descriptions, et un unique bouton '''Confirm reviews''' (confirmer les évaluations) qui enregistre toutes les décisions en une seule modification de la liste.
+'''QICvote''' place quatre petites icônes sous chaque image de [[Commons:Quality images candidates/candidate list]] pour promouvoir, refuser, discuter ou commenter, et enregistre toutes vos évaluations en une seule modification. Il montre aussi les propositions qui attendent une réponse de votre part et avertit la personne à qui vous répondez.
 
-La version maintenue de ce script est le gadget du site [[MediaWiki:Gadget-QICvote.js]], que vous pouvez activer dans [[Special:Preferences#mw-prefsection-gadgets|l'onglet Gadgets de vos préférences]], sans rien installer. Cette page de l'espace utilisateur est une copie plus ancienne et divergente, conservée pour référence. Utilisez plutôt le gadget.
+Le gadget du site [[MediaWiki:Gadget-QICvote.js]] permet l'évaluation de base avec un sélecteur sous chaque proposition, et s'active dans [[Special:Preferences#mw-prefsection-gadgets|l'onglet Gadgets de vos préférences]]. Utilisez l'un ou l'autre, pas les deux en même temps.
 
 == Installation ==
 
@@ -27,22 +27,40 @@ importScript('User:Wilfredor/QICvote.js');
 Pour le désinstaller, supprimez la ligne et rechargez la page.
 
 Il faut :
-* Le site pour ordinateur, avec l'un des habillages avec lesquels il a été essayé le 5 décembre 2026 : Vector 2022, Vector 2010, MonoBook, Timeless ou MinervaNeue.
+* Le site pour ordinateur, avec l'un des habillages avec lesquels il a été essayé le 23 décembre 2026 : Vector 2022, Vector 2010, MonoBook, Timeless ou MinervaNeue.
+
+== Utilisation ==
+
+* '''Promote''' (promouvoir, la coche) ajoute « Good quality. » en un clic si personne ne s'est encore prononcé sur l'image. Un second clic l'annule. Il est désactivé sur vos propres propositions.
+* '''Decline''' (refuser, la croix), '''Discuss''' (discuter, la balance) et '''Comment''' (commenter, la bulle) vous demandent votre texte. Un commentaire ne change pas l'état de la proposition.
+* Votre évaluation apparaît en attente sous la proposition. Cliquez sur une autre icône pour la changer, ou sur '''Remove''' pour la retirer. Il y a une seule évaluation en attente par image.
+* '''Confirm reviews''', dans la barre du bas, les enregistre toutes. Rien n'est enregistré avant, et votre navigateur vous demande confirmation si vous quittez la page avec des évaluations en attente.
+
+=== Réponses ===
+
+* Quand quelqu'un a déjà refusé ou commenté, la fenêtre propose l'option '''Notify''' (avertir) avec le nom de la dernière personne à l'avoir fait. Elle est cochée quand vous commentez ou discutez, et décochée quand vous promouvez ou refusez.
+* La personne est mentionnée dans le résumé de modification et reçoit une notification de Commons, sauf si elle a désactivé les mentions. Cinq personnes au plus sont averties à chaque enregistrement, et QICvote vous indique qui ne l'a pas été.
+* '''Waiting for you''' (en attente de votre réponse) montre seulement vos propositions dont le dernier message est un commentaire ou un refus de quelqu'un d'autre, et les images que vous avez évaluées quand la personne qui les propose vous a répondu.
+
+=== Autres options ===
+
+* '''Show Only''' affiche un seul type de proposition, et '''Hide descriptions''' masque le texte de la personne qui propose l'image.
+* Les vidéos n'ont pas d'icônes. Pour les évaluer, modifiez la liste.
 
 == Confidentialité ==
 
 * Il n'interroge aucun site en dehors de ceux de Wikimedia.
 * Il ne garde rien dans votre navigateur.
-* '''Confirm reviews''' enregistre vos évaluations sur [[Commons:Quality images candidates/candidate list]], signées de votre nom, où tout le monde peut les lire.
+* '''Confirm reviews''' enregistre vos évaluations sur [[Commons:Quality images candidates/candidate list]], signées de votre nom, où tout le monde peut les lire. Le nom de la personne avertie figure dans le résumé de modification.
 
 == Signaler un problème ==
 
-Cette copie n'est modifiée que pour corriger ses erreurs. Depuis le 5 décembre 2026, elle ajoute vos évaluations à la liste telle qu'elle est au moment de l'enregistrement, elle n'efface donc plus ce que quelqu'un y a enregistré entre-temps, et elle vous indique les évaluations qu'elle n'a pas pu enregistrer parce que leur proposition a quitté la liste. Signalez un problème du gadget sur [[MediaWiki talk:Gadget-QICvote.js]].
+Signalez un problème de ce script sur [[User talk:Wilfredor]]. Le script ajoute vos évaluations à la liste telle qu'elle est au moment de l'enregistrement, il n'efface donc pas ce que quelqu'un y a enregistré entre-temps. Si une proposition a quitté la liste, il vous le dit et garde votre évaluation en attente. Signalez un problème du gadget sur [[MediaWiki talk:Gadget-QICvote.js]].
 
-Le code de cette copie n'est que sur [[User:Wilfredor/QICvote.js]]. Cette page existe aussi en anglais, en espagnol et en portugais, et une traduction dans une autre langue est la bienvenue, en sous-page nommée d'après le code de la langue, comme /de, que la barre du haut affiche alors.
+Le code est sur [[User:Wilfredor/QICvote.js]]. Cette page existe aussi en anglais, en espagnol et en portugais, et une traduction dans une autre langue est la bienvenue, en sous-page nommée d'après le code de la langue, comme /de, que la barre du haut affiche alors.
 
 == Voir aussi ==
 
-* [[MediaWiki:Gadget-QICvote.js]], la version maintenue
+* [[MediaWiki:Gadget-QICvote.js]], le gadget du site
 * [[Help:Gadget-QICvote]], sa page d'aide
 * [[Commons:Quality images candidates]]
