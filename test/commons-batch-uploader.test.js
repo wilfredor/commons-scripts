@@ -117,6 +117,20 @@ t( 'the file widget of OOUI keeps a raw file whatever MIME type the browser gave
 	var widget = { filterFiles: ooFilter };
 	assert.strictEqual( lib.keepRawFiles( widget ), widget );
 	assert.deepStrictEqual( widget.filterFiles( [ jpg, nef, zip, cr3, xmp ] ), [ jpg, nef, cr3 ] );
+	// OOUI asks during dragover too, before Edge exposes any names. Returning
+	// no items at this point sets dropEffect to 'none' and there is no drop.
+	var preview = { kind: 'file', type: 'application/octet-stream' };
+	assert.deepStrictEqual( widget.filterFiles( [ preview ] ), [ preview ] );
+	assert.deepStrictEqual( widget.filterFiles( [ { kind: 'string', type: 'text/plain' } ] ), [] );
+	// Chromium can give each access to items[0] its own wrapper. Use an
+	// array-like list, as OOUI does, so two passes cannot rely on identity.
+	var reads = 0, items = { length: 1 };
+	Object.defineProperty( items, '0', { get: function () {
+		reads++;
+		return { kind: 'file', type: 'image/jpeg' };
+	} } );
+	assert.strictEqual( widget.filterFiles( items ).length, 1 );
+	assert.strictEqual( reads, 1 );
 	// An OOUI without filterFiles is left alone.
 	var bare = {};
 	assert.strictEqual( lib.keepRawFiles( bare ), bare );
@@ -15979,19 +15993,33 @@ ta( 'a Make default pressed while another is being saved does nothing, on the ca
 		} );
 	} );
 
-t( 'files dropped anywhere in the workspace are taken, not opened', function () {
+ta( 'files dropped anywhere in the workspace are taken, not opened', function () {
 	// The dragover handler tells the browser a drop is allowed across the whole
 	// panel. Anything not claimed on drop is then handled by the browser, which
 	// navigates to the file, closing the workspace and aborting the uploads.
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' );
-	var fn = source.slice( source.indexOf( 'function onFolderDrop' ),
-		source.indexOf( '// The way back that needs nothing to have been remembered' ) );
-	assert.ok( /insidePicker[\s\S]{0,400}event\.preventDefault\(\)/.test( fn ),
-		'a plain-file drop outside the picker must be claimed' );
-	assert.ok( /addFiles\( dropped \)/.test( fn ) );
 	assert.ok( /dropEffect = 'copy'/.test( source ),
 		'and the drag must say so while it is happening' );
+	return Promise.all( [ false, true ].map( function ( inside ) {
+		var state = { insidePicker: inside, siteinfo: [ COMMONS_TYPES ] },
+			h = folderHarness( state ),
+			event = dropEvent( [], [ fakeFile( 'edge.jpg', 3 ) ] ),
+			calls = [];
+		if ( inside ) {
+			delete event.dataTransfer.items;
+		}
+		event.preventDefault = function () { calls.push( 'cancel' ); };
+		event.stopPropagation = function () { calls.push( 'stop' ); };
+		h.onFolderDrop( event );
+		event.dataTransfer.files.length = 0;
+		assert.deepStrictEqual( calls, [ 'cancel', 'stop' ] );
+		return eventually( function () {
+			return state.added.length;
+		}, 'the files-only drop' ).then( function () {
+			assert.deepStrictEqual( state.added[ 0 ].names, [ 'edge.jpg' ] );
+		} );
+	} ) );
 } );
 
 t( 'a new version of your own file is not mistaken for this upload landing',
@@ -22163,6 +22191,69 @@ t( 'a file picked or dropped is remembered, not just its bytes', function () {
 		'the prompt covers every handle, so one refusal answers for all of them' );
 	assert.ok( /if \( !ask \)/.test( resume ),
 		'start-up may look, but only a click may ask' );
+} );
+
+ta( 'a drop survives missing or refused handles for individual files in Edge', function () {
+	var files = [ 'null.jpg', 'good.jpg', 'denied.jpg', 'read.jpg', 'throw.jpg', 'plain.jpg' ]
+			.map( function ( name, i ) { return fakeFile( name, i + 1 ); } ),
+		state = { insidePicker: true, siteinfo: [ COMMONS_TYPES ] },
+		h = folderHarness( state ),
+		items = files.map( function ( file ) { return dropItem( fakeFileHandle( file ) ); } ),
+		unreadable = fakeFileHandle( files[ 3 ] );
+	items[ 0 ].getAsFileSystemHandle = function () { return Promise.resolve( null ); };
+	items[ 2 ].getAsFileSystemHandle = function () { return Promise.reject( new Error( 'denied' ) ); };
+	unreadable.getFile = function () { return Promise.reject( new Error( 'unreadable' ) ); };
+	items[ 3 ] = dropItem( unreadable );
+	items[ 4 ].getAsFileSystemHandle = function () { throw new Error( 'SecurityError' ); };
+	items[ 5 ] = { kind: 'file', webkitGetAsEntry: function () { throw new Error( 'denied' ); } };
+	items.unshift( { kind: 'string', type: 'text/plain' } );
+	var expected = files.map( function ( file ) { return file.name; } );
+	h.onFolderDrop( dropEvent( items, files ) );
+	// The data transfer is protected again as soon as the listener returns.
+	files.length = items.length = 0;
+	return eventually( function () {
+		return state.added.length || state.notices.length;
+	}, 'the entire drop' ).then( function () {
+		assert.deepStrictEqual( state.notices, [] );
+		assert.deepStrictEqual( state.added, [ { names: expected, handles: [ 'good.jpg|2|1' ] } ] );
+	} );
+} );
+
+ta( 'a folder with no handle uses its entry, never the empty file bearing its name', function () {
+	var state = { insidePicker: true, siteinfo: [ COMMONS_TYPES ] },
+		h = folderHarness( state ),
+		child = fakeFile( 'child.jpg', 5 ),
+		loose = fakeFile( 'loose.jpg', 6 ),
+		batch = [ { isFile: true, file: function ( ok ) { ok( child ); } } ],
+		folder = { isDirectory: true, createReader: function () {
+			return { readEntries: function ( ok ) { ok( batch.splice( 0 ) ); } };
+		} },
+		items = [ { kind: 'file', webkitGetAsEntry: function () { return folder; },
+			getAsFileSystemHandle: function () { return Promise.resolve( null ); } },
+			{ kind: 'file', getAsFile: function () { return loose; } } ];
+	h.onFolderDrop( dropEvent( items, [ fakeFile( 'folder.jpg', 0 ) ] ) );
+	loose = null;
+	return eventually( function () {
+		return state.added.length || state.notices.length;
+	}, 'the folder and its neighbour' ).then( function () {
+		assert.deepStrictEqual( state.added[ 0 ].names, [ 'child.jpg', 'loose.jpg' ] );
+	} );
+} );
+
+ta( 'a refused drop explains how to recover and unsupported files stay out', function () {
+	return Promise.all( [ [ [], 'could not be read' ],
+		[ [ fakeFile( 'info.xmp', 3 ) ], 'does not take that kind of file' ] ].map( function ( pair ) {
+		var state = { siteinfo: [ COMMONS_TYPES ] },
+			h = folderHarness( state );
+		h.onFolderDrop( dropEvent( [ { kind: 'file' } ], pair[ 0 ] ) );
+		return eventually( function () {
+			return state.notices.length;
+		}, 'the refusal' ).then( function () {
+			assert.deepStrictEqual( state.added, [] );
+			assert.strictEqual( state.notices.length, 1 );
+			assert.ok( state.notices[ 0 ].text.indexOf( pair[ 1 ] ) !== -1 );
+		} );
+	} ) );
 } );
 
 ta( 'a file dropped together with a folder is remembered as one dropped alone is',
@@ -30932,9 +31023,9 @@ t( 'the videos left out are no longer announced, and nothing else calls the old 
 	assert.strictEqual( source.indexOf( 'tellVideosLeftOut' ), -1 );
 	assert.strictEqual( source.indexOf( 'videosLeftOut' ), -1 );
 	assert.ok( !/left out, since Commons takes video/.test( source ) );
-	// Every way in still says it when nothing was kept.
+	// The handle picker and the shared path for the widget and drops.
 	assert.strictEqual( ( source.match( /mw\.notify\( 'Commons does not take that kind of file\.'/g ) ||
-		[] ).length, 4 );
+		[] ).length, 2 );
 	assert.ok( source.indexOf( "mw.notify( 'Nothing in those folders can be uploaded here.'" ) !== -1 );
 } );
 
@@ -32371,6 +32462,7 @@ t( 'what the converter answers is told as a code the queue already understands',
 t( 'every converter code has words of its own, and the wiki\'s are not used for it', function () {
 	var text = lib.uploadErrorText( 'converternotconnected', { error: { info: '' } } );
 	assert.ok( /not connected/.test( text ) && /Connect/.test( text ) && !/Commons/.test( text ), text );
+	assert.ok( /WebM/.test( text ), 'an alternative if Wikimedia cannot authorize the converter' );
 	assert.ok( /could not read this camera raw file: bad magic/.test(
 		lib.uploadErrorText( 'converter-badraw', { error: { info: 'bad magic' } } ) ) );
 	assert.ok( /larger than the converter takes \(1 GiB for a camera raw file, 4 GiB for a video\)/.test(
@@ -33732,27 +33824,27 @@ t( 'a template goes into Other information on a line of its own, once', function
 		'see ' + snippet + ' too', 'or inside other words' );
 } );
 
-t( 'the buttons are on every file, open Other information, and change it as typing does', function () {
+t( 'template buttons change Other information through the field once per template', function () {
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
 		add = source.slice( source.indexOf( 'Row.prototype.addTemplate = function' ),
-			source.indexOf( 'Row.prototype.addCategory = function' ) );
-	assert.ok( /if \( !this\.moreOpen \) \{\s+this\.setMoreOpen\( true \);/.test( add ),
-		'folded under More fields, the press unfolds it' );
-	assert.ok( /this\.fExtra\.setValue\( next \)/.test( add ) && /withTemplateLine\( this\.fExtra\.getValue\(\), snippet \)/.test( add ),
-		'through the field, whose change saves the file' );
+			source.indexOf( 'Row.prototype.addCategory = function' ) ),
+		Row = function () {},
+		row = new Row(),
+		values = [ 'Existing text' ];
+	new Function( 'Row', 'withTemplateLine', add )( Row, lib.withTemplateLine );
+	row.fExtra = {
+		getValue: function () { return values[ values.length - 1 ]; },
+		setValue: function ( value ) { values.push( value ); }
+	};
+	row.addTemplate( '{{Panorama}}' );
+	row.addTemplate( '{{Panorama}}' );
+	assert.deepStrictEqual( values, [ 'Existing text', 'Existing text\n{{Panorama}}' ] );
 	var draw = source.slice( source.indexOf( 'Row.prototype.renderTemplateButtons' ),
 		source.indexOf( 'Row.prototype.addTemplate' ) );
 	assert.ok( /this\.tplField\.toggle\( list\.length > 0 \)/.test( draw ) && /templateButtonLabel\( snippet \)/.test( draw ),
 		'none, no strip; each one labelled with the template' );
 	assert.ok( /if \( this\.tplDrawn === key \)/.test( draw ), 'drawn again only when the list changed' );
-	var form = source.slice( source.indexOf( 'this.fieldset = new OO.ui.FieldsetLayout' ),
-		source.indexOf( 'this.moreFields = new OO.ui.FieldsetLayout' ) );
-	assert.ok( /this\.depictsField,\s+this\.tplField,/.test( form ), 'in the part of the form that is never folded' );
-	var more = source.slice( source.indexOf( 'this.moreFields = new OO.ui.FieldsetLayout' ),
-		source.indexOf( 'this.paramFields = new' ) );
-	assert.ok( !/tplField/.test( more ) && /label: 'Other information'/.test( more ),
-		'and Other information stays where it was' );
 	var apply = source.slice( source.indexOf( 'Row.prototype.applyVisibility = function' ),
 		source.indexOf( 'Row.prototype.refreshPresetTag' ) );
 	assert.ok( /this\.renderTemplateButtons\(\);/.test( apply ), 'a change in Settings reaches the open rows' );
@@ -33910,23 +34002,29 @@ t( 'a second Copy while the panel is still open puts back the first set of ticks
 	assert.deepStrictEqual( ticks, { a: true, b: false, c: true } );
 } );
 
-t( 'the Templates field is made before the fieldset that lists it', function () {
+t( 'template buttons are immediately above Other information in More fields', function () {
 	// Found by a verifier on 20 December 2026. It was listed about thirty
 	// lines before it was made, so building any form threw on the undefined.
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-batch-uploader.js' ), 'utf8' ),
-		made = source.indexOf( 'this.tplField = new OO.ui.FieldLayout(' ),
-		listed = source.indexOf( 'this.depictsField,\n\t\t\t\tthis.tplField,' ),
-		set = source.indexOf( 'this.fieldset = new OO.ui.FieldsetLayout(' );
-	assert.ok( made !== -1 && listed !== -1 && set !== -1 );
-	assert.ok( made < set && made < listed, 'made first' );
-	// Every field the fieldset lists is assigned before the fieldset line.
-	var list = source.slice( set, source.indexOf( '] }', set ) || set + 2000 ),
-		names = list.match( /this\.\w+Field\b/g ) || [];
-	names.forEach( function ( name ) {
+		start = source.indexOf( 'this.fieldset = new OO.ui.FieldsetLayout(' ),
+		layout = source.slice( start, source.indexOf( 'this.paramFields = new OO.ui.FieldsetLayout(' ) ),
+		row = { fExtra: {} };
+	// Give every field already made at the point of use its own stand-in.
+	layout.match( /this\.\w+Field\b/g ).forEach( function ( name ) {
 		var at = source.indexOf( name + ' = ' );
-		assert.ok( at !== -1 && at < set, name + ' is made before the fieldset' );
+		assert.ok( at !== -1 && at < start + layout.indexOf( name ), name + ' is made before use' );
+		row[ name.slice( 5 ) ] = {};
 	} );
+	new Function( 'OO', 'spec2', layout ).call( row, { ui: {
+		FieldsetLayout: function ( config ) { this.items = config.items; },
+		FieldLayout: function ( widget ) { this.widget = widget; }
+	} }, { labels: {} } );
+	assert.ok( row.tplField && !row.fieldset.items.includes( row.tplField ) );
+	var more = row.moreFields.items,
+		extra = more.findIndex( function ( field ) { return field.widget === row.fExtra; } );
+	assert.ok( extra > 0 );
+	assert.strictEqual( more[ extra - 1 ], row.tplField );
 } );
 
 t( 'the question before publishing is pinned under the bar and has a name for a screen reader', function () {

@@ -9424,12 +9424,11 @@
 				'IMG_1234.jpg) or a screenshot name. Rename the file to describe ' +
 				'what it shows, then press Retry.';
 		}
-		// The converter for camera raw files, not Commons.
+		// The converter for camera raw files and videos.
 		if ( code === 'converternotconnected' ) {
-			return 'This file goes through the converter, which is not ' +
-				'connected to your account in this browser. Press Connect here or ' +
-				'in the settings, allow it in the window that opens, and the file ' +
-				'goes by itself.';
+			return 'The converter is not connected to your account in this browser. ' +
+				'Press Connect and allow access to resume. If sign-in is unavailable, ' +
+				'you can add a WebM video or a developed photo directly.';
 		}
 		if ( code === 'converter-badraw' ) {
 			return 'The converter could not read this camera raw file' +
@@ -12793,9 +12792,16 @@
 			return widget;
 		}
 		widget.filterFiles = function ( files ) {
-			var kept = own.call( this, files ) || [];
-			return Array.prototype.filter.call( files || [], function ( file ) {
-				return kept.indexOf( file ) !== -1 ||
+			// In Chromium two reads of the same DataTransferItemList slot
+			// can return different objects. Comparing across reads rejected
+			// even JPEGs during dragover, so the browser never fired drop.
+			var list = Array.prototype.slice.call( files || [] ),
+				kept = new Set( own.call( this, list ) || [] );
+			return list.filter( function ( file ) {
+				// During dragover OOUI passes DataTransferItems without names.
+				// Rejecting one by MIME now can prevent the drop altogether.
+				return ( file && file.kind === 'file' && !file.name ) ||
+					kept.has( file ) ||
 					isConvertibleName( String( file && file.name || '' ) );
 			} );
 		};
@@ -18762,12 +18768,7 @@
 		this.depictsField = new OO.ui.FieldLayout( this.fDepicts, {
 			label: 'Depicts', align: 'top', classes: [ 'cbu-wide' ] } );
 
-		// One button for each template of the user's list, which add it to
-		// Other information. Suggested by RoyZuo on the talk page, 20 December
-		// 2026, who adds {{Personality rights}} to the photographs of people.
-		// Here and not beside the field: that field is behind More fields,
-		// which most files never open, and a button beside it would be behind
-		// it too. The button opens it, see addTemplate().
+		// Keep the user's template buttons directly above the field they edit.
 		this.$tplButtons = $( '<div>' ).addClass( 'cbu-cats-used cbu-tpl-buttons' );
 		this.tplDrawn = null;
 		this.tplField = new OO.ui.FieldLayout( new OO.ui.Widget( {
@@ -18788,7 +18789,6 @@
 				this.catsField,
 				// Under the categories, whose subjects it suggests.
 				this.depictsField,
-				this.tplField,
 				this.dateField,
 				// Keep the licence visible. It cannot be taken back once the file
 				// is published.
@@ -18807,6 +18807,7 @@
 				new OO.ui.FieldLayout( this.fAuthor, {
 					label: spec2.labels.author, align: 'top' } ),
 				this.locationField,
+				this.tplField,
 				new OO.ui.FieldLayout( this.fExtra, {
 					label: 'Other information', align: 'top' } )
 			]
@@ -19338,17 +19339,12 @@
 	/**
 	 * Put a template into this file's Other information, on a line of its own.
 	 *
-	 * The field is opened, folded away or not, so that what the press did is
-	 * on screen, and nothing is added a second time. The write is the field's
-	 * own change, which saves the file and wakes the queue as typing does.
+	 * The field's own change saves the file and wakes the queue as typing does.
 	 *
 	 * @param {string} snippet
 	 */
 	Row.prototype.addTemplate = function ( snippet ) {
 		var next = withTemplateLine( this.fExtra.getValue(), snippet );
-		if ( !this.moreOpen ) {
-			this.setMoreOpen( true );
-		}
 		if ( next !== this.fExtra.getValue() ) {
 			this.fExtra.setValue( next );
 		}
@@ -22100,32 +22096,34 @@
 		}
 		dlg.picker.on( 'change', function ( files ) {
 			if ( files && files.length ) {
-				// Through the same filter as every other way in. Found
-				// 2026-10-16. This is the picker in Firefox and Safari, and
-				// everything in a camera folder chosen through it kept the raw
-				// files and the videos, which the widget's own list of types
-				// lets by. A file a row already stands for is taken whatever
-				// it is, so choosing the files again after a reload binds
-				// every one.
 				var chosen = Array.prototype.slice.call( files );
 				dlg.picker.setValue( [] );
-				uploadableWhenKnown( chosen ).then( function ( ok ) {
-					var listed = {};
-					jobs.forEach( function ( job ) {
-						listed[ job.identity ] = true;
-					} );
-					var taken = chosen.filter( function ( file ) {
-						return listed[ identity( file ) ] || ok.indexOf( file ) !== -1;
-					} );
-					if ( taken.length ) {
-						addFiles( taken );
-					} else {
-						mw.notify( 'Commons does not take that kind of file.',
-							{ type: 'warn', autoHideSeconds: 'long' } );
-					}
-				} );
+				addChosen( chosen, false );
 			}
 		} );
+
+		// Picks and drops share the wiki's filter. A file that already has a
+		// row can still be chosen again to rebind it after a reload.
+		function addChosen( chosen, folders ) {
+			uploadableWhenKnown( chosen ).then( function ( ok ) {
+				var listed = {}, accepted = new Set( ok );
+				jobs.forEach( function ( job ) {
+					listed[ job.identity ] = true;
+				} );
+				var taken = chosen.filter( function ( file ) {
+					return listed[ identity( file ) ] || accepted.has( file );
+				} );
+				if ( taken.length ) {
+					addFiles( taken );
+				} else if ( folders ) {
+					mw.notify( 'Nothing in those folders can be uploaded here.',
+						{ type: 'warn', autoHideSeconds: 'long' } );
+				} else {
+					mw.notify( 'Commons does not take that kind of file.',
+						{ type: 'warn', autoHideSeconds: 'long' } );
+				}
+			} );
+		}
 
 		/**
 		 * Whether text dropped on this element is typed into it by the browser.
@@ -22140,180 +22138,104 @@
 					/^(text|search|url|email|tel|number|password)$/i.test( node.type || 'text' ) );
 		}
 
-		// Dropping folders. The picker widget accepts any dropped file whose MIME
-		// type is empty, and a dropped FOLDER arrives exactly like that, zero
-		// bytes and no type, so without this it joined the list as a row that
-		// could never be read. Directories are taken before the widget sees the
-		// event, and several can be dropped together, which is the only way any
-		// browser lets you choose more than one folder in one gesture.
+		// Dropping folders. Claim file drops before OOUI can turn a directory
+		// into an empty file. Read the items now, while the drag data is live.
 		function onFolderDrop( event ) {
 			var transfer = event.dataTransfer;
-			if ( !transfer || !transfer.items || !transfer.items.length ) {
+			if ( !transfer ) {
 				return;
 			}
-			var items = Array.prototype.slice.call( transfer.items );
-			// Only a drag that carries files, judged as the panel's dragover
-			// judges it, so that a drop that listener allowed is never left
-			// to the browser to open. Anything else belongs to whatever it is
-			// dropped on. Found 2026-10-24. Every drop was claimed here,
-			// before the rows below could see it, so a preset dragged onto a
-			// file was never applied and left the row outlined, and text
-			// dragged into a description box was not inserted.
-			//
-			// Not stopped, but still cancelled outside a text box, because
-			// Firefox opens a dropped link in the tab unless the drop is
-			// cancelled, and that takes the page away from the queue. The
-			// row under it still gets it, since nothing stops it here.
-			if ( Array.prototype.indexOf.call( transfer.types || [], 'Files' ) === -1 &&
-				!( transfer.files && transfer.files.length ) &&
-				!items.some( function ( item ) {
+			// A string item has no counterpart in files. Keep file indexes
+			// aligned even when the drag includes text or a link.
+			var items = Array.prototype.filter.call( transfer.items || [], function ( item ) {
 					return item.kind === 'file';
-				} ) ) {
+				} ),
+				plain = Array.prototype.slice.call( transfer.files || [] );
+			if ( !items.length && !plain.length &&
+				Array.prototype.indexOf.call( transfer.types || [], 'Files' ) === -1 ) {
+				// Let rows handle presets and text boxes take text. Elsewhere
+				// Firefox would open a dropped link and leave the workspace.
 				if ( !takesText( event.target ) ) {
 					event.preventDefault();
 				}
 				return;
 			}
-			// Both of these have to be called while the event is being handled;
-			// the items are emptied the moment it returns.
-			var entries = items.map( function ( item ) {
-				return item.kind === 'file' && item.webkitGetAsEntry ?
-					item.webkitGetAsEntry() : null;
-			} );
-			// Asked for HERE, while the event is still being handled, and used
-			// by whichever branch below turns out to be the right one. A handle
-			// is what lets a dropped file be handed back after a reload, so a
-			// drop is worth as much as a pick.
-			var handles = items.map( function ( item ) {
-				return item.kind === 'file' && item.getAsFileSystemHandle ?
-					item.getAsFileSystemHandle().catch( function () {
-						return null;
-					} ) : null;
-			} );
-			var insidePicker = dlg.picker && dlg.picker.$element[ 0 ]
-				.contains( event.target );
-			if ( !entries.some( function ( entry ) {
-				return entry && entry.isDirectory;
-			} ) ) {
-				if ( handles.some( Boolean ) ) {
-					// Ours in both places now: the widget would take the files
-					// and throw the handles away with them.
-					event.preventDefault();
-					event.stopPropagation();
-					if ( dlg.picker && dlg.picker.onDragLeave ) {
-						dlg.picker.onDragLeave();
-					}
-					Promise.all( handles.filter( Boolean ) ).then( function ( found ) {
-						return Promise.all( found.filter( function ( handle ) {
-							return handle && handle.kind === 'file';
-						} ).map( function ( handle ) {
-							return handle.getFile().then( function ( file ) {
-								return { file: file, handle: handle };
-							}, function () {
-								return null;
-							} );
-						} ) );
-					} ).then( function ( picked ) {
-						var got = picked.filter( Boolean );
-						return rememberFileHandles( got.map( function ( entry ) {
-							return { identity: identity( entry.file ), handle: entry.handle };
-						} ) ).then( function () {
-							return uploadableWhenKnown( got.map( function ( entry ) {
-								return entry.file;
-							} ) );
-						} ).then( function ( ok ) {
-							if ( ok.length ) {
-								addFiles( ok );
-							} else if ( got.length ) {
-								mw.notify( 'Commons does not take that kind of file.',
-									{ type: 'warn', autoHideSeconds: 'long' } );
-							}
-						} );
-					} );
-					return;
-				}
-				if ( insidePicker ) {
-					return;                  // the widget knows what to do there
-				}
-				// Everywhere else in the panel it is ours, because the dragover
-				// above told the browser a drop was allowed here. Leaving it to
-				// the default action navigated the tab to the dropped photo and
-				// took the whole workspace with it.
-				event.preventDefault();
-				event.stopPropagation();
-				// Copied now, since the list is emptied once this returns,
-				// and filtered once the wiki has said what it takes.
-				var plain = Array.prototype.slice.call( transfer.files || [] );
-				uploadableWhenKnown( plain ).then( function ( dropped ) {
-					if ( dropped.length ) {
-						addFiles( dropped );
-					} else if ( plain.length ) {
-						mw.notify( 'Commons does not take that kind of file.',
-							{ type: 'warn', autoHideSeconds: 'long' } );
-					}
-				} );
-				return;
-			}
+
 			event.preventDefault();
 			event.stopPropagation();
-			// The widget clears its own drop highlight in the handler we just
-			// stopped, so it is cleared here instead.
 			if ( dlg.picker && dlg.picker.onDragLeave ) {
 				dlg.picker.onDragLeave();
 			}
-			var loose = [];
-			var reads = items.map( function ( item, i ) {
-				if ( !entries[ i ] ) {
-					return Promise.resolve( [] );
+
+			var loose = [], reads = [], folders = false, missed = false;
+
+			// Edge can offer the handle API but deny a particular handle or
+			// its getFile(). Keep the File and the legacy entry from the same
+			// item as fallbacks. All three requests precede the first await.
+			async function readItem( item, file ) {
+				var entry, handle;
+				try {
+					entry = item && item.webkitGetAsEntry && item.webkitGetAsEntry();
+				} catch ( e ) {}
+				try {
+					file = ( item && item.getAsFile && item.getAsFile() ) || file;
+				} catch ( e ) {}
+				try {
+					handle = item && item.getAsFileSystemHandle && await item.getAsFileSystemHandle();
+					if ( handle && handle.kind === 'directory' ) {
+						folders = true;
+						await rememberFolder( handle );
+						return await readFolder( handle );
+					}
+					if ( handle && handle.kind === 'file' ) {
+						var opened = await handle.getFile();
+						loose.push( { identity: identity( opened ), handle: handle } );
+						return [ opened ];
+					}
+				} catch ( e ) {
+					// A refusal to grant persistent access need not cost this drop.
 				}
-				if ( handles[ i ] ) {
-					return handles[ i ].then( function ( handle ) {
-						if ( !handle ) {
-							return [];
-						}
-						if ( handle.kind !== 'directory' ) {
-							return handle.getFile().then( function ( file ) {
-								// Found 2026-10-16. A photograph dropped together
-								// with a folder lost its handle here, so after a
-								// reload Reconnect could not find it, where the
-								// same file dropped alone was found. Only these
-								// loose ones, since a folder's own files are
-								// found again through the folder.
-								loose.push( { identity: identity( file ), handle: handle } );
-								return [ file ];
-							} );
-						}
-						// Dropped folders are remembered too, so a batch that
-						// arrived by drag can be rebound after a restart.
-						return rememberFolder( handle ).then( function () {
-							return readFolder( handle );
-						} );
-					} ).catch( function () {
-						return [];
-					} );
+				if ( ( entry && entry.isDirectory ) || ( handle && handle.kind === 'directory' ) ) {
+					folders = true;
+				} else if ( file ) {
+					return [ file ];
 				}
-				return readDroppedEntry( entries[ i ], 2 );
-			} );
-			// Out here, so that what the folders held can be compared with
-			// what is kept of it once the wiki has said what it takes.
-			var found = [];
+				if ( entry ) {
+					try {
+						var fromEntry = await readDroppedEntry( entry, 2 );
+						if ( fromEntry.length || entry.isDirectory ) {
+							return fromEntry;
+						}
+					} catch ( e ) {}
+				}
+				missed = true;
+				return [];
+			}
+
+			for ( var i = 0; i < Math.max( items.length, plain.length ); i++ ) {
+				reads.push( readItem( items[ i ], plain[ i ] ) );
+			}
 			Promise.all( reads ).then( function ( groups ) {
+				var found = [];
 				groups.forEach( function ( group ) {
-					found = found.concat( group );
+					group.forEach( function ( file ) {
+						found.push( file );
+					} );
 				} );
-				// Before they are added, as the drop of files alone does, so a
-				// reload straight after still has them.
-				return rememberFileHandles( loose ).then( function () {
-					return uploadableWhenKnown( found );
-				} );
-			} ).then( function ( files ) {
-				if ( files.length ) {
-					addFiles( files );
-					updateFolderBar();
-				} else {
-					mw.notify( 'Nothing in those folders can be uploaded here.',
+				if ( missed || !reads.length ) {
+					mw.notify( 'Some dropped files could not be read. Try Select files.',
 						{ type: 'warn', autoHideSeconds: 'long' } );
 				}
+				// Remember loose files before adding them, even in a drop that
+				// also contained folders, so Reconnect can find them all.
+				return rememberFileHandles( loose ).then( function () {
+					if ( folders ) {
+						updateFolderBar();
+					}
+					if ( found.length || ( folders && !missed ) ) {
+						addChosen( found, folders );
+					}
+				} );
 			} );
 		}
 
@@ -25099,8 +25021,8 @@
 					settingField( templateButtonsInput, {
 						label: 'Template buttons', align: 'top', classes: [ 'cbu-opt' ],
 						help: 'Up to ' + TEMPLATE_BUTTONS_MAX + ' templates, one per line, such as ' +
-							'{{Personality rights}}. Each becomes a button on every ' +
-							'file that adds it to Other information.', helpInline: true } ),
+							'{{Personality rights}}. In More fields, use the buttons above ' +
+							'Other information to add the templates.', helpInline: true } ),
 					settingField( showNearby, {
 						label: 'Nearby subjects with no image', align: 'left',
 						classes: [ 'cbu-switch' ],

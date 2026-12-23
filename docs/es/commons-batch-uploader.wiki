@@ -82,7 +82,7 @@ Cuando añades archivos y no hay ninguna fila abierta, el primero de los archivo
 
 Cada descripción tiene un idioma, escrito con su código, como en o es. Al abrir el cuadro de un idioma, primero aparece '''Your languages''' (tus idiomas), los que elegiste en Settings, el idioma de tu interfaz, el de tu preajuste Default y los que usaste hace poco. Mientras no tengas tres propios, les sigue una lista corta de '''Common languages''' (idiomas comunes). Después viene '''All languages''' (todos los idiomas), como siempre, y escribir un código o un nombre la busca igual que antes. Un idioma que elegiste o con el que publicaste se recuerda, y se olvida de nuevo tras 120 días sin usarlo.
 
-Si guardas en Settings una lista de plantillas, como <code><nowiki>{{Personality rights}}</nowiki></code>, cada una es un botón bajo el campo '''Depicts''', con el nombre de la plantilla. Al pulsarlo se añade la plantilla a '''Other information''', en una línea propia, y se abre '''More fields''' para mostrarla. Una plantilla que ya está no se añade otra vez.
+En '''Settings''', escribe hasta doce plantillas en '''Template buttons''' (botones de plantillas), una por línea. Por ejemplo, añade <code><nowiki>{{Personality rights}}</nowiki></code>. En cualquier archivo, abre '''More fields''' para ver el botón '''Personality rights''' justo encima de '''Other information'''. Al pulsarlo se añade la plantilla en una línea propia. Si vuelves a pulsarlo, la plantilla no se duplica.
 {{clear}}
 <gallery widths="360px" heights="250px">
 File:Batch upload user script on Wikimedia Commons, form of one file.png|El formulario tal como se abre, con lo que cambia de un archivo a otro
@@ -197,6 +197,8 @@ La pestaña tiene que seguir abierta mientras avanza la cola. Un script de usuar
 Algunos problemas tienen una respuesta rápida:
 ; No aparece el enlace '''Batch upload'''
 : Solo aparece con la sesión iniciada, en la barra lateral, después de Subir archivo. En MinervaNeue está en el menú ⋮ de la página. Después de instalarlo, recarga la página con {{key press|Ctrl|Shift|R}}.
+; '''Connect the converter''' indica que falta la aprobación de Wikimedia
+: Hasta que Wikimedia apruebe la aplicación, solo su desarrollador puede iniciar sesión. Puedes [[#Videos|convertir el video a WebM en tu equipo]] y añadir el WebM directamente. Si tienes un archivo raw, revélalo primero y añade el TIFF, PNG o JPEG resultante.
 ; ''Batch upload is open in another tab. …'' (Batch upload está abierto en otra pestaña. …)
 : Solo una pestaña de este navegador lleva la cola. Sigue en esa pestaña, o ciérrala y pulsa aquí '''Reload''' (recargar). No se pierde nada.
 ; ''The queue could not be opened&#58; …'' (no se pudo abrir la cola&#58; …)

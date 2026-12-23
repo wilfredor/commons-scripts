@@ -82,7 +82,7 @@ Quando você acrescenta arquivos e nenhuma linha está aberta, o primeiro dos ar
 
 Cada descrição tem um idioma, escrito com o código dele, como en ou es. Abrir a caixa de um idioma lista primeiro '''Your languages''' (seus idiomas): os que você escolheu em '''Settings''', o idioma da sua interface, o do seu preset Default e os que você usou recentemente. Enquanto você não tiver três idiomas seus, uma lista curta de '''Common languages''' (idiomas comuns) vem depois deles. Em seguida vem '''All languages''' (todos os idiomas), como sempre foi, e digitar um código ou um nome pesquisa nela como antes. Um idioma que você escolheu ou com o qual publicou fica lembrado, e é esquecido de novo depois de 120 dias sem uso.
 
-Se você mantém em '''Settings''' uma lista de predefinições, como <code><nowiki>{{Personality rights}}</nowiki></code>, cada uma é um botão embaixo do campo '''Depicts''', com o nome da predefinição. Pressioná-lo acrescenta a predefinição a '''Other information''' (outras informações), numa linha própria, e abre '''More fields''' para mostrá-la. Uma predefinição que já está lá não é acrescentada de novo.
+Em '''Settings''', digite até doze predefinições em '''Template buttons''' (botões de predefinições), uma por linha. Por exemplo, acrescente <code><nowiki>{{Personality rights}}</nowiki></code>. Em cada arquivo, abra '''More fields''' para ver o botão '''Personality rights''' logo acima de '''Other information''' (outras informações). Pressione o botão para acrescentar a predefinição em uma linha própria. Pressionar de novo não a duplica.
 {{clear}}
 <gallery widths="360px" heights="250px">
 File:Batch upload user script on Wikimedia Commons, form of one file.png|O formulário ao abrir, com o que muda de um arquivo para outro
@@ -197,6 +197,8 @@ A aba precisa ficar aberta enquanto a fila roda. Um script de usuário não cons
 Alguns problemas têm uma resposta rápida:
 ; O link '''Batch upload''' não aparece
 : Ele só aparece para quem entrou na conta, na barra lateral, depois de Carregar arquivo. No MinervaNeue, ele fica no menu ⋮ da página. Depois de instalar, recarregue a página com {{key press|Ctrl|Shift|R}}.
+; '''Connect the converter''' informa que o aplicativo aguarda a aprovação da Wikimedia
+: Até que a Wikimedia aprove o aplicativo, só o desenvolvedor pode entrar. Você pode [[#Vídeos|converter o vídeo para WebM no seu computador]] e acrescentar o WebM diretamente. Se tiver um arquivo raw, revele-o primeiro e acrescente o TIFF, PNG ou JPEG resultante.
 ; ''Batch upload is open in another tab. …'' (o Batch upload está aberto em outra aba. …)
 : Só uma aba deste navegador roda a fila. Continue naquela aba, ou feche-a e pressione '''Reload''' (recarregar) aqui. Nada se perde.
 ; ''The queue could not be opened&#58; …'' (não foi possível abrir a fila&#58; …)

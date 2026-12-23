@@ -79,7 +79,7 @@ When you add files, the first visible new file that needs a description opens wi
 
 To choose a description language, open the arrow beside its code. '''Your languages''' lists the codes you pinned in Settings, your interface language, the language of your Default preset and the languages you used recently. Until you have three of your own, '''Common languages''' offers a few more. Browse the rest under '''All languages''' or type part of a name or code to narrow the list. A language you pick or publish with stays in the recent list for 120 days after its last use. Pinned languages stay until you remove them.
 
-In '''Settings''', enter up to twelve '''Template buttons''', one template call per line. For example, add <code><nowiki>{{Personality rights}}</nowiki></code> to place a '''Personality rights''' button under '''Depicts''' on every file. Pressing the button opens '''More fields''' and puts the template on its own line in '''Other information'''. Pressing it again leaves the existing copy in place.
+In '''Settings''', enter up to twelve '''Template buttons''', one template call per line. For example, add <code><nowiki>{{Personality rights}}</nowiki></code>. On any file, open '''More fields''' to find the '''Personality rights''' button just above '''Other information'''. Press it to add the template on its own line. Pressing it again leaves the existing copy in place.
 {{clear}}
 <gallery widths="360px" heights="250px">
 File:Batch upload user script on Wikimedia Commons, form of one file.png|The form as it opens, with what changes from one file to the next
@@ -194,6 +194,8 @@ The tab must stay open while the queue runs. A user script cannot upload in the 
 Some problems have a quick answer:
 ; The '''Batch upload''' link does not show
 : It shows to logged-in users only, in the sidebar after Upload file. In MinervaNeue it is in the ⋮ menu of the page. After installing, reload the page with {{key press|Ctrl|Shift|R}}.
+; '''Connect the converter''' says that Wikimedia approval is pending
+: Until Wikimedia approves the application, only its developer can sign in. You can [[#Videos|convert a video to WebM on your computer]] and add the WebM directly. For a camera raw file, develop it first and add the resulting TIFF, PNG or JPEG.
 ; ''Batch upload is open in another tab. …''
 : Only one tab of this browser runs the queue. Go on in that tab, or close it and press '''Reload''' here. Nothing is lost.
 ; ''The queue could not be opened&#58; …''

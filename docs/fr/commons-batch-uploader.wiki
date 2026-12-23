@@ -82,7 +82,7 @@ Quand vous ajoutez des fichiers et qu'aucune ligne n'est ouverte, le premier des
 
 Chaque description a une langue, écrite sous la forme de son code, comme en ou es. Ouvrir la liste d'une langue place d'abord '''Your languages''' (vos langues) : celles que vous avez choisies dans Settings, votre langue d'interface, la langue de votre préréglage Default, et celles que vous avez utilisées récemment. Tant que vous n'en avez pas trois bien à vous, une courte liste de '''Common languages''' (langues courantes) les suit. Vient ensuite '''All languages''' (toutes les langues), comme toujours, et taper un code ou un nom la parcourt comme avant. Une langue choisie ou avec laquelle vous avez publié est retenue, puis oubliée après 120 jours sans être utilisée.
 
-Si vous gardez une liste de modèles dans Settings, comme <code><nowiki>{{Personality rights}}</nowiki></code>, chacun devient un bouton sous le champ '''Depicts''', qui porte le nom du modèle. Appuyer dessus ajoute le modèle à '''Other information''', sur une ligne à part, et ouvre '''More fields''' pour le montrer. Un modèle déjà présent n'est pas ajouté de nouveau.
+Dans '''Settings''', saisissez jusqu'à douze modèles dans '''Template buttons''' (boutons de modèles), un par ligne. Ajoutez par exemple <code><nowiki>{{Personality rights}}</nowiki></code>. Pour chaque fichier, ouvrez '''More fields''' pour trouver le bouton '''Personality rights''' juste au-dessus de '''Other information'''. Appuyez dessus pour ajouter le modèle sur une ligne à part. Un second clic ne le duplique pas.
 {{clear}}
 <gallery widths="360px" heights="250px">
 File:Batch upload user script on Wikimedia Commons, form of one file.png|Le formulaire à l'ouverture, avec ce qui change d'un fichier à l'autre
@@ -197,6 +197,8 @@ L'onglet doit rester ouvert pendant que la file tourne. Un script utilisateur ne
 Certains problèmes ont une réponse rapide :
 ; Le lien '''Batch upload''' n'apparaît pas
 : Il n'apparaît qu'aux utilisateurs connectés, dans la barre latérale, après Téléverser un fichier. Avec MinervaNeue, il se trouve dans le menu ⋮ de la page. Après l'installation, rechargez la page avec {{key press|Ctrl|Maj|R}}.
+; '''Connect the converter''' indique que l'application attend l'approbation de Wikimedia
+: Seul le développeur peut se connecter tant que Wikimedia n'a pas approuvé l'application. Vous pouvez [[#Vidéos|convertir la vidéo en WebM sur votre ordinateur]] et ajouter directement le WebM. Pour un fichier raw, développez-le puis ajoutez le TIFF, PNG ou JPEG obtenu.
 ; ''Batch upload is open in another tab. …'' (Batch upload est ouvert dans un autre onglet. …)
 : Un seul onglet de ce navigateur fait tourner la file. Continuez dans cet onglet, ou fermez-le et appuyez ici sur '''Reload''' (recharger). Rien n'est perdu.
 ; ''The queue could not be opened&#58; …'' (la file n'a pas pu être ouverte &#58; …)
