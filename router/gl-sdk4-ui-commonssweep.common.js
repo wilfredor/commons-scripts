@@ -2,7 +2,7 @@
 // router, built with the panel's own components like the Site Report and DNS Protection pages.
 // Text comes from /www/i18n/gl-sdk4-ui-commonssweep.<lang>.json through $t.
 module.exports = (function () {
-  var PARTS = ['fpc', 'qi', 'vi', 'file', 'talk'];
+  var PARTS = ['fpc', 'qi', 'vi', 'file', 'queue', 'talk', 'sdc', 'report'];
   var POLL_MS = 5000;
   var REFRESH_MS = 60000;
 

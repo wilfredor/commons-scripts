@@ -11,7 +11,9 @@ local RUN = rawget(_G, "COMMONS_SWEEP_RUN") or os.execute
 local CONFDIR = rawget(_G, "COMMONS_SWEEP_CONFDIR")
 
 local CONFIG = "commonssweep"
-local PARTS = { "fpc", "qi", "vi", "file", "talk" }
+local PARTS = { "fpc", "qi", "vi", "file", "queue", "talk", "sdc", "report" }
+-- Off until it is turned on, as in run.sh.
+local OFF = { sdc = true }
 local LOG_LINES = 200
 
 local function exists(path)
@@ -138,7 +140,7 @@ local function settings(c)
         window_to = c:get(CONFIG, "main", "window_to") or "21:00",
         parts = {}
     }
-    for _, p in ipairs(PARTS) do out.parts[p] = flag(c, p, true) end
+    for _, p in ipairs(PARTS) do out.parts[p] = flag(c, p, not OFF[p]) end
     return out
 end
 

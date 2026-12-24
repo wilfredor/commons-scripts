@@ -22,7 +22,7 @@ cp "$REPO/tools/sweep-headless.js" "$STAGE/root/commons-sweep/sweep-headless.js"
 cp "$REPO/tools/sweep-daily.sh" "$STAGE/root/commons-sweep/run.sh"
 printf "config main 'main'\n\toption enabled '1'\n\toption window_from '06:00'\n\toption window_to '21:00'\n\toption dry_run '0'\n" \
 	> "$STAGE/etc/config/commonssweep"
-for p in fpc qi vi file talk; do printf "\toption %s '1'\n" $p >> "$STAGE/etc/config/commonssweep"; done
+for p in fpc qi vi file queue talk report; do printf "\toption %s '1'\n" $p >> "$STAGE/etc/config/commonssweep"; done
 
 (cd "$STAGE" && COPYFILE_DISABLE=1 tar -cf - .) |
 	ssh -o BatchMode=yes "$ROUTER" 'rm -rf /tmp/cs-stage && mkdir /tmp/cs-stage && tar -xf - -C /tmp/cs-stage'

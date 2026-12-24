@@ -2020,6 +2020,28 @@
 		} );
 	}
 
+	/**
+	 * The awards a file page carries now, by the bots' own templates. A one
+	 * and nothing else counts in {{Assessments}}: featured=2 is a picture
+	 * that was featured and is not any more.
+	 *
+	 * @param {string} wikitext
+	 * @return {Object} { qi, fp, vi }, each true or false
+	 */
+	function awards( wikitext ) {
+		var calls = awardCalls( wikitext );
+		function one( name ) {
+			return calls.all.some( function ( c ) {
+				return String( c.params[ name ] || '' ).trim() === '1';
+			} );
+		}
+		return {
+			qi: calls.qi.length > 0 || one( 'quality' ),
+			fp: !calls.fpFormer.length && ( calls.fp.length > 0 || one( 'featured' ) ),
+			vi: !calls.viFormer.length && ( calls.vi.length > 0 || one( 'valued' ) )
+		};
+	}
+
 	/** What another script may ask of this one: see the hook below. */
 	function offered() {
 		return {
@@ -2027,6 +2049,7 @@
 			existingCategories: existingCategories,
 			filesInNotices: filesInNotices,
 			noticeFacts: noticeFacts,
+			awards: awards,
 			templates: { qi: [ QI_TEMPLATE ], fp: FP_TEMPLATES, vi: [ VI_TEMPLATE ] }
 		};
 	}
@@ -2048,6 +2071,7 @@
 			sourceField: sourceField,
 			inUserSpace: inUserSpace,
 			awardCalls: awardCalls,
+			awards: awards,
 			markAwards: markAwards,
 			noticeFacts: noticeFacts,
 			awardSummary: awardSummary,

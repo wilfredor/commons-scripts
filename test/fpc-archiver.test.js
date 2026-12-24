@@ -3066,6 +3066,27 @@ testAsync( 'a count that is not FPCBot\'s is left for the Confirm panel, and not
     } );
 } );
 
+testAsync( 'a close that breaks after it is saved is the last one of the run', function () {
+    // Closing on would leave every ready nomination closed and none parked.
+    var pages = {}, wiki;
+    pages[ LIST ] = '{{Commons:Featured picture candidates/File:One.jpg}}\n' +
+        '{{Commons:Featured picture candidates/File:Two.jpg}}';
+    pages[ FPCP + 'File:One.jpg' ] = sweepWiki().pages[ FPCP + 'File:Expired.jpg' ].replace( /Expired/g, 'One' );
+    pages[ FPCP + 'File:Two.jpg' ] = sweepWiki().pages[ FPCP + 'File:Expired.jpg' ].replace( /Expired/g, 'Two' );
+    wiki = closeWiki( pages );
+    // Broken where the page is drawn, between the save and the parking.
+    var run = sweepRun( wiki, {} );
+    global.document = { querySelector: function () { throw new ReferenceError( 'a bug' ); } };
+    return run.then( function ( r ) {
+        delete global.document;
+        assert.strictEqual( r.parked.length, 0 );
+        assert.strictEqual( wiki.saves.length, 1, 'the second is not closed' );
+        assert.strictEqual( r.report.failed.length, 1 );
+        assert.ok( /a bug/.test( r.report.failed[ 0 ].why ) );
+        assert.strictEqual( r.report.stopped, true );
+    } );
+} );
+
 testAsync( 'a run asked to stop stops before the next nomination', function () {
     var wiki = sweepWiki(), asked = 0;
     return sweepRun( wiki, { shouldStop: function () { return ++asked > 1; } } ).then( function ( r ) {

@@ -4399,6 +4399,7 @@
         var submit = opts.panel ? opts.panel.querySelector( '.fpc-archiver-submit' ) : null;
         var cancel = opts.panel ? opts.panel.querySelector( '.fpc-archiver-cancel' ) : null;
         // Votes, not lines: one line can hold two (see voteSegments).
+        var told = false; // whether onDone was called
         var struckCount = Object.keys( struckLines ).reduce( function ( n, k ) {
             return n + ( struckLines[ k ].length || 1 );
         }, 0 );
@@ -4441,8 +4442,16 @@
             } ) ).then( onSaved, fail );
         }, fail ).then( null, function ( e ) {
             // Thrown by the code above and not refused by the wiki. Without
-            // this nobody is told, and archiveReady waits for ever.
-            if ( opts.onDone ) opts.onDone( e );
+            // this nobody is told, and archiveReady waits for ever. It says
+            // the close may be saved already, because then the next one would
+            // go the same way (see archiveReady).
+            if ( told ) return;
+            var err = e instanceof Error ? e : new Error( String( ( e && e.message ) || e ) );
+            err.afterSave = true;
+            if ( opts.onDone ) {
+                told = true;
+                opts.onDone( err );
+            }
         } );
 
         function onSaved( res ) {
@@ -4512,7 +4521,7 @@
             var closePreviewHide = opts.panel && opts.panel.querySelector( '.fpc-archiver-preview' );
             if ( closePreviewHide ) closePreviewHide.style.display = 'none';
             showPostClosePanel( opts.panel, result );
-            postCloseActions( entry, result, galleryLink, counts, opts.api, function ( line ) {
+            return postCloseActions( entry, result, galleryLink, counts, opts.api, function ( line ) {
                 appendPostCloseLine( opts.panel, line );
                 // archiveReady has no panel and shows the steps itself.
                 if ( opts.onProgress ) opts.onProgress( line );
@@ -4543,6 +4552,7 @@
         // stays visible (matches the Archive button's UX).
         function finishKeepPanel( msg ) {
             toast( entry, msg, { type: 'success', autoHide: true } );
+            told = true;
             if ( opts.onDone ) opts.onDone( null, msg );
         }
 
@@ -4560,6 +4570,7 @@
             toast( entry, 'Close failed: ' + msg, { type: 'error', autoHide: false } );
             if ( submit ) { submit.disabled = false; submit.textContent = 'Apply close'; }
             if ( cancel ) cancel.disabled = false;
+            told = true;
             if ( opts.onDone ) opts.onDone( e );
         }
     }
@@ -7375,6 +7386,12 @@
                         if ( err && /^(assertuserfailed|assertnamedfailed|notloggedin)$/.test( String( err.code || '' ) ) ) {
                             err.report = report;
                             throw err;
+                        }
+                        // Saved and then broken by the code itself: every
+                        // close after it would be left unparked the same way.
+                        if ( err && err.afterSave ) {
+                            report.stopped = true;
+                            i = plan.length;
                         }
                     } ).then( function () {
                         return opts.dryRun || i >= plan.length ? null : fpcDelay( 800 );

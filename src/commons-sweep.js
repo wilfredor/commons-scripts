@@ -3,7 +3,7 @@
  * commons-sweep: the day's housekeeping of a Commons photographer, behind one
  * button and one progress bar.
  *
- * A press on "🧹 QI/FP" does five things, one after the other:
+ * A press on "🧹 QI/FP" does these things, one after the other:
  *
  * 1. Featured picture candidates. Every nomination on the candidate list that
  *    is ready is finished the way fpc-archiver.js finishes it from its own
@@ -30,6 +30,14 @@
  *    promotion notice are moved, whole, to "User talk:<you>/Archivo QI",
  *    "/Archivo FP" and "/Archivo VI". Those archives are written first, so a
  *    run that stops halfway leaves a notice in two places and never in none.
+ *    Before that, pictures that are Featured already leave
+ *    "Category:Next FP Nominations by <you>".
+ * 6. A report of what only you can settle, which writes nothing: your QI and
+ *    VI candidates declined or discussed, a free place at Featured pictures,
+ *    and recent uploads with a deletion tag or a category that is not there.
+ *
+ * One more runs only when it is asked for by name, as the router's panel can:
+ * the award of each promoted picture in its structured data, ten a run.
  *
  * In the browser it writes nothing by itself: nothing on a timer and nothing
  * when a page loads. tools/sweep-headless.js runs the same parts with nobody
@@ -83,8 +91,26 @@
 	var QUEUE_READ = 500;
 	// How much of the bar each part takes, roughly by how long it takes:
 	// parking one featured picture is eleven edits.
-	var PARTS = [ 'fpc', 'qi', 'vi', 'file', 'talk' ];
-	var WEIGHTS = { fpc: 0.5, qi: 0.18, vi: 0.1, file: 0.1, talk: 0.12 };
+	var PARTS = [ 'fpc', 'qi', 'vi', 'file', 'queue', 'talk', 'sdc', 'report' ];
+	var WEIGHTS = { fpc: 0.46, qi: 0.17, vi: 0.09, file: 0.09, queue: 0.02, talk: 0.11, sdc: 0.02, report: 0.04 };
+	// Only when asked for by name: see sdcPart.
+	var OPTIONAL = [ 'sdc' ];
+	// Edits of one run in the parts whose backlog is long or whose queue is.
+	var QUEUE_CAP = 5;
+	var SDC_CAP = 10;
+	var SDC_PAUSE_MS = 5000;
+	// "Commons quality assessment" (P6731) of each kind of promotion.
+	var ASSESSMENT = { qi: 'Q63348069', fp: 'Q63348049', vi: 'Q63348040' };
+	var ASSESSMENT_NAME = { qi: 'quality image', fp: 'featured picture', vi: 'valued image' };
+	// What the report reads.
+	var QIC_LIST = 'Commons:Quality images candidates/candidate list';
+	var VIC_LIST = 'Commons:Valued image candidates/candidate list';
+	var VIC_BASE = 'Commons:Valued image candidates/';
+	var UPLOAD_ROUNDS = 12;
+	var TAGS = [ 'Delete', 'Copyvio', 'SD', 'No permission since', 'No source since', 'No license since',
+		'Dw no source since', 'Rename' ].map( function ( t ) {
+		return 'Template:' + t;
+	} );
 	// How long a part waits for the script it needs to offer its work.
 	var API_WAIT_MS = 15000;
 	// The heading of a level-2 section, which is where every bot notice is.
@@ -98,6 +124,10 @@
 
 	function viQueueCategory( user ) {
 		return 'Category:Next VI Nominations by ' + user;
+	}
+
+	function fpQueueCategory( user ) {
+		return 'Category:Next FP Nominations by ' + user;
 	}
 
 	function archivePages( user ) {
@@ -1135,12 +1165,400 @@
 		} );
 	}
 
+	/** `titles` in requests of fifty, one after the other: { title: page }. */
+	function readMany( api, titles, params ) {
+		var out = {},
+			at = 0;
+		function next() {
+			if ( at >= titles.length ) {
+				return Promise.resolve( out );
+			}
+			var q = { action: 'query', titles: titles.slice( at, at + 50 ).join( '|' ), formatversion: 2 };
+			Object.keys( params ).forEach( function ( k ) {
+				q[ k ] = params[ k ];
+			} );
+			at += 50;
+			return settle( api.get( q ) ).then( function ( res ) {
+				( ( res && res.query && res.query.pages ) || [] ).forEach( function ( p ) {
+					out[ p.title ] = p;
+				} );
+				return next();
+			} );
+		}
+		return next();
+	}
+
+	function contentOf( page ) {
+		var rev = page && !page.missing && page.revisions && page.revisions[ 0 ];
+		return ( rev && rev.slots && rev.slots.main && rev.slots.main.content ) || '';
+	}
+
+	var CONTENT = { prop: 'revisions', rvprop: 'content', rvslots: 'main' };
+
+	/** The files of a category, all of them. */
+	function wholeQueue( api, category ) {
+		function more( cont, got ) {
+			return listQueue( api, category, cont ).then( function ( page ) {
+				got = got.concat( page.titles );
+				return page.cont ? more( page.cont, got ) : got;
+			} );
+		}
+		return more( null, [] );
+	}
+
+	/**
+	 * The Featured Picture queue: a picture that is one already leaves it, as
+	 * the other two queues do with theirs. Nothing is nominated from it. The
+	 * picture and its gallery are the photographer's choice.
+	 */
+	function queuePart( d ) {
+		var ui = d.ui,
+			category = fpQueueCategory( d.user ),
+			taken = 0,
+			filer;
+		ui.progress( 'queue', 0, 'Leyendo la cola ' + category + '…' );
+		return d.filer().then( function ( offered ) {
+			filer = offered;
+			if ( typeof filer.awards !== 'function' ) {
+				ui.log( 'ℹ', 'Cola FP: esta versión de commons-promotion-filer.js no dice qué premios lleva una página.' );
+				return [];
+			}
+			return wholeQueue( d.api, category );
+		} ).then( function ( titles ) {
+			if ( !titles.length ) {
+				return null;
+			}
+			return readMany( d.api, titles, CONTENT ).then( function ( pages ) {
+				var out = titles.filter( function ( t ) {
+						return filer.awards( contentOf( pages[ t ] ) ).fp;
+					} ).slice( 0, QUEUE_CAP ),
+					i = 0;
+				function next() {
+					if ( i >= out.length || d.shouldStop() ) {
+						return Promise.resolve();
+					}
+					var title = out[ i++ ];
+					ui.progress( 'queue', 0.5 + 0.5 * i / out.length, title );
+					if ( d.dryRun ) {
+						ui.log( '→', 'Ya es FP: saldría de la cola (ensayo)', title );
+						return next();
+					}
+					return takeOutOfQueue( d.api, title, category, 'Already a Featured Picture' ).then( function ( r ) {
+						if ( r.done ) {
+							taken++;
+							ui.log( '→', 'Ya es FP: sale de la cola', title );
+						} else {
+							ui.log( '⚠', 'No salió de la cola de FP: ' + r.skipped, title );
+						}
+						return pause( d.pauseMs === undefined ? EDIT_PAUSE_MS : d.pauseMs );
+					} ).then( next );
+				}
+				return next().then( function () {
+					return out.length ? 'Cola FP: ' + ( d.dryRun ? plural( out.length, 'saldría', 'saldrían' ) + ' (ensayo).' :
+						plural( taken, 'archivo salió', 'archivos salieron' ) + ', ya son FP.' ) : null;
+				} );
+			} );
+		} );
+	}
+
+	/** Whether an entity's statements hold this assessment already. */
+	function hasAssessment( entity, item ) {
+		var list = ( ( entity && ( entity.statements || entity.claims ) ) || {} ).P6731 || [];
+		return list.some( function ( c ) {
+			var v = c.mainsnak && c.mainsnak.datavalue && c.mainsnak.datavalue.value;
+			return !!v && ( v.id === item || 'Q' + v[ 'numeric-id' ] === item );
+		} );
+	}
+
+	/** The statement "Commons quality assessment" with one value, with no date: none is known for certain. */
+	function assessmentClaim( item ) {
+		return {
+			mainsnak: { snaktype: 'value', property: 'P6731', datatype: 'wikibase-item', datavalue: {
+				type: 'wikibase-entityid',
+				value: { 'entity-type': 'item', 'numeric-id': Number( item.slice( 1 ) ), id: item }
+			} },
+			type: 'statement',
+			rank: 'normal'
+		};
+	}
+
+	/**
+	 * What your promoted pictures were promoted to, in their structured data.
+	 *
+	 * Only adds. The search says which files may lack the statement, and it
+	 * runs behind, so everything is read again before writing: the file is in
+	 * your category of that kind, you uploaded the version it shows, its page
+	 * carries that award now, and the statement is not there. What cannot be
+	 * read is not written.
+	 */
+	function sdcPart( d ) {
+		var ui = d.ui,
+			left = SDC_CAP,
+			by = { qi: 0, fp: 0, vi: 0 },
+			filer;
+		function one( kind, page ) {
+			var item = ASSESSMENT[ kind ],
+				id = 'M' + page.pageid;
+			return settle( d.api.get( { action: 'wbgetentities', ids: id, props: 'info|claims', formatversion: 2 } ) )
+				.then( function ( res ) {
+					var entity = res && res.entities && res.entities[ id ];
+					// With no entity in the answer nothing is known, and
+					// nothing is written; one that says missing is empty.
+					if ( !entity || hasAssessment( entity, item ) ) {
+						return;
+					}
+					left--;
+					by[ kind ]++;
+					if ( d.dryRun ) {
+						ui.log( '✓', 'Se añadiría ' + KIND_NAME[ kind ] + ' a sus datos estructurados (ensayo)', page.title );
+						return;
+					}
+					return settle( d.api.postWithToken( 'csrf', {
+						action: 'wbeditentity', id: id, baserevid: page.lastrevid, assert: 'user', formatversion: 2,
+						data: JSON.stringify( { claims: [ assessmentClaim( item ) ] } ),
+						summary: 'Commons quality assessment: ' + ASSESSMENT_NAME[ kind ] + VIA
+					} ) ).then( function ( saved ) {
+						if ( !saved || !saved.success ) {
+							throw new Error( 'los datos estructurados de ' + page.title + ' no se guardaron' );
+						}
+						ui.log( '✓', KIND_NAME[ kind ] + ' añadido a sus datos estructurados', page.title );
+						return pause( d.pauseMs === undefined ? SDC_PAUSE_MS : d.pauseMs );
+					}, function ( err ) {
+						by[ kind ]--;
+						// These would fail for every file after it as well.
+						if ( sessionEnded( err ) || /^(ratelimited|permissiondenied|maxlag|blocked)$/.test( errorCode( err ) ) ) {
+							throw err;
+						}
+						ui.log( '✗', 'Datos estructurados: ' + message( err ), page.title );
+					} );
+				} );
+		}
+		function ofKind( kind, category ) {
+			if ( !category || left <= 0 || d.shouldStop() ) {
+				return null;
+			}
+			var cat = 'Category:' + category.replace( /^Category:/, '' );
+			ui.progress( 'sdc', KINDS.indexOf( kind ) / 3, KIND_NAME[ kind ] + ': buscando datos estructurados que faltan…' );
+			return settle( d.api.get( {
+				action: 'query', list: 'search', srnamespace: 6, srlimit: 50, srprop: '', formatversion: 2,
+				srsearch: 'incategory:"' + cat.slice( 9 ) + '" -haswbstatement:P6731=' + ASSESSMENT[ kind ]
+			} ) ).then( function ( res ) {
+				var titles = ( ( res && res.query && res.query.search ) || [] ).map( function ( s ) {
+					return s.title;
+				} );
+				return titles.length ? readMany( d.api, titles, {
+					prop: 'revisions|info|imageinfo|categories', rvprop: 'content', rvslots: 'main',
+					iiprop: 'user', clcategories: cat, cllimit: 50
+				} ).then( function ( pages ) {
+					return titles.map( function ( t ) {
+						return pages[ t ];
+					} );
+				} ) : [];
+			} ).then( function ( pages ) {
+				pages = pages.filter( function ( p ) {
+					return p && !p.missing && !p.redirect && p.pageid && p.lastrevid &&
+						( p.categories || [] ).length && p.imageinfo && p.imageinfo[ 0 ] &&
+						p.imageinfo[ 0 ].user === d.user && filer.awards( contentOf( p ) )[ kind ];
+				} );
+				return pages.reduce( function ( chain, p ) {
+					return chain.then( function () {
+						return left > 0 && !d.shouldStop() ? one( kind, p ) : null;
+					} );
+				}, Promise.resolve() );
+			} );
+		}
+		return d.filer().then( function ( offered ) {
+			filer = offered;
+			if ( typeof filer.awards !== 'function' ) {
+				ui.log( 'ℹ', 'Datos estructurados: hace falta una versión más nueva de commons-promotion-filer.js.' );
+				return null;
+			}
+			return filer.existingCategories( d.api, d.user ).then( function ( cats ) {
+				return KINDS.reduce( function ( chain, kind ) {
+					return chain.then( function () {
+						return ofKind( kind, cats[ kind ] );
+					} );
+				}, Promise.resolve() );
+			} ).then( function () {
+				var n = by.qi + by.fp + by.vi;
+				return n ? 'Datos estructurados: ' + KINDS.map( function ( kind ) {
+					return KIND_NAME[ kind ] + ' ' + by[ kind ];
+				} ).join( ', ' ) + ( d.dryRun ? ' (ensayo).' : '.' ) : null;
+			} );
+		} );
+	}
+
+	/**
+	 * Your lines on the Quality image list that want a look: declined, under
+	 * discussion, or still open with something written under them.
+	 *
+	 * The nominator is the first user the nomination links, which is where
+	 * the signature is. A line that cannot be read is not told about.
+	 *
+	 * @return {Object[]} { title, state, said }
+	 */
+	function qicNews( wikitext, user ) {
+		var out = [];
+		String( wikitext || '' ).split( '\n' ).forEach( function ( line ) {
+			var m = /^\s*(File:[^|\n]+?)\s*\|\s*\{\{\s*\/(Nomination|Decline|Discuss)\s*\|(.*)$/i.exec( line );
+			if ( !m ) {
+				return;
+			}
+			var who = /\[\[\s*User:([^|\]\/#]+)/i.exec( m[ 3 ] ),
+				state = m[ 2 ].toLowerCase(),
+				cut = m[ 3 ].search( /\(UTC\)[^|]*\|/ ),
+				said = cut === -1 ? '' : plainWords( m[ 3 ].slice( cut ).replace( /^\(UTC\)[^|]*\|/, '' ) );
+			if ( !who || who[ 1 ].replace( /_/g, ' ' ).trim() !== user || ( state === 'nomination' && !said ) ) {
+				return;
+			}
+			out.push( { title: m[ 1 ].replace( /_/g, ' ' ), state: state, said: said } );
+		} );
+		return out;
+	}
+
+	/** The words of a comment, for one line of a report. */
+	function plainWords( text ) {
+		var t = String( text || '' ).replace( /<[^>]*>/g, ' ' )
+			.replace( /\{\{\s*([^{}|]*)(?:\|[^{}]*)?\}\}/g, '($1)' )
+			.replace( /\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1' )
+			.replace( /'{2,}/g, '' ).replace( /\}\}\s*$/, '' ).replace( /\s+/g, ' ' ).trim();
+		return t.length > 160 ? t.slice( 0, 159 ) + '…' : t;
+	}
+
+	/** Your Valued image candidates under discussion or opposed. */
+	function vicNews( pages, user ) {
+		return Object.keys( pages ).map( function ( title ) {
+			var text = contentOf( pages[ title ] ),
+				who = /\|\s*nominator\s*=[^\n]*?\[\[\s*User:([^|\]\/#]+)/i.exec( text ),
+				state = /\|\s*status\s*=\s*(\w+)/i.exec( text );
+			return who && state && who[ 1 ].replace( /_/g, ' ' ).trim() === user &&
+				/^(discussed|opposed|undecided)$/i.test( state[ 1 ] ) ?
+				{ title: title, state: state[ 1 ].toLowerCase() } : null;
+		} ).filter( Boolean );
+	}
+
+	var STATE = { decline: 'rechazada', discuss: 'en discusión', nomination: 'con comentario',
+		discussed: 'en discusión', opposed: 'con voto en contra', undecided: 'sin decidir' };
+
+	/**
+	 * What only you can settle, said and not touched: nothing here writes.
+	 * One thing that cannot be read does not silence the others.
+	 */
+	function reportPart( d ) {
+		var ui = d.ui,
+			count = 0;
+		function tell( text, title ) {
+			count++;
+			ui.log( '👁', text, title );
+		}
+		function qic() {
+			return readPage( d.api, QIC_LIST ).then( function ( page ) {
+				qicNews( page.text, d.user ).forEach( function ( x ) {
+					tell( 'QI ' + STATE[ x.state ] + ( x.said ? ': ' + x.said : '' ), x.title );
+				} );
+			} );
+		}
+		function vic() {
+			return readPage( d.api, VIC_LIST ).then( function ( page ) {
+				var names = [],
+					re = /^\s*\|\s*([^|{}=\n]+\.\w{3,4})\s*$/gm,
+					m;
+				while ( ( m = re.exec( page.text ) ) ) {
+					names.push( VIC_BASE + m[ 1 ].replace( /_/g, ' ' ).trim() );
+				}
+				return readMany( d.api, names, CONTENT );
+			} ).then( function ( pages ) {
+				vicNews( pages, d.user ).forEach( function ( x ) {
+					tell( 'VI ' + STATE[ x.state ], x.title );
+				} );
+			} );
+		}
+		function slots() {
+			return d.nominator().then( function ( nominator ) {
+				return typeof nominator.freeFpcSlots === 'function' ? nominator.freeFpcSlots( d.user, d.api ) : 0;
+			} ).then( function ( free ) {
+				if ( free > 0 ) {
+					tell( 'FP: ' + plural( free, 'puesto libre', 'puestos libres' ) + ' para nominar desde tu cola',
+						fpQueueCategory( d.user ) );
+				}
+			} );
+		}
+		/** The newest uploads, for tags that ask for something and categories that do not exist. */
+		function uploads() {
+			var at = 0,
+				red = {};
+			function round( cont ) {
+				var q = {
+					action: 'query', generator: 'allimages', gaiuser: d.user, gaisort: 'timestamp', gaidir: 'descending',
+					gailimit: 50, prop: 'templates|categories', tltemplates: TAGS.join( '|' ), tllimit: 'max',
+					clshow: '!hidden', cllimit: 'max', formatversion: 2
+				};
+				Object.keys( cont || {} ).forEach( function ( k ) {
+					q[ k ] = cont[ k ];
+				} );
+				return settle( d.api.get( q ) ).then( function ( res ) {
+					( ( res && res.query && res.query.pages ) || [] ).forEach( function ( p ) {
+						( p.templates || [] ).forEach( function ( t ) {
+							tell( 'lleva {{' + t.title.replace( /^Template:/, '' ) + '}}', p.title );
+						} );
+						( p.categories || [] ).forEach( function ( c ) {
+							( red[ c.title ] = red[ c.title ] || [] ).push( p.title );
+						} );
+					} );
+					var more = res && res[ 'continue' ];
+					return more && ++at < UPLOAD_ROUNDS && !d.shouldStop() ? round( more ) : null;
+				} );
+			}
+			return round( null ).then( function () {
+				return readMany( d.api, Object.keys( red ), { prop: 'info' } );
+			} ).then( function ( pages ) {
+				Object.keys( pages ).forEach( function ( c ) {
+					if ( pages[ c ].missing && red[ c ] ) {
+						tell( 'categoría que no existe, en ' + plural( red[ c ].length, 'foto', 'fotos' ) + ' (' +
+							red[ c ][ 0 ] + ')', c );
+					}
+				} );
+			} );
+		}
+		return [ [ 'QI', qic ], [ 'VI', vic ], [ 'FP', slots ], [ 'subidas recientes', uploads ] ]
+			.reduce( function ( chain, look, i ) {
+				return chain.then( function () {
+					if ( d.shouldStop() ) {
+						return null;
+					}
+					ui.progress( 'report', i / 4, 'Informe: ' + look[ 0 ] + '…' );
+					return look[ 1 ]().then( null, function ( err ) {
+						if ( sessionEnded( err ) ) {
+							throw err;
+						}
+						ui.log( '⚠', 'Informe, ' + look[ 0 ] + ': no se pudo leer (' + message( err ) + ')' );
+					} );
+				} );
+			}, Promise.resolve() ).then( function () {
+				return 'Informe: ' + ( count ? plural( count, 'cosa', 'cosas' ) + ' para mirar.' : 'nada que mirar.' );
+			} );
+	}
+
+	/** The API as one part sees it: given up, that part writes no more. */
+	function fenced( api, over ) {
+		var f = Object.create( api );
+		[ 'post', 'postWithToken', 'postWithEditToken' ].forEach( function ( name ) {
+			f[ name ] = function () {
+				if ( over() ) {
+					throw new Error( 'the part that asked for this edit was given up' );
+				}
+				return api[ name ].apply( api, arguments );
+			};
+		} );
+		return f;
+	}
+
 	/**
 	 * The parts, one after the other. A part that fails is reported and
 	 * the next one still runs, unless the session has ended.
 	 *
 	 * @param {Object} d { api, user, archiver(), nominator(), filer(), ui, dryRun, shouldStop(),
-	 *  parts: names of the parts to run (all when absent),
+	 *  parts: names of the parts to run (when absent, all but the OPTIONAL),
 	 *  guard( name ): a promise that fails when the part has to be given up,
 	 *   for a caller with nobody to notice that it hangs,
 	 *  pauseMs: between two edits of file pages }
@@ -1148,7 +1566,8 @@
 	 */
 	function runSweep( d ) {
 		var lines = [],
-			parts = { fpc: fpcPart, qi: qiPart, vi: viPart, file: filePart, talk: talkPart };
+			parts = { fpc: fpcPart, qi: qiPart, vi: viPart, file: filePart, queue: queuePart,
+				talk: talkPart, sdc: sdcPart, report: reportPart };
 		return PARTS.reduce( function ( chain, name ) {
 			return chain.then( function () {
 				if ( d.shouldStop() ) {
@@ -1157,11 +1576,14 @@
 				// d.parts: only these, as the router's panel can ask. The talk
 				// part on its own moves nothing: it waits for the file part to
 				// clear each section, and that part did not run.
-				if ( d.parts && d.parts.indexOf( name ) === -1 ) {
+				if ( d.parts ? d.parts.indexOf( name ) === -1 : OPTIONAL.indexOf( name ) !== -1 ) {
 					return;
 				}
 				var over = false,
 					own = Object.assign( {}, d, {
+						api: d.guard ? fenced( d.api, function () {
+							return over;
+						} ) : d.api,
 						// A part given up writes nothing after the item it was on.
 						shouldStop: function () {
 							return over || d.shouldStop();
@@ -1184,7 +1606,8 @@
 						lines.push( line );
 					}
 				}, function ( err ) {
-					d.ui.log( '✗', ( { fpc: 'FPC', qi: 'QI', vi: 'VI', file: 'Categorías' }[ name ] || 'Discusión' ) +
+					d.ui.log( '✗', ( { fpc: 'FPC', qi: 'QI', vi: 'VI', file: 'Categorías',
+						queue: 'Cola FP', sdc: 'Datos estructurados', report: 'Informe' }[ name ] || 'Discusión' ) +
 						': ' + message( err ) );
 					if ( sessionEnded( err ) ) {
 						throw err;
@@ -1218,7 +1641,11 @@
 			appendToArchive: appendToArchive,
 			archiveNotices: archiveNotices,
 			runSweep: runSweep,
-			WEIGHTS: WEIGHTS
+			WEIGHTS: WEIGHTS,
+			qicNews: qicNews,
+			vicNews: vicNews,
+			assessmentClaim: assessmentClaim,
+			hasAssessment: hasAssessment
 		};
 		return;
 	}
@@ -1350,7 +1777,7 @@
 			},
 			finish: function ( lines, seconds ) {
 				root.classList.add( 'csw-done' );
-				this.progress( 'talk', 1, 'Terminado en ' + ( seconds >= 60 ? Math.floor( seconds / 60 ) + ' min ' : '' ) +
+				this.progress( 'report', 1, 'Terminado en ' + ( seconds >= 60 ? Math.floor( seconds / 60 ) + ' min ' : '' ) +
 					( seconds % 60 ) + ' s.' );
 				var sum = document.createElement( 'div' );
 				sum.className = 'csw-summary';

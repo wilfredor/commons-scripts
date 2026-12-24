@@ -729,7 +729,7 @@ tLater( 'one press: the FPC that are ready, then the queue, then the talk page',
 			{ title: 'File:Q5.jpg', code: 'listed', why: 'Already nominated' }
 		]
 	} ], seen ) ).then( function ( out ) {
-		assert.deepStrictEqual( out.ui.parts, [ 'fpc', 'qi', 'vi', 'file', 'talk' ] );
+		assert.deepStrictEqual( out.ui.parts, [ 'fpc', 'qi', 'vi', 'file', 'queue', 'talk', 'report' ] );
 		assert.strictEqual( seen.fpc.dryRun, false );
 		assert.deepStrictEqual( seen.queue, [ { titles: members.join( ',' ), max: undefined, dryRun: false } ] );
 		// Only the files done with leave the queue, nominated first.
@@ -1155,7 +1155,7 @@ tLater( 'a part that never ends is given up, and the ones after it still run', f
 		}
 	} ).then( function ( out ) {
 		assert.ok( out.ui.lines.indexOf( '✗ FPC: given up' ) !== -1, out.ui.lines.join( '\n' ) );
-		assert.deepStrictEqual( out.ui.parts, [ 'fpc', 'qi', 'vi', 'file', 'talk' ] );
+		assert.deepStrictEqual( out.ui.parts, [ 'fpc', 'qi', 'vi', 'file', 'queue', 'talk', 'report' ] );
 		assert.ok( w.edits.length > 0, 'the pictures were filed all the same' );
 		assert.strictEqual( asked.shouldStop(), true, 'the part given up is told to stop' );
 	} );
@@ -1169,13 +1169,182 @@ tLater( 'a file part given up clears no notice', function () {
 		},
 		guard: function ( name ) {
 			return new Promise( function ( resolve, reject ) {
-				if ( name === 'file' ) {
+				// The queue part waits for the same script.
+				if ( name === 'file' || name === 'queue' ) {
 					setTimeout( reject, 20, new Error( 'given up' ) );
 				}
 			} );
 		}
 	} ).then( function () {
 		assert.deepStrictEqual( w.edits, [], 'the notices stay for the next run' );
+	} );
+} );
+
+/* ------------------------------------------- the queue of FP, SDC, report */
+
+// An API that answers each request with what `answer` says and keeps the writes.
+function api( answer, wrote ) {
+	return {
+		get: function ( q ) {
+			var a = answer( q );
+			return a instanceof Error ? Promise.reject( a ) : Promise.resolve( a );
+		},
+		postWithToken: function ( type, p ) {
+			wrote.push( p );
+			return Promise.resolve( p.action === 'edit' ? { edit: { result: 'Success' } } : { success: 1 } );
+		}
+	};
+}
+function pageWith( title, text, extra ) {
+	return Object.assign( { title: title, pageid: 7, lastrevid: 70, imageinfo: [ { user: USER } ],
+		categories: [ { title: 'Category:Quality images by Wilfredor' } ],
+		revisions: [ { revid: 70, slots: { main: { content: text } } } ] }, extra );
+}
+var CATS = { existingCategories: function () {
+		return Promise.resolve( { qi: 'Category:Quality images by Wilfredor' } );
+	} },
+	WITH_AWARDS = function () {
+		return Promise.resolve( Object.assign( FILER.offered(), CATS ) );
+	};
+
+t( 'an award is one the page carries now, and only that', function () {
+	var a = FILER.offered().awards;
+	assert.deepStrictEqual( a( '{{Assessments|featured=1|quality=1}}' ), { qi: true, fp: true, vi: false } );
+	assert.deepStrictEqual( a( '{{Assessments|featured=2|quality=1}}' ), { qi: true, fp: false, vi: false } );
+	assert.deepStrictEqual( a( '{{QualityImage}}\n{{VI|x}}{{VI-former|x}}' ), { qi: true, fp: false, vi: false } );
+	assert.deepStrictEqual( a( '<!-- {{QualityImage}} --> {{vi|Tiếng Việt}}' ), { qi: false, fp: false, vi: false } );
+} );
+
+function queueRun( dryRun, wrote ) {
+	var line = '\n[[Category:Next FP Nominations by Wilfredor]]\n',
+		texts = {
+			'File:Won.jpg': '{{Assessments|featured=1}}' + line,
+			'File:Lost its star.jpg': '{{Assessments|featured=2}}' + line,
+			'File:Waiting.jpg': '{{QualityImage}}' + line
+		};
+	return sweep( { api: api( function ( q ) {
+		return q.list === 'categorymembers' ? { query: { categorymembers: Object.keys( texts ).map( function ( t ) {
+			return { title: t };
+		} ) } } : { query: { pages: q.titles.split( '|' ).map( function ( t ) {
+			return pageWith( t, texts[ t ] );
+		} ) } };
+	}, wrote ) }, null, null, { parts: [ 'queue' ], dryRun: dryRun, filer: WITH_AWARDS } );
+}
+tLater( 'only a picture that is Featured now leaves the FP queue', function () {
+	var wrote = [];
+	return queueRun( false, wrote ).then( function ( out ) {
+		assert.deepStrictEqual( wrote.map( function ( w ) {
+			return w.title + ' ' + w.baserevid + ' ' + w.text.trim();
+		} ), [ 'File:Won.jpg 70 {{Assessments|featured=1}}' ] );
+		assert.deepStrictEqual( out.lines, [ 'Cola FP: 1 archivo salió, ya son FP.' ] );
+		wrote.length = 0;
+		return queueRun( true, wrote );
+	} ).then( function () {
+		assert.deepStrictEqual( wrote, [], 'a dry run writes nothing' );
+	} );
+} );
+
+function sdcRun( pages, entity, wrote, extra ) {
+	return sweep( { api: api( function ( q ) {
+		if ( q.list === 'search' ) {
+			return { query: { search: pages } };
+		}
+		return q.action === 'wbgetentities' ? entity : { query: { pages: pages } };
+	}, wrote ) }, null, null, Object.assign( { parts: [ 'sdc' ], filer: WITH_AWARDS }, extra ) );
+}
+var EMPTY = { entities: { M7: { id: 'M7', missing: '' } } };
+tLater( 'an award goes to the structured data when everything says it is true', function () {
+	var wrote = [];
+	return sdcRun( [ pageWith( 'File:A.jpg', '{{QualityImage}}' ) ], EMPTY, wrote ).then( function ( out ) {
+		assert.strictEqual( wrote.length, 1 );
+		assert.strictEqual( wrote[ 0 ].id, 'M7' );
+		assert.strictEqual( wrote[ 0 ].baserevid, 70 );
+		assert.strictEqual( wrote[ 0 ].assert, 'user' );
+		var claims = JSON.parse( wrote[ 0 ].data ).claims;
+		assert.strictEqual( claims.length, 1 );
+		assert.strictEqual( claims[ 0 ].mainsnak.property, 'P6731' );
+		assert.strictEqual( claims[ 0 ].mainsnak.datavalue.value.id, 'Q63348069' );
+		assert.deepStrictEqual( out.lines, [ 'Datos estructurados: QI 1, FP 0, VI 0.' ] );
+	} );
+} );
+[
+	[ 'the statement is there', pageWith( 'File:A.jpg', '{{QualityImage}}' ),
+		{ entities: { M7: { statements: { P6731: [ S.assessmentClaim( 'Q63348069' ) ] } } } } ],
+	[ 'the answer has no entity', pageWith( 'File:A.jpg', '{{QualityImage}}' ), {} ],
+	[ 'the page has no award', pageWith( 'File:A.jpg', 'nothing' ), EMPTY ],
+	[ 'somebody else uploaded it', pageWith( 'File:A.jpg', '{{QualityImage}}', { imageinfo: [ { user: 'Diliff' } ] } ), EMPTY ],
+	[ 'it left the category', pageWith( 'File:A.jpg', '{{QualityImage}}', { categories: undefined } ), EMPTY ],
+	[ 'it is a redirect', pageWith( 'File:A.jpg', '{{QualityImage}}', { redirect: true } ), EMPTY ]
+].forEach( function ( c ) {
+	tLater( 'no structured data is written when ' + c[ 0 ], function () {
+		var wrote = [];
+		return sdcRun( [ c[ 1 ] ], c[ 2 ], wrote ).then( function () {
+			assert.deepStrictEqual( wrote, [] );
+		} );
+	} );
+} );
+tLater( 'ten a run in structured data, and only when asked for by name', function () {
+	var many = [], wrote = [];
+	for ( var i = 0; i < 25; i++ ) {
+		many.push( pageWith( 'File:' + i + '.jpg', '{{QualityImage}}' ) );
+	}
+	return sdcRun( many, EMPTY, wrote ).then( function () {
+		assert.strictEqual( wrote.length, 10 );
+		return sweep( promotedWiki(), archiverDoing( NOTHING_READY, {} ), nominatorDoing( [], {} ) );
+	} ).then( function ( out ) {
+		assert.strictEqual( out.ui.parts.indexOf( 'sdc' ), -1 );
+	} );
+} );
+
+t( 'the QI list: declined, discussed and commented lines of the user, nobody else\'s', function () {
+	var me = '--[[User:Wilfredor|Wilfredor]] 17:15, 24 December 2026 (UTC) |',
+		news = S.qicNews( [
+			'File:Quiet.jpg|{{/Nomination|A --[[User:Wilfredor|Wilfredor]] 17:15, 24 December 2026 (UTC) |}}',
+			'File:Good_one.jpg|{{/Promotion|A ' + me + 'Good quality. --[[User:X|X]]}}',
+			'File:Noisy_one.jpg|{{/Decline|A ' + me + '<br />{{o}} Too \'\'noisy\'\' --[[User:X|X]]}}',
+			'File:Asked.jpg|{{/Nomination|A ' + me + 'Sharpen it --[[User:X|X]]}}',
+			'File:Other.jpg|{{/Decline|A --[[User:X|X]] 17:15, 24 December 2026 (UTC) |No --[[User:Wilfredor|Wilfredor]]}}'
+		].join( '\n' ), USER );
+	assert.deepStrictEqual( news, [
+		{ title: 'File:Noisy one.jpg', state: 'decline', said: '(o) Too noisy --X' },
+		{ title: 'File:Asked.jpg', state: 'nomination', said: 'Sharpen it --X' }
+	] );
+} );
+
+tLater( 'the report writes nothing, and what cannot be read does not silence the rest', function () {
+	var wrote = [];
+	return sweep( { api: api( function ( q ) {
+		if ( q.generator === 'allimages' ) {
+			return { query: { pages: [ { title: 'File:T.jpg', templates: [ { title: 'Template:Delete' } ],
+				categories: [ { title: 'Category:Red' }, { title: 'Category:Blue' } ] } ] } };
+		}
+		return q.prop === 'info' ? { query: { pages: [ { title: 'Category:Red', missing: true },
+			{ title: 'Category:Blue' } ] } } : new Error( 'down' );
+	}, wrote ) }, null, { freeFpcSlots: function () {
+		return Promise.resolve( 1 );
+	} }, { parts: [ 'report' ] } ).then( function ( out ) {
+		assert.deepStrictEqual( wrote, [] );
+		assert.deepStrictEqual( out.lines, [ 'Informe: 3 cosas para mirar.' ] );
+		assert.strictEqual( out.ui.lines.filter( function ( l ) {
+			return /no se pudo leer/.test( l );
+		} ).length, 2 );
+		assert.ok( out.ui.lines.some( function ( l ) {
+			return /Category:Red/.test( l );
+		} ) );
+	} );
+} );
+
+tLater( 'a part given up can write no more', function () {
+	var w = promotedWiki(), late;
+	return sweep( w, { archiveReady: function ( a ) {
+		late = a;
+		return new Promise( function () {} );
+	} }, null, { parts: [ 'fpc' ], guard: function () {
+		return Promise.reject( new Error( 'given up' ) );
+	} } ).then( function () {
+		assert.throws( function () {
+			late.postWithToken( 'csrf', {} );
+		}, /given up/ );
 	} );
 } );
 

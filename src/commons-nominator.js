@@ -3699,6 +3699,25 @@
             d.getUTCFullYear() + ' (UTC)';
     }
 
+    // The text of an HTML fragment. Without a page, as in the daily run of
+    // commons-sweep under Node, there is no element to read it with; until
+    // 24 December 2026 that failed quietly and 17 nominations went out with
+    // the file name for a description.
+    function plainText( html ) {
+        if ( typeof document !== 'undefined' ) {
+            var tmp = document.createElement( 'div' );
+            tmp.innerHTML = html;
+            return tmp.textContent || tmp.innerText || '';
+        }
+        var named = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' };
+        return String( html ).replace( /<!--[\s\S]*?-->|<(style|script)\b[\s\S]*?<\/\1\s*>|<[^>]*>/gi, '' )
+            .replace( /&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, function ( all, e ) {
+                if ( e.charAt( 0 ) !== '#' ) return named[ e.toLowerCase() ] || all;
+                var n = /^#x/i.test( e ) ? parseInt( e.slice( 2 ), 16 ) : parseInt( e.slice( 1 ), 10 );
+                return n <= 0x10ffff ? String.fromCodePoint( n ) : all;
+            } );
+    }
+
     // Fetch the file's ENGLISH description (extmetadata, language=en), as plain
     // text (HTML stripped), used to prefill the QIC description field.
     function fetchEnglishDescription( filePageName, api ) {
@@ -3710,9 +3729,7 @@
             var ii = pages && pages[ 0 ] && pages[ 0 ].imageinfo && pages[ 0 ].imageinfo[ 0 ];
             var raw = ii && ii.extmetadata && ii.extmetadata.ImageDescription && ii.extmetadata.ImageDescription.value;
             if ( !raw ) return '';
-            var tmp = document.createElement( 'div' );
-            tmp.innerHTML = raw;
-            return ( tmp.textContent || tmp.innerText || '' ).replace( /\s+/g, ' ' ).trim();
+            return plainText( raw ).replace( /\s+/g, ' ' ).trim();
         }, function () { return ''; } );
     }
 
@@ -6257,6 +6274,13 @@
     mw.hook( 'commonsNominator.api' ).fire( {
         nominateQueue: nominateQueue,
         nominateVicQueue: nominateVicQueue,
+        // How many more FPC nominations rule 11 leaves the user now.
+        freeFpcSlots: function ( user, api ) {
+            return fetchActiveNomsByUser( user, api ).then( function ( noms ) {
+                return Math.max( 0, FPC_ACTIVE_CAP -
+                    nomsCountingAgainstCap( noms, 'Commons:Featured picture candidates/File:' ).length );
+            } );
+        },
         vicPerRun: VIC_PER_RUN,
         vicWeeklyCap: VIC_WEEKLY_CAP,
         dailyCap: QIC_DAILY_CAP

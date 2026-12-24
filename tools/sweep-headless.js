@@ -20,7 +20,7 @@
  *
  * Usage:
  *     node sweep-headless.js --credentials /root/commons-sweep/credentials [--dry-run]
- *         [--parts fpc,qi,vi,file,talk]
+ *         [--parts fpc,qi,vi,file,queue,talk,sdc,report]
  *     node sweep-headless.js --credentials <file> --check   (sign in, nothing more)
  *
  * Exit status: 0 when the run finished, 1 when it could not start or the
@@ -47,10 +47,10 @@ var dryRun = args.indexOf( '--dry-run' ) !== -1;
 var checkOnly = args.indexOf( '--check' ) !== -1;
 var credFile = arg( '--credentials' );
 var scriptsFrom = arg( '--scripts' ); // a local folder instead of Commons, for testing
-// --parts fpc,qi,vi,file,talk: only these (the router's panel turns parts off).
+// --parts fpc,qi,vi,...: only these (the router's panel turns parts off).
 // A --parts with no list after it is a mistake, not "all": it runs nothing.
 var parts = args.indexOf( '--parts' ) !== -1 ? String( arg( '--parts' ) || '' ).split( ',' ).filter( function ( p ) {
-	return /^(fpc|qi|vi|file|talk)$/.test( p );
+	return /^(fpc|qi|vi|file|queue|talk|sdc|report)$/.test( p );
 } ) : null;
 
 function stamp() {
@@ -77,14 +77,33 @@ function wait( ms ) {
 	} );
 }
 
-Client.prototype.request = function ( method, params, attempt ) {
+// Requests under way, waits included, and when the last one ended (see guard).
+var busy = 0,
+	lastDone = Date.now(),
+	watching = null,
+	unhandled = 0;
+
+function tracked( promise ) {
+	function ended() {
+		busy--;
+		lastDone = Date.now();
+	}
+	busy++;
+	promise.then( ended, ended );
+	return promise;
+}
+
+Client.prototype.request = function ( method, params ) {
+	return tracked( this.attempt( method, params, 0 ) );
+};
+
+Client.prototype.attempt = function ( method, params, attempt ) {
 	var self = this;
-	attempt = attempt || 0;
 	return self.once( method, params ).then( null, function ( e ) {
 		if ( e && e.retryAfter && attempt < RETRIES ) {
 			out( '… Commons asks to slow down; waiting ' + Math.round( e.retryAfter / 1000 ) + ' s' );
 			return wait( e.retryAfter ).then( function () {
-				return self.request( method, params, attempt + 1 );
+				return self.attempt( method, params, attempt + 1 );
 			} );
 		}
 		throw e;
@@ -350,38 +369,41 @@ function makeMw( commons, user ) {
 
 /* ---------------------------------------------------------- guard */
 
-// Longer than any part has taken: parking one featured picture is about ten
-// seconds, and a busy day has a dozen.
-var PART_LIMIT_MS = 12 * 60 * 1000;
-var giveUp = null;
+// Longer than any wait of the scripts themselves, which is half a minute.
+var IDLE_MS = 120000;
 
 /**
- * A promise that fails when the part under way has to be given up: it took
- * too long, or something it started failed with nobody listening. Node ends
- * the process for the second, which from 17 to 24 December 2026 cost every
- * part after the one that failed, and on the 23rd the whole day.
+ * A promise that fails when the part under way will not finish: nothing is
+ * being asked of any wiki, and nothing has been for two minutes. Its timer
+ * also keeps Node alive, which with nothing left to wait for would end the
+ * run with status 0 and the rest of the parts never run.
+ *
+ * What a part throws with nobody listening is written down and no more (see
+ * the handler below): what threw may be a side errand of a part that is
+ * doing well. If it was not, the part goes quiet and this gives it up.
  */
 function guard( name ) {
+	lastDone = Date.now();
+	clearInterval( watching );
 	return new Promise( function ( resolve, reject ) {
-		var timer = setTimeout( function () {
-			reject( new Error( name + ' took more than ' + PART_LIMIT_MS / 60000 + ' minutes and was given up' ) );
-		}, PART_LIMIT_MS );
-		giveUp = function ( err ) {
-			clearTimeout( timer );
-			reject( err );
-		};
+		watching = setInterval( function () {
+			if ( !busy && Date.now() - lastDone > IDLE_MS ) {
+				clearInterval( watching );
+				reject( new Error( name + ' stopped answering and was given up' ) );
+			}
+		}, 1000 );
 	} );
 }
 
-process.on( 'unhandledRejection', function ( err ) {
-	var e = err instanceof Error ? err : new Error( ( err && ( err.message || err.code ) ) || String( err ) );
-	out( '✗ unhandled: ' + ( e.stack || e.message ).split( '\n' ).slice( 0, 3 ).join( ' | ' ) );
+// Node ends the process for either of these, which from 17 to 24 December
+// 2026 cost every part after the one that failed, and on the 23rd the day.
+function stray( err ) {
 	unhandled++;
-	if ( giveUp ) {
-		giveUp( e );
-	}
-} );
-var unhandled = 0;
+	out( '✗ unhandled: ' + String( ( err && ( err.stack || err.message || err.code ) ) || err )
+		.split( '\n' ).slice( 0, 3 ).join( ' | ' ) );
+}
+process.on( 'unhandledRejection', stray );
+process.on( 'uncaughtException', stray );
 
 /* ------------------------------------------------------------ run */
 
@@ -486,7 +508,8 @@ function main() {
 			global.fetch = function ( url, init ) {
 				init = Object.assign( {}, init );
 				init.headers = Object.assign( { 'User-Agent': AGENT, 'Api-User-Agent': AGENT }, init.headers );
-				return plainFetch( url, init );
+				init.signal = init.signal || AbortSignal.timeout( 60000 );
+				return tracked( plainFetch( url, init ) );
 			};
 			global.fetch.withAgent = true;
 		}
@@ -543,6 +566,12 @@ function main() {
 			out( '= ' + line );
 		} );
 		errors += unhandled;
+		if ( errors && !lines.length ) {
+			// Not one part finished: the network went, most likely. As a run
+			// that could not start, it is tried again.
+			out( 'finished with nothing done' );
+			return 1;
+		}
 		out( errors ? 'finished with ' + errors + ' error(s)' : 'finished' );
 		return errors ? 2 : 0;
 	}, function ( err ) {

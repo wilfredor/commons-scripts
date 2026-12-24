@@ -35,7 +35,7 @@ global.mw = {
 };
 
 let src = fs.readFileSync( path.join( SRC, 'commons-nominator.js' ), 'utf8' );
-const exportLine = '\nif (typeof module !== "undefined" && module.exports) { module.exports = { buildQicLine, buildVicSubpage, qicTodayHeadingText, qicTodayHeadingRe, firstTemplateParam1, fragmentHasUser, countQicNomsToday, qicAlreadyNominated, vicAlreadyNominated, canonUser, sanitizeWikiField, computeOwnWork, refuseBeforeWriting, parseAuthorField, QIC_DAILY_CAP, QI_MIN_PIXELS, QIC_DESC_MAX, truncateDescription, qicWithLine, qicPickWithinCap, qicTickState, assessmentsInWikitext, findNextFreePotdDate, potdDateStr, qiFactsQuery, qiFactsFromPages, queueRefusal, refusalCode, nominateQueue, QIC_LIST, nominateVicQueue, vicScopeText, VIC_LIST, VIC_PER_RUN, VIC_WEEKLY_CAP, fetchActiveNomsByUser, nomsCountingAgainstCap, activeNomLimitText, activeNomLimitHtml, lockNominationSave, submitNomination, FPC_VOTING_DAYS, FPC_ACTIVE_CAP, fetchGalleryLevel, fpgSubject, fpgCategoryHit, fpgEvidence, fpgRoute, fpgIndex, pickFpGallery, suggestFpGallery, matchGalleryPaths, setupGalleryAutocomplete }; }\n';
+const exportLine = '\nif (typeof module !== "undefined" && module.exports) { module.exports = { fetchEnglishDescription, buildQicLine, buildVicSubpage, qicTodayHeadingText, qicTodayHeadingRe, firstTemplateParam1, fragmentHasUser, countQicNomsToday, qicAlreadyNominated, vicAlreadyNominated, canonUser, sanitizeWikiField, computeOwnWork, refuseBeforeWriting, parseAuthorField, QIC_DAILY_CAP, QI_MIN_PIXELS, QIC_DESC_MAX, truncateDescription, qicWithLine, qicPickWithinCap, qicTickState, assessmentsInWikitext, findNextFreePotdDate, potdDateStr, qiFactsQuery, qiFactsFromPages, queueRefusal, refusalCode, nominateQueue, QIC_LIST, nominateVicQueue, vicScopeText, VIC_LIST, VIC_PER_RUN, VIC_WEEKLY_CAP, fetchActiveNomsByUser, nomsCountingAgainstCap, activeNomLimitText, activeNomLimitHtml, lockNominationSave, submitNomination, FPC_VOTING_DAYS, FPC_ACTIVE_CAP, fetchGalleryLevel, fpgSubject, fpgCategoryHit, fpgEvidence, fpgRoute, fpgIndex, pickFpGallery, suggestFpGallery, matchGalleryPaths, setupGalleryAutocomplete }; }\n';
 src = src.replace( /\n\}\(\) \);\s*$/, exportLine + '\n}() );\n' );
 const tmp = path.join( require( 'os' ).tmpdir(), 'cn_export_' + process.pid + '.js' );
 fs.writeFileSync( tmp, src );
@@ -1315,6 +1315,18 @@ function dayFromToday( n ) {
         ok( 'galleries unreadable: Commons\' prefix search still suggests, file-named pages left out',
             asked2.some( ( q ) => q.list === 'prefixsearch' ) &&
             fallback.join( '|' ) === 'Places/Gardens|Places/Architecture|Places/Architecture/Religious buildings', fallback.join( '|' ) );
+    }
+    {
+        // The daily run of commons-sweep has no document; 17 nominations of
+        // December 2026 went out with the file name for a description.
+        const M = freshModule(), doc = global.document;
+        delete global.document;
+        const said = await M.fetchEnglishDescription( 'File:A.jpg', { get: () => Promise.resolve( { query: { pages: [ {
+            imageinfo: [ { extmetadata: { ImageDescription: {
+                value: '<div class="description en" lang="en">Nave of <a href="/x">St. Anne&#39;s</a> &amp;\n choir &#x2014; &quot;old&quot;<style>.a{b:c}</style></div>' } } } ]
+        } ] } } ) } );
+        global.document = doc;
+        ok( 'the description is read where there is no page', said === 'Nave of St. Anne\'s & choir \u2014 "old"', said );
     }
     console.log( '\n' + ( fail === 0 ? '✅ ALL PASS' : '❌ FAIL' ) + ', ' + pass + ' passed, ' + fail + ' failed' );
     process.exit( fail ? 1 : 0 );
