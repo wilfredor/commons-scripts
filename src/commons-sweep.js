@@ -107,7 +107,7 @@
 	var VIC_LIST = 'Commons:Valued image candidates/candidate list';
 	var VIC_BASE = 'Commons:Valued image candidates/';
 	var UPLOAD_ROUNDS = 12;
-	var TAGS = [ 'Delete', 'Copyvio', 'SD', 'No permission since', 'No source since', 'No license since',
+	var TAGS = [ 'Delete', 'Copyvio', 'SD', 'Speedydelete', 'No permission since', 'No source since', 'No license since',
 		'Dw no source since', 'Rename' ].map( function ( t ) {
 		return 'Template:' + t;
 	} );
@@ -1392,8 +1392,8 @@
 	 * Your lines on the Quality image list that want a look: declined, under
 	 * discussion, or still open with something written under them.
 	 *
-	 * The nominator is the first user the nomination links, which is where
-	 * the signature is. A line that cannot be read is not told about.
+	 * The nominator is the last user linked before the first date, which is
+	 * where the signature is: a description can link somebody before it. A line that cannot be read is not told about.
 	 *
 	 * @return {Object[]} { title, state, said }
 	 */
@@ -1404,7 +1404,7 @@
 			if ( !m ) {
 				return;
 			}
-			var who = /\[\[\s*User:([^|\]\/#]+)/i.exec( m[ 3 ] ),
+			var who = /.*\[\[\s*User:([^|\]\/#]+)/i.exec( m[ 3 ].split( '(UTC)' )[ 0 ] ),
 				state = m[ 2 ].toLowerCase(),
 				cut = m[ 3 ].search( /\(UTC\)[^|]*\|/ ),
 				said = cut === -1 ? '' : plainWords( m[ 3 ].slice( cut ).replace( /^\(UTC\)[^|]*\|/, '' ) );
@@ -1446,7 +1446,8 @@
 	 */
 	function reportPart( d ) {
 		var ui = d.ui,
-			count = 0;
+			count = 0,
+			unread = 0;
 		function tell( text, title ) {
 			count++;
 			ui.log( '👁', text, title );
@@ -1531,10 +1532,16 @@
 						if ( sessionEnded( err ) ) {
 							throw err;
 						}
+						unread++;
 						ui.log( '⚠', 'Informe, ' + look[ 0 ] + ': no se pudo leer (' + message( err ) + ')' );
 					} );
 				} );
 			}, Promise.resolve() ).then( function () {
+				// "Nothing" is only said when all of it was read, and a
+				// part that read nothing has not finished.
+				if ( unread && !count ) {
+					throw new Error( 'no se pudo leer ' + ( unread === 4 ? 'nada' : 'todo' ) );
+				}
 				return 'Informe: ' + ( count ? plural( count, 'cosa', 'cosas' ) + ' para mirar.' : 'nada que mirar.' );
 			} );
 	}

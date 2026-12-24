@@ -5450,7 +5450,10 @@
                 // shortened, as the category page writes it.
                 return Promise.all( picked.map( function ( t ) {
                     return fetchEnglishDescription( t, api ).then( function ( d ) {
-                        var clean = sanitizeWikiField( truncateDescription( d || '', QIC_DESC_MAX ) );
+                        var clean = sanitizeWikiField( truncateDescription(
+                            // Nobody reads these lines before they are saved, and an
+                            // unclosed comment would hide the rest of the list.
+                            ( d || '' ).replace( /[<>~]/g, '' ), QIC_DESC_MAX ) );
                         return { title: t, line: buildQicLine( t, clean.ok ? clean.value : '', user ) };
                     }, function () {
                         return { title: t, line: buildQicLine( t, '', user ) };

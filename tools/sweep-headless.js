@@ -150,6 +150,13 @@ Client.prototype.once = function ( method, params ) {
 			res.on( 'data', function ( c ) {
 				chunks.push( c );
 			} );
+			// Cut off half way there is no 'end', and no error on the
+			// request either: it would count as under way for ever.
+			res.on( 'close', function () {
+				if ( !res.complete ) {
+					reject( { code: 'http', data: { error: { code: 'http', info: 'the answer was cut off' } } } );
+				}
+			} );
 			res.on( 'end', function () {
 				var text = Buffer.concat( chunks ).toString( 'utf8' );
 				// 429 is a refusal before anything was done, so it is always
@@ -480,8 +487,15 @@ function main() {
 	var client = new Client( COMMONS ),
 		user = null,
 		errors = 0;
-	var started = credFile ? login( client, readCredentials( credFile ).COMMONS_USER,
-		readCredentials( credFile ).COMMONS_PASSWORD ) : Promise.resolve( null );
+	// Inside a promise, so that a file that cannot be read stops the run as
+	// any other failure to start does.
+	var started = Promise.resolve().then( function () {
+		if ( !credFile ) {
+			return null;
+		}
+		var got = readCredentials( credFile );
+		return login( client, got.COMMONS_USER, got.COMMONS_PASSWORD );
+	} );
 	return started.then( function ( name ) {
 		if ( checkOnly ) {
 			if ( !name ) {
@@ -581,6 +595,8 @@ function main() {
 	} );
 }
 
+// Until main() says otherwise: a run that just drains away did not finish.
+process.exitCode = 1;
 main().then( function ( code ) {
 	process.exitCode = code;
 	// The scripts may leave a timer behind; nothing is waited for past here.

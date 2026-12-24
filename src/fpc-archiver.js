@@ -4451,6 +4451,8 @@
             if ( opts.onDone ) {
                 told = true;
                 opts.onDone( err );
+            } else {
+                console.error( '[fpc-archiver] the close broke after it was sent', err );
             }
         } );
 

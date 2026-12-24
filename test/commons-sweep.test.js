@@ -1303,11 +1303,14 @@ t( 'the QI list: declined, discussed and commented lines of the user, nobody els
 			'File:Good_one.jpg|{{/Promotion|A ' + me + 'Good quality. --[[User:X|X]]}}',
 			'File:Noisy_one.jpg|{{/Decline|A ' + me + '<br />{{o}} Too \'\'noisy\'\' --[[User:X|X]]}}',
 			'File:Asked.jpg|{{/Nomination|A ' + me + 'Sharpen it --[[User:X|X]]}}',
+			'File:Credited.jpg|{{/Decline|By [[User:Y|Y]] ' + me + 'No}}',
+			'File:Not mine.jpg|{{/Decline|By [[User:Wilfredor]] --[[User:Y|Y]] 17:15, 24 December 2026 (UTC) |No}}',
 			'File:Other.jpg|{{/Decline|A --[[User:X|X]] 17:15, 24 December 2026 (UTC) |No --[[User:Wilfredor|Wilfredor]]}}'
 		].join( '\n' ), USER );
 	assert.deepStrictEqual( news, [
 		{ title: 'File:Noisy one.jpg', state: 'decline', said: '(o) Too noisy --X' },
-		{ title: 'File:Asked.jpg', state: 'nomination', said: 'Sharpen it --X' }
+		{ title: 'File:Asked.jpg', state: 'nomination', said: 'Sharpen it --X' },
+		{ title: 'File:Credited.jpg', state: 'decline', said: 'No' }
 	] );
 } );
 
@@ -1331,6 +1334,16 @@ tLater( 'the report writes nothing, and what cannot be read does not silence the
 		assert.ok( out.ui.lines.some( function ( l ) {
 			return /Category:Red/.test( l );
 		} ) );
+	} );
+} );
+
+tLater( 'a report that could read nothing is not a part that finished', function () {
+	return sweep( { api: api( function () {
+		return new Error( 'down' );
+	}, [] ) }, null, { freeFpcSlots: function () {
+		return Promise.reject( new Error( 'down' ) );
+	} }, { parts: [ 'report' ] } ).then( function ( out ) {
+		assert.deepStrictEqual( out.lines, [] );
 	} );
 } );
 
