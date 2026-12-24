@@ -384,6 +384,12 @@ console.log( 'QIC: a file already waiting at QIC is not offered' );
     ok( 'a file with no assessment claims nothing',
         M.assessmentsInWikitext( '{{Information|description=x}}' ).isQI === false );
     // quality=0 is how the template says the nomination FAILED.
+    ok( 'a description in Vietnamese is not a Valued Image',
+        M.assessmentsInWikitext( '{{Information|description={{vi|1=Con dê}}}}' ).isVI === false &&
+        M.assessmentsInWikitext( '{{VI|Goats|}}' ).isVI === true );
+    ok( 'a Valued Image inside {{Assessments}} is one, scope and all',
+        M.assessmentsInWikitext( '{{Assessments|featured=1|quality=1|valued=1|val-nom=A.jpg|val-cat=[[:Category:A|B]]}}' ).isVI === true &&
+        M.assessmentsInWikitext( '{{Assessments|featured=1|quality=1}}' ).isVI === false );
     ok( 'a declined quality nomination is not a Quality Image',
         M.assessmentsInWikitext( '{{Assessments|quality=0}}' ).isQI === false );
     ok( 'nothing at all is not a Quality Image',
@@ -782,6 +788,9 @@ function dayFromToday( n ) {
         const vlr = await M.nominateVicQueue( [ 'File:Linked.jpg' ], vl, { pauseMs: 0 } );
         ok( 'a VI in a subcategory that names the scope holds it', vl.posts.length === 0 &&
             vlr.refused[ 0 ] && vlr.refused[ 0 ].code === 'scopeTaken', JSON.stringify( vlr ) + JSON.stringify( vl.searched ) );
+        ok( 'a scope is also looked for where a Valued Image shares one {{Assessments}} with its other awards',
+            vl.searched.some( ( q ) => /^hastemplate:Assessments insource:\/valued \*= \*1\/ incategory:Linked_scope_\(Rome\)$/.test( q ) ) &&
+            vl.searched.some( ( q ) => /^hastemplate:Assessments insource:\/val-cat \*=\[\^\\n\]\*Linked scope \\\(Rome\\\)\/$/.test( q ) ), JSON.stringify( vl.searched ) );
         ok( 'two a day and ten a week, measured on how VIC is used', M.VIC_PER_RUN === 2 && M.VIC_WEEKLY_CAP === 10 );
         function madeWiki( today, earlier ) {
             const w = vicWiki(), get = w.get, now = Date.now();

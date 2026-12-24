@@ -279,7 +279,7 @@
     "name": "commonswiki-wilfredor-commons-promotion-filer",
     "title": "Promotion filer",
     "subtitle": "File your own promoted pictures in your own categories",
-    "description": "Files your own Quality images and Featured pictures in the personal categories you keep for them. A picture is filed only when its file page shows that it is yours.",
+    "description": "Files your own Quality images, Featured pictures and Valued images in the personal categories you keep for them, and puts their awards in one Assessments template. A picture is filed only when its file page shows that it is yours.",
     "url": "https://commons.wikimedia.org/wiki/User:Wilfredor/commons-promotion-filer",
     "tool_type": "user script",
     "for_wikis": [

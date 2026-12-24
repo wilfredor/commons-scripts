@@ -3713,7 +3713,7 @@
             ii.__duplicateFiles = ( p.duplicatefiles || [] ).map( function ( d ) { return d.name; } );
             ii.__pageid = p.pageid;
             ii.__isQI = /\{\{\s*(?:QualityImage|Quality[ _]image)\b/i.test( wt ) || cats.some( function ( c ) { return /^Quality images?\b/i.test( c ); } );
-            ii.__isVI = /\{\{\s*(?:Valued[ _]image|VI)\s*[|}]/i.test( wt ) || cats.some( function ( c ) { return /^Valued image\b/i.test( c ); } );
+            ii.__isVI = /\{\{\s*(?:[Vv]alued[ _]image|VI)\s*[|}]/.test( wt ) || cats.some( function ( c ) { return /^Valued images?\b/i.test( c ); } );
             ii.__isFP = /\{\{\s*(?:Featured[ _]?(?:picture|image|media)|FP)\s*[}|]/i.test( wt ) ||
                 /\{\{\s*Assessments\b[^}]*\bfeatured\s*=\s*[1y]/i.test( wt ) ||
                 cats.some( function ( c ) { return /^Featured pictures?\b/i.test( c ); } );

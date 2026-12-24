@@ -357,9 +357,11 @@ function wikiWith( pages, opts ) {
 					if ( !p ) {
 						return { title: title, missing: true };
 					}
-					var name = q.clcategories.replace( /^Category:/, '' );
-					return { title: title, categories: p.text.indexOf( '[[Category:' + name + ']]' ) !== -1 ?
-						[ { title: q.clcategories } ] : [] };
+					return { title: title, categories: q.clcategories.split( '|' ).filter( function ( name ) {
+						return p.text.indexOf( '[[' + name + ']]' ) !== -1;
+					} ).map( function ( name ) {
+						return { title: name };
+					} ) };
 				} ) } } );
 			}
 			if ( q.prop === 'info' ) {
@@ -989,7 +991,7 @@ t( 'a VI notice names the file without its namespace, and is read as that file',
 	assert.strictEqual( S.openingNotice( VI_REAL ), 'vi' );
 } );
 
-function promotedWiki( extra ) {
+function promotedWiki( extra, opts ) {
 	var pages = { 'User talk:Wilfredor': TOP + QI_NEW + '\n' + VI_REAL + '\n' + CHAT };
 	pages[ 'File:Palácio Quitandinha, Petropolis.jpg' ] = FILE_PAGE;
 	pages[ 'File:Person in winter clothing in Quebec City.jpg' ] = OTHERS;
@@ -997,7 +999,7 @@ function promotedWiki( extra ) {
 	Object.keys( extra || {} ).forEach( function ( k ) {
 		pages[ k ] = extra[ k ];
 	} );
-	return wikiWith( pages, { categories: { 'Quality images by Wilfredor': 1700, 'Valued images by Wilfredor': 110 } } );
+	return wikiWith( pages, { categories: opts || { 'Quality images by Wilfredor': 1700, 'Valued images by Wilfredor': 110 } } );
 }
 
 tLater( 'promoted pictures go in your own categories before their notices are archived', function () {
@@ -1010,7 +1012,7 @@ tLater( 'promoted pictures go in your own categories before their notices are ar
 		assert.ok( /\n\[\[Category:Valued images by Wilfredor\]\]$/.test( w.pages[ VI_FILE ].text ) );
 		assert.strictEqual( w.pages[ 'File:Person in winter clothing in Quebec City.jpg' ].text, OTHERS,
 			'a picture whose page credits somebody else is not filed' );
-		assert.strictEqual( w.edits[ 0 ].summary, 'Adding [[Category:Quality images by Wilfredor]] ' +
+		assert.strictEqual( w.edits[ 0 ].summary, 'Adding [[Category:Quality images by Wilfredor]], marked as QI ' +
 			'(via [[User:Wilfredor/commons-promotion-filer.js|commons-promotion-filer]])' );
 		assert.strictEqual( w.pages[ TALK_TITLE ].text, TOP + CHAT, w.pages[ TALK_TITLE ].text );
 		assert.ok( w.pages[ ARCHIVE_VI ].text.indexOf( '{{VICpromoted|Elaeis' ) !== -1 );
@@ -1034,7 +1036,39 @@ tLater( 'a picture already in your category is not written again, and a dry run 
 				out.lines.join( '\n' ) );
 			assert.ok( out.ui.lines.indexOf( '✓ File:Palácio Quitandinha, Petropolis.jpg: Iría a Quality images by ' +
 				'Wilfredor (ensayo)' ) !== -1, out.ui.lines.join( '\n' ) );
+			assert.ok( out.ui.lines.indexOf( '✓ ' + VI_FILE + ': Llevaría la plantilla de VI (ensayo)' ) !== -1,
+				out.ui.lines.join( '\n' ) );
 		} );
+} );
+
+tLater( 'a picture filed as one kind and refused as another keeps the notice of the other', function () {
+	var w = promotedWiki( {}, { 'Quality images by Wilfredor': 1700, 'Featured pictures by User:Wilfredor': 216 } ),
+		post = w.api.postWithToken,
+		fp = '==FP Promotion==\n{{FPpromotion|File:Palácio Quitandinha, Petropolis.jpg|subpage=File:Palácio Quitandinha, Petropolis.jpg}}\n';
+	w.set( 'User talk:Wilfredor', TOP + QI_NEW + '\n' + fp + '\n' + CHAT );
+	w.api.postWithToken = function ( token, q ) {
+		return /Featured pictures by/.test( q.summary ) && /^File:/.test( q.title ) ? { then: function ( done, fail ) {
+			setTimeout( function () {
+				fail( 'editconflict', {} );
+			} );
+		} } : post( token, q );
+	};
+	return sweep( w, archiverDoing( NOTHING_READY, {} ), nominatorDoing( [], {} ) ).then( function ( out ) {
+		assert.ok( w.pages[ 'User talk:Wilfredor' ].text.indexOf( 'FPpromotion' ) !== -1, out.lines.join( '\n' ) );
+		assert.ok( w.pages[ 'User talk:Wilfredor' ].text.indexOf( 'QICpromoted' ) === -1 );
+	} );
+} );
+
+tLater( 'a picture with two awards leaves the talk page with both in one template', function () {
+	var w = promotedWiki();
+	w.set( VI_FILE, FILE_PAGE + '{{QualityImage}}\n' );
+	return sweep( w, archiverDoing( NOTHING_READY, {} ), nominatorDoing( [], {} ) ).then( function ( out ) {
+		var text = w.pages[ VI_FILE ].text;
+		assert.ok( /\{\{Assessments\|quality=1\|valued=1\|val-nom=[^|]+\|val-cat=/.test( text ), text );
+		assert.ok( !/\{\{QualityImage/.test( text ) );
+		assert.ok( out.ui.lines.indexOf( '✓ ' + VI_FILE + ': Lleva QI + VI en una sola {{Assessments}}' ) !== -1,
+			out.ui.lines.join( '\n' ) );
+	} );
 } );
 
 tLater( 'a kind with no category of yours is not filed, and its notices stay on the talk page', function () {

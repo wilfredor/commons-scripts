@@ -9,14 +9,10 @@
  | skins = Vector 2022, Vector legacy, MonoBook, Timeless and MinervaNeue
  | mainsource = User:Wilfredor/commons-promotion-filer.js
  | source = [[User:Wilfredor/commons-promotion-filer.js]]
- | screenshot = File:Promotion filer user script on Wikimedia Commons, badge and both lists.png
- | screenshotsize = 300px
- | screenshotalt = A user talk page with the badge outlined in red at the top right and, under it, the Quality Images and Featured Pictures lists, with the gear outlined in red
- | screenshot-caption = The badge by the title and the two lists it opens, with the gear at the top, both outlined in red
 }}
-'''commons-promotion-filer''' puts one badge at the top right of your own talk page, beside the page title. It is the Quality Image seal with the Featured Picture star on its corner. Pressing it files your Quality Images and your Featured Pictures.
+'''commons-promotion-filer''' puts one badge at the top right of your own talk page, beside the page title. It is the Quality Image seal with the Featured Picture star and the Valued Image seal on its corners. One press files your promoted pictures in your categories, puts their awards in one template and takes the notices off the page.
 
-[[User:QICbot|QICbot]] and [[User:FPCBot|FPCBot]] tell you on your talk page every time a picture of yours is promoted, but nothing puts the picture into the category where you keep them, so the category falls behind. This finds the ones that are missing and adds them.
+[[User:QICbot|QICbot]], [[User:FPCBot|FPCBot]] and [[User:VICBot2|VICBot2]] tell you on your talk page every time a picture of yours is promoted, but nothing puts the picture into the category where you keep them, so the category falls behind. This finds the ones that are missing and adds them.
 
 == Installation ==
 
@@ -30,56 +26,71 @@ To uninstall it, remove the line and reload the page.
 
 It needs:
 * An account, logged in. The script does nothing for a reader who is not.
-* A promotion notice of the kind QICbot and FPCBot leave, on your talk page or on one of its subpages, such as an archive. Without one, your talk page has no badge.
+* A promotion notice of the kind QICbot, FPCBot and VICBot2 leave, on your talk page or on one of its subpages, such as an archive. Without one, your talk page has no badge.
 * The desktop site, in one of the skins it was tried in on 5 December 2026: Vector 2022, Vector legacy, MonoBook, Timeless or MinervaNeue.
 
 == Usage ==
 
-The seal is in colour while your talk page has a Quality Image notice, and the star while it has a Featured Picture one. Either is greyed out when only the archives of your talk page have one, for instance because the archiving bot took the notice away before you filed its picture, and a kind with no notice anywhere is left out of the badge. Press it. For each kind it reads the promotion notices on your talk page and in its archives, compares them with your category, and shows the pictures that are not in it yet, the Quality Images and the Featured Pictures one under the other. '''Nothing is written until you press the button under a list.''' Press the badge again to close the lists.
+Each mark on the badge is in colour while your talk page has a notice of its kind, and greyed out when only the archives of your talk page have one, for instance because the archiving bot took the notice away before you filed its picture. A kind with no notice anywhere is left out of the badge.
 
-The first time, it asks which category your Quality Images and your Featured Pictures go in, with the name your account already uses filled in. It looks for that category under your user name and under the names your own latest uploads credit you as, such as ''Your Name'' in <code><nowiki>[[User:You|Your Name]]</nowiki></code>, and when more than one exists it offers the one that holds the most pictures. The gear at the top of the panel changes it later.
+'''One press does all of it, and asks for no confirmation.''' It reads the promotion notices on your talk page and in its archives, adds the pictures of yours that are missing from your categories, and takes the notices of what is filed off the page. The files are listed as they are written. '''Stop''' ends it before the next file. Press the badge again to close the report.
+
+The first time, it asks which category each kind goes in, with the name your account already uses filled in. It looks for that category under your user name and under the names your own latest uploads credit you as, such as ''Your Name'' in <code><nowiki>[[User:You|Your Name]]</nowiki></code>, and when more than one exists it offers the one that holds the most pictures. The gear beside the badge changes them later, and files nothing by itself.
 
 === Quick start ===
 
-# Open your own talk page. The badge sits by its title, at the top right. It is the Quality Image seal with the Featured Picture star on its corner, or only one of the two when your notices are all of one kind.
-# Press it. The first time, it asks which categories your Quality Images and your Featured Pictures go in, with names filled in. Check them and press '''Save'''.
-# The lists come up, one for each kind, with the pictures of yours that are not in the category yet.
-# Press the button under a list, which says what it will do, such as '''Add the category to 3 files, then tidy this page'''. Each row gets a ✓ once its file is written.
+# Open your own talk page. The badge sits by its title, at the top right, with the gear beside it.
+# Press the badge. The first time, it asks which categories your pictures go in, with names filled in. Check them and press '''Save and file'''.
+# Each file gets a ✓ once it is written, and the report says how many there were. Press '''Reload''' to see your talk page without the notices.
 
 === Sets ===
 
-A Featured Picture set notice names the set, not its pictures. FPCBot lists those in a gallery right above the notice. The run reads that gallery, in the shape FPCBot has used since August 2025 and in the older one, and files the pictures of the set like any other. The notice and its gallery come off the talk page together, and only once every picture of the set is filed. A set notice with no gallery right above it is counted and said, instead of being left out in silence.
+A Featured Picture set notice names the set, not its pictures. FPCBot lists those in a gallery right above the notice. The script reads that gallery, in the shape FPCBot has used since August 2025 and in the older one, and files the pictures of the set like any other. The notice and its gallery come off the talk page together, and only once every picture of the set is filed. A set notice with no gallery right above it is counted and said, instead of being left out in silence.
 
 === Statistics ===
 
-[[Special:Contributions/Pi bot|Pi bot]] keeps two tables of who has how many, [[Commons:Quality images by user]] and [[Commons:Featured pictures/Statistics/Featured pictures by creator]]. It builds them once a day from the subcategories of [[:Category:Quality images by user]] and [[:Category:Featured pictures by creator]], so a category of yours that is not directly in one of those two is not counted, however many pictures it holds.
+[[Special:Contributions/Pi bot|Pi bot]] keeps three tables of who has how many, [[Commons:Quality images by user]], [[Commons:Featured pictures/Statistics/Featured pictures by creator]] and [[Commons:Valued images by user]]. It builds them once a day from the subcategories of [[:Category:Quality images by user]], [[:Category:Featured pictures by creator]] and [[:Category:Valued images by user]], so a category of yours that is not directly in one of those three is not counted, however many pictures it holds.
 
-When yours is not, the list says so under its first line, with a button that puts it there by adding one line at the end of your category's page, such as <code><nowiki>[[Category:Featured pictures by creator|Your Name]]</nowiki></code>. When your category has no page yet, the button creates one with {{tl|User category}} and that line. Nothing is written until you press it.
+When yours is not, the report says so, with a button that puts it there by adding one line at the end of your category's page, such as <code><nowiki>[[Category:Featured pictures by creator|Your Name]]</nowiki></code>. When your category has no page yet, the button creates one with {{tl|User category}} and that line. Nothing is written until you press it.
 
 === Other people's pictures ===
 
 It leaves alone the pictures taken by somebody else. You can nominate other people's work, and the promotion notice still arrives on your talk page, but a category of your own pictures should not collect them.
 
-They are listed under ''the ones it left alone, and why'', each with the author line that caused it. If it read that line wrongly, for instance because the author field names the sculptor rather than the photographer, tick the box and it files that one too.
+They are listed at the end of the report, each with the author line that caused it. If it read that line wrongly, for instance because the author field names the sculptor rather than the photographer, tick the box and press '''File the ticked ones'''.
 
 == Edits ==
 
-It writes one line on the file page, the category, and nothing else. It does not add {{tl|QualityImage}} and does not touch {{tl|Assessments}}.
+It makes one edit on each file page, with the category and the template of what the picture was promoted to.
 
-A picture that is already in the category is skipped, so a run that was interrupted can simply be run again.
+A picture that is already in the category and has its template is skipped, so a run that was interrupted can simply be run again.
 
-The only other page it can write is the page of your own category, and only when you press the button described under Statistics, above.
+=== Award templates ===
+
+The bots leave one template each, so a picture promoted more than once has {{tl|Assessments}}, {{tl|QualityImage}} and {{tl|VI}} in different places. The script puts them together in one, such as <code><nowiki>{{Assessments|featured=1|quality=1|valued=1|val-nom=…|val-cat=…}}</nowiki></code>, when the picture has two or three of the awards. The scope and the nomination of the Valued Image go in it, and the two categories that {{tl|VI}} adds by date are written out.
+
+A picture with one award keeps the template of its bot, and gets it if it is missing and the notice is on your talk page.
+
+These are left as they are:
+* A {{tl|VI}} for each of two scopes, or one whose scope has a template in it other than {{tl|c}}.
+* A {{tl|QualityImage}} with parameters.
+* A page with more than one {{tl|Assessments}}.
+* An award that was taken away, such as <code>featured=2</code>.
+
+This is done for the pictures it files and for those with a notice on your talk page. The rest of your pictures are not touched.
+
+It also edits your own talk page, to take the notices off, and the page of your own category, but that one only when you press the button described under Statistics, above.
 
 === Clearing the notices ===
 
-Under each list there is a box, ''Take the notices of filed pictures off this page'', ticked the first time. With it ticked, once the filing is done the notices whose pictures are now in the category come off your talk page, and the list says how many before you press. Untick it and your talk page is left as it is; the box remembers your answer in this browser.
+The panel of the gear has a box, ''Take the notices of filed pictures off this page'', ticked the first time. With it ticked, the notices whose pictures are in your categories come off your talk page at the end. Untick it and your talk page is left as it is. The box remembers your answer in this browser.
 
 A notice goes only when its own picture is in your category. Nothing that is not a promotion notice is ever removed, and a whole section goes only when nothing but signatures is left in it. One sentence written by anybody and the section stays.
 
 == Privacy ==
 
 * It asks no site but Wikimedia's.
-* The names of your two categories, and your answer to the box ''Take the notices of filed pictures off this page'', are kept in your browser's local storage, as <code>cpf-categories:''you''</code> and <code>cpf-tidy:''you''</code>. They are on no wiki page and do not follow you to another browser.
+* The names of your three categories, and your answer to the box ''Take the notices of filed pictures off this page'', are kept in your browser's local storage, as <code>cpf-categories:''you''</code> and <code>cpf-tidy:''you''</code>. They are on no wiki page and do not follow you to another browser.
 
 == Limitations ==
 
@@ -89,13 +100,13 @@ It works on your own talk page and nowhere else, writes nothing without a click,
 
 Some problems have a quick answer:
 ; There is no badge by the title
-: It shows on your own talk page only, when you are logged in, and only once your talk page or one of its subpages has a promotion notice from QICbot or FPCBot. After installing, reload the page with {{key press|Ctrl|Shift|R}}.
-; ''… were uploaded by somebody else and are left alone …''
-: The script took those pictures for somebody else's. ''The … it left alone, and why'', under the list, shows the author line of each. Tick one that is yours, and the button counts it and files it with the others.
-; ''Could not read it (…). Nothing was written.''
-: Your talk page or one of its archives could not be read, for the reason in brackets. Press the badge twice, to close the lists and open them again, which reads them afresh.
-; ''Added to … of … files. … could not be written&#58; …''
-: The files that failed are marked ✗ in the list. Press the badge twice and press the button again. The pictures already filed are no longer in the list.
+: It shows on your own talk page only, when you are logged in, and only once your talk page or one of its subpages has a promotion notice from QICbot, FPCBot or VICBot2. After installing, reload the page with {{key press|Ctrl|Shift|R}}.
+; ''… left alone, because the page does not say they are yours''
+: The script took those pictures for somebody else's. Open that line to see the author line of each. Tick one that is yours and press '''File the ticked ones'''.
+; ''Stopped (…). What is listed here was written, and nothing else.''
+: Commons refused or did not answer, for the reason in brackets. Press the badge twice, to close the report and run it again. What is filed already is skipped.
+; ''… could not be written.''
+: The files that failed are marked ✗ in the list, and their notices stay on your talk page. Press the badge twice to try them again.
 
 Report any other problem on [[User talk:Wilfredor|my talk page]] or as an [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue on GitLab]. Say which page you were on, what you did, what you expected and what happened instead. If the browser console, opened with {{key press|F12}}, shows an error or the version of the script, give those too.
 

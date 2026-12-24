@@ -10,16 +10,12 @@
  | skins = Vector 2022, Vector 2010, MonoBook, Timeless e MinervaNeue
  | mainsource = User:Wilfredor/commons-promotion-filer.js
  | source = [[User:Wilfredor/commons-promotion-filer.js]]
- | screenshot = File:Promotion filer user script on Wikimedia Commons, badge and both lists.png
- | screenshotsize = 300px
- | screenshotalt = Uma página de discussão de usuário com o emblema contornado em vermelho no canto superior direito e, embaixo, as listas Quality Images e Featured Pictures, com a engrenagem contornada em vermelho
- | screenshot-caption = O emblema ao lado do título e as duas listas que ele abre, com a engrenagem no topo, ambos contornados em vermelho
 }}
 ''Esta página é uma tradução da [[User:Wilfredor/commons-promotion-filer|documentação em inglês]], que é a versão de referência.''
 
-O '''commons-promotion-filer''' coloca um emblema no canto superior direito da sua própria página de discussão, ao lado do título da página. É o selo de Imagem de qualidade com a estrela de Imagem destacada no canto. Ao pressioná-lo, as suas imagens de qualidade e as suas imagens destacadas vão para as suas categorias.
+O '''commons-promotion-filer''' coloca um emblema no canto superior direito da sua própria página de discussão, ao lado do título da página. É o selo de Imagem de qualidade com a estrela de Imagem destacada e o selo de Imagem valiosa nos cantos. Com um só clique, ele coloca as suas imagens promovidas nas suas categorias, reúne as distinções delas em uma predefinição e tira os avisos da página.
 
-O [[User:QICbot|QICbot]] e o [[User:FPCBot|FPCBot]] avisam na sua página de discussão toda vez que uma imagem sua é promovida, mas nada coloca a imagem na categoria em que você guarda essas imagens, e a categoria vai ficando para trás. Este script encontra as que estão faltando e as acrescenta.
+O [[User:QICbot|QICbot]], o [[User:FPCBot|FPCBot]] e o [[User:VICBot2|VICBot2]] avisam na sua página de discussão toda vez que uma imagem sua é promovida, mas nada coloca a imagem na categoria em que você guarda essas imagens, e a categoria vai ficando para trás. Este script encontra as que estão faltando e as acrescenta.
 
 == Instalação ==
 
@@ -33,21 +29,22 @@ Para desinstalar, apague a linha e recarregue a página.
 
 É preciso:
 * Uma conta, com a sessão iniciada. O script não faz nada para quem lê sem entrar na conta.
-* Um aviso de promoção como os que o QICbot e o FPCBot deixam, na sua página de discussão ou numa das subpáginas dela, como uma página arquivada. Sem nenhum aviso assim, a sua página de discussão não tem emblema.
+* Um aviso de promoção como os que o QICbot, o FPCBot e o VICBot2 deixam, na sua página de discussão ou numa das subpáginas dela, como uma página arquivada. Sem nenhum aviso assim, a sua página de discussão não tem emblema.
 * O site para computador, com um dos temas em que foi testado em 5 de dezembro de 2026: Vector 2022, Vector 2010, MonoBook, Timeless ou MinervaNeue.
 
 == Uso ==
 
-O selo fica colorido enquanto a sua página de discussão tem um aviso de imagem de qualidade, e a estrela, enquanto ela tem um de imagem destacada. Cada um fica cinza quando só as páginas arquivadas da sua página de discussão têm um aviso desse tipo, por exemplo porque o bot de arquivamento levou o aviso antes que você categorizasse a imagem, e um tipo sem aviso em lugar nenhum fica de fora do emblema. Pressione o emblema. Para cada tipo, ele lê os avisos de promoção da sua página de discussão e das páginas arquivadas dela, compara com a sua categoria e mostra as imagens que ainda não estão nela, com as imagens de qualidade e as imagens destacadas em listas uma embaixo da outra. '''Nada é gravado até você pressionar o botão embaixo de uma lista.''' Pressione o emblema de novo para fechar as listas.
+Cada marca do emblema fica colorida enquanto a sua página de discussão tem um aviso do tipo dela, e cinza quando só as páginas arquivadas da sua página de discussão têm um, por exemplo porque o bot de arquivamento levou o aviso antes que você categorizasse a imagem. Um tipo sem aviso em lugar nenhum fica de fora do emblema.
 
-Na primeira vez, ele pergunta em qual categoria vão as suas imagens de qualidade e as suas imagens destacadas, e já traz preenchido o nome que a sua conta usa. Ele procura essa categoria pelo seu nome de usuário e pelos nomes que aparecem no crédito dos seus carregamentos mais recentes, como ''Your Name'' em <code><nowiki>[[User:You|Your Name]]</nowiki></code>, e, quando existe mais de uma, oferece a que tem mais imagens. A engrenagem no topo do painel muda essa escolha depois.
+'''Um só clique faz tudo, sem pedir confirmação.''' Ele lê os avisos de promoção da sua página de discussão e das páginas arquivadas dela, coloca nas suas categorias as imagens suas que estão faltando e tira da página os avisos do que está categorizado. Os arquivos aparecem numa lista conforme são gravados. '''Stop''' (parar) interrompe antes do próximo arquivo. Pressione o emblema de novo para fechar o relatório.
+
+Na primeira vez, ele pergunta em qual categoria vai cada tipo, e já traz preenchido o nome que a sua conta usa. Ele procura essa categoria pelo seu nome de usuário e pelos nomes que aparecem no crédito dos seus carregamentos mais recentes, como ''Your Name'' em <code><nowiki>[[User:You|Your Name]]</nowiki></code>, e, quando existe mais de uma, oferece a que tem mais imagens. A engrenagem ao lado do emblema muda essas escolhas depois, e sozinha não categoriza nada.
 
 === Início rápido ===
 
-# Abra a sua própria página de discussão. O emblema fica ao lado do título dela, no canto superior direito. É o selo de Imagem de qualidade com a estrela de Imagem destacada no canto, ou só um dos dois quando todos os seus avisos são do mesmo tipo.
-# Pressione o emblema. Na primeira vez, ele pergunta em quais categorias vão as suas imagens de qualidade e as suas imagens destacadas, com os nomes já preenchidos. Confira os nomes e pressione '''Save''' (salvar).
-# As listas aparecem, uma para cada tipo, com as suas imagens que ainda não estão na categoria.
-# Pressione o botão embaixo de uma lista, que diz o que ele vai fazer, como '''Add the category to 3 files, then tidy this page''' (acrescentar a categoria a 3 arquivos e depois arrumar esta página). Cada linha ganha um ✓ assim que o arquivo dela é gravado.
+# Abra a sua própria página de discussão. O emblema fica ao lado do título dela, no canto superior direito, com a engrenagem ao lado.
+# Pressione o emblema. Na primeira vez, ele pergunta em quais categorias vão as suas imagens, com os nomes já preenchidos. Confira os nomes e pressione '''Save and file''' (salvar e categorizar).
+# Cada arquivo ganha um ✓ assim que é gravado, e o relatório diz quantos foram. Pressione '''Reload''' (recarregar) para ver a sua página de discussão sem os avisos.
 
 === Conjuntos ===
 
@@ -55,34 +52,48 @@ O aviso de um conjunto de imagens destacadas cita o conjunto, e não as imagens 
 
 === Estatísticas ===
 
-O [[Special:Contributions/Pi bot|Pi bot]] mantém duas tabelas de quem tem quantas imagens, [[Commons:Quality images by user]] e [[Commons:Featured pictures/Statistics/Featured pictures by creator]]. Ele as monta uma vez por dia a partir das subcategorias de [[:Category:Quality images by user]] e [[:Category:Featured pictures by creator]], então uma categoria sua que não está diretamente em uma dessas duas não é contada, por mais imagens que tenha.
+O [[Special:Contributions/Pi bot|Pi bot]] mantém três tabelas de quem tem quantas imagens, [[Commons:Quality images by user]], [[Commons:Featured pictures/Statistics/Featured pictures by creator]] e [[Commons:Valued images by user]]. Ele as monta uma vez por dia a partir das subcategorias de [[:Category:Quality images by user]], [[:Category:Featured pictures by creator]] e [[:Category:Valued images by user]], então uma categoria sua que não está diretamente em uma dessas três não é contada, por mais imagens que tenha.
 
-Quando a sua não está, a lista avisa isso embaixo da primeira linha, com um botão que a coloca lá. O botão acrescenta uma linha no fim da página da sua categoria, como <code><nowiki>[[Category:Featured pictures by creator|Your Name]]</nowiki></code>. Quando a sua categoria ainda não tem página, o botão cria uma com {{tl|User category}} e essa linha. Nada é gravado até você pressioná-lo.
+Quando a sua não está, o relatório avisa isso, com um botão que a coloca lá. O botão acrescenta uma linha no fim da página da sua categoria, como <code><nowiki>[[Category:Featured pictures by creator|Your Name]]</nowiki></code>. Quando a sua categoria ainda não tem página, o botão cria uma com {{tl|User category}} e essa linha. Nada é gravado até você pressioná-lo.
 
 === Imagens de outras pessoas ===
 
 Ele deixa de lado as imagens feitas por outra pessoa. Você pode indicar trabalhos de outras pessoas, e o aviso de promoção chega mesmo assim na sua página de discussão, mas uma categoria das suas próprias imagens não deveria juntar essas imagens.
 
-Elas aparecem listadas em ''the ones it left alone, and why'' (as que ficaram de fora, e por quê), cada uma com a linha de autor que causou isso. Se ele leu essa linha errado, por exemplo porque o campo de autor cita o escultor e não o fotógrafo, marque a caixa e ele categoriza essa imagem também.
+Elas aparecem no fim do relatório, cada uma com a linha de autor que causou isso. Se ele leu essa linha errado, por exemplo porque o campo de autor cita o escultor e não o fotógrafo, marque a caixa e pressione '''File the ticked ones''' (categorizar as marcadas).
 
 == Edições ==
 
-Ele grava uma linha na página do arquivo, a categoria, e mais nada. Ele não acrescenta {{tl|QualityImage}} e não mexe em {{tl|Assessments}}.
+Ele faz uma só edição na página de cada arquivo, com a categoria e a predefinição daquilo a que a imagem foi promovida.
 
-Uma imagem que já está na categoria é pulada, então uma execução que foi interrompida pode simplesmente ser feita de novo.
+Uma imagem que já está na categoria e tem a sua predefinição é pulada, então uma execução que foi interrompida pode simplesmente ser feita de novo.
 
-A única outra página em que ele pode gravar é a página da sua própria categoria, e só quando você pressiona o botão descrito em Estatísticas, mais acima.
+=== Predefinições de distinção ===
+
+Cada bot deixa a própria predefinição, então uma imagem promovida mais de uma vez tem {{tl|Assessments}}, {{tl|QualityImage}} e {{tl|VI}} em lugares diferentes. O script reúne todas em uma, como <code><nowiki>{{Assessments|featured=1|quality=1|valued=1|val-nom=…|val-cat=…}}</nowiki></code>, quando a imagem tem duas ou três das distinções. O escopo e a candidatura da imagem valiosa vão dentro dela, e as duas categorias por data que {{tl|VI}} acrescenta são escritas à parte.
+
+Uma imagem com uma só distinção mantém a predefinição do bot, e a recebe se estiver faltando e o aviso estiver na sua página de discussão.
+
+Isto fica como está:
+* Um {{tl|VI}} para cada um de dois escopos, ou um cujo escopo tem uma predefinição que não seja {{tl|c}}.
+* Um {{tl|QualityImage}} com parâmetros.
+* Uma página com mais de um {{tl|Assessments}}.
+* Uma distinção que foi retirada, como <code>featured=2</code>.
+
+Isso é feito com as imagens que ele categoriza e com as que têm um aviso na sua página de discussão. O resto das suas imagens não é alterado.
+
+Ele também edita a sua própria página de discussão, para tirar os avisos, e a página da sua própria categoria, mas esta só quando você pressiona o botão descrito em Estatísticas, mais acima.
 
 === Limpar os avisos ===
 
-Embaixo de cada lista há uma caixa, ''Take the notices of filed pictures off this page'' (tirar desta página os avisos das imagens já categorizadas), que vem marcada da primeira vez. Com ela marcada, quando a categorização termina, os avisos cujas imagens já estão na categoria saem da sua página de discussão, e a lista diz quantos são antes que você pressione o botão. Desmarque a caixa e a sua página de discussão fica como está. A caixa lembra a sua resposta neste navegador.
+O painel da engrenagem tem uma caixa, ''Take the notices of filed pictures off this page'' (tirar desta página os avisos das imagens já categorizadas), que vem marcada da primeira vez. Com ela marcada, os avisos cujas imagens estão nas suas categorias saem da sua página de discussão no fim. Desmarque a caixa e a sua página de discussão fica como está. A caixa lembra a sua resposta neste navegador.
 
 Um aviso só sai quando a imagem dele está na sua categoria. Nada que não seja um aviso de promoção é removido, nunca, e uma seção inteira só sai quando não sobra nada nela além de assinaturas. Basta uma frase escrita por qualquer pessoa para a seção ficar.
 
 == Privacidade ==
 
 * Ele não pergunta nada a nenhum site que não seja da Wikimedia.
-* Os nomes das suas duas categorias e a sua resposta à caixa ''Take the notices of filed pictures off this page'' ficam guardados no armazenamento local do seu navegador, como <code>cpf-categories:''you''</code> e <code>cpf-tidy:''you''</code>. Não ficam em nenhuma página da wiki nem acompanham você em outro navegador.
+* Os nomes das suas três categorias e a sua resposta à caixa ''Take the notices of filed pictures off this page'' ficam guardados no armazenamento local do seu navegador, como <code>cpf-categories:''you''</code> e <code>cpf-tidy:''you''</code>. Não ficam em nenhuma página da wiki nem acompanham você em outro navegador.
 
 == Limitações ==
 
@@ -92,13 +103,13 @@ Ele funciona na sua própria página de discussão e em nenhum outro lugar, não
 
 Alguns problemas têm uma resposta rápida:
 ; Não há emblema ao lado do título
-: Ele só aparece na sua própria página de discussão, para quem entrou na conta, e só quando a sua página de discussão ou uma das subpáginas dela tem um aviso de promoção do QICbot ou do FPCBot. Depois de instalar, recarregue a página com {{key press|Ctrl|Shift|R}}.
-; ''… were uploaded by somebody else and are left alone …'' (foram enviadas por outra pessoa e ficaram de fora)
-: O script tomou essas imagens como de outra pessoa. ''The … it left alone, and why'', embaixo da lista, mostra a linha de autor de cada uma. Marque a que for sua, e o botão passa a contá-la e a categoriza junto com as outras.
-; ''Could not read it (…). Nothing was written.'' (não foi possível ler; nada foi gravado)
-: A sua página de discussão ou uma das páginas arquivadas dela não pôde ser lida, pelo motivo entre parênteses. Pressione o emblema duas vezes, para fechar as listas e abri-las de novo, e elas são lidas outra vez.
-; ''Added to … of … files. … could not be written&#58; …'' (categoria acrescentada a … de … arquivos; … não puderam ser gravados)
-: Os arquivos que falharam ficam marcados com ✗ na lista. Pressione o emblema duas vezes e pressione o botão de novo. As imagens já categorizadas não estão mais na lista.
+: Ele só aparece na sua própria página de discussão, para quem entrou na conta, e só quando a sua página de discussão ou uma das subpáginas dela tem um aviso de promoção do QICbot, do FPCBot ou do VICBot2. Depois de instalar, recarregue a página com {{key press|Ctrl|Shift|R}}.
+; ''… left alone, because the page does not say they are yours'' (ficaram de fora, porque a página não diz que são suas)
+: O script tomou essas imagens como de outra pessoa. Abra essa linha para ver a linha de autor de cada uma. Marque a que for sua e pressione '''File the ticked ones'''.
+; ''Stopped (…). What is listed here was written, and nothing else.'' (parou; o que está na lista foi gravado, e mais nada)
+: O Commons recusou ou não respondeu, pelo motivo entre parênteses. Pressione o emblema duas vezes, para fechar o relatório e executar de novo. O que já está categorizado é pulado.
+; ''… could not be written.'' (não puderam ser gravados)
+: Os arquivos que falharam ficam marcados com ✗ na lista, e os avisos deles continuam na sua página de discussão. Pressione o emblema duas vezes para tentar de novo.
 
 Relate qualquer outro problema na [[User talk:Wilfredor|minha página de discussão]] ou numa [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues issue no GitLab]. Diga em que página você estava, o que fez, o que esperava e o que aconteceu no lugar. Se o console do navegador, que abre com {{key press|F12}}, mostrar um erro ou a versão do script, inclua isso também.
 

@@ -1046,16 +1046,18 @@
         var text = String( wt || '' );
         //   FP: {{Featured picture}}, {{FP}}, {{Assessments|...featured=1...}}
         //   QI: {{QualityImage}}, {{Quality image}}, {{Assessments|...quality=1...}}
-        //   VI: {{Valued image}}, {{VI}}
+        //   VI: {{Valued image}}, {{VI}}, {{Assessments|...valued=1...}}, which
+        //   is where commons-promotion-filer puts it when there is a QI or FP too
         var fpTplRe = /\{\{\s*(?:Featured[ _]?picture|FP|Featured[ _]image|Featured[ _]media)\s*[}|]/i;
         var fpAssessRe = /\{\{\s*Assessments\b[^}]*\b(?:com[-_ ]?featured|featured)\s*=\s*(?:1|yes|true)\b/i;
         var qiTplRe = /\{\{\s*(?:QualityImage|Quality[ _]image)\b/i;
         var qiAssessRe = /\{\{\s*Assessments\b[^}]*\b(?:com[-_ ]?quality|quality)\s*=\s*(?:1|yes|true)\b/i;
-        var viTplRe = /\{\{\s*(?:Valued[ _]image|VI)\s*[|}]/i;
+        var viTplRe = /\{\{\s*(?:[Vv]alued[ _]image|VI)\s*[|}]/;
+        var viAssessRe = /\{\{\s*Assessments\b[^}]*\bvalued\s*=\s*(?:1|yes|true)\b/i;
         return {
             isFP: fpTplRe.test( text ) || fpAssessRe.test( text ),
             isQI: qiTplRe.test( text ) || qiAssessRe.test( text ),
-            isVI: viTplRe.test( text )
+            isVI: viTplRe.test( text ) || viAssessRe.test( text )
         };
     }
 
@@ -1078,7 +1080,7 @@
             // already removed or not yet added)
             var fpCatRe = /^Category:Featured (?:pictures? on Wikimedia Commons|pictures? by User:|pictures? of |picture(?: of the (?:day|year))?)/i;
             var qiCatRe = /^Category:Quality images?\b/i;
-            var viCatRe = /^Category:Valued image\b/i;
+            var viCatRe = /^Category:Valued images?\b/i;
 
             var isFP = said.isFP;
             var isQI = said.isQI;
@@ -1708,8 +1710,8 @@
                 cats.some( function ( c ) { return /^Featured pictures?\b/i.test( c ); } );
             ii.__isQI = /\{\{\s*(?:QualityImage|Quality[ _]image)\b/i.test( wt ) ||
                 cats.some( function ( c ) { return /^Quality images?\b/i.test( c ); } );
-            ii.__isVI = /\{\{\s*(?:Valued[ _]image|VI)\s*[|}]/i.test( wt ) ||
-                cats.some( function ( c ) { return /^Valued image\b/i.test( c ); } );
+            ii.__isVI = /\{\{\s*(?:[Vv]alued[ _]image|VI)\s*[|}]/.test( wt ) ||
+                cats.some( function ( c ) { return /^Valued images?\b/i.test( c ); } );
             var gu = p.globalusage || [];
             ii.__globalUsage = { articleCount: gu.length, truncated: gu.length >= 50 };
             // Fetch MediaInfo statements BEFORE running checks so runChecks
@@ -6068,9 +6070,13 @@
         }
         return Promise.all( [
             count( 'hastemplate:VI incategory:' + name ),
-            count( 'hastemplate:VI insource:/\\{\\{ *VI *\\|[^\\n]*' + pattern + '/' )
+            count( 'hastemplate:VI insource:/\\{\\{ *VI *\\|[^\\n]*' + pattern + '/' ),
+            // The same two for a Valued Image whose {{VI}} went into one
+            // {{Assessments}} with its other awards, scope and all.
+            count( 'hastemplate:Assessments insource:/valued *= *1/ incategory:' + name ),
+            count( 'hastemplate:Assessments insource:/val-cat *=[^\\n]*' + pattern + '/' )
         ] ).then( function ( n ) {
-            return n[ 0 ] > 0 || n[ 1 ] > 0;
+            return n.some( function ( hits ) { return hits > 0; } );
         } );
     }
 

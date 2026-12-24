@@ -24,7 +24,8 @@
  * 4. Your categories. Every picture whose promotion notice is in a section
  *    about to be archived goes into your own category of its kind, through
  *    commons-promotion-filer.js and with its rule: only a picture whose page
- *    says it is yours, and only into a category you already have.
+ *    says it is yours, and only into a category you already have. In the same
+ *    edit its awards go in one {{Assessments}} when it has more than one.
  * 5. The talk page. The sections QICbot, FPCBot and VICBot2 open with a
  *    promotion notice are moved, whole, to "User talk:<you>/Archivo QI",
  *    "/Archivo FP" and "/Archivo VI". Those archives are written first, so a
@@ -978,12 +979,13 @@
 			} ) ) {
 				return null;
 			}
-			var settled = {};
+			// By kind: a picture filed as one is not filed as the other.
+			var settled = { qi: {}, fp: {}, vi: {} };
 			function clear( kind ) {
 				cut.moved[ kind ].forEach( function ( section ) {
 					var names = filer.filesInNotices( section, filer.templates[ kind ] );
 					if ( names.every( function ( n ) {
-						return settled[ n ];
+						return settled[ kind ][ n ];
 					} ) ) {
 						d.cleared.push( section.replace( /\s+$/, '' ) );
 					}
@@ -1015,6 +1017,11 @@
 								plural( files.length, 'foto', 'fotos' ) + '…' );
 							return filer.fileOwnPromotions( d.api, {
 								user: d.user, files: files, category: cats[ kind ], dryRun: d.dryRun,
+								kind: kind,
+								// Not offered by the versions before December 2026.
+								facts: filer.noticeFacts &&
+									filer.noticeFacts( cut.moved[ kind ].join( '\n\n' ) )[ kind ],
+								shouldStop: d.shouldStop,
 								pauseMs: d.pauseMs,
 								onProgress: function ( ev ) {
 									if ( ev.kind === 'written' ) {
@@ -1029,7 +1036,7 @@
 								[ put, r.filed, r.notYours, r.gone ].forEach( function ( list ) {
 									list.forEach( function ( now ) {
 										( r.noticeOf[ now ] || [ now ] ).forEach( function ( was ) {
-											settled[ was ] = true;
+											settled[ kind ][ was ] = true;
 										} );
 									} );
 								} );
@@ -1037,6 +1044,14 @@
 								put.forEach( function ( t ) {
 									ui.log( '✓', ( d.dryRun ? 'Iría a ' : 'Archivada en ' ) + cats[ kind ] +
 										( d.dryRun ? ' (ensayo)' : '' ), t );
+								} );
+								( r.marked || [] ).forEach( function ( x ) {
+									ui.log( '✓', ( d.dryRun ? 'Llevaría ' : 'Lleva ' ) + ( x.kinds.length > 1 ?
+										x.kinds.map( function ( k ) {
+											return KIND_NAME[ k ];
+										} ).join( ' + ' ) + ' en una sola {{Assessments}}' :
+										'la plantilla de ' + KIND_NAME[ x.kinds[ 0 ] ] ) +
+										( d.dryRun ? ' (ensayo)' : '' ), x.title );
 								} );
 								r.notYours.forEach( function ( t ) {
 									ui.log( '→', KIND_NAME[ kind ] + ': no se archiva, la página no dice que sea tuya', t );

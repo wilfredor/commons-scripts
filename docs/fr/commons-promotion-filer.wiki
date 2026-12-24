@@ -10,16 +10,12 @@
  | skins = Vector 2022, Vector 2010, MonoBook, Timeless et MinervaNeue
  | mainsource = User:Wilfredor/commons-promotion-filer.js
  | source = [[User:Wilfredor/commons-promotion-filer.js]]
- | screenshot = File:Promotion filer user script on Wikimedia Commons, badge and both lists.png
- | screenshotsize = 300px
- | screenshotalt = Une page de discussion utilisateur avec le badge entouré de rouge en haut à droite et, en dessous, les listes Quality Images et Featured Pictures, avec la roue dentée entourée de rouge
- | screenshot-caption = Le badge à côté du titre et les deux listes qu'il ouvre, avec la roue dentée en haut, tous deux entourés de rouge
 }}
 ''Cette page est une traduction de [[User:Wilfredor/commons-promotion-filer|la documentation en anglais]], qui fait référence.''
 
-'''commons-promotion-filer''' place un badge en haut à droite de votre propre page de discussion, à côté du titre de la page. C'est le sceau des Images de qualité, avec l'étoile des Images remarquables dans un coin. Un clic dessus classe vos images de qualité et vos images remarquables.
+'''commons-promotion-filer''' place un badge en haut à droite de votre propre page de discussion, à côté du titre de la page. C'est le sceau des Images de qualité, avec l'étoile des Images remarquables et le sceau des Images de valeur dans les coins. Un seul clic range vos images promues dans vos catégories, réunit leurs labels dans un seul modèle et retire les messages de la page.
 
-[[User:QICbot|QICbot]] et [[User:FPCBot|FPCBot]] vous préviennent sur votre page de discussion chaque fois qu'une de vos images est promue, mais rien ne range l'image dans la catégorie où vous les rassemblez, si bien que cette catégorie prend du retard. Ce script trouve celles qui manquent et les ajoute.
+[[User:QICbot|QICbot]], [[User:FPCBot|FPCBot]] et [[User:VICBot2|VICBot2]] vous préviennent sur votre page de discussion chaque fois qu'une de vos images est promue, mais rien ne range l'image dans la catégorie où vous les rassemblez, si bien que cette catégorie prend du retard. Ce script trouve celles qui manquent et les ajoute.
 
 == Installation ==
 
@@ -33,21 +29,22 @@ Pour le désinstaller, supprimez la ligne et rechargez la page.
 
 Il faut :
 * Un compte, connecté. Le script ne fait rien pour un lecteur qui ne l'est pas.
-* Un message de promotion comme ceux que laissent QICbot et FPCBot, sur votre page de discussion ou sur l'une de ses sous-pages, comme une archive. Sans un tel message, votre page de discussion n'a pas de badge.
+* Un message de promotion comme ceux que laissent QICbot, FPCBot et VICBot2, sur votre page de discussion ou sur l'une de ses sous-pages, comme une archive. Sans un tel message, votre page de discussion n'a pas de badge.
 * Le site pour ordinateur, avec l'un des habillages avec lesquels il a été essayé le 5 décembre 2026 : Vector 2022, Vector 2010, MonoBook, Timeless ou MinervaNeue.
 
 == Utilisation ==
 
-Le sceau est en couleur tant que votre page de discussion contient un message Image de qualité, et l'étoile tant qu'elle contient un message Image remarquable. L'un ou l'autre est grisé quand seules les archives de votre page de discussion en contiennent un, par exemple parce que le bot d'archivage a emporté le message avant que vous ayez classé son image, et un type qui n'a de message nulle part n'apparaît pas sur le badge. Cliquez dessus. Pour chaque type, il lit les messages de promotion de votre page de discussion et de ses archives, les compare avec votre catégorie et affiche les images qui n'y sont pas encore, en deux listes l'une sous l'autre, celle des images de qualité et celle des images remarquables. '''Rien n'est écrit tant que vous n'avez pas appuyé sur le bouton placé sous une liste.''' Cliquez de nouveau sur le badge pour fermer les listes.
+Chaque marque du badge est en couleur tant que votre page de discussion contient un message de son type, et grisée quand seules les archives de votre page de discussion en contiennent un, par exemple parce que le bot d'archivage a emporté le message avant que vous ayez classé son image. Un type qui n'a de message nulle part n'apparaît pas sur le badge.
 
-La première fois, il demande dans quelle catégorie vont vos images de qualité et vos images remarquables, en préremplissant le nom que votre compte utilise déjà. Il cherche cette catégorie sous votre nom d'utilisateur et sous les noms que vos derniers téléversements vous attribuent, comme ''Your Name'' dans <code><nowiki>[[User:You|Your Name]]</nowiki></code>, et quand il en existe plusieurs, il propose celle qui contient le plus d'images. La roue dentée en haut du panneau permet de la changer plus tard.
+'''Un seul clic fait tout, sans demander de confirmation.''' Le script lit les messages de promotion de votre page de discussion et de ses archives, ajoute à vos catégories celles de vos images qui y manquent et retire de la page les messages de ce qui est classé. Les fichiers s'affichent à mesure qu'ils sont écrits. '''Stop''' (arrêter) l'interrompt avant le fichier suivant. Cliquez de nouveau sur le badge pour fermer le compte rendu.
+
+La première fois, il demande dans quelle catégorie va chaque type, en préremplissant le nom que votre compte utilise déjà. Il cherche cette catégorie sous votre nom d'utilisateur et sous les noms que vos derniers téléversements vous attribuent, comme ''Your Name'' dans <code><nowiki>[[User:You|Your Name]]</nowiki></code>, et quand il en existe plusieurs, il propose celle qui contient le plus d'images. La roue dentée à côté du badge permet de les changer plus tard, et ne classe rien par elle-même.
 
 === Démarrage rapide ===
 
-# Ouvrez votre propre page de discussion. Le badge se trouve à côté de son titre, en haut à droite. C'est le sceau des Images de qualité avec l'étoile des Images remarquables dans un coin, ou l'un des deux seulement quand tous vos messages sont d'un même type.
-# Cliquez dessus. La première fois, il demande dans quelles catégories vont vos images de qualité et vos images remarquables, avec des noms préremplis. Vérifiez-les et appuyez sur '''Save''' (enregistrer).
-# Les listes s'affichent, une par type, avec celles de vos images qui ne sont pas encore dans la catégorie.
-# Appuyez sur le bouton sous une liste, qui indique ce qu'il va faire, comme '''Add the category to 3 files, then tidy this page''' (ajouter la catégorie à 3 fichiers, puis ranger cette page). Chaque ligne reçoit un ✓ dès que son fichier est écrit.
+# Ouvrez votre propre page de discussion. Le badge se trouve à côté de son titre, en haut à droite, avec la roue dentée à côté.
+# Cliquez sur le badge. La première fois, il demande dans quelles catégories vont vos images, avec des noms préremplis. Vérifiez-les et appuyez sur '''Save and file''' (enregistrer et classer).
+# Chaque fichier reçoit un ✓ dès qu'il est écrit, et le compte rendu indique combien il y en a eu. Appuyez sur '''Reload''' (recharger) pour voir votre page de discussion sans les messages.
 
 === Ensembles ===
 
@@ -55,34 +52,48 @@ Le message d'un ensemble promu Image remarquable nomme l'ensemble, pas ses image
 
 === Statistiques ===
 
-[[Special:Contributions/Pi bot|Pi bot]] tient à jour deux tableaux qui indiquent combien d'images a chaque personne, [[Commons:Quality images by user]] et [[Commons:Featured pictures/Statistics/Featured pictures by creator]]. Il les construit une fois par jour à partir des sous-catégories de [[:Category:Quality images by user]] et de [[:Category:Featured pictures by creator]]. Une catégorie à vous qui ne se trouve pas directement dans l'une de ces deux-là n'est donc pas comptée, quel que soit le nombre d'images qu'elle contient.
+[[Special:Contributions/Pi bot|Pi bot]] tient à jour trois tableaux qui indiquent combien d'images a chaque personne, [[Commons:Quality images by user]], [[Commons:Featured pictures/Statistics/Featured pictures by creator]] et [[Commons:Valued images by user]]. Il les construit une fois par jour à partir des sous-catégories de [[:Category:Quality images by user]], de [[:Category:Featured pictures by creator]] et de [[:Category:Valued images by user]]. Une catégorie à vous qui ne se trouve pas directement dans l'une de ces trois-là n'est donc pas comptée, quel que soit le nombre d'images qu'elle contient.
 
-Quand la vôtre n'y est pas, la liste le signale sous sa première ligne, avec un bouton qui l'y place. Il ajoute une ligne à la fin de la page de votre catégorie, comme <code><nowiki>[[Category:Featured pictures by creator|Your Name]]</nowiki></code>. Si votre catégorie n'a pas encore de page, le bouton en crée une avec {{tl|User category}} et cette ligne. Rien n'est écrit tant que vous n'avez pas appuyé dessus.
+Quand la vôtre n'y est pas, le compte rendu le signale, avec un bouton qui l'y place. Il ajoute une ligne à la fin de la page de votre catégorie, comme <code><nowiki>[[Category:Featured pictures by creator|Your Name]]</nowiki></code>. Si votre catégorie n'a pas encore de page, le bouton en crée une avec {{tl|User category}} et cette ligne. Rien n'est écrit tant que vous n'avez pas appuyé dessus.
 
 === Images d'autres personnes ===
 
 Il laisse de côté les images prises par quelqu'un d'autre. Vous pouvez proposer le travail d'autres personnes, et le message de promotion arrive quand même sur votre page de discussion, mais une catégorie de vos propres images ne devrait pas les recueillir.
 
-Elles sont listées sous ''the ones it left alone, and why'' (celles qu'il a laissées de côté, et pourquoi), chacune avec la ligne d'auteur qui en est la cause. S'il a mal lu cette ligne, par exemple parce que le champ auteur nomme le sculpteur et non le photographe, cochez la case et il classera aussi celle-là.
+Elles sont listées à la fin du compte rendu, chacune avec la ligne d'auteur qui en est la cause. S'il a mal lu cette ligne, par exemple parce que le champ auteur nomme le sculpteur et non le photographe, cochez la case et appuyez sur '''File the ticked ones''' (classer celles qui sont cochées).
 
 == Modifications ==
 
-Il écrit une ligne sur la page du fichier, la catégorie, et rien d'autre. Il n'ajoute pas {{tl|QualityImage}} et ne touche pas à {{tl|Assessments}}.
+Il fait une seule modification sur la page de chaque fichier, avec la catégorie et le modèle du label que l'image a reçu.
 
-Une image qui se trouve déjà dans la catégorie est ignorée, si bien qu'une opération interrompue peut simplement être relancée.
+Une image qui se trouve déjà dans la catégorie et qui a son modèle est ignorée, si bien qu'une opération interrompue peut simplement être relancée.
 
-La seule autre page qu'il peut modifier est celle de votre propre catégorie, et seulement quand vous appuyez sur le bouton décrit plus haut, dans Statistiques.
+=== Modèles de label ===
+
+Chaque bot laisse son propre modèle, si bien qu'une image promue plusieurs fois porte {{tl|Assessments}}, {{tl|QualityImage}} et {{tl|VI}} à des endroits différents. Le script les réunit en un seul, comme <code><nowiki>{{Assessments|featured=1|quality=1|valued=1|val-nom=…|val-cat=…}}</nowiki></code>, quand l'image a deux ou trois des labels. Le champ et la candidature de l'image de valeur y sont repris, et les deux catégories par date qu'ajoute {{tl|VI}} sont écrites à part.
+
+Une image qui n'a qu'un label garde le modèle de son bot, et le reçoit s'il manque et que le message est sur votre page de discussion.
+
+Restent tels quels :
+* Un {{tl|VI}} pour chacun de deux champs, ou un seul dont le champ contient un modèle autre que {{tl|c}}.
+* Un {{tl|QualityImage}} avec des paramètres.
+* Une page avec plus d'un {{tl|Assessments}}.
+* Un label qui a été retiré, comme <code>featured=2</code>.
+
+Cela concerne les images qu'il classe et celles qui ont un message sur votre page de discussion. Vos autres images ne sont pas touchées.
+
+Il modifie aussi votre propre page de discussion, pour en retirer les messages, et la page de votre propre catégorie, mais celle-ci seulement quand vous appuyez sur le bouton décrit plus haut, dans Statistiques.
 
 === Retirer les messages ===
 
-Sous chaque liste se trouve une case, ''Take the notices of filed pictures off this page'' (retirer de cette page les messages des images classées), cochée la première fois. Si elle est cochée, une fois le classement terminé, les messages dont les images sont désormais dans la catégorie sont retirés de votre page de discussion, et la liste indique combien avant que vous appuyiez. Décochez-la et votre page de discussion reste telle quelle ; la case garde votre choix en mémoire dans ce navigateur.
+Le panneau de la roue dentée a une case, ''Take the notices of filed pictures off this page'' (retirer de cette page les messages des images classées), cochée la première fois. Si elle est cochée, les messages dont les images sont dans vos catégories sont retirés de votre page de discussion à la fin. Décochez-la et votre page de discussion reste telle quelle. La case garde votre choix en mémoire dans ce navigateur.
 
 Un message n'est retiré que si sa propre image est dans votre catégorie. Rien de ce qui n'est pas un message de promotion n'est jamais retiré, et une section entière n'est supprimée que s'il n'y reste que des signatures. Une seule phrase écrite par qui que ce soit, et la section reste.
 
 == Confidentialité ==
 
 * Il n'interroge aucun site en dehors de ceux de Wikimedia.
-* Les noms de vos deux catégories et votre réponse à la case ''Take the notices of filed pictures off this page'' sont gardés dans le stockage local de votre navigateur, sous <code>cpf-categories:''you''</code> et <code>cpf-tidy:''you''</code>. Ils ne sont sur aucune page du wiki et ne vous suivent pas dans un autre navigateur.
+* Les noms de vos trois catégories et votre réponse à la case ''Take the notices of filed pictures off this page'' sont gardés dans le stockage local de votre navigateur, sous <code>cpf-categories:''you''</code> et <code>cpf-tidy:''you''</code>. Ils ne sont sur aucune page du wiki et ne vous suivent pas dans un autre navigateur.
 
 == Limites ==
 
@@ -92,13 +103,13 @@ Il fonctionne sur votre propre page de discussion et nulle part ailleurs, n'écr
 
 Certains problèmes ont une réponse rapide :
 ; Il n'y a pas de badge à côté du titre
-: Il n'apparaît que sur votre propre page de discussion, quand vous êtes connecté, et seulement quand votre page de discussion ou l'une de ses sous-pages contient un message de promotion de QICbot ou de FPCBot. Après l'installation, rechargez la page avec {{key press|Ctrl|Maj|R}}.
-; ''… were uploaded by somebody else and are left alone …'' (téléversées par quelqu'un d'autre, elles sont laissées de côté)
-: Le script a pris ces images pour celles de quelqu'un d'autre. ''The … it left alone, and why'', sous la liste, montre la ligne d'auteur de chacune. Cochez celle qui est à vous, et le bouton la compte et la classe avec les autres.
-; ''Could not read it (…). Nothing was written.'' (lecture impossible ; rien n'a été écrit)
-: Votre page de discussion ou l'une de ses archives n'a pas pu être lue, pour la raison indiquée entre parenthèses. Cliquez deux fois sur le badge, pour fermer les listes et les rouvrir, ce qui les relit.
-; ''Added to … of … files. … could not be written&#58; …'' (catégorie ajoutée à … fichiers sur … ; … n'ont pas pu être écrits)
-: Les fichiers en échec sont marqués d'un ✗ dans la liste. Cliquez deux fois sur le badge et appuyez de nouveau sur le bouton. Les images déjà classées ne sont plus dans la liste.
+: Il n'apparaît que sur votre propre page de discussion, quand vous êtes connecté, et seulement quand votre page de discussion ou l'une de ses sous-pages contient un message de promotion de QICbot, de FPCBot ou de VICBot2. Après l'installation, rechargez la page avec {{key press|Ctrl|Maj|R}}.
+; ''… left alone, because the page does not say they are yours'' (laissées de côté, car la page ne dit pas qu'elles sont à vous)
+: Le script a pris ces images pour celles de quelqu'un d'autre. Ouvrez cette ligne pour voir la ligne d'auteur de chacune. Cochez celle qui est à vous et appuyez sur '''File the ticked ones'''.
+; ''Stopped (…). What is listed here was written, and nothing else.'' (arrêté ; ce qui est listé a été écrit, et rien d'autre)
+: Commons a refusé ou n'a pas répondu, pour la raison indiquée entre parenthèses. Cliquez deux fois sur le badge, pour fermer le compte rendu et relancer. Ce qui est déjà classé est ignoré.
+; ''… could not be written.'' (n'ont pas pu être écrits)
+: Les fichiers en échec sont marqués d'un ✗ dans la liste, et leurs messages restent sur votre page de discussion. Cliquez deux fois sur le badge pour réessayer.
 
 Signalez tout autre problème sur [[User talk:Wilfredor|ma page de discussion]] ou dans un [https://gitlab.wikimedia.org/wilfredor2/commons-scripts/-/issues ticket sur GitLab]. Indiquez la page où vous étiez, ce que vous avez fait, ce que vous attendiez et ce qui s'est passé à la place. Si la console du navigateur, qui s'ouvre avec {{key press|F12}}, affiche une erreur ou la version du script, joignez-les aussi.
 

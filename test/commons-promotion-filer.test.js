@@ -9,6 +9,13 @@ var path = require( 'path' );
 var lib = require( path.join( __dirname, '..', 'src', 'commons-promotion-filer.js' ) );
 
 var pass = 0;
+var SOURCE = fs.readFileSync(
+	path.join( __dirname, '..', 'src', 'commons-promotion-filer.js' ), 'utf8' );
+// The ones that wait on a wiki kept in memory, after the others.
+var queued = [];
+function later( name, fn ) {
+	queued.push( { name: name, fn: fn } );
+}
 function t( name, fn ) {
 	fn();
 	pass++;
@@ -62,8 +69,8 @@ t( 'a set with no gallery is counted and said, not silently dropped', function (
 		'a set whose gallery is read is not one it failed to read' );
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-promotion-filer.js' ), 'utf8' );
-	assert.ok( /note\( sets, 'set notices have no gallery/.test( source ),
-		'the plan says how many it cannot list, and why' );
+	assert.ok( /' set notices have no gallery/.test( source ),
+		'the report says how many it cannot list, and why' );
 } );
 
 // The first set this author had promoted, as FPCBot wrote it on User
@@ -331,17 +338,25 @@ t( 'a page in your own space needs no request to recognise', function () {
 	'named anywhere in the field, not only at the front of it' );
 } );
 
-t( 'the pages an author field points at are followed once per run', function () {
-	var source = fs.readFileSync(
-		path.join( __dirname, '..', 'src', 'commons-promotion-filer.js' ), 'utf8' );
-	var own = source.slice( source.indexOf( 'function checkOwnership' ),
-		source.indexOf( 'function run(' ) );
-	assert.ok( /titles: points\.join\( '\|' \), redirects: 1/.test( own ),
-		'one query for every page the fields point at, redirects followed' );
-	assert.ok( /inUserSpace\( r\.to, user \)/.test( own ),
-		'and what lands in the user\'s own space is the user\'s' );
-	assert.ok( /!inUserSpace\( page, user \)/.test( own ),
-		'a page already obviously his costs no request at all' );
+later( 'the pages an author field points at are followed once per run', function () {
+	// User:Info/me redirects into the user's own space, and that is what makes
+	// the second picture his. Both are asked about in one request.
+	var w = wiki( { 'File:A.jpg': '{{Information|author=Art by [[User:Else]]. Picture by {{User:Old/info}}}}',
+			'File:B.jpg': '{{Information|author=[[User:Third]]}}', 'User:Me/info': 'x' }, { 'User:Old/info': 'User:Me/info' } ),
+		asked = [],
+		get = w.api.get;
+	w.api.get = function ( q ) {
+		if ( q.prop === 'info' ) {
+			asked.push( q.titles );
+		}
+		return get( q );
+	};
+	return lib.filePromotions( w.api, { user: 'Me', pauseMs: 0,
+		kinds: [ { kind: 'qi', category: 'Q', files: [ 'File:A.jpg', 'File:B.jpg' ] } ] } ).then( function ( r ) {
+		assert.deepStrictEqual( asked, [ 'User:Else|User:Old/info|User:Third' ] );
+		assert.deepStrictEqual( r.plans.qi.written, [ 'File:A.jpg' ] );
+		assert.deepStrictEqual( r.plans.qi.notYours, [ 'File:B.jpg' ] );
+	} );
 } );
 
 t( 'the short user templates are read as names', function () {
@@ -505,7 +520,7 @@ t( 'of the categories that exist, the one holding the pictures is offered', func
 		/gaisort: 'timestamp'/.test( suggest ),
 	'the uploads read are this account\'s, newest first' );
 	assert.ok( /prop: 'categoryinfo'/.test( suggest ) );
-	assert.ok( /categoryCandidates\( 'qi', user, names \)/.test( suggest ) );
+	assert.ok( /categoryCandidates\( kind, user, names \)/.test( suggest ) );
 	// Not read, the user name alone: a failure here costs a suggestion, never
 	// the run.
 	assert.ok( /resolve\( \[\] \)/.test( suggest ) && /resolve\( null \)/.test( suggest ) );
@@ -659,45 +674,16 @@ t( 'a template is cut by its braces, not by its line', function () {
 } );
 
 t( 'the tidy re-reads the page instead of writing back what it read', function () {
-	var source = fs.readFileSync(
-		path.join( __dirname, '..', 'src', 'commons-promotion-filer.js' ), 'utf8' );
-	var tidy = source.slice( source.indexOf( 'function tidyTalk' ),
-		source.indexOf( 'function markRow' ) );
+	var tidy = SOURCE.slice( SOURCE.indexOf( 'function tidyTalk' ) );
 	assert.ok( /action: 'query'[\s\S]{0,200}rvprop: 'content\|timestamp'/.test( tidy ),
 		'a run over a hundred files takes minutes and QICbot posts at night' );
 	assert.ok( /basetimestamp: rev && rev\.timestamp/.test( tidy ) );
-	assert.ok( /cut\.text === wt/.test( tidy ),
+	assert.ok( /!out\.notices \|\| text === wt/.test( tidy ),
 		'and an edit that changes nothing is not made' );
-	// The tidy is the last thing, after the files are safe.
-	assert.ok( source.indexOf( 'tidyTalk( filed, templates, api, panel )' ) !== -1 );
-	assert.ok( /The files were filed\. This page was not tidied/.test( tidy ),
+	assert.ok( /The files were filed\. This page was not tidied/.test( SOURCE ),
 		'a tidy that fails says the filing stands' );
 } );
 
-t( 'a renamed picture is followed to the name it has now', function () {
-	// A notice names the file as it was called then. 79 of the 705 names on
-	// his talk page have been renamed since, and without following the
-	// redirect each of those is looked up as the redirect page: not in the
-	// category, no author to read, and a category line written onto a
-	// redirect.
-	var source = fs.readFileSync(
-		path.join( __dirname, '..', 'src', 'commons-promotion-filer.js' ), 'utf8' );
-	var check = source.slice( source.indexOf( 'function checkFiles' ),
-		source.indexOf( 'function checkOwnership' ) );
-	assert.ok( /redirects: 1/.test( check ), 'the query follows them' );
-	assert.ok( /query\.redirects \|\| \[\]/.test( check ) &&
-		/query\.normalized \|\| \[\]/.test( check ),
-	'and the answer is mapped back, so every title downstream is the one now' );
-	// The old name is kept beside the new one, because the notice on the talk
-	// page still says the old one and the tidy has to find it.
-	assert.ok( /noticeOf\[ to \] = \( noticeOf\[ to \] \|\| \[\] \)/.test( source ) );
-	assert.ok( /function noticeNames\( titles \)/.test( source ) &&
-		/set\[ was \] = true/.test( source ),
-	'both names go into the set the tidy matches on' );
-	// The expensive pass reads only what is not settled.
-	assert.ok( /!state\.inCategory\[ title \] && state\.exists\[ title \] !== false/
-		.test( source ), 'the page text is read for the candidates alone' );
-} );
 
 t( 'it runs on your own talk page and nowhere else', function () {
 	var source = fs.readFileSync(
@@ -707,27 +693,6 @@ t( 'it runs on your own talk page and nowhere else', function () {
 	'somebody else\'s talk page is not a place to file your pictures from' );
 } );
 
-t( 'it writes the category line and nothing else', function () {
-	// The person who asked for this asked for the category. Adding
-	// {{QualityImage}} where it is missing is a different job, and 18 of a
-	// sample of 60 were missing it: doing both in one button would have
-	// written a mark nobody asked for onto a third of them.
-	var source = fs.readFileSync(
-		path.join( __dirname, '..', 'src', 'commons-promotion-filer.js' ), 'utf8' );
-	var edit = source.slice( source.indexOf( 'function fileAll' ),
-		source.indexOf( 'function $list_mark' ) );
-	assert.ok( /withCategory\( wt, category \)/.test( edit ), 'one change' );
-	assert.ok( !/QualityImage/.test( edit ) && !/Assessments/.test( edit ),
-		'no assessment template is touched' );
-	assert.ok( /nocreate: 1/.test( edit ) && /assert: 'user'/.test( edit ),
-		'it never creates a page and never edits logged out' );
-	assert.ok( /basetimestamp/.test( edit ),
-		'and it will not write over an edit made while the list was on screen' );
-	// The page is read again at the moment of writing, so a file filed by
-	// somebody else between the plan and the press is left alone.
-	assert.ok( /action: 'query'[\s\S]{0,200}rvprop: 'content\|timestamp'/.test( edit ),
-		'the text written is the text just read' );
-} );
 
 t( 'a badge is in colour for a notice on the talk page, greyed out for one only in the archives', function () {
 	// Asked 28 September 2026: nothing should be on the talk page when there
@@ -758,7 +723,9 @@ t( 'a badge is in colour for a notice on the talk page, greyed out for one only 
 	// A failed request must not hide the tool: drawing both is where this
 	// stood before, and an empty run says so in words.
 	assert.deepStrictEqual( lib.placement( null, talk ),
-		{ badges: [ 'qi', 'fp' ], quiet: [] }, 'not known means both' );
+		{ badges: [ 'qi', 'fp', 'vi' ], quiet: [] }, 'not known means all' );
+	assert.deepStrictEqual( lib.placement( { qi: [ archive ], fp: [], vi: [ talk ] }, talk ),
+		{ badges: [ 'vi' ], quiet: [ 'qi' ] }, 'four Valued Image notices and nothing to press, 23 December 2026' );
 
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-promotion-filer.js' ), 'utf8' );
@@ -766,7 +733,7 @@ t( 'a badge is in colour for a notice on the talk page, greyed out for one only 
 		source.indexOf( 'function start( api, found )' ) );
 	assert.ok( /noticePages\( api \)\.then\(/.test( entry ),
 		'the trail is read before anything is drawn' );
-	assert.ok( /found\.qi\.length \|\| found\.fp\.length/.test( entry ),
+	assert.ok( /found\.qi\.length \|\| found\.fp\.length \|\| found\.vi\.length/.test( entry ),
 		'and nothing is drawn when there is neither' );
 	assert.ok( /start\( api, null \)/.test( entry ),
 		'a request that failed falls back to drawing both' );
@@ -774,60 +741,41 @@ t( 'a badge is in colour for a notice on the talk page, greyed out for one only 
 	assert.ok( /placement\( found, 'User talk:' \+ user \)/.test( drawn ),
 		'what is drawn is what placement() says, measured against this talk page' );
 	// And the press does not ask again for what was already answered.
-	assert.ok( /\$\.when\( found \|\| noticePages\( api \) \)/.test( source ),
+	assert.ok( /Promise\.resolve\( found \|\| noticePages\( api \) \)/.test( source ),
 		'the run reads the pages it was given' );
 } );
 
-t( 'one badge among the page indicators opens the lists of both kinds, with the gear on top', function () {
-	var source = fs.readFileSync(
-		path.join( __dirname, '..', 'src', 'commons-promotion-filer.js' ), 'utf8' );
-	var start = source.slice( source.indexOf( 'function start( api, found )' ),
-		source.indexOf( 'function settingsKey(' ) );
-	// The row at the top right where Commons puts the marks of a page, in
-	// every skin, and a row of its own where a skin has none.
+t( 'one badge among the page indicators does it all on one press, with the gear beside it', function () {
+	var start = SOURCE.slice( SOURCE.indexOf( 'function start( api, found )' ),
+		SOURCE.indexOf( 'function settingsKey(' ) );
 	assert.ok( /\$\( '\.mw-indicators' \)\.first\(\)/.test( start ) );
 	assert.ok( /'mw-indicators' \)\s*\.insertBefore\( '#mw-content-text' \)/.test( start ),
 		'a skin without indicators still gets the badge' );
-	// One badge, asked for on 2026-11-14 after a day of two: the seal with the
-	// star on its corner, each mark greyed out by its own notices.
 	assert.strictEqual( ( start.match( /\.attr\( 'id', 'mw-indicator-cpf' \)/g ) || [] ).length, 1,
-		'one indicator, for both kinds' );
-	assert.ok( /toggleClass\( 'cpf-mini', kind === 'fp' && kinds\.length === 2 \)/.test( start ),
-		'with both kinds, the star sits on the seal' );
-	assert.ok( /toggleClass\( 'cpf-off', placed\.quiet\.indexOf\( kind \) !== -1 \)/.test( start ),
-		'a kind only in the archives is greyed out, the other is not' );
-	assert.ok( /\.cpf-indicator img\.cpf-off\{opacity:\.45;filter:grayscale\(1\)\}/.test( start ) );
-	assert.ok( /\[ 'qi', 'fp' \]\.filter/.test( start ),
-		'the seal comes before the star whatever their state' );
-	assert.ok( !/addPortletLink/.test( source ), 'nothing goes in the Tools menu' );
-	// No bar across the page, and no button left drawing one.
-	assert.ok( !/cpf-bar/.test( source ), 'the bar is gone' );
-	assert.ok( !/qiButton|fpButton/.test( source ) );
-	assert.ok( /role: 'button'/.test( start ) && /title: says, 'aria-label': says/.test( start ) &&
-		/says = 'File my ' \+/.test( start ),
-	'a badge without text still says what it does' );
-	// Pressed, it reads every kind there is, each in a box of its own; pressed
-	// again, it closes them instead of reading everything a second time.
-	assert.ok( /run\( kind, api, \$\( '<div>' \)\.addClass\( 'cpf-kind' \)\.appendTo\( body \), found \)/.test( start ),
-		'both kinds, one under the other' );
-	assert.ok( /if \( panel\.is\( ':visible' \) \) \{\s*panel\.hide\(\);\s*return;/.test( start ),
-		'pressed again, it closes the panel' );
-	// The first time, the categories are asked once, before either list: two
-	// runs each asking would ask twice.
-	assert.ok( /if \( categories\(\)\.asked \) \{\s*launch\(\);/.test( start ) &&
-		/askCategories\( body, suggested, launch,/.test( start ),
-	'the question comes once, before the lists' );
-	// The gear is at the top of the panel, where it can be seen, and no longer
-	// in the row under a list, where it was not found.
-	assert.ok( /addClass\( 'cpf-head' \)\.append\( gear\.\$element \)/.test( start ),
-		'the gear is at the top of the panel' );
-	assert.ok( /askCategories\( body, null, launch, launch \)/.test( start ),
-		'and from it, saved or cancelled, the lists come back' );
-	assert.ok( /append\( write\.\$element, close\.\$element \)/.test( source ) &&
-		!/close\.\$element, gear\.\$element/.test( source ),
-	'the plan has no gear of its own' );
-	assert.ok( /cancel\.on\( 'click', function \(\) \{\s*panel\.hide\(\);\s*if \( cancelled \) \{\s*cancelled\(\);/.test( source ),
-		'a Cancel goes back to what it was given' );
+		'one indicator, for every kind' );
+	assert.ok( /toggleClass\( 'cpf-mini', n > 0 \)/.test( start ), 'the others sit on the first' );
+	assert.ok( /toggleClass\( 'cpf-off', placed\.quiet\.indexOf\( kind \) !== -1 \)/.test( start ) );
+	assert.ok( !/addPortletLink/.test( SOURCE ), 'nothing goes in the Tools menu' );
+	assert.ok( /role: 'button'/.test( start ) && /title: says, 'aria-label': says/.test( start ),
+		'a badge without text still says what it does' );
+	// 23 December 2026: no confirmation, of anything. The press runs, and no
+	// button stands between the plan and the writing.
+	assert.ok( /withCategories\( kinds, api, panel, function \( answer \) \{\s*run\( kinds, api, panel, found, \{\}, answer \);/.test( start ) );
+	assert.ok( !/confirm\(|beforeunload|showPlan/.test( SOURCE ), 'nothing asks whether you are sure' );
+	// So the gear cannot be inside what the press opens: a category has to be
+	// changeable before anything is written to the old one.
+	assert.ok( /append\( \$link, gear\.\$element \)/.test( start ) );
+	assert.ok( !/run\(/.test( start.slice( start.indexOf( 'gear.on(' ), start.indexOf( 'if ( !$indicators' ) ) ),
+		'and saving from the gear files nothing' );
+	assert.ok( ( start.match( /if \( running \|\| looking \)/g ) || [] ).length === 2, 'one run at a time, the lookup before it included' );
+} );
+
+t( 'a kind with no answer yet is taken from the wiki or asked, never made up', function () {
+	var ask = SOURCE.slice( SOURCE.indexOf( 'function withCategories(' ), SOURCE.indexOf( 'function askCategories(' ) );
+	assert.ok( /suggested\[ kind \]\.known/.test( ask ), 'only a category that is there goes unasked' );
+	assert.ok( /saved\[ kind \] \|\| \( saved\.asked \? '' : guessCategory\( kind, user \) \)/.test( SOURCE ) );
+	var run = SOURCE.slice( SOURCE.indexOf( 'function run( kinds' ), SOURCE.indexOf( 'function noticeNames(' ) );
+	assert.ok( !/readStored|categories\(\)/.test( run ), 'the run is handed the answer: storage may have refused it' );
 } );
 
 t( 'which pages hold notices is asked, never read off their names', function () {
@@ -895,7 +843,7 @@ t( 'the badges are the ones Commons itself draws', function () {
 	// {{QualityImage}} draws File:Quality images logo.svg and {{FPpromotion}}
 	// draws File:Cscr-featured.svg. A generic OOUI star says nothing to a
 	// Commons editor, who knows the bronze one.
-	assert.ok( /BADGES = \{ qi: 'Quality images logo\.svg', fp: 'Cscr-featured\.svg' \}/.test( source ) );
+	assert.ok( /BADGES = \{ qi: 'Quality images logo\.svg', fp: 'Cscr-featured\.svg',\s*vi: 'Valued image seal\.svg' \}/.test( source ) );
 	assert.ok( /badgeUrl\( BADGES\[ kind \] \)/.test( source ) );
 	// Special:FilePath is what renders an SVG at a width without a request of
 	// its own, and the width has to survive a wiki whose article path already
@@ -968,7 +916,7 @@ t( 'every name the script uses is a name the script declares', function () {
 	// somebody else.
 	var calls = code.match( /(?:^|[^\w.$])([a-z][\w$]*)\s*\(/g ) || [];
 	var external = { if: 1, for: 1, while: 1, switch: 1, catch: 1, return: 1,
-		function: 1, typeof: 1, new: 1, else: 1, do: 1, parseInt: 1,
+		function: 1, typeof: 1, new: 1, else: 1, do: 1, parseInt: 1, isNaN: 1,
 		decodeURIComponent: 1, encodeURIComponent: 1, setTimeout: 1,
 		clearTimeout: 1, require: 1 };
 	var undefinedCalls = [];
@@ -1021,8 +969,8 @@ t( 'a category with no page gets one that is hidden and counted', function () {
 
 t( 'where a category stands is read off one answer', function () {
 	assert.deepStrictEqual( lib.STATS_PARENTS,
-		{ qi: 'Quality images by user', fp: 'Featured pictures by creator' },
-		'the two parents Pi bot reads, and nothing near them' );
+		{ qi: 'Quality images by user', fp: 'Featured pictures by creator', vi: 'Valued images by user' },
+		'the three parents Pi bot reads, and nothing near them' );
 	assert.ok( /^Commons:/.test( lib.STATS_PAGES.qi ) && /^Commons:/.test( lib.STATS_PAGES.fp ) );
 	assert.strictEqual( lib.statsStanding( { title: 'Category:Quality images by Wilfredor',
 		categories: [ { ns: 14, title: 'Category:Quality images by user' } ] } ), 'counted' );
@@ -1042,9 +990,9 @@ t( 'the statistics are offered, never fixed behind your back', function () {
 	var source = fs.readFileSync(
 		path.join( __dirname, '..', 'src', 'commons-promotion-filer.js' ), 'utf8' );
 	var at = source.indexOf( 'function offerStatistics' ),
-		offer = source.slice( at, source.indexOf( 'function fileAll' ) );
+		offer = source.slice( at, source.indexOf( 'function tidyTalk' ) );
 	assert.ok( at !== -1 && offer.length > 0, 'it is there, before the filing' );
-	assert.ok( /offerStatistics\( kind, category, api, panel \);/.test( source ),
+	assert.ok( /offerStatistics\( kind, chosen\[ kind \], api, \$line \);/.test( source ),
 		'every run asks' );
 	assert.ok( /clcategories: 'Category:' \+ parent/.test( offer ),
 		'about that parent alone, so a template that puts it there counts' );
@@ -1062,25 +1010,260 @@ t( 'the statistics are offered, never fixed behind your back', function () {
 
 t( 'the tidy is a box of its own, and the answer is kept', function () {
 	// Plozessor, 20 November 2026: the description said the script can clean
-	// the talk page, and it simply did, in the same press as the filing, with
-	// no way not to.
-	var source = fs.readFileSync(
-		path.join( __dirname, '..', 'src', 'commons-promotion-filer.js' ), 'utf8' );
-	var plan = source.slice( source.indexOf( 'function showPlan' ),
-		source.indexOf( 'function offerStatistics' ) );
-	assert.ok( /new OO\.ui\.CheckboxInputWidget\( \{\s*selected: readStored\( tidyKey\(\) \) !== false/.test( plan ),
+	// the talk page, and it simply did, with no way not to.
+	assert.ok( /new OO\.ui\.CheckboxInputWidget\( \{\s*selected: readStored\( tidyKey\(\) \) !== false/.test( SOURCE ),
 		'ticked unless this account said otherwise' );
-	assert.ok( /tidy\.on\( 'change', function \( on \) \{\s*writeStored\( tidyKey\(\), !!on \);/.test( plan ),
-		'and what it said is kept' );
-	assert.ok( /var andTidy = tidy\.isSelected\(\);/.test( plan ) &&
-		/if \( andTidy \) \{\s*tidyTalk\( noticeNames/.test( plan ),
-	'the talk page is touched only when the box was ticked at the press' );
-	assert.ok( /tidy\.isSelected\(\) && \( toTidy \|\| plan\.file\.length \)/.test( plan ),
-		'the button says it will tidy only when it will' );
-	assert.ok( /disabled: !wanted\(\)/.test( plan ) && !/!plan\.file\.length &&\s*!toTidy/.test( plan ),
-		'a button with nothing left to do cannot be pressed' );
-	assert.ok( /function tidyKey\(\) \{\s*return 'cpf-tidy:' \+ user;/.test( source ),
+	assert.ok( /writeStored\( tidyKey\(\), next\.tidy \)/.test( SOURCE ), 'and what it said is kept' );
+	assert.ok( /if \( !chosen\.tidy \|\| stopping \) \{\s*return report\( done, null \);/.test( SOURCE ),
+		'unticked, the talk page is not touched' );
+	assert.ok( /function tidyKey\(\) \{\s*return 'cpf-tidy:' \+ user;/.test( SOURCE ),
 		'kept by account, like the categories' );
 } );
 
-console.log( '\n' + pass + ' assertions groups passed' );
+/* ------------------------------------------------- the award templates */
+
+// As the bots left File:Antiquarium, Münchner Residenz.jpg on 24 December
+// 2026: one template each, in three corners of the page.
+var THREE = '=={{int:filedesc}}==\n{{Information\n|author={{Creator:Wilfredo Rafael Rodriguez Hernandez}}\n}}\n' +
+	'{{Location dec|48.1|11.5}}\n{{Assessments|featured=1}}\n\n=={{int:license-header}}==\n{{self|cc-zero}}\n\n' +
+	'[[Category:Featured photographs in the public domain]]\n{{QualityImage}}\n' +
+	'[[Category:Quality images of Munich]]\n' +
+	'{{VI|[[:Category:Antiquarium (Münchner Residenz)|Antiquarium]] (part of the Residenz in Munich)|' +
+	'00:19, 24 December 2026 (UTC)|\nsubpage=Antiquarium, Münchner Residenz.jpg}}';
+
+t( 'three awards in three templates become one, and nothing they said is lost', function () {
+	var got = lib.markAwards( THREE, {} );
+	assert.deepStrictEqual( got.kinds, [ 'fp', 'qi', 'vi' ] );
+	assert.strictEqual( got.text, '=={{int:filedesc}}==\n{{Information\n|author={{Creator:Wilfredo Rafael Rodriguez Hernandez}}\n}}\n' +
+		'{{Location dec|48.1|11.5}}\n{{Assessments|featured=1|quality=1|valued=1|' +
+		'val-nom=Antiquarium, Münchner Residenz.jpg|' +
+		'val-cat=[[:Category:Antiquarium (Münchner Residenz)|Antiquarium]] (part of the Residenz in Munich)}}\n\n' +
+		'=={{int:license-header}}==\n{{self|cc-zero}}\n\n' +
+		'[[Category:Featured photographs in the public domain]]\n[[Category:Quality images of Munich]]\n' +
+		// {{VI}} files by date and {{Assessments}} does not.
+		'[[Category:Valued images promoted 2026-12|1798071540]]\n' +
+		'[[Category:Valued images sorted by promotion date|1798071540]]' );
+	assert.deepStrictEqual( lib.markAwards( got.text, {} ), { text: got.text, kinds: [] }, 'and once' );
+} );
+
+t( 'two awards are combined too, under the licence heading\'s own place', function () {
+	var got = lib.markAwards( 'Desc\n\n=={{int:license-header}}==\n{{self|cc-zero}}\n{{QualityImage}}\n{{VI|Goats|}}\n[[Category:Goats]]', {} );
+	assert.deepStrictEqual( got.kinds, [ 'qi', 'vi' ] );
+	assert.strictEqual( got.text, 'Desc\n\n{{Assessments|quality=1|valued=1|val-cat=Goats}}\n\n' +
+		'=={{int:license-header}}==\n{{self|cc-zero}}\n[[Category:Goats]]' );
+	got = lib.markAwards( '{{Information}}\n{{QualityImage}}\n[[Category:Goats]]', { fp: { nom: 'Goat.jpg/2' } } );
+	assert.strictEqual( got.text, '{{Information}}\n{{Assessments|featured=1|com-nom=Goat.jpg/2|quality=1}}\n[[Category:Goats]]' );
+} );
+
+t( 'one award keeps the template its bot writes', function () {
+	[ '{{QualityImage}}', '{{VI|Goats|00:19, 24 December 2026 (UTC)}}', '{{Assessments|featured=1}}' ].forEach( function ( one ) {
+		assert.deepStrictEqual( lib.markAwards( 'x\n' + one, {} ).kinds, [], one );
+	} );
+	assert.strictEqual( lib.markAwards( 'x\n', { qi: {} } ).text, 'x\n{{QualityImage}}' );
+	assert.strictEqual( lib.markAwards( 'x', { vi: { scope: '{{w|Goat}}', nom: 'A.jpg', date: '00:19, 24 December 2026 (UTC)' } } ).text,
+		'x\n{{VI|{{w|Goat}}|00:19, 24 December 2026 (UTC)|subpage=A.jpg}}' );
+	assert.strictEqual( lib.markAwards( 'x', { fp: { nom: 'A.jpg' } } ).text, 'x\n{{Assessments|featured=1|com-nom=A.jpg}}' );
+} );
+
+t( 'what one template cannot hold whole is left as it is', function () {
+	function vi( text ) {
+		return lib.markAwards( '{{QualityImage}}\n' + text, {} ).kinds;
+	}
+	assert.deepStrictEqual( vi( '{{VI|Goats|}}\n{{VI|Horns|}}' ), [], 'two scopes, room for one' );
+	assert.deepStrictEqual( vi( '{{VI|Goats|some day}}' ), [], 'a date nobody can read would be lost' );
+	assert.deepStrictEqual( vi( '{{VI|Goats||topic=x}}' ), [], 'a parameter with no place to go' );
+	assert.deepStrictEqual( vi( '{{VI|Goats|}}\n{{VI-former|a|b|c}}' ), [] );
+	// FPCBot ends {{Assessments}} at the first }} it meets.
+	assert.deepStrictEqual( vi( '{{VI|{{w|Goat}}|}}' ), [] );
+	assert.strictEqual( lib.plainScope( '{{c|Karloo Pool|the pool}}, east' ), '[[:Category:Karloo Pool|the pool]], east' );
+	assert.deepStrictEqual( lib.markAwards( '{{QualityImage|by=X}}\n{{Assessments|featured=1}}', {} ).kinds, [] );
+	assert.deepStrictEqual( lib.markAwards( '{{Assessments|featured=1}}{{Assessments|enwiki=1}}{{QualityImage}}', {} ).kinds, [] );
+	assert.deepStrictEqual( lib.markAwards( '<!-- {{QualityImage}} -->\n{{Assessments|featured=1}}', {} ).kinds, [],
+		'a template in a comment is not one' );
+} );
+
+t( 'a former Featured Picture is not given its star back', function () {
+	var got = lib.markAwards( '{{Assessments|featured=2|com-nom=A.jpg}}\n{{QualityImage}}', {} );
+	assert.strictEqual( got.text, '{{Assessments|featured=2|com-nom=A.jpg|quality=1}}\n' );
+	assert.ok( !/featured=1/.test( lib.markAwards( '{{DelistedPicture}}', { fp: { nom: 'A.jpg' } } ).text ) );
+} );
+
+t( 'an award taken away is not written back from an old notice', function () {
+	var facts = { fp: { nom: 'A.jpg' }, vi: { scope: 'S', nom: 'A.jpg', date: '00:00, 1 May 2020 (UTC)' } },
+		text = '{{Assessments|featured=2|quality=1}}\n{{VI-former|S}}\n';
+	assert.deepStrictEqual( lib.markAwards( text, facts ), { text: text, kinds: [] } );
+} );
+
+t( 'a description in Vietnamese is not a Valued Image', function () {
+	var text = '{{Information|description={{en|1=A goat}}{{vi|1=Con dê trên núi}}}}\n{{QualityImage}}\n';
+	assert.deepStrictEqual( lib.markAwards( text, { qi: {} } ), { text: text, kinds: [] } );
+	assert.deepStrictEqual( lib.markAwards( '{{Vi|Con dê}}\n{{Assessments|featured=1}}\n', {} ).kinds, [] );
+	assert.deepStrictEqual( lib.markAwards( '{{valued_image|Goats}}\n{{qualityImage}}\n', {} ).kinds, [ 'qi', 'vi' ],
+		'the first letter is either' );
+} );
+
+t( 'a second scope does not write over the first', function () {
+	var one = '{{Assessments|quality=1|valued=1|val-cat=Capra hircus, male|val-nom=Goat.jpg}}\n',
+		two = '{{VI|Horns of Capra hircus|00:00, 1 May 2026 (UTC)|subpage=Goat horns.jpg}}\n';
+	assert.deepStrictEqual( lib.markAwards( one + two, {} ), { text: one + two, kinds: [] } );
+	assert.deepStrictEqual( lib.markAwards( '{{Assessments|valued=1|val-nom=Goats}}\n{{VI|S||subpage=Horns}}\n', {} ).kinds, [] );
+	assert.deepStrictEqual( lib.markAwards( '{{Assessments|valued=1|val-nom=Goat.jpg}}\n{{VI|Goats||subpage=Goat.jpg}}\n', {} ).text,
+		'{{Assessments|valued=1|val-nom=Goat.jpg|val-cat=Goats}}\n', 'the same one said twice is said once' );
+} );
+
+t( 'the one template is not written inside a comment', function () {
+	var got = lib.markAwards( 'x\n<!--\n=={{int:license-header}}==\n[[Category:Old]]\n-->\n{{QualityImage}}\n{{VI|S|}}\n', {} );
+	assert.strictEqual( got.text, 'x\n<!--\n=={{int:license-header}}==\n[[Category:Old]]\n-->\n{{Assessments|quality=1|valued=1|val-cat=S}}\n' );
+} );
+
+t( 'the notice of a picture that was not filed stays, signature and all on its line', function () {
+	var a = '{{QICpromoted|File:A.jpg|A. --[[User:W|W]] 11:32, 24 September 2026 (UTC) |}}',
+		b = a.replace( /A/g, 'B' ),
+		all = [ lib.QI_TEMPLATE ].concat( lib.FP_TEMPLATES );
+	assert.strictEqual( lib.stripNotices( '== Q ==\n' + a + '\n' + b + '\n', { 'File:A.jpg': true }, all ).text.trim(),
+		'== Q ==\n\n' + b );
+	assert.ok( /VICpromoted/.test( lib.stripNotices( '== Q ==\n' + a + '\n{{VICpromoted|C.jpg|S}} --[[User:X]]\n',
+		{ 'File:A.jpg': true }, all ).text ), 'one of another kind too' );
+} );
+
+t( 'the layout of an {{Assessments}} somebody wrote is kept', function () {
+	assert.strictEqual( lib.markAwards( '{{Assessments\n |featured=1\n |enwiki=1\n}}\n{{QualityImage}}\n', {} ).text,
+		'{{Assessments\n |featured=1\n |enwiki=1|quality=1\n}}\n' );
+	assert.strictEqual( lib.markAwards( '{{Assessments|quality= |featured=1|}}\n{{QualityImage}}\n', {} ).text,
+		'{{Assessments|quality=1 |featured=1|}}\n' );
+} );
+
+t( 'a notice says the scope, the nomination and when it was signed', function () {
+	var facts = lib.noticeFacts( '==Valued Image Promoted==\n' +
+		'{{VICpromoted|L&#39;Âme.jpg|[[:Category:A|B]] (c)|review=* {{Bis}} [[User:X|X]] 21:41, 17 December 2026 (UTC)\n' +
+		'{{mono|1=Result: {{#if: a|b}}}}|subpage=L&#39;Âme.jpg}}\n' +
+		'--[[User:VICBot2|VICBot2]] ([[User talk:VICBot2|talk]]) 00:20, 23 December 2026 (UTC)\n' +
+		'== FP Promotion ==\n{{FPpromotion|File:E_1.jpg|subpage=File:E_1.jpg/2}}\n{{QICpromoted|File:Q.jpg|a|b}}\n' );
+	assert.deepStrictEqual( facts.vi, { 'File:L\'Âme.jpg': { scope: '[[:Category:A|B]] (c)', nom: 'L\'Âme.jpg',
+		date: '00:20, 23 December 2026 (UTC)' } }, 'the signature\'s time and not the reviewer\'s' );
+	assert.deepStrictEqual( facts.fp, { 'File:E 1.jpg': { nom: 'E 1.jpg/2' } } );
+	assert.deepStrictEqual( facts.qi, { 'File:Q.jpg': {} } );
+	assert.strictEqual( lib.noticeFacts( SET_SECTION ).fp[ GRAY ].nom, 'Gray and black morphs of Sciurus carolinensis' );
+} );
+
+/* ------------------------------------------------- the filing, run whole */
+
+function wiki( pages, moved ) {
+	var w = { pages: pages, edits: [], fail: {} };
+	w.api = {
+		get: function ( q ) {
+			var redirects = [],
+				titles = q.titles.split( '|' ).map( function ( title ) {
+					if ( q.redirects && moved && moved[ title ] ) {
+						redirects.push( { from: title, to: moved[ title ] } );
+						return moved[ title ];
+					}
+					return title;
+				} );
+			return Promise.resolve( { query: { redirects: redirects, pages: titles.map( function ( title ) {
+				var text = w.pages[ title ];
+				if ( text === undefined ) {
+					return { title: title, missing: true };
+				}
+				return { title: title, imageinfo: [ { user: 'Me' } ],
+					categories: ( q.clcategories || '' ).split( '|' ).filter( function ( c ) {
+						return c && text.indexOf( '[[' + c + ']]' ) !== -1;
+					} ).map( function ( c ) {
+						return { title: c };
+					} ),
+					revisions: [ { timestamp: 'T', slots: { main: { content: text } } } ] };
+			} ) } } );
+		},
+		postWithToken: function ( type, p ) {
+			if ( w.fail[ p.title ] ) {
+				return Promise.reject( w.fail[ p.title ] );
+			}
+			assert.ok( p.nocreate && p.assert === 'user' && p.basetimestamp === 'T', 'never creates, never logged out' );
+			w.edits.push( p );
+			w.pages[ p.title ] = p.text;
+			return Promise.resolve( {} );
+		}
+	};
+	return w;
+}
+var MINE = '{{Information|author=[[User:Me|Me]]}}\n';
+function file( w, extra ) {
+	var opts = { user: 'Me', pauseMs: 0, facts: { qi: { 'File:Old.jpg': {} }, fp: {}, vi: { 'File:New.jpg': { scope: 'Goats', nom: 'New.jpg' } } },
+		kinds: [ { kind: 'qi', category: 'Quality images by Me', files: [ 'File:Old.jpg', 'File:Theirs.jpg', 'File:Gone.jpg' ] },
+			{ kind: 'vi', category: 'valued_images by Me', files: [ 'File:New.jpg' ] } ] };
+	Object.keys( extra || {} ).forEach( function ( k ) {
+		opts[ k ] = extra[ k ];
+	} );
+	return lib.filePromotions( w.api, opts );
+}
+function start() {
+	return wiki( { 'File:New.jpg': MINE, 'File:Theirs.jpg': '{{Information|author=[[User:Else]]}}' }, { 'File:Old.jpg': 'File:New.jpg' } );
+}
+
+later( 'two promotions of one picture are one edit, under the name it has now', function () {
+	var w = start();
+	return file( w ).then( function ( r ) {
+		assert.strictEqual( w.edits.length, 1 );
+		assert.strictEqual( w.pages[ 'File:New.jpg' ], '{{Information|author=[[User:Me|Me]]}}\n' +
+			'{{Assessments|quality=1|valued=1|val-nom=New.jpg|val-cat=Goats}}\n' +
+			'[[Category:Quality images by Me]]\n[[Category:Valued images by Me]]' );
+		assert.strictEqual( w.edits[ 0 ].summary, 'Adding [[Category:Quality images by Me]] and [[Category:Valued images by Me]], ' +
+			'QI and VI in one [[Template:Assessments|Assessments]] ' +
+			'(via [[User:Wilfredor/commons-promotion-filer.js|commons-promotion-filer]])' );
+		assert.deepStrictEqual( r.plans.qi.written, [ 'File:New.jpg' ] );
+		assert.deepStrictEqual( r.plans.qi.notYours, [ 'File:Theirs.jpg' ] );
+		assert.deepStrictEqual( r.plans.qi.gone, [ 'File:Gone.jpg' ] );
+		assert.deepStrictEqual( r.noticeOf[ 'File:New.jpg' ], [ 'File:Old.jpg', 'File:New.jpg' ], 'the notice can be found again' );
+		return file( w );
+	} ).then( function ( r ) {
+		assert.strictEqual( w.edits.length, 1, 'a second press writes nothing' );
+		assert.deepStrictEqual( r.plans.vi.filed, [ 'File:New.jpg' ] );
+	} );
+} );
+
+later( 'without facts no template is touched, and a tick files what was left alone', function () {
+	var w = start();
+	return file( w, { facts: null, force: { 'File:Theirs.jpg': true } } ).then( function ( r ) {
+		assert.ok( !/Assessments|QualityImage/.test( w.pages[ 'File:New.jpg' ] ) );
+		assert.deepStrictEqual( r.plans.qi.written, [ 'File:New.jpg', 'File:Theirs.jpg' ] );
+	} );
+} );
+
+later( 'what was not written keeps its notice', function () {
+	var w = start();
+	w.pages[ 'File:New.jpg' ] = MINE + '[[Category:Quality images by Me]]\n[[Category:Valued images by Me]]';
+	w.fail[ 'File:New.jpg' ] = 'editconflict';
+	return file( w ).then( function ( r ) {
+		// In the category already, but its templates were not written.
+		assert.deepStrictEqual( r.plans.vi.filed, [] );
+		assert.deepStrictEqual( r.failed, [ { title: 'File:New.jpg', why: 'editconflict' } ] );
+		return file( w, { shouldStop: function () {
+			return true;
+		} } );
+	} ).then( function ( r ) {
+		assert.ok( r.stopped );
+		assert.deepStrictEqual( r.plans.vi.filed.concat( r.plans.vi.written ), [] );
+	} );
+} );
+
+later( 'a session that ended stops the run', function () {
+	var w = start();
+	w.fail[ 'File:New.jpg' ] = 'assertuserfailed';
+	return file( w ).then( function () {
+		assert.fail( 'it went on' );
+	}, function ( err ) {
+		assert.strictEqual( err.code, 'assertuserfailed' );
+	} );
+} );
+
+queued.reduce( function ( chain, one ) {
+	return chain.then( one.fn ).then( function () {
+		pass++;
+		console.log( '  ok  ' + one.name );
+	} );
+}, Promise.resolve() ).then( function () {
+	console.log( '\n' + pass + ' assertions groups passed' );
+}, function ( err ) {
+	console.error( err );
+	process.exit( 1 );
+} );

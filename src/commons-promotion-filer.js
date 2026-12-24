@@ -4,7 +4,7 @@
  *
  * What it is for
  * --------------
- * QICbot and FPCBot leave a notice on your talk page every time a picture of
+ * QICbot, FPCBot and VICBot2 leave a notice on your talk page every time a picture of
  * yours is promoted, and those notices are the only complete record of what
  * you have had promoted. Nothing files the picture into the category you keep
  * them in, so the category drifts behind the notices, quietly, for years.
@@ -18,10 +18,16 @@
  *
  * What it writes
  * --------------
- * One line, the category, at the end of the file page. Nothing else. It does
- * not add {{QualityImage}} or touch {{Assessments}}, even where they are
- * missing, because that is a different job and the person who asked for this
- * one asked for the category line and no more.
+ * The category, at the end of the file page, and the template that says what
+ * the picture was promoted to. Until December 2026 it wrote the category and
+ * no more. The bots leave one template each, so a picture promoted three
+ * times ended up with {{Assessments|featured=1}}, {{QualityImage}} and {{VI}}
+ * in three corners of its page, and Commons has one that says it all,
+ * {{Assessments|featured=1|quality=1|valued=1}}. See markAwards.
+ *
+ * All of it in one edit for each file, and on one press: there is no list to
+ * approve first. The page of your talk page then loses the notices of what
+ * was filed.
  *
  * One other page, and only when you press for it: the page of your own
  * category, when it is not where Pi bot counts these categories from or has
@@ -50,8 +56,9 @@
  *
  * Credits
  * -------
- * The notices it reads are written by [[User:QICbot|QICbot]] and
- * [[User:FPCBot|FPCBot]]; nothing here is copied from either.
+ * The notices it reads are written by [[User:QICbot|QICbot]],
+ * [[User:FPCBot|FPCBot]] and [[User:VICBot2|VICBot2]]; nothing here is copied
+ * from any of them.
  */
 ( function () {
 	'use strict';
@@ -89,12 +96,36 @@
 		// its parent in 2024 and was missing from the table since.
 		STATS_PARENTS = {
 			qi: 'Quality images by user',
-			fp: 'Featured pictures by creator'
+			fp: 'Featured pictures by creator',
+			vi: 'Valued images by user'
 		},
 		STATS_PAGES = {
 			qi: 'Commons:Quality images by user',
-			fp: 'Commons:Featured pictures/Statistics/Featured pictures by creator'
-		};
+			fp: 'Commons:Featured pictures/Statistics/Featured pictures by creator',
+			vi: 'Commons:Valued images by user'
+		},
+		KINDS = [ 'qi', 'fp', 'vi' ],
+		VIA = ' (via [[User:Wilfredor/commons-promotion-filer.js|' +
+			'commons-promotion-filer]])',
+		// Every name each award template answers to, its redirects included,
+		// as the wiki listed them on 2026-12-23. The case counts, all but the
+		// first letter's: {{VI}} is a Valued Image and {{vi}}, which is
+		// Template:Vi, is a description in Vietnamese.
+		AWARD_TEMPLATES = {
+			Assessments: 'all', 'Featured picture mul': 'all',
+			'Quality image': 'qi', 'Quality Image': 'qi', QualityImage: 'qi',
+			'Valued image': 'vi', VI: 'vi',
+			'Featured picture': 'fp', FeaturedPicture: 'fp', FP: 'fp',
+			'VI-former': 'viFormer', DelistedPicture: 'fpFormer'
+		},
+		MONTHS = [ 'january', 'february', 'march', 'april', 'may', 'june', 'july',
+			'august', 'september', 'october', 'november', 'december' ];
+
+	/** What a kind's notices are called, in the order they are looked for. */
+	function templatesOf( kind ) {
+		return kind === 'fp' ? FP_TEMPLATES :
+			[ kind === 'vi' ? VI_TEMPLATE : QI_TEMPLATE ];
+	}
 
 	/**
 	 * Every file named by a promotion notice in this wikitext.
@@ -214,6 +245,19 @@
 	}
 
 	/**
+	 * VICBot2 writes L&#39;Ame for L'Ame in its notices. Asked of the wiki as
+	 * written, everything after the # is a section, and the picture is one
+	 * that does not exist.
+	 */
+	function decodeEntities( raw ) {
+		return String( raw || '' ).replace( /&#(\d+);/g, function ( all, code ) {
+			return String.fromCharCode( Number( code ) );
+		} ).replace( /&#x([0-9a-f]+);/gi, function ( all, code ) {
+			return String.fromCharCode( parseInt( code, 16 ) );
+		} ).replace( /&quot;/g, '"' ).replace( /&amp;/g, '&' );
+	}
+
+	/**
 	 * A title as Commons means it: spaces, not underscores, and one space
 	 * where a run of them was. The notices are written by two different bots
 	 * over fifteen years and both spellings are in there.
@@ -222,7 +266,7 @@
 	 * @return {string}
 	 */
 	function normaliseTitle( raw, bare ) {
-		var t = String( raw || '' ).replace( /_/g, ' ' ).replace( /\s+/g, ' ' ).trim();
+		var t = decodeEntities( raw ).replace( /_/g, ' ' ).replace( /\s+/g, ' ' ).trim();
 		if ( !t ) {
 			return '';
 		}
@@ -831,6 +875,435 @@
 		return categoryCandidates( kind, user )[ 0 ];
 	}
 
+	/* ---------------------------------------------- the award templates */
+
+	/**
+	 * Where a character stands in a text outside any {{call}} or [[link]],
+	 * which is where MediaWiki reads a | or an = as belonging to the template.
+	 *
+	 * @param {string} text
+	 * @param {string} ch
+	 * @return {number[]}
+	 */
+	function topLevel( text, ch ) {
+		var out = [],
+			depth = 0,
+			i = 0;
+		while ( i < text.length ) {
+			var two = text.substr( i, 2 );
+			if ( two === '{{' || two === '[[' ) {
+				depth++;
+				i += 2;
+			} else if ( depth && ( two === '}}' || two === ']]' ) ) {
+				depth--;
+				i += 2;
+			} else {
+				if ( !depth && text.charAt( i ) === ch ) {
+					out.push( i );
+				}
+				i++;
+			}
+		}
+		return out;
+	}
+
+	/**
+	 * A template call taken apart.
+	 *
+	 * @param {string} call From its {{ to its }}
+	 * @return {Object} { pieces, params } where pieces are what stands between
+	 *  the pipes, the name first, and params the values by name or number
+	 */
+	function readCall( call ) {
+		var inner = call.slice( 2, -2 ),
+			pieces = [],
+			params = {},
+			from = 0,
+			n = 0;
+		topLevel( inner, '|' ).concat( [ inner.length ] ).forEach( function ( at ) {
+			pieces.push( inner.slice( from, at ) );
+			from = at + 1;
+		} );
+		pieces.slice( 1 ).forEach( function ( piece ) {
+			var eq = topLevel( piece, '=' )[ 0 ];
+			if ( eq === undefined ) {
+				params[ ++n ] = piece.trim();
+			} else {
+				params[ piece.slice( 0, eq ).trim() ] = piece.slice( eq + 1 ).trim();
+			}
+		} );
+		return { pieces: pieces, params: params };
+	}
+
+	/**
+	 * The pieces of a call with one parameter set, in its place when it is
+	 * there and at the end when it is not. What surrounds the value, a line
+	 * for each parameter for instance, stays as somebody laid it out.
+	 */
+	function withParam( pieces, name, value ) {
+		var out = pieces.slice(),
+			at = -1,
+			tail,
+			eq;
+		out.forEach( function ( piece, i ) {
+			var sign = topLevel( piece, '=' )[ 0 ];
+			if ( i && sign !== undefined && piece.slice( 0, sign ).trim() === name ) {
+				at = i;
+			}
+		} );
+		if ( at !== -1 ) {
+			eq = topLevel( out[ at ], '=' )[ 0 ];
+			tail = /\s*$/.exec( out[ at ].slice( eq + 1 ) )[ 0 ];
+			out[ at ] = out[ at ].slice( 0, eq + 1 ) + value + tail;
+			return out;
+		}
+		at = out.length - 1;
+		tail = /\s*$/.exec( out[ at ] )[ 0 ];
+		out[ at ] = out[ at ].slice( 0, out[ at ].length - tail.length );
+		if ( at && !out[ at ] ) {
+			out.pop();
+		}
+		out.push( name + '=' + value + tail );
+		return out;
+	}
+
+	/**
+	 * The text with what is in a comment or in nowiki turned to spaces, so
+	 * that every index in it is an index in the text.
+	 */
+	function blanked( text ) {
+		return text.replace( /<!--[\s\S]*?-->|<(nowiki|pre|syntaxhighlight)\b[^>]*>[\s\S]*?<\/\1\s*>/gi,
+			function ( all ) {
+				return all.replace( /[^\n]/g, ' ' );
+			} );
+	}
+
+	/**
+	 * The award templates on a file page.
+	 *
+	 * Comments and nowiki text are blanked first, to the same length, so that
+	 * a template somebody commented out is not one and every index still
+	 * points into the page itself.
+	 *
+	 * @param {string} wikitext
+	 * @return {Object} { all, qi, vi, fp, viFormer, fpFormer }, each a list of
+	 *  { start, end, pieces, params }
+	 */
+	function awardCalls( wikitext ) {
+		var text = String( wikitext || '' ),
+			seen = blanked( text ),
+			out = { all: [], qi: [], vi: [], fp: [], viFormer: [], fpFormer: [] },
+			re = /\{\{\s*(?:Template\s*:\s*)?([^{}|<>\n]+?)\s*(?=\||\}\})/gi,
+			m;
+		while ( ( m = re.exec( seen ) ) ) {
+			var name = m[ 1 ].replace( /[ _]+/g, ' ' ).replace( /^./, function ( first ) {
+					return first.toUpperCase();
+				} ),
+				kind = Object.prototype.hasOwnProperty.call( AWARD_TEMPLATES, name ) ?
+					AWARD_TEMPLATES[ name ] : null,
+				end = kind ? templateEnd( seen, m.index ) : -1;
+			if ( end !== -1 ) {
+				var call = readCall( text.slice( m.index, end ) );
+				out[ kind ].push( { start: m.index, end: end,
+					pieces: call.pieces, params: call.params } );
+				re.lastIndex = end;
+			}
+		}
+		return out;
+	}
+
+	/**
+	 * The scope of a Valued Image as {{Assessments}} can carry it, or null.
+	 *
+	 * It must hold no template. FPCBot, and fpc-archiver.js after it, find
+	 * the end of {{Assessments}} at the first }} there is, so on a page with
+	 * val-cat={{c|Karloo Pool}} a later promotion to Featured Picture would
+	 * be written inside the {{c}}. The one template scopes do use, {{c}}, is
+	 * a link and is written as one.
+	 *
+	 * @param {string} raw
+	 * @return {string|null}
+	 */
+	function plainScope( raw ) {
+		var text = String( raw || '' )
+			.replace( /<!--[\s\S]*?-->/g, '' )
+			.replace( /\{\{\s*c\s*\|\s*([^{}|=[\]]+?)\s*(?:\|\s*([^{}|=[\]]+?)\s*)?\}\}/gi,
+				function ( all, category, label ) {
+					return '[[:Category:' + category + '|' + ( label || category ) + ']]';
+				} )
+			.replace( /\s+/g, ' ' ).trim();
+		return !text || text === 'scope' || /\{\{|\}\}/.test( text ) ||
+			topLevel( text, '|' ).length ? null : text;
+	}
+
+	/**
+	 * When a {{VI}} says it was promoted, in milliseconds. Five tildes, which
+	 * is what the template asks for, or a date written year first.
+	 *
+	 * @param {string} raw
+	 * @return {number} NaN when it cannot be read
+	 */
+	function promotedAt( raw ) {
+		var text = String( raw || '' ).trim(),
+			m = /^(\d{1,2}):(\d{2}), (\d{1,2}) ([a-z]+) (\d{4})(?: \(UTC\))?$/i.exec( text ),
+			month = m ? MONTHS.indexOf( m[ 4 ].toLowerCase() ) : -1;
+		if ( m ) {
+			return month === -1 ? NaN :
+				Date.UTC( Number( m[ 5 ] ), month, Number( m[ 3 ] ), Number( m[ 1 ] ), Number( m[ 2 ] ) );
+		}
+		m = /^(\d{4})-(\d{2})-(\d{2})$/.exec( text );
+		return m ? Date.UTC( Number( m[ 1 ] ), Number( m[ 2 ] ) - 1, Number( m[ 3 ] ) ) : NaN;
+	}
+
+	/** Whether a parameter of {{Assessments}} says yes. */
+	function says( value ) {
+		return !!value && !/^(?:0|no|false)$/i.test( value );
+	}
+
+	/** Whether a call has only these parameters, the empty ones aside. */
+	function onlyParams( call, names ) {
+		return Object.keys( call.params ).every( function ( name ) {
+			return !call.params[ name ] || names.indexOf( name ) !== -1;
+		} );
+	}
+
+	/** Whether two nomination names are one; not every one is a file name. */
+	function sameNom( a, b ) {
+		function plain( raw ) {
+			return normaliseTitle( raw, true ) || String( raw || '' ).replace( /[ _]+/g, ' ' ).trim();
+		}
+		return plain( a ) === plain( b );
+	}
+
+	/**
+	 * The file page with what it was promoted to said the way Commons says it.
+	 *
+	 * One award keeps the template its bot writes: {{QualityImage}}, {{VI}},
+	 * or {{Assessments|featured=1}}. Two or three go in one {{Assessments}},
+	 * and the templates that said the same thing apart come off. The case
+	 * behind it is [[:File:Antiquarium, Münchner Residenz.jpg]], which on
+	 * 24 December 2026 had all three, each in a different corner.
+	 *
+	 * Nothing the page said is lost on the way. The scope and the nomination
+	 * of the {{VI}} go in val-cat and val-nom. {{VI}} also files the picture
+	 * by the month it was promoted and {{Assessments}} does not, so those two
+	 * categories are written out. And what it cannot take whole it leaves: a
+	 * {{VI}} for each of two scopes, a scope with a template in it, a
+	 * {{QualityImage}} with parameters of its own, two {{Assessments}}.
+	 *
+	 * A former award is not given back: featured=2 stays as it is.
+	 *
+	 * An award the page does not mention at all is added only from `facts`,
+	 * which come from notices on the talk page now. One in an archive is
+	 * years old, and the award may have been taken away since.
+	 *
+	 * @param {string} wikitext
+	 * @param {Object} [facts] { qi: {}, fp: { nom }, vi: { scope, nom, date } },
+	 *  each only when a notice says so
+	 * @return {Object} { text, kinds } where kinds are the awards that are in
+	 *  one {{Assessments}}, or the one whose template was added; none when the
+	 *  text is as it was
+	 */
+	function markAwards( wikitext, facts ) {
+		var text = String( wikitext || '' ),
+			told = facts || {},
+			on = awardCalls( text ),
+			main = on.all[ 0 ],
+			set = main ? main.params : {},
+			same = { text: text, kinds: [] };
+		if ( on.all.length > 1 ) {
+			return same;
+		}
+		var has = {
+				fp: !!set.featured || on.fp.length > 0 || ( !!told.fp && !on.fpFormer.length ),
+				qi: says( set.quality ) || on.qi.length > 0 || !!told.qi,
+				vi: says( set.valued ) || on.vi.length > 0 || !!told.vi
+			},
+			vi = null,
+			fits = {
+				fp: has.fp && set.featured !== '2' && on.fp.length < 2 && on.fp.every( function ( call ) {
+					return onlyParams( call, [ 'subpage' ] );
+				} ),
+				qi: has.qi && on.qi.every( function ( call ) {
+					return onlyParams( call, [] );
+				} ),
+				vi: false
+			};
+		if ( on.vi.length === 1 && onlyParams( on.vi[ 0 ], [ '1', '2', 'subpage' ] ) ) {
+			vi = { scope: on.vi[ 0 ].params[ 1 ], date: on.vi[ 0 ].params[ 2 ],
+				nom: on.vi[ 0 ].params.subpage };
+		} else if ( !on.vi.length && !says( set.valued ) && told.vi ) {
+			vi = told.vi;
+		}
+		if ( vi && !on.viFormer.length ) {
+			// A picture can be the Valued Image of two scopes, and there is room
+			// for one: what {{Assessments}} already names is not written over.
+			fits.vi = !!plainScope( vi.scope ) && ( !vi.date || !isNaN( promotedAt( vi.date ) ) ) &&
+				( set[ 'val-nom' ] ? sameNom( set[ 'val-nom' ], vi.nom ) :
+					!set[ 'val-cat' ] || plainScope( vi.scope ).indexOf( set[ 'val-cat' ] ) !== -1 );
+		} else if ( !on.vi.length && says( set.valued ) ) {
+			fits.vi = true;
+		}
+		var together = [ 'fp', 'qi', 'vi' ].filter( function ( kind ) {
+				return fits[ kind ];
+			} ),
+			cuts = [],
+			added = [],
+			out = text;
+
+		if ( together.length > 1 || ( together.length && ( main || fits.fp ) ) ) {
+			var pieces = main ? main.pieces : [ 'Assessments' ],
+				nom = ( told.fp && told.fp.nom ) ||
+					( on.fp.length && String( on.fp[ 0 ].params.subpage || '' )
+						.replace( /^(?:File|Image)\s*:\s*|^Set\//i, '' ) );
+			if ( fits.fp ) {
+				if ( !set.featured ) {
+					pieces = withParam( pieces, 'featured', '1' );
+				}
+				if ( nom && !set[ 'com-nom' ] && !set.subpage && !set.renamed ) {
+					pieces = withParam( pieces, 'com-nom', nom );
+				}
+				cuts = cuts.concat( on.fp );
+			}
+			if ( fits.qi ) {
+				if ( !says( set.quality ) ) {
+					pieces = withParam( pieces, 'quality', '1' );
+				}
+				cuts = cuts.concat( on.qi );
+			}
+			if ( fits.vi && vi ) {
+				if ( !says( set.valued ) ) {
+					pieces = withParam( pieces, 'valued', '1' );
+				}
+				if ( vi.nom ) {
+					pieces = withParam( pieces, 'val-nom', vi.nom );
+				}
+				pieces = withParam( pieces, 'val-cat', plainScope( vi.scope ) );
+				cuts = cuts.concat( on.vi );
+			}
+			out = replaceCalls( text, main, '{{' + pieces.join( '|' ) + '}}', cuts );
+			if ( fits.vi && vi && vi.date ) {
+				var at = promotedAt( vi.date ),
+					day = new Date( at ),
+					month = day.getUTCFullYear() + '-' + ( '0' + ( day.getUTCMonth() + 1 ) ).slice( -2 );
+				[ 'Valued images promoted ' + month,
+					'Valued images sorted by promotion date' ].forEach( function ( category ) {
+					out = withCategory( out, category, String( at / 1000 ) ) || out;
+				} );
+			}
+			added = together;
+		} else {
+			together = [];
+		}
+		// What is not in the one template and not on the page either gets the
+		// template its bot writes, at the end, where the bot writes it.
+		if ( has.qi && !says( set.quality ) && !on.qi.length && together.indexOf( 'qi' ) === -1 ) {
+			out = out.replace( /\s+$/, '' ) + '\n{{QualityImage}}';
+			added = added.concat( [ 'qi' ] );
+		}
+		if ( told.vi && told.vi.scope && !says( set.valued ) && !on.vi.length &&
+			!on.viFormer.length && together.indexOf( 'vi' ) === -1 ) {
+			out = out.replace( /\s+$/, '' ) + '\n{{VI|' + told.vi.scope + '|' + ( told.vi.date || '' ) +
+				( told.vi.nom ? '|subpage=' + told.vi.nom : '' ) + '}}';
+			added = added.concat( [ 'vi' ] );
+		}
+		return out === text ? same : { text: out, kinds: added };
+	}
+
+	/**
+	 * The page with one {{Assessments}} written and the calls it replaces cut.
+	 *
+	 * A new one goes under its own licence heading, which is where FPCBot puts
+	 * it, and where there is no such heading in the place of the first call it
+	 * replaces, or before the categories. A call alone on its lines takes
+	 * those lines with it.
+	 */
+	function replaceCalls( text, main, call, cuts ) {
+		var edits = cuts.map( function ( cut ) {
+				var from = text.lastIndexOf( '\n', cut.start - 1 ) + 1,
+					to = text.indexOf( '\n', cut.end );
+				to = to === -1 ? text.length : to;
+				if ( /\S/.test( text.slice( from, cut.start ) ) || /\S/.test( text.slice( cut.end, to ) ) ) {
+					return { from: cut.start, to: cut.end, text: '' };
+				}
+				return { from: from, to: Math.min( to + 1, text.length ), text: '' };
+			} ).sort( function ( a, b ) {
+				return a.from - b.from;
+			} ),
+			licence = /^==[ \t]*\{\{\s*int:license-header\s*\}\}[ \t]*==/im.exec( blanked( text ) ),
+			category = /^\[\[\s*Category\s*:/im.exec( blanked( text ) ),
+			at;
+		if ( main ) {
+			edits.push( { from: main.start, to: main.end, text: call } );
+		} else if ( !licence && edits.length ) {
+			edits[ 0 ].text = call + ( /\n$/.test( text.slice( edits[ 0 ].from, edits[ 0 ].to ) ) ? '\n' : '' );
+		} else {
+			at = licence ? licence.index : category ? category.index : text.length;
+			edits.push( { from: at, to: at,
+				text: ( at === text.length && !/\n$/.test( text ) ? '\n' : '' ) + call + ( at < text.length ? '\n\n' : '' ) } );
+		}
+		edits.sort( function ( a, b ) {
+			return b.from - a.from || b.to - a.to;
+		} ).forEach( function ( edit ) {
+			text = text.slice( 0, edit.from ) + edit.text + text.slice( edit.to );
+		} );
+		return text;
+	}
+
+	/**
+	 * What the promotion notices of a page say about each picture, for
+	 * markAwards: the nomination, and for a Valued Image its scope and when
+	 * VICBot2 signed.
+	 *
+	 * @param {string} wikitext Of the talk page, or of some of its sections
+	 * @return {Object} { qi, fp, vi }, each notice title -> facts
+	 */
+	function noticeFacts( wikitext ) {
+		var text = String( wikitext || '' ),
+			out = { qi: {}, fp: {}, vi: {} };
+		KINDS.forEach( function ( kind ) {
+			var re = new RegExp( '\\{\\{\\s*(' + templatesOf( kind ).join( '|' ) + ')\\s*\\|', 'gi' ),
+				m;
+			while ( ( m = re.exec( text ) ) ) {
+				var end = templateEnd( text, m.index );
+				if ( end === -1 ) {
+					continue;
+				}
+				var params = readCall( text.slice( m.index, end ) ).params,
+					title = normaliseTitle( params[ 1 ], kind === 'vi' ),
+					nom = decodeEntities( params.subpage || params[ 1 ] ).replace( /_/g, ' ' )
+						.replace( /^\s*Commons\s*:\s*Featured picture candidates\//i, '' )
+						.replace( /^\s*(?:File|Image)\s*:\s*|^\s*Set\//i, '' ).trim();
+				if ( /Set2?$/i.test( m[ 1 ] ) ) {
+					( ( setGallery( text, m.index ) || {} ).files || [] ).forEach( function ( file ) {
+						out.fp[ file ] = { nom: nom };
+					} );
+				} else if ( title && kind === 'vi' ) {
+					var after = text.slice( end ).split( /^==[^=]/m )[ 0 ],
+						signed = /\[\[\s*User\s*:\s*VICBot[^\n]*?(\d{1,2}:\d{2}, \d{1,2} \w+ \d{4} \(UTC\))/i.exec( after );
+					// Promoted for two scopes at once: one {{Assessments}} has
+					// room for one, so neither is told.
+					out.vi[ title ] = out.vi[ title ] ? {} :
+						{ scope: params[ 2 ] || '', nom: nom, date: signed ? signed[ 1 ] : '' };
+				} else if ( title ) {
+					out[ kind ][ title ] = kind === 'fp' ? { nom: nom } : {};
+				}
+				re.lastIndex = end;
+			}
+		} );
+		return out;
+	}
+
+	/** The part of an edit summary that says what was done to the templates. */
+	function awardSummary( kinds ) {
+		var names = kinds.map( function ( kind ) {
+				return kind.toUpperCase();
+			} ),
+			last = names.pop();
+		return names.length ? names.join( ', ' ) + ' and ' + last +
+			' in one [[Template:Assessments|Assessments]]' : 'marked as ' + last;
+	}
+
 	/* ------------------------------------------------------- tidying up */
 
 	/**
@@ -934,6 +1407,8 @@
 			removedFiles = [],
 			removedSections = [],
 			removedNotices = 0,
+			pending = new RegExp( '\\{\\{\\s*(?:' + [ QI_TEMPLATE, VI_TEMPLATE ].concat( FP_TEMPLATES )
+				.join( '|' ) + ')\\s*[|}]', 'i' ),
 			out = [];
 
 		function allFiled( files ) {
@@ -996,7 +1471,9 @@
 					return;
 				}
 				kept.push( line );
-				if ( !signatureOnly( line ) ) {
+				// A notice still here is of a picture that was not filed, and on
+				// one line with its signature it reads as a signature.
+				if ( !signatureOnly( line ) || pending.test( line ) ) {
 					leftover.push( line );
 				}
 			} );
@@ -1036,11 +1513,11 @@
 	 * @param {Object|null} found { qi: [titles], fp: [titles] } of the pages
 	 *  that carry notices, or null when the wiki could not be asked
 	 * @param {string} talk Title of the talk page itself
-	 * @return {Object} { badges: [], quiet: [] }, each a list of 'qi' and 'fp'
+	 * @return {Object} { badges: [], quiet: [] }, each a list of kinds
 	 */
 	function placement( found, talk ) {
 		var out = { badges: [], quiet: [] };
-		[ 'qi', 'fp' ].forEach( function ( kind ) {
+		KINDS.forEach( function ( kind ) {
 			if ( !found ) {
 				// Not known, so both, which is where this stood before: a tool
 				// that hides itself because a request failed is worse than one
@@ -1057,7 +1534,13 @@
 
 	/* ------------------------------------------------------------ storage */
 
+	// What the browser refused to keep, for as long as the page is open.
+	var unkept = {};
+
 	function readStored( key ) {
+		if ( Object.prototype.hasOwnProperty.call( unkept, key ) ) {
+			return unkept[ key ];
+		}
 		try {
 			return JSON.parse( window.localStorage.getItem( key ) || 'null' );
 		} catch ( e ) {
@@ -1068,30 +1551,16 @@
 	function writeStored( key, value ) {
 		try {
 			window.localStorage.setItem( key, JSON.stringify( value ) );
-		} catch ( e ) {}
+			delete unkept[ key ];
+			return true;
+		} catch ( e ) {
+			unkept[ key ] = value;
+			return false;
+		}
 	}
 
-	/* ------------------------------------------- filing with nobody there */
+	/* ------------------------------------------------------- the filing */
 
-	/**
-	 * The same work as the badge, for a caller that runs with nobody at the
-	 * screen: commons-sweep.js on its own, and the copy of it that runs every
-	 * day on a machine at home. It files and says what it did; it asks
-	 * nothing.
-	 *
-	 * The rule that decides is the badge's own, planFiling and ownsFile, so
-	 * nothing is filed here that the badge would not file: only a picture
-	 * the page says is yours. What the badge lists with a tick box to force,
-	 * this leaves alone and reports. Requests are the same ones as well, in
-	 * plain promises, because it has no jQuery to lean on.
-	 *
-	 * @param {Object} api Anything with get( params ) and
-	 *  postWithToken( 'csrf', params ) that return thenables, as mw.Api does
-	 * @param {Object} opts { user, files: notice titles, category (no
-	 *  namespace), dryRun, pauseMs, onProgress( ev ) }
-	 * @return {Promise<Object>} { file, filed, notYours, gone, written,
-	 *  failed: [ { title, why } ], noticeOf: now -> [ notice titles ] }
-	 */
 	/**
 	 * A refusal of the API as an Error that keeps its code, so a caller can
 	 * tell a session that ended (assertuserfailed) from any other failure.
@@ -1105,12 +1574,51 @@
 		return err;
 	}
 
-	function fileOwnPromotions( api, opts ) {
+	/** A category name as the API spells it in an answer. */
+	function categoryName( raw ) {
+		var name = String( raw || '' ).replace( /^\s*Category\s*:/i, '' )
+			.replace( /[ _]+/g, ' ' ).trim();
+		return name.charAt( 0 ).toUpperCase() + name.slice( 1 );
+	}
+
+	/**
+	 * File promoted pictures: the category of each kind and the award
+	 * template, in one edit for each file.
+	 *
+	 * This is the whole of the work, for the badge and for commons-sweep.js,
+	 * which also runs it every day on a machine at home with nobody at the
+	 * screen. It asks nothing. What is not certain it leaves alone and
+	 * reports: only a picture the page says is yours is written to, by
+	 * planFiling and ownsFile, unless its title is in `force`, which is the
+	 * tick somebody put beside it.
+	 *
+	 * Every title in the answer is the name the file has now. A notice names
+	 * it as it was called then, and 79 of the 705 names on this author's talk
+	 * page had been renamed since, so `noticeOf` keeps the old names for
+	 * whoever has to find the notice again.
+	 *
+	 * @param {Object} api Anything with get( params ) and
+	 *  postWithToken( 'csrf', params ) that return thenables, as mw.Api does
+	 * @param {Object} opts { user, kinds: [ { kind, category, files } ],
+	 *  facts: see noticeFacts, of the notices that are on the talk page now;
+	 *  the pictures they name get their template even when they are in the
+	 *  category already; without facts no template is touched,
+	 *  force: title -> true, dryRun, pauseMs, shouldStop(), onProgress( ev ) }
+	 * @return {Promise<Object>} { plans: { kind: plan }, marked:
+	 *  [ { title, kinds } ], failed: [ { title, why } ], written: [ titles ],
+	 *  noticeOf: now -> [ notice titles ], why: now -> author field, stopped }
+	 */
+	function filePromotions( api, opts ) {
 		var user = opts.user,
-			category = String( opts.category || '' ).replace( /^Category:/i, '' ).trim(),
-			files = ( opts.files || [] ).slice(),
 			say = opts.onProgress || function () {},
-			pauseMs = opts.pauseMs === undefined ? EDIT_PAUSE_MS : opts.pauseMs;
+			pauseMs = opts.pauseMs === undefined ? EDIT_PAUSE_MS : opts.pauseMs,
+			kinds = opts.kinds.map( function ( k ) {
+				return { kind: k.kind, category: categoryName( k.category ), files: k.files };
+			} ),
+			resolved = {}, inCategory = {}, exists = {}, pages = {}, noticeOf = {}, facts = {},
+			names = [], all = [],
+			out = { plans: {}, marked: [], failed: [], written: [], noticeOf: noticeOf, why: {}, stopped: false };
+
 		function get( params ) {
 			return new Promise( function ( resolve, reject ) {
 				api.get( params ).then( resolve, function ( code ) {
@@ -1133,45 +1641,80 @@
 			var rev = ( page.revisions || [] )[ 0 ];
 			return ( rev && rev.slots && rev.slots.main && rev.slots.main.content ) || '';
 		}
-		if ( !user || !category || !files.length ) {
-			return Promise.resolve( { file: [], filed: [], notYours: [], gone: [],
-				written: [], failed: [], noticeOf: {} } );
+		function nowOf( title ) {
+			return resolved[ title ] || title;
 		}
-		var resolved = {}, inCategory = {}, exists = {}, pages = {};
-		return batches( files, CHECK_BATCH, function ( batch ) {
-			return get( {
-				action: 'query', titles: batch.join( '|' ), redirects: 1,
-				prop: 'categories', clcategories: 'Category:' + category,
-				cllimit: 'max', formatversion: 2
-			} ).then( function ( data ) {
-				var query = data.query || {};
-				batch.forEach( function ( title ) {
-					resolved[ title ] = title;
+
+		kinds.forEach( function ( k ) {
+			if ( names.indexOf( 'Category:' + k.category ) === -1 ) {
+				names.push( 'Category:' + k.category );
+			}
+			k.files.forEach( function ( title ) {
+				if ( all.indexOf( title ) === -1 ) {
+					all.push( title );
+				}
+			} );
+		} );
+
+		/* What each file is called now, and which categories it is in. */
+		function look() {
+			return batches( all, CHECK_BATCH, function ( batch ) {
+				return get( {
+					action: 'query', titles: batch.join( '|' ), redirects: 1,
+					prop: 'categories', clcategories: names.join( '|' ),
+					cllimit: 'max', formatversion: 2
+				} ).then( function ( data ) {
+					var query = data.query || {};
+					batch.forEach( function ( title ) {
+						resolved[ title ] = title;
+					} );
+					( query.normalized || [] ).concat( query.redirects || [] ).forEach( function ( r ) {
+						batch.forEach( function ( from ) {
+							if ( resolved[ from ] === r.from ) {
+								resolved[ from ] = r.to;
+							}
+						} );
+					} );
+					( query.pages || [] ).forEach( function ( page ) {
+						exists[ page.title ] = !page.missing;
+						inCategory[ page.title ] = {};
+						( page.categories || [] ).forEach( function ( c ) {
+							inCategory[ page.title ][ categoryName( c.title ) ] = true;
+						} );
+					} );
 				} );
-				( query.normalized || [] ).concat( query.redirects || [] ).forEach( function ( r ) {
-					Object.keys( resolved ).forEach( function ( from ) {
-						if ( resolved[ from ] === r.from ) {
-							resolved[ from ] = r.to;
+			} ).then( function () {
+				all.forEach( function ( title ) {
+					var to = nowOf( title );
+					noticeOf[ to ] = ( noticeOf[ to ] || [] ).concat( [ title ] );
+				} );
+				KINDS.forEach( function ( kind ) {
+					var told = ( opts.facts || {} )[ kind ] || {};
+					Object.keys( told ).forEach( function ( title ) {
+						var to = nowOf( title );
+						facts[ to ] = facts[ to ] || {};
+						facts[ to ][ kind ] = told[ title ];
+					} );
+				} );
+				kinds.forEach( function ( k ) {
+					k.now = [];
+					k.files.forEach( function ( title ) {
+						if ( k.now.indexOf( nowOf( title ) ) === -1 ) {
+							k.now.push( nowOf( title ) );
 						}
 					} );
 				} );
-				( query.pages || [] ).forEach( function ( page ) {
-					exists[ page.title ] = !page.missing;
-					inCategory[ page.title ] = ( page.categories || [] ).length > 0;
-				} );
 			} );
-		} ).then( function () {
-			var now = [], noticeOf = {};
-			files.forEach( function ( title ) {
-				var to = resolved[ title ] || title;
-				if ( now.indexOf( to ) === -1 ) {
-					now.push( to );
-				}
-				noticeOf[ to ] = ( noticeOf[ to ] || [] ).concat( [ title ] );
+		}
+
+		/* The text of the ones that may have to be written to. */
+		function read() {
+			var unread = Object.keys( noticeOf ).filter( function ( title ) {
+				return exists[ title ] !== false && ( facts[ title ] || kinds.some( function ( k ) {
+					return k.now.indexOf( title ) !== -1 && !( inCategory[ title ] || {} )[ k.category ];
+				} ) );
 			} );
-			var unread = now.filter( function ( title ) {
-				return !inCategory[ title ] && exists[ title ] !== false;
-			} );
+			say( { kind: 'reading', count: unread.length } );
 			return batches( unread, TEXT_BATCH, function ( batch ) {
 				return get( {
 					action: 'query', titles: batch.join( '|' ),
@@ -1186,105 +1729,242 @@
 						};
 					} );
 				} );
-			} ).then( function () {
-				var points = [], creators = [];
-				Object.keys( pages ).forEach( function ( title ) {
-					attributionPages( pages[ title ].wt ).forEach( function ( page ) {
-						var list = /^Creator:/i.test( page ) ? creators : points;
-						if ( !inUserSpace( page, user ) && list.indexOf( page ) === -1 &&
-							page.length < 200 ) {
-							list.push( page );
+			} );
+		}
+
+		/*
+		 * The pages the attributions point at that are not obviously the
+		 * user's own: user pages, which may redirect to his own space, and
+		 * creator pages, which may BE him under his real name.
+		 */
+		function follow() {
+			var points = [], creators = [], minePages = {};
+			Object.keys( pages ).forEach( function ( title ) {
+				attributionPages( pages[ title ].wt ).forEach( function ( page ) {
+					var list = /^Creator:/i.test( page ) ? creators : points;
+					if ( !inUserSpace( page, user ) && list.indexOf( page ) === -1 &&
+						page.length < 200 ) {
+						list.push( page );
+					}
+				} );
+			} );
+			return batches( points, CHECK_BATCH, function ( batch ) {
+				return get( { action: 'query', titles: batch.join( '|' ), redirects: 1,
+					prop: 'info', formatversion: 2 } ).then( function ( data ) {
+					( ( data.query || {} ).redirects || [] ).forEach( function ( r ) {
+						if ( inUserSpace( r.to, user ) ) {
+							minePages[ r.from ] = true;
 						}
 					} );
 				} );
-				var minePages = {};
-				return batches( points, CHECK_BATCH, function ( batch ) {
-					return get( { action: 'query', titles: batch.join( '|' ), redirects: 1,
-						prop: 'info', formatversion: 2 } ).then( function ( data ) {
-						( ( data.query || {} ).redirects || [] ).forEach( function ( r ) {
-							if ( inUserSpace( r.to, user ) ) {
-								minePages[ r.from ] = true;
+			} ).then( function () {
+				return batches( creators, TEXT_BATCH, function ( batch ) {
+					return get( { action: 'query', titles: batch.join( '|' ),
+						prop: 'revisions', rvprop: 'content', rvslots: 'main',
+						formatversion: 2 } ).then( function ( data ) {
+						( ( data.query || {} ).pages || [] ).forEach( function ( page ) {
+							if ( creatorIsUser( content( page ), user ) ) {
+								minePages[ page.title ] = true;
 							}
 						} );
 					} );
-				} ).then( function () {
-					return batches( creators, TEXT_BATCH, function ( batch ) {
-						return get( { action: 'query', titles: batch.join( '|' ),
-							prop: 'revisions', rvprop: 'content', rvslots: 'main',
-							formatversion: 2 } ).then( function ( data ) {
-							( ( data.query || {} ).pages || [] ).forEach( function ( page ) {
-								if ( creatorIsUser( content( page ), user ) ) {
-									minePages[ page.title ] = true;
-								}
-							} );
-						} );
-					} );
-				} ).then( function () {
-					return minePages;
-				}, function () {
-					// As the badge does: nothing resolved, so each page is
-					// judged on itself alone, which claims less.
-					return null;
 				} );
-			} ).then( function ( minePages ) {
-				var owns = {};
-				Object.keys( pages ).forEach( function ( title ) {
-					owns[ title ] = pages[ title ].missing ? false :
-						ownsFile( pages[ title ].wt, pages[ title ].last, user, minePages );
-				} );
-				var plan = planFiling( now, inCategory, owns, exists );
-				plan.written = [];
-				plan.failed = [];
-				plan.noticeOf = noticeOf;
-				say( { kind: 'plan', plan: plan } );
-				if ( opts.dryRun || !plan.file.length ) {
-					return plan;
-				}
-				var k = 0;
-				function next() {
-					if ( k >= plan.file.length ) {
-						return Promise.resolve( plan );
-					}
-					var title = plan.file[ k++ ];
-					return get( {
-						action: 'query', titles: title, prop: 'revisions',
-						rvprop: 'content|timestamp', rvslots: 'main', formatversion: 2
-					} ).then( function ( data ) {
-						var page = ( ( data.query || {} ).pages || [] )[ 0 ] || {},
-							rev = ( page.revisions || [] )[ 0 ],
-							text = page.missing ? null : withCategory( content( page ), category );
-						if ( !text ) {
-							return null;
-						}
-						return new Promise( function ( resolve, reject ) {
-							api.postWithToken( 'csrf', {
-								action: 'edit', title: title, text: text,
-								summary: 'Adding [[Category:' + category + ']] ' +
-									'(via [[User:Wilfredor/commons-promotion-filer.js|' +
-									'commons-promotion-filer]])',
-								basetimestamp: rev && rev.timestamp,
-								nocreate: 1, assert: 'user', formatversion: 2
-							} ).then( resolve, function ( code ) {
-								reject( asError( code ) );
-							} );
-						} ).then( function () {
-							plan.written.push( title );
-							say( { kind: 'written', title: title } );
-						} );
-					} ).then( null, function ( err ) {
-						// A session that has ended fails every one after it.
-						if ( /^(assertuserfailed|assertnamedfailed|notloggedin)$/.test( err.message ) ) {
-							throw err;
-						}
-						plan.failed.push( { title: title, why: err.message } );
-					} ).then( function () {
-						return k < plan.file.length ? new Promise( function ( resolve ) {
-							setTimeout( resolve, pauseMs );
-						} ) : null;
-					} ).then( next );
-				}
-				return next();
+			} ).then( function () {
+				return minePages;
+			}, function () {
+				// Nothing could be resolved. Every judgement is then made on
+				// the file page alone, which claims less rather than more.
+				return null;
 			} );
+		}
+
+		/** The page as this wants it, or null when it is that way already. */
+		function wanted( wt, title, categories ) {
+			var marks = opts.facts ? markAwards( wt, facts[ title ] ) : { text: wt, kinds: [] },
+				text = marks.text,
+				put = categories.filter( function ( category ) {
+					var next = withCategory( text, category );
+					text = next || text;
+					return !!next;
+				} );
+			return text === wt ? null : { text: text, put: put, kinds: marks.kinds };
+		}
+
+		/* One edit for each file, in order, with a pause between them. */
+		function write( jobs ) {
+			var i = 0;
+			function unsettle( job, why ) {
+				kinds.forEach( function ( k ) {
+					var plan = out.plans[ k.kind ],
+						at = plan.filed.indexOf( job.title );
+					if ( at !== -1 ) {
+						plan.filed.splice( at, 1 );
+					}
+					if ( why && k.now.indexOf( job.title ) !== -1 ) {
+						plan.failed.push( { title: job.title, why: why } );
+					}
+				} );
+			}
+			function next() {
+				if ( i >= jobs.length ) {
+					return Promise.resolve();
+				}
+				if ( opts.shouldStop && opts.shouldStop() ) {
+					out.stopped = true;
+					// Not written, so its notice is not done with either.
+					jobs.slice( i ).forEach( function ( job ) {
+						unsettle( job, null );
+					} );
+					return Promise.resolve();
+				}
+				var job = jobs[ i++ ];
+				say( { kind: 'writing', title: job.title, index: i, count: jobs.length } );
+				// Read again at the moment of writing, so that a page somebody
+				// changed since the plan was made is not written over.
+				return get( {
+					action: 'query', titles: job.title, prop: 'revisions',
+					rvprop: 'content|timestamp', rvslots: 'main', formatversion: 2
+				} ).then( function ( data ) {
+					var page = ( ( data.query || {} ).pages || [] )[ 0 ] || {},
+						rev = ( page.revisions || [] )[ 0 ];
+					if ( page.missing || !rev ) {
+						throw asError( 'missingtitle' );
+					}
+					var change = wanted( content( page ), job.title, job.categories );
+					function done() {
+						kinds.forEach( function ( k ) {
+							if ( job.categories.indexOf( k.category ) === -1 ||
+								k.now.indexOf( job.title ) === -1 ) {
+								return;
+							}
+							// Put there by somebody else since is filed too,
+							// and not something this wrote.
+							out.plans[ k.kind ][ change && change.put.indexOf( k.category ) !== -1 ?
+								'written' : 'filed' ].push( job.title );
+						} );
+						if ( change ) {
+							out.written.push( job.title );
+							if ( change.kinds.length ) {
+								out.marked.push( { title: job.title, kinds: change.kinds } );
+							}
+							say( { kind: 'written', title: job.title, categories: change.put,
+								marks: change.kinds } );
+						}
+					}
+					if ( !change ) {
+						return done();
+					}
+					var did = [];
+					if ( change.put.length ) {
+						did.push( 'Adding ' + change.put.map( function ( category ) {
+							return '[[Category:' + category + ']]';
+						} ).join( ' and ' ) );
+					}
+					if ( change.kinds.length ) {
+						did.push( awardSummary( change.kinds ) );
+					}
+					return new Promise( function ( resolve, reject ) {
+						api.postWithToken( 'csrf', {
+							action: 'edit', title: job.title, text: change.text,
+							summary: did.join( ', ' ) + VIA,
+							basetimestamp: rev.timestamp,
+							nocreate: 1, assert: 'user', formatversion: 2
+						} ).then( resolve, function ( code ) {
+							reject( asError( code ) );
+						} );
+					} ).then( done );
+				} ).then( null, function ( err ) {
+					// A session that has ended fails every one after it.
+					if ( /^(assertuserfailed|assertnamedfailed|notloggedin)$/.test( err.code || err.message ) ) {
+						throw err;
+					}
+					out.failed.push( { title: job.title, why: err.message } );
+					unsettle( job, err.message );
+					say( { kind: 'failed', title: job.title, why: err.message } );
+				} ).then( function () {
+					return i < jobs.length ? new Promise( function ( resolve ) {
+						setTimeout( resolve, pauseMs );
+					} ) : null;
+				} ).then( next );
+			}
+			return next();
+		}
+
+		return look().then( read ).then( follow ).then( function ( minePages ) {
+			var owns = {},
+				jobs = [];
+			Object.keys( pages ).forEach( function ( title ) {
+				var page = pages[ title ];
+				owns[ title ] = page.missing ? false : ( opts.force || {} )[ title ] === true ||
+					ownsFile( page.wt, page.last, user, minePages );
+				out.why[ title ] = authorField( page.wt ).raw || '';
+			} );
+			kinds.forEach( function ( k ) {
+				var filed = {};
+				k.now.forEach( function ( title ) {
+					filed[ title ] = !!( inCategory[ title ] || {} )[ k.category ];
+				} );
+				out.plans[ k.kind ] = planFiling( k.now, filed, owns, exists );
+				out.plans[ k.kind ].written = [];
+				out.plans[ k.kind ].failed = [];
+			} );
+			Object.keys( pages ).forEach( function ( title ) {
+				var categories = [];
+				if ( owns[ title ] !== true ) {
+					return;
+				}
+				kinds.forEach( function ( k ) {
+					if ( out.plans[ k.kind ].file.indexOf( title ) !== -1 &&
+						categories.indexOf( k.category ) === -1 ) {
+						categories.push( k.category );
+					}
+				} );
+				var change = wanted( pages[ title ].wt, title, categories );
+				if ( categories.length || change ) {
+					jobs.push( { title: title, categories: categories } );
+				}
+				if ( opts.dryRun && change && change.kinds.length ) {
+					out.marked.push( { title: title, kinds: change.kinds } );
+				}
+			} );
+			say( { kind: 'plan', plans: out.plans, count: jobs.length } );
+			return opts.dryRun ? null : write( jobs );
+		} ).then( function () {
+			return out;
+		} );
+	}
+
+	/**
+	 * The same for one kind, which is how commons-sweep.js asks for it.
+	 *
+	 * @param {Object} api
+	 * @param {Object} opts { user, files: notice titles, category (no
+	 *  namespace), kind and facts: that kind's part of noticeFacts, when the
+	 *  award templates are wanted too, dryRun, pauseMs, onProgress( ev ) }
+	 * @return {Promise<Object>} { file, filed, notYours, gone, written,
+	 *  failed: [ { title, why } ], marked: [ { title, kinds } ],
+	 *  noticeOf: now -> [ notice titles ] }
+	 */
+	function fileOwnPromotions( api, opts ) {
+		var kind = opts.kind || 'qi',
+			facts = null;
+		if ( !opts.user || !categoryName( opts.category ) || !( opts.files || [] ).length ) {
+			return Promise.resolve( { file: [], filed: [], notYours: [], gone: [],
+				written: [], failed: [], marked: [], noticeOf: {} } );
+		}
+		if ( opts.kind && opts.facts ) {
+			facts = {};
+			facts[ kind ] = opts.facts;
+		}
+		return filePromotions( api, {
+			user: opts.user, facts: facts, dryRun: opts.dryRun, pauseMs: opts.pauseMs,
+			shouldStop: opts.shouldStop, onProgress: opts.onProgress,
+			kinds: [ { kind: kind, category: opts.category, files: opts.files } ]
+		} ).then( function ( done ) {
+			var plan = done.plans[ kind ];
+			plan.marked = done.marked;
+			plan.noticeOf = done.noticeOf;
+			return plan;
 		} );
 	}
 
@@ -1292,18 +1972,24 @@
 	 * Which category each kind goes in, asked of the wiki, with nobody to
 	 * ask instead. Only one that is there already: a run on its own does not
 	 * create a category in somebody's name, so a kind with none is null and
-	 * is not filed.
+	 * is not filed. The names chosen with the gear, in this browser, come
+	 * before the ones Commons usually gives these categories.
 	 *
 	 * @param {Object} api
 	 * @param {string} user
 	 * @return {Promise<Object>} { qi, fp, vi }, each a name or null
 	 */
 	function existingCategories( api, user ) {
-		var kinds = [ 'qi', 'fp', 'vi' ],
+		var kinds = KINDS,
+			chosen = typeof window === 'undefined' ? {} : readStored( SETTINGS_KEY + ':' + user ) || {},
 			lists = {},
 			titles = [];
 		kinds.forEach( function ( kind ) {
 			lists[ kind ] = categoryCandidates( kind, user );
+			if ( chosen[ kind ] ) {
+				chosen[ kind ] = categoryName( chosen[ kind ] );
+				lists[ kind ].push( chosen[ kind ] );
+			}
 			lists[ kind ].forEach( function ( name ) {
 				titles.push( 'Category:' + name );
 			} );
@@ -1323,7 +2009,8 @@
 			} );
 			kinds.forEach( function ( kind ) {
 				var pick = pickExisting( lists[ kind ], exists );
-				out[ kind ] = pick.known ? pick.name : null;
+				out[ kind ] = chosen[ kind ] && exists[ chosen[ kind ] ] !== undefined ?
+					chosen[ kind ] : pick.known ? pick.name : null;
 			} );
 			return out;
 		} );
@@ -1335,6 +2022,7 @@
 			fileOwnPromotions: fileOwnPromotions,
 			existingCategories: existingCategories,
 			filesInNotices: filesInNotices,
+			noticeFacts: noticeFacts,
 			templates: { qi: [ QI_TEMPLATE ], fp: FP_TEMPLATES, vi: [ VI_TEMPLATE ] }
 		};
 	}
@@ -1355,6 +2043,12 @@
 			namesSomebody: namesSomebody,
 			sourceField: sourceField,
 			inUserSpace: inUserSpace,
+			awardCalls: awardCalls,
+			markAwards: markAwards,
+			noticeFacts: noticeFacts,
+			awardSummary: awardSummary,
+			plainScope: plainScope,
+			filePromotions: filePromotions,
 			setGallery: setGallery,
 			unreadSets: unreadSets,
 			stripNotices: stripNotices,
@@ -1402,10 +2096,14 @@
 		return;
 	}
 
-	var NAMES = { qi: 'Quality Images', fp: 'Featured Pictures' },
+	var NAMES = { qi: 'Quality Images', fp: 'Featured Pictures', vi: 'Valued Images' },
 		// Read off the templates on 2026-09-27, not chosen by eye:
 		// {{QualityImage}} draws the seal and {{FPpromotion}} the bronze star.
-		BADGES = { qi: 'Quality images logo.svg', fp: 'Cscr-featured.svg' };
+		// {{VI}} draws the third, read on 2026-12-23.
+		BADGES = { qi: 'Quality images logo.svg', fp: 'Cscr-featured.svg',
+			vi: 'Valued image seal.svg' },
+		running = false,
+		looking = false;
 
 	mw.loader.using( [ 'mediawiki.api', 'mediawiki.util', 'oojs-ui-core',
 		'oojs-ui-widgets', 'mediawiki.widgets',
@@ -1416,11 +2114,11 @@
 		// on the talk page of somebody who has never had one is an offer to do
 		// nothing, and the only way to find that out was to press it.
 		noticePages( api ).then( function ( found ) {
-			if ( found.qi.length || found.fp.length ) {
+			if ( found.qi.length || found.fp.length || found.vi.length ) {
 				start( api, found );
 			}
 		}, function () {
-			// The wiki could not be asked. Draw both, which is where this
+			// The wiki could not be asked. Draw them all, which is where this
 			// stood before: a tool that hides itself because a request failed
 			// is worse than one that opens and says it found nothing.
 			start( api, null );
@@ -1450,22 +2148,24 @@
 	}
 
 	/**
-	 * The badge by the title, and the panel it opens.
+	 * The badge by the title, the gear beside it, and the panel under it.
 	 *
 	 * A badge is an indicator, the row at the top right where Commons already
 	 * puts the marks of a page: small, where a Commons editor looks for such a
 	 * mark, and it pushes nothing on the page down.
 	 *
-	 * One badge for both kinds, asked for on 2026-11-14 after a day of two:
-	 * the seal of Quality Images with the star of Featured Pictures on its
-	 * corner, the two marks Commons itself draws. Each is in colour or greyed
-	 * out by its own notices, and a kind with no notice anywhere is left out,
-	 * so the badge is then the other mark alone. Pressing it opens the lists
-	 * of both kinds above the page, one under the other, and pressing it
-	 * again closes them.
+	 * One badge for every kind, asked for on 2026-11-14 after a day of two:
+	 * the marks Commons itself draws, the first of them whole and the others
+	 * on its corners. Each is in colour or greyed out by its own notices, and
+	 * a kind with no notice anywhere is left out.
 	 *
-	 * The gear is at the top of the panel. Under the list it was there only
-	 * once a run had finished, and it was not found.
+	 * The press does the work, all of it, and asks nothing. It used to open
+	 * the lists with a button under each one, and on 2026-12-23 its author
+	 * wanted no confirmation: the list only ever held what would be filed
+	 * anyway. The panel says what was done, and Stop is there while it runs.
+	 *
+	 * The gear is therefore beside the badge and not in the panel: a category
+	 * has to be changeable before anything is written to the old one.
 	 *
 	 * @param {Object} api
 	 * @param {Object|null} found See placement()
@@ -1473,97 +2173,94 @@
 	function start( api, found ) {
 		mw.util.addCSS(
 			'.cpf-indicator{margin-left:.4em}' +
-			'.cpf-indicator a{position:relative;display:inline-block;' +
-				'padding:2px 6px 4px 2px;border-radius:2px;line-height:0}' +
-			'.cpf-indicator a:hover,.cpf-indicator a:focus{' +
+			'.cpf-indicator a.cpf-badge{position:relative;display:inline-block;' +
+				'padding:2px 6px 4px 6px;border-radius:2px;line-height:0}' +
+			'.cpf-indicator a.cpf-badge:hover,.cpf-indicator a.cpf-badge:focus{' +
 				'background:var(--background-color-interactive-subtle,#eaecf0)}' +
 			// Height only, because neither badge is square: the seal is
 			// 164x142 and the star 466x443, and a fixed width squashes both.
 			'.cpf-indicator img{height:20px;width:auto;vertical-align:middle}' +
-			// The star on the seal's lower right corner, on a disc of the
-			// page's own background so that it reads against the seal.
+			// The others on the first one's lower corners, on a disc of the
+			// page's own background so that they read against it.
 			'.cpf-indicator img.cpf-mini{position:absolute;right:0;bottom:0;' +
 				'height:12px;padding:1px;border-radius:50%;' +
 				'background:var(--background-color-base,#fff)}' +
+			'.cpf-indicator img.cpf-mini.cpf-left{right:auto;left:0}' +
 			// Greyed out while only the archives have a notice of its kind,
 			// and in colour again under the pointer, so it still reads as
 			// something to press.
 			'.cpf-indicator img.cpf-off{opacity:.45;filter:grayscale(1)}' +
 			'.cpf-indicator a:hover img.cpf-off,.cpf-indicator a:focus img.cpf-off{' +
 				'opacity:1;filter:none}' +
-			'.cpf-head{display:flex;justify-content:flex-end;margin:-.5em -.6em 0 0}' +
-			'.cpf-kind+.cpf-kind{margin-top:.8em;padding-top:.8em;' +
-				'border-top:1px solid var(--border-color-subtle,#eaecf0)}' +
+			'.cpf-indicator .oo-ui-buttonElement{margin:0;vertical-align:middle}' +
 			'.cpf-panel{margin:.6em 0;padding:.8em 1em;border:1px solid ' +
 				'var(--border-color-base,#c8ccd1);border-left:4px solid #36c;' +
 				'border-radius:2px;background:var(--background-color-base,#fff)}' +
 			'.cpf-list{max-height:22em;overflow:auto;margin:.6em 0;padding:.4em .6em;' +
 				'border:1px solid var(--border-color-base,#c8ccd1);border-radius:2px;' +
 				'font-size:.92em;line-height:1.6}' +
-			'.cpf-note{color:#54595d;font-size:.92em;margin:.3em 0}' +
-			'.cpf-done{color:#14866d}' +
-			'.cpf-failed{color:#b32424}'
+			'.cpf-note{color:var(--color-subtle,#54595d);font-size:.92em;margin:.3em 0}' +
+			'.cpf-done{color:var(--color-success,#14866d)}' +
+			'.cpf-failed{color:var(--color-error,#b32424)}'
 		);
 
 		var placed = placement( found, 'User talk:' + user ),
-			kinds = [ 'qi', 'fp' ].filter( function ( kind ) {
+			kinds = KINDS.filter( function ( kind ) {
 				return placed.badges.indexOf( kind ) !== -1 ||
 					placed.quiet.indexOf( kind ) !== -1;
 			} ),
 			says = 'File my ' + kinds.map( function ( kind ) {
 				return NAMES[ kind ] + ( placed.quiet.indexOf( kind ) !== -1 ?
 					' (only in your archives)' : '' );
-			} ).join( ' and ' ),
+			} ).join( ', ' ).replace( /, ([^,]*)$/, ' and $1' ),
 			panel = $( '<div>' ).addClass( 'cpf-panel' ).hide(),
-			body = $( '<div>' ),
 			gear = new OO.ui.ButtonWidget( {
 				icon: 'settings', framed: false,
 				title: 'Which categories these go in'
 			} ),
-			$link = $( '<a>' ).attr( {
+			$link = $( '<a>' ).addClass( 'cpf-badge' ).attr( {
 				href: '#', role: 'button', title: says, 'aria-label': says
 			} ),
 			$indicators = $( '.mw-indicators' ).first();
 
-		// Every kind there is, each in a box of its own, read afresh.
-		function launch() {
-			body.empty().show();
-			kinds.forEach( function ( kind ) {
-				run( kind, api, $( '<div>' ).addClass( 'cpf-kind' ).appendTo( body ), found );
-			} );
+		function hide() {
+			panel.hide();
 		}
 
-		kinds.forEach( function ( kind ) {
+		kinds.forEach( function ( kind, n ) {
 			$link.append( $( '<img>' ).attr( { src: badgeUrl( BADGES[ kind ] ), alt: '' } )
-				.toggleClass( 'cpf-mini', kind === 'fp' && kinds.length === 2 )
+				.toggleClass( 'cpf-mini', n > 0 )
+				.toggleClass( 'cpf-left', n === 2 )
 				.toggleClass( 'cpf-off', placed.quiet.indexOf( kind ) !== -1 ) );
 		} );
 		$link.on( 'click', function ( e ) {
 			e.preventDefault();
+			if ( running || looking ) {
+				return;
+			}
 			if ( panel.is( ':visible' ) ) {
 				panel.hide();
 				return;
 			}
-			panel.show();
-			if ( categories().asked ) {
-				launch();
+			panel.empty().show();
+			withCategories( kinds, api, panel, function ( answer ) {
+				run( kinds, api, panel, found, {}, answer );
+				// The pages are asked for again the next time: this run may
+				// have emptied the talk page.
+				found = null;
+			}, hide );
+		} );
+		gear.on( 'click', function () {
+			if ( running || looking ) {
 				return;
 			}
-			// The first time, the question comes before either list, and once:
-			// two runs each asking it would ask it twice.
-			body.empty().show().append( $( '<div>' ).addClass( 'cpf-note' )
-				.text( 'Looking for your categories…' ) );
-			suggestCategories( api ).then( function ( suggested ) {
-				askCategories( body, suggested, launch, function () {
+			lookUp( api, panel, function ( suggested ) {
+				askCategories( panel, suggested, kinds, 'Save', function ( answer ) {
 					panel.hide();
-				} );
+					mw.notify( answer.kept ? 'Saved in this browser.' :
+						'This browser did not let it be saved.', { type: answer.kept ? 'info' : 'warn' } );
+				}, hide );
 			} );
-		} );
-		// Back to the lists either way, read again with whatever names are
-		// saved by then.
-		gear.on( 'click', function () {
-			panel.show();
-			askCategories( body, null, launch, launch );
 		} );
 
 		if ( !$indicators.length ) {
@@ -1573,8 +2270,7 @@
 				.insertBefore( '#mw-content-text' );
 		}
 		$indicators.append( $( '<div>' ).addClass( 'mw-indicator cpf-indicator' )
-			.attr( 'id', 'mw-indicator-cpf' ).append( $link ) );
-		panel.append( $( '<div>' ).addClass( 'cpf-head' ).append( gear.$element ), body );
+			.attr( 'id', 'mw-indicator-cpf' ).append( $link, gear.$element ) );
 		$( '#mw-content-text' ).before( panel );
 	}
 
@@ -1601,17 +2297,40 @@
 		return 'cpf-tidy:' + user;
 	}
 
-	/** What is stored, with the conventional guess when nothing is. */
+	/**
+	 * What is stored, with the conventional guess when nothing is.
+	 *
+	 * An account that has answered, but not for this kind, gets an empty name
+	 * and not a guess: a guess would be written to.
+	 */
 	function categories() {
 		// The unkeyed name is what the first version wrote, and it belonged to
 		// whoever answered first, which on this machine is this account.
 		var saved = readStored( settingsKey() ) ||
-			readStored( SETTINGS_KEY ) || {};
-		return {
-			qi: saved.qi || guessCategory( 'qi', user ),
-			fp: saved.fp || guessCategory( 'fp', user ),
-			asked: !!saved.asked
-		};
+			readStored( SETTINGS_KEY ) || {},
+			out = { asked: !!saved.asked };
+		KINDS.forEach( function ( kind ) {
+			out[ kind ] = saved[ kind ] || ( saved.asked ? '' : guessCategory( kind, user ) );
+		} );
+		return out;
+	}
+
+	/**
+	 * Ask the wiki for the categories, with the badge and the gear out of
+	 * reach until it has answered: a second press would start a second run.
+	 *
+	 * @param {Object} api
+	 * @param {jQuery} panel
+	 * @param {Function} then Gets what suggestCategories() found
+	 */
+	function lookUp( api, panel, then ) {
+		looking = true;
+		panel.empty().show().append( $( '<div>' ).addClass( 'cpf-note' )
+			.text( 'Looking for your categories…' ) );
+		suggestCategories( api ).then( function ( suggested ) {
+			looking = false;
+			then( suggested );
+		} );
 	}
 
 	/**
@@ -1651,15 +2370,18 @@
 	 * claimed about them, which is where it stood before this asked at all.
 	 *
 	 * @param {Object} api
-	 * @return {jQuery.Promise<Object|null>} {qi, fp} of {name, known}
+	 * @return {jQuery.Promise<Object|null>} {qi, fp, vi} of {name, known}
 	 */
 	function suggestCategories( api ) {
 		return creditsOf( api ).then( function ( names ) {
-			var qi = categoryCandidates( 'qi', user, names ),
-				fp = categoryCandidates( 'fp', user, names ),
-				titles = qi.concat( fp ).map( function ( name ) {
+			var lists = {},
+				titles = [];
+			KINDS.forEach( function ( kind ) {
+				lists[ kind ] = categoryCandidates( kind, user, names );
+				titles = titles.concat( lists[ kind ].map( function ( name ) {
 					return 'Category:' + name;
-				} );
+				} ) );
+			} );
 			return api.get( {
 				action: 'query', titles: titles.join( '|' ), prop: 'categoryinfo',
 				formatversion: 2
@@ -1673,7 +2395,11 @@
 						exists[ String( page.title ).replace( /^Category:/, '' ) ] = files;
 					}
 				} );
-				return { qi: pickExisting( qi, exists ), fp: pickExisting( fp, exists ) };
+				var out = {};
+				KINDS.forEach( function ( kind ) {
+					out[ kind ] = pickExisting( lists[ kind ], exists );
+				} );
+				return out;
 			} );
 		} ).then( null, function () {
 			return $.Deferred().resolve( null ).promise();
@@ -1711,74 +2437,118 @@
 	}
 
 	/**
+	 * Go on once every kind has a category to go in.
+	 *
+	 * The question is asked once, the first time. After that only a kind that
+	 * has no answer yet can bring it back, and only when Commons has no
+	 * category of that kind under any of the account's names: one that is
+	 * there is taken without a word, and one that is not is never made up.
+	 *
+	 * The answer is handed on and not read back from storage, which a browser
+	 * may refuse to write.
+	 *
+	 * @param {string[]} kinds
+	 * @param {Object} api
+	 * @param {jQuery} panel
+	 * @param {Function} then Gets { qi, fp, vi, tidy }
+	 * @param {Function} cancelled
+	 */
+	function withCategories( kinds, api, panel, then, cancelled ) {
+		var now = categories(),
+			open = kinds.filter( function ( kind ) {
+				return !now[ kind ];
+			} );
+		now.tidy = readStored( tidyKey() ) !== false;
+		if ( now.asked && !open.length ) {
+			then( now );
+			return;
+		}
+		lookUp( api, panel, function ( suggested ) {
+			if ( now.asked && suggested && open.every( function ( kind ) {
+				return suggested[ kind ].known;
+			} ) ) {
+				open.forEach( function ( kind ) {
+					now[ kind ] = suggested[ kind ].name;
+				} );
+				writeStored( settingsKey(), { qi: now.qi, fp: now.fp, vi: now.vi, asked: true } );
+				then( now );
+				return;
+			}
+			askCategories( panel, suggested, kinds, 'Save and file', then, cancelled );
+		} );
+	}
+
+	/**
 	 * The question asked the first time, and the settings panel afterwards.
 	 *
-	 * The same panel for both, because they are the same question. `then` is
-	 * what to do once it is answered, which is the lists it was asked before;
-	 * `cancelled` is what a Cancel goes back to, when that is not nothing.
+	 * The same panel for both, because they are the same question.
 	 *
 	 * @param {jQuery} panel
 	 * @param {Object|null} suggested What the wiki was found to have
-	 * @param {Function|null} then
-	 * @param {Function} [cancelled]
+	 * @param {string[]} kinds The ones that cannot be left empty
+	 * @param {string} label What the button says it does
+	 * @param {Function} then Once it is answered
+	 * @param {Function} cancelled
 	 */
-	function askCategories( panel, suggested, then, cancelled ) {
+	function askCategories( panel, suggested, kinds, label, then, cancelled ) {
 		var now = categories(),
-			found = suggested || {},
-			qi = found.qi || { name: now.qi, known: false },
-			fp = found.fp || { name: now.fp, known: false },
-			missing = suggested && !( qi.known && fp.known ),
-			qiInput = categoryInput( now.asked ? now.qi : qi.name ),
-			fpInput = categoryInput( now.asked ? now.fp : fp.name ),
+			inputs = {},
+			missing = suggested && kinds.some( function ( kind ) {
+				return !( now.asked && now[ kind ] ) && !suggested[ kind ].known;
+			} ),
+			// A box of its own since Plozessor looked for one on 20 November
+			// 2026: the description said the script CAN clean the talk page.
+			tidy = new OO.ui.CheckboxInputWidget( {
+				selected: readStored( tidyKey() ) !== false
+			} ),
 			save = new OO.ui.ButtonWidget( {
-				label: 'Save', flags: [ 'primary', 'progressive' ]
+				label: label, flags: [ 'primary', 'progressive' ]
 			} ),
 			cancel = new OO.ui.ButtonWidget( { label: 'Cancel' } );
 
-		function clean( input ) {
-			return String( input.getValue() || '' )
-				.replace( /^Category:/i, '' ).replace( /_/g, ' ' ).trim();
-		}
+		KINDS.forEach( function ( kind ) {
+			var likely = suggested ? suggested[ kind ] :
+				{ name: guessCategory( kind, user ), known: false };
+			// A name nobody has checked is not saved for a kind that is not
+			// being filed now: left empty, it is looked up when it is needed.
+			inputs[ kind ] = categoryInput( now.asked && now[ kind ] ? now[ kind ] :
+				likely.known || kinds.indexOf( kind ) !== -1 ? likely.name : '' );
+		} );
 		save.on( 'click', function () {
-			var qi = clean( qiInput ), fp = clean( fpInput );
-			if ( !qi || !fp ) {
-				mw.notify( 'Both categories need a name.', { type: 'warn' } );
+			var next = { asked: true };
+			KINDS.forEach( function ( kind ) {
+				next[ kind ] = String( inputs[ kind ].getValue() || '' )
+					.replace( /^\s*Category\s*:/i, '' ).replace( /_/g, ' ' ).trim();
+			} );
+			if ( kinds.some( function ( kind ) {
+				return !next[ kind ];
+			} ) ) {
+				mw.notify( 'Each kind you have notices of needs a category.', { type: 'warn' } );
 				return;
 			}
-			writeStored( settingsKey(), { qi: qi, fp: fp, asked: true } );
-			panel.hide();
-			if ( then ) {
-				then();
-			} else {
-				mw.notify( 'Saved in this browser.' );
-			}
+			next.kept = writeStored( settingsKey(), next );
+			next.tidy = tidy.isSelected();
+			next.kept = writeStored( tidyKey(), next.tidy ) && next.kept;
+			then( next );
 		} );
-		cancel.on( 'click', function () {
-			panel.hide();
-			if ( cancelled ) {
-				cancelled();
-			}
-		} );
+		cancel.on( 'click', cancelled );
 
 		panel.empty().show().append(
 			$( '<div>' ).append( $( '<b>' ).text( 'Where your promoted pictures go' ) ),
 			$( '<div>' ).addClass( 'cpf-note' ).text( missing ?
-				'Commons has no category yet under either of the usual names ' +
-					'for ' + user + ', so filing would create the one named ' +
-					'here. Change it if yours is called something else. Kept ' +
-					'in this browser.' :
-				'Filled in with the categories Commons already has under your ' +
-					'user name or the name your uploads credit you as. Change ' +
-					'them if yours are named differently. Kept in this browser.' ),
+				'Commons has no category yet under one of these names for ' + user +
+					', so filing would create it. Change it if yours is called ' +
+					'something else. Kept in this browser.' :
+				'Change them if yours are named differently. Kept in this browser.' ),
 			new OO.ui.FieldsetLayout( {
-				items: [
-					new OO.ui.FieldLayout( qiInput, {
-						label: 'Quality images', align: 'top'
-					} ),
-					new OO.ui.FieldLayout( fpInput, {
-						label: 'Featured pictures', align: 'top'
-					} )
-				]
+				items: KINDS.map( function ( kind ) {
+					return new OO.ui.FieldLayout( inputs[ kind ], {
+						label: NAMES[ kind ], align: 'top'
+					} );
+				} ).concat( [ new OO.ui.FieldLayout( tidy, {
+					label: 'Take the notices of filed pictures off this page',
+					align: 'inline'
+				} ) ] )
 			} ).$element,
 			$( '<div>' ).append( save.$element, cancel.$element )
 		);
@@ -1804,7 +2574,7 @@
 	 * notices anywhere should not be looking at a button that files them.
 	 *
 	 * @param {Object} api
-	 * @return {jQuery.Promise<Object>} {qi: [titles], fp: [titles]}
+	 * @return {jQuery.Promise<Object>} {qi: [titles], fp: [titles], vi: [titles]}
 	 */
 	function noticePages( api ) {
 		var talk = 'User talk:' + user;
@@ -1831,14 +2601,13 @@
 	 *
 	 * @param {string[]} pages
 	 * @param {Object} api
-	 * @return {jQuery.Promise<Object>} {qi: [...], fp: [...]}
+	 * @return {jQuery.Promise<Object>} {qi: [...], fp: [...], vi: [...]}
 	 */
 	function carryingNotices( pages, api ) {
-		var found = { qi: [], fp: [] },
-			wanted = [ 'Template:' + QI_TEMPLATE ].concat(
-				FP_TEMPLATES.map( function ( name ) {
-					return 'Template:' + name;
-				} ) ),
+		var found = { qi: [], fp: [], vi: [] },
+			wanted = [ QI_TEMPLATE, VI_TEMPLATE ].concat( FP_TEMPLATES ).map( function ( name ) {
+				return 'Template:' + name;
+			} ),
 			chain = $.Deferred().resolve().promise();
 		for ( var i = 0; i < pages.length; i += CHECK_BATCH ) {
 			( function ( batch ) {
@@ -1850,8 +2619,8 @@
 					} ).then( function ( data ) {
 						( ( data.query || {} ).pages || [] ).forEach( function ( page ) {
 							( page.templates || [] ).forEach( function ( t ) {
-								var kind = t.title === 'Template:' + QI_TEMPLATE ?
-									'qi' : 'fp';
+								var kind = t.title === 'Template:' + QI_TEMPLATE ? 'qi' :
+									t.title === 'Template:' + VI_TEMPLATE ? 'vi' : 'fp';
 								if ( found[ kind ].indexOf( page.title ) === -1 ) {
 									found[ kind ].push( page.title );
 								}
@@ -1892,412 +2661,235 @@
 	}
 
 	/**
-	 * Which of these files are in the category, and what each is called now.
+	 * One press: read the notices, file the pictures, clear the notices, say
+	 * what was done.
 	 *
-	 * A promotion notice names the file as it was called THEN, and 79 of the
-	 * 705 names on this author's talk page have been renamed since. Without
-	 * following the redirect, each of those is looked up as the redirect page:
-	 * not in the category, no author to read, and a category line written onto
-	 * a redirect. So every title is resolved here and everything after this
-	 * speaks about the file it ended up as.
-	 *
-	 * @param {string[]} titles
-	 * @param {string} category
+	 * @param {string[]} kinds
 	 * @param {Object} api
-	 * @return {jQuery.Promise<Object>} { resolved, inCategory, exists }
+	 * @param {jQuery} panel
+	 * @param {Object|null} found The pages that carry notices, when known
+	 * @param {Object} force title -> true, the ones ticked by hand
+	 * @param {Object} chosen { qi, fp, vi, tidy }, as withCategories() answers
 	 */
-	function checkFiles( titles, category, api ) {
-		var resolved = {},
-			inCategory = {},
-			exists = {},
-			chain = $.Deferred().resolve().promise();
-		for ( var i = 0; i < titles.length; i += CHECK_BATCH ) {
-			( function ( batch ) {
-				chain = chain.then( function () {
-					return api.get( {
-						action: 'query', titles: batch.join( '|' ), redirects: 1,
-						prop: 'categories',
-						clcategories: 'Category:' + category, cllimit: 'max',
-						formatversion: 2
-					} ).then( function ( data ) {
-						var query = data.query || {};
-						batch.forEach( function ( title ) {
-							resolved[ title ] = title;
-						} );
-						( query.normalized || [] ).forEach( function ( n ) {
-							Object.keys( resolved ).forEach( function ( from ) {
-								if ( resolved[ from ] === n.from ) {
-									resolved[ from ] = n.to;
-								}
-							} );
-						} );
-						( query.redirects || [] ).forEach( function ( r ) {
-							Object.keys( resolved ).forEach( function ( from ) {
-								if ( resolved[ from ] === r.from ) {
-									resolved[ from ] = r.to;
-								}
-							} );
-						} );
-						( query.pages || [] ).forEach( function ( page ) {
-							exists[ page.title ] = !page.missing;
-							inCategory[ page.title ] =
-								( page.categories || [] ).length > 0;
+	function run( kinds, api, panel, found, force, chosen ) {
+		var talk = 'User talk:' + user,
+			stopping = false,
+			sets = 0,
+			stop = new OO.ui.ButtonWidget( { label: 'Stop' } ),
+			$now = $( '<div>' ).addClass( 'cpf-note' ).attr( 'aria-live', 'polite' )
+				.text( 'Reading your talk page and its archives…' ),
+			$list = $( '<div>' ).addClass( 'cpf-list' ).hide();
+
+		running = true;
+		stop.on( 'click', function () {
+			stopping = true;
+			stop.setDisabled( true );
+		} );
+		panel.empty().show().append( $now, $list, stop.$element );
+		panel[ 0 ].scrollIntoView( { block: 'nearest' } );
+
+		function row( ok, title, text ) {
+			$list.show().append( $( '<div>' ).addClass( ok ? 'cpf-done' : 'cpf-failed' ).append(
+				document.createTextNode( ok ? '✓ ' : '✗ ' ),
+				$( '<a>' ).attr( { href: mw.util.getUrl( title ), target: '_blank' } )
+					.text( title.replace( /^File:/, '' ) ),
+				document.createTextNode( ' ' + text )
+			) );
+			$list[ 0 ].scrollTop = $list[ 0 ].scrollHeight;
+		}
+
+		// The pages were worked out before the badge was drawn, so the run
+		// starts by reading them rather than by asking which they are again.
+		return Promise.resolve( found || noticePages( api ) ).then( function ( pages ) {
+			var titles = [];
+			kinds.forEach( function ( kind ) {
+				pages[ kind ].forEach( function ( title ) {
+					if ( titles.indexOf( title ) === -1 ) {
+						titles.push( title );
+					}
+				} );
+			} );
+			return readPages( titles, api );
+		} ).then( function ( texts ) {
+			return filePromotions( api, {
+				user: user,
+				force: force,
+				facts: noticeFacts( texts[ talk ] ),
+				shouldStop: function () {
+					return stopping;
+				},
+				kinds: kinds.map( function ( kind ) {
+					var files = [];
+					Object.keys( texts ).forEach( function ( title ) {
+						sets += kind === 'fp' ? unreadSets( texts[ title ] ) : 0;
+						filesInNotices( texts[ title ], templatesOf( kind ) ).forEach( function ( file ) {
+							if ( files.indexOf( file ) === -1 ) {
+								files.push( file );
+							}
 						} );
 					} );
-				} );
-			}( titles.slice( i, i + CHECK_BATCH ) ) );
-		}
-		return chain.then( function () {
-			return { resolved: resolved, inCategory: inCategory, exists: exists };
+					return { kind: kind, category: chosen[ kind ], files: files };
+				} ),
+				onProgress: function ( ev ) {
+					if ( ev.kind === 'reading' ) {
+						$now.text( 'Reading ' + ev.count + ' file pages to see which are yours…' );
+					} else if ( ev.kind === 'writing' ) {
+						$now.text( 'Writing ' + ev.index + ' of ' + ev.count + '…' );
+					} else if ( ev.kind === 'written' ) {
+						row( true, ev.title, [ ev.categories.length ? 'in ' + ev.categories.join( ' and ' ) : '',
+							ev.marks.length ? awardSummary( ev.marks ).replace( /\[\[.*\|(.*)\]\]/, '$1' ) : '' ]
+							.filter( Boolean ).join( ', ' ) );
+					} else if ( ev.kind === 'failed' ) {
+						row( false, ev.title, 'could not be written (' + ev.why + ')' );
+					}
+				}
+			} );
+		} ).then( function ( done ) {
+			// Stopped is stopped: the notices wait for the next press.
+			if ( !chosen.tidy || stopping ) {
+				return report( done, null );
+			}
+			$now.text( 'Tidying this page…' );
+			return tidyTalk( kinds.map( function ( kind ) {
+				return { templates: templatesOf( kind ),
+					filed: noticeNames( done, done.plans[ kind ].filed.concat( done.plans[ kind ].written ) ) };
+			} ), api ).then( function ( cut ) {
+				report( done, cut );
+			}, function ( err ) {
+				report( done, null );
+				panel.append( $( '<div>' ).addClass( 'cpf-failed' ).text(
+					'The files were filed. This page was not tidied (' + asError( err ).message +
+					'), which changes nothing about them.' ) );
+			} );
+		} ).then( null, function ( err ) {
+			$now.removeClass( 'cpf-note' ).addClass( 'cpf-failed' ).text(
+				'Stopped (' + asError( err ).message + '). What is listed here was written, ' +
+				'and nothing else.' );
+		} ).then( function () {
+			running = false;
+			stop.$element.remove();
 		} );
+
+		function report( done, cut ) {
+			var said = [];
+			if ( done.stopped ) {
+				said.push( 'Stopped.' );
+			}
+			said.push( done.written.length ? done.written.length +
+				( done.written.length === 1 ? ' file' : ' files' ) + ' written.' :
+				'Nothing to file.' );
+			if ( done.failed.length ) {
+				said.push( done.failed.length + ' could not be written.' );
+			}
+			if ( cut ) {
+				said.push( 'Took ' + cut.notices + ( cut.notices === 1 ? ' notice' : ' notices' ) +
+					' off this page.' );
+			}
+			$now.removeClass( 'cpf-note' ).addClass( done.failed.length ? 'cpf-failed' : 'cpf-done' )
+				.text( said.join( ' ' ) + ' ' );
+			if ( cut ) {
+				$now.append( $( '<a>' ).attr( 'href', mw.util.getUrl( talk ) ).text( 'Reload' ) );
+			}
+			kinds.forEach( function ( kind ) {
+				var plan = done.plans[ kind ],
+					$line = $( '<div>' ).addClass( 'cpf-note' ).append(
+						document.createTextNode( NAMES[ kind ] + ': ' + plan.written.length + ' added to ' ),
+						$( '<a>' ).attr( { href: mw.util.getUrl( 'Category:' + chosen[ kind ] ),
+							target: '_blank' } ).text( chosen[ kind ] ),
+						document.createTextNode( ', ' + plan.filed.length + ' already there' +
+							( plan.gone.length ? ', ' + plan.gone.length + ' deleted' : '' ) + '.' )
+					);
+				panel.append( $line );
+				offerStatistics( kind, chosen[ kind ], api, $line );
+			} );
+			if ( sets ) {
+				// Said rather than left out: such a notice names the set and
+				// nothing that can be filed.
+				panel.append( $( '<div>' ).addClass( 'cpf-note' ).text( sets +
+					' set notices have no gallery of their files right above them, so ' +
+					'their pictures were not filed.' ) );
+			}
+			offerSkipped( done, kinds, api, panel, chosen );
+		}
 	}
 
 	/**
-	 * Whose these are, for the ones that are not filed yet.
+	 * The titles a notice would use for these files.
 	 *
-	 * The page text is what answers it, so this is the expensive pass and it
-	 * runs over the candidates alone: anything already in the category is
-	 * settled and is never read.
-	 *
-	 * @param {string[]} titles
-	 * @param {Object} api
-	 * @return {jQuery.Promise<Object>} title -> true, false or null
+	 * A notice names the file as it was called then, so for a picture renamed
+	 * since, the name in the category and the name in the notice are two
+	 * different strings. Both go in the set or the tidy walks past the very
+	 * notices it is there to remove.
 	 */
-	function checkOwnership( titles, api ) {
-		var pages = {},
-			chain = $.Deferred().resolve().promise();
-		for ( var i = 0; i < titles.length; i += TEXT_BATCH ) {
-			( function ( batch ) {
-				chain = chain.then( function () {
-					return api.get( {
-						action: 'query', titles: batch.join( '|' ),
-						prop: 'revisions|imageinfo', rvprop: 'content',
-						rvslots: 'main', iiprop: 'user', iilimit: 1,
-						formatversion: 2
-					} ).then( function ( data ) {
-						( ( data.query || {} ).pages || [] ).forEach( function ( page ) {
-							var rev = ( page.revisions || [] )[ 0 ];
-							pages[ page.title ] = {
-								wt: ( rev && rev.slots && rev.slots.main &&
-									rev.slots.main.content ) || '',
-								last: ( ( page.imageinfo || [] )[ 0 ] || {} ).user || null,
-								missing: !!page.missing
-							};
-						} );
-					} );
-				} );
-			}( titles.slice( i, i + TEXT_BATCH ) ) );
-		}
-		return chain.then( function () {
-			// The pages the attributions point at which are not obviously the
-			// user's own: user pages, which may redirect to his own space, and
-			// creator pages, which may BE him under his real name.
-			var points = [],
-				creators = [];
-			Object.keys( pages ).forEach( function ( title ) {
-				attributionPages( pages[ title ].wt ).forEach( function ( page ) {
-					var list = /^Creator:/i.test( page ) ? creators : points;
-					if ( !inUserSpace( page, user ) && list.indexOf( page ) === -1 &&
-						list.length < 50 && page.length < 200 ) {
-						list.push( page );
-					}
-				} );
-			} );
-			function nothing() {
-				return $.Deferred().resolve( {} ).promise();
-			}
-			return $.when(
-				points.length ? api.get( {
-					action: 'query', titles: points.join( '|' ), redirects: 1,
-					prop: 'info', formatversion: 2
-				} ) : nothing(),
-				creators.length ? api.get( {
-					action: 'query', titles: creators.join( '|' ),
-					prop: 'revisions', rvprop: 'content', rvslots: 'main',
-					formatversion: 2
-				} ) : nothing()
-			).then( function ( followed, read ) {
-				var minePages = {},
-					redirects = ( ( ( followed && followed[ 0 ] ) || followed ||
-						{} ).query || {} ).redirects || [],
-					creatorPages = ( ( ( read && read[ 0 ] ) || read ||
-						{} ).query || {} ).pages || [];
-				redirects.forEach( function ( r ) {
-					if ( inUserSpace( r.to, user ) ) {
-						minePages[ r.from ] = true;
-					}
-				} );
-				creatorPages.forEach( function ( page ) {
-					var rev = ( page.revisions || [] )[ 0 ],
-						wt = ( rev && rev.slots && rev.slots.main &&
-							rev.slots.main.content ) || '';
-					if ( creatorIsUser( wt, user ) ) {
-						minePages[ page.title ] = true;
-					}
-				} );
-				return verdicts( pages, minePages );
-			}, function () {
-				// Nothing could be resolved. Every judgement is then made on the
-				// file page alone, which claims less rather than more.
-				return verdicts( pages, null );
+	function noticeNames( done, titles ) {
+		var set = {};
+		titles.forEach( function ( title ) {
+			set[ title ] = true;
+			( done.noticeOf[ title ] || [] ).forEach( function ( was ) {
+				set[ was ] = true;
 			} );
 		} );
+		return set;
 	}
 
-	function verdicts( pages, minePages ) {
-		var owns = {}, why = {};
-		Object.keys( pages ).forEach( function ( title ) {
-			var page = pages[ title ];
-			owns[ title ] = page.missing ? false :
-				ownsFile( page.wt, page.last, user, minePages );
-			why[ title ] = authorField( page.wt ).raw || '';
-		} );
-		return { owns: owns, why: why };
-	}
-
-	function run( kind, api, panel, found ) {
-		var chosen = categories();
-		if ( !chosen.asked ) {
-			suggestCategories( api ).then( function ( suggested ) {
-				askCategories( panel, suggested, function () {
-					run( kind, api, panel, found );
-				} );
+	/**
+	 * What was left alone because its page credits somebody else, with the
+	 * author line that decided it and a way to disagree.
+	 *
+	 * What is read is the Author field, and a picture of yours whose Author
+	 * field names the sculptor is the case where that is wrong and you can
+	 * see why in one line.
+	 */
+	function offerSkipped( done, kinds, api, panel, chosen ) {
+		var skipped = [],
+			ticked = {},
+			$rows = $( '<div>' ).addClass( 'cpf-list' ),
+			file = new OO.ui.ButtonWidget( { label: 'File the ticked ones', disabled: true } );
+		kinds.forEach( function ( kind ) {
+			done.plans[ kind ].notYours.forEach( function ( title ) {
+				if ( skipped.indexOf( title ) === -1 ) {
+					skipped.push( title );
+				}
 			} );
+		} );
+		if ( !skipped.length ) {
 			return;
 		}
-		var category = chosen[ kind ],
-			label = kind === 'fp' ? 'Featured Pictures' : 'Quality Images',
-			templates = kind === 'fp' ? FP_TEMPLATES : [ QI_TEMPLATE ];
-		panel.empty().show().append(
-			$( '<div>' ).addClass( 'cpf-note' ).text( 'Reading your talk page and ' +
-				'its archives…' )
-		);
-		panel[ 0 ].scrollIntoView( { block: 'nearest' } );
-		// The pages were worked out before the button was drawn, so the run
-		// starts by reading them rather than by asking which they are again.
-		$.when( found || noticePages( api ) ).then( function ( pages ) {
-			return readPages( pages[ kind ], api );
-		} ).then( function ( texts ) {
-			var promoted = [],
-				seen = {},
-				sets = 0;
-			Object.keys( texts ).forEach( function ( title ) {
-				if ( kind === 'fp' ) {
-					sets += unreadSets( texts[ title ] );
+		skipped.forEach( function ( title ) {
+			var box = new OO.ui.CheckboxInputWidget();
+			box.on( 'change', function ( on ) {
+				if ( on ) {
+					ticked[ title ] = true;
+				} else {
+					delete ticked[ title ];
 				}
-				filesInNotices( texts[ title ], templates ).forEach( function ( file ) {
-					if ( !seen[ file ] ) {
-						seen[ file ] = true;
-						promoted.push( file );
-					}
-				} );
+				file.setDisabled( !Object.keys( ticked ).length );
 			} );
-			if ( !promoted.length ) {
-				panel.empty().append( $( '<div>' ).text( 'No ' + label +
-					' notices found on your talk page or its archives.' ) );
-				return null;
-			}
-			panel.empty().append( $( '<div>' ).addClass( 'cpf-note' ).text(
-				'Asking Commons about ' + promoted.length + ' files...' ) );
-			return checkFiles( promoted, category, api ).then( function ( state ) {
-				// From here on everything speaks about the file as it is called
-				// NOW, and the notice title is kept beside it so that the tidy
-				// can find the notice again.
-				var now = [],
-					noticeOf = {};
-				promoted.forEach( function ( title ) {
-					var to = state.resolved[ title ] || title;
-					if ( now.indexOf( to ) === -1 ) {
-						now.push( to );
-					}
-					noticeOf[ to ] = ( noticeOf[ to ] || [] ).concat( [ title ] );
-				} );
-				var candidates = now.filter( function ( title ) {
-					return !state.inCategory[ title ] && state.exists[ title ] !== false;
-				} );
-				panel.empty().append( $( '<div>' ).addClass( 'cpf-note' ).text(
-					'Reading ' + candidates.length + ' file pages to see which ' +
-					'are yours...' ) );
-				return checkOwnership( candidates, api ).then( function ( seen ) {
-					showPlan( planFiling( now, state.inCategory, seen.owns, state.exists ),
-						category, label, api, panel, sets, templates,
-						texts[ 'User talk:' + user ] || '', noticeOf, seen.why );
-					offerStatistics( kind, category, api, panel );
-				} );
-			} );
-		} ).catch( function ( code ) {
-			panel.empty().append( $( '<div>' ).addClass( 'cpf-failed' ).text(
-				'Could not read it (' + ( code || 'no answer' ) + '). Nothing was ' +
-				'written.' ) );
-		} );
-	}
-
-	function showPlan( plan, category, label, api, panel, sets, templates, talkText,
-		noticeOf, why ) {
-		/**
-		 * The titles a notice would use for these files.
-		 *
-		 * A notice names the file as it was called then, so for a picture
-		 * renamed since, the name in the category and the name in the notice
-		 * are two different strings. Both go in the set or the tidy walks past
-		 * the very notices it is there to remove.
-		 */
-		function noticeNames( titles ) {
-			var set = {};
-			titles.forEach( function ( title ) {
-				set[ title ] = true;
-				( ( noticeOf || {} )[ title ] || [] ).forEach( function ( was ) {
-					set[ was ] = true;
-				} );
-			} );
-			return set;
-		}
-		// What the tidy would take off the live page as things stand: the
-		// notices of pictures that are already in the category. Counted here
-		// so the button can say it, and done again later against a fresh read,
-		// so that a notice which arrives in between is not written over.
-		var preview = stripNotices( talkText, noticeNames( plan.filed ), templates );
-		// Notices, not files: a set of two pictures is one notice to take off.
-		var toTidy = preview.notices;
-		// The tidy is a box of its own. It used to come with the filing, in
-		// the same press, while the description said the script CAN clean the
-		// talk page: Plozessor read that as a choice on 20 November 2026,
-		// looked for it, and there was none. Ticked unless this account said
-		// otherwise, and the answer is kept, so that whoever unticks it once
-		// is not asked again on every run.
-		var tidy = new OO.ui.CheckboxInputWidget( {
-			selected: readStored( tidyKey() ) !== false
-		} );
-		function buttonLabel() {
-			var doing = [];
-			if ( plan.file.length ) {
-				doing.push( 'Add the category to ' + plan.file.length +
-					( plan.file.length === 1 ? ' file' : ' files' ) );
-			}
-			if ( tidy.isSelected() && ( toTidy || plan.file.length ) ) {
-				doing.push( doing.length ? 'then tidy this page' : 'Tidy ' + toTidy +
-					( toTidy === 1 ? ' notice' : ' notices' ) + ' off this page' );
-			}
-			return doing.length ? doing.join( ', ' ) : 'Nothing to do';
-		}
-		/** Whether the button has anything to do, with the box as it is now. */
-		function wanted() {
-			return plan.file.length > 0 || ( toTidy > 0 && tidy.isSelected() );
-		}
-		var write = new OO.ui.ButtonWidget( {
-				label: buttonLabel(),
-				flags: [ 'primary', 'progressive' ],
-				disabled: !wanted()
-			} ),
-			close = new OO.ui.ButtonWidget( { label: 'Close' } ),
-			$list = $( '<div>' ).addClass( 'cpf-list' );
-
-		// The rows are drawn from the plan as it stands; a file added from the
-		// skipped list afterwards is written, and simply has no row to tick.
-		plan.file.forEach( function ( title ) {
-			$list.append( $( '<div>' ).attr( 'data-cpf', title ).append(
-				$( '<a>' ).attr( {
-					href: mw.util.getUrl( title ), target: '_blank'
-				} ).text( title.replace( /^File:/, '' ) )
+			$rows.append( $( '<div>' ).append(
+				box.$element,
+				$( '<a>' ).attr( { href: mw.util.getUrl( title ), target: '_blank' } )
+					.text( ' ' + title.replace( /^File:/, '' ) ),
+				$( '<span>' ).addClass( 'cpf-note' ).text( '  author: ' +
+					( done.why[ title ] || 'none on the page' ).slice( 0, 90 ) )
 			) );
 		} );
-
-		function note( n, text ) {
-			return n ? $( '<div>' ).addClass( 'cpf-note' ).text( n + ' ' + text ) : null;
-		}
-
-		panel.empty().show().append(
-			$( '<div>' ).append( $( '<b>' ).text( label + ': ' + plan.file.length +
-				' to add to ' ), $( '<a>' ).attr( {
-				href: mw.util.getUrl( 'Category:' + category ), target: '_blank'
-			} ).text( 'Category:' + category ) ),
-			note( plan.filed.length, 'already there.' ),
-			note( plan.notYours.length, 'were uploaded by somebody else and are ' +
-				'left alone; you nominated them, they are not yours to file here.' ),
-			note( plan.gone.length, 'no longer exist under the name the notice ' +
-				'used, probably renamed.' ),
-			// Said before it happens, because it deletes from a talk page.
-			note( toTidy, 'notices on this page are about pictures that are ' +
-				'already filed. With the box below ticked they are taken off ' +
-				'it, and a section goes only when nothing but signatures is ' +
-				'left in it, so anything anybody wrote keeps its section.' ),
-			// Said rather than left out. A set's files are read from the gallery
-			// FPCBot writes above its notice, and a set notice without one names
-			// the set and nothing that can be filed.
-			note( sets, 'set notices have no gallery of their files right above ' +
-				'them, so their pictures are not in this list.' ),
-			plan.file.length ? $list : $( '<div>' ).addClass( 'cpf-done' )
-				.text( 'Nothing to do.' ),
-			// Only where there is, or can be, a notice of a filed picture: a
-			// skipped picture ticked below is filed, and its notice with it.
-			toTidy || plan.file.length || plan.notYours.length ?
-				new OO.ui.FieldLayout( tidy, {
-					label: 'Take the notices of filed pictures off this page',
-					align: 'inline'
-				} ).$element : null,
-			$( '<div>' ).append( write.$element, close.$element )
-		);
-		if ( plan.notYours.length ) {
-			// With the reason beside each one, and a way to disagree. What it
-			// reads is the Author field, and a picture of yours whose Author
-			// field names the sculptor is the case where it is wrong and you
-			// can see why in one line.
-			var $skipped = $( '<div>' ).addClass( 'cpf-list' );
-			plan.notYours.forEach( function ( title ) {
-				var box = new OO.ui.CheckboxInputWidget();
-				box.on( 'change', function ( on ) {
-					var at = plan.file.indexOf( title );
-					if ( on && at === -1 ) {
-						plan.file.push( title );
-					} else if ( !on && at !== -1 ) {
-						plan.file.splice( at, 1 );
-					}
-					write.setLabel( buttonLabel() ).setDisabled( !wanted() );
-				} );
-				$skipped.append( $( '<div>' ).append(
-					box.$element,
-					$( '<a>' ).attr( {
-						href: mw.util.getUrl( title ), target: '_blank'
-					} ).text( ' ' + title.replace( /^File:/, '' ) ),
-					$( '<span>' ).addClass( 'cpf-note' ).text( '  author: ' +
-						( ( why || {} )[ title ] || 'none on the page' ).slice( 0, 90 ) )
-				) );
-			} );
-			panel.append( $( '<details>' ).append(
-				$( '<summary>' ).text( 'The ' + plan.notYours.length +
-					' it left alone, and why. Tick one to file it anyway.' ),
-				$skipped
-			) );
-		}
-		tidy.on( 'change', function ( on ) {
-			writeStored( tidyKey(), !!on );
-			write.setLabel( buttonLabel() ).setDisabled( !wanted() );
+		file.on( 'click', function () {
+			run( kinds, api, panel, null, ticked, chosen );
 		} );
-		close.on( 'click', function () {
-			panel.hide();
-		} );
-		write.on( 'click', function () {
-			// As the box stood at the press, which is what the button said it
-			// would do, and the box is frozen with the button from here on.
-			var andTidy = tidy.isSelected();
-			write.setDisabled( true );
-			tidy.setDisabled( true );
-			fileAll( plan.file, category, api, panel, write, function ( written ) {
-				if ( andTidy ) {
-					tidyTalk( noticeNames( plan.filed.concat( written ) ),
-						templates, api, panel );
-				}
-			} );
-		} );
+		panel.append( $( '<details>' ).append(
+			$( '<summary>' ).text( skipped.length + ' left alone, because the page does not ' +
+				'say they are yours. Tick one to file it anyway.' ),
+			$rows, file.$element
+		) );
 	}
 
 	/**
-	 * A line under the plan when the category is not counted, with the
+	 * A line in the report when the category is not counted, with the
 	 * button that puts it where it is.
 	 *
 	 * Asked on every run and said only when it is not so: a category that is
-	 * counted needs no line about it. Asked after the plan is drawn and put
-	 * under its first line, so the list never waits for it, and a request
+	 * counted needs no line about it. Asked after the report is drawn and put
+	 * under the line of its kind, so nothing waits for it, and a request
 	 * that fails says nothing rather than something wrong.
 	 *
 	 * The answer is a button, never an edit. A category page that exists gets
@@ -2306,17 +2898,15 @@
 	 * picture filed in it, gets one, and that edit may only create: a page
 	 * made by somebody else in the meantime is not written over.
 	 *
-	 * @param {string} kind 'qi' or 'fp'
+	 * @param {string} kind
 	 * @param {string} category Without the namespace
 	 * @param {Object} api
-	 * @param {jQuery} panel
+	 * @param {jQuery} $line The line of its kind
 	 */
-	function offerStatistics( kind, category, api, panel ) {
+	function offerStatistics( kind, category, api, $line ) {
 		var parent = STATS_PARENTS[ kind ],
 			table = STATS_PAGES[ kind ],
-			title = 'Category:' + category,
-			via = ' (via [[User:Wilfredor/commons-promotion-filer.js|' +
-				'commons-promotion-filer]])';
+			title = 'Category:' + category;
 		api.get( {
 			action: 'query', titles: title, prop: 'categories',
 			clcategories: 'Category:' + parent, formatversion: 2
@@ -2341,7 +2931,7 @@
 							'one of them. ' : '. ' ) ),
 					add.$element
 				);
-			panel.children().first().after( $note );
+			$line.after( $note );
 			add.on( 'click', function () {
 				add.setDisabled( true );
 				var write = standing === 'missing' ?
@@ -2349,7 +2939,7 @@
 						action: 'edit', title: title,
 						text: newCategoryPage( kind, category ),
 						summary: 'A page for this category, in [[:Category:' + parent +
-							']], which [[' + table + ']] is counted from' + via,
+							']], which [[' + table + ']] is counted from' + VIA,
 						createonly: 1, assert: 'user', formatversion: 2
 					} ) :
 					api.get( {
@@ -2373,7 +2963,7 @@
 						return api.postWithEditToken( {
 							action: 'edit', title: title, text: next,
 							summary: 'Adding [[:Category:' + parent + ']], which [[' +
-								table + ']] is counted from' + via,
+								table + ']] is counted from' + VIA,
 							basetimestamp: rev && rev.timestamp,
 							nocreate: 1, assert: 'user', formatversion: 2
 						} );
@@ -2392,73 +2982,6 @@
 	}
 
 	/**
-	 * One edit per file, in order, with a pause between them.
-	 *
-	 * Sequential on purpose. A hundred and fifty edits fired at once is a bot
-	 * run by any other name, and the row of the file being written is the only
-	 * progress anybody needs.
-	 */
-	function fileAll( titles, category, api, panel, write, then ) {
-		var done = 0,
-			failed = [],
-			progress = $( '<div>' ).addClass( 'cpf-note' );
-		panel.append( progress );
-		var written = [];
-		function step( i ) {
-			if ( i >= titles.length ) {
-				progress.removeClass( 'cpf-note' ).addClass( 'cpf-done' ).text(
-					'Added to ' + done + ' of ' + titles.length + ' files.' +
-					( failed.length ? ' ' + failed.length + ' could not be ' +
-						'written: ' + failed.slice( 0, 3 ).join( ', ' ) +
-						( failed.length > 3 ? '…' : '' ) : '' ) );
-				write.setLabel( 'Done' );
-				if ( then ) {
-					then( written );
-				}
-				return;
-			}
-			var title = titles[ i ];
-			progress.text( 'Writing ' + ( i + 1 ) + ' of ' + titles.length +
-				': ' + title.replace( /^File:/, '' ) );
-			api.get( {
-				action: 'query', titles: title, prop: 'revisions',
-				rvprop: 'content|timestamp', rvslots: 'main', formatversion: 2
-			} ).then( function ( data ) {
-				var page = ( ( data.query || {} ).pages || [] )[ 0 ] || {},
-					rev = ( page.revisions || [] )[ 0 ],
-					wt = ( rev && rev.slots && rev.slots.main &&
-						rev.slots.main.content ) || '',
-					next = page.missing ? null : withCategory( wt, category );
-				if ( !next ) {
-					// Already there, or the page has gone since the plan was
-					// made. Neither is a failure and neither is an edit.
-					return null;
-				}
-				return api.postWithEditToken( {
-					action: 'edit', title: title, text: next,
-					summary: 'Adding [[Category:' + category + ']] ' +
-						'(via [[User:Wilfredor/commons-promotion-filer.js|' +
-						'commons-promotion-filer]])',
-					basetimestamp: rev && rev.timestamp,
-					nocreate: 1, assert: 'user', formatversion: 2
-				} ).then( function () {
-					done++;
-					written.push( title );
-					markRow( panel, title, true );
-				} );
-			} ).catch( function () {
-				failed.push( title.replace( /^File:/, '' ) );
-				markRow( panel, title, false );
-			} ).always( function () {
-				setTimeout( function () {
-					step( i + 1 );
-				}, EDIT_PAUSE_MS );
-			} );
-		}
-		step( 0 );
-	}
-
-	/**
 	 * Take the notices of everything filed off the live talk page.
 	 *
 	 * The page is read AGAIN here rather than reusing the copy the plan was
@@ -2466,58 +2989,43 @@
 	 * posts in the middle of the night: writing the old text back would take
 	 * the notice that arrived meanwhile with it.
 	 *
-	 * @param {Object} filed title -> true
-	 * @param {string[]} templates
+	 * @param {Object[]} kinds { templates, filed: title -> true } for each
 	 * @param {Object} api
-	 * @param {jQuery} panel
+	 * @return {Promise<Object|null>} { notices, sections }, null when there
+	 *  was nothing to take off
 	 */
-	function tidyTalk( filed, templates, api, panel ) {
-		var talk = 'User talk:' + user,
-			said = $( '<div>' ).addClass( 'cpf-note' ).text( 'Tidying this page...' );
-		panel.append( said );
-		api.get( {
+	function tidyTalk( kinds, api ) {
+		var talk = 'User talk:' + user;
+		return Promise.resolve( api.get( {
 			action: 'query', titles: talk, prop: 'revisions',
 			rvprop: 'content|timestamp', rvslots: 'main', formatversion: 2
-		} ).then( function ( data ) {
+		} ) ).then( function ( data ) {
 			var page = ( ( data.query || {} ).pages || [] )[ 0 ] || {},
 				rev = ( page.revisions || [] )[ 0 ],
 				wt = ( rev && rev.slots && rev.slots.main && rev.slots.main.content ) || '',
-				cut = stripNotices( wt, filed, templates );
-			if ( !cut.notices || cut.text === wt ) {
-				said.text( 'Nothing on this page to tidy.' );
+				text = wt,
+				out = { notices: 0, sections: 0 };
+			kinds.forEach( function ( kind ) {
+				var cut = stripNotices( text, kind.filed, kind.templates );
+				if ( cut.notices ) {
+					text = cut.text;
+					out.notices += cut.notices;
+					out.sections += cut.sections.length;
+				}
+			} );
+			if ( !out.notices || text === wt ) {
 				return null;
 			}
-			return api.postWithEditToken( {
-				action: 'edit', title: talk, text: cut.text,
-				summary: 'Taking off ' + cut.notices + ' promotion ' +
-					( cut.notices === 1 ? 'notice' : 'notices' ) +
-					' whose pictures are filed ' +
-					'(via [[User:Wilfredor/commons-promotion-filer.js|' +
-					'commons-promotion-filer]])',
+			return Promise.resolve( api.postWithToken( 'csrf', {
+				action: 'edit', title: talk, text: text,
+				summary: 'Taking off ' + out.notices + ' promotion ' +
+					( out.notices === 1 ? 'notice' : 'notices' ) +
+					' whose pictures are filed' + VIA,
 				basetimestamp: rev && rev.timestamp,
 				nocreate: 1, assert: 'user', formatversion: 2
-			} ).then( function () {
-				said.removeClass( 'cpf-note' ).addClass( 'cpf-done' ).text(
-					'Took ' + cut.notices + ( cut.notices === 1 ? ' notice' : ' notices' ) +
-					' off this page' +
-					( cut.sections.length ? ', and ' + cut.sections.length +
-						' sections that held nothing else' : '' ) +
-					'. Reload to see it.' );
+			} ) ).then( function () {
+				return out;
 			} );
-		} ).catch( function ( code ) {
-			said.removeClass( 'cpf-note' ).addClass( 'cpf-failed' ).text(
-				'The files were filed. This page was not tidied (' +
-				( code || 'no answer' ) + '), which changes nothing about them.' );
-		} );
-	}
-
-	/** Tick the row of the file just written, so the list is the progress. */
-	function markRow( panel, title, ok ) {
-		panel.find( '[data-cpf]' ).each( function () {
-			if ( $( this ).attr( 'data-cpf' ) === title ) {
-				$( this ).addClass( ok ? 'cpf-done' : 'cpf-failed' )
-					.prepend( document.createTextNode( ok ? '✓ ' : '✗ ' ) );
-			}
 		} );
 	}
 }() );
