@@ -1229,6 +1229,17 @@ later( 'without facts no template is touched, and a tick files what was left alo
 	} );
 } );
 
+later( 'a photograph of a painting is the photographer\'s, named by a creator page in the source', function () {
+	var page = '{{Artwork\n |artist = {{Creator:The Painter}}\n |author = \n |source = Photo by {{Creator:Me Myself}}of a painting\n}}\n',
+		w = wiki( { 'File:Old.jpg': page, 'File:New.jpg': page.replace( 'Me Myself', 'Another' ),
+			'Creator:Me Myself': '{{Creator|Name=Me Myself|Alternative names=Me|type=commons user}}',
+			'Creator:The Painter': '{{Creator|Name=The Painter}}', 'Creator:Another': '{{Creator|Name=Another}}' } );
+	return file( w, { facts: null } ).then( function ( r ) {
+		assert.deepStrictEqual( r.plans.qi.written, [ 'File:Old.jpg' ] );
+		assert.deepStrictEqual( r.plans.vi.notYours, [ 'File:New.jpg' ], 'and somebody else\'s photograph is not' );
+	} );
+} );
+
 later( 'what was not written keeps its notice', function () {
 	var w = start();
 	w.pages[ 'File:New.jpg' ] = MINE + '[[Category:Quality images by Me]]\n[[Category:Valued images by Me]]';

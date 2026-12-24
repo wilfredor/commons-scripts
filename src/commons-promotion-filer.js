@@ -447,6 +447,10 @@
 		}
 		userPagesIn( sourceField( wikitext ) ).forEach( add );
 		creatorPagesIn( authorField( wikitext ).raw ).forEach( add );
+		// "Photo by {{Creator:Me}} of a painting" is said in the source too:
+		// [[:File:A Brazilian family in Rio de Janeiro by Jean-Baptiste Debret
+		// 1839.jpg]] was left alone for it on 24 December 2026.
+		creatorPagesIn( sourceField( wikitext ) ).forEach( add );
 		return out;
 	}
 
