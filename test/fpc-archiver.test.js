@@ -2889,9 +2889,10 @@ function sweepRun( wiki, opts ) {
         previous = A._setCloseRunner( function ( entry, result, gallery, counts ) {
             parked.push( { nomPage: entry.nomPage, result: result, gallery: gallery, counts: counts } );
             return Promise.resolve( 'Post-close actions complete.' );
-        } ),
-        hadDocument = 'document' in global;
-    if ( !hadDocument ) global.document = { querySelector: function () { return null; } };
+        } );
+    // No document here on purpose: the daily run has none, and a stand-in
+    // for it hid the crash of December 2026.
+    assert.strictEqual( 'document' in global, false );
     lib.eligibility._reset( {} );
     S._whitelistState( true, false );
     Q._setNoms( [] );
@@ -2899,7 +2900,6 @@ function sweepRun( wiki, opts ) {
     opts.onProgress = function ( ev ) { events.push( ev ); };
     function restore() {
         A._setCloseRunner( previous );
-        if ( !hadDocument ) delete global.document;
     }
     return S.archiveReady( wiki, opts ).then( function ( report ) {
         restore();

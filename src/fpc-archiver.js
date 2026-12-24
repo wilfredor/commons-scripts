@@ -3054,6 +3054,11 @@
     }
 
     function updateBulkSummary() {
+        // archiveReady also runs where there is no page at all (the daily
+        // run of commons-sweep, under Node). Every close it saved there died
+        // here from 17 to 24 December 2026, and took the rest of the day's
+        // run with it.
+        if ( typeof document === 'undefined' ) return;
         var el = document.querySelector( '.fpc-archiver-bulk-summary' );
         if ( !el ) return;
         var loaded = noms.filter( function ( n ) { return n.status === 'loaded'; } );
@@ -4434,7 +4439,11 @@
                 assert: 'user',
                 baserevid: fresh.revid
             } ) ).then( onSaved, fail );
-        }, fail );
+        }, fail ).then( null, function ( e ) {
+            // Thrown by the code above and not refused by the wiki. Without
+            // this nobody is told, and archiveReady waits for ever.
+            if ( opts.onDone ) opts.onDone( e );
+        } );
 
         function onSaved( res ) {
             if ( !res || !res.edit || res.edit.result !== 'Success' ) {
