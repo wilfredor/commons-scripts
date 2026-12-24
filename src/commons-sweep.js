@@ -1141,6 +1141,8 @@
 	 *
 	 * @param {Object} d { api, user, archiver(), nominator(), filer(), ui, dryRun, shouldStop(),
 	 *  parts: names of the parts to run (all when absent),
+	 *  guard( name ): a promise that fails when the part has to be given up,
+	 *   for a caller with nobody to notice that it hangs,
 	 *  pauseMs: between two edits of file pages }
 	 * @return {Promise<string[]>} One line of summary per part that ran
 	 */
@@ -1158,8 +1160,25 @@
 				if ( d.parts && d.parts.indexOf( name ) === -1 ) {
 					return;
 				}
+				var over = false,
+					own = Object.assign( {}, d, {
+						// A part given up writes nothing after the item it was on.
+						shouldStop: function () {
+							return over || d.shouldStop();
+						}
+					} );
 				return Promise.resolve().then( function () {
-					return parts[ name ]( d );
+					var work = parts[ name ]( own );
+					return d.guard ? Promise.race( [ work, d.guard( name ) ] ) : work;
+				} ).then( function ( line ) {
+					// What the file part cleared is what the talk part may move.
+					d.cleared = own.cleared;
+					return line;
+				}, function ( err ) {
+					over = true;
+					// Given up half way, it cleared nothing for certain.
+					d.cleared = name === 'file' ? [] : own.cleared;
+					throw err;
 				} ).then( function ( line ) {
 					if ( line ) {
 						lines.push( line );

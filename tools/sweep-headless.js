@@ -348,6 +348,41 @@ function makeMw( commons, user ) {
 	};
 }
 
+/* ---------------------------------------------------------- guard */
+
+// Longer than any part has taken: parking one featured picture is about ten
+// seconds, and a busy day has a dozen.
+var PART_LIMIT_MS = 12 * 60 * 1000;
+var giveUp = null;
+
+/**
+ * A promise that fails when the part under way has to be given up: it took
+ * too long, or something it started failed with nobody listening. Node ends
+ * the process for the second, which from 17 to 24 December 2026 cost every
+ * part after the one that failed, and on the 23rd the whole day.
+ */
+function guard( name ) {
+	return new Promise( function ( resolve, reject ) {
+		var timer = setTimeout( function () {
+			reject( new Error( name + ' took more than ' + PART_LIMIT_MS / 60000 + ' minutes and was given up' ) );
+		}, PART_LIMIT_MS );
+		giveUp = function ( err ) {
+			clearTimeout( timer );
+			reject( err );
+		};
+	} );
+}
+
+process.on( 'unhandledRejection', function ( err ) {
+	var e = err instanceof Error ? err : new Error( ( err && ( err.message || err.code ) ) || String( err ) );
+	out( '✗ unhandled: ' + ( e.stack || e.message ).split( '\n' ).slice( 0, 3 ).join( ' | ' ) );
+	unhandled++;
+	if ( giveUp ) {
+		giveUp( e );
+	}
+} );
+var unhandled = 0;
+
 /* ------------------------------------------------------------ run */
 
 function readCredentials( file ) {
@@ -485,7 +520,7 @@ function main() {
 				progress: function () {}
 			};
 			return sweep.runSweep( {
-				api: commons, user: user, ui: ui, dryRun: dryRun, parts: parts,
+				api: commons, user: user, ui: ui, dryRun: dryRun, parts: parts, guard: guard,
 				shouldStop: function () {
 					return false;
 				},
@@ -507,6 +542,7 @@ function main() {
 		lines.forEach( function ( line ) {
 			out( '= ' + line );
 		} );
+		errors += unhandled;
 		out( errors ? 'finished with ' + errors + ' error(s)' : 'finished' );
 		return errors ? 2 : 0;
 	}, function ( err ) {

@@ -1140,6 +1140,45 @@ tLater( 'only the parts asked for run, and the talk part alone archives nothing'
 		} );
 } );
 
+tLater( 'a part that never ends is given up, and the ones after it still run', function () {
+	var w = promotedWiki(),
+		asked = null,
+		stuck = {
+			archiveReady: function ( api, opts ) {
+				asked = opts;
+				return new Promise( function () {} );
+			}
+		};
+	return sweep( w, stuck, nominatorDoing( [], {} ), {
+		guard: function ( name ) {
+			return name === 'fpc' ? Promise.reject( new Error( 'given up' ) ) : new Promise( function () {} );
+		}
+	} ).then( function ( out ) {
+		assert.ok( out.ui.lines.indexOf( '✗ FPC: given up' ) !== -1, out.ui.lines.join( '\n' ) );
+		assert.deepStrictEqual( out.ui.parts, [ 'fpc', 'qi', 'vi', 'file', 'talk' ] );
+		assert.ok( w.edits.length > 0, 'the pictures were filed all the same' );
+		assert.strictEqual( asked.shouldStop(), true, 'the part given up is told to stop' );
+	} );
+} );
+
+tLater( 'a file part given up clears no notice', function () {
+	var w = promotedWiki();
+	return sweep( w, archiverDoing( NOTHING_READY, {} ), nominatorDoing( [], {} ), {
+		filer: function () {
+			return new Promise( function () {} );
+		},
+		guard: function ( name ) {
+			return new Promise( function ( resolve, reject ) {
+				if ( name === 'file' ) {
+					setTimeout( reject, 20, new Error( 'given up' ) );
+				}
+			} );
+		}
+	} ).then( function () {
+		assert.deepStrictEqual( w.edits, [], 'the notices stay for the next run' );
+	} );
+} );
+
 /* ---------------------------------------------------------------- summary */
 
 queued.reduce( function ( chain, test ) {
