@@ -47,7 +47,7 @@
     "part_vi": "Nominar a Valued Images",
     "part_vi_tip": "Desde tu cola, primero las más antiguas. Nunca más de 2 al día y 10 a la semana.",
     "part_file": "Archivar fotos promovidas en tus categorías",
-    "part_file_tip": "Solo fotos cuya página dice que son tuyas, en tus categorías existentes de Quality, Featured y Valued.",
+    "part_file_tip": "Solo fotos cuya página dice que son tuyas, en las categorías que se eligen en sus opciones.",
     "part_talk": "Archivar los avisos de promoción",
     "part_talk_tip": "Mueve las secciones de avisos QI, FP y VI de tu discusión a Archivo QI, FP y VI. Solo las de fotos ya archivadas, así que necesita la parte de arriba.",
     "part_queue": "Limpiar la cola de Featured Pictures",
@@ -225,6 +225,11 @@
     "said_queue_empty": "la cola está vacía",
     "show": "Ver",
     "said_no_own_category": "{k}: no tienes categoría propia de este tipo, y sus avisos se quedan en tu discusión: {n}",
-    "said_as_is": "1"
+    "said_as_is": "1",
+    "file_qi": "Las Quality Images van a",
+    "file_vi": "Las Valued Images van a",
+    "file_fp": "Las Featured Pictures van a",
+    "own_tip": "La categoría de Commons donde se archivan tus fotos promovidas. Vacía: la tuya, encontrada por su nombre habitual y en gris. Si no existe, no se crea: esas fotos esperan y se te avisa. Las ya archivadas no se mueven.",
+    "said_category_absent": "{k}: la categoría elegida no existe, y sus avisos se quedan en tu discusión: {n}."
   }
 }

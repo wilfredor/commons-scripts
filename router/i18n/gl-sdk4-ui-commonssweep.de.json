@@ -47,7 +47,7 @@
     "part_vi": "Nominate for Valued Images",
     "part_vi_tip": "From your queue, oldest first. No more than 2 a day and 10 a week.",
     "part_file": "File promoted pictures in your categories",
-    "part_file_tip": "Only pictures whose page says they are yours, into your existing Quality, Featured and Valued categories.",
+    "part_file_tip": "Nur Bilder, deren Seite sagt, dass sie von dir sind, in die in den Optionen gewählten Kategorien.",
     "part_talk": "Archive the promotion notices",
     "part_talk_tip": "Moves the QI, FP and VI notice sections of your talk page to Archivo QI, FP and VI. Only the ones whose pictures were filed, so it needs the part above.",
     "part_queue": "Clean the Featured Pictures queue",
@@ -225,6 +225,11 @@
     "said_queue_empty": "die Warteschlange ist leer",
     "show": "Anzeigen",
     "said_no_own_category": "{k}: Du hast keine Kategorie dieser Art, die Hinweise bleiben auf deiner Diskussionsseite: {n}",
-    "said_as_is": "0"
+    "said_as_is": "0",
+    "file_qi": "Qualitätsbilder kommen in",
+    "file_vi": "Wertvolle Bilder kommen in",
+    "file_fp": "Exzellente Bilder kommen in",
+    "own_tip": "Die Commons-Kategorie für deine ausgezeichneten Bilder. Leer: deine eigene mit dem üblichen Namen, in Grau. Eine nicht vorhandene wird nie angelegt: Die Bilder warten und du wirst informiert. Bereits einsortierte werden nicht verschoben.",
+    "said_category_absent": "{k}: Die gewählte Kategorie gibt es nicht, die Hinweise bleiben auf deiner Diskussionsseite: {n}."
   }
 }

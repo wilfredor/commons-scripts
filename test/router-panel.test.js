@@ -70,6 +70,8 @@ function flat( line ) {
 	[ '2 archivos siguen en la cola de VI: detenido antes de sacarlos.', 'Files still in the queue, for the next run: 2' ],
 	[ 'QI: no tienes categoría propia de este tipo; 2 avisos se quedan en tu discusión.',
 		'QI: you have no category of this kind, so its notices stay on your talk page: 2' ],
+	[ 'QI: la categoría elegida no existe (Category:Mine (2026)); 2 avisos se quedan en tu discusión.',
+		'QI: the category chosen does not exist, so its notices stay on your talk page: 2. <Category:Mine (2026)>' ],
 	// Not known: as it is.
 	[ 'File:A.jpg: Algo nuevo: x', '<File:A.jpg>: Algo nuevo: x' ],
 	[ 'stopped: sign-in refused', 'stopped: sign-in refused' ]

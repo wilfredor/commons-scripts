@@ -8,6 +8,7 @@ module.exports = (function () {
     qi: [['qi_max', 'number', [1, 2, 3, 4, 5]], ['qi_queue', 'queue']],
     vi: [['vi_max', 'number', [1, 2]], ['vi_queue', 'queue']],
     queue: [['queue_max', 'number', [1, 5, 10, 20, 50]], ['fp_queue', 'queue']],
+    file: [['file_qi', 'own'], ['file_vi', 'own'], ['file_fp', 'own']],
     sdc: [['sdc_max', 'number', [5, 10, 20, 50]]],
     report: [['report_qi', 'switch'], ['report_vi', 'switch'], ['report_fp', 'switch'], ['report_uploads', 'switch']]
   };
@@ -22,6 +23,13 @@ module.exports = (function () {
   var LOOK_FIRST = 5;
   var WIKI = 'https://commons.wikimedia.org/';
   var QUEUE_NAME = { qi_queue: 'Next QI Nominations by ', vi_queue: 'Next VI Nominations by ', fp_queue: 'Next FP Nominations by ' };
+
+  // The two spellings Commons uses for a photographer's own category of each kind, likeliest first.
+  var OWN_NAME = {
+    file_qi: ['Quality images by ', 'Quality images by User:'],
+    file_vi: ['Valued images by ', 'Valued images by User:'],
+    file_fp: ['Featured pictures by User:', 'Featured pictures by ']
+  };
 
   // ---- What the sweep writes, in the panel's language. The sweep speaks Spanish, on Commons and in
   // its log; each phrase it has is known here by its shape, and one that is not is shown as it is.
@@ -63,6 +71,7 @@ module.exports = (function () {
     [/^Se queda en la cola(?: de VI)?: (.+)$/, function (t, m) { return t('said_stays') + ': ' + m[1]; }],
     [/^No salió de la cola(?: de FP)?: (.+)$/, function (t, m) { return t('said_not_out') + ': ' + m[1]; }],
     [/^(\d+) archivos? siguen? en la cola(?: de VI)?: .+$/, function (t, m) { return t('said_still_queued', { n: m[1] }); }],
+    [/^(QI|FP|VI): la categoría elegida no existe \((.+)\); (\d+) avisos? .+$/, function (t, m) { return [t('said_category_absent', { k: m[1], n: m[3] }) + ' ', { title: m[2] }]; }],
     [/^(QI|FP|VI): no tienes categoría propia de este tipo; (\d+) avisos? .+$/, function (t, m) { return t('said_no_own_category', { k: m[1], n: m[2] }); }],
     [/^(\d+) avisos? se quedan? en tu discusión: .+$/, function (t, m) { return t('said_talk_left', { n: m[1] }); }],
     [/^(\d+) secci(?:ón|ones) de promoción se quedan? .+$/, function (t, m) { return t('said_talk_held', { n: m[1] }); }],
@@ -434,15 +443,32 @@ module.exports = (function () {
           self.saving = false;
         });
       },
-      // The queue a part takes from: the one typed, or its usual one.
+      // The category a setting stands for: the one typed, or its usual one. Of the two usual
+      // spellings of your own category, the one that is there and holds the most, as the sweep does.
       queueName: function (key) {
+        var self = this;
+        var typed = this.typedName(key);
+        if (typed) return typed;
+        var names = this.usualNames(key);
+        return names.reduce(function (best, n) {
+          var q = self.queues[n], b = self.queues[best];
+          return q && !q.missing && (!b || b.missing || q.files > b.files) ? n : best;
+        }, names[0]);
+      },
+      typedName: function (key) {
+        return String(this.settings[key] || '').replace(/_/g, ' ').trim().replace(/^category\s*:\s*/i, '');
+      },
+      usualNames: function (key) {
         var user = String((this.info.account && this.info.account.user) || '').split('@')[0] || 'Wilfredor';
-        return String(this.settings[key] || '').replace(/_/g, ' ').trim().replace(/^category\s*:\s*/i, '') || QUEUE_NAME[key] + user;
+        return (OWN_NAME[key] || [QUEUE_NAME[key]]).map(function (n) { return n + user; });
       },
       // How many files each queue has, asked of Commons by this browser and once for each name.
       lookUpQueues: function () {
         var self = this;
-        var names = Object.keys(QUEUE_NAME).map(function (k) { return self.queueName(k); }).filter(function (n, i, all) {
+        var names = [].concat.apply([], Object.keys(QUEUE_NAME).concat(Object.keys(OWN_NAME)).map(function (k) {
+          var typed = self.typedName(k);
+          return typed ? [typed] : self.usualNames(k);
+        })).filter(function (n, i, all) {
           return self.queues[n] === undefined && all.indexOf(n) === i && !/[[\]{}|<>#]/.test(n);
         });
         if (!names.length) return;
@@ -848,6 +874,7 @@ module.exports = (function () {
         return OF_PART[p].map(function (f) {
           if (f[1] === 'number') return t('n_a_run', { n: s[f[0]] });
           if (f[1] === 'switch') return null;
+          if (f[1] === 'own') { var o = self.queues[self.queueName(f[0])]; return o && o.missing ? t(f[0]) + ': ' + t('queue_missing') : null; }
           var q = self.queues[self.queueName(f[0])];
           return q ? (q.missing ? t('queue_missing') : t('in_queue', { n: q.files })) : null;
         }).filter(Boolean).join(' · ');
@@ -865,7 +892,7 @@ module.exports = (function () {
         if (!open) return;
         OF_PART[p].forEach(function (f) {
           var control = f[1] === 'switch' ? sw(s, f[0]) : f[1] === 'number' ? choice(s, f[0], f[2]) : queueField(f[0]);
-          partRows.push(row(t(f[0]), control, f[1] === 'queue' ? t('queue_tip') : null, 'deep'));
+          partRows.push(row(t(f[0]), control, f[1] === 'queue' ? t('queue_tip') : f[1] === 'own' ? t('own_tip') : null, 'deep'));
         });
       });
       var cut = latest(s, info.utc_offset || 0);

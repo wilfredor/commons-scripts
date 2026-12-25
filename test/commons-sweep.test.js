@@ -1426,6 +1426,46 @@ tLater( 'the report leaves out what is turned off', function () {
 	} );
 } );
 
+tLater( 'your promoted pictures go where the options say, and nowhere when it is not there', function () {
+	var there = true, asked = [], filed = [],
+		talk = '== Quality Image Promotion ==\n{{QICpromoted|File:A.jpg}}\n',
+		filer = function () {
+			return Promise.resolve( Object.assign( FILER.offered(), {
+				existingCategories: function () {
+					return Promise.resolve( { qi: 'Quality images by Wilfredor', fp: 'Featured pictures by User:Wilfredor', vi: null } );
+				},
+				fileOwnPromotions: function ( a, o ) {
+					filed.push( o.category );
+					return Promise.resolve( { file: o.files, written: [], filed: [], notYours: [], gone: [], failed: [], noticeOf: {} } );
+				}
+			} ) );
+		},
+		run = function ( categories ) {
+			return sweep( { api: api( function ( q ) {
+				if ( q.prop === 'categoryinfo' ) {
+					asked.push( q.titles );
+					return { query: { normalized: [ { from: 'Category:mine', to: 'Category:Mine' } ],
+						pages: [ { title: 'Category:Mine', missing: !there } ] } };
+				}
+				return { query: { pages: [ { title: 'User talk:' + USER, revisions: [ { revid: 1, timestamp: '2026-12-24T00:00:00Z',
+					slots: { main: { content: talk } } } ] } ] }, curtimestamp: '2026-12-24T00:00:00Z' };
+			}, [] ) }, null, null, { parts: [ 'file' ], dryRun: true, filer: filer, options: { categories: categories } } );
+		};
+	return run( { qi: 'Category:mine' } ).then( function () {
+		assert.deepStrictEqual( [ asked, filed ], [ [ 'Category:mine' ], [ 'Mine' ] ] );
+		return run( { qi: '' } );
+	} ).then( function () {
+		assert.deepStrictEqual( [ asked.length, filed[ 1 ] ], [ 1, 'Quality images by Wilfredor' ] );
+		there = false;
+		return run( { qi: 'mine' } );
+	} ).then( function ( out ) {
+		assert.strictEqual( filed.length, 2, 'the usual one does not take its place' );
+		assert.ok( out.ui.lines.some( function ( l ) {
+			return /QI: la categoría elegida no existe \(Category:Mine\); 1 aviso se queda/.test( l );
+		} ), out.ui.lines.join( '\n' ) );
+	} );
+} );
+
 /* ---------------------------------------------------------------- summary */
 
 queued.reduce( function ( chain, test ) {

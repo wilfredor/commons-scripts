@@ -73,6 +73,7 @@ function options() {
 		qiMax: number( 'QI_MAX' ), viMax: number( 'VI_MAX' ),
 		queueMax: number( 'QUEUE_MAX' ), sdcMax: number( 'SDC_MAX' ),
 		queues: { qi: process.env.SWEEP_QI_QUEUE, vi: process.env.SWEEP_VI_QUEUE, fp: process.env.SWEEP_FP_QUEUE },
+		categories: { qi: process.env.SWEEP_QI_CATEGORY, vi: process.env.SWEEP_VI_CATEGORY, fp: process.env.SWEEP_FP_CATEGORY },
 		report: { qi: looked( 'QI' ), vi: looked( 'VI' ), fp: looked( 'FP' ), uploads: looked( 'UPLOADS' ) }
 	};
 }

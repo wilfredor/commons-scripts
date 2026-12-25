@@ -47,7 +47,7 @@
     "part_vi": "Nominate for Valued Images",
     "part_vi_tip": "From your queue, oldest first. No more than 2 a day and 10 a week.",
     "part_file": "File promoted pictures in your categories",
-    "part_file_tip": "Only pictures whose page says they are yours, into your existing Quality, Featured and Valued categories.",
+    "part_file_tip": "僅限頁面註明屬於您的圖片，歸入選項中設定的分類。",
     "part_talk": "Archive the promotion notices",
     "part_talk_tip": "Moves the QI, FP and VI notice sections of your talk page to Archivo QI, FP and VI. Only the ones whose pictures were filed, so it needs the part above.",
     "part_queue": "Clean the Featured Pictures queue",
@@ -225,6 +225,11 @@
     "said_queue_empty": "佇列為空",
     "show": "顯示",
     "said_no_own_category": "{k}：你沒有此類分類，通知留在討論頁：{n}",
-    "said_as_is": "0"
+    "said_as_is": "0",
+    "file_qi": "QI 歸入",
+    "file_vi": "VI 歸入",
+    "file_fp": "FP 歸入",
+    "own_tip": "存放您獲選圖片的 Commons 分類。留空：依常用名稱找到的您的分類（灰色顯示）。不存在的分類不會被建立：圖片會等待並通知您。已歸類的圖片不會移動。",
+    "said_category_absent": "{k}：所選分類不存在，通知留在討論頁：{n}。"
   }
 }

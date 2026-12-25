@@ -137,9 +137,65 @@
 	 * or "Next QI Nominations by <you>" and its like.
 	 */
 	function queueOf( d, kind ) {
-		var named = ( d.options.queues || {} )[ kind ];
-		return named ? 'Category:' + String( named ).replace( /^\s*Category\s*:\s*/i, '' ).replace( /_/g, ' ' ).trim() :
+		var named = bareName( ( d.options.queues || {} )[ kind ] );
+		return named ? 'Category:' + named :
 			{ qi: queueCategory, vi: viQueueCategory, fp: fpQueueCategory }[ kind ]( d.user );
+	}
+
+	/** A category name as it was typed, without its namespace or underscores. */
+	function bareName( typed ) {
+		return String( typed || '' ).replace( /^\s*Category\s*:\s*/i, '' ).replace( /[ _]+/g, ' ' ).trim();
+	}
+
+	/**
+	 * Your category of each kind: the one named in the options, or the one
+	 * the filer finds. One named and not on Commons is not created, and the
+	 * usual one does not take its place: the kind has none and `absent` says
+	 * which it was, so that nothing goes where it was not asked to.
+	 *
+	 * @return {Promise<Object>} { own: { qi, fp, vi }, absent: { qi, fp, vi } }
+	 */
+	function ownCategories( d, filer ) {
+		var named = {},
+			titles = [];
+		KINDS.forEach( function ( kind ) {
+			var name = bareName( ( d.options.categories || {} )[ kind ] );
+			if ( name ) {
+				named[ kind ] = name;
+				titles.push( 'Category:' + name );
+			}
+		} );
+		return filer.existingCategories( d.api, d.user ).then( function ( found ) {
+			if ( !titles.length ) {
+				return { own: found, absent: {} };
+			}
+			return settle( d.api.get( { action: 'query', titles: titles.join( '|' ), prop: 'categoryinfo',
+				formatversion: 2 } ) ).then( function ( res ) {
+				var query = ( res && res.query ) || {},
+					as = {},
+					there = {},
+					out = { own: {}, absent: {} };
+				( query.normalized || [] ).forEach( function ( x ) {
+					as[ x.from ] = x.to;
+				} );
+				( query.pages || [] ).forEach( function ( page ) {
+					there[ page.title ] = !page.invalid &&
+						( !page.missing || !!( page.categoryinfo && page.categoryinfo.files ) );
+				} );
+				KINDS.forEach( function ( kind ) {
+					var title = 'Category:' + named[ kind ];
+					title = as[ title ] || title;
+					if ( !named[ kind ] ) {
+						out.own[ kind ] = found[ kind ];
+					} else if ( there[ title ] ) {
+						out.own[ kind ] = title.slice( 9 );
+					} else {
+						out.absent[ kind ] = title;
+					}
+				} );
+				return out;
+			} );
+		} );
 	}
 
 	/** `n` when it is a number, `most` at the most; without one, `usual`. */
@@ -1046,8 +1102,9 @@
 			var filer;
 			return d.filer().then( function ( offered ) {
 				filer = offered;
-				return filer.existingCategories( d.api, d.user ).then( function ( cats ) {
-					var lines = [],
+				return ownCategories( d, filer ).then( function ( mine ) {
+					var cats = mine.own,
+						lines = [],
 						chain = Promise.resolve();
 					KINDS.forEach( function ( kind, n ) {
 						var files = cut.moved[ kind ].length ?
@@ -1057,7 +1114,9 @@
 							return;
 						}
 						if ( !cats[ kind ] ) {
-							ui.log( '⚠', KIND_NAME[ kind ] + ': no tienes categoría propia de este tipo; ' +
+							ui.log( '⚠', KIND_NAME[ kind ] + ( mine.absent[ kind ] ?
+								': la categoría elegida no existe (' + mine.absent[ kind ] + '); ' :
+								': no tienes categoría propia de este tipo; ' ) +
 								plural( files.length, 'aviso se queda', 'avisos se quedan' ) + ' en tu discusión.' );
 							return;
 						}
@@ -1395,7 +1454,8 @@
 				ui.log( 'ℹ', 'Datos estructurados: hace falta una versión más nueva de commons-promotion-filer.js.' );
 				return null;
 			}
-			return filer.existingCategories( d.api, d.user ).then( function ( cats ) {
+			return ownCategories( d, filer ).then( function ( mine ) {
+				var cats = mine.own;
 				return KINDS.reduce( function ( chain, kind ) {
 					return chain.then( function () {
 						return ofKind( kind, cats[ kind ] );
@@ -1598,7 +1658,8 @@
 	 *   for a caller with nobody to notice that it hangs,
 	 *  options: what the router's panel can change, each with its usual value
 	 *   when absent: { qiMax, viMax, queueMax, sdcMax: at most this many a run,
-	 *   queues: { qi, vi, fp }: category names, report: { qi, vi, fp, uploads }:
+	 *   queues, categories: { qi, vi, fp }: the names nominated from, and the
+	 *   ones your promoted pictures are filed in, report: { qi, vi, fp, uploads }:
 	 *   false leaves that look out },
 	 *  pauseMs: between two edits of file pages }
 	 * @return {Promise<string[]>} One line of summary per part that ran

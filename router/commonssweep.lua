@@ -24,7 +24,8 @@ local NUMBERS = {
     qi_max = { 5, 1, 5 }, vi_max = { 2, 1, 2 }, queue_max = { 5, 1, 50 }, sdc_max = { 10, 1, 50 },
     edits_per_minute = { 0, 0, 60 }, tries = { 4, 1, 8 }, log_days = { 30, 7, 365 }
 }
-local QUEUES = { "qi_queue", "vi_queue", "fp_queue" }
+-- Category names: where the nominations come from, and where the promoted pictures are filed.
+local CATEGORIES = { "qi_queue", "vi_queue", "fp_queue", "file_qi", "file_vi", "file_fp" }
 local REPORT = { "report_qi", "report_vi", "report_fp", "report_uploads" }
 local WHEN = { always = true, attention = true, errors = true }
 
@@ -226,7 +227,7 @@ local function settings(c)
     for _, p in ipairs(PARTS) do out.parts[p] = flag(c, p, not OFF[p]) end
     out.days = days(c:get(CONFIG, "main", "days")) or "1234567"
     for k in pairs(NUMBERS) do out[k] = number(c, k) end
-    for _, k in ipairs(QUEUES) do out[k] = c:get(CONFIG, "main", k) or "" end
+    for _, k in ipairs(CATEGORIES) do out[k] = c:get(CONFIG, "main", k) or "" end
     for _, k in ipairs(REPORT) do out[k] = flag(c, k, true) end
     return out
 end
@@ -395,7 +396,7 @@ function M.set(args)
         if not d then return fail("bad value: days") end
         c:set(CONFIG, "main", "days", d)
     end
-    for _, k in ipairs(QUEUES) do
+    for _, k in ipairs(CATEGORIES) do
         if args[k] ~= nil then
             local v = category(args[k])
             if not v then return fail("bad value: " .. k) end
