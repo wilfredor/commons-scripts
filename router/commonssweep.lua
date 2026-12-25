@@ -17,7 +17,8 @@ local CONFIG = "commonssweep"
 local PARTS = { "fpc", "qi", "vi", "file", "queue", "talk", "sdc", "report" }
 -- Off until it is turned on, as in run.sh.
 local OFF = { sdc = true }
-local LOG_LINES = 200
+local LOG_LINES = 300
+local ITEMS = 60
 -- Whole numbers: default, least and most, as in run.sh. The QI and VI ones are Commons' own caps.
 local NUMBERS = {
     qi_max = { 5, 1, 5 }, vi_max = { 2, 1, 2 }, queue_max = { 5, 1, 50 }, sdc_max = { 10, 1, 50 },
@@ -122,25 +123,47 @@ local function log_dates()
     return out
 end
 
--- The outcome of the last run in a log: the line run.sh writes after it ("exit N"), and the
--- summary lines the runner writes ("= ...").
-local function last_run(dates)
+-- One run in a log, given where its "exit N" line is: when, how, whether it was a dry run, and its
+-- lines without the time: the summary ("= ..."), and what is to be looked at or went wrong.
+local function one_run(date, log, at)
+    local time, code = log[at]:match("^(%d+%-%d+%-%d+ %d+:%d+:%d+) exit (%d+)$")
+    local run = { date = date, time = time, code = tonumber(code), dry = false, summary = {}, items = {} }
+    local from = at
+    while from > 1 and not log[from - 1]:match("^%S+ %S+ exit %d+$") do from = from - 1 end
+    for i = from, at - 1 do
+        local icon, text = log[i]:match("^%d+%-%d+%-%d+ %d+:%d+:%d+ (%S+) (.+)$")
+        if icon == "=" then
+            run.summary[#run.summary + 1] = text
+        elseif (icon == "👁" or icon == "⚠" or icon == "✗") and #run.items < ITEMS then
+            run.items[#run.items + 1] = icon .. " " .. text
+        elseif icon == "signed" and text:find(", dry run", 1, true) then
+            run.dry = true
+        end
+    end
+    return run
+end
+
+-- The last real run, and the last dry run if there has been one after it.
+local function last_runs(dates)
+    local dry
     for _, d in ipairs(dates) do
         local log = lines(DIR .. "/logs/" .. d .. ".log")
         for i = #log, 1, -1 do
-            local at, code = log[i]:match("^(%d+%-%d+%-%d+ %d+:%d+:%d+) exit (%d+)$")
-            if at then
-                local summary = {}
-                local j = i - 1
-                while j > 0 and not log[j]:match(" exit %d+$") and not log[j]:match("signed in as") do
-                    local s = log[j]:match("^%S+ %S+ = (.*)$")
-                    if s then table.insert(summary, 1, s) end
-                    j = j - 1
-                end
-                return { date = d, time = at, code = tonumber(code), summary = summary }
+            if log[i]:match("^%S+ %S+ exit %d+$") then
+                local run = one_run(d, log, i)
+                if not run.dry then return run, dry end
+                dry = dry or run
             end
         end
     end
+    return nil, dry
+end
+
+-- How far this router's clock is from UTC, in minutes.
+local function utc_offset()
+    local sign, h, m = os.date("%z"):match("^([+-])(%d%d)(%d%d)$")
+    if not sign then return 0 end
+    return (sign == "-" and -1 or 1) * (h * 60 + m)
 end
 
 local function number(c, key)
@@ -284,6 +307,7 @@ local M = {}
 function M.get()
     local c = cursor()
     local dates = log_dates()
+    local last, last_dry = last_runs(dates)
     return {
         now = os.time(),
         today = today(),
@@ -306,7 +330,9 @@ function M.get()
         day_off = not settings(c).days:find(tostring((os.date("*t").wday + 5) % 7 + 1), 1, true),
         connections = connections_shown(),
         running = running(),
-        last = last_run(dates),
+        last = last,
+        last_dry = last_dry,
+        utc_offset = utc_offset(),
         dates = dates
     }
 end
@@ -375,12 +401,13 @@ function M.set(args)
     return { saved = true }
 end
 
--- "Run Now": run.sh --today runs it in the background as the day's run; the page follows it
--- through get() and the log.
-function M.run_now()
+-- "Run Now": run.sh --today runs it in the background as the day's run, and with dry, run.sh --try
+-- runs it writing nothing on Commons; the page follows it through get() and the log.
+function M.run_now(args)
+    local dry = type(args) == "table" and args.dry == true
     if running() then return fail("a run is going already") end
     if not exists(DIR .. "/run.sh") then return fail("not installed") end
-    if not ran(DIR .. "/run.sh --today >/dev/null 2>&1 &") then return fail("could not start the run") end
+    if not ran(DIR .. (dry and "/run.sh --try" or "/run.sh --today") .. " >/dev/null 2>&1 &") then return fail("could not start the run") end
     return { started = os.time() }
 end
 
@@ -497,11 +524,18 @@ function M.check_telegram_chats()
     return notify("--telegram-chats")
 end
 
--- One day's log, its last lines.
+-- One day's log, its last lines: what the sweep says, and with all, everything that was written.
 function M.log(args)
     local d = type(args) == "table" and args.date
     if type(d) ~= "string" or not d:match("^%d%d%d%d%-%d%d%-%d%d$") then return fail("bad value: date") end
     local all = lines(DIR .. "/logs/" .. d .. ".log")
+    if args.all ~= true then
+        local said = {}
+        for _, l in ipairs(all) do
+            if l:match("^%d%d%d%d%-%d%d%-%d%d %d%d:%d%d:%d%d %S") then said[#said + 1] = l end
+        end
+        all = said
+    end
     local from = math.max(1, #all - LOG_LINES + 1)
     local out = {}
     for i = from, #all do out[#out + 1] = all[i] end

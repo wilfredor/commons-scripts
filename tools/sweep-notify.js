@@ -266,7 +266,10 @@ function main( args ) {
 		return i === -1 ? null : args[ i + 1 ];
 	}
 	function say( line ) {
-		process.stdout.write( new Date().toISOString().replace( 'T', ' ' ).slice( 0, 19 ) + ' ' + line + '\n' );
+		// The time of the machine, as the rest of the log.
+		var d = new Date();
+		process.stdout.write( new Date( d.getTime() - d.getTimezoneOffset() * 60000 ).toISOString()
+			.replace( 'T', ' ' ).slice( 0, 19 ) + ' ' + line + '\n' );
 	}
 	var connections = json( read( arg( '--connections' ) || '' ), {} ),
 		test = arg( '--test' );

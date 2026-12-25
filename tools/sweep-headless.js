@@ -77,8 +77,10 @@ function options() {
 	};
 }
 
+/** The time of the machine, as run.sh writes it in the same log. */
 function stamp() {
-	return new Date().toISOString().replace( 'T', ' ' ).slice( 0, 19 );
+	var d = new Date();
+	return new Date( d.getTime() - d.getTimezoneOffset() * 60000 ).toISOString().replace( 'T', ' ' ).slice( 0, 19 );
 }
 function out( line ) {
 	process.stdout.write( stamp() + ' ' + line + '\n' );

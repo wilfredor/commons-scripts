@@ -17,6 +17,8 @@
 #     run.sh --now ...  run straight away, by hand; extra arguments go to the
 #                       runner (--dry-run). Does not count as the day's run.
 #     run.sh --today    run straight away as the day's run (the panel's button)
+#     run.sh --try      a dry run with the panel's settings (its other button): writes nothing on
+#                       Commons, tells nobody and does not count as the day's run
 #     run.sh --status   the day's time and whether it ran
 #
 # Settings, written by the panel page (Applications > Commons Sweep), in
@@ -148,6 +150,10 @@ case "$1" in
 --now)
 	shift
 	run "$@"
+	exit $?
+	;;
+--try)
+	run $EXTRA --dry-run
 	exit $?
 	;;
 --today)

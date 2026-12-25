@@ -5,9 +5,9 @@ module.exports = (function () {
   var PARTS = ['fpc', 'qi', 'vi', 'file', 'queue', 'talk', 'sdc', 'report'];
   // What each part can be told, under its own switch.
   var OF_PART = {
-    qi: [['qi_max', 'number', [1, 2, 3, 4, 5]], ['qi_queue', 'queue', 'Next QI Nominations by ']],
-    vi: [['vi_max', 'number', [1, 2]], ['vi_queue', 'queue', 'Next VI Nominations by ']],
-    queue: [['queue_max', 'number', [1, 5, 10, 20, 50]], ['fp_queue', 'queue', 'Next FP Nominations by ']],
+    qi: [['qi_max', 'number', [1, 2, 3, 4, 5]], ['qi_queue', 'queue']],
+    vi: [['vi_max', 'number', [1, 2]], ['vi_queue', 'queue']],
+    queue: [['queue_max', 'number', [1, 5, 10, 20, 50]], ['fp_queue', 'queue']],
     sdc: [['sdc_max', 'number', [5, 10, 20, 50]]],
     report: [['report_qi', 'switch'], ['report_vi', 'switch'], ['report_fp', 'switch'], ['report_uploads', 'switch']]
   };
@@ -19,6 +19,171 @@ module.exports = (function () {
   var CONNECTIONS = ['telegram', 'ntfy', 'webhook'];
   var POLL_MS = 5000;
   var REFRESH_MS = 60000;
+  var LOOK_FIRST = 5;
+  var WIKI = 'https://commons.wikimedia.org/';
+  var QUEUE_NAME = { qi_queue: 'Next QI Nominations by ', vi_queue: 'Next VI Nominations by ', fp_queue: 'Next FP Nominations by ' };
+
+  // ---- What the sweep writes, in the panel's language. The sweep speaks Spanish, on Commons and in
+  // its log; each phrase it has is known here by its shape, and one that is not is shown as it is.
+  // `t` gives a text of "commonssweep" by its key.
+  var RESULTS = {
+    'destacada': 'featured', 'no destacada': 'not_featured', 'retirada': 'withdrawn', 'cerrada con FPX': 'fpx',
+    'cerrada con FPD': 'fpd', 'retirada de FP': 'delisted', 'se mantiene como FP': 'kept'
+  };
+  var STATES = {
+    'rechazada': 'declined', 'en discusión': 'discussed', 'con comentario': 'commented',
+    'con voto en contra': 'opposed', 'sin decidir': 'undecided'
+  };
+  var ACTIONS = { Cerrada: 'closed', Confirmada: 'confirmed', Archivada: 'archived' };
+  function noticeCounts(text) {
+    return text.replace(/(\d+) avisos? (QI|FP|VI)/g, '$2 $1').replace(/ y /g, ', ');
+  }
+  var PHRASES = [
+    // The summary, a line for each part.
+    [/^FPC: (\d+) cerradas?, (\d+) confirmadas?, (\d+) archivadas?(?:, (\d+) con error)?(?:, (\d+) para revisar)?( \(detenido\))?\.$/, function (t, m) {
+      return t('said_fpc', { a: m[1], b: m[2], c: m[3] }) + (m[4] ? ', ' + t('said_fpc_failed', { n: m[4] }) : '') +
+        (m[5] ? ', ' + t('said_fpc_left', { n: m[5] }) : '') + (m[6] ? ' (' + t('said_stopped') + ')' : '');
+    }],
+    [/^(QI|VI): (\d+) nominadas?(?:, (\d+) archivos? sal(?:ió|ieron) de la cola)?\.$/, function (t, m) {
+      return t('said_nominated', { k: m[1], n: m[2] }) + (m[3] ? ', ' + t('said_left_queue', { n: m[3] }) : '');
+    }],
+    [/^Categorías: (.+?)\.$/, function (t, m) { return t('said_filed', { what: m[1].replace(/ya estaban/g, t('said_already')) }); }],
+    [/^Cola FP: (\d+) /, function (t, m) { return t('said_fp_queue', { n: m[1] }); }],
+    [/^Discusión: (.+?) (?:por archivar|archivados)\.$/, function (t, m) { return t('said_talk', { what: noticeCounts(m[1]) }); }],
+    [/^Datos estructurados: (QI \d.*)\.$/, function (t, m) { return t('said_sdc', { what: m[1] }); }],
+    [/^Informe: (?:(\d+) cosas? para mirar|nada que mirar)\.$/, function (t, m) { return m[1] ? t('said_report', { n: m[1] }) : t('said_report_none'); }],
+    // What needs a person.
+    [/^(QI|VI) (rechazada|en discusión|con comentario|con voto en contra|sin decidir)(?:: (.*))?$/, function (t, m) {
+      return t('said_state_' + STATES[m[2]], { k: m[1] }) + (m[3] ? ': ' + m[3] : '');
+    }],
+    [/^lleva (\{\{.+\}\})$/, function (t, m) { return t('said_tag', { tag: m[1] }); }],
+    [/^categoría que no existe, en (\d+) fotos? \((.+)\)$/, function (t, m) { return [t('said_no_category', { n: m[1] }) + ': ', { title: m[2] }]; }],
+    [/^FP: (\d+) puestos? libres? para nominar desde tu cola$/, function (t, m) { return t('said_slots', { n: m[1] }); }],
+    [/^Para revisar a mano: (.+)$/, function (t, m) { return t('said_by_hand') + ': ' + m[1]; }],
+    [/^Se queda en la cola(?: de VI)?: (.+)$/, function (t, m) { return t('said_stays') + ': ' + m[1]; }],
+    [/^No salió de la cola(?: de FP)?: (.+)$/, function (t, m) { return t('said_not_out') + ': ' + m[1]; }],
+    [/^(\d+) archivos? siguen? en la cola: .+$/, function (t, m) { return t('said_still_queued', { n: m[1] }); }],
+    [/^(\d+) avisos? se quedan? en tu discusión: .+$/, function (t, m) { return t('said_talk_left', { n: m[1] }); }],
+    [/^(\d+) secci(?:ón|ones) de promoción se quedan? .+$/, function (t, m) { return t('said_talk_held', { n: m[1] }); }],
+    [/^(\d+) secci(?:ón cambió|ones cambiaron) mientras .+$/, function (t, m) { return t('said_talk_changed', { n: m[1] }); }],
+    [/^Informe, (.+?): no se pudo leer \((.*)\)$/, function (t, m) {
+      return t('said_unread', { what: m[1] === 'subidas recientes' ? t('report_uploads') : m[1] }) + ': ' + m[2];
+    }],
+    [/^Se acabó el tiempo de esta pasada.*$/, function (t) { return t('said_late'); }],
+    // What it did, one by one.
+    [/^(Cerrada|Confirmada|Archivada), ([^;]+?)(; el archivado tuvo errores.*)?$/, function (t, m) {
+      if (!RESULTS[m[2]]) return null;
+      return t('said_' + ACTIONS[m[1]]) + ', ' + t('said_' + RESULTS[m[2]]) + (m[3] ? '; ' + t('said_partial') : '');
+    }],
+    [/^(Cerrada|Confirmada|Archivada) falló: (.+)$/, function (t, m) { return t('said_' + ACTIONS[m[1]]) + ', ' + t('said_failed') + ': ' + m[2]; }],
+    [/^(?:Nominada|Se nominaría) a (QI|VI)(?:, ámbito (.+))?$/, function (t, m) {
+      return t('said_nominated_to', { k: m[1] }) + (m[2] ? ' (' + plain(m[2]) + ')' : '');
+    }],
+    [/^(?:Archivada en|Iría a) (.+)$/, function (t, m) { return t('said_filed_in', { cat: m[1].replace(/^Category:/, '') }); }],
+    [/^(?:Lleva|Llevaría) (.+)$/, function (t, m) {
+      return t('said_marked', { what: m[1].replace('la plantilla de ', '').replace(' en una sola {{Assessments}}', '') });
+    }],
+    [/^(QI|FP|VI): no se archiva, la página no dice que sea tuya$/, function (t, m) { return t('said_not_yours', { k: m[1] }); }],
+    [/^(QI|FP|VI): no se pudo escribir \((.*)\)$/, function (t, m) { return m[1] + ': ' + t('said_failed') + ': ' + m[2]; }],
+    [/^(?:Se archivarían|Archivados) (\d+) avisos? (QI|FP|VI) en .+$/, function (t, m) { return t('said_talk', { what: m[2] + ' ' + m[1] }); }],
+    [/^(?:Se añadiría (QI|FP|VI) a|(QI|FP|VI) añadido a) sus datos estructurados$/, function (t, m) { return t('said_sdc', { what: m[1] || m[2] }); }],
+    [/^(Ya es QI|Ya es FP|Ya está en la lista de candidatas|.+?): (?:sale|saldría) de la cola$/, function (t, m) {
+      return t('said_leaves') + ': ' + (m[1] === 'Ya es QI' ? t('said_is', { k: 'QI' }) : m[1] === 'Ya es FP' ? t('said_is', { k: 'FP' }) :
+        m[1] === 'Ya está en la lista de candidatas' ? t('said_is_candidate') : m[1]);
+    }],
+    // How things stand.
+    [/^FPC: (\d+) listas? para cerrar o archivar, (\d+) siguen? en votación o esperando a FPCBot(?:, (\d+) necesitan? revisión a mano)?\.$/, function (t, m) {
+      return t('said_fpc_plan', { a: m[1], b: m[2] }) + (m[3] ? ', ' + t('said_fpc_left', { n: m[3] }) : '');
+    }],
+    [/^QI: hoy llevas (\d+) de (\d+) nominaciones;.*$/, function (t, m) { return t('said_qi_today', { a: m[1], b: m[2] }); }],
+    [/^VI: hoy llevas (\d+) de (\d+) y esta semana (\d+) de (\d+);.*$/, function (t, m) {
+      return t('said_vi_today', { a: m[1], b: m[2], c: m[3], d: m[4] });
+    }],
+    [/^QI: nada que nominar hoy\.$/, function (t) { return t('said_qi_nothing'); }],
+    [/^(QI|VI|Cola FP): la cola .+ está vacía\.$/, function (t, m) { return m[1].replace('Cola ', '') + ': ' + t('said_queue_empty'); }],
+    [/^Discusión: no hay avisos QI, FP ni VI que archivar\.$/, function (t) { return t('said_talk_none'); }]
+  ];
+
+  // Wikitext links as their words.
+  function plain(text) {
+    return text.replace(/\[\[:?(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1');
+  }
+
+  // A line of the sweep, without its time and mark, as pieces: text, and { title } for a page of Commons.
+  function said(text, t) {
+    text = text.replace(/ \(ensayo\)/g, '');
+    var out = [];
+    var page = /^((?:File|Category|Commons|User(?: talk)?|Template):.+?): (.+)$/.exec(text);
+    if (page) {
+      out.push({ title: page[1] }, ': ');
+      text = page[2];
+    }
+    for (var i = 0; i < PHRASES.length; i++) {
+      var m = PHRASES[i][0].exec(text);
+      var words = m && PHRASES[i][1](t, m);
+      if (words) return out.concat(words);
+    }
+    return out.concat(text);
+  }
+
+  function pageUrl(title) {
+    return WIKI + 'wiki/' + encodeURIComponent(title.replace(/ /g, '_')).replace(/%2F/g, '/').replace(/%3A/g, ':');
+  }
+
+  function shortTitle(title) {
+    return title.replace(/^Commons:(?:Featured picture|Valued image) candidates\//, '').replace(/^File:/, '');
+  }
+
+  // A day's log as its runs, the last one first: { time, code, dry, running, lines: [{ icon, text }] }.
+  function runsOf(lines) {
+    var out = [];
+    var now = null;
+    lines.forEach(function (l) {
+      var m = /^\d{4}-\d\d-\d\d (\d\d:\d\d):\d\d (.+)$/.exec(l);
+      if (!m) return;
+      var end = /^exit (\d+)$/.exec(m[2]);
+      now = now || { time: '', code: null, dry: false, began: false, lines: [] };
+      if (end) {
+        now.time = m[1];
+        now.code = Number(end[1]);
+        out.unshift(now);
+        now = null;
+        return;
+      }
+      if (/^signed in as|^not signed in/.test(m[2])) {
+        now.began = true;
+        now.dry = /, dry run/.test(m[2]);
+        return;
+      }
+      var said_ = /^(✓|→|⚠|✗|ℹ|👁|=) (.+)$/.exec(m[2]);
+      if (said_) now.lines.push({ icon: said_[1], text: said_[2] });
+    });
+    // What is written after the last run: one still going, or only the day's plan.
+    if (now && now.began) out.unshift(now);
+    return out;
+  }
+
+  // The last minute of the day the run's time can fall on, as run.sh works it out: it leaves its
+  // attempts room before the day changes in UTC. `offset` is the router's, in minutes.
+  function latest(s, offset) {
+    var from = minutes(s.window_from);
+    var to = minutes(s.window_to);
+    var change = (Math.floor((from - offset) / 1440) + 1) * 1440 + offset;
+    return Math.max(from, Math.min(to, change - s.tries * 15 - 30));
+  }
+
+  function hhmm(n) {
+    var p = function (x) { return (x < 10 ? '0' : '') + x; };
+    return p(Math.floor(n / 60)) + ':' + p(n % 60);
+  }
+
+  // The next day after today (1 to 7) that it runs on: how many days ahead, and which.
+  function nextDay(days, today) {
+    for (var i = 1; i <= 7; i++) {
+      var d = (today - 1 + i) % 7 + 1;
+      if (days.indexOf(String(d)) !== -1) return { ahead: i, day: d };
+    }
+  }
 
   var CSS = [
     '.commonssweep .cs-card+.cs-card{margin-top:20px}',
@@ -63,11 +228,39 @@ module.exports = (function () {
     '.commonssweep .cs-acts{display:inline-flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:6px 12px}',
     '.commonssweep .cs-link{padding:0;border:0;background:none;color:var(--primary);font-size:14px;cursor:pointer}',
     '.commonssweep .cs-link:disabled{color:var(--text-weak);cursor:default}',
+    '.commonssweep a{display:inline;white-space:normal;color:var(--primary);text-decoration:none}',
+    '.commonssweep a:hover{text-decoration:underline}',
+    '.commonssweep .cs-look{padding:14px 15px 4px;font-size:14px;line-height:20px;color:var(--text-regular)}',
+    '.commonssweep .cs-look h4{margin:0 0 8px;font-size:14px;font-weight:600}',
+    '.commonssweep .cs-look li{display:flex;gap:10px;padding:5px 0}',
+    '.commonssweep .cs-look li>span:last-child,.commonssweep .cs-run .cs-line>span:last-child{flex:1;min-width:0;overflow-wrap:anywhere;word-break:break-word}',
+    '.commonssweep .cs-look li .cs-dot{flex:none;margin-top:6px}',
+    '.commonssweep .cs-look .cs-link{margin-top:6px}',
+    '.commonssweep .cs-part{display:inline-flex;align-items:center;gap:12px}',
+    '.commonssweep .cs-list>li.cs-until{min-height:0;padding:10px 15px}',
+    '.commonssweep .cs-list>li.cs-until>div:first-child{font-size:13px;text-align:left}',
+    '.commonssweep .cs-field{display:inline-flex;flex-direction:column;align-items:flex-end;gap:4px}',
+    '.commonssweep .cs-count{font-size:12px;line-height:16px;color:var(--text-weak)}',
+    '.commonssweep .cs-count.is-bad{color:var(--error)}',
+    '.commonssweep .cs-save{position:sticky;bottom:0;z-index:5;display:flex;justify-content:flex-end;align-items:center;gap:14px;margin-top:20px;' +
+      'padding:12px 20px;border-radius:5px;background-color:var(--background-card);box-shadow:0 -2px 12px rgba(0,0,0,.18);font-size:14px;color:var(--text-regular)}',
+    '.commonssweep .cs-save>span{flex:1}',
+    '.commonssweep .cs-save .gl-button,.commonssweep .cs-save button.gl-button{min-width:110px;height:36px}',
+    '.commonssweep .cs-run{margin-top:14px;border-radius:5px;background-color:var(--background-subtitle);padding:12px 14px;font-size:13px;line-height:20px;color:var(--text-regular);overflow-wrap:anywhere}',
+    '.commonssweep .cs-run h4{display:flex;justify-content:space-between;gap:10px;margin:0;font-size:14px;font-weight:600}',
+    '.commonssweep .cs-run h4+.cs-line{margin-top:6px}',
+    '.commonssweep .cs-dry{margin-top:10px;border-top:1px solid var(--divider)}',
+    '.commonssweep .cs-run .cs-line{display:flex;gap:8px}',
+    '.commonssweep .cs-run .cs-line>span:first-child{flex:none;width:16px;text-align:center}',
+    '.commonssweep .cs-run .is-bad>span:first-child,.commonssweep .cs-run .is-bad>span:last-child{color:var(--error)}',
+    '.commonssweep .cs-run .is-warn>span:first-child{color:var(--warning-hover)}',
+    '.commonssweep .cs-run .is-ok>span:first-child{color:var(--success)}',
+    '.commonssweep .cs-run .is-sum{font-weight:600}',
     '.commonssweep .cs-error{margin:16px 0 0;color:var(--error);font-size:14px}',
     '@media (max-width:537px){.commonssweep .cs-list>li{flex-wrap:wrap}.commonssweep .cs-list>li>div:last-child{flex-shrink:1;min-width:0}' +
       '.commonssweep .cs-list .cs-wide .el-select{width:240px}.commonssweep .cs-days{gap:4px}.commonssweep .cs-day{min-width:34px;padding:0 3px;font-size:12px}' +
-      '.commonssweep .cs-list>li:has(.cs-days)>div:first-child,.commonssweep .cs-list>li:has(.cs-wide)>div:first-child{flex-basis:100%}' +
-      '.commonssweep .cs-list>li:has(.cs-days)>div:last-child,.commonssweep .cs-list>li:has(.cs-wide)>div:last-child{margin-left:auto}}'
+      '.commonssweep .cs-list>li:has(.cs-days)>div:first-child,.commonssweep .cs-list>li:has(.cs-wide)>div:first-child,.commonssweep .cs-dry>li>div:first-child{flex-basis:100%}' +
+      '.commonssweep .cs-list>li:has(.cs-days)>div:last-child,.commonssweep .cs-list>li:has(.cs-wide)>div:last-child,.commonssweep .cs-dry>li>div:last-child{margin-left:auto}}'
   ];
 
   function addCss() {
@@ -114,10 +307,13 @@ module.exports = (function () {
 
   return {
     name: 'commonssweep',
+    // For its tests.
+    parts_: { said: said, runsOf: runsOf, latest: latest, nextDay: nextDay, pageUrl: pageUrl, hhmm: hhmm },
     data: function () {
       return { info: null, settings: null, error: '', saving: false, starting: false, logDate: '', log: null,
         account: { user: '', password: '' }, accountTouched: false, savingAccount: false, checking: false, check: null,
-        conn: typed(), open: '', busyConn: '', chats: [], connState: {} };
+        conn: typed(), open: '', busyConn: '', chats: [], connState: {},
+        shown: {}, allLook: false, details: false, queues: {} };
     },
     computed: {
       dirty: function () {
@@ -130,8 +326,17 @@ module.exports = (function () {
       addCss();
       this.load();
     },
+    // The day's log in full is read from its end, which is what is new.
+    updated: function () {
+      var el = this.$refs.raw;
+      if (el && this.scrolled !== this.log) {
+        this.scrolled = this.log;
+        el.scrollTop = el.scrollHeight;
+      }
+    },
     beforeDestroy: function () {
       this.alive = false;
+      clearTimeout(this.queueTimer);
       clearTimeout(this.timer);
     },
     methods: {
@@ -162,11 +367,13 @@ module.exports = (function () {
           if (!self.accountTouched) self.account.user = (r.account && r.account.user) || '';
           var dates = r.dates || [];
           if (!self.logDate || dates.indexOf(self.logDate) === -1) self.logDate = dates[0] || '';
+          self.lookUpQueues();
           // The log is read again each time: what was told is written after the run ends.
           if (self.logDate) self.loadLog();
           if (wasRunning && !r.running) {
             self.$message.closeAll();
-            var code = r.last && r.last.code;
+            var ended = r.last_dry || r.last;
+            var code = ended && ended.code;
             if (code === 0) self.$message.success(self.t('run_done'));
             else if (code === 2) self.$message.warning(self.t('run_done_errors'));
             else self.$message.error(self.t('run_failed'));
@@ -183,8 +390,9 @@ module.exports = (function () {
         var self = this;
         var d = self.logDate;
         if (!d) { self.log = null; return; }
-        self.call('log', { date: d }).then(function (r) {
-          if (self.alive && d === self.logDate) self.log = r;
+        var all = self.details;
+        self.call('log', { date: d, all: all }).then(function (r) {
+          if (self.alive && d === self.logDate && all === self.details && !same(r, self.log)) self.log = r;
         }).catch(function () {});
       },
       save: function () {
@@ -209,6 +417,60 @@ module.exports = (function () {
           self.saving = false;
         });
       },
+      // The queue a part takes from: the one typed, or its usual one.
+      queueName: function (key) {
+        var user = String((this.info.account && this.info.account.user) || '').split('@')[0] || 'Wilfredor';
+        return String(this.settings[key] || '').replace(/_/g, ' ').trim().replace(/^category\s*:\s*/i, '') || QUEUE_NAME[key] + user;
+      },
+      // How many files each queue has, asked of Commons by this browser and once for each name.
+      lookUpQueues: function () {
+        var self = this;
+        var names = Object.keys(QUEUE_NAME).map(function (k) { return self.queueName(k); }).filter(function (n, i, all) {
+          return self.queues[n] === undefined && all.indexOf(n) === i && !/[[\]{}|<>#]/.test(n);
+        });
+        if (!names.length) return;
+        names.forEach(function (n) { self.$set(self.queues, n, null); });
+        var forget = function () { names.forEach(function (n) { self.$delete(self.queues, n); }); };
+        window.fetch(WIKI + 'w/api.php?action=query&prop=categoryinfo&format=json&formatversion=2&origin=*&titles=' +
+          encodeURIComponent(names.map(function (n) { return 'Category:' + n; }).join('|')), { credentials: 'omit' })
+          .then(function (r) { return r.json(); }).then(function (r) {
+            if (!self.alive) return;
+            var as = {};
+            (r.query.normalized || []).forEach(function (x) { as[x.from] = x.to; });
+            var by = {};
+            r.query.pages.forEach(function (p) { by[p.title] = p; });
+            names.forEach(function (n) {
+              var p = by[as['Category:' + n] || 'Category:' + n];
+              if (!p) return;
+              var files = (p.categoryinfo && p.categoryinfo.files) || 0;
+              self.$set(self.queues, n, { files: files, missing: !!p.missing && !files });
+            });
+          }).catch(forget);
+      },
+      queueTyped: function () {
+        var self = this;
+        clearTimeout(self.queueTimer);
+        self.queueTimer = setTimeout(function () { if (self.alive) self.lookUpQueues(); }, 700);
+      },
+      toggleShown: function (key) {
+        this.$set(this.shown, key, !this.shown[key]);
+      },
+      discard: function () {
+        this.settings = form(this.info.settings);
+      },
+      start: function (args) {
+        var self = this;
+        self.starting = true;
+        self.call('run_now', args).then(function () {
+          self.$message.closeAll();
+          self.$message({ message: self.t('run_started'), iconClass: 'iconfont icon-loading', duration: 0 });
+          setTimeout(function () { self.starting = false; self.load(); }, 2000);
+        }).catch(function (e) {
+          self.starting = false;
+          self.$message.closeAll();
+          self.$message.error(self.t('start_error') + (e && e.err_msg ? ' (' + e.err_msg + ')' : ''));
+        });
+      },
       askRun: function () {
         var self = this;
         if (self.starting || (self.info && self.info.running)) return;
@@ -216,18 +478,7 @@ module.exports = (function () {
           showCancel: true,
           showClose: false,
           confirmText: self.t('run_btn'),
-          onConfirm: function () {
-            self.starting = true;
-            self.call('run_now').then(function () {
-              self.$message.closeAll();
-              self.$message({ message: self.t('run_started'), iconClass: 'iconfont icon-loading', duration: 0 });
-              setTimeout(function () { self.starting = false; self.load(); }, 2000);
-            }).catch(function (e) {
-              self.starting = false;
-              self.$message.closeAll();
-              self.$message.error(self.t('start_error') + (e && e.err_msg ? ' (' + e.err_msg + ')' : ''));
-            });
-          }
+          onConfirm: function () { self.start({}); }
         });
       },
       saveAccount: function () {
@@ -463,34 +714,72 @@ module.exports = (function () {
       else if (!anyPart) status = state('', t('no_parts'));
       else status = state('ok', saved.dry_run ? t('active_dry') : t('active'));
 
-      var todayText;
-      if (info.running) todayText = t('today_running');
-      else if (info.done) todayText = t('today_done');
-      else if (!saved.enabled) todayText = t('today_paused');
-      else if (info.day_off) todayText = t('today_day_off');
-      else if (info.tries >= saved.tries) todayText = t('today_gave_up', { n: saved.tries });
-      else if (info.planned) todayText = info.planned > info.now ? t('today_at', { time: self.clock(info.planned) }) :
+      var words = function (text) {
+        return said(text, t).map(function (x) {
+          return typeof x === 'string' ? x :
+            h('a', { attrs: { href: pageUrl(x.title), target: '_blank', rel: 'noopener noreferrer' } }, shortTitle(x.title));
+        });
+      };
+      var until = hhmm(latest(saved, info.utc_offset || 0));
+      var ahead = nextDay(saved.days || '1234567', (new Date(info.today + 'T12:00:00Z').getUTCDay() + 6) % 7 + 1);
+      var later = ahead ? t('next_between', {
+        day: ahead.ahead === 1 ? t('tomorrow') : t('day_' + ahead.day), from: saved.window_from, to: until
+      }) : '';
+      var nextText;
+      if (info.running) nextText = t('today_running');
+      else if (!saved.enabled) nextText = t('today_paused');
+      else if (info.done || info.day_off) nextText = later;
+      else if (info.tries >= saved.tries) nextText = t('today_gave_up', { n: saved.tries }) + ' ' + later;
+      else if (info.planned) nextText = info.planned > info.now ? t('today_at', { time: self.clock(info.planned) }) :
         (info.tries ? t('today_retry', { n: info.tries }) : t('today_soon'));
-      else todayText = t('today_unplanned');
+      else nextText = t('today_unplanned');
 
+      var endedAs = function (run) {
+        return state(run.code === 0 ? 'ok' : run.code === 2 ? 'wait' : 'bad',
+          t(run.code === 0 ? 'last_ok' : run.code === 2 ? 'last_errors' : 'last_failed') + ' · ' + run.time.slice(0, 16));
+      };
+      // An empty list arrives as an object from Lua.
+      var list = function (v) { return Array.isArray(v) ? v : []; };
+      var summary = function (run) {
+        var all = list(run && run.summary);
+        return all.length ? h('ul', { staticClass: 'cs-summary' }, all.map(function (l) { return h('li', words(l)); })) : null;
+      };
       var last = info.last;
-      var lastText = last ? t('last_at', { when: last.time.slice(0, 16) }) : t('never');
-      var lastTone = !last ? '' : last.code === 0 ? 'ok' : last.code === 2 ? 'wait' : 'bad';
-      var lastWord = !last ? '' : last.code === 0 ? t('last_ok') : last.code === 2 ? t('last_errors') : t('last_failed');
+      var dry = info.last_dry;
+      // What is to be looked at comes from the newest run that finished, dry or not: it only reads.
+      var seen = [dry, last].filter(function (r) { return r && r.code !== 1; })[0] || last || dry;
+      var look = seen ? list(seen.items) : [];
+      var shownLook = self.allLook ? look : look.slice(0, LOOK_FIRST);
+      var lookBlock = seen ? h('div', { staticClass: 'cs-look' }, [
+        h('h4', t('look_title') + (look.length ? ' (' + look.length + ')' : '')),
+        look.length ? h('ul', shownLook.map(function (l, i) {
+          var at = l.indexOf(' ');
+          var icon = l.slice(0, at);
+          return h('li', { key: i }, [
+            h('span', { staticClass: 'cs-dot', class: icon === '✗' ? 'is-bad' : icon === '⚠' ? 'is-wait' : '' }),
+            h('span', words(l.slice(at + 1)))
+          ]);
+        })) : h('span', { staticClass: 'cs-weak' }, t('look_none')),
+        look.length > LOOK_FIRST ? link(self.allLook ? t('show_less') : t('show_all', { n: look.length }), function () { self.allLook = !self.allLook; }) : null
+      ]) : null;
 
+      var cannot = info.running || self.starting || !info.credentials || !info.installed || !anyPart;
       var statusCard = card(t('status_title'), [
         desc([t('desc_1'), t('desc_2')]),
         h('ul', { staticClass: 'cs-list' }, [
           row(t('status_label'), status),
-          row(t('today_label'), h('span', todayText)),
-          row(t('last_label'), last ? h('span', [state(lastTone, lastWord + ' · ' + lastText)]) : h('span', { staticClass: 'cs-weak' }, lastText))
+          row(t('next_label'), h('span', nextText)),
+          row(t('last_label'), last ? endedAs(last) : h('span', { staticClass: 'cs-weak' }, t('never')))
         ]),
-        last && last.summary && last.summary.length ? h('ul', { staticClass: 'cs-summary' }, last.summary.map(function (l) { return h('li', l); })) : null,
+        summary(last),
+        lookBlock,
+        dry ? h('ul', { staticClass: 'cs-list cs-dry' }, [row(t('dry_last_label'), h('span', { staticClass: 'cs-part' }, [
+          endedAs(dry), summary(dry) ? link(self.shown.dry ? t('options_hide') : t('show'), function () { self.toggleShown('dry'); }) : null
+        ]), t('dry_last_tip'))]) : null,
+        self.shown.dry ? summary(dry) : null,
         h('div', { staticClass: 'cs-btns' }, [
-          h('gl-button', {
-            attrs: { type: 'primary', disabled: info.running || self.starting || !info.credentials || !info.installed || !anyPart },
-            on: { click: self.askRun }
-          }, info.running || self.starting ? t('running') : t('run_btn'))
+          h('gl-button', { attrs: { disabled: cannot }, on: { click: function () { self.start({ dry: true }); } } }, t('dry_btn')),
+          h('gl-button', { attrs: { type: 'primary', disabled: cannot }, on: { click: self.askRun } }, info.running || self.starting ? t('running') : t('run_btn'))
         ])
       ]);
 
@@ -526,24 +815,42 @@ module.exports = (function () {
       ]);
 
       // ---- Settings
-      var apply = function () {
-        return h('div', { staticClass: 'cs-btns' }, [
-          h('gl-button', { attrs: { type: 'primary', disabled: !self.dirty || self.saving }, on: { click: self.save } }, self.$t('core.apply'))
+      var queueField = function (key) {
+        var q = self.queues[self.queueName(key)];
+        return h('span', { staticClass: 'cs-field' }, [
+          h('el-input', {
+            staticClass: 'cs-input', attrs: { placeholder: self.queueName(key), maxlength: 200 },
+            model: { value: s[key], callback: function (v) { s[key] = v; self.queueTyped(); }, expression: key }
+          }),
+          q ? h('span', { staticClass: 'cs-count', class: q.missing ? 'is-bad' : '' }, q.missing ? t('queue_missing') : t('queue_count', { n: q.files })) : null
         ]);
       };
-      var userName = String(acc.user || '').split('@')[0] || 'Wilfredor';
+      // What a part is set to, in a few words, for its folded row.
+      var inShort = function (p) {
+        return OF_PART[p].map(function (f) {
+          if (f[1] === 'number') return t('n_a_run', { n: s[f[0]] });
+          if (f[1] === 'switch') return null;
+          var q = self.queues[self.queueName(f[0])];
+          return q ? (q.missing ? t('queue_missing') : t('in_queue', { n: q.files })) : null;
+        }).filter(Boolean).join(' · ');
+      };
       var partRows = [];
       PARTS.forEach(function (p) {
         var off = !s.enabled || (p === 'talk' && !s.parts.file);
-        partRows.push(row(t('part_' + p), sw(s.parts, p, off), t('part_' + p + '_tip'), true));
-        if (off || !s.parts[p]) return;
-        (OF_PART[p] || []).forEach(function (f) {
-          var control = f[1] === 'switch' ? sw(s, f[0]) :
-            f[1] === 'number' ? choice(s, f[0], f[2]) :
-              h('el-input', { staticClass: 'cs-input', attrs: { placeholder: f[2] + userName, maxlength: 200 }, model: model(s, f[0]) });
+        var more = OF_PART[p] && !off && s.parts[p];
+        var open = more && self.shown[p];
+        partRows.push(row(t('part_' + p), h('span', { staticClass: 'cs-part' }, [
+          more && !open ? h('span', { staticClass: 'cs-weak' }, inShort(p)) : null,
+          more ? link(open ? t('options_hide') : t('options_show'), function () { self.toggleShown(p); }) : null,
+          sw(s.parts, p, off)
+        ]), t('part_' + p + '_tip')));
+        if (!open) return;
+        OF_PART[p].forEach(function (f) {
+          var control = f[1] === 'switch' ? sw(s, f[0]) : f[1] === 'number' ? choice(s, f[0], f[2]) : queueField(f[0]);
           partRows.push(row(t(f[0]), control, f[1] === 'queue' ? t('queue_tip') : null, 'deep'));
         });
       });
+      var cut = latest(s, info.utc_offset || 0);
       var scheduleCard = card(t('schedule_title'), [
         h('ul', { staticClass: 'cs-list' }, [
           row(t('enabled_label'), sw(s, 'enabled'), t('enabled_tip')),
@@ -559,14 +866,17 @@ module.exports = (function () {
             h('span', t('window_and')),
             h('gl-time-pick', { model: model(s, 'window_to') })
           ]), t('window_tip')),
+          cut < minutes(s.window_to) && minutes(s.window_to) - minutes(s.window_from) >= 30 ?
+            h('li', { key: 'until', staticClass: 'cs-until' }, [h('div', { staticClass: 'cs-weak' }, t('window_until', { time: hhmm(cut) }))]) : null,
+          row(t('dry_label'), sw(s, 'dry_run'), t('dry_tip')),
+          h('li', { key: 'more' }, [h('div', [link(self.shown.schedule ? t('options_hide') : t('options_more'), function () { self.toggleShown('schedule'); })])])
+        ].concat(self.shown.schedule ? [
           row(t('tries_label'), choice(s, 'tries', TRIES), t('tries_tip')),
           row(t('pace_label'), choice(s, 'edits_per_minute', PACES, function (v) { return v ? t('pace_n', { n: v }) : t('pace_free'); }), t('pace_tip')),
-          row(t('log_days_label'), choice(s, 'log_days', LOG_DAYS, function (v) { return t('n_days', { n: v }); })),
-          row(t('dry_label'), sw(s, 'dry_run'), t('dry_tip'))
-        ]),
-        apply()
+          row(t('log_days_label'), choice(s, 'log_days', LOG_DAYS, function (v) { return t('n_days', { n: v }); }))
+        ] : []))
       ]);
-      var settingsCard = card(t('parts_label'), [h('ul', { staticClass: 'cs-list' }, partRows), apply()]);
+      var settingsCard = card(t('parts_label'), [h('ul', { staticClass: 'cs-list' }, partRows)]);
 
       // ---- Connections
       var con = info.connections || {};
@@ -647,19 +957,41 @@ module.exports = (function () {
       // ---- Log
       var dates = info.dates || [];
       var logLines = self.log && self.log.date === self.logDate ? self.log.lines : [];
+      var TONES = { '✗': 'is-bad', '⚠': 'is-warn', '✓': 'is-ok', '=': 'is-sum' };
+      var cutLine = self.log && self.log.cut ? h('div', { staticClass: 'cs-weak' }, t('log_cut')) : null;
+      var runBlock = function (run, i) {
+        var head = run.code === null ? state('wait', t('running')) : state(run.code === 0 ? 'ok' : run.code === 2 ? 'wait' : 'bad',
+          run.time + ' · ' + (run.dry ? t('dry_label') + ' · ' : '') + t(run.code === 0 ? 'last_ok' : run.code === 2 ? 'last_errors' : 'last_failed'));
+        // Only the last one is open until it is asked for; the key counts from the day's first run.
+        var key = 'run-' + self.logDate + '-' + (runs.length - i);
+        var open = self.shown[key] === undefined ? i === 0 : self.shown[key];
+        return h('div', { key: key, staticClass: 'cs-run' }, [h('h4', [
+          head, run.lines.length ? link(open ? t('options_hide') : t('show'), function () { self.$set(self.shown, key, !open); }) : null
+        ])].concat(!open ? [] : run.lines.map(function (l) {
+          return h('div', { staticClass: 'cs-line', class: TONES[l.icon] || '' }, [h('span', l.icon === '=' ? '' : l.icon), h('span', words(l.text))]);
+        })));
+      };
+      var runs = self.details ? [] : runsOf(list(logLines));
       var logCard = card(t('log_title'), [
         h('ul', { staticClass: 'cs-list' }, [
           row(t('log_day'), dates.length ? h('el-select', {
             attrs: { 'popper-class': 'main-select', placeholder: ' ' },
             model: { value: self.logDate, callback: function (v) { self.logDate = v; self.log = null; self.loadLog(); }, expression: 'logDate' }
-          }, dates.map(function (d) { return h('el-option', { key: d, attrs: { value: d, label: d } }); })) : h('span', { staticClass: 'cs-weak' }, t('no_logs')))
-        ]),
-        dates.length ? h('div', { staticClass: 'cs-log' }, (self.log && self.log.cut ? [h('div', { staticClass: 'is-warn' }, t('log_cut'))] : [])
-          .concat(logLines.map(function (l) {
-            var tone = /\s✗\s/.test(l) ? 'is-bad' : /\s⚠\s/.test(l) ? 'is-warn' : /\s✓\s/.test(l) ? 'is-ok' : '';
-            return h('div', { class: tone }, l);
-          }))) : null
-      ]);
+          }, dates.map(function (d) { return h('el-option', { key: d, attrs: { value: d, label: d } }); })) : h('span', { staticClass: 'cs-weak' }, t('no_logs'))),
+          dates.length ? row(t('log_details'), h('gl-switch', { attrs: { size: 'small' }, model: {
+            value: self.details, callback: function (v) { self.details = v; self.log = null; self.loadLog(); }, expression: 'details'
+          } }), t('log_details_tip')) : null
+        ])
+      ].concat(!self.log ? [] : self.details ? [h('div', { ref: 'raw', staticClass: 'cs-log' }, [cutLine].concat(list(logLines).map(function (l) {
+        var tone = /\s✗\s/.test(l) ? 'is-bad' : /\s⚠\s/.test(l) ? 'is-warn' : /\s✓\s/.test(l) ? 'is-ok' : '';
+        return h('div', { class: tone }, l);
+      })))] : runs.length ? runs.map(runBlock).concat(cutLine) : [h('p', { staticClass: 'cs-weak' }, t('log_no_runs'))]));
+
+      var saveBar = self.dirty ? h('div', { key: 'save', staticClass: 'cs-save' }, [
+        h('span', t('unsaved')),
+        link(t('discard'), self.discard, self.saving),
+        h('gl-button', { attrs: { type: 'primary', disabled: self.saving }, on: { click: self.save } }, self.$t('core.apply'))
+      ]) : null;
 
       return h('div', { staticClass: 'commonssweep' }, [
         h('gl-title', { attrs: { title: self.$t('menu_commonssweep') } }),
@@ -669,7 +1001,8 @@ module.exports = (function () {
         settingsCard,
         connectionsCard,
         accountCard,
-        logCard
+        logCard,
+        saveBar
       ]);
     }
   };
