@@ -231,7 +231,7 @@ USAGE = """Deploy the Commons user scripts.
     python3 tools/upload_fpc_scripts.py "<edit summary>" <target> [<target> ...]
 
 Targets: voter, nominator, archiver, sweep, batch, exif, loader, listfiles,
-subcat, coords, social, webamp, filer, licence, review
+subcat, coords, social, webamp, filer, licence, review, replies
 
 The first argument becomes the EDIT SUMMARY on Commons, so a flag typed there
 ends up in the page history. Passing something that looks like a flag stops the
@@ -313,6 +313,11 @@ def main():
     if "subcat" in targets:
         print(upload(c, "commons-subcat-overlap.js",
                      "User:Wilfredor/commons-subcat-overlap.js", summary))
+    # The answers to what you wrote, found by reading the pages instead of
+    # waiting for the bell. Reads only.
+    if "replies" in targets:
+        print(upload(c, "commons-replies.js",
+                     "User:Wilfredor/commons-replies.js", summary))
     # One source, two pages. They only ever differed in the category sort key,
     # and keeping two copies by hand is how they drift.
     if "webamp" in targets:
