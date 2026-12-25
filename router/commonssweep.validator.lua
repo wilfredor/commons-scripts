@@ -6,7 +6,10 @@ return {
     set = {
         qi_queue = '^[^%c]-$',
         vi_queue = '^[^%c]-$',
-        fp_queue = '^[^%c]-$'
+        fp_queue = '^[^%c]-$',
+        file_qi = '^[^%c]-$',
+        file_vi = '^[^%c]-$',
+        file_fp = '^[^%c]-$'
     },
     set_credentials = {
         user = '^[%w%. %-_@]-$',

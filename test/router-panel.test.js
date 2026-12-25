@@ -135,4 +135,16 @@ en = texts( 'es' );
 assert.strictEqual( flat( 'FPC: 1 cerrada, 0 confirmadas, 2 archivadas (ensayo).' ), 'FPC: 1 cerrada, 0 confirmadas, 2 archivadas.' );
 assert.strictEqual( flat( 'Category:C: categoría que no existe, en 1 foto (File:S.tif)' ), '<Category:C>: no existe, en fotos tuyas: 1: <File:S.tif>' );
 
+// Every category field can hold any name Commons allows: the panel refuses accents and brackets in
+// a setting that the validator does not list, and with it the whole save.
+var fs = require( 'fs' ),
+	path = require( 'path' ),
+	router = path.join( __dirname, '..', 'router' ),
+	fields = /local CATEGORIES = \{([^}]*)\}/.exec( fs.readFileSync( path.join( router, 'commonssweep.lua' ), 'utf8' ) )[ 1 ].match( /\w+/g ),
+	validator = fs.readFileSync( path.join( router, 'commonssweep.validator.lua' ), 'utf8' );
+assert.strictEqual( fields.length, 6 );
+fields.forEach( function ( k ) {
+	assert.ok( new RegExp( '\\b' + k + '\\s*=\\s*.\\^\\[\\^%c\\]-\\$' ).test( validator ), k + ' is not in the validator' );
+} );
+
 console.log( 'router-panel tests passed' );

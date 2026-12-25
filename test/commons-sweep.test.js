@@ -1449,7 +1449,7 @@ tLater( 'your promoted pictures go where the options say, and nowhere when it is
 				}
 				return { query: { pages: [ { title: 'User talk:' + USER, revisions: [ { revid: 1, timestamp: '2026-12-24T00:00:00Z',
 					slots: { main: { content: talk } } } ] } ] }, curtimestamp: '2026-12-24T00:00:00Z' };
-			}, [] ) }, null, null, { parts: [ 'file' ], dryRun: true, filer: filer, options: { categories: categories } } );
+			}, [] ) }, null, null, { parts: [ 'file', 'talk' ], dryRun: true, filer: filer, options: { categories: categories } } );
 		};
 	return run( { qi: 'Category:mine' } ).then( function () {
 		assert.deepStrictEqual( [ asked, filed ], [ [ 'Category:mine' ], [ 'Mine' ] ] );
@@ -1460,6 +1460,7 @@ tLater( 'your promoted pictures go where the options say, and nowhere when it is
 		return run( { qi: 'mine' } );
 	} ).then( function ( out ) {
 		assert.strictEqual( filed.length, 2, 'the usual one does not take its place' );
+		assert.deepStrictEqual( out.lines, [ 'Discusión: 0 avisos QI y 0 avisos FP por archivar (ensayo).' ], 'its notice is not archived' );
 		assert.ok( out.ui.lines.some( function ( l ) {
 			return /QI: la categoría elegida no existe \(Category:Mine\); 1 aviso se queda/.test( l );
 		} ), out.ui.lines.join( '\n' ) );
