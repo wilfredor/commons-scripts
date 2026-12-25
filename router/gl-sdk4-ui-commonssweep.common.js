@@ -50,20 +50,24 @@ module.exports = (function () {
     '.commonssweep .cs-weak{color:var(--text-weak);font-size:13px}',
     '.commonssweep .cs-input{width:280px}',
     '.commonssweep .cs-list>li.is-deep>div:first-child{padding-left:36px;font-size:13px}',
-    '.commonssweep .cs-list .cs-narrow .el-select{width:130px}',
+    '.commonssweep .cs-list .cs-narrow .el-select{width:170px}',
+    '.commonssweep .cs-list .cs-wide .el-select{width:280px}',
     '.commonssweep .cs-days{display:inline-flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}',
-    '.commonssweep .cs-day{min-width:42px;height:30px;padding:0 6px;border:1px solid var(--divider);border-radius:5px;background:none;color:var(--text-weak);font-size:13px;cursor:pointer}',
+    '.commonssweep .cs-day{min-width:42px;height:30px;padding:0 6px;border:1px solid #b9bfcc;border-radius:5px;background:none;color:#868d9d;font-size:13px;cursor:pointer}',
     '.commonssweep .cs-day.is-on{border-color:var(--primary);color:var(--primary);font-weight:600}',
     '.commonssweep .cs-list>li.cs-setup{display:block;padding:0}',
     '.commonssweep .cs-list>li.cs-setup>.cs-conn{display:block;padding:12px 15px 16px 31px;text-align:left;font-size:13px;line-height:20px;color:var(--text-regular)}',
     '.commonssweep .cs-conn ol{margin:0 0 10px;padding-left:18px}',
     '.commonssweep .cs-conn ol li{list-style:decimal;display:list-item;min-height:0;padding:0;border:0}',
     '.commonssweep .cs-conn .cs-fields{display:flex;flex-wrap:wrap;align-items:center;gap:10px}',
-    '.commonssweep .cs-acts{display:inline-flex;align-items:center;gap:12px}',
+    '.commonssweep .cs-acts{display:inline-flex;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:6px 12px}',
     '.commonssweep .cs-link{padding:0;border:0;background:none;color:var(--primary);font-size:14px;cursor:pointer}',
     '.commonssweep .cs-link:disabled{color:var(--text-weak);cursor:default}',
     '.commonssweep .cs-error{margin:16px 0 0;color:var(--error);font-size:14px}',
-    '@media (max-width:537px){.commonssweep .cs-list>li{flex-wrap:wrap}.commonssweep .cs-list>li>div:last-child{flex-shrink:1;min-width:0}}'
+    '@media (max-width:537px){.commonssweep .cs-list>li{flex-wrap:wrap}.commonssweep .cs-list>li>div:last-child{flex-shrink:1;min-width:0}' +
+      '.commonssweep .cs-list .cs-wide .el-select{width:240px}.commonssweep .cs-days{gap:4px}.commonssweep .cs-day{min-width:34px;padding:0 3px;font-size:12px}' +
+      '.commonssweep .cs-list>li:has(.cs-days)>div:first-child,.commonssweep .cs-list>li:has(.cs-wide)>div:first-child{flex-basis:100%}' +
+      '.commonssweep .cs-list>li:has(.cs-days)>div:last-child,.commonssweep .cs-list>li:has(.cs-wide)>div:last-child{margin-left:auto}}'
   ];
 
   function addCss() {
@@ -632,11 +636,11 @@ module.exports = (function () {
       var connectionsCard = info.connections ? card(t('conn_title'), [
         desc([t('conn_desc')]),
         h('ul', { staticClass: 'cs-list' }, [
-          row(t('when_label'), h('el-select', { attrs: { 'popper-class': 'main-select' }, model: {
+          row(t('when_label'), h('span', { staticClass: 'cs-wide' }, [h('el-select', { attrs: { 'popper-class': 'main-select' }, model: {
             value: con.when, callback: self.setWhen, expression: 'when'
           } }, ['always', 'attention', 'errors'].map(function (w) {
             return h('el-option', { key: w, attrs: { value: w, label: t('when_' + w) } });
-          })), t('when_tip'))
+          }))]), t('when_tip'))
         ].concat(connRows))
       ]) : null;
 
