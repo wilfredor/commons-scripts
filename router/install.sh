@@ -2,7 +2,7 @@
 # Installs or updates the Commons Sweep page and the daily run on the GL.iNet router.
 # Runs on a computer with ssh access to it:  router/install.sh [root@192.168.8.1]
 # What it replaces is copied to /root/backup-<date>-commonssweep/ on the router. The settings
-# (/etc/config/commonssweep) and the credentials are never overwritten.
+# (/etc/config/commonssweep), the credentials and the connections are never overwritten.
 set -euo pipefail
 ROUTER=${1:-root@192.168.8.1}
 HERE=$(cd "$(dirname "$0")" && pwd)
@@ -19,6 +19,7 @@ mkdir -p "$STAGE/usr/share/gl-validator.d"
 cp "$HERE/commonssweep.validator.lua" "$STAGE/usr/share/gl-validator.d/commonssweep.lua"
 cp "$HERE"/i18n/*.json "$STAGE/www/i18n/"
 cp "$REPO/tools/sweep-headless.js" "$STAGE/root/commons-sweep/sweep-headless.js"
+cp "$REPO/tools/sweep-notify.js" "$STAGE/root/commons-sweep/sweep-notify.js"
 cp "$REPO/tools/sweep-daily.sh" "$STAGE/root/commons-sweep/run.sh"
 printf "config main 'main'\n\toption enabled '1'\n\toption window_from '06:00'\n\toption window_to '21:00'\n\toption dry_run '0'\n" \
 	> "$STAGE/etc/config/commonssweep"

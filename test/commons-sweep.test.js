@@ -1361,6 +1361,71 @@ tLater( 'a part given up can write no more', function () {
 	} );
 } );
 
+tLater( 'the options: fewer nominations, another queue, never more than Commons allows', function () {
+	var asked = [], cats = [], w = { api: api( function ( q ) {
+			if ( q.list === 'categorymembers' ) {
+				cats.push( q.cmtitle );
+				return { query: { categorymembers: [ { title: 'File:A.jpg' } ] } };
+			}
+			return { query: { pages: [] } };
+		}, [] ) },
+		nominator = {
+			dailyCap: 5,
+			nominateQueue: function ( titles, a, o ) {
+				asked.push( o.max );
+				return Promise.resolve( { done: [], picked: [], refused: [], used: 0, left: 0 } );
+			},
+			nominateVicQueue: function ( titles, a, o ) {
+				asked.push( o.max );
+				return Promise.resolve( { done: [], picked: [], refused: [], scopes: {} } );
+			}
+		};
+	return sweep( w, null, nominator, { parts: [ 'qi', 'vi' ], options: { qiMax: 2, viMax: 1,
+		queues: { qi: 'Category:Mis_próximas QI (2026)', vi: '' } } } ).then( function () {
+		assert.deepStrictEqual( asked, [ 2, 1 ] );
+		assert.deepStrictEqual( cats, [ 'Category:Mis próximas QI (2026)', VI_QUEUE ] );
+		asked.length = 0;
+		return sweep( w, null, nominator, { parts: [ 'qi' ], options: { qiMax: 40 } } );
+	} ).then( function () {
+		assert.deepStrictEqual( asked, [ undefined ] );
+	} );
+} );
+
+tLater( 'the FP queue takes out as many as the option says, five without it', function () {
+	var titles = [], n;
+	for ( n = 1; n <= 9; n++ ) {
+		titles.push( 'File:F' + n + '.jpg' );
+	}
+	function lines( options ) {
+		return sweep( { api: api( function ( q ) {
+			return q.list ? { query: { categorymembers: titles.map( function ( x ) {
+				return { title: x };
+			} ) } } : { query: { pages: titles.map( function ( x ) {
+				return pageWith( x, '{{Assessments|featured=1}}' );
+			} ) } };
+		}, [] ) }, null, null, { parts: [ 'queue' ], dryRun: true, options: options } ).then( function ( out ) {
+			return out.lines;
+		} );
+	}
+	return Promise.all( [ lines(), lines( { queueMax: 7 } ) ] ).then( function ( got ) {
+		assert.deepStrictEqual( got, [ [ 'Cola FP: 5 saldrían (ensayo).' ], [ 'Cola FP: 7 saldrían (ensayo).' ] ] );
+	} );
+} );
+
+tLater( 'the report leaves out what is turned off', function () {
+	return sweep( { api: api( function () {
+		return new Error( 'down' );
+	}, [] ) }, null, { freeFpcSlots: function () {
+		return Promise.resolve( 2 );
+	} }, { parts: [ 'report' ], options: { report: { qi: false, vi: false, uploads: false },
+		queues: { fp: 'Mine' } } } ).then( function ( out ) {
+		assert.deepStrictEqual( out.lines, [ 'Informe: 1 cosa para mirar.' ] );
+		assert.ok( out.ui.lines.some( function ( l ) {
+			return /Category:Mine/.test( l );
+		} ) );
+	} );
+} );
+
 /* ---------------------------------------------------------------- summary */
 
 queued.reduce( function ( chain, test ) {

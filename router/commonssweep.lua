@@ -2,9 +2,12 @@
 -- The daily run of commons-sweep on this router: whether it is on, which of its parts run, the
 -- window its random time falls in, a dry run, a button to run it now, and its log.
 -- The settings live in /etc/config/commonssweep, which /root/commons-sweep/run.sh reads.
+-- What a run tells and to whom is in the file "connections" next to them, written here too and read
+-- by sweep-notify.js. Tokens and the webhook's address never reach the page, only that they are there.
 -- The credentials file is never read here beyond whether it is there: no password reaches the page.
 -- /rpc only calls this module with an admin session.
 local uci = require "uci"
+local cjson = require "cjson"
 
 local DIR = rawget(_G, "COMMONS_SWEEP_DIR") or "/root/commons-sweep"
 local RUN = rawget(_G, "COMMONS_SWEEP_RUN") or os.execute
@@ -15,6 +18,14 @@ local PARTS = { "fpc", "qi", "vi", "file", "queue", "talk", "sdc", "report" }
 -- Off until it is turned on, as in run.sh.
 local OFF = { sdc = true }
 local LOG_LINES = 200
+-- Whole numbers: default, least and most, as in run.sh. The QI and VI ones are Commons' own caps.
+local NUMBERS = {
+    qi_max = { 5, 1, 5 }, vi_max = { 2, 1, 2 }, queue_max = { 5, 1, 50 }, sdc_max = { 10, 1, 50 },
+    edits_per_minute = { 0, 0, 60 }, tries = { 4, 1, 8 }, log_days = { 30, 7, 365 }
+}
+local QUEUES = { "qi_queue", "vi_queue", "fp_queue" }
+local REPORT = { "report_qi", "report_vi", "report_fp", "report_uploads" }
+local WHEN = { always = true, attention = true, errors = true }
 
 local function exists(path)
     local f = io.open(path, "r")
@@ -132,6 +143,34 @@ local function last_run(dates)
     end
 end
 
+local function number(c, key)
+    local n = NUMBERS[key]
+    -- uci gives two values, and tonumber would take the second as its base.
+    local raw = c:get(CONFIG, "main", key)
+    local v = tonumber(raw or "")
+    if v and v % 1 == 0 and v >= n[2] and v <= n[3] then return v end
+    return n[1]
+end
+
+-- The days it runs on, 1 for Monday to 7 for Sunday, in order and once each.
+local function days(v)
+    if type(v) ~= "string" or not v:match("^[1-7]+$") then return nil end
+    local out = ""
+    for d = 1, 7 do
+        if v:find(tostring(d), 1, true) then out = out .. d end
+    end
+    return out
+end
+
+-- A category's name as typed: with or without the namespace, never with what a title cannot have.
+local function category(v)
+    if type(v) ~= "string" then return nil end
+    v = v:gsub("_", " "):match("^%s*(.-)%s*$")
+    v = v:gsub("^[Cc]ategory%s*:%s*", "")
+    if #v > 200 or v:find("[%c%[%]{}|<>#]") then return nil end
+    return v
+end
+
 local function settings(c)
     local out = {
         enabled = flag(c, "enabled", true),
@@ -141,6 +180,10 @@ local function settings(c)
         parts = {}
     }
     for _, p in ipairs(PARTS) do out.parts[p] = flag(c, p, not OFF[p]) end
+    out.days = days(c:get(CONFIG, "main", "days")) or "1234567"
+    for k in pairs(NUMBERS) do out[k] = number(c, k) end
+    for _, k in ipairs(QUEUES) do out[k] = c:get(CONFIG, "main", k) or "" end
+    for _, k in ipairs(REPORT) do out[k] = flag(c, k, true) end
     return out
 end
 
@@ -169,6 +212,73 @@ local function bot_password(v)
     if v:match("^[%w]+$") and #v >= 8 and #v <= 128 then return v end
 end
 
+-- A file only root reads, written whole and renamed.
+local function write_private(path, text)
+    local tmp = path .. ".panel"
+    os.execute("umask 077; : > '" .. tmp .. "'")
+    local f = io.open(tmp, "w")
+    if not f then return false end
+    local ok = f:write(text)
+    local closed = f:close()
+    if ok and closed then
+        os.execute("chmod 600 '" .. tmp .. "'")
+        if os.rename(tmp, path) then return true end
+    end
+    os.remove(tmp)
+    return false
+end
+
+local function connections()
+    local ok, t = pcall(cjson.decode, read(DIR .. "/connections") or "{}")
+    if not ok or type(t) ~= "table" then t = {} end
+    for _, k in ipairs({ "telegram", "ntfy", "webhook" }) do
+        if type(t[k]) ~= "table" then t[k] = nil end
+    end
+    if not WHEN[t.when] then t.when = "attention" end
+    return t
+end
+
+local function filled(v)
+    return type(v) == "string" and v ~= ""
+end
+
+-- The connections as the page may see them. The ntfy topic is shown: it is what the phone is
+-- subscribed to by hand.
+local function connections_shown()
+    local t = connections()
+    local tg, nt, wh = t.telegram or {}, t.ntfy or {}, t.webhook or {}
+    return {
+        when = t.when,
+        telegram = { on = tg.on == true, has_token = filled(tg.token), chat = tg.chat or "", chat_name = tg.chat_name or "" },
+        ntfy = { on = nt.on == true, server = nt.server or "", topic = nt.topic or "", has_token = filled(nt.token) },
+        webhook = { on = wh.on == true, has_url = filled(wh.url), host = filled(wh.url) and wh.url:match("^%a+://([^/?#@]+)") or "" }
+    }
+end
+
+-- https anywhere, http only inside the home network (as sweep-notify.js, which checks it again).
+local function web_address(v)
+    if type(v) ~= "string" or #v > 500 or v:find("[%c%s\"'<>\\]") then return nil end
+    local scheme, host = v:match("^(https?)://([%w%.%-]+)")
+    if not scheme or not v:match("^https?://[%w%.%-]+:?%d*[/?]?") or v:match("^https?://[^/?#]*@") then return nil end
+    if scheme == "https" then return v end
+    local b = tonumber(host:match("^172%.(%d+)%.") or "")
+    if host:match("^[%d%.]+$") and (host:match("^192%.168%.") or host:match("^10%.") or host:match("^127%.") or
+        (b and b >= 16 and b <= 31)) or host == "localhost" or host:match("%.lan$") or host:match("%.local$") or host:match("%.home%.arpa$") then
+        return v
+    end
+end
+
+local function notify(what)
+    local p = io.popen("timeout 40 node " .. DIR .. "/sweep-notify.js --connections " .. DIR .. "/connections " ..
+        what .. " 2>&1")
+    if not p then return fail("could not start the check") end
+    local out = p:read("*a") or ""
+    p:close()
+    local ok, t = pcall(cjson.decode, out:match("({.*})") or "")
+    if not ok or type(t) ~= "table" then return { ok = false, reason = "no answer" } end
+    return t
+end
+
 local M = {}
 
 function M.get()
@@ -193,6 +303,8 @@ function M.get()
         done = (read(DIR .. "/state.done") or ""):match("^(%S+)") == today(),
         last_done = (read(DIR .. "/state.done") or ""):match("^(%S+)"),
         tries = tries(),
+        day_off = not settings(c).days:find(tostring((os.date("*t").wday + 5) % 7 + 1), 1, true),
+        connections = connections_shown(),
         running = running(),
         last = last_run(dates),
         dates = dates
@@ -216,6 +328,31 @@ function M.set(args)
                 if type(v) ~= "boolean" then return fail("bad value: " .. p) end
                 c:set(CONFIG, "main", p, v and "1" or "0")
             end
+        end
+    end
+    for _, k in ipairs(REPORT) do
+        if args[k] ~= nil then
+            if type(args[k]) ~= "boolean" then return fail("bad value: " .. k) end
+            c:set(CONFIG, "main", k, args[k] and "1" or "0")
+        end
+    end
+    for k, n in pairs(NUMBERS) do
+        local v = args[k]
+        if v ~= nil then
+            if type(v) ~= "number" or v % 1 ~= 0 or v < n[2] or v > n[3] then return fail("bad value: " .. k) end
+            c:set(CONFIG, "main", k, string.format("%d", v))
+        end
+    end
+    if args.days ~= nil then
+        local d = days(args.days)
+        if not d then return fail("bad value: days") end
+        c:set(CONFIG, "main", "days", d)
+    end
+    for _, k in ipairs(QUEUES) do
+        if args[k] ~= nil then
+            local v = category(args[k])
+            if not v then return fail("bad value: " .. k) end
+            if v == "" then c:delete(CONFIG, "main", k) else c:set(CONFIG, "main", k, v) end
         end
     end
     local from = args.window_from ~= nil and hhmm(args.window_from)
@@ -261,20 +398,7 @@ function M.set_credentials(args)
         password = bot_password(args.password)
         if not password then return fail("the password must be 8 to 128 letters and digits") end
     end
-    local path = DIR .. "/credentials"
-    local tmp = path .. ".panel"
-    os.execute("umask 077; : > '" .. tmp .. "'")
-    local f = io.open(tmp, "w")
-    if not f then return fail("could not save the credentials") end
-    local ok = f:write("COMMONS_USER=" .. user .. "\nCOMMONS_PASSWORD=" .. password .. "\n")
-    local closed = f:close()
-    if not (ok and closed) then
-        os.remove(tmp)
-        return fail("could not save the credentials")
-    end
-    os.execute("chmod 600 '" .. tmp .. "'")
-    if not os.rename(tmp, path) then
-        os.remove(tmp)
+    if not write_private(DIR .. "/credentials", "COMMONS_USER=" .. user .. "\nCOMMONS_PASSWORD=" .. password .. "\n") then
         return fail("could not save the credentials")
     end
     return { saved = true, user = user }
@@ -292,6 +416,85 @@ function M.check_credentials()
     if who then return { ok = true, user = who } end
     local why = out:match("stopped: ([^\n]+)") or out:match("([^\n]+)%s*$") or "no answer"
     return { ok = false, reason = why }
+end
+
+-- One connection as typed, or when a run is told. A secret left out keeps the one saved; "forget"
+-- deletes the connection whole.
+function M.set_connection(args)
+    if type(args) ~= "table" then return fail("bad arguments") end
+    local t = connections()
+    if args.when ~= nil then
+        if not WHEN[args.when] then return fail("bad value: when") end
+        t.when = args.when
+    end
+    local name = args.name
+    if name ~= nil then
+        if name ~= "telegram" and name ~= "ntfy" and name ~= "webhook" then return fail("bad value: name") end
+        if args.on ~= nil and type(args.on) ~= "boolean" then return fail("bad value: on") end
+        local e = t[name] or {}
+        if args.on ~= nil then e.on = args.on end
+        if name == "telegram" then
+            if filled(args.token) then
+                if #args.token > 100 or not args.token:match("^%d+:[%w_%-]+$") or #args.token < 24 then
+                    return fail("that is not a bot token")
+                end
+                -- Another bot does not know the chat of the one before.
+                if args.token ~= e.token then e.chat, e.chat_name, e.on = nil, nil, false end
+                e.token = args.token
+            end
+            if args.chat ~= nil then
+                if type(args.chat) ~= "string" or #args.chat > 64 or
+                    not (args.chat == "" or args.chat:match("^%-?%d+$") or args.chat:match("^@[%w_]+$")) then
+                    return fail("bad value: chat")
+                end
+                e.chat = args.chat
+                e.chat_name = type(args.chat_name) == "string" and args.chat_name:gsub("%c", ""):sub(1, 240) or nil
+            end
+            if e.on and not (filled(e.token) and filled(e.chat)) then return fail("it needs a token and a chat") end
+        elseif name == "ntfy" then
+            if args.server ~= nil then
+                if args.server ~= "" and not web_address(args.server) then return fail("bad value: server") end
+                -- A token is for its server only.
+                if args.server ~= (e.server or "") then e.token = nil end
+                e.server = args.server
+            end
+            if args.topic ~= nil then
+                if type(args.topic) ~= "string" or #args.topic > 64 or args.topic:find("[^%w_%-]") then
+                    return fail("bad value: topic")
+                end
+                e.topic = args.topic
+            end
+            if filled(args.token) then
+                if #args.token > 200 or not args.token:match("^[%w_%-%.]+$") then return fail("bad value: token") end
+                e.token = args.token
+            end
+            if e.on and not filled(e.topic) then return fail("it needs a topic") end
+        else
+            if filled(args.url) then
+                if not web_address(args.url) then
+                    return fail("the address must be https, or http inside the home network")
+                end
+                e.url = args.url
+            end
+            if e.on and not filled(e.url) then return fail("it needs an address") end
+        end
+        t[name] = e
+        if args.forget == true then t[name] = nil end
+    end
+    if not write_private(DIR .. "/connections", cjson.encode(t)) then return fail("could not save the connection") end
+    return { saved = true, connections = connections_shown() }
+end
+
+-- "Test": sends one message there, whether it is on or not.
+function M.check_connection(args)
+    local name = type(args) == "table" and args.name
+    if name ~= "telegram" and name ~= "ntfy" and name ~= "webhook" then return fail("bad value: name") end
+    return notify("--test " .. name)
+end
+
+-- Who has written to the Telegram bot lately, for the page to offer as its chat.
+function M.check_telegram_chats()
+    return notify("--telegram-chats")
 end
 
 -- One day's log, its last lines.

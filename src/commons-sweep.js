@@ -98,6 +98,8 @@
 	// Edits of one run in the parts whose backlog is long or whose queue is.
 	var QUEUE_CAP = 5;
 	var SDC_CAP = 10;
+	// The most an option can raise those two to.
+	var CAP_LIMIT = 50;
 	var SDC_PAUSE_MS = 5000;
 	// "Commons quality assessment" (P6731) of each kind of promotion.
 	var ASSESSMENT = { qi: 'Q63348069', fp: 'Q63348049', vi: 'Q63348040' };
@@ -128,6 +130,21 @@
 
 	function fpQueueCategory( user ) {
 		return 'Category:Next FP Nominations by ' + user;
+	}
+
+	/**
+	 * The category a kind is nominated from: the one named in the options,
+	 * or "Next QI Nominations by <you>" and its like.
+	 */
+	function queueOf( d, kind ) {
+		var named = ( d.options.queues || {} )[ kind ];
+		return named ? 'Category:' + String( named ).replace( /^\s*Category\s*:\s*/i, '' ).replace( /_/g, ' ' ).trim() :
+			{ qi: queueCategory, vi: viQueueCategory, fp: fpQueueCategory }[ kind ]( d.user );
+	}
+
+	/** `n` when it is a number, `most` at the most; without one, `usual`. */
+	function capped( n, most, usual ) {
+		return typeof n === 'number' && n >= 0 ? Math.min( n, most ) : usual === undefined ? most : usual;
 	}
 
 	function archivePages( user ) {
@@ -775,7 +792,7 @@
 	 */
 	function qiPart( d ) {
 		var ui = d.ui,
-			category = queueCategory( d.user ),
+			category = queueOf( d, 'qi' ),
 			nominated = [],
 			refused = [],
 			remaining = null,
@@ -785,7 +802,10 @@
 		}
 		at( 0, 'Esperando a commons-nominator.js…' );
 		return d.nominator().then( function ( nominator ) {
-			var cap = nominator.dailyCap || 5;
+			// The day's five are Commons' own and nominateQueue counts them;
+			// an option can only ask for fewer.
+			var cap = nominator.dailyCap || 5,
+				most = capped( d.options.qiMax, cap );
 			function round( cont ) {
 				at( 0.05, 'Leyendo la cola ' + category + '…' );
 				return listQueue( d.api, category, cont ).then( function ( page ) {
@@ -794,12 +814,13 @@
 					}
 					return nominator.nominateQueue( page.titles, d.api, {
 						dryRun: d.dryRun,
-						max: remaining === null ? undefined : remaining,
+						max: remaining !== null ? remaining : most < cap ? most : undefined,
 						onProgress: function ( ev ) {
 							if ( ev.kind === 'cap' && used === null ) {
 								used = ev.used;
 								ui.log( 'ℹ', 'QI: hoy llevas ' + ev.used + ' de ' + cap + ' nominaciones; ' +
-									( ev.left ? 'quedan ' + ev.left + '.' : 'no queda ninguna.' ) );
+									( ev.used >= cap ? 'no queda ninguna.' : 'quedan ' + ( cap - ev.used ) + '.' ) +
+									( most < cap ? ' Tope de esta pasada: ' + most + '.' : '' ) );
 							} else if ( ev.kind === 'picked' ) {
 								at( 0.15 + 0.5 * ev.count / ev.left, 'Elegida ' + ev.count + ' de ' + ev.left + ': ' + ev.title );
 							} else if ( ev.kind === 'refused' ) {
@@ -899,7 +920,7 @@
 	 */
 	function viPart( d ) {
 		var ui = d.ui,
-			category = viQueueCategory( d.user );
+			category = queueOf( d, 'vi' );
 		function at( frac, status ) {
 			ui.progress( 'vi', frac, status );
 		}
@@ -915,6 +936,7 @@
 				}
 				return nominator.nominateVicQueue( page.titles, d.api, {
 					dryRun: d.dryRun,
+					max: typeof d.options.viMax === 'number' ? d.options.viMax : undefined,
 					onProgress: function ( ev ) {
 						if ( ev.kind === 'cap' ) {
 							ui.log( 'ℹ', 'VI: hoy llevas ' + ev.today + ' de ' + ev.perDay + ' y esta semana ' + ev.week +
@@ -1213,7 +1235,7 @@
 	 */
 	function queuePart( d ) {
 		var ui = d.ui,
-			category = fpQueueCategory( d.user ),
+			category = queueOf( d, 'fp' ),
 			taken = 0,
 			filer;
 		ui.progress( 'queue', 0, 'Leyendo la cola ' + category + '…' );
@@ -1231,7 +1253,7 @@
 			return readMany( d.api, titles, CONTENT ).then( function ( pages ) {
 				var out = titles.filter( function ( t ) {
 						return filer.awards( contentOf( pages[ t ] ) ).fp;
-					} ).slice( 0, QUEUE_CAP ),
+					} ).slice( 0, capped( d.options.queueMax, CAP_LIMIT, QUEUE_CAP ) ),
 					i = 0;
 				function next() {
 					if ( i >= out.length || d.shouldStop() ) {
@@ -1293,7 +1315,7 @@
 	 */
 	function sdcPart( d ) {
 		var ui = d.ui,
-			left = SDC_CAP,
+			left = capped( d.options.sdcMax, CAP_LIMIT, SDC_CAP ),
 			by = { qi: 0, fp: 0, vi: 0 },
 			filer;
 		function one( kind, page ) {
@@ -1480,7 +1502,7 @@
 			} ).then( function ( free ) {
 				if ( free > 0 ) {
 					tell( 'FP: ' + plural( free, 'puesto libre', 'puestos libres' ) + ' para nominar desde tu cola',
-						fpQueueCategory( d.user ) );
+						queueOf( d, 'fp' ) );
 				}
 			} );
 		}
@@ -1521,13 +1543,19 @@
 				} );
 			} );
 		}
-		return [ [ 'QI', qic ], [ 'VI', vic ], [ 'FP', slots ], [ 'subidas recientes', uploads ] ]
-			.reduce( function ( chain, look, i ) {
+		var looks = [ [ 'QI', qic, 'qi' ], [ 'VI', vic, 'vi' ], [ 'FP', slots, 'fp' ],
+			[ 'subidas recientes', uploads, 'uploads' ] ].filter( function ( look ) {
+			return ( d.options.report || {} )[ look[ 2 ] ] !== false;
+		} );
+		if ( !looks.length ) {
+			return null;
+		}
+		return looks.reduce( function ( chain, look, i ) {
 				return chain.then( function () {
 					if ( d.shouldStop() ) {
 						return null;
 					}
-					ui.progress( 'report', i / 4, 'Informe: ' + look[ 0 ] + '…' );
+					ui.progress( 'report', i / looks.length, 'Informe: ' + look[ 0 ] + '…' );
 					return look[ 1 ]().then( null, function ( err ) {
 						if ( sessionEnded( err ) ) {
 							throw err;
@@ -1540,7 +1568,7 @@
 				// "Nothing" is only said when all of it was read, and a
 				// part that read nothing has not finished.
 				if ( unread && !count ) {
-					throw new Error( 'no se pudo leer ' + ( unread === 4 ? 'nada' : 'todo' ) );
+					throw new Error( 'no se pudo leer ' + ( unread === looks.length ? 'nada' : 'todo' ) );
 				}
 				return 'Informe: ' + ( count ? plural( count, 'cosa', 'cosas' ) + ' para mirar.' : 'nada que mirar.' );
 			} );
@@ -1568,6 +1596,10 @@
 	 *  parts: names of the parts to run (when absent, all but the OPTIONAL),
 	 *  guard( name ): a promise that fails when the part has to be given up,
 	 *   for a caller with nobody to notice that it hangs,
+	 *  options: what the router's panel can change, each with its usual value
+	 *   when absent: { qiMax, viMax, queueMax, sdcMax: at most this many a run,
+	 *   queues: { qi, vi, fp }: category names, report: { qi, vi, fp, uploads }:
+	 *   false leaves that look out },
 	 *  pauseMs: between two edits of file pages }
 	 * @return {Promise<string[]>} One line of summary per part that ran
 	 */
@@ -1588,6 +1620,7 @@
 				}
 				var over = false,
 					own = Object.assign( {}, d, {
+						options: d.options || {},
 						api: d.guard ? fenced( d.api, function () {
 							return over;
 						} ) : d.api,

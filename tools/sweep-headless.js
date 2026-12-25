@@ -23,6 +23,13 @@
  *         [--parts fpc,qi,vi,file,queue,talk,sdc,report]
  *     node sweep-headless.js --credentials <file> --check   (sign in, nothing more)
  *
+ * What the router's panel can change comes in the environment, each with its
+ * usual value when it is absent (see options() and paced()):
+ *     SWEEP_QI_MAX SWEEP_VI_MAX SWEEP_QUEUE_MAX SWEEP_SDC_MAX
+ *     SWEEP_QI_QUEUE SWEEP_VI_QUEUE SWEEP_FP_QUEUE
+ *     SWEEP_REPORT_QI SWEEP_REPORT_VI SWEEP_REPORT_FP SWEEP_REPORT_UPLOADS (0: left out)
+ *     SWEEP_EDITS_PER_MINUTE (0 or absent: no pace of its own)
+ *
  * Exit status: 0 when the run finished, 1 when it could not start or the
  * session ended, 2 when a part reported an error.
  */
@@ -52,6 +59,23 @@ var scriptsFrom = arg( '--scripts' ); // a local folder instead of Commons, for 
 var parts = args.indexOf( '--parts' ) !== -1 ? String( arg( '--parts' ) || '' ).split( ',' ).filter( function ( p ) {
 	return /^(fpc|qi|vi|file|queue|talk|sdc|report)$/.test( p );
 } ) : null;
+
+/** A whole number of the environment, or undefined. */
+function number( name ) {
+	var v = process.env[ 'SWEEP_' + name ];
+	return /^\d{1,4}$/.test( v || '' ) ? Number( v ) : undefined;
+}
+function options() {
+	function looked( name ) {
+		return process.env[ 'SWEEP_REPORT_' + name ] !== '0';
+	}
+	return {
+		qiMax: number( 'QI_MAX' ), viMax: number( 'VI_MAX' ),
+		queueMax: number( 'QUEUE_MAX' ), sdcMax: number( 'SDC_MAX' ),
+		queues: { qi: process.env.SWEEP_QI_QUEUE, vi: process.env.SWEEP_VI_QUEUE, fp: process.env.SWEEP_FP_QUEUE },
+		report: { qi: looked( 'QI' ), vi: looked( 'VI' ), fp: looked( 'FP' ), uploads: looked( 'UPLOADS' ) }
+	};
+}
 
 function stamp() {
 	return new Date().toISOString().replace( 'T', ' ' ).slice( 0, 19 );
@@ -97,9 +121,28 @@ Client.prototype.request = function ( method, params ) {
 	return tracked( this.attempt( method, params, 0 ) );
 };
 
+/**
+ * Waits for the turn of a write: with a pace set, two writes are never closer
+ * than it allows, whichever part asks. A write is a POST with a token; what
+ * is only read or parsed, and signing in, goes straight.
+ */
+var editsPerMinute = number( 'EDITS_PER_MINUTE' ) || 0,
+	nextWrite = 0;
+function paced( method, params ) {
+	if ( !editsPerMinute || method !== 'POST' || !params.token ) {
+		return Promise.resolve();
+	}
+	var now = Date.now(),
+		at = Math.max( now, nextWrite );
+	nextWrite = at + 60000 / editsPerMinute;
+	return at > now ? wait( at - now ) : Promise.resolve();
+}
+
 Client.prototype.attempt = function ( method, params, attempt ) {
 	var self = this;
-	return self.once( method, params ).then( null, function ( e ) {
+	return paced( method, params ).then( function () {
+		return self.once( method, params );
+	} ).then( null, function ( e ) {
 		if ( e && e.retryAfter && attempt < RETRIES ) {
 			out( '… Commons asks to slow down; waiting ' + Math.round( e.retryAfter / 1000 ) + ' s' );
 			return wait( e.retryAfter ).then( function () {
@@ -378,6 +421,9 @@ function makeMw( commons, user ) {
 
 // Longer than any wait of the scripts themselves, which is half a minute.
 var IDLE_MS = 120000;
+var STOP_AFTER_MS = 45 * 60000;
+var began = Date.now(),
+	toldLate = false;
 
 /**
  * A promise that fails when the part under way will not finish: nothing is
@@ -558,8 +604,16 @@ function main() {
 			};
 			return sweep.runSweep( {
 				api: commons, user: user, ui: ui, dryRun: dryRun, parts: parts, guard: guard,
+				options: options(),
+				// run.sh kills it at one hour. Before that it stops by itself,
+				// between two items, and the rest is for the next day.
 				shouldStop: function () {
-					return false;
+					var late = Date.now() - began > STOP_AFTER_MS;
+					if ( late && !toldLate ) {
+						toldLate = true;
+						out( '⚠ Se acabó el tiempo de esta pasada; el resto queda para la próxima.' );
+					}
+					return late;
 				},
 				archiver: function () {
 					return offered( 'fpcArchiver.api' );
