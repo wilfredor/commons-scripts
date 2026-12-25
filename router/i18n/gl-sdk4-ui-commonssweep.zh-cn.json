@@ -223,6 +223,8 @@
     "said_vi_today": "VI：今日 {a}/{b}，本周 {c}/{d}",
     "said_qi_nothing": "QI：今日无可提名",
     "said_queue_empty": "队列为空",
-    "show": "显示"
+    "show": "显示",
+    "said_no_own_category": "{k}：你没有此类分类，通知留在讨论页：{n}",
+    "said_as_is": "0"
   }
 }

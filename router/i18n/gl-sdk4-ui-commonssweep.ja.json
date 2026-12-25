@@ -223,6 +223,8 @@
     "said_vi_today": "VI: 今日 {a}/{b}、今週 {c}/{d}",
     "said_qi_nothing": "QI: 今日の推薦はありません",
     "said_queue_empty": "キューは空です",
-    "show": "表示"
+    "show": "表示",
+    "said_no_own_category": "{k}: この種類の自分のカテゴリがないため、通知はトークページに残ります: {n}",
+    "said_as_is": "0"
   }
 }

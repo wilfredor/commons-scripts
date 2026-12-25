@@ -42,14 +42,14 @@ function flat( line ) {
 	[ 'Discusión: 1 aviso QI y 0 avisos FP por archivar (ensayo).', 'Notices archived from your talk page: QI 1, FP 0' ],
 	[ 'Discusión: 1 aviso QI, 2 avisos FP y 1 aviso VI archivados.', 'Notices archived from your talk page: QI 1, FP 2, VI 1' ],
 	[ 'Datos estructurados: QI 1, FP 0, VI 0.', 'Structured data added: QI 1, FP 0, VI 0' ],
-	[ 'Informe: 10 cosas para mirar.', '10 things to look at' ],
+	[ 'Informe: 10 cosas para mirar.', 'Things to look at: 10' ],
 	[ 'Informe: nada que mirar.', 'Nothing to look at' ],
 	[ 'File:A (b).jpg: QI rechazada: (o) Noise: sorry --X', '<File:A (b).jpg>: QI declined: (o) Noise: sorry --X' ],
 	[ 'File:A.jpg: lleva {{Rename}}', '<File:A.jpg>: carries {{Rename}}' ],
 	[ 'Category:C: categoría que no existe, en 1 foto (File:S (original raw).tif)',
-		'<Category:C>: does not exist, on 1 of your photos: <File:S (original raw).tif>' ],
+		'<Category:C>: does not exist, on photos of yours: 1: <File:S (original raw).tif>' ],
 	[ 'Category:Next FP Nominations by Example: FP: 2 puestos libres para nominar desde tu cola',
-		'<Category:Next FP Nominations by Example>: 2 free places at Featured pictures for your queue' ],
+		'<Category:Next FP Nominations by Example>: Free places at Featured pictures for your queue: 2' ],
 	[ 'Commons:Featured picture candidates/File:A.jpg: Cerrada (ensayo), no destacada',
 		'<Commons:Featured picture candidates/File:A.jpg>: Closed, not featured' ],
 	[ 'Commons:Featured picture candidates/File:A.jpg: Archivada, destacada; el archivado tuvo errores, FPCBot lo termina',
@@ -65,6 +65,11 @@ function flat( line ) {
 	[ 'QI: hoy llevas 5 de 5 nominaciones; no queda ninguna.', 'QI: 5 of 5 nominations used today' ],
 	[ 'VI: hoy llevas 0 de 2 y esta semana 3 de 10; 2 quedan hoy.', 'VI: 0 of 2 used today, 3 of 10 this week' ],
 	[ 'Informe, subidas recientes: no se pudo leer (http)', 'Could not be read, Tags and missing categories on recent uploads: http' ],
+	[ 'Category:Star Trek: Voyager: categoría que no existe, en 1 foto (File:A.jpg)',
+		'<Category:Star Trek: Voyager>: does not exist, on photos of yours: 1: <File:A.jpg>' ],
+	[ '2 archivos siguen en la cola de VI: detenido antes de sacarlos.', 'Files still in the queue, for the next run: 2' ],
+	[ 'QI: no tienes categoría propia de este tipo; 2 avisos se quedan en tu discusión.',
+		'QI: you have no category of this kind, so its notices stay on your talk page: 2' ],
 	// Not known: as it is.
 	[ 'File:A.jpg: Algo nuevo: x', '<File:A.jpg>: Algo nuevo: x' ],
 	[ 'stopped: sign-in refused', 'stopped: sign-in refused' ]
@@ -94,7 +99,18 @@ var runs = P.runsOf( [ D + "00:00:00 today's run planned for 11:28", D + "11:30:
 	D + '19:00:05 = QI: 0 nominadas (ensayo).', D + '19:00:06 exit 2', D + '20:00:00 signed in as Example' ] );
 assert.deepStrictEqual( runs.map( function ( r ) {
 	return [ r.time, r.code, r.dry, r.lines.length ];
-} ), [ [ '', null, false, 0 ], [ '19:00', 2, true, 1 ], [ '11:30', 0, false, 2 ] ] );
+} ), [ [ '20:00', null, false, 0 ], [ '19:00', 2, true, 1 ], [ '11:30', 0, false, 2 ] ] );
+// A dry run that never signed in, a real one cut with the power, and a message not sent, which goes
+// with the run it was about.
+assert.deepStrictEqual( P.runsOf( [ D + '10:00:00 starting', D + '10:00:01 signed in as Example', D + '10:00:02 ✓ File:A.jpg: Nominada a QI',
+	D + '12:00:00 starting a dry run', D + '12:00:01 signed in as Example, dry run', D + '12:00:05 = x', D + '12:00:06 exit 0',
+	D + '12:00:07 ⚠ aviso por ntfy no enviado: x', D + "13:00:00 today's run, attempt 1 of 4", D + '13:00:00 starting a dry run',
+	D + '13:00:01 ✗ stopped: x', D + '13:00:02 exit 1' ] ).map( function ( r ) {
+	return [ r.time, r.code, r.dry, r.lines.length ];
+} ), [ [ '13:00', 1, true, 1 ], [ '12:00', 0, true, 2 ], [ '10:00', null, false, 1 ] ] );
+// From before "starting" was written.
+assert.deepStrictEqual( P.runsOf( [ D + '10:00:00 ✗ stopped: x', D + '10:00:01 exit 1' ] ),
+	[ { time: '10:00', code: 1, dry: false, lines: [ { icon: '✗', text: 'stopped: x' } ] } ] );
 assert.deepStrictEqual( P.runsOf( [ D + "00:00:00 today's run planned for 11:28" ] ), [] );
 
 // The latest time, as run.sh works it out: 90 minutes before midnight UTC with 4 attempts.
@@ -111,5 +127,10 @@ assert.deepStrictEqual( P.nextDay( '4', 4 ), { ahead: 7, day: 4 } );
 
 assert.strictEqual( P.pageUrl( 'Commons:Featured picture candidates/File:É & b?.jpg' ),
 	'https://commons.wikimedia.org/wiki/Commons:Featured_picture_candidates/File:%C3%89_%26_b%3F.jpg' );
+
+// In Spanish, the sweep's own words, and still the links.
+en = texts( 'es' );
+assert.strictEqual( flat( 'FPC: 1 cerrada, 0 confirmadas, 2 archivadas (ensayo).' ), 'FPC: 1 cerrada, 0 confirmadas, 2 archivadas.' );
+assert.strictEqual( flat( 'Category:C: categoría que no existe, en 1 foto (File:S.tif)' ), '<Category:C>: no existe, en fotos tuyas: 1: <File:S.tif>' );
 
 console.log( 'router-panel tests passed' );

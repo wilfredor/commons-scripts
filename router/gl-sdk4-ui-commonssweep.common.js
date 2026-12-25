@@ -62,7 +62,8 @@ module.exports = (function () {
     [/^Para revisar a mano: (.+)$/, function (t, m) { return t('said_by_hand') + ': ' + m[1]; }],
     [/^Se queda en la cola(?: de VI)?: (.+)$/, function (t, m) { return t('said_stays') + ': ' + m[1]; }],
     [/^No salió de la cola(?: de FP)?: (.+)$/, function (t, m) { return t('said_not_out') + ': ' + m[1]; }],
-    [/^(\d+) archivos? siguen? en la cola: .+$/, function (t, m) { return t('said_still_queued', { n: m[1] }); }],
+    [/^(\d+) archivos? siguen? en la cola(?: de VI)?: .+$/, function (t, m) { return t('said_still_queued', { n: m[1] }); }],
+    [/^(QI|FP|VI): no tienes categoría propia de este tipo; (\d+) avisos? .+$/, function (t, m) { return t('said_no_own_category', { k: m[1], n: m[2] }); }],
     [/^(\d+) avisos? se quedan? en tu discusión: .+$/, function (t, m) { return t('said_talk_left', { n: m[1] }); }],
     [/^(\d+) secci(?:ón|ones) de promoción se quedan? .+$/, function (t, m) { return t('said_talk_held', { n: m[1] }); }],
     [/^(\d+) secci(?:ón cambió|ones cambiaron) mientras .+$/, function (t, m) { return t('said_talk_changed', { n: m[1] }); }],
@@ -109,21 +110,27 @@ module.exports = (function () {
     return text.replace(/\[\[:?(?:[^\]|]*\|)?([^\]]*)\]\]/g, '$1');
   }
 
-  // A line of the sweep, without its time and mark, as pieces: text, and { title } for a page of Commons.
-  function said(text, t) {
-    text = text.replace(/ \(ensayo\)/g, '');
-    var out = [];
-    var page = /^((?:File|Category|Commons|User(?: talk)?|Template):.+?): (.+)$/.exec(text);
-    if (page) {
-      out.push({ title: page[1] }, ': ');
-      text = page[2];
-    }
+  function phrase(text, t) {
     for (var i = 0; i < PHRASES.length; i++) {
       var m = PHRASES[i][0].exec(text);
       var words = m && PHRASES[i][1](t, m);
-      if (words) return out.concat(words);
+      // In Spanish the sweep's own words are the ones to show, with their singulars.
+      if (words) return t('said_as_is') === '1' && typeof words === 'string' ? text : words;
     }
-    return out.concat(text);
+    return null;
+  }
+
+  // A line of the sweep, without its time and mark, as pieces: text, and { title } for a page of Commons.
+  function said(text, t) {
+    text = text.replace(/ \(ensayo\)/g, '');
+    if (!/^(File|Category|Commons|User(?: talk)?|Template):/.test(text)) return [].concat(phrase(text, t) || text);
+    // The title ends where what follows is something the sweep says: a category can have ": " in its name.
+    for (var at = text.indexOf(': '); at !== -1; at = text.indexOf(': ', at + 1)) {
+      var words = phrase(text.slice(at + 2), t);
+      if (words) return [{ title: text.slice(0, at) }, ': '].concat(words);
+    }
+    at = text.indexOf(': ');
+    return at === -1 ? [text] : [{ title: text.slice(0, at) }, ': ', text.slice(at + 2)];
   }
 
   function pageUrl(title) {
@@ -134,32 +141,40 @@ module.exports = (function () {
     return title.replace(/^Commons:(?:Featured picture|Valued image) candidates\//, '').replace(/^File:/, '');
   }
 
-  // A day's log as its runs, the last one first: { time, code, dry, running, lines: [{ icon, text }] }.
+  // A day's log as its runs, the last one first: { time, code, dry, lines: [{ icon, text }] }. `code` is
+  // null for one with no end: still going, or cut.
   function runsOf(lines) {
     var out = [];
     var now = null;
+    // What is written outside a run goes with the one before it: a message that could not be sent.
+    var loose = [];
+    var settle = function () {
+      if (out.length) out[0].lines = out[0].lines.concat(loose);
+      loose = [];
+    };
     lines.forEach(function (l) {
       var m = /^\d{4}-\d\d-\d\d (\d\d:\d\d):\d\d (.+)$/.exec(l);
       if (!m) return;
       var end = /^exit (\d+)$/.exec(m[2]);
-      now = now || { time: '', code: null, dry: false, began: false, lines: [] };
       if (end) {
-        now.time = m[1];
-        now.code = Number(end[1]);
-        out.unshift(now);
+        // A log from before "starting" was written can have a run that never signed in.
+        now = now || { dry: false, lines: loose };
+        loose = [];
+        out.unshift({ time: m[1], code: Number(end[1]), dry: now.dry, lines: now.lines });
         now = null;
         return;
       }
-      if (/^signed in as|^not signed in/.test(m[2])) {
-        now.began = true;
-        now.dry = /, dry run/.test(m[2]);
+      if (/^starting|^signed in as |^not signed in/.test(m[2])) {
+        if (now && now.lines.length) out.unshift(now);
+        settle();
+        now = { time: m[1], code: null, dry: /dry run/.test(m[2]), lines: [] };
         return;
       }
-      var said_ = /^(✓|→|⚠|✗|ℹ|👁|=) (.+)$/.exec(m[2]);
-      if (said_) now.lines.push({ icon: said_[1], text: said_[2] });
+      var mark = /^(✓|→|⚠|✗|ℹ|👁|=) (.+)$/.exec(m[2]);
+      if (mark) (now ? now.lines : loose).push({ icon: mark[1], text: mark[2] });
     });
-    // What is written after the last run: one still going, or only the day's plan.
-    if (now && now.began) out.unshift(now);
+    settle();
+    if (now) out.unshift(now);
     return out;
   }
 
@@ -367,6 +382,8 @@ module.exports = (function () {
           if (!self.accountTouched) self.account.user = (r.account && r.account.user) || '';
           var dates = r.dates || [];
           if (!self.logDate || dates.indexOf(self.logDate) === -1) self.logDate = dates[0] || '';
+          // A run takes files out of the queues.
+          if (wasRunning && !r.running) self.queues = {};
           self.lookUpQueues();
           // The log is read again each time: what was told is written after the run ends.
           if (self.logDate) self.loadLog();
@@ -728,6 +745,7 @@ module.exports = (function () {
       var nextText;
       if (info.running) nextText = t('today_running');
       else if (!saved.enabled) nextText = t('today_paused');
+      else if (!anyPart) nextText = t('no_parts');
       else if (info.done || info.day_off) nextText = later;
       else if (info.tries >= saved.tries) nextText = t('today_gave_up', { n: saved.tries }) + ' ' + later;
       else if (info.planned) nextText = info.planned > info.now ? t('today_at', { time: self.clock(info.planned) }) :
@@ -960,7 +978,8 @@ module.exports = (function () {
       var TONES = { '✗': 'is-bad', '⚠': 'is-warn', '✓': 'is-ok', '=': 'is-sum' };
       var cutLine = self.log && self.log.cut ? h('div', { staticClass: 'cs-weak' }, t('log_cut')) : null;
       var runBlock = function (run, i) {
-        var head = run.code === null ? state('wait', t('running')) : state(run.code === 0 ? 'ok' : run.code === 2 ? 'wait' : 'bad',
+        var going = run.code === null && i === 0 && info.running && self.logDate === info.today;
+        var head = going ? state('wait', t('running')) : state(run.code === 0 ? 'ok' : run.code === 2 ? 'wait' : 'bad',
           run.time + ' · ' + (run.dry ? t('dry_label') + ' · ' : '') + t(run.code === 0 ? 'last_ok' : run.code === 2 ? 'last_errors' : 'last_failed'));
         // Only the last one is open until it is asked for; the key counts from the day's first run.
         var key = 'run-' + self.logDate + '-' + (runs.length - i);

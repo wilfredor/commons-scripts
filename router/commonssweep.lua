@@ -123,21 +123,42 @@ local function log_dates()
     return out
 end
 
+-- Whether a line of the log is where a run begins, and whether it says it is a dry one. run.sh
+-- writes "starting"; logs from before it did have only the sign-in.
+local function begins(line)
+    local text = line:match("^%d+%-%d+%-%d+ %d+:%d+:%d+ (.*)$") or ""
+    if text:match("^starting") or text:match("^signed in as ") or text:match("^not signed in") then
+        return true, text:find("dry run", 1, true) ~= nil
+    end
+    return false
+end
+
 -- One run in a log, given where its "exit N" line is: when, how, whether it was a dry run, and its
--- lines without the time: the summary ("= ..."), and what is to be looked at or went wrong.
+-- lines without the time: the summary ("= ..."), and what is to be looked at or went wrong. A run
+-- cut before its "exit" is left out, and what is said after it (a message that could not be sent)
+-- goes with it.
 local function one_run(date, log, at)
     local time, code = log[at]:match("^(%d+%-%d+%-%d+ %d+:%d+:%d+) exit (%d+)$")
     local run = { date = date, time = time, code = tonumber(code), dry = false, summary = {}, items = {} }
     local from = at
-    while from > 1 and not log[from - 1]:match("^%S+ %S+ exit %d+$") do from = from - 1 end
-    for i = from, at - 1 do
+    while from > 1 and not log[from - 1]:match("^%S+ %S+ exit %d+$") do
+        from = from - 1
+        local start, dry = begins(log[from])
+        if start then
+            run.dry = dry
+            break
+        end
+    end
+    local to = at
+    while log[to + 1] and not begins(log[to + 1]) and not log[to + 1]:match("^%S+ %S+ exit %d+$") do to = to + 1 end
+    -- with no start before the next exit, those lines are that run's (a log from before "starting")
+    if log[to + 1] and not begins(log[to + 1]) then to = at end
+    for i = from, to do
         local icon, text = log[i]:match("^%d+%-%d+%-%d+ %d+:%d+:%d+ (%S+) (.+)$")
         if icon == "=" then
             run.summary[#run.summary + 1] = text
         elseif (icon == "👁" or icon == "⚠" or icon == "✗") and #run.items < ITEMS then
             run.items[#run.items + 1] = icon .. " " .. text
-        elseif icon == "signed" and text:find(", dry run", 1, true) then
-            run.dry = true
         end
     end
     return run
@@ -538,6 +559,14 @@ function M.log(args)
     end
     local from = math.max(1, #all - LOG_LINES + 1)
     local out = {}
+    -- Where the run cut in two began, so that it is still known for what it is.
+    for i = from - 1, 1, -1 do
+        if all[i]:match("^%S+ %S+ exit %d+$") then break end
+        if begins(all[i]) then
+            out[1] = all[i]
+            break
+        end
+    end
     for i = from, #all do out[#out + 1] = all[i] end
     return { date = d, lines = out, cut = from > 1 }
 end

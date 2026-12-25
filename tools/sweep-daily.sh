@@ -132,6 +132,12 @@ run() {
 		fi
 	fi
 	echo $$ > $LOCK/pid
+	# Where a run begins in the log and whether it is a dry one, for the panel: a run that cannot
+	# sign in says neither.
+	case " $* " in
+	*" --dry-run "*) say "starting a dry run" ;;
+	*) say "starting" ;;
+	esac
 	timeout 3600 nice -n 10 node --max-old-space-size=128 $DIR/sweep-headless.js \
 		--credentials $DIR/credentials "$@" >> $LOG 2>&1
 	code=$?
