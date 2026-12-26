@@ -76,6 +76,10 @@ for _name in DOCS:
 # newest first, dated by when it went live.
 PAGES['User:Wilfredor/commons-batch-uploader/Changelog'] = """The changes to [[User:Wilfredor/commons-batch-uploader|Batch upload]] that you may notice, newest first, one entry per version. A version is one save of the script on Commons, and its number is that save's place in the page history. Up to version 222 that is the [[Special:History/User:Wilfredor/commons-batch-uploader.js|history of the page you import]]. From version 223 the tool is on [[User:Wilfredor/commons-batch-uploader/core.js]] and the count goes on in [[Special:History/User:Wilfredor/commons-batch-uploader/core.js|its history]]. From version 199 on, the tool gives its number in its log and in every report sent from it. Each entry links to the code of that version and to what changed in it. Before version 175 the changes were noted a day at a time, so each of those entries covers that day's versions. A new version reaches your browser after a hard reload, {{key press|Ctrl|Shift|R}}.
 
+== Version 226 ==
+26 December 2026 · [[Special:PermanentLink/1324925343|code]] · [[Special:Diff/1323152087/1324925343|changes]]
+* When your author is a template, the structured data now carries the name the template shows instead of the text of the template. If that is not plainly one name, no creator is added.
+
 == Version 225 ==
 23 December 2026 · [[Special:PermanentLink/1323152087|code]] · [[Special:Diff/1322899613/1323152087|changes]]
 * If you replace a photo during a metadata read, the uploader no longer copies GPS coordinates from the old photo into the new export or its description.

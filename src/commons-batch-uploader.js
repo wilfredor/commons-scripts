@@ -3138,7 +3138,7 @@
 
 	/**
 	 * Whether an author shows something only the wiki can work out, as a
-	 * template, a signature or [[User:Jane|]] does.
+	 * template, a signature or a link with nothing after its pipe does.
 	 *
 	 * @param {string} author
 	 * @return {boolean}
