@@ -29067,6 +29067,17 @@ function structuredHarness( state ) {
 			d.resolve( { entities: state.entities( params ) } );
 			return d.promise();
 		},
+		// Only an author written as a template is asked this way.
+		post: function ( params ) {
+			state.calls.push( [ 'parse', params ] );
+			var d = fakeDeferred();
+			if ( state.parseError ) {
+				d.reject( state.parseError );
+			} else {
+				d.resolve( { parse: { text: state.parsed } } );
+			}
+			return d.promise();
+		},
 		postWithEditToken: function ( params ) {
 			state.calls.push( [ 'edit', params ] );
 			var d = fakeDeferred();
@@ -29084,6 +29095,8 @@ function structuredHarness( state ) {
 		'    upgradedElsewhere = !!state.upgradedElsewhere, fileCaptions = lib.fileCaptions,',
 		'    depictsList = lib.depictsList, depictsClaims = lib.depictsClaims,',
 		'    licenseClaims = lib.licenseClaims, licenseStatements = lib.licenseStatements,',
+		'    authorNeedsWiki = lib.authorNeedsWiki, renderedAuthor = lib.renderedAuthor,',
+		'    DOMParser = state.DOMParser,',
 		'    uploaderName = function () { return state.user || \'\'; },',
 		'    structuredWhat = lib.structuredWhat, uploadSummary = lib.uploadSummary,',
 		'    plainWikitext = lib.plainWikitext, $ = { Deferred: fakeDeferred },',
@@ -30011,6 +30024,204 @@ t( 'a retry finds the licence written and adds nothing; a custom licence queues 
 		descriptions: [ { lang: 'en', text: '' } ] } );
 	h.queue( custom );
 	assert.strictEqual( custom.structured, undefined );
+} );
+
+/** A tree out of the well formed HTML the parser of MediaWiki gives, as a browser would. */
+function htmlTree( html ) {
+	var root = { nodeType: 1, nodeName: 'BODY', childNodes: [], getAttribute: function () {
+			return null;
+		} },
+		open = [ root ];
+	( html.match( /<[^>]+>|[^<]+/g ) || [] ).forEach( function ( part ) {
+		var tag = /^<(\/?)([a-z0-9]+)([^>]*)>$/i.exec( part ),
+			top = open[ open.length - 1 ];
+		if ( !tag ) {
+			top.childNodes.push( { nodeType: 3, nodeName: '#text', childNodes: [],
+				nodeValue: part.replace( /&#160;/g, '\u00a0' ).replace( /&amp;/g, '&' ) } );
+			return;
+		}
+		if ( tag[ 1 ] ) {
+			assert.strictEqual( open.pop().nodeName, tag[ 2 ].toUpperCase(), 'well formed' );
+			return;
+		}
+		var node = { nodeType: 1, nodeName: tag[ 2 ].toUpperCase(), childNodes: [],
+			getAttribute: function ( name ) {
+				var found = new RegExp( '\\s' + name + '="([^"]*)"' ).exec( tag[ 3 ] );
+				return found ? found[ 1 ] : null;
+			} };
+		top.childNodes.push( node );
+		if ( !/^(br|img)$/i.test( tag[ 2 ] ) ) {
+			open.push( node );
+		}
+	} );
+	return root;
+}
+
+function HtmlTreeParser() {}
+HtmlTreeParser.prototype.parseFromString = function ( html, type ) {
+	assert.strictEqual( type, 'text/html' );
+	return { body: htmlTree( html ) };
+};
+
+// What Commons answered for {{User:RoyZuoMedia/Name}} on 26 December 2026.
+var ROY_ZUO = '<p><a href="/wiki/User:RoyZuoMedia" title="User:RoyZuoMedia">Roy Zuo</a>\n</p>';
+
+function shownName( html, user ) {
+	return lib.renderedAuthor( htmlTree( html ), user || 'Jane R' );
+}
+
+function userLink( account, label, red ) {
+	return '<a href="/wiki/x"' + ( red ? ' class="new"' : '' ) + ' title="User:' + account +
+		( red ? ' (page does not exist)' : '' ) + '">' + label + '</a>';
+}
+
+// Shaped like what Commons renders, trimmed.
+var TALK = ' (<a href="/wiki/x" title="User talk:Jane R">talk</a>' +
+		'<span style="white-space:nowrap">&#160;<span style="font-weight:bold;">·</span></span> ' +
+		'<a href="/wiki/x" title="Special:Contributions/Jane R">contribs</a>)',
+	CREATOR = '<div class="commons-creator vcard"><style data-x="y">.a{color:red}</style>' +
+		'<table><tbody><tr><th colspan="4"><span class="fn" id="creator"><bdi>' +
+		'<a href="https://www.wikidata.org/wiki/Q28147777" class="extiw" title="d:Q28147777">' +
+		'<span title="Spanish photographer">Diego Delso</span></a></bdi></span>&#160;(1974)</th></tr>' +
+		'<tr><td>Description</td><td>Spanish photographer: ' + new Array( 300 ).join( 'a' ) +
+		'</td></tr></tbody></table></div>';
+
+t( 'the name of an author written as a template is the one the wiki shows', function () {
+	assert.strictEqual( shownName( ROY_ZUO, 'RoyZuoMedia' ), 'Roy Zuo' );
+	assert.strictEqual( shownName( '<p>' + userLink( 'Jane R', 'Jane' ) + TALK + '\n</p>' ), 'Jane',
+		'{{User}}, without the links after the name' );
+	assert.strictEqual( shownName( '<p>' + userLink( 'Jane R', 'Jane' ) + TALK + '</p>', 'Bob' ), 'Jane',
+		'whichever account it names' );
+	assert.strictEqual( shownName( '<p>' + userLink( 'Jane R', 'User:Jane', true ) + '</p>' ), '',
+		'a colon is no name' );
+	assert.strictEqual( shownName( '<p>' + userLink( 'Jane R', 'Jane', true ) + TALK + '</p>', 'Jane_R' ),
+		'Jane', 'an account with no user page is not a missing template' );
+	assert.strictEqual( shownName( '<p><a class="new" title="Jane Roe (page does not exist)">Jane Roe</a></p>' ),
+		'Jane Roe', 'nor is a red link without a prefix' );
+	assert.strictEqual( shownName( '<p>Jane Roe (' + userLink( 'Jane R', 'Jane R' ) + ')</p>' ),
+		'Jane Roe (Jane R)' );
+	assert.strictEqual( shownName( CREATOR ), 'Diego Delso', 'a creator box marks the name' );
+	assert.strictEqual( shownName( '<style>.a{}</style><script>b</script><p>Jane<br>&#160;\nRoe' +
+		'<span style="display:none">Hidden</span></p>' ), 'Jane Roe', 'only what is seen, on one line' );
+	assert.strictEqual( shownName( '<ul><li>Ann</li><li>Roe</li></ul>' ), 'Ann Roe' );
+	assert.strictEqual( shownName( '<p>J. R. Roe Jr.</p>' ), 'J. R. Roe Jr.', 'initials are no sentence' );
+} );
+
+t( 'from a credit line only the label of the uploader is taken', function () {
+	var line = function ( link ) {
+		return '<p>This work was taken by ' + link + '. If you want to reuse it, please credit me.</p>';
+	};
+	assert.strictEqual( shownName( line( userLink( 'Jane R', 'Jane Roe' ) ) ), 'Jane Roe' );
+	assert.strictEqual( shownName( line( userLink( 'Jane R', 'Jane Roe' ) + ' ' +
+		userLink( 'Jane R', 'here' ) ) ), 'Jane Roe', 'the first of two' );
+	assert.strictEqual( shownName( line( userLink( 'Bob', 'Bob' ) ) ), '', 'not that of another account' );
+	assert.strictEqual( shownName( line( 'Jane Roe' ) ), '' );
+	assert.strictEqual( shownName( '<p>Taken by Jane Roeder.</p>' ), '', 'a short sentence is one too' );
+} );
+
+t( 'where the wiki shows no single name, none is given', function () {
+	[ '',
+		'<p><a class="new" title="Template:Nope (page does not exist)">Template:Nope</a>\n</p>',
+		'<p><strong class="error">Loop detected</strong></p>',
+		'<p>{{{1}}}</p>', '<p>Jane}}</p>',
+		'<p>Unknown author</p>', '<p>Anonymous</p>', '<p>Own work</p>', '<p>English: Jane Roe</p>',
+		'<p>' + userLink( 'Jane R', 'Jane' ) + ' and ' + userLink( 'Bob', 'Bob' ) + '</p>',
+		CREATOR + CREATOR,
+		CREATOR + '<p>, edited by ' + userLink( 'Jane R', 'Me' ) + '</p>',
+		'<p>' + new Array( 62 ).join( 'a' ) + '</p>'
+	].forEach( function ( html ) {
+		assert.strictEqual( shownName( html ), '', html.slice( 0, 90 ) );
+	} );
+	assert.strictEqual( shownName( '<p>' + new Array( 61 ).join( 'a' ) + '</p>' ).length, 60 );
+} );
+
+t( 'the wikitext of an author never reaches the creator statement', function () {
+	var meta = { license: 'self|cc-by-sa-4.0', author: '{{User:RoyZuoMedia/Name}}' },
+		claims = lib.licenseClaims( meta, {}, 'RoyZuoMedia', 'Roy Zuo' );
+	assert.strictEqual( claims[ 3 ].qualifiers.P2093[ 0 ].datavalue.value, 'Roy Zuo' );
+	assert.strictEqual( claims[ 3 ].qualifiers.P4174[ 0 ].datavalue.value, 'RoyZuoMedia' );
+	assert.deepStrictEqual( claimsOf( lib.licenseClaims( meta, {}, 'RoyZuoMedia' ) ),
+		[ 'P275=Q18199165', 'P6216=Q50423863', 'P7482=Q66458942' ], 'no name, no creator' );
+	assert.deepStrictEqual( [ 'Jane', '[[User:J|Jane]]', '[https://x.org Jane]', '', null,
+		'{{u|J}}', '~~~', '[[User:J|]]' ].map( lib.authorNeedsWiki ),
+	[ false, false, false, false, false, true, true, true ] );
+} );
+
+function templateAuthorState( more ) {
+	var job = publishedJob( 'a', { filename: 'a.jpg', license: 'self|cc-by-sa-4.0',
+			author: '{{User:RoyZuoMedia/Name}}', descriptions: [ { lang: 'en', text: 'A pond.' } ] } ),
+		state = { jobs: [ job ], go: { a: 'published' }, user: 'RoyZuoMedia', DOMParser: HtmlTreeParser,
+			parsed: ROY_ZUO, entities: function () {
+				return { M7: { id: 'M7', labels: {}, statements: state.statements } };
+			} };
+	Object.keys( more || {} ).forEach( function ( key ) {
+		state[ key ] = more[ key ];
+	} );
+	return state;
+}
+
+t( 'Commons is asked what an author template shows, and that name is saved', function () {
+	var state = templateAuthorState(),
+		h = structuredHarness( state );
+	h.queue( state.jobs[ 0 ] );
+	h.pump();
+	assert.deepStrictEqual( kinds( state ), [ 'get', 'parse', 'edit' ] );
+	var asked = state.calls[ 1 ][ 1 ];
+	assert.deepStrictEqual( [ asked.action, asked.text, asked.title, asked.uselang ],
+		[ 'parse', '{{User:RoyZuoMedia/Name}}', 'File:A.jpg', 'content' ] );
+	assert.deepStrictEqual( [ asked.formatversion, asked.pst ], [ 2, true ],
+		'the answer is read as text, and a signature is expanded' );
+	var data = JSON.parse( state.calls[ 2 ][ 1 ].data );
+	assert.strictEqual( data.claims[ 3 ].qualifiers.P2093[ 0 ].datavalue.value, 'Roy Zuo' );
+	assert.strictEqual( data.labels.en.value, 'A pond' );
+	state.edit.resolve( { success: 1 } );
+	assert.ok( state.jobs[ 0 ].structured.done );
+} );
+
+t( 'the author is read with the account that uploads', function () {
+	var state = templateAuthorState( { parsed: '<p>Taken by ' + userLink( 'RoyZuoMedia', 'Roy Zuo' ) +
+			' in Berlin.</p>' } ),
+		h = structuredHarness( state );
+	h.queue( state.jobs[ 0 ] );
+	h.pump();
+	var data = JSON.parse( state.calls[ 2 ][ 1 ].data );
+	assert.strictEqual( data.claims[ 3 ].qualifiers.P2093[ 0 ].datavalue.value, 'Roy Zuo' );
+} );
+
+t( 'an author is only asked about when a creator is to be written from it', function () {
+	var plain = templateAuthorState(),
+		has = templateAuthorState( { statements: { P170: [ { mainsnak: {} } ] } } ),
+		other = templateAuthorState();
+	plain.jobs[ 0 ].meta.author = '[[User:RoyZuoMedia|Roy Zuo]]';
+	other.jobs[ 0 ].meta.license = 'cc-by-4.0';
+	[ plain, has, other ].forEach( function ( state ) {
+		var h = structuredHarness( state );
+		h.queue( state.jobs[ 0 ] );
+		h.pump();
+		assert.deepStrictEqual( kinds( state ), [ 'get', 'edit' ] );
+	} );
+} );
+
+t( 'an author Commons cannot render holds nothing back, and no answer is tried again', function () {
+	var refused = templateAuthorState( { parseError: 'invalidtitle' } ),
+		h = structuredHarness( refused );
+	h.queue( refused.jobs[ 0 ] );
+	h.pump();
+	var data = JSON.parse( refused.calls[ 2 ][ 1 ].data );
+	assert.deepStrictEqual( claimsOf( data.claims ),
+		[ 'P275=Q18199165', 'P6216=Q50423863', 'P7482=Q66458942' ] );
+	assert.ok( data.labels.en );
+	var offline = templateAuthorState( { parseError: 'http' } );
+	h = structuredHarness( offline );
+	h.queue( offline.jobs[ 0 ] );
+	h.pump();
+	assert.deepStrictEqual( kinds( offline ), [ 'get', 'parse' ], 'nothing written without the name' );
+	assert.ok( offline.jobs[ 0 ].structured.retryAt && !offline.jobs[ 0 ].structured.failed );
+	var out = templateAuthorState( { parseError: 'assertuserfailed' } );
+	h = structuredHarness( out );
+	h.queue( out.jobs[ 0 ] );
+	h.pump();
+	assert.deepStrictEqual( [ kinds( out ).length, out.died ], [ 2, 1 ], 'the login is gone' );
 } );
 
 /** The lookups of what a file depicts, cut from the source, against wikis told what to say. */

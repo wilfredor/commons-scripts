@@ -3137,6 +3137,110 @@
 	}
 
 	/**
+	 * Whether an author shows something only the wiki can work out, as a
+	 * template, a signature or [[User:Jane|]] does.
+	 *
+	 * @param {string} author
+	 * @return {boolean}
+	 */
+	function authorNeedsWiki( author ) {
+		return /\{\{|~~~|\|\]\]/.test( String( author || '' ) );
+	}
+
+	/**
+	 * The name of the author, read from what the wiki makes of the field.
+	 *
+	 * RoyZuo's author is a template of his own, {{User:RoyZuoMedia/Name}}, and
+	 * his files said just that as the author name in their structured data
+	 * where the page says Roy Zuo. Reported on 26 December 2026.
+	 *
+	 * The name goes beside the uploader's account, in a statement nothing here
+	 * corrects later, so what is not plainly one name gives none: two people,
+	 * a stand-in such as "Unknown author", or a sentence. Real templates hold
+	 * whole credit lines, and from one of those only the label of the link to
+	 * the uploader is taken.
+	 *
+	 * @param {Node} root The rendered field
+	 * @param {string} user The account that uploads
+	 * @return {string} '' where no name can be told
+	 */
+	function renderedAuthor( root, user ) {
+		var marked = [],
+			people = {},
+			own = '',
+			broken = false,
+			account = String( user || '' ).replace( /_/g, ' ' ).trim();
+		function tidy( text ) {
+			return text.replace( /\s+/g, ' ' ).trim();
+		}
+		function read( node ) {
+			if ( node.nodeType === 3 ) {
+				return node.nodeValue;
+			}
+			if ( node.nodeType !== 1 ) {
+				return '';
+			}
+			var tag = String( node.nodeName ).toLowerCase(),
+				attr = function ( name ) {
+					return node.getAttribute( name ) || '';
+				},
+				classes = ' ' + attr( 'class' ) + ' ',
+				title = attr( 'title' ),
+				person,
+				text;
+			// {{Unknown|author}} says its text a second time, hidden.
+			if ( tag === 'style' || tag === 'script' ||
+				/display\s*:\s*none/i.test( attr( 'style' ) ) ) {
+				return '';
+			}
+			if ( tag === 'br' ) {
+				return ' ';
+			}
+			text = [].map.call( node.childNodes, read ).join( '' );
+			if ( / error /.test( classes ) ) {
+				broken = true;
+			}
+			if ( tag === 'a' ) {
+				// {{User|Jane}} puts these after the name.
+				if ( /^(User talk:|Special:Contributions\/)/.test( title ) ) {
+					return '';
+				}
+				// A template that does not exist comes back as a red link
+				// that reads as its own page name, prefix and all.
+				if ( / new /.test( classes ) && text.indexOf( ':' ) !== -1 &&
+					title.indexOf( tidy( text ) + ' (' ) === 0 ) {
+					broken = true;
+				}
+				person = /^User:([^/]+?)(?: \(page does not exist\))?$/.exec( title );
+				if ( person && tidy( text ) ) {
+					people[ person[ 1 ] ] = true;
+					if ( person[ 1 ] === account ) {
+						own = own || tidy( text );
+					}
+				}
+			}
+			// The name in a creator box, which is a whole table.
+			if ( / fn /.test( classes ) ) {
+				marked.push( tidy( text ) );
+			}
+			// Two paragraphs or cells are two words.
+			return /^(p|div|li|td|th|tr|dd|dt)$/.test( tag ) ? text + ' ' : text;
+		}
+		// Whether a text can be a name. A full stop after a long word ends a
+		// sentence, while those of "J. Roe" and "Roe Jr." do not.
+		function isName( text ) {
+			return !!text && text.length <= 60 && !/[:;!?{}]|[^\s.]{5}\.(\s|$)/.test( text ) &&
+				!/^(own work|anonymous|unknown)\b/i.test( text );
+		}
+		var whole = tidy( tidy( read( root ) ).replace( /\([\s·•|,]*\)/g, '' ) ),
+			count = Object.keys( people ).length;
+		if ( broken || count > 1 || marked.length > 1 || ( marked.length && count ) ) {
+			return '';
+		}
+		return [ marked.length ? marked[ 0 ] : whole, own ].filter( isName )[ 0 ] || '';
+	}
+
+	/**
 	 * The licence statements a file lacks: the licence, its copyright status,
 	 * and, for an own work, the source as an original creation and the creator.
 	 * What the file has for a property, by anyone, is left as it is, so a
@@ -3145,13 +3249,19 @@
 	 * @param {Object} meta job.meta
 	 * @param {Object} entity The file's structured data, as wbgetentities gives it
 	 * @param {string} user The account that uploads, for the creator
+	 * @param {string} [shown] The author's name as the wiki shows it, for an
+	 *  author only the wiki can read, see authorNeedsWiki(). Without it such an
+	 *  author gives no creator, which leaves the statement to be made right
+	 *  later, by a person or by a bot.
 	 * @return {Object[]} Statements as wbeditentity takes them, under "claims"
 	 */
-	function licenseClaims( meta, entity, user ) {
+	function licenseClaims( meta, entity, user, shown ) {
 		var spec = licenseStatements( meta ),
 			have = ( entity && ( entity.statements || entity.claims ) ) || {},
 			claims = [],
-			name = plainWikitext( String( ( meta && meta.author ) || '' ) ).trim(),
+			author = String( ( meta && meta.author ) || '' ),
+			name = authorNeedsWiki( author ) ? String( shown || '' ).trim() :
+				plainWikitext( author ).trim(),
 			account = String( user || '' ).trim();
 		function lacks( property ) {
 			return !( have[ property ] && have[ property ].length );
@@ -11568,6 +11678,49 @@
 	}
 
 	/**
+	 * The author's name for the creator of a file, asked from Commons where
+	 * the field holds a template.
+	 *
+	 * @param {Object} job
+	 * @param {Object} entity The file's structured data
+	 * @return {jQuery.Promise} With the name, or '' where none was needed or
+	 *  can be told. Rejects only on what another try can mend.
+	 */
+	function shownAuthor( job, entity ) {
+		var spec = licenseStatements( job.meta ),
+			have = entity.statements || entity.claims || {},
+			nobody = $.Deferred().resolve( '' ).promise();
+		if ( !spec || !spec.own || ( have.P170 && have.P170.length ) ||
+			!authorNeedsWiki( job.meta.author ) ) {
+			return nobody;
+		}
+		return api.post( {
+			action: 'parse',
+			title: 'File:' + ( job.pageTitle || job.meta.filename ),
+			text: job.meta.author,
+			contentmodel: 'wikitext',
+			prop: 'text',
+			pst: true,
+			// The name is saved for everyone, not in the uploader's language.
+			uselang: 'content',
+			disablelimitreport: true,
+			disableeditsection: true,
+			formatversion: 2
+		} ).then( function ( data ) {
+			// A document of its own, where nothing loads and nothing runs.
+			return renderedAuthor( new DOMParser().parseFromString(
+				( data && data.parse && data.parse.text ) || '', 'text/html' ).body,
+			uploaderName() );
+		}, function ( code, result ) {
+			if ( sessionCode( code ) || structuredTransient( code ) ) {
+				return $.Deferred().reject( code, result ).promise();
+			}
+			// The captions and the licence do not wait for a name.
+			return nobody;
+		} );
+	}
+
+	/**
 	 * Give one published file its captions.
 	 *
 	 * What the file already has is read first, and only a language it has no
@@ -11583,20 +11736,9 @@
 			written = [],
 			licensed = [],
 			depicted = [];
-		return api.get( {
-			action: 'wbgetentities',
-			sites: 'commonswiki',
-			titles: 'File:' + ( job.pageTitle || job.meta.filename ),
-			props: 'labels|claims'
-		} ).then( function ( data ) {
-			var entities = ( data && data.entities ) || {},
-				ids = Object.keys( entities ),
-				entity = ids.length === 1 ? entities[ ids[ 0 ] ] : null;
-			// No id means the page cannot be read yet, which a file a few
-			// seconds old sometimes cannot be. It is asked again later.
-			if ( !entity || !/^M\d+$/.test( entity.id || '' ) ) {
-				return $.Deferred().reject( 'notyet' ).promise();
-			}
+		// What the file lacks, in one edit. `shown` is the name of an author
+		// written as a template, see shownAuthor().
+		function write( entity, shown ) {
 			var have = entity.labels || {},
 				labels = {},
 				// Only what it does not depict yet, see depictsClaims().
@@ -11605,7 +11747,7 @@
 			// Only for a file queued for it, and only what it lacks. Not
 			// being able to write it fails like depicts do, never the upload.
 			if ( want.copyright ) {
-				licensed = licenseClaims( job.meta, entity, uploaderName() );
+				licensed = licenseClaims( job.meta, entity, uploaderName(), shown );
 				claims = claims.concat( licensed );
 			}
 			Object.keys( want.labels || {} ).forEach( function ( lang ) {
@@ -11633,6 +11775,27 @@
 				id: entity.id,
 				data: JSON.stringify( change ),
 				summary: uploadSummary( job )
+			} );
+		}
+		return api.get( {
+			action: 'wbgetentities',
+			sites: 'commonswiki',
+			titles: 'File:' + ( job.pageTitle || job.meta.filename ),
+			props: 'labels|claims'
+		} ).then( function ( data ) {
+			var entities = ( data && data.entities ) || {},
+				ids = Object.keys( entities ),
+				entity = ids.length === 1 ? entities[ ids[ 0 ] ] : null;
+			// No id means the page cannot be read yet, which a file a few
+			// seconds old sometimes cannot be. It is asked again later.
+			if ( !entity || !/^M\d+$/.test( entity.id || '' ) ) {
+				return $.Deferred().reject( 'notyet' ).promise();
+			}
+			if ( !want.copyright ) {
+				return write( entity, '' );
+			}
+			return shownAuthor( job, entity ).then( function ( shown ) {
+				return write( entity, shown );
 			} );
 		} ).then( function () {
 			var saved = { languages: written.join( ' ' ) || 'none needed' };
@@ -26924,6 +27087,8 @@
 			suggestedSubjects: suggestedSubjects,
 			depictsClaims: depictsClaims,
 			licenseClaims: licenseClaims,
+			authorNeedsWiki: authorNeedsWiki,
+			renderedAuthor: renderedAuthor,
 			licenseStatements: licenseStatements,
 			writtenLanguages: writtenLanguages,
 			cutText: cutText,
