@@ -8776,11 +8776,16 @@
 	 * and every Retry published it again and got the same answer. Older
 	 * MediaWiki gives the second name.
 	 *
+	 * The third is the wiki missing its own temporary file while it puts the
+	 * upload together. Found 2026-12-28 on one photograph of 57. Its Retry
+	 * met the same answer until the key was dropped, and then it went up.
+	 *
 	 * @param {string} code
 	 * @return {boolean}
 	 */
 	function stashNotFound( code ) {
-		return code === 'uploadstash-file-not-found' || code === 'stashedfilenotfound';
+		return code === 'uploadstash-file-not-found' || code === 'stashedfilenotfound' ||
+			code === 'uploadstash-bad-path';
 	}
 
 	function retryable( code, info ) {
@@ -9509,6 +9514,13 @@
 			return 'This file changed on disk while it was being sent. The new ' +
 				'version has been read from the same place, and it will be sent ' +
 				'again from the first byte.';
+		}
+		// Before the next one, which blames the age of the copy. This one can
+		// be lost seconds after it was sent.
+		if ( code === 'uploadstash-bad-path' ) {
+			return 'Commons lost the copy of this file while putting it ' +
+				'together, so the file has to be sent again. There is nothing ' +
+				'wrong with the file.';
 		}
 		// The check before publishing gives the code alone, and a row read
 		// "uploadstash-file-not-found". Found 2026-10-23.

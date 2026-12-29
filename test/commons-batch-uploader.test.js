@@ -401,6 +401,41 @@ t( 'a stash Commons has cleared away is sent again, not published again', functi
 		'while a check that only got no answer leaves publishing to the user' );
 } );
 
+t( 'a file whose copy Commons lost while putting it together is sent again', function () {
+	// Found 2026-12-28. One photograph of 57 was answered with
+	// uploadstash-bad-path, "Path doesn't exist.", which is what MediaWiki
+	// says when its own temporary file is missing. The code was in no list
+	// here, so the file stopped at the first try, kept its key, and Retry got
+	// the same answer. It went up at once when the key was dropped by hand.
+	var CODE = 'uploadstash-bad-path';
+	assert.ok( lib.retryable( CODE ), 'it is sent again without being asked' );
+	var state = transferState(),
+		h = transferHarness( state ),
+		row = { id: 'r', name: 'r.jpg', state: 'error', attempts: 1, filekey: 'dead',
+			offset: 5, stashedSize: 1000, errorCode: CODE,
+			error: 'Commons refused this file. Path doesn\'t exist. (uploadstash-bad-path)',
+			meta: { filename: 'R.jpg', description: 'x' } };
+	state.jobs.push( row );
+	assert.ok( lib.serverStopped( row ), 'Publish picks the stopped row up' );
+	h.sendAgain( row );
+	assert.deepStrictEqual( [ row.filekey, row.offset, row.stashedSize, row.state ],
+		[ null, 0, 0, 'new' ], 'THE BUG: Retry kept the dead key' );
+	var lost = { id: 'l', state: lib.STATES.STASHED, filekey: 'dead', offset: 0,
+		stashedSize: 10, attempts: 0, meta: { filename: 'L.jpg' } };
+	processHarness( { publish: function () {
+		return fakeDeferred().reject( CODE, { error: {
+			code: CODE, info: 'Path doesn\'t exist.' } } ).promise();
+	}, alreadyPublished: function () {
+		return fakeDeferred().resolve( false ).promise();
+	} } ).processJob( lost );
+	assert.deepStrictEqual( [ lost.filekey, lost.stashedSize, lost.state ],
+		[ null, 0, lib.STATES.NEW ], 'and a publish answered so drops the key by itself' );
+	var text = lib.uploadErrorText( CODE );
+	assert.ok( text.indexOf( CODE ) === -1 && /sent again/.test( text ),
+		'the row says it in words' );
+	assert.ok( !/two days/.test( text ), 'and does not blame the age of the copy' );
+} );
+
 ta( 'a stash sent two days ago is asked about, and one Commons has cleared is sent again',
 	function () {
 		// Found 2026-10-23. A batch was sent ahead of time on a Friday and left
