@@ -33,7 +33,7 @@ Necesita:
 
 * '''Promote''' (promover, la marca de verificación) añade "Good quality." con un clic si nadie ha decidido todavía sobre la foto. Otro clic lo quita. Está desactivado en tus propias nominaciones.
 * '''Decline''' (rechazar, la cruz), '''Discuss''' (discutir, la balanza) y '''Comment''' (comentar, el bocadillo) te piden el texto. Un comentario no cambia el estado de la nominación.
-* Tu revisión aparece como pendiente debajo de la nominación. Pulsa otro icono para cambiarla o '''Remove''' para quitarla. Hay una sola revisión pendiente por foto.
+* Tu revisión aparece como pendiente debajo de la nominación. '''Edit''' (editar) cambia el texto, también el "Good quality." de una promoción. Pulsa otro icono para cambiar el tipo de revisión o '''Remove''' para quitarla. Hay una sola revisión pendiente por foto.
 * '''Confirm reviews''', en la barra de abajo, las guarda todas. Antes de eso no se guarda nada, y el navegador te pregunta si sales de la página con revisiones pendientes.
 
 === Respuestas ===

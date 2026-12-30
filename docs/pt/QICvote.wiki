@@ -33,7 +33,7 @@ Para desinstalar, apague a linha e recarregue a página.
 
 * '''Promote''' (promover, a marca de verificação) acrescenta "Good quality." com um clique se ninguém decidiu ainda sobre a foto. Outro clique desfaz. Fica desativado nas suas próprias indicações.
 * '''Decline''' (recusar, o xis), '''Discuss''' (discutir, a balança) e '''Comment''' (comentar, o balão) pedem o seu texto. Um comentário não muda o estado da indicação.
-* A sua avaliação aparece como pendente embaixo da indicação. Clique em outro ícone para mudá-la ou em '''Remove''' para retirá-la. Há uma só avaliação pendente por foto.
+* A sua avaliação aparece como pendente embaixo da indicação. '''Edit''' (editar) muda o texto, também o "Good quality." de uma promoção. Clique em outro ícone para mudar o tipo de avaliação ou em '''Remove''' para retirá-la. Há uma só avaliação pendente por foto.
 * '''Confirm reviews''', na barra de baixo, grava todas. Antes disso nada é gravado, e o navegador pergunta se você sair da página com avaliações pendentes.
 
 === Respostas ===

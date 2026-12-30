@@ -30,7 +30,7 @@ It needs:
 
 * '''Promote''' (check mark) adds "Good quality." with one click when nobody has decided on the picture yet. A second click takes it back. It is disabled on your own nominations.
 * '''Decline''' (cross), '''Discuss''' (scales) and '''Comment''' (speech bubble) ask for your text. A comment does not change the status of the nomination.
-* Your review appears under the nomination as pending. Click another icon to change it, or '''Remove''' to take it back. There is one pending review per picture.
+* Your review appears under the nomination as pending. '''Edit''' changes its text, also the "Good quality." of a promotion. Click another icon to change the kind of review, or '''Remove''' to take it back. There is one pending review per picture.
 * '''Confirm reviews''', in the bar at the bottom, saves them all. Nothing is saved before that, and your browser asks before you leave the page with pending reviews.
 
 === Replies ===

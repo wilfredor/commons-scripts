@@ -33,7 +33,7 @@ Il faut :
 
 * '''Promote''' (promouvoir, la coche) ajoute « Good quality. » en un clic si personne ne s'est encore prononcé sur l'image. Un second clic l'annule. Il est désactivé sur vos propres propositions.
 * '''Decline''' (refuser, la croix), '''Discuss''' (discuter, la balance) et '''Comment''' (commenter, la bulle) vous demandent votre texte. Un commentaire ne change pas l'état de la proposition.
-* Votre évaluation apparaît en attente sous la proposition. Cliquez sur une autre icône pour la changer, ou sur '''Remove''' pour la retirer. Il y a une seule évaluation en attente par image.
+* Votre évaluation apparaît en attente sous la proposition. '''Edit''' (modifier) change le texte, y compris le "Good quality." d'une promotion. Cliquez sur une autre icône pour changer le type d'évaluation, ou sur '''Remove''' pour la retirer. Il y a une seule évaluation en attente par image.
 * '''Confirm reviews''', dans la barre du bas, les enregistre toutes. Rien n'est enregistré avant, et votre navigateur vous demande confirmation si vous quittez la page avec des évaluations en attente.
 
 === Réponses ===
